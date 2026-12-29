@@ -156,7 +156,7 @@ pub(crate) mod tests {
         let providers = providers(services.registry);
         let first = providers.session_instance("lab").unwrap();
         assert_eq!(first.launch.display_name.as_deref(), Some("Lab"));
-        assert_eq!(first.launch.environment, [variable.clone()]);
+        assert_eq!(first.launch.environment, std::slice::from_ref(&variable));
         assert_eq!(first.launch.inference_server_id.as_deref(), Some("rtx"));
         assert!(first.launch.config.is_object());
         assert_eq!(first.continuation_key, "noname:instance:lab");

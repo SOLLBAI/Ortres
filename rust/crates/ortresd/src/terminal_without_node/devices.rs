@@ -59,7 +59,11 @@ fn node_of_this_machine() -> Value {
         ..HostProcess::current()
     };
     match resolve_node_executable(NodeRuntimeFeature::LocalDeviceSupport, None, &packaged) {
-        Ok(node) => json!({ "executablePath": node, "isExecutable": false }),
+        Ok(node) => json!({
+            "executablePath": node,
+            "isExecutable": false,
+            "ownLauncher": packaged.executable_path,
+        }),
         Err(_) => json!({ "executablePath": packaged.executable_path, "isExecutable": true }),
     }
 }

@@ -13,32 +13,35 @@ mod acp_registry_catalog;
 mod client_surface_tests;
 mod database_repair;
 mod desktop;
-mod facts;
+pub(crate) mod facts;
 pub mod feeds;
 mod identity_seed;
-mod inference_links;
+pub mod inference_access;
 mod keybindings;
 mod leases;
+mod linked_thread_changes;
 mod needed;
 #[cfg(all(test, windows))]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod network_roots_tests;
-mod new_database;
+pub(crate) mod new_database;
+pub mod no_name_agent;
 mod no_name_client;
 mod open_code_service;
-mod options;
+pub(crate) mod options;
 mod probe_commands;
 mod provider_answers;
 mod provider_services;
 mod server_answers;
 pub mod server_log;
 mod session_instances;
-mod settings;
+pub(crate) mod settings;
 mod sign_in;
 mod tailscale_serve;
 mod thread_answers;
 mod thread_credentials;
 mod thread_dispatch;
+mod thread_pull_requests;
 mod thread_texts;
 mod threads;
 mod turn_answers;
@@ -121,6 +124,10 @@ use crate::{forge_without_node, git_without_node, process_runner, provider_sign_
 pub const ARGUMENT: &str = "--without-node";
 /// For the providers' programs to end.
 const CLOSE_WAIT: Duration = Duration::from_secs(5);
+/// Of what Windows leaves a server whose console was closed, for what stops after the threads, and
+/// for what stops after the providers.
+const AFTER_THREADS: Duration = Duration::from_millis(1250);
+const AFTER_PROVIDERS: Duration = Duration::from_millis(750);
 
 /// `argv` starts with [`ARGUMENT`]. Returns the exit code.
 pub fn main(argv: Vec<String>) -> i32 {
@@ -170,32 +177,40 @@ async fn run(given: &Given, held: &mut Option<ServerOwnership>) -> anyhow::Resul
     crate::auth::cli_channel::close();
     crate::auth::owner::begin_stop();
     crate::orchestrator_runtime::run::begin_stop();
-    let tailscale = tokio::spawn(tokio::time::timeout(CLOSE_WAIT, async move {
+    let limit = shutdown::within(CLOSE_WAIT, AFTER_THREADS);
+    let tailscale = tokio::spawn(tokio::time::timeout(limit, async move {
         tailscale.stop().await;
     }));
+    if shutdown::is_closing() {
+        // Their shells end with this process anyway, but their histories have to be written.
+        tokio::spawn(crate::terminal_rpc::TERMINALS.stop_now());
+    }
     // First, over providers that still answer. Its own task, as `close_agents_after` waits for it
     // where this does not.
     let threads = tokio::spawn(async {
         crate::workflows::host::WORKFLOWS.close().await;
         crate::orchestrator_runtime::run::stop().await;
     });
-    if tokio::time::timeout(CLOSE_WAIT, threads).await.is_err() {
+    let limit = shutdown::within(CLOSE_WAIT, AFTER_THREADS);
+    if tokio::time::timeout(limit, threads).await.is_err() {
         tracing::warn!("the threads were still stopping when the providers closed");
     }
-    if tokio::time::timeout(CLOSE_WAIT, agents.close())
-        .await
-        .is_err()
-    {
+    let limit = shutdown::within(CLOSE_WAIT, AFTER_PROVIDERS);
+    if tokio::time::timeout(limit, agents.close()).await.is_err() {
         tracing::warn!("the providers were still closing when ortresd stopped");
     }
-    if matches!(tailscale.await, Ok(Err(_))) {
+    // Printing panics on a console that is gone.
+    if matches!(tailscale.await, Ok(Err(_))) && !shutdown::is_closing() {
         eprintln!("Tailscale Serve did not answer in time; its route may still be on");
     }
     stop.exit_when_asked_again(async {
         crate::terminal_rpc::TERMINALS.stop_now().await;
         server_log::flush(Duration::from_millis(250));
     });
-    crate::auth::owner::stop_alone().await;
+    // Giving the tunnel back asks the relay, which there is no time for; cloudflared ends later.
+    if !shutdown::is_closing() {
+        crate::auth::owner::stop_alone().await;
+    }
     ended
 }
 
@@ -255,7 +270,11 @@ async fn serve_home(
     let continuation_requests = server_provider_continuation_requests::layer();
     let catalog = Arc::clone(&agents_of_registry.0);
     let providers = async {
-        let shared = (mcp_sessions.clone(), continuation_requests.clone());
+        let shared = (
+            mcp_sessions.clone(),
+            continuation_requests.clone(),
+            Arc::clone(&credentials),
+        );
         let started = start_providers(
             &options,
             &prepared,
@@ -283,10 +302,20 @@ async fn serve_home(
                     AgentRuntimes { catalog, host }.session_runtimes()
                 }),
             };
+            let linked = inference_access::start(&credentials, &prepared.tables, &started);
+            let linked = linked
+                .await
+                .context("the inference gateway did not start")?;
             let running = threads::start(home, prepared.vcs.node(), &started, alone);
             let following = running.await.context("the threads did not start")?;
+            let threads = crate::orchestrator_runtime::run::running();
+            let looking = thread_pull_requests::follow(
+                threads.map_err(anyhow::Error::msg)?,
+                Arc::clone(&prepared.vcs),
+                prepared.background.should_run_opportunistic_work(),
+            );
             maintain_database(&options, &prepared.tables, restart).await?;
-            Some(following)
+            Some((linked, following, looking))
         } else {
             None
         };
@@ -344,13 +373,19 @@ async fn maintain_database(
 }
 
 type AgentsOfRegistry = (Arc<Catalog>, AcpRegistryRuntimeCoordinator);
+/// What the providers share with the threads.
+type SharedWithThreads = (
+    McpProviderSessions,
+    ProviderContinuationRequests,
+    Arc<ThreadCredentials>,
+);
 
 /// After [`crate::serve`], which makes the services that this takes from it.
 async fn start_providers(
     options: &Options,
     prepared: &crate::Prepared,
     settings: SettingsService,
-    (mcp_sessions, continuation_requests): (McpProviderSessions, ProviderContinuationRequests),
+    (mcp_sessions, continuation_requests, credentials): SharedWithThreads,
     (acp_registry, acp_coordinator): AgentsOfRegistry,
     port: u16,
     agents: &Scope,
@@ -364,6 +399,7 @@ async fn start_providers(
         node: Arc::clone(prepared.vcs.node()),
         settings,
         secrets: secrets.context("no secrets")?.resolver(),
+        credentials,
         ports: Arc::clone(ports.context("no port discovery")?),
         should_run_scope_work: prepared.background.should_run_scope_work(),
         mcp_sessions,
@@ -469,6 +505,7 @@ async fn own_settings(
     let credentials = ThreadCredentials::new(
         Arc::clone(&read_settings),
         thread_credentials::serves_thread(Arc::clone(&prepared.tables)),
+        inference_access::snapshots(),
     );
     let about_credentials = credentials.answer_here();
     let about_threads = thread_answers::answer_here(of_threads, Arc::clone(&read_settings));
@@ -575,6 +612,7 @@ async fn serve(
 ) -> anyhow::Result<SocketAddr> {
     stand_in_nodes_place(listen, static_dir, prepared).await?;
     let addresses = crate::serve(listen, prepared).await?;
+    crate::http_without_node::live::listens_on(&addresses);
     addresses.first().copied().context("no public listener")
 }
 
@@ -684,7 +722,9 @@ async fn prepare_home(
 }
 
 /// Keeps every other server out of this home while what it returns lives.
-async fn own_home(state_dir: &Path) -> Result<ServerOwnership, AcquireServerOwnershipError> {
+pub(crate) async fn own_home(
+    state_dir: &Path,
+) -> Result<ServerOwnership, AcquireServerOwnershipError> {
     let platform = host_process::platform();
     let environment: HashMap<String, String> = host_process::environment()
         .into_iter()
@@ -747,7 +787,7 @@ async fn run_command(command: String, args: Vec<String>) -> Result<CommandOutput
 }
 
 /// Node enforces a policy; what is served here would not follow one.
-async fn refuse_managed_policy(platform: &str) -> anyhow::Result<()> {
+pub(crate) async fn refuse_managed_policy(platform: &str) -> anyhow::Result<()> {
     let deps = PlatformPolicyDeps {
         spawn: Arc::new(|command, args| Box::pin(run_command(command, args))),
         #[cfg(windows)]
@@ -768,7 +808,7 @@ async fn refuse_managed_policy(platform: &str) -> anyhow::Result<()> {
 }
 
 /// `ensureServerDirectories` of config.ts.
-async fn make_directories(
+pub(crate) async fn make_directories(
     base_dir: &Path,
     state_dir: &Path,
     database: &Path,

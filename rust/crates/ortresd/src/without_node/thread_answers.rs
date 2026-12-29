@@ -9,7 +9,6 @@ use ortres_protocol::CauseReason;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::inference_links::refusal_of_link;
 use super::provider_answers::{Providers, Registered, registered};
 use super::session_instances::SessionInstance;
 use super::thread_dispatch;
@@ -23,14 +22,15 @@ use crate::orchestrator_runtime::run;
 use crate::owned_tables::now_millis;
 use crate::preview::manager::PreviewCloseInput;
 use crate::preview::sessions_rpc;
+use crate::provider::built_in_drivers::BuiltInDriverMembers;
 use crate::provider::provider_auth_service::PromptCommandInput;
+use crate::provider::session_members::AntigravitySessionRequest;
 use crate::terminal_rpc::TERMINALS;
 use crate::usage::usage_limit_sources::layer_reset_fallback;
 use crate::usage::usage_limit_sources_host::USAGE_LIMIT_SOURCES;
 
 type Answer = Result<Value, Vec<CauseReason>>;
 
-const NO_ANTIGRAVITY: &str = "This server cannot run Antigravity without Node yet.";
 const NO_CURSOR: &str = "This server cannot run Cursor without Node: its SDK is JavaScript.";
 const NO_MUSE: &str = "This server cannot run Muse Code without Node: its SDK is JavaScript.";
 
@@ -77,7 +77,6 @@ fn read<'de, Request: Deserialize<'de>>(payload: &'de Value) -> Result<Request, 
 
 struct Threads {
     providers: Registered,
-    settings: ReadSettings,
     texts: ThreadTexts,
 }
 
@@ -86,7 +85,6 @@ struct Threads {
 pub fn answer_here(providers: Registered, settings: ReadSettings) -> AnswerHere {
     let threads = Arc::new(Threads {
         providers,
-        settings: Arc::clone(&settings),
         texts: ThreadTexts::new(settings),
     });
     Box::new(move |tag, payload| {
@@ -117,7 +115,9 @@ pub fn answer_here(providers: Registered, settings: ReadSettings) -> AnswerHere 
             "orchestrationProviderRefresh" => {
                 |threads, payload| async move { threads.refresh(&payload).await }.boxed()
             }
-            "orchestrationAntigravity" => |_, _| refuse(NO_ANTIGRAVITY),
+            "orchestrationAntigravity" => {
+                |threads, payload| async move { threads.antigravity(&payload).await }.boxed()
+            }
             "orchestrationCursorKey" => |_, _| refuse(NO_CURSOR),
             "orchestrationSdkWorker" => |_, payload| match payload["worker"].as_str() {
                 Some("muse") => refuse(NO_MUSE),
@@ -243,12 +243,6 @@ impl Threads {
 
     async fn sign_in_changing(&self, payload: &Value) -> Answer {
         let (providers, instance) = self.instance(payload).await?;
-        // Asked before each session, whatever its driver.
-        if let Some(server_id) = &instance.launch.inference_server_id
-            && let Some(refused) = refusal_of_link((self.settings)().await.as_deref(), server_id)
-        {
-            return Ok(json!({ "refused": refused }));
-        }
         let change = providers.sign_in_change(&instance).await;
         Ok(json!({
             "changing": change.changing,
@@ -260,6 +254,17 @@ impl Threads {
     async fn refresh(&self, payload: &Value) -> Answer {
         let (_, instance) = self.instance(payload).await?;
         Ok(json!((instance.instance.snapshot.refresh)().await))
+    }
+
+    async fn antigravity(&self, payload: &Value) -> Answer {
+        let request: AntigravitySessionRequest = read(payload)?;
+        let (_, instance) = self.instance(payload).await?;
+        let members = instance.instance.driver_members;
+        let answer = members
+            .downcast_ref::<BuiltInDriverMembers>()
+            .and_then(|members| members.sessions.antigravity.clone())
+            .ok_or_else(|| defect("Not an Antigravity instance"))?;
+        Ok(answer(request).await)
     }
 
     async fn prompt_command(&self, payload: &Value) -> Answer {

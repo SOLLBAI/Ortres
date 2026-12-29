@@ -17,7 +17,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::OnceCell;
 
-use super::inference_links::refusal;
 use super::provider_answers::Providers;
 use crate::git_without_node::ReadSettings;
 use crate::orchestrator_runtime::run;
@@ -68,24 +67,19 @@ pub struct ThreadTexts {
     generation: OnceCell<Arc<TextGeneration>>,
 }
 
-/// Every instance of this process has one; what does not is refused in words, as is one linked to
-/// an inference server, whose agent would write with its own login.
-fn of_instances(settings: Option<Arc<Value>>) -> InstanceTextGeneration {
-    Arc::new(move |instance: &ProviderInstance| {
-        let settings = settings.as_deref();
-        let refused = settings.and_then(|settings| refusal(settings, &instance.instance_id));
+/// Every instance of this process has one; what does not is refused in words.
+fn of_instances() -> InstanceTextGeneration {
+    Arc::new(|instance: &ProviderInstance| {
         let members = instance
             .driver_members
             .downcast_ref::<BuiltInDriverMembers>();
-        let detail = match (refused, members) {
-            (None, Some(members)) => return Arc::clone(&members.text_generation),
-            (Some(refused), _) => refused,
-            (None, None) => "This provider cannot write texts.".to_owned(),
-        };
-        let refused: Runner = Arc::new(move |_| {
+        if let Some(members) = members {
+            return Arc::clone(&members.text_generation);
+        }
+        let refused: Runner = Arc::new(|_| {
             Box::pin(std::future::ready(Err(TextGenerationError {
                 operation: "generate".to_owned(),
-                detail: detail.clone(),
+                detail: "This provider cannot write texts.".to_owned(),
                 cause: None,
             })))
         });
@@ -124,7 +118,7 @@ impl ThreadTexts {
                 text_generators::make(Arc::clone(&get_settings), None, (*resolver).clone());
             Ok::<_, String>(Arc::new(TextGeneration {
                 registry: Arc::clone(&providers.instances),
-                text_generation: of_instances(None),
+                text_generation: of_instances(),
                 source_control: Arc::clone(&services.source_control.providers),
                 get_settings,
                 installation_gate: Arc::clone(&providers.upkeep.installation_gate),
@@ -132,19 +126,7 @@ impl ThreadTexts {
                 clock: Arc::new(now_millis),
             }))
         });
-        let made = made.await?;
-        // The links as they are for this text.
-        let settings = (self.settings)().await;
-        let settings = settings.ok_or("The settings could not be read")?;
-        Ok(Arc::new(TextGeneration {
-            registry: Arc::clone(&made.registry),
-            text_generation: of_instances(Some(settings)),
-            source_control: Arc::clone(&made.source_control),
-            get_settings: Arc::clone(&made.get_settings),
-            installation_gate: Arc::clone(&made.installation_gate),
-            text_generators: Arc::clone(&made.text_generators),
-            clock: Arc::clone(&made.clock),
-        }))
+        made.await.cloned()
     }
 
     /// `orchestrationTitle`. `Err` is a defect.

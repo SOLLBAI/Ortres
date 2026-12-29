@@ -5,6 +5,9 @@ use std::process::Command;
 use std::time::Duration;
 
 use futures::StreamExt as _;
+use ortres_orchestration::provider_session_manager::{
+    OpenProviderSessionInput, ProviderSessionManagerV2Shape as _,
+};
 use ortres_provider::provider_core::server_provider_continuation_requests;
 use ortres_provider::server_acp_session_runtime::acp_session_runtime_layer;
 use ortres_provider::server_mcp_provider_sessions;
@@ -13,15 +16,19 @@ use pretty_assertions::assert_eq;
 use serde_json::Value;
 use tokio::sync::watch;
 
-use super::super::acp_registry_catalog::Catalog;
+use super::super::acp_registry_answers::agent_tests::write_recorded_agent;
+use super::super::acp_registry_catalog::{AgentRuntimes, Catalog};
 use super::super::options::Mode;
 use super::super::threads::{self, Home};
 use super::super::{facts, make_coordinator, own_settings, prepare_home, serve};
 use super::*;
+use crate::acp_registry_host::tests::test_process_host;
+use crate::acp_registry_management::tests::node_program;
 use crate::node_calls::NodeCallError;
+use crate::orchestrator_runtime::run::RunningThreads;
 use crate::orchestrator_runtime::takeover_rpc::Alone;
 use crate::project::project_service::ProjectCreateInput;
-use crate::provider::built_in_drivers::tests::{no_name, registry};
+use crate::provider::built_in_drivers::tests::{acp_agent_on, no_name, registry};
 use crate::provider::drivers::antigravity_driver::driver_tests::{Fixture, soon};
 use crate::server_settings_codec::patch::decode_server_patch;
 use crate::server_update_settings::Update;
@@ -117,6 +124,54 @@ async fn set_workflows(settings: &SettingsService, on: bool) {
     settings.update(update).await.unwrap();
 }
 
+async fn closes_the_sessions_of_an_instance<Asked>(
+    threads: &RunningThreads,
+    cwd: &Path,
+    ask: &impl Fn(&'static str, Value) -> Asked,
+) where
+    Asked: Future<Output = Result<Value, NodeCallError>>,
+{
+    let selection = json!({ "instanceId": "lab", "model": "default" });
+    let create = json!({
+        "type": "thread.create",
+        "createdBy": "user",
+        "creationSource": "web",
+        "commandId": "create-thread",
+        "threadId": "thread",
+        "projectId": "plain",
+        "title": "Thread",
+        "modelSelection": selection,
+        "runtimeMode": "full-access",
+        "interactionMode": "default",
+        "branch": null,
+        "worktreePath": null,
+    });
+    threads.runtime.threads.dispatch(&create).await.unwrap();
+    let policy = json!({
+        "runtimeMode": "full-access",
+        "interactionMode": "default",
+        "cwd": cwd,
+    });
+    let sessions = &threads.runtime.provider_sessions;
+    let opening = sessions.open(OpenProviderSessionInput {
+        thread_id: "thread".to_owned(),
+        provider_session_id: "session".to_owned(),
+        model_selection: serde_json::from_value(selection).unwrap(),
+        runtime_policy: serde_json::from_value(policy).unwrap(),
+        resume_from_session: None,
+        initial_native_thread_id: None,
+        initial_provider_item_identity_version: None,
+        on_waiting_for_capacity: None,
+    });
+    assert!(soon(opening).await.is_ok());
+    for (instance_id, stays) in [("other", true), ("lab", false)] {
+        let about = json!({ "instanceId": instance_id });
+        let closed = ask("acpManagementCloseSessions", about).await;
+        assert_eq!(closed, Ok(Value::Null));
+        assert_eq!(sessions.is_live("session"), stays);
+    }
+}
+
 async fn walk(home: &Path) {
     let options = Options {
         mode: Mode::Web,
@@ -136,10 +191,8 @@ async fn walk(home: &Path) {
     ortres_fs::collation::sort_alone(&listen.collation_locale);
     let mut prepared = crate::prepare().await.unwrap();
     let (registered, registration) = watch::channel(None);
-    let agents_of_registry = (
-        Arc::new(Catalog::new(&options.base_dir).unwrap()),
-        make_coordinator(),
-    );
+    let catalog = Arc::new(Catalog::new(&options.base_dir).unwrap());
+    let agents_of_registry = (Arc::clone(&catalog), make_coordinator());
     let owned = own_settings(&options, &prepared, registration, agents_of_registry).await;
     let (settings, _credentials, _devices, _desktop) = owned.unwrap();
     let node = Arc::clone(prepared.vcs.node());
@@ -172,8 +225,30 @@ async fn walk(home: &Path) {
     assert_eq!(folder("plain").await, Err(NodeCallError::NotConnected));
 
     let fixture = Fixture::new();
-    let (driver, _up) = no_name(&fixture);
-    let entry = json!({ "driver": "noname", "enabled": false });
+    let program = node_program();
+    let (driver, entry) = match &program {
+        Some(program) => {
+            let runtimes = AgentRuntimes {
+                catalog: Arc::clone(&catalog),
+                host: test_process_host(),
+            };
+            let state = home.join("agent");
+            std::fs::create_dir(&state).unwrap();
+            let config = json!({
+                "source": "local",
+                "commandPath": program,
+                "commandArgs": [write_recorded_agent(home), "storied", state],
+            });
+            (
+                acp_agent_on(&fixture, catalog, Arc::new(runtimes)),
+                json!({ "driver": "acpRegistry", "enabled": true, "config": config }),
+            )
+        }
+        None => (
+            no_name(&fixture).0,
+            json!({ "driver": "noname", "enabled": false }),
+        ),
+    };
     let (services, _scope) = registry(driver, entry).await;
     let providers = Arc::new(providers(services.registry));
     registered.send_replace(Some(Arc::clone(&providers)));
@@ -217,6 +292,11 @@ async fn walk(home: &Path) {
             ..ProjectCreateInput::default()
         };
         threads.projects.create(project).await.unwrap();
+    }
+    if program.is_some() {
+        closes_the_sessions_of_an_instance(&threads, &home.join("plain"), &ask).await;
+    } else {
+        eprintln!("SKIPPED: an open session needs node");
     }
     let answer =
         |scratch: bool, non_git: bool| Ok(json!({ "scratch": scratch, "nonGit": non_git }));

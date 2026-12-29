@@ -1,22 +1,27 @@
 //! The credentials of the agents this server runs, for `/mcp` and the inference gateway:
 //! `OrtresdThreadCredentials.ts` and `OrtresdMcpCallers.ts` over the registry here.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use anyhow::anyhow;
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use ortres_protocol::CauseReason;
+use ortres_provider::provider_core::server_inference_gateway::{
+    CredentialLease, InferenceApiProtocol, ManagedServerCredential,
+};
 use ortres_store::shell_snapshot::get_thread_shell_by_value;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::turn_answers::resolve_managed_server;
 use crate::auth::environment_auth::bootstrap_exchange_result::parse_bearer_token;
 use crate::environment::server_environment::make_identity;
 use crate::git_without_node::ReadSettings;
+use crate::inference::inference_gateway::routing::Snapshots;
 use crate::inference::inference_server_registry::routes_alike;
 use crate::mcp::caller::CALLER;
 use crate::mcp::mcp_invocation_context::{ALL_MCP_CAPABILITIES, McpCapability, McpInvocationScope};
@@ -25,10 +30,11 @@ use crate::mcp::mcp_session_registry::{
     PinnedInferenceServer, make_with_options,
 };
 use crate::node_calls::AnswerHere;
+use crate::orchestrator_runtime::harness_sessions::HARNESS_SESSIONS;
 use crate::orchestrator_runtime::node_credentials::CREDENTIALS;
 use crate::orchestrator_runtime::run::made_services;
 use crate::owned_tables::{OwnedTables, now_millis};
-use crate::provider::codex_adapter_v2::node_host::ORCHESTRATION_CODEX;
+use crate::provider::codex_adapter_v2::node_host::{ORCHESTRATION_CODEX, managed_credential};
 use crate::pull_request::pull_request_service::effect_cache::Cache;
 use crate::request_url::request_url;
 
@@ -68,6 +74,23 @@ enum Request {
     },
 }
 
+/// What a harness process that serves many threads asks for itself.
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase", rename_all_fields = "camelCase")]
+enum GatewayRequest {
+    GatewayCredential {
+        lease_id: String,
+        provider_instance_id: String,
+        protocol: String,
+    },
+    GatewayRelease {
+        lease_id: String,
+    },
+}
+
+/// The credential of a harness process, and the naming of the threads behind its sessions.
+type GatewayLease = [CredentialLease; 2];
+
 fn is_gateway_lease(payload: &Value) -> bool {
     matches!(
         payload["op"].as_str(),
@@ -106,18 +129,27 @@ pub fn serves_thread(tables: Arc<OwnedTables>) -> ServesThread {
 pub struct ThreadCredentials {
     /// Empty until the address that agents reach this server at is known.
     registry: OnceLock<McpSessionRegistry>,
-    settings: ReadSettings,
+    pub(super) settings: ReadSettings,
     serves_thread: ServesThread,
     forges: Arc<Cache<Option<bool>>>,
+    /// The inference servers as they are now.
+    snapshots: Snapshots,
+    gateway_leases: Mutex<HashMap<String, GatewayLease>>,
 }
 
 impl ThreadCredentials {
-    pub fn new(settings: ReadSettings, serves_thread: ServesThread) -> Arc<Self> {
+    pub fn new(
+        settings: ReadSettings,
+        serves_thread: ServesThread,
+        snapshots: Snapshots,
+    ) -> Arc<Self> {
         Arc::new(Self {
             registry: OnceLock::new(),
             settings,
             serves_thread,
             forges: Cache::new(FORGES_KEPT, Arc::new(now_millis)),
+            snapshots,
+            gateway_leases: Mutex::default(),
         })
     }
 
@@ -143,11 +175,8 @@ impl ThreadCredentials {
             let answering: Answering = match tag {
                 CREDENTIALS => Self::credentials,
                 CALLER => Self::caller,
-                // The rest of its ops are about Codex itself. Nothing is held without `/inference`,
-                // so there is nothing to give back.
-                ORCHESTRATION_CODEX if is_gateway_lease(payload) => {
-                    |_, _| std::future::ready(Ok(Value::Null)).boxed()
-                }
+                // The rest of its ops are about Codex itself.
+                ORCHESTRATION_CODEX if is_gateway_lease(payload) => Self::gateway_lease,
                 _ => return None,
             };
             Some(answering(Arc::clone(&own), payload.clone()))
@@ -157,6 +186,99 @@ impl ThreadCredentials {
     fn registry(&self) -> Result<&McpSessionRegistry, Vec<CauseReason>> {
         let registry = self.registry.get();
         registry.ok_or_else(|| defect("The thread credentials are not open yet"))
+    }
+
+    /// The credentials for `/mcp` and `/inference`, once they are open.
+    pub fn opened(&self) -> Option<McpSessionRegistry> {
+        self.registry.get().cloned()
+    }
+
+    fn gateway_leases(&self) -> MutexGuard<'_, HashMap<String, GatewayLease>> {
+        let leases = self.gateway_leases.lock();
+        leases.unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `credentialFor` of InferenceGatewayAccess.ts: the server that an instance is linked to, with
+    /// a credential for it. `None` while the gateway cannot carry the protocol there.
+    async fn credential_for(
+        &self,
+        instance_id: &str,
+        protocol: &str,
+        holder: Option<&str>,
+    ) -> Result<Option<(Value, CredentialLease)>, Vec<CauseReason>> {
+        let registry = self.registry()?;
+        let Some(settings) = (self.settings)().await else {
+            return Ok(None);
+        };
+        let snapshots = (self.snapshots)();
+        let resolution = resolve_managed_server(&settings, &snapshots, instance_id, protocol);
+        let Some(mut resolution) = resolution.filter(|resolved| resolved["managed"] == true) else {
+            return Ok(None);
+        };
+        let server = resolution["server"].take();
+        let id = server["serverId"].as_str().unwrap_or_default();
+        let Some(config) = settings["inferenceServers"].get(id) else {
+            return Ok(None);
+        };
+        let pinned = PinnedInferenceServer {
+            id: id.to_owned(),
+            config: config.clone(),
+        };
+        let (credential, lease) = registry.issue_background_inference(&pinned, holder);
+        let issued = json!({
+            "server": server,
+            "credential": {
+                "serverId": credential.server_id,
+                "baseUrl": credential.base_url,
+                "token": credential.token,
+            },
+        });
+        Ok(Some((issued, lease)))
+    }
+
+    /// `backgroundCredential`: a short-lived one, revoked with its lease.
+    pub async fn background_credential(
+        &self,
+        instance_id: &str,
+        protocol: InferenceApiProtocol,
+    ) -> Option<(ManagedServerCredential, CredentialLease)> {
+        let issued = self.credential_for(instance_id, protocol.as_str(), None);
+        let (issued, lease) = issued.await.ok()??;
+        Some((managed_credential(issued)?, lease))
+    }
+
+    /// `gatewayCredential` and `gatewayRelease` of OrtresdCodexInstances.ts.
+    fn gateway_lease(self: Arc<Self>, payload: Value) -> BoxFuture<'static, Answer> {
+        async move {
+            let request = serde_json::from_value::<GatewayRequest>(payload);
+            let request = request.map_err(|_| defect("Invalid orchestrationCodex payload"))?;
+            let (lease_id, instance_id, protocol) = match request {
+                GatewayRequest::GatewayCredential {
+                    lease_id,
+                    provider_instance_id,
+                    protocol,
+                } => (lease_id, provider_instance_id, protocol),
+                GatewayRequest::GatewayRelease { lease_id } => {
+                    let held = self.gateway_leases().remove(&lease_id);
+                    release(held).await;
+                    return Ok(Value::Null);
+                }
+            };
+            let issued = self.credential_for(&instance_id, &protocol, Some(&instance_id));
+            let Some((issued, credential)) = issued.await? else {
+                return Ok(Value::Null);
+            };
+            let instance = instance_id.clone();
+            let sessions = self.registry()?.attribute_harness_sessions(
+                &instance_id,
+                Arc::new(move |session_id: &str| HARNESS_SESSIONS.thread_of(&instance, session_id)),
+            );
+            let lease = [credential, sessions];
+            let previous = self.gateway_leases().insert(lease_id, lease);
+            release(previous).await;
+            Ok(issued)
+        }
+        .boxed()
     }
 
     async fn linked_server(&self, id: &str) -> Result<Option<Value>, Vec<CauseReason>> {
@@ -305,6 +427,12 @@ impl ThreadCredentials {
             Ok(said)
         }
         .boxed()
+    }
+}
+
+async fn release(lease: Option<GatewayLease>) {
+    for held in lease.into_iter().flatten() {
+        held.release().await;
     }
 }
 

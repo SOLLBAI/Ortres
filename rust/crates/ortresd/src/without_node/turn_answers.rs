@@ -14,7 +14,6 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::sync::Mutex;
 
-use super::inference_links::without_gateway;
 use super::leases::Leases;
 use super::provider_answers::{Providers, Registered, registered};
 use super::settings::SettingsService;
@@ -329,7 +328,6 @@ impl Turns {
                     let snapshots = snapshots.unwrap_or_default();
                     resolve_managed_server(&settings, &snapshots, &provider_instance_id, &protocol)
                 });
-                let resolution = resolution.map(without_gateway);
                 Ok(json!({ "resolution": resolution }))
             }
         }
@@ -427,8 +425,8 @@ fn protocol_name(protocol: &str) -> &str {
     }
 }
 
-/// `resolveManagedServer` of InferenceGatewayAccess.ts. `None` when nothing is linked.
-fn resolve_managed_server(
+/// [`resolve_server`] for the server that an instance is linked to. `None` when nothing is linked.
+pub fn resolve_managed_server(
     settings: &Value,
     snapshots: &[Value],
     instance_id: &str,
@@ -436,18 +434,27 @@ fn resolve_managed_server(
 ) -> Option<Value> {
     let instance = settings["providerInstances"].get(instance_id)?;
     let server_id = instance["inferenceServerId"].as_str()?;
+    Some(resolve_server(settings, snapshots, server_id, protocol))
+}
+
+/// `resolveManagedServer` of InferenceGatewayAccess.ts.
+pub fn resolve_server(
+    settings: &Value,
+    snapshots: &[Value],
+    server_id: &str,
+    protocol: &str,
+) -> Value {
     let snapshot = snapshots.iter().find(|server| server["id"] == server_id);
     let name = snapshot.and_then(|server| server["displayName"].as_str());
     let name = name.unwrap_or(server_id);
     // Only turning the server off makes the instance cloud again; a removed one still waits.
-    let unmanaged =
-        |reason: String| Some(json!({ "managed": false, "reason": reason, "local": true }));
+    let unmanaged = |reason: String| json!({ "managed": false, "reason": reason, "local": true });
     let Some(config) = settings["inferenceServers"].get(server_id) else {
         return unmanaged(format!("Inference server {name} is no longer registered."));
     };
     if config["enabled"] != true {
         let reason = format!("Inference server {name} is disabled.");
-        return Some(json!({ "managed": false, "reason": reason }));
+        return json!({ "managed": false, "reason": reason });
     }
     let Some(snapshot) = snapshot.filter(|server| server["status"] == "ready") else {
         return unmanaged(format!("Inference server {name} is not ready."));
@@ -468,10 +475,10 @@ fn resolve_managed_server(
     if models.is_empty() {
         return unmanaged(format!("Inference server {name} lists no models."));
     }
-    Some(json!({
+    json!({
         "managed": true,
         "server": { "serverId": server_id, "displayName": name, "models": models },
-    }))
+    })
 }
 
 fn wire_served_model(model: &Value) -> Value {

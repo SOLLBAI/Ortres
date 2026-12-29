@@ -14,7 +14,7 @@ use crate::forge::tailscale::tailscale::DEFAULT_TAILSCALE_SERVE_PORT;
 /// Releases write the version of the app there.
 const PACKAGE: &str = include_str!("../../../../../apps/server/package.json");
 
-fn app_version() -> Option<String> {
+pub fn app_version() -> Option<String> {
     let package: Value = serde_json::from_str(PACKAGE).ok()?;
     Some(package["version"].as_str()?.to_owned())
 }

@@ -406,6 +406,19 @@ ortresd repeats the steps. Record it again from `apps/server` with:
 node scripts/rust-thread-credentials-golden.ts ../../rust/fixtures/golden/thread_credentials/node.json
 ```
 
+## `inference_gateway`
+
+`node.json` holds what Node's `/inference` answers and asks of a made-up local server, one request after
+another, with the rows it writes and the replies it stopped. `{{upstream}}` and `{{closed}}` stand for
+the server's address and one where nobody listens, and `{{name}}` in a header for the credential
+of that name. `timed` holds replies over a clock that only moves when told, with exact times.
+`inference::inference_gateway` in ortresd builds the same world and repeats both. Record it again from
+`apps/server` with:
+
+```sh
+node scripts/rust-inference-gateway-golden.ts ../../rust/fixtures/golden/inference_gateway/node.json
+```
+
 ## `crash_recovery`
 
 `sequences.jsonl` holds what Node's `ProviderRuntimeRecoveryService` does with the threads of a server
@@ -540,3 +553,48 @@ node scripts/rust-mcp-oauth-golden.ts ../../rust/fixtures/golden/mcp_oauth/node.
 `node.json` holds what Node's `/mcp` answered in the scenario flow `mcp-protocol`, masked as above.
 `mcp::http_server::tests` sends the same requests. Record it as `mcp_endpoint`, with the flow
 `mcp-protocol` and without the `jq` filter for `tools.list.agent`.
+
+## `command_line`
+
+`node.json` holds what the real `t3` commands print, each run in a temporary home: `parsed` the help
+and what Node says of command lines it refuses, `steps` the `auth` and `project` commands one after
+the other without a server, `pair` with a made-up server that only says what it is, and `triage`
+where no agent is installed. `$` stands for the folder, `<id>`, `<time>` and `<token>` for what
+differs from run to run. The status is not recorded, as it shows the service of the machine.
+`command_line` in ortresd repeats them. Recording takes about two minutes, from `apps/server` with:
+
+```sh
+node scripts/rust-command-line-golden.ts ../../rust/fixtures/golden/command_line/node.json
+```
+
+## `acp-mcp-commands`
+
+`node.json` holds what the real `acp-mcp-bridge` and `acp-mcp-call` commands print and ask of a local
+MCP server that answers as `cases.json` says. `mcp::acp_commands::tests` in ortresd repeats them.
+Record it again from `apps/server` with:
+
+```sh
+node scripts/rust-acp-mcp-commands-golden.ts
+```
+
+## `noname-agent`
+
+`node.json` holds the lines that the real `noname-acp` agent writes for the steps in `cases.json`, and
+what it asks of a local server, without the ids of Node's own spans.
+`without_node::no_name_agent::tests` in ortresd repeats them. Record it again from `apps/server` with:
+
+```sh
+node scripts/rust-noname-agent-golden.ts
+```
+
+## `agent-device-launcher`
+
+`node.json` holds which commands the launcher of agent-device starts and refuses. The recorder takes
+the launcher's source from `device/agent_device_shim.rs`, its only copy, and runs it in Node with a
+made-up program. `$open` and `$closed` stand for ports of this machine.
+`device::agent_device_launcher::tests` in ortresd asks the launcher that needs no script file. Record
+it again from `apps/server` with:
+
+```sh
+node scripts/rust-agent-device-launcher-golden.ts
+```

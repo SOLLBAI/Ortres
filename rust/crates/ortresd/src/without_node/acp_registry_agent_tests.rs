@@ -13,9 +13,12 @@ use ortres_provider::provider_acp_registry::server_acp_registry_support::with_cl
     AcpSpawnInput, ResolvedAcpRegistryAgent,
 };
 use ortres_provider::provider_acp_registry::server_auth::{
-    AcpRegistryAuthCatalog, AcpRegistryAuthOptions, AcpRegistryAuthServices, make_acp_registry_auth,
+    AcpAuthRuntimeFactory, AcpRegistryAuthCatalog, AcpRegistryAuthOptions, AcpRegistryAuthServices,
+    make_acp_registry_auth,
 };
-use ortres_provider::provider_acp_registry::server_probe::acp_registry_probe_result::AcpRegistryCatalog;
+use ortres_provider::provider_acp_registry::server_probe::acp_registry_probe_result::{
+    AcpRegistryCatalog, AcpSessionRuntimeOptions,
+};
 use ortres_provider::provider_core::server_driver::ProviderDriverCreateInput;
 use ortres_provider::provider_core::server_provider_adapter::{
     ProviderAdapterV2ReadThreadSnapshotInput, ProviderAdapterV2ResumeThreadInput,
@@ -48,7 +51,7 @@ use crate::without_node::provider_answers::tests::told_registry;
 use crate::without_node::session_instances::tests::providers;
 
 /// The agent of the recording, which also answers a turn.
-fn write_recorded_agent(folder: &Path) -> String {
+pub(crate) fn write_recorded_agent(folder: &Path) -> String {
     let resumed = r#""session/resume": () => ({}),"#;
     let prompted = r#""session/prompt": ({ sessionId }) => {
     const update = { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Going on" } };
@@ -220,7 +223,7 @@ async fn manages_the_sessions_and_model_providers_of_an_agent() {
     let set = lab.value("server.setAcpRegistryProvider", route);
     assert_eq!(set.await, json!({ "configured": true }));
     let refreshed = json!(["refreshInstance", "lab"]);
-    assert_eq!(lab.told(), [refreshed.clone()]);
+    assert_eq!(lab.told(), std::slice::from_ref(&refreshed));
     let current = async || {
         let listed = lab.value("server.listAcpRegistryProviders", json!({}));
         listed.await["providers"][0]["current"]["apiType"].clone()
@@ -228,7 +231,7 @@ async fn manages_the_sessions_and_model_providers_of_an_agent() {
     assert_eq!(current().await, "openai");
     let disabled = lab.value("server.disableAcpRegistryProvider", main);
     assert_eq!(disabled.await, json!({ "disabled": true }));
-    assert_eq!(lab.told(), [refreshed.clone()]);
+    assert_eq!(lab.told(), std::slice::from_ref(&refreshed));
     assert_eq!(current().await, Value::Null);
 
     let about = json!({ "instanceId": "lab" });
@@ -267,7 +270,9 @@ async fn goes_on_with_an_imported_session_in_a_thread() {
     let catalog = Arc::new(home.offline_catalog());
     let state_dir = home.path.join("userdata");
     std::fs::create_dir_all(&state_dir).unwrap();
-    let settings = SettingsService::open(&state_dir, state_dir.join("statev2.sqlite")).unwrap();
+    let database = state_dir.join("statev2.sqlite");
+    new_database::ensure(&database, &mut |_| {}).unwrap();
+    let settings = SettingsService::open(&state_dir, database).unwrap();
     // An agent of a thread is resolved from what the thread knows, without the providers.
     let (_, registered) = watch::channel(None);
     let node = Arc::new(NodeCalls::default());
@@ -523,7 +528,7 @@ async fn removes_the_folder_of_each_start_during_a_sign_in_in_a_terminal() {
     });
     let terminal = Terminal::default();
     let scope = ProviderAuthScope::make();
-    let settings = json!({ "agentId": "antigravity-acp" });
+    let settings = json!({ "enabled": true, "agentId": "antigravity-acp" });
     let controller = make_acp_registry_auth(
         AcpRegistryAuthOptions {
             instance_id: "lab".to_owned(),
@@ -597,4 +602,43 @@ async fn removes_the_folder_of_each_start_during_a_sign_in_in_a_terminal() {
     folders.sort_unstable();
     folders.dedup();
     assert_eq!(folders.len(), 3);
+}
+
+#[tokio::test]
+async fn leaves_no_folder_of_an_agent_that_cannot_start() {
+    let home = Home::new();
+    let catalog = Arc::new(home.offline_catalog());
+    let environment = catalog.unpacking_environment(HashMap::new());
+    let root = environment[if cfg!(windows) { "TEMP" } else { "TMPDIR" }].clone();
+    let runtimes = AgentRuntimes {
+        catalog,
+        host: test_process_host(),
+    };
+    let options = AcpSessionRuntimeOptions {
+        spawn: AcpSpawnInput {
+            command: text(&home.path.join("missing-agent")),
+            args: Vec::new(),
+            cwd: text(&home.path),
+            env: Some(environment),
+            extend_env: None,
+            shell: Some(false),
+        },
+        cwd: text(&home.path),
+        client_capabilities: json!({}),
+        client_name: "test",
+        client_version: "0.0.0",
+        authenticate_on_auth_required: false,
+        auth_method_id: None,
+        on_initialized: None,
+    };
+    let started = soon(AcpAuthRuntimeFactory::build(&runtimes, options)).await;
+    assert!(started.is_err());
+    // The start made it, so an empty one means that its own folder was there and went.
+    let left = || std::fs::read_dir(&root).unwrap().count();
+    soon(async {
+        while left() > 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
 }

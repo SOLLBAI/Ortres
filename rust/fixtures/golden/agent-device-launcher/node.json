@@ -1,0 +1,264 @@
+[
+  {
+    "name": "no arguments",
+    "code": 0,
+    "started": [],
+    "refused": ""
+  },
+  {
+    "name": "help",
+    "code": 0,
+    "started": ["help", "snapshot"],
+    "refused": ""
+  },
+  {
+    "name": "version",
+    "code": 0,
+    "started": ["--version"],
+    "refused": ""
+  },
+  {
+    "name": "help of a managed command",
+    "code": 0,
+    "started": ["connect", "--help"],
+    "refused": ""
+  },
+  {
+    "name": "help after the separator",
+    "code": 1,
+    "refused": "Ortres manages this command's connection to the device, so `connect` is not available through it."
+  },
+  {
+    "name": "help without the program",
+    "code": 1,
+    "refused": "This agent-device command is out of date because Ortres moved or updated its runtime. Call device_open again for a fresh one."
+  },
+  {
+    "name": "managed command",
+    "code": 1,
+    "refused": "Ortres manages this command's connection to the device, so `daemon` is not available through it."
+  },
+  {
+    "name": "managed command past flags",
+    "code": 1,
+    "refused": "Ortres manages this command's connection to the device, so `auth` is not available through it."
+  },
+  {
+    "name": "managed command after the separator",
+    "code": 1,
+    "refused": "Ortres manages this command's connection to the device, so `disconnect` is not available through it."
+  },
+  {
+    "name": "a name that is the value of a flag",
+    "code": 0,
+    "started": [
+      "--app",
+      "connect",
+      "open",
+      "--platform",
+      "ios",
+      "--udid",
+      "phone",
+      "--config",
+      "$config",
+      "--session",
+      "s"
+    ],
+    "refused": ""
+  },
+  {
+    "name": "a flag with its value inline",
+    "code": 1,
+    "refused": "Ortres manages this command's connection to the device, so `connect` is not available through it."
+  },
+  {
+    "name": "device claims",
+    "code": 1,
+    "refused": "`device status` reads this machine's device claims, not those on the device's host, so it is not available through this command. Quote the DEVICE_IN_USE error instead."
+  },
+  {
+    "name": "bound flags",
+    "code": 0,
+    "started": [
+      "snapshot",
+      "-i",
+      "--platform",
+      "ios",
+      "--udid",
+      "phone",
+      "--config",
+      "$config",
+      "--session",
+      "s"
+    ],
+    "refused": ""
+  },
+  {
+    "name": "bound flags before the separator",
+    "code": 0,
+    "started": [
+      "type",
+      "--platform",
+      "ios",
+      "--udid",
+      "phone",
+      "--config",
+      "$config",
+      "--session",
+      "s",
+      "--",
+      "--udid",
+      "x y"
+    ],
+    "refused": ""
+  },
+  {
+    "name": "given flags stay",
+    "code": 0,
+    "started": [
+      "snapshot",
+      "--udid=other",
+      "--session",
+      "mine",
+      "--platform",
+      "ios",
+      "--config",
+      "$config"
+    ],
+    "refused": ""
+  },
+  {
+    "name": "cdp takes no target",
+    "code": 0,
+    "started": ["cdp", "list"],
+    "refused": ""
+  },
+  {
+    "name": "connection takes its session",
+    "code": 0,
+    "started": ["connection", "status", "--config", "$config", "--session", "s"],
+    "refused": ""
+  },
+  {
+    "name": "not bound",
+    "code": 1,
+    "refused": "Call device_open first and run the agent-device command it returns."
+  },
+  {
+    "name": "an empty session",
+    "code": 1,
+    "refused": "Call device_open first and run the agent-device command it returns."
+  },
+  {
+    "name": "a flag in place of a session",
+    "code": 1,
+    "refused": "Call device_open first and run the agent-device command it returns."
+  },
+  {
+    "name": "nothing after the session flag",
+    "code": 1,
+    "refused": "Call device_open first and run the agent-device command it returns."
+  },
+  {
+    "name": "an odd bound flag",
+    "code": 0,
+    "started": ["cdp"],
+    "refused": ""
+  },
+  {
+    "name": "no program",
+    "code": 1,
+    "refused": "This agent-device command is out of date because Ortres moved or updated its runtime. Call device_open again for a fresh one."
+  },
+  {
+    "name": "a daemon that answers",
+    "code": 0,
+    "started": [
+      "snapshot",
+      "--platform",
+      "ios",
+      "--udid",
+      "phone",
+      "--config",
+      "$config",
+      "--session",
+      "s"
+    ],
+    "refused": ""
+  },
+  {
+    "name": "a daemon that is gone",
+    "code": 1,
+    "refused": "Ortres's device connection at 127.0.0.1:$closed is not reachable from this shell (connect ECONNREFUSED). Call device_open again to reconnect; if that succeeds and this repeats, this shell runs in a network sandbox, so run the command with network access, outside the sandbox."
+  },
+  {
+    "name": "a daemon elsewhere",
+    "code": 0,
+    "started": [
+      "snapshot",
+      "--platform",
+      "ios",
+      "--udid",
+      "phone",
+      "--config",
+      "$config",
+      "--session",
+      "s"
+    ],
+    "refused": ""
+  },
+  {
+    "name": "a daemon without a port",
+    "code": 0,
+    "started": [
+      "snapshot",
+      "--platform",
+      "ios",
+      "--udid",
+      "phone",
+      "--config",
+      "$config",
+      "--session",
+      "s"
+    ],
+    "refused": ""
+  },
+  {
+    "name": "an address that is none",
+    "code": 0,
+    "started": [
+      "snapshot",
+      "--platform",
+      "ios",
+      "--udid",
+      "phone",
+      "--config",
+      "$config",
+      "--session",
+      "s"
+    ],
+    "refused": ""
+  },
+  {
+    "name": "the flag before the config",
+    "code": 1,
+    "refused": "Ortres's device connection at 127.0.0.1:$closed is not reachable from this shell (connect ECONNREFUSED). Call device_open again to reconnect; if that succeeds and this repeats, this shell runs in a network sandbox, so run the command with network access, outside the sandbox."
+  },
+  {
+    "name": "an empty flag before the config",
+    "code": 0,
+    "started": [
+      "snapshot",
+      "--daemon-base-url=",
+      "--platform",
+      "ios",
+      "--udid",
+      "phone",
+      "--config",
+      "$config",
+      "--session",
+      "s"
+    ],
+    "refused": ""
+  }
+]

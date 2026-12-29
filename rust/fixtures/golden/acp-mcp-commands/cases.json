@@ -1,0 +1,224 @@
+[
+  {
+    "name": "a session keeps its id and version",
+    "args": ["acp-mcp-bridge"],
+    "stdin": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"capabilities\":{}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":\"two\",\"method\":\"tools/list\"}\n",
+    "answers": {
+      "initialize": {
+        "status": 200,
+        "type": "application/json",
+        "session": "session-1",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"protocolVersion\":\"2025-06-18\"}}"
+      },
+      "tools/list": {
+        "status": 200,
+        "type": "application/json",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"ok\":true}}"
+      }
+    }
+  },
+  {
+    "name": "an event stream",
+    "args": ["acp-mcp-bridge"],
+    "stdin": "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"text\":\"a b c🌍\"}}\n",
+    "answers": {
+      "tools/call": {
+        "status": 200,
+        "type": "text/event-stream; charset=utf-8",
+        "body": ": note\r\nevent: message\r\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{}}\r\n\r\ndata:\n\nid: 4\n\ndata: {\"jsonrpc\":\"2.0\",\ndata: \"id\":$id,\"result\":{\"text\":\"a b🌍\"}}\r\rdata: {\"jsonrpc\":\"2.0\",\"method\":\"not ended\"}\n"
+      }
+    }
+  },
+  {
+    "name": "a refused request",
+    "args": ["acp-mcp-bridge"],
+    "stdin": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"capabilities\":{}}}\n{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"tools/list\"}\n",
+    "answers": {
+      "initialize": {
+        "status": 500,
+        "body": "broke"
+      },
+      "tools/list": {
+        "status": 404,
+        "type": "application/json",
+        "body": "{}"
+      }
+    }
+  },
+  {
+    "name": "a refused notification",
+    "args": ["acp-mcp-bridge"],
+    "stdin": "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\"}\n",
+    "answers": {
+      "notifications/cancelled": {
+        "status": 401
+      }
+    }
+  },
+  {
+    "name": "lines that are no request",
+    "args": ["acp-mcp-bridge"],
+    "stdin": "{bad}\n3\nnull\n\n  \n\"text\"\n",
+    "answers": {}
+  },
+  {
+    "name": "a batch, in and out",
+    "args": ["acp-mcp-bridge"],
+    "stdin": "[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"a\"},{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"b\"}]\r\n",
+    "answers": {
+      "none": {
+        "status": 200,
+        "type": "application/json",
+        "body": "[{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":1},{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}]"
+      }
+    }
+  },
+  {
+    "name": "a last line that has not ended, and an empty answer",
+    "args": ["acp-mcp-bridge"],
+    "stdin": "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/list\"}",
+    "answers": {
+      "tools/list": {
+        "status": 200,
+        "type": "application/json",
+        "body": " \n"
+      }
+    }
+  },
+  {
+    "name": "a bridge without its variables",
+    "args": ["acp-mcp-bridge"],
+    "isConfigured": false
+  },
+  {
+    "name": "a call prints a structured result once",
+    "args": ["acp-mcp-call", "task_status", "{\"taskId\":\"task-1\"}"],
+    "answers": {
+      "initialize": {
+        "status": 200,
+        "type": "application/json",
+        "session": "session-1",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"protocolVersion\":\"2025-06-18\"}}"
+      },
+      "tools/call": {
+        "status": 200,
+        "type": "application/json",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"structuredContent\":{\"taskId\":\"task-1\",\"status\":\"failed\"},\"content\":[{\"type\":\"text\",\"text\":\"{\\\"taskId\\\":\\\"task-1\\\",\\\"status\\\":\\\"failed\\\"}\"},{\"type\":\"text\",\"text\":\"The command failed.\"},{\"type\":\"image\",\"data\":\"aW1n\",\"mimeType\":\"image/png\"}],\"isError\":true}}"
+      }
+    }
+  },
+  {
+    "name": "a call reads its arguments from stdin",
+    "args": ["acp-mcp-call", "delegate_task", "-"],
+    "stdin": "{\"task\":\"say \\\"hi\\\"\",\r\n\"mode\":\"async\"}\r\n",
+    "answers": {
+      "initialize": {
+        "status": 200,
+        "type": "application/json",
+        "session": "session-1",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"protocolVersion\":\"2025-06-18\"}}"
+      },
+      "tools/call": {
+        "status": 200,
+        "type": "application/json",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"é\"}]}}"
+      }
+    }
+  },
+  {
+    "name": "a call answers the server's own requests",
+    "args": ["acp-mcp-call", "ask", "{}"],
+    "answers": {
+      "initialize": {
+        "status": 200,
+        "type": "application/json",
+        "session": "session-1",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"protocolVersion\":\"2025-06-18\"}}"
+      },
+      "tools/call": {
+        "status": 200,
+        "type": "text/event-stream; charset=utf-8",
+        "body": "data: {\"jsonrpc\":\"2.0\",\"id\":\"p\",\"method\":\"ping\"}\n\ndata: {\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"sampling/createMessage\",\"params\":{}}\n\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}\n\ndata: {\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"content\":[]}}\n\n"
+      }
+    }
+  },
+  {
+    "name": "a call of a server that opens no session",
+    "args": ["acp-mcp-call", "ask", "{}"],
+    "answers": {
+      "initialize": {
+        "status": 200,
+        "type": "application/json",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{}}"
+      },
+      "tools/call": {
+        "status": 200,
+        "type": "application/json",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"content\":[]}}"
+      }
+    }
+  },
+  {
+    "name": "a call that fails to open its session",
+    "args": ["acp-mcp-call", "ask", "{}"],
+    "answers": {
+      "initialize": {
+        "status": 200,
+        "type": "application/json",
+        "session": "session-1",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32000,\"message\":\"No\"}}"
+      }
+    }
+  },
+  {
+    "name": "a call that is refused",
+    "args": ["acp-mcp-call", "ask", "{}"],
+    "answers": {
+      "initialize": {
+        "status": 200,
+        "type": "application/json",
+        "session": "session-1",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"protocolVersion\":\"2025-06-18\"}}"
+      },
+      "tools/call": {
+        "status": 403
+      }
+    }
+  },
+  {
+    "name": "a call without an answer",
+    "args": ["acp-mcp-call", "ask", "{}"],
+    "answers": {
+      "initialize": {
+        "status": 200,
+        "type": "application/json",
+        "session": "session-1",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"protocolVersion\":\"2025-06-18\"}}"
+      },
+      "tools/call": {
+        "status": 202
+      }
+    }
+  },
+  {
+    "name": "a call without a tool",
+    "args": ["acp-mcp-call"]
+  },
+  {
+    "name": "a call without arguments",
+    "args": ["acp-mcp-call", "ask"]
+  },
+  {
+    "name": "a call whose arguments are no JSON",
+    "args": ["acp-mcp-call", "ask", "{task:1}"]
+  },
+  {
+    "name": "a call whose arguments are no object",
+    "args": ["acp-mcp-call", "ask", "[1]"]
+  },
+  {
+    "name": "a call without its variables",
+    "args": ["acp-mcp-call", "ask", "{}"],
+    "isConfigured": false
+  }
+]

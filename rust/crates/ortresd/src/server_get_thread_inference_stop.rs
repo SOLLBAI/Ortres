@@ -4,29 +4,22 @@
 //!
 //! Node handler (`apps/server/src/ws.ts:2651`):
 //! `inferenceStops.latest(input.threadId).pipe(Effect.map((stop) => ({ stop })))`.
-//! The stops it reads are recorded only by Node's `InferenceGateway`
-//! (`apps/server/src/inference/InferenceGateway.ts:261` calls `record`); no
-//! Rust code records stops today (`inference/inference_stops.rs` has no
-//! production recording site, and `AppState` holds no shared instance). A
-//! local Rust instance would therefore always answer `null` while Node may
-//! hold a stop — not the same answer. Per the issue's rule, every input is
-//! forwarded to Node (`is_valid_input` returns `false`) until Rust records
-//! stops through a shared instance. The handler below is kept for that day;
-//! the router does not call it yet.
+//! The gateway that stops replies records them. Beside Node that is Node's own
+//! (`apps/server/src/inference/InferenceGateway.ts`), so every input is forwarded to it. Without
+//! Node it is `inference/inference_gateway`, and `socket/direct.rs` answers from its stops.
 
 use serde_json::{Value, json};
 
 use crate::inference_stops::InferenceStops;
 
 /// Whether the payload is one this handler answers exactly as Node does.
-/// False for every input today: Node holds the only recorded stops.
+/// False for every input: beside Node, only Node knows the stops.
 pub fn is_valid_input(_payload: &Value) -> bool {
     false
 }
 
-/// Answers `server.getThreadInferenceStop` from a shared `InferenceStops`
-/// instance (`{ stop }`, `null` when nothing was recorded). Not yet wired:
-/// no Rust recording path populates the shared instance.
+/// Answers `server.getThreadInferenceStop` from the gateway's `InferenceStops`
+/// (`{ stop }`, `null` when nothing was recorded).
 pub async fn handler(payload: &Value, stops: &InferenceStops) -> Value {
     let thread_id = payload
         .get("threadId")
@@ -43,7 +36,7 @@ mod tests {
     use crate::inference_stops::InferenceStopReason;
 
     #[test]
-    fn all_inputs_forward_to_node_until_rust_records_stops() {
+    fn all_inputs_forward_to_node_beside_it() {
         assert!(!is_valid_input(&json!({ "threadId": "thread-1" })));
         assert!(!is_valid_input(&json!({ "threadId": " padded " })));
         assert!(!is_valid_input(&json!({ "threadId": "" })));
