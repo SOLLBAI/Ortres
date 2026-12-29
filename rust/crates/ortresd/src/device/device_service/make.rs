@@ -30,9 +30,10 @@ use super::{
     DeviceError, DeviceService, GetSettings, Hosts, InstallTool, MakeWithHostsInput, TestHost,
     UpdateSettings, text,
 };
+use crate::device::agent_device_launcher::ARGUMENT as LAUNCHER_ARGUMENT;
 use crate::device::agent_device_shim::{
-    agent_device_close_outcome, bind_agent_device_launcher, ensure_agent_device_shim,
-    prune_agent_device_launchers,
+    LauncherProgram, agent_device_close_outcome, bind_agent_device_launcher,
+    ensure_agent_device_shim, launcher_file, prune_agent_device_launchers,
 };
 use crate::device::agent_device_target::{agent_device_config_path, write_agent_device_config};
 use crate::device::device_host::{DeviceHost, DeviceHostError};
@@ -94,6 +95,8 @@ pub struct DeviceServiceServices {
     /// `ServerConfig.stateDir`.
     pub state_dir: PathBuf,
     pub process: HostProcess,
+    /// This executable, where it runs the agent-device launchers in place of Node.
+    pub own_launcher: Option<String>,
     pub home: String,
     pub runner: Arc<ProcessRunner>,
     /// `getSettings`: saved secrets are in their fields.
@@ -115,6 +118,7 @@ struct Shared {
     base_dir: String,
     state_dir: PathBuf,
     process: HostProcess,
+    own_launcher: Option<String>,
     home: String,
     runner: Arc<ProcessRunner>,
     get_settings: GetSettings,
@@ -338,12 +342,20 @@ impl Launchers {
             }
         };
         let folder = Path::new(launcher).parent().unwrap_or(Path::new(""));
-        let script = folder.join("agent-device-launcher.mjs");
+        let program = LauncherProgram {
+            node: &node,
+            own: shared.own_launcher.as_deref(),
+        };
+        let mut args = vec![launcher_file(folder, &program), "close".to_owned()];
+        if program.own.is_some() {
+            args.insert(0, LAUNCHER_ARGUMENT.to_owned());
+        }
+        let command = program.own.unwrap_or(program.node).to_owned();
         let mut environment = shared.process.environment.clone();
         environment.insert("ELECTRON_RUN_AS_NODE".to_owned(), "1".to_owned());
         let result = shared.runner.run(ProcessRunInput {
-            command: node,
-            args: vec![script.to_string_lossy().into_owned(), "close".to_owned()],
+            command,
+            args,
             cwd: None,
             spawn_cwd: None,
             timeout: Some("15 seconds".to_owned()),
@@ -384,9 +396,13 @@ impl AgentDeviceLaunchers for Launchers {
         let bind = async move {
             let (node, entry_path) = self.0.agent_cli().await?;
             let (state_dir, platform) = (self.0.state_dir(), &self.0.process.platform);
+            let program = LauncherProgram {
+                node: &node,
+                own: self.0.own_launcher.as_deref(),
+            };
             let target_args: Vec<&str> = target_args.iter().map(String::as_str).collect();
             // The unbound launcher stays current for agents that still call it with flags.
-            let bound = ensure_agent_device_shim(&entry_path, &state_dir, platform, &node)
+            let bound = ensure_agent_device_shim(&entry_path, &state_dir, platform, &program)
                 .and_then(|_| {
                     bind_agent_device_launcher(
                         &entry_path,
@@ -394,7 +410,7 @@ impl AgentDeviceLaunchers for Launchers {
                         &session,
                         &target_args,
                         platform,
-                        &node,
+                        &program,
                     )
                 });
             bound.map_err(|error| {
@@ -756,6 +772,7 @@ pub async fn make(services: DeviceServiceServices) -> Result<LiveDeviceService, 
         base_dir: services.base_dir,
         state_dir: services.state_dir,
         process: services.process,
+        own_launcher: services.own_launcher,
         home: services.home,
         runner: services.runner,
         get_settings: services.get_settings,
@@ -818,6 +835,7 @@ pub async fn make(services: DeviceServiceServices) -> Result<LiveDeviceService, 
         launchers: Some(Arc::new(Launchers(Arc::clone(&shared)))),
         eas_account: Some(eas_account),
         simlock_identity: Some(simlock_identity),
+        is_without_node: shared.own_launcher.is_some(),
     });
     let live = Arc::new(Live {
         shared,

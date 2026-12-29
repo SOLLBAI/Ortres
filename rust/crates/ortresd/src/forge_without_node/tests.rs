@@ -106,7 +106,10 @@ async fn a_reference_that_no_project_serves_forgets_nothing() {
     );
 }
 
-fn app(case: &Value) -> (Arc<AppSignIn>, Arc<Mutex<Value>>, Arc<Mutex<Vec<Value>>>) {
+/// The sign-in, the settings that it changes and the requests that it sent.
+type App = (Arc<AppSignIn>, Arc<Mutex<Value>>, Arc<Mutex<Vec<Value>>>);
+
+fn app(case: &Value) -> App {
     let sign_ins = match &case["session"] {
         Value::Null => json!({}),
         session => json!({ "github.com": session }),

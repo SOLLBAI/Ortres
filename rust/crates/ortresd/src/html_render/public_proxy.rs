@@ -10,6 +10,8 @@ use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use indexmap::IndexMap;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+#[cfg(windows)]
+use tokio::net::TcpSocket;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 use tokio::task::{AbortHandle, JoinSet};
@@ -46,6 +48,7 @@ const ATTEMPT_TIMEOUT: Duration = Duration::from_millis(250);
 const MAX_CONNECTIONS: usize = 128;
 /// `getaddrinfo` holds a blocking thread until it answers, and the whole process has few.
 const MAX_LOOKUPS: usize = 2;
+#[cfg(any(test, not(windows)))]
 const OWN_ADDRESSES_AGE: Duration = Duration::from_secs(1);
 
 fn in_v4(address: Ipv4Addr, (network, prefix): ([u8; 4], u32)) -> bool {
@@ -79,6 +82,19 @@ fn embedded_ipv4(address: Ipv6Addr) -> Option<Ipv4Addr> {
     Some(Ipv4Addr::new(a, b, c, d))
 }
 
+/// Each of `addresses` as [`is_local`] compares it with those of this machine, with the IPv4
+/// addresses that they carry.
+fn compared(addresses: &[IpAddr]) -> Vec<IpAddr> {
+    let forms = addresses.iter().flat_map(|address| {
+        let carried = match address {
+            IpAddr::V4(_) => None,
+            IpAddr::V6(address) => embedded_ipv4(*address).map(IpAddr::V4),
+        };
+        [Some(address.to_canonical()), carried]
+    });
+    forms.flatten().collect()
+}
+
 /// `isLocal`. As `net.BlockList` does, an IPv4-mapped address also meets the IPv4 rules.
 fn is_local(address: IpAddr, own: &[IpAddr]) -> bool {
     let canonical = address.to_canonical();
@@ -105,8 +121,9 @@ pub type FakeIpHosts = Arc<Mutex<IndexMap<String, String>>>;
 pub trait ProxyHost: Send + Sync + 'static {
     /// `dns.lookup(host, { all: true, verbatim: true })`.
     fn lookup(&self, host: String) -> BoxFuture<'static, io::Result<Vec<IpAddr>>>;
-    /// `os.networkInterfaces()`: every address this machine holds. An empty list refuses all.
-    fn own_addresses(&self) -> BoxFuture<'static, Vec<IpAddr>>;
+    /// `os.networkInterfaces()`: the addresses this machine holds, at least those of `asked`. An
+    /// empty list refuses all.
+    fn own_addresses(&self, asked: Vec<IpAddr>) -> BoxFuture<'static, Vec<IpAddr>>;
     fn connect(&self, address: SocketAddr) -> BoxFuture<'static, io::Result<TcpStream>>;
 }
 
@@ -127,9 +144,11 @@ async fn bounded_lookup(
 }
 
 /// When the machine's addresses were last read, and what they were.
+#[cfg(any(test, not(windows)))]
 type OwnAddresses = Arc<tokio::sync::Mutex<Option<(Instant, Vec<IpAddr>)>>>;
 
 /// One read serves every request for a while, and only one runs at a time.
+#[cfg(any(test, not(windows)))]
 async fn recent_addresses(
     last: OwnAddresses,
     read: impl FnOnce() -> Vec<IpAddr> + Send + 'static,
@@ -150,6 +169,38 @@ async fn recent_addresses(
     .unwrap_or_default()
 }
 
+/// Whether this machine may hold `address`: a socket can be given only such a one. Without
+/// `listen`, so that no firewall asks the user about it.
+#[cfg(windows)]
+fn may_be_held(address: IpAddr) -> bool {
+    /// This machine has no IPv6 at all.
+    const WSAEAFNOSUPPORT: i32 = 10047;
+    let socket = match address {
+        IpAddr::V4(_) => TcpSocket::new_v4(),
+        IpAddr::V6(_) => TcpSocket::new_v6(),
+    };
+    let given = socket.and_then(|socket| socket.bind(SocketAddr::new(address, 0)));
+    !given.is_err_and(|error| {
+        error.kind() == io::ErrorKind::AddrNotAvailable
+            || error.raw_os_error() == Some(WSAEAFNOSUPPORT)
+    })
+}
+
+/// Windows lists its addresses only to `unsafe` calls, or in `ipconfig`'s words in the language of
+/// the user. Loopback is in the answer, unless it cannot be told what this machine holds.
+#[cfg(windows)]
+fn held_among(asked: &[IpAddr]) -> Vec<IpAddr> {
+    let loopback = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    if !may_be_held(loopback) {
+        return Vec::new();
+    }
+    let held = asked
+        .iter()
+        .copied()
+        .filter(|address| may_be_held(*address));
+    std::iter::once(loopback).chain(held).collect()
+}
+
 impl ProxyHost for SystemProxyHost {
     fn lookup(&self, host: String) -> BoxFuture<'static, io::Result<Vec<IpAddr>>> {
         static LOOKUPS: LazyLock<Arc<Semaphore>> =
@@ -161,7 +212,13 @@ impl ProxyHost for SystemProxyHost {
         .boxed()
     }
 
-    fn own_addresses(&self) -> BoxFuture<'static, Vec<IpAddr>> {
+    #[cfg(windows)]
+    fn own_addresses(&self, asked: Vec<IpAddr>) -> BoxFuture<'static, Vec<IpAddr>> {
+        std::future::ready(held_among(&asked)).boxed()
+    }
+
+    #[cfg(not(windows))]
+    fn own_addresses(&self, _asked: Vec<IpAddr>) -> BoxFuture<'static, Vec<IpAddr>> {
         static LAST: LazyLock<OwnAddresses> = LazyLock::new(OwnAddresses::default);
         recent_addresses(Arc::clone(&LAST), || {
             ortres_shared::host_process::interface_addresses()
@@ -192,7 +249,7 @@ async fn public_addresses(
     let local = |own: &[IpAddr]| addresses.iter().any(|address| is_local(*address, own));
     // The fixed ranges first: what they refuse needs no list of this machine's addresses.
     if !local(&[]) {
-        let own = machine.own_addresses().await;
+        let own = machine.own_addresses(compared(&addresses)).await;
         // Not knowing what this machine holds is not knowing what is safe.
         if own.is_empty() {
             return None;

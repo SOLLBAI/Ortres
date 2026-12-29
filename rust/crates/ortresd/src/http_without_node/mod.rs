@@ -2,6 +2,7 @@
 //! `proxy.rs` asks [`Route::of`] for what no other module answers; what it does not name goes on to
 //! `without_node/web_app.rs`, which refuses it.
 
+pub mod live;
 mod opening;
 mod projects;
 mod threads;
@@ -18,6 +19,7 @@ use regex::Regex;
 use reqwest::Url;
 use serde_json::Value;
 
+use live::{Live, Rest};
 pub use opening::prove_launch_with;
 
 use crate::assets::asset_response::{AssetBody, AssetResponse};
@@ -37,7 +39,7 @@ type Refusal = Box<Response<Body>>;
 type Answer = Result<AssetResponse, Refusal>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ThreadRead {
+pub enum ThreadRead {
     Snapshot,
     Transcript,
     Bounded,
@@ -45,7 +47,7 @@ enum ThreadRead {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Kind {
+pub enum Kind {
     Descriptor,
     DesktopReadiness,
     Shell,
@@ -59,10 +61,16 @@ enum Kind {
 
 /// A request that this module answers.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Route(Kind);
+pub enum Route {
+    Live(Live),
+    Plain(Kind),
+}
 
 impl Route {
     pub fn of(method: &Method, path: &str) -> Option<Self> {
+        if let Some(live) = Live::of(method, path) {
+            return Some(Self::Live(live));
+        }
         let kind = if *method == Method::POST {
             match path {
                 "/api/projects/mutate" => Kind::MutateProject,
@@ -81,7 +89,7 @@ impl Route {
         } else {
             return None;
         };
-        Some(Self(kind))
+        Some(Self::Plain(kind))
     }
 
     /// `peer` is the connection's address.
@@ -92,10 +100,14 @@ impl Route {
         parts: Parts,
         body: Body,
     ) -> Response<Body> {
+        let kind = match self {
+            Self::Live(live) => return live.serve(state, peer, parts, Rest::Body(body)).await,
+            Self::Plain(kind) => kind,
+        };
         let head = parts.method == Method::HEAD;
         let accept_encoding = request_header(&parts.headers, "accept-encoding");
         let answer = match Request::read(parts, peer) {
-            Ok(request) => self.answer(state, request, body).await,
+            Ok(request) => kind.answer(state, request, body).await,
             Err(refusal) => Err(refusal),
         };
         // Off the async threads: a thread can hold many megabytes to compress.
@@ -115,19 +127,21 @@ impl Route {
             *refusal
         })
     }
+}
 
+impl Kind {
     async fn answer(self, state: &AppState, request: Request, body: Body) -> Answer {
-        match self.0 {
-            Kind::Descriptor => opening::descriptor().await,
-            Kind::DesktopReadiness => Ok(opening::readiness(&request.url)),
-            Kind::Shell => threads::shell(&request).await,
-            Kind::Thread(id, read) => threads::thread(&request, &id, read).await,
-            Kind::Projects => projects::snapshot(&request).await,
-            Kind::MutateProject => projects::mutate(&request, body).await,
-            Kind::PullRequestDiff => {
+        match self {
+            Self::Descriptor => opening::descriptor().await,
+            Self::DesktopReadiness => Ok(opening::readiness(&request.url)),
+            Self::Shell => threads::shell(&request).await,
+            Self::Thread(id, read) => threads::thread(&request, &id, read).await,
+            Self::Projects => projects::snapshot(&request).await,
+            Self::MutateProject => projects::mutate(&request, body).await,
+            Self::PullRequestDiff => {
                 projects::pull_request_diff(state.pull_requests.as_deref(), &request, body).await
             }
-            Kind::Upload => uploads::store(state.assets.as_deref(), &request, body).await,
+            Self::Upload => uploads::store(state.assets.as_deref(), &request, body).await,
         }
     }
 }
@@ -281,7 +295,10 @@ mod tests {
 
     #[test]
     fn names_only_the_requests_it_answers() {
-        let of = |method: Method, path: &str| Route::of(&method, path).map(|route| route.0);
+        let of = |method: Method, path: &str| match Route::of(&method, path) {
+            Some(Route::Plain(kind)) => Some(kind),
+            Some(Route::Live(_)) | None => None,
+        };
         assert_eq!(
             of(Method::HEAD, "/.well-known/t3/environment"),
             Some(Kind::Descriptor)

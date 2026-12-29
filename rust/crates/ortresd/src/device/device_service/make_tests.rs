@@ -126,6 +126,7 @@ pub(super) fn services(state_dir: &Path, settings: Value) -> DeviceServiceServic
             platform: "linux".to_owned(),
             environment: HashMap::new(),
         },
+        own_launcher: None,
         home: state.clone(),
         runner: Arc::new(process_runner::make(
             unexpected(),
@@ -210,6 +211,31 @@ async fn test_connection_preserves_guidance_across_the_wire() {
         assert!(!message.contains(private));
         live.close().await;
     }
+    })
+    .await;
+}
+
+/// Two names for one machine must not become two hosts, so its own summary is the answer.
+#[tokio::test]
+async fn test_connection_to_this_machine_answers_with_its_own_summary() {
+    in_time(async {
+        let directory = tempfile::tempdir().unwrap();
+        let mut services = services(directory.path(), json!({}));
+        services.ssh.ssh.spawner = spawner(|_, args| {
+            assert!(args.iter().any(|arg| arg == "-G"), "{args:?}");
+            Ok(output(0, "hostname 127.0.0.1\nport 22\n", ""))
+        });
+        let live = live(services).await;
+        let config = SshDeviceHostConfig {
+            id: "probe".to_owned(),
+            label: "Probe test".to_owned(),
+            target: "probe.test".to_owned(),
+            identity_file: None,
+            port: None,
+        };
+        let answer = live.service().test_host(config).await.unwrap();
+        assert_eq!(answer, summary("local", "local", "Test server", &[]));
+        live.close().await;
     })
     .await;
 }
@@ -431,6 +457,12 @@ async fn an_expo_host_stops_its_sessions_when_its_settings_change_and_when_the_s
 
 #[tokio::test]
 async fn launchers_install_the_agent_cli_and_end_their_session_through_it() {
+    launch_and_close(None).await;
+    launch_and_close(Some("ortresd-fixture")).await;
+}
+
+/// `own` runs the launchers in place of Node.
+async fn launch_and_close(own: Option<&str>) {
     in_time(async {
         let directory = tempfile::tempdir().unwrap();
         let commands: Arc<Mutex<Vec<(String, Vec<String>)>>> = Arc::default();
@@ -449,6 +481,7 @@ async fn launchers_install_the_agent_cli_and_end_their_session_through_it() {
         });
         let settings = json!({ "enableDeviceSupport": true });
         let mut services = services(directory.path(), settings);
+        services.own_launcher = own.map(str::to_owned);
         services.runner = Arc::new(process_runner::make(runner, "linux", HashMap::new(), None));
         let phone = json!({
             "id": "phone",
@@ -476,7 +509,11 @@ async fn launchers_install_the_agent_cli_and_end_their_session_through_it() {
         let session = agent_device_session("thread", "local", "phone");
         let folder = directory.path().join("device/targets").join(session);
         assert_eq!(Path::new(&launcher).parent().unwrap(), folder);
-        let script = folder.join("agent-device-launcher.mjs");
+        let script = match own {
+            Some(_) => "agent-device-launcher.json",
+            None => "agent-device-launcher.mjs",
+        };
+        let script = folder.join(script);
         assert!(
             std::fs::read_to_string(&script)
                 .unwrap()
@@ -493,9 +530,11 @@ async fn launchers_install_the_agent_cli_and_end_their_session_through_it() {
         assert_eq!(commands.len(), 2);
         assert_eq!(commands[0].0, "npm");
         let (command, args) = &commands[1];
-        assert_eq!(command, "node-fixture");
-        assert_eq!(Path::new(&args[0]), script);
-        assert_eq!(args[1..], ["close"]);
+        assert_eq!(command, own.unwrap_or("node-fixture"));
+        let script = script.to_string_lossy();
+        let helper = own.map(|_| "__agent-device-launcher");
+        let expected: Vec<&str> = helper.into_iter().chain([&*script, "close"]).collect();
+        assert_eq!(*args, expected);
         live.close().await;
     })
     .await;

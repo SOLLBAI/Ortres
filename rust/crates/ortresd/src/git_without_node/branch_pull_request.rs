@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use serde_json::{Value, json};
 
 use super::pull_request_lookup::{Asked, Lookup, RepositoryKeys, state_of};
-use super::pull_request_status::{Refresh, real_path, status_pr};
+use super::pull_request_status::{GitState, Refresh, real_path, status_pr};
 use super::{Answer, Server, text};
 use crate::git_run_stacked_action::StepError;
 use crate::git_stacked_pull_request::PullRequests;
@@ -83,9 +83,8 @@ impl PullRequests {
     }
 
     /// The repositories the lookup should have been about, read again.
-    async fn keys_now(&self, asked: &Asked, lookup: &Lookup) -> RepositoryKeys {
-        let looked_up = lookup.head.context.remote_name.as_ref();
-        let remote = match looked_up.or(asked.remote_name.as_ref()) {
+    async fn keys_now(&self, asked: &Asked, remote: Option<&String>) -> RepositoryKeys {
+        let remote = match remote {
             Some(remote) => Some(remote.clone()),
             None => {
                 let key = format!("branch.{}.remote", asked.branch);
@@ -102,10 +101,17 @@ fn can_verify(looked_up: &RepositoryKeys, now: &RepositoryKeys) -> bool {
         || looked_up.target.is_some() && now.target.is_none())
 }
 
-/// `branchPullRequest` always reads Git anew here, so `freshGitState` and `confirmTerminal` of
-/// Node, which are about the seconds that it remembers a branch and its remotes, say nothing.
+/// The lookup may have used a fork instead of the saved upstream.
+fn remote_of<'a>(asked: &'a Asked, lookup: &'a Lookup) -> Option<&'a String> {
+    let looked_up = lookup.head.context.remote_name.as_ref();
+    looked_up.or(asked.remote_name.as_ref())
+}
+
+#[derive(Clone, Copy)]
 struct Options {
     refresh: bool,
+    /// Reads Git again instead of what it said in the last minutes.
+    fresh_git_state: bool,
     includes_head_repository: bool,
 }
 
@@ -116,10 +122,21 @@ impl Server {
         branch: &str,
         options: Options,
     ) -> Result<Option<(PullRequests, ChangeRequest)>, StepError> {
-        let _turn = self.branch_lookups.lock().await;
-        let checkout = self.pull_requests_at(&real_path(cwd).await);
+        let cwd = &real_path(cwd).await;
+        let checkout = self.pull_requests_at(cwd);
         let checkout = checkout.map_err(|error| uncertain(cwd, &error))?;
-        let Some(asked) = checkout.asked_for(branch).await? else {
+        let lookups = &self.pull_requests;
+        let epoch = lookups.epoch(cwd);
+        let known = (lookups.git_state(cwd, branch)).filter(|_| !options.fresh_git_state);
+        let mut git = match known {
+            Some(known) => known,
+            None => {
+                let read = GitState::of(checkout.asked_for(branch).await?);
+                lookups.keep_git_state(cwd, branch, epoch, read.clone());
+                read
+            }
+        };
+        let Some(asked) = git.asked.clone() else {
             return Ok(None);
         };
         let refresh = if options.refresh {
@@ -127,16 +144,25 @@ impl Server {
         } else {
             Refresh::Nothing
         };
-        let lookups = &self.pull_requests;
         let mut lookup = lookups.look_up(&checkout, &asked, refresh).await?;
-        let now = checkout.keys_now(&asked, &lookup).await;
+        let remote = remote_of(&asked, &lookup);
+        let now = match git.keys.take() {
+            Some((of, keys)) if of.as_ref() == remote => keys,
+            _ => {
+                let keys = checkout.keys_now(&asked, remote).await;
+                git.keys = Some((remote.cloned(), keys.clone()));
+                lookups.keep_git_state(cwd, branch, epoch, git);
+                keys
+            }
+        };
         if !can_verify(&lookup.head.keys, &now) {
             let detail = format!("Repository identity for {branch} could not be verified.");
             return Err(uncertain(&checkout.git.cwd, &detail));
         }
         if lookup.head.keys != now {
             lookup = lookups.look_up(&checkout, &asked, Refresh::Found).await?;
-            if lookup.head.keys != checkout.keys_now(&asked, &lookup).await {
+            let now = checkout.keys_now(&asked, remote_of(&asked, &lookup)).await;
+            if lookup.head.keys != now {
                 let detail =
                     format!("Repository identity for {branch} changed during pull request lookup.");
                 return Err(uncertain(&checkout.git.cwd, &detail));
@@ -157,8 +183,10 @@ impl Server {
     pub(super) async fn branch_to_clean_up(&self, cwd: &str, branch: &str) -> Answer {
         let options = Options {
             refresh: true,
+            fresh_git_state: true,
             includes_head_repository: true,
         };
+        let _turn = self.branch_lookups.acquire().await;
         let found = self.of_branch(cwd, branch, options).await;
         let found = found.map_err(|error| error.message)?;
         Ok(found.map_or(Value::Null, |(_, latest)| {
@@ -173,11 +201,26 @@ impl Server {
 
     /// `orchestrationBranchPullRequest`: an error is an answer, by which a sweep decides.
     pub(super) async fn branch_pull_request(&self, input: &Value) -> Answer {
+        let (cwd, branch) = (text(input, "cwd")?, text(input, "branch")?);
         let options = Options {
             refresh: input["refresh"] == true,
+            fresh_git_state: input["refresh"] == true || input["freshGitState"] == true,
             includes_head_repository: false,
         };
-        let found = (self.of_branch(text(input, "cwd")?, text(input, "branch")?, options)).await;
+        let _turn = self.branch_lookups.acquire().await;
+        let mut found = self.of_branch(cwd, branch, options).await;
+        // A thread settles by it, so the branch must still be the one that ended.
+        if !options.fresh_git_state
+            && input["confirmTerminal"] != false
+            && let Ok(Some((_, latest))) = &found
+            && state_of(latest) != "open"
+        {
+            let options = Options {
+                fresh_git_state: true,
+                ..options
+            };
+            found = self.of_branch(cwd, branch, options).await;
+        }
         Ok(match found {
             Ok(None) => json!({ "value": null }),
             Ok(Some((checkout, latest))) => {

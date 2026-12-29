@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use pretty_assertions::assert_eq;
@@ -15,6 +16,12 @@ use super::headless_chrome::{
 };
 use super::page::{inline_local_images, reject_viewport_height};
 use super::*;
+use crate::preview::preview_browser::tests::{
+    browser_archive, host_executable_name, host_platform,
+};
+use crate::preview::preview_browser::{
+    PreviewBrowser, PreviewBrowserOptions, PreviewBrowserRelease, make_preview_browser,
+};
 
 const PNG_BYTES: [u8; 8] = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
@@ -280,11 +287,26 @@ impl Home {
 
     pub fn path(&self, name: &str) -> PathBuf {
         // `open` compares resolved paths, and a temporary folder can sit behind a link.
-        self.directory.path().canonicalize().unwrap().join(name)
+        let folder = self.directory.path().canonicalize().unwrap();
+        // A page's path may not have the form that Windows resolves to.
+        let folder = ortres_fs::metadata::strip_verbatim(folder.to_str().unwrap());
+        Path::new(&folder).join(name)
     }
 
     pub fn render(&self, chrome: Arc<FakeChrome>, installed: bool) -> HtmlRender {
+        HtmlRender::new(self.input(chrome, installed))
+    }
+
+    /// Of a server without Node.
+    pub fn render_alone(&self, chrome: FakeChrome, own_browser: OwnBrowser) -> HtmlRender {
         HtmlRender::new(HtmlRenderInput {
+            own_browser: Some(own_browser),
+            ..self.input(Arc::new(chrome), false)
+        })
+    }
+
+    fn input(&self, chrome: Arc<FakeChrome>, installed: bool) -> HtmlRenderInput {
+        HtmlRenderInput {
             attachments_dir: self.path("attachments"),
             server_dirs: ServerDirs {
                 state_dir: self.directory.path().to_path_buf(),
@@ -295,9 +317,10 @@ impl Home {
             installed: Arc::new(move || {
                 async move { installed.then(|| "chrome-headless-shell".to_owned()) }.boxed()
             }),
+            own_browser: None,
             chrome,
             proxy_host: Arc::new(public_proxy::SystemProxyHost),
-        })
+        }
     }
 
     pub fn stored(&self) -> Vec<PathBuf> {
@@ -397,7 +420,6 @@ async fn publishes_the_measured_heights_by_width() {
     assert_eq!(heights.last(), Some(&(1144.0, 100.0)));
 }
 
-#[cfg(unix)] // Page files are only read on unix; the tools stay with Node on Windows.
 #[tokio::test]
 async fn publishes_a_page_from_an_html_file_as_a_snapshot_that_path_calls_recover() {
     let home = Home::new();
@@ -448,7 +470,6 @@ async fn publishes_a_page_from_an_html_file_as_a_snapshot_that_path_calls_recove
     assert_eq!(home.take(&page(json!(file), Value::Null)), None);
 }
 
-#[cfg(unix)] // Page files are only read on unix; the tools stay with Node on Windows.
 #[tokio::test]
 async fn refuses_anything_but_a_regular_singly_linked_html_file_of_at_most_25_mib() {
     let home = Home::new();
@@ -508,6 +529,127 @@ async fn refuses_an_html_symlink_to_another_file() {
     assert!(matches!(error, Err(HtmlRenderError::File { .. })));
 }
 
+/// What `cmd` makes of `command`, for links that need no privilege.
+#[cfg(windows)]
+fn cmd(command: &[&str]) {
+    let made = std::process::Command::new("cmd")
+        .arg("/c")
+        .args(command)
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{command:?}: {made:?}");
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn refuses_the_other_names_that_windows_has_for_files() {
+    let home = Home::new();
+    let render = home.render(Arc::default(), false);
+    let page = "<!doctype html><p>page</p>";
+    let write = |name: &str| {
+        let path = home.path(name);
+        std::fs::write(&path, page).unwrap();
+        path.to_str().unwrap().to_owned()
+    };
+    let file = write("page.html");
+    let secret = write("secrets/page.html");
+    let database = write("statev2.sqlite.html");
+    // Its short name, where the drive keeps those, ends in .HTM.
+    write("longer-name.html5");
+    std::fs::write(home.path("notes.txt:page.html"), page).unwrap();
+    let junction = home.path("junction");
+    let junction = junction.to_str().unwrap();
+    cmd(&[
+        "mklink",
+        "/J",
+        junction,
+        home.path("secrets").to_str().unwrap(),
+    ]);
+
+    let drive = file.replace('\\', "/");
+    assert!(
+        publish(&render, &home, HtmlRenderSource::Path(drive), "X", 200)
+            .await
+            .is_ok()
+    );
+    for refused in [
+        format!(r"\\?\{file}"),
+        format!(r"\\.\{file}"),
+        format!(r"\\localhost\{}", file.replacen(':', "$", 1)),
+        format!("{file}::$DATA"),
+        format!("{file}:other.html"),
+        format!("{file}."),
+        format!("{file} "),
+        file.replacen(r":\", ":", 1),
+        home.path("notes.txt:page.html")
+            .to_str()
+            .unwrap()
+            .to_owned(),
+        home.path("NUL.html").to_str().unwrap().to_owned(),
+        home.path("CON.html").to_str().unwrap().to_owned(),
+        home.path("LONGER~1.HTM").to_str().unwrap().to_owned(),
+        r"\\.\pipe\page.html".to_owned(),
+        format!(r"{junction}\page.html"),
+        secret.to_uppercase(),
+        secret.replacen("secrets", r"attachments\..\SECRETS", 1),
+        database,
+    ] {
+        let source = HtmlRenderSource::Path(refused.clone());
+        let error = publish(&render, &home, source, "X", 200).await;
+        assert!(
+            matches!(error, Err(HtmlRenderError::File { .. })),
+            "{refused}"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn reads_a_page_through_a_short_name_or_a_junction() {
+    let home = Home::new();
+    let render = home.render(Arc::default(), false);
+    let folder = home.path("a longer folder name");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("page.html"), "<!doctype html><p>page</p>").unwrap();
+    let junction = home.path("junction");
+    cmd(&[
+        "mklink",
+        "/J",
+        junction.to_str().unwrap(),
+        folder.to_str().unwrap(),
+    ]);
+    let mut pages = vec![junction.join("page.html")];
+    let short = home.path("ALONGE~1").join("page.html");
+    // Not every drive keeps short names.
+    if short.exists() {
+        pages.push(short);
+    }
+    for page in pages {
+        let published = publish(&render, &home, path_source(&page), "X", 200).await;
+        assert!(published.is_ok(), "{}", page.display());
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn inlines_no_image_of_a_share_or_of_another_stream() {
+    let directory = TempDir::new().unwrap();
+    let image = file(&directory, "shot.png", &PNG_BYTES);
+    let stream = format!("{image}:other.png");
+    std::fs::write(&stream, PNG_BYTES).unwrap();
+    // The first slash is one of a path on this drive, which Windows reads as a share.
+    let share = format!(r"/\localhost\{}", image.replacen(':', "$", 1));
+    let paths = vec![stream, share];
+    let page: String = paths
+        .iter()
+        .map(|path| format!("<img src=\"{path}\">"))
+        .collect();
+    assert_eq!(
+        prepare(&page),
+        Err(HtmlRenderError::ImagesNotFound { paths })
+    );
+}
+
 #[tokio::test]
 async fn removes_the_page_when_publishing_is_interrupted() {
     let home = Home::new();
@@ -563,5 +705,112 @@ async fn leaves_a_preview_without_a_browser_to_node() {
     let home = Home::new();
     let render = home.render(Arc::default(), false);
     let preview = render.preview(inline_source("<p>x</p>"), None, None).await;
-    assert_eq!(preview, Err(PreviewError::NoBrowser));
+    assert_eq!(preview, Err(PreviewError::ForNode));
+}
+
+/// Serves `body` to every request on this machine, and counts them.
+async fn serve_archive(status: &'static str, body: Vec<u8>) -> (String, Arc<AtomicUsize>) {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/browser.zip", listener.local_addr().unwrap());
+    let requests = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&requests);
+    tokio::spawn(async move {
+        while let Ok((mut connection, _)) = listener.accept().await {
+            counted.fetch_add(1, Ordering::SeqCst);
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                match connection.read_u8().await {
+                    Ok(byte) => request.push(byte),
+                    Err(_) => break,
+                }
+            }
+            let head = format!(
+                "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = connection.write_all(head.as_bytes()).await;
+            let _ = connection.write_all(&body).await;
+            let _ = connection.shutdown().await;
+        }
+    });
+    (url, requests)
+}
+
+/// An installer of the made-up browser at `url`, over the client that a real download uses.
+fn installer(home: &Home, url: String, archive: &[u8], sha256: String) -> PreviewBrowser {
+    make_preview_browser(PreviewBrowserOptions {
+        base_dir: home.directory.path().to_owned(),
+        release: Some(PreviewBrowserRelease {
+            version: "1.2.3".to_owned(),
+            platform: "fixture".to_owned(),
+            url,
+            bytes: archive.len() as u64,
+            sha256,
+        }),
+        wait: None,
+    })
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    hex::encode(<sha2::Sha256 as sha2::Digest>::digest(bytes))
+}
+
+fn made_up_archive() -> Vec<u8> {
+    browser_archive(host_executable_name(host_platform()))
+}
+
+#[tokio::test]
+async fn without_node_installs_a_browser_once_for_the_first_preview() {
+    let home = Home::new();
+    let archive = made_up_archive();
+    let (url, requests) = serve_archive("200 OK", archive.clone()).await;
+    let browser = installer(&home, url, &archive, sha256(&archive));
+    let render = home.render_alone(
+        FakeChrome::default(),
+        OwnBrowser::new(browser.clone(), String::new()),
+    );
+    assert_eq!(browser.installed().await, None);
+    for _ in 0..2 {
+        let preview = render.preview(inline_source("<p>x</p>"), None, None).await;
+        assert_eq!(preview.unwrap().screenshot.content_height, 900);
+    }
+    let executable = browser.installed().await.unwrap();
+    assert_eq!(std::fs::read(executable).unwrap(), b"#!/bin/sh\n");
+    assert_eq!(requests.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn without_node_starts_no_browser_that_is_not_the_pinned_one() {
+    let archive = made_up_archive();
+    let mut changed = archive.clone();
+    changed[60] ^= 1;
+    for (status, body, reason) in [
+        ("200 OK", changed, "failed its size or SHA-256 check"),
+        (
+            "200 OK",
+            archive[1..].to_vec(),
+            "did not match the pinned release",
+        ),
+        (
+            "404 Not Found",
+            archive.clone(),
+            "The download from storage.googleapis.com failed",
+        ),
+    ] {
+        let home = Home::new();
+        let (url, _) = serve_archive(status, body).await;
+        let browser = installer(&home, url, &archive, sha256(&archive));
+        let render = home.render_alone(
+            FakeChrome::default(),
+            OwnBrowser::new(browser.clone(), String::new()),
+        );
+        let preview = render.preview(inline_source("<p>x</p>"), None, None).await;
+        let Err(PreviewError::Install(error)) = preview else {
+            panic!("a browser was started: {preview:?}");
+        };
+        assert!(error.message().contains(reason), "{}", error.message());
+        assert_eq!(browser.installed().await, None);
+    }
 }

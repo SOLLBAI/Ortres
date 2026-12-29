@@ -15,6 +15,7 @@ fn render(directory: &TempDir) -> HtmlRender {
     let executable = std::env::var("ORTRES_TEST_HEADLESS_SHELL")
         .expect("ORTRES_TEST_HEADLESS_SHELL names no browser");
     let path = |name: &str| directory.path().join(name);
+    let own = executable.clone();
     HtmlRender::new(HtmlRenderInput {
         attachments_dir: path("attachments"),
         server_dirs: ServerDirs {
@@ -26,6 +27,13 @@ fn render(directory: &TempDir) -> HtmlRender {
         installed: Arc::new(move || {
             let executable = executable.clone();
             async move { Some(executable) }.boxed()
+        }),
+        own_browser: Some(OwnBrowser {
+            executable: Arc::new(move || {
+                let executable = own.clone();
+                async move { Ok(executable) }.boxed()
+            }),
+            diagnose: Arc::new(|_| async { None }.boxed()),
         }),
         chrome: Arc::new(Chrome),
         proxy_host: Arc::new(public_proxy::SystemProxyHost),

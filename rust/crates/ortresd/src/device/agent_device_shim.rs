@@ -10,7 +10,9 @@
 //! is injected. The launcher template is carried verbatim.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use super::agent_device_launcher::{ARGUMENT, Bound};
 
 /// `SHIM_DIR`.
 pub const SHIM_DIR: &str = "device/bin";
@@ -257,20 +259,85 @@ child.on("exit", code => {{ process.exitCode = code ?? 1; }});
     )
 }
 
+/// What runs a launcher.
+#[derive(Debug, Clone, Copy)]
+pub struct LauncherProgram<'a> {
+    /// Node, which agent-device runs in.
+    pub node: &'a str,
+    /// This executable, where it runs the launcher itself instead of a JavaScript file.
+    pub own: Option<&'a str>,
+}
+
+/// The file in `dir` that a launcher program reads.
+pub fn launcher_file(dir: &Path, program: &LauncherProgram<'_>) -> String {
+    let name = match program.own {
+        Some(_) => "agent-device-launcher.json",
+        None => "agent-device-launcher.mjs",
+    };
+    dir.join(name).to_string_lossy().into_owned()
+}
+
+fn write_own_launcher(
+    dir: &Path,
+    launcher_path: &str,
+    bound: &Bound,
+    platform: &str,
+    own: &str,
+) -> std::io::Result<String> {
+    std::fs::write(launcher_path, serde_json::to_vec(bound)?)?;
+    if platform == "win32" {
+        let script_path = dir.join("agent-device.cmd");
+        std::fs::write(
+            &script_path,
+            format!(
+                "@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nif not exist \"{own}\" (echo {STALE_RUNTIME} 1>&2 & exit /b 1)\r\n\"{own}\" {ARGUMENT} \"{launcher_path}\" %*\r\n"
+            ),
+        )?;
+        return Ok(script_path.to_string_lossy().into_owned());
+    }
+    let script_path = dir.join("agent-device").to_string_lossy().into_owned();
+    let script = format!(
+        "#!/bin/sh\n[ -x {own} ] || {{ echo {stale} >&2; exit 1; }}\nexec {own} {ARGUMENT} {launcher} \"$@\"\n",
+        own = quote_shell(own),
+        stale = quote_shell(STALE_RUNTIME),
+        launcher = quote_shell(launcher_path),
+    );
+    std::fs::write(&script_path, script)?;
+    make_executable(&script_path);
+    Ok(script_path)
+}
+
+fn make_executable(path: &str) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755));
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
 /// Writes a launcher into `dir` and returns the executable agents run.
 pub fn write_launcher(
     dir: &str,
     entry_path: &str,
     bound_args: &[&str],
     platform: &str,
-    node: &str,
+    program: &LauncherProgram<'_>,
 ) -> Result<String, String> {
     std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
     let dir_path = PathBuf::from(dir);
-    let launcher_path = dir_path
-        .join("agent-device-launcher.mjs")
-        .to_string_lossy()
-        .into_owned();
+    let launcher_path = launcher_file(&dir_path, program);
+    let node = program.node;
+    if let Some(own) = program.own {
+        let bound = Bound {
+            node: node.to_owned(),
+            entry: entry_path.to_owned(),
+            args: bound_args.iter().map(|arg| (*arg).to_owned()).collect(),
+        };
+        let written = write_own_launcher(&dir_path, &launcher_path, &bound, platform, own);
+        return written.map_err(|error| error.to_string());
+    }
     std::fs::write(
         &launcher_path,
         launcher_source(node, entry_path, bound_args),
@@ -296,11 +363,7 @@ pub fn write_launcher(
         quote_shell(&launcher_path),
     );
     std::fs::write(&script_path, script).map_err(|error| error.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o755));
-    }
+    make_executable(&script_path);
     Ok(script_path)
 }
 
@@ -309,13 +372,13 @@ pub fn ensure_agent_device_shim(
     entry_path: &str,
     state_dir: &str,
     platform: &str,
-    node: &str,
+    program: &LauncherProgram<'_>,
 ) -> Result<String, String> {
     let shim_dir = PathBuf::from(state_dir)
         .join(SHIM_DIR)
         .to_string_lossy()
         .into_owned();
-    write_launcher(&shim_dir, entry_path, &[], platform, node)?;
+    write_launcher(&shim_dir, entry_path, &[], platform, program)?;
     Ok(shim_dir)
 }
 
@@ -329,14 +392,14 @@ pub fn bind_agent_device_launcher(
     session: &str,
     target_args: &[&str],
     platform: &str,
-    node: &str,
+    program: &LauncherProgram<'_>,
 ) -> Result<String, String> {
     let dir = PathBuf::from(state_dir)
         .join(TARGETS_DIR)
         .join(session)
         .to_string_lossy()
         .into_owned();
-    write_launcher(&dir, entry_path, target_args, platform, node)
+    write_launcher(&dir, entry_path, target_args, platform, program)
 }
 
 /// Removes the bound launchers of agent-device sessions not in `live`.
@@ -379,6 +442,50 @@ pub fn agent_device_close_outcome(
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    fn node(node: &str) -> LauncherProgram<'_> {
+        LauncherProgram { node, own: None }
+    }
+
+    #[test]
+    fn its_own_launcher_starts_no_script_file() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let dir = directory.path().to_string_lossy().into_owned();
+        let write = |node, own, platform| {
+            let own = Some(own);
+            let program = LauncherProgram { node, own };
+            write_launcher(&dir, "/entry.mjs", &["--udid", "a b"], platform, &program)
+        };
+        let file = directory.path().join("agent-device-launcher.json");
+        let script = write("/opt/node", "/opt/it's/ortresd", "linux").expect("sh");
+        assert_eq!(
+            std::fs::read_to_string(script).expect("read"),
+            format!(
+                "#!/bin/sh\n[ -x {own} ] || {{ echo '{STALE_RUNTIME}' >&2; exit 1; }}\nexec {own} \
+                 __agent-device-launcher {} \"$@\"\n",
+                quote_shell(&file.to_string_lossy()),
+                own = r#"'/opt/it'"'"'s/ortresd'"#,
+            )
+        );
+        let bound: Bound =
+            serde_json::from_slice(&std::fs::read(&file).expect("file")).expect("json");
+        assert_eq!(
+            bound,
+            Bound {
+                node: "/opt/node".to_owned(),
+                entry: "/entry.mjs".to_owned(),
+                args: vec!["--udid".to_owned(), "a b".to_owned()],
+            }
+        );
+        let script = write(r"C:\node.exe", r"C:\ortresd.exe", "win32").expect("cmd");
+        let script = std::fs::read_to_string(script).expect("read");
+        let last = format!(
+            "\"C:\\ortresd.exe\" __agent-device-launcher \"{}\" %*\r\n",
+            file.display()
+        );
+        assert!(script.ends_with(&last), "{script}");
+        assert!(!directory.path().join("agent-device-launcher.mjs").exists());
+    }
 
     // TS branches (no TS test exists): shell quoting, launcher source, shim writes, close outcomes
     #[test]
@@ -432,7 +539,7 @@ mod tests {
             "/entry.mjs",
             &["--udid", "booted"],
             "linux",
-            "/opt/node",
+            &node("/opt/node"),
         )
         .expect("write");
         assert!(script.ends_with("agent-device"), "{script}");
@@ -450,7 +557,7 @@ mod tests {
             "/entry.mjs",
             &[],
             "win32",
-            r"C:\node.exe",
+            &node(r"C:\node.exe"),
         )
         .expect("write cmd");
         assert!(cmd.ends_with("agent-device.cmd"), "{cmd}");
@@ -464,8 +571,9 @@ mod tests {
     fn ensure_bind_and_prune_launchers() {
         let directory = tempfile::tempdir().expect("tempdir");
         let state_dir = directory.path().to_string_lossy().into_owned();
-        let shim_dir = ensure_agent_device_shim("/entry.mjs", &state_dir, "linux", "/opt/node")
-            .expect("ensure");
+        let shim_dir =
+            ensure_agent_device_shim("/entry.mjs", &state_dir, "linux", &node("/opt/node"))
+                .expect("ensure");
         assert!(shim_dir.ends_with("device/bin"), "{shim_dir}");
         assert!(
             std::path::Path::new(&shim_dir)
@@ -479,7 +587,7 @@ mod tests {
             "sess-1",
             &["--udid", "booted"],
             "linux",
-            "/opt/node",
+            &node("/opt/node"),
         )
         .expect("bind");
         assert!(bound.ends_with("agent-device"), "{bound}");

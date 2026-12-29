@@ -398,6 +398,11 @@ pub async fn answer_internal(tag: &str, payload: Value) -> Result<Value, Failure
     answer_node(devices, tag, payload).await
 }
 
+/// `device.testHost` without Node: the service knows this machine too, and words every failure.
+pub async fn test_host(payload: Value) -> Result<Value, Failure> {
+    answer_internal("internal.devices.testHost", payload).await
+}
+
 /// Where the hub proxy sends requests for a ready host.
 fn hub_access(host_id: &str, ready: &DeviceHostReady) -> Value {
     let mut hub = json!({ "origin": ready.hub.origin });

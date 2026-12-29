@@ -42,7 +42,7 @@ impl ProxyHost for Machine {
         async move { Ok(addresses) }.boxed()
     }
 
-    fn own_addresses(&self) -> BoxFuture<'static, Vec<IpAddr>> {
+    fn own_addresses(&self, _asked: Vec<IpAddr>) -> BoxFuture<'static, Vec<IpAddr>> {
         self.own_asked.fetch_add(1, Ordering::SeqCst);
         let own = self.own.clone();
         async move { own }.boxed()
@@ -178,6 +178,55 @@ async fn refuses_every_address_this_machine_holds_even_a_public_one() {
     let proxy = public_proxy(Machine::new(&[], nowhere())).await.unwrap();
     let (code, _) = connect_through(proxy.port, &ipv4_target("1.1.1.1", 80)).await;
     assert_eq!(code, 2);
+}
+
+#[test]
+fn asks_about_every_form_of_an_address() {
+    let addresses = [
+        "1.1.1.1",
+        "::ffff:203.0.114.7",
+        "64:ff9b::cb00:7207",
+        "2002:cb00:7207::1",
+        "2a00:1450::7",
+    ];
+    let addresses: Vec<IpAddr> = addresses.iter().map(|text| text.parse().unwrap()).collect();
+    let asked: Vec<String> = compared(&addresses)
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        asked,
+        [
+            "1.1.1.1",
+            "203.0.114.7",
+            "64:ff9b::cb00:7207",
+            "203.0.114.7",
+            "2002:cb00:7207::1",
+            "203.0.114.7",
+            "2a00:1450::7",
+        ]
+    );
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn knows_the_addresses_of_this_machine() {
+    let elsewhere: Vec<IpAddr> = ["1.1.1.1", "192.0.2.1", "2606:4700::1111"]
+        .iter()
+        .map(|text| text.parse().unwrap())
+        .collect();
+    // What the way out of this machine starts from; no packet is sent.
+    let socket = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+    socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).unwrap();
+    let own = socket.local_addr().unwrap().ip();
+
+    let mut asked = elsewhere.clone();
+    asked.push(own);
+    let held = SystemProxyHost.own_addresses(asked).await;
+
+    assert_eq!(held, [IpAddr::V4(Ipv4Addr::LOCALHOST), own]);
+    assert!(is_local(own, &held));
+    assert!(!elsewhere.iter().any(|address| is_local(*address, &held)));
 }
 
 #[tokio::test]

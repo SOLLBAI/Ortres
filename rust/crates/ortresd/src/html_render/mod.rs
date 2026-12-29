@@ -27,11 +27,15 @@ use self::headless_chrome::{
     CaptureHtmlScreenshotInput, HtmlRenderBrowserError, HtmlScreenshot, MeasureHtmlHeightsInput,
     PublicProxy,
 };
+use self::own_browser::{LaunchFailure, OwnBrowser, said_by_chrome};
 use self::public_proxy::{ProxyHost, public_proxy};
 use crate::mcp_apps::mcp_app_snapshot::create_attachment_id;
+use crate::preview::preview_browser::PreviewBrowserError;
+use crate::preview::preview_browser_host::PreviewBrowserHostError;
 
 pub mod bootstrap;
 pub mod headless_chrome;
+pub mod own_browser;
 pub mod page;
 pub mod public_proxy;
 
@@ -132,7 +136,7 @@ impl HeadlessChrome for Chrome {
     }
 }
 
-/// `PreviewBrowser.installed`. Only Node installs one, so the tools folder has one writer.
+/// `PreviewBrowser.installed`.
 pub type InstalledBrowser = Arc<dyn Fn() -> BoxFuture<'static, Option<String>> + Send + Sync>;
 
 /// `HtmlRenderSource`.
@@ -148,6 +152,8 @@ pub struct HtmlRenderInput {
     /// `sandboxDisabled` of the environment.
     pub no_sandbox: bool,
     pub installed: InstalledBrowser,
+    /// Only of a server without Node: beside it Node installs, so the tools folder has one writer.
+    pub own_browser: Option<OwnBrowser>,
     pub chrome: Arc<dyn HeadlessChrome>,
     pub proxy_host: Arc<dyn ProxyHost>,
 }
@@ -170,8 +176,16 @@ pub struct HtmlPreview {
 pub enum PreviewError {
     Page(HtmlRenderError),
     Browser(HtmlRenderBrowserError),
-    /// No browser is installed. Node installs one.
-    NoBrowser,
+    Install(PreviewBrowserError),
+    Host(PreviewBrowserHostError),
+    /// The browser stopped, and `said` why.
+    Stopped {
+        error: HtmlRenderBrowserError,
+        said: String,
+    },
+    /// Node goes on: it installs a browser that is missing, and words what the host lacks when one
+    /// said why it stopped. A preview changes nothing, so it can run again there.
+    ForNode,
 }
 
 impl From<HtmlRenderError> for PreviewError {
@@ -378,6 +392,27 @@ impl HtmlRender {
         Ok(reference)
     }
 
+    /// `launching`'s `catchTags`.
+    async fn launch_failure(
+        &self,
+        executable: String,
+        error: HtmlRenderBrowserError,
+    ) -> PreviewError {
+        let Some(output) = error.output.clone() else {
+            return PreviewError::Browser(error);
+        };
+        let Some(own) = &self.input.own_browser else {
+            return PreviewError::ForNode;
+        };
+        let said = said_by_chrome(&output);
+        let failure = LaunchFailure { executable, output };
+        match ((own.diagnose)(failure).await, said) {
+            (Some(of_host), _) => PreviewError::Host(of_host),
+            (None, Some(said)) => PreviewError::Stopped { error, said },
+            (None, None) => PreviewError::Browser(error),
+        }
+    }
+
     pub async fn preview(
         &self,
         source: HtmlRenderSource,
@@ -394,8 +429,11 @@ impl HtmlRender {
             inline(&source)
         })
         .await?;
-        let Some(executable) = (self.input.installed)().await else {
-            return Err(PreviewError::NoBrowser);
+        let executable = match &self.input.own_browser {
+            Some(own) => (own.executable)().await.map_err(PreviewError::Install)?,
+            None => (self.input.installed)()
+                .await
+                .ok_or(PreviewError::ForNode)?,
         };
         let colors = match appearance {
             ThemeAppearance::Light => &T3_CODE_LIGHT_THEME_COLORS,
@@ -403,7 +441,7 @@ impl HtmlRender {
         };
         let theme = html_render_theme(colors, appearance, HTML_RENDER_MEASURE_FONTS);
         let input = CaptureHtmlScreenshotInput {
-            executable: executable.into(),
+            executable: executable.clone().into(),
             no_sandbox: self.input.no_sandbox,
             html: inlined.html,
             width,
@@ -411,12 +449,10 @@ impl HtmlRender {
             appearance,
             proxy: self.proxy().await.map_err(PreviewError::Browser)?,
         };
-        let screenshot = self
-            .input
-            .chrome
-            .capture_html_screenshot(input)
-            .await
-            .map_err(PreviewError::Browser)?;
+        let screenshot = match self.input.chrome.capture_html_screenshot(input).await {
+            Ok(screenshot) => screenshot,
+            Err(error) => return Err(self.launch_failure(executable, error).await),
+        };
         Ok(HtmlPreview {
             screenshot,
             width,

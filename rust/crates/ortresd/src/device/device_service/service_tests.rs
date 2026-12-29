@@ -421,6 +421,30 @@ async fn blocks_only_emulator_video_until_ffmpeg_is_usable_then_allows_retry() {
     .await;
 }
 
+#[tokio::test]
+async fn only_a_server_without_node_asks_ffmpeg_itself() {
+    in_time(async {
+        for is_without_node in [false, true] {
+            let options = Options {
+                is_without_node,
+                ..Options::default()
+            };
+            let (service, fake) = fixture(options).await;
+            enable(&service).await;
+            open_avd(&service, "thread").await;
+            let asked = fake.encoder_commands.lock().unwrap().clone();
+            let (command, first) = asked.last().unwrap();
+            if is_without_node {
+                assert_ne!(command, "node");
+                assert_eq!(first, "-hide_banner");
+            } else {
+                assert_eq!((command.as_str(), first.as_str()), ("node", "-e"));
+            }
+        }
+    })
+    .await;
+}
+
 /// `DeviceService.test.ts:708`.
 #[tokio::test]
 async fn opens_emulators_on_hosts_that_route_their_own_streams_without_ffmpeg() {

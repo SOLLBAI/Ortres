@@ -104,7 +104,7 @@ fn unsupported() -> Failure {
 /// `FetchHttpClient`: Node's `fetch` reads no proxy settings, follows 20 redirects and names
 /// itself.
 pub(crate) fn fetch() -> HttpClientFn {
-    let client = reqwest::Client::builder()
+    let client = ortres_provider::outbound_client::trusting(reqwest::Client::builder())
         .no_proxy()
         .redirect(reqwest::redirect::Policy::limited(20))
         .user_agent("node")

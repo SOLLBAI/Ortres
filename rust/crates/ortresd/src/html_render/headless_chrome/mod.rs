@@ -33,7 +33,7 @@ const CAPTURE_TIMEOUT: Duration = Duration::from_secs(20);
 const MEASURE_CONCURRENCY: usize = 3;
 /// How long the browser has to quit when asked, and again when terminated.
 const QUIT_TIMEOUT: Duration = Duration::from_secs(2);
-const STDERR_TAIL_UNITS: usize = 2_048;
+pub(super) const STDERR_TAIL_UNITS: usize = 2_048;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HtmlRenderBrowserError {

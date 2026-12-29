@@ -74,6 +74,9 @@ pub struct Inputs {
     pub home: String,
 }
 
+/// `BRANCH_PR_LOOKUP_CONCURRENCY`.
+const BRANCH_LOOKUPS: usize = 4;
+
 /// A failure is a defect to whoever asks, as every failure of these requests in Node is.
 type Answer = Result<Value, String>;
 
@@ -142,8 +145,9 @@ struct Server {
     leases: Arc<WriteLeases>,
     fetches: Arc<StatusFetches>,
     pull_requests: PullRequestStatuses,
-    /// `branchPrLookups`: one branch at a time.
-    branch_lookups: tokio::sync::Mutex<()>,
+    /// `branchPrLookups`, shared by all that asks in the background, so that it cannot take every
+    /// place that somebody who waits needs too.
+    branch_lookups: tokio::sync::Semaphore,
 }
 
 impl Server {
@@ -161,7 +165,7 @@ impl Server {
             leases,
             fetches,
             pull_requests: PullRequestStatuses::default(),
-            branch_lookups: tokio::sync::Mutex::default(),
+            branch_lookups: tokio::sync::Semaphore::new(BRANCH_LOOKUPS),
         })
     }
 
