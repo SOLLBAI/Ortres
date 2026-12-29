@@ -2,8 +2,6 @@
 //! secrets of this process. Cursor and Muse run in JavaScript SDKs; OpenCode, Antigravity, NoName
 //! and the ACP Registry still lack services here. Their instances are listed as unavailable, as
 //! those of any driver a build does not have.
-//!
-//! A session of these drivers cannot start yet: what they ask Node for then has no answer here.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -23,9 +21,7 @@ use ortres_provider::provider_core::server_maintenance_resolver::claude_maintena
 use ortres_provider::provider_core::server_maintenance_resolver::is_win_get_claude_command_path::HostResolverServices;
 use ortres_provider::provider_core::server_maintenance_resolver::make_cached_provider_maintenance_resolution::RegistryClient;
 use ortres_provider::provider_core::server_provider_auth_flow::ProviderAuthScope;
-use ortres_provider::provider_core::server_provider_continuation_requests::{
-    self, ProviderContinuationRequests,
-};
+use ortres_provider::provider_core::server_provider_continuation_requests::ProviderContinuationRequests;
 use ortres_provider::provider_core::server_provider_host::ProviderHostPaths;
 use ortres_provider::provider_core::server_provider_latest_versions::ProviderLatestVersions;
 use ortres_provider::provider_core::server_text_generation_operations::GitBranchNames;
@@ -41,7 +37,7 @@ use ortres_provider::provider_pi::server_adapter::rpiv_decoded::PiAdapterV2Drive
 use ortres_provider::provider_pi::server_adapter::{PiAdapterServices, PiProviderHost, PiTimeouts};
 use ortres_provider::server_acp_session_runtime::spawn::AcpProcessHost;
 use ortres_provider::server_driver::PiDriverEnv;
-use ortres_provider::server_mcp_provider_sessions::{self, McpProviderSessions};
+use ortres_provider::server_mcp_provider_sessions::McpProviderSessions;
 use ortres_shared::host_process::{self, repaired_environment};
 use ortres_shared::node_runtime::{HostProcess, SelfInvocation};
 use ortres_shared::shell::resolve_command_path::{SpawnCommandOptions, resolve_spawn_command};
@@ -49,6 +45,7 @@ use ortres_shared::shell::resolve_command_path::{SpawnCommandOptions, resolve_sp
 use super::probe_commands;
 use super::provider_answers::Providers;
 use super::settings::SettingsService;
+use super::upkeep_answers::Upkeep;
 use crate::acp_registry_host::{acp_driver_services, agent_process_host, open_code_host};
 use crate::background::background_policy::BackgroundScope;
 use crate::environment::server_environment::make_identity;
@@ -58,6 +55,7 @@ use crate::owned_tables::{now_iso, now_millis};
 use crate::preview::port_scanner::discovery::PortDiscovery;
 use crate::process::agent_scope;
 use crate::process::node_child_process_spawner::NodeChildProcessSpawner;
+use crate::provider::built_in_auth::BuiltInAuthInstances;
 use crate::provider::built_in_drivers::{DriversWithoutNodeEnv, drivers_without_node};
 use crate::provider::claude_adapter_v2::create::create_claude_adapter_v2;
 use crate::provider::claude_adapter_v2::node_host::{
@@ -67,7 +65,9 @@ use crate::provider::claude_provider::non_empty_probe_string::ClaudeProbeHost;
 use crate::provider::claude_reset_credits::ReqwestClaudeHttpClient;
 use crate::provider::codex_adapter_v2::create::CodexAdapterV2DriverEnv;
 use crate::provider::codex_adapter_v2::node_host::node_gateway_access;
-use crate::provider::codex_installation::{CodexExecutable, CodexInstallationError};
+use crate::provider::codex_installation::{
+    CodexExecutable, CodexInstallation, CodexInstallationError,
+};
 use crate::provider::codex_managed_runtime::{
     CodexManagedRuntimeServices, ManagedCodexInstallation,
 };
@@ -82,6 +82,8 @@ use crate::provider::harness_discovery::rpc::DISCOVERY;
 use crate::provider::model_manifest::{
     self, BUNDLED_MODEL_MANIFEST, layer_model_catalog, provider_compatibility,
 };
+use crate::provider::provider_auth_service::make_auth_service_before_sessions;
+use crate::provider::provider_installation::InstallationChecks;
 use crate::provider::provider_instance_registry::Scope;
 use crate::provider::provider_instance_registry_hydration::{
     DevReplayHost, LocalAgentHost, ProviderInstanceRegistryHydrationEnv, layer_with_drivers,
@@ -91,6 +93,7 @@ use crate::provider::provider_registry::carry_saved_antigravity_account::{
 };
 use crate::provider::provider_registry::probe::HostProcessEnvironment;
 use crate::provider::provider_registry::recover_refresh_failure;
+use crate::provider_install;
 use crate::provider_sign_in::chat_gpt::{chat_gpt_owners, owned_chat_gpt_access};
 use crate::reset_credit_coordinator::{self, ResetCreditCoordinator};
 use crate::server_secret_resolver::SecretResolver;
@@ -108,6 +111,10 @@ pub struct Inputs {
     pub secrets: Arc<SecretResolver>,
     pub ports: Arc<PortDiscovery>,
     pub should_run_scope_work: ShouldRunScopeWork,
+    /// The sessions that the session manager writes.
+    pub mcp_sessions: McpProviderSessions,
+    /// The queue that the continuation worker takes from.
+    pub continuation_requests: ProviderContinuationRequests,
     pub paths: ProviderHostPaths,
     /// What the providers start from.
     pub environment: Environment,
@@ -135,6 +142,7 @@ pub async fn start(inputs: Inputs, scope: &Scope) -> anyhow::Result<Arc<Provider
     let settings = inputs.settings.clone();
     let secrets = Arc::clone(&inputs.secrets);
     let cache_dir = inputs.paths.provider_status_cache_dir.clone();
+    let home = inputs.home.clone();
     let latest_versions = Arc::new(ProviderLatestVersions::new());
     let hydration = ProviderInstanceRegistryHydrationEnv {
         server_settings: Arc::new(settings.clone()),
@@ -165,8 +173,8 @@ pub async fn start(inputs: Inputs, scope: &Scope) -> anyhow::Result<Arc<Provider
             instance_registry: Arc::clone(&instances.registry),
             instance_registry_mutator: Arc::clone(&instances.mutator),
             model_manifest: model_manifest_service(&manifest),
-            latest_versions,
-            host_environment: Arc::new(HostProcessEnvironment::live(environment)),
+            latest_versions: Arc::clone(&latest_versions),
+            host_environment: Arc::new(HostProcessEnvironment::live(Arc::clone(&environment))),
             provider_status_cache_dir: cache_dir,
             status_cache_files: Arc::new(LiveProviderStatusCacheFiles),
             now_millis: Arc::new(now_millis),
@@ -175,8 +183,20 @@ pub async fn start(inputs: Inputs, scope: &Scope) -> anyhow::Result<Arc<Provider
     )
     .await
     .map_err(|error| anyhow!(error))?;
+    let sign_ins = BuiltInAuthInstances::new(Arc::clone(&instances.registry));
+    let checks = InstallationChecks {
+        instances: Arc::clone(&instances.registry),
+        providers: Arc::clone(&registry),
+        settings: Arc::new(settings.clone()),
+        host_environment: environment,
+        platform: host_process::platform().to_owned(),
+        home,
+    };
+    let http_client = Arc::clone(&shared.snapshot.http_client);
     Ok(Arc::new(Providers {
         registry,
+        auth: make_auth_service_before_sessions(Arc::new(sign_ins)),
+        upkeep: Upkeep::new(checks, http_client, latest_versions, scope.clone()),
         instances: instances.registry,
         forget_secrets: Arc::new(move || {
             let (settings, secrets) = (settings.clone(), Arc::clone(&secrets));
@@ -267,8 +287,8 @@ impl Shared {
                 kernel_release,
                 now_iso: Arc::new(now_iso),
             },
-            mcp_sessions: server_mcp_provider_sessions::make(),
-            continuation_requests: server_provider_continuation_requests::layer(),
+            mcp_sessions: inputs.mcp_sessions,
+            continuation_requests: inputs.continuation_requests,
             reset_credits: Arc::new(reset_credit_coordinator::layer()),
             text_generation: CliTextGenerationServices {
                 spawner: Arc::new(NodeChildProcessSpawner::default()),
@@ -459,7 +479,7 @@ impl Shared {
             }),
             text_generation: self.text_generation.clone(),
             managed_runtime: CodexManagedRuntimeServices {
-                installation: Arc::new(NoManagedCodex),
+                installation: Arc::new(ManagedCodex),
                 broker: Arc::new(CodexManagedTokenBroker::make(&self.environment_id, access)),
                 auth: owners,
                 environment_id: self.environment_id.clone(),
@@ -480,23 +500,32 @@ fn refresh_model_catalog() {
     }
 }
 
-/// The Codex that Node downloads for ChatGPT sign-ins.
-struct NoManagedCodex;
+/// The Codex that [`provider_install`] downloads for ChatGPT sign-ins. It takes its installs over
+/// only after the providers are made.
+struct ManagedCodex;
 
 type Installed = BoxFuture<'static, Result<CodexExecutable, CodexInstallationError>>;
 
-impl ManagedCodexInstallation for NoManagedCodex {
+async fn managed_codex() -> Result<Arc<CodexInstallation>, CodexInstallationError> {
+    let installed = match provider_install::host() {
+        Some(installs) => installs.codex_runtime().await,
+        None => None,
+    };
+    installed.ok_or_else(|| CodexInstallationError {
+        operation: "resolve".to_owned(),
+        detail: "The Codex installation is not ready yet. Try again.".to_owned(),
+        cause: None,
+    })
+}
+
+impl ManagedCodexInstallation for ManagedCodex {
     fn resolve(&self) -> Installed {
-        ready(Err(CodexInstallationError {
-            operation: "resolve".to_owned(),
-            detail: "This server cannot install Codex yet.".to_owned(),
-            cause: None,
-        }))
-        .boxed()
+        async { ManagedCodexInstallation::resolve(&managed_codex().await?).await }.boxed()
     }
 
-    fn acquire(&self, _scope: ProviderAuthScope) -> Installed {
-        self.resolve()
+    fn acquire(&self, scope: ProviderAuthScope) -> Installed {
+        async move { ManagedCodexInstallation::acquire(&managed_codex().await?, scope).await }
+            .boxed()
     }
 }
 
@@ -565,6 +594,8 @@ impl NoNameClient for NoNoName {
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
+    use ortres_provider::provider_core::server_provider_continuation_requests;
+    use ortres_provider::server_mcp_provider_sessions;
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
@@ -606,6 +637,8 @@ mod tests {
             )),
             ports: Host::new("linux").discover().0,
             should_run_scope_work: Arc::new(|_| ready(false).boxed()),
+            mcp_sessions: server_mcp_provider_sessions::make(),
+            continuation_requests: server_provider_continuation_requests::layer(),
             paths: ProviderHostPaths {
                 cwd: folder("empty"),
                 base_dir: folder("."),

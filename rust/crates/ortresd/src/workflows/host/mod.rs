@@ -74,11 +74,11 @@ pub struct Host {
     hosted: OnceCell<Hosted>,
 }
 
-struct Activation {
-    target: PathBuf,
-    enabled: bool,
+pub struct Activation {
+    pub target: PathBuf,
+    pub enabled: bool,
     /// Whether this process runs the threads, and so the runs.
-    ours: bool,
+    pub ours: bool,
 }
 
 impl Activation {
@@ -100,7 +100,7 @@ impl Host {
             .cloned()
     }
 
-    async fn activate(
+    pub async fn activate(
         &self,
         tables: &OwnedTables,
         node: Arc<NodeCalls>,

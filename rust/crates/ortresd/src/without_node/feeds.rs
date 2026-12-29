@@ -5,9 +5,11 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use futures::stream::BoxStream;
+use futures::stream::{self, BoxStream};
 use futures::{FutureExt as _, StreamExt as _};
 use serde_json::{Value, json};
+use tokio::sync::broadcast;
+use tokio::sync::broadcast::error::RecvError;
 use tokio::task::AbortHandle;
 
 use crate::node_calls::AnswerHere;
@@ -16,6 +18,20 @@ use crate::orchestrator_host_ports::host_events::{FOLLOW, UNFOLLOW, receive};
 pub type Events = BoxStream<'static, Value>;
 /// The events of a feed from now on, or `None` for a topic that is not known here.
 pub type Open = Box<dyn Fn(&Value) -> Option<Events> + Send + Sync>;
+
+/// What is sent from now on. One that falls behind loses the oldest.
+pub fn heard(told: broadcast::Receiver<Value>) -> Events {
+    stream::unfold(told, |mut told| async move {
+        loop {
+            match told.recv().await {
+                Ok(event) => return Some((event, told)),
+                Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => return None,
+            }
+        }
+    })
+    .boxed()
+}
 
 type Followed = Arc<Mutex<HashMap<String, AbortHandle>>>;
 
@@ -61,7 +77,6 @@ pub fn answer_here(open: Open) -> AnswerHere {
 mod tests {
     use std::time::Duration;
 
-    use futures::stream;
     use pretty_assertions::assert_eq;
     use tokio::sync::mpsc;
 

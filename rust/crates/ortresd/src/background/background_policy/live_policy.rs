@@ -145,10 +145,17 @@ impl LivePolicy {
 
     fn configure(&self, payload: Value) -> Option<Value> {
         let configuration: Configuration = serde_json::from_value(payload).ok()?;
-        let settings = configuration.settings.resolved()?;
-        *self.settings.lock().unwrap_or_else(PoisonError::into_inner) = Some(settings);
-        self.host_power.report(configuration.host_power);
+        self.apply_settings(configuration.settings.resolved()?);
+        self.report_host_power(configuration.host_power);
         Some(Value::Null)
+    }
+
+    pub fn apply_settings(&self, settings: ResolvedBackgroundActivitySettings) {
+        *self.settings.lock().unwrap_or_else(PoisonError::into_inner) = Some(settings);
+    }
+
+    pub fn report_host_power(&self, power: HostPowerSnapshot) {
+        self.host_power.report(power);
     }
 
     fn report_for_node(&self, payload: &Value) -> Option<Value> {

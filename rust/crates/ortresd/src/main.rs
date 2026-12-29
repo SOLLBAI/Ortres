@@ -248,6 +248,7 @@ mod device;
 mod diff_contents;
 mod fetch_client;
 mod file_search;
+mod forge_without_node;
 pub(crate) use ortres_forge::forge;
 pub(crate) use ortres_forge::git;
 mod git_branch_run;
@@ -526,6 +527,7 @@ mod provider {
     #[path = "provider_workspace_id.rs"]
     pub mod provider_workspace_id;
     pub mod runtime_hold;
+    pub mod session_members;
     #[path = "unavailable_provider_snapshot.rs"]
     pub mod unavailable_provider_snapshot;
     #[path = "user_input_attachments.rs"]
@@ -699,6 +701,7 @@ mod terminal_session;
 #[path = "terminal/shell.rs"]
 mod terminal_shell;
 mod terminal_wire;
+mod terminal_without_node;
 #[cfg(test)]
 #[path = "git/test_git_workflow.rs"]
 mod test_git_workflow;
@@ -708,6 +711,7 @@ mod test_program;
 #[cfg(test)]
 #[path = "git/test_task_folder_git.rs"]
 mod test_task_folder_git;
+mod texts_without_node;
 mod thread_management_input;
 mod thread_projection_rpcs;
 mod thread_search_rpcs;

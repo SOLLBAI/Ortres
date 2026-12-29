@@ -46,6 +46,11 @@ impl Refreshes {
         raise(&self.pull_requests, 0);
     }
 
+    /// What Node would report of its own reads.
+    pub fn raise_to(&self, revision: i64) {
+        raise(&self.pull_requests, revision);
+    }
+
     pub(super) fn receive(&self, payload: &Value) -> Option<()> {
         let revision = payload["revision"].as_i64()?;
         let revisions = match payload["readers"].as_str()? {

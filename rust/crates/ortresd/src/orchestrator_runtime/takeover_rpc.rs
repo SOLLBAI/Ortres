@@ -2,25 +2,39 @@
 //! ortresd (apps/server/src/ortresd/OrtresdOrchestration.ts): `takeOver` answers who owns them, and
 //! after `begin` ortresd writes.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant};
 
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use ortres_db::WritableDatabase;
 use ortres_protocol::{Failure, Router};
+use ortres_provider::provider_core::server_provider_continuation_requests::ProviderContinuationRequests;
+use ortres_provider::server_mcp_provider_sessions::McpProviderSessions;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
-use super::takeover::{Ownership, Prepared, prepare};
+use super::takeover::{Ownership, Prepared, Refusal, prepare};
 use super::{node_mcp_sessions, node_threads, run};
 use crate::owned_tables::now_millis;
+use crate::provider::provider_auth_service::ProviderAuthService;
 
 const TAKE_OVER: &str = "internal.orchestration.takeOver";
 const BEGIN: &str = "internal.orchestration.begin";
 const STOP: &str = "internal.orchestration.stop";
 const INSTANCES: &str = "internal.orchestration.instances";
 const ACCEPT_URL_AUTHENTICATION: &str = "internal.orchestration.acceptUrlAuthentication";
+
+/// For an ortresd that this one replaces to stop.
+const ALONE_WAIT: Duration = Duration::from_secs(10);
+
+/// What the threads share with the providers of this process, when Node has none.
+pub struct Alone {
+    pub mcp_sessions: McpProviderSessions,
+    pub continuation_requests: ProviderContinuationRequests,
+    pub auth: ProviderAuthService,
+}
 
 /// What runs the threads needs the ownership for as long as it can write.
 pub struct Granted {
@@ -30,6 +44,8 @@ pub struct Granted {
     pub migration_head: i64,
     /// What `begin` says of Node's server.
     pub server: Value,
+    /// `None` when Node has the providers.
+    pub alone: Option<Alone>,
 }
 
 /// Starts the orchestrator. After an error nobody runs the threads, since
@@ -59,6 +75,22 @@ fn invalid(tag: &str) -> Failure {
 
 fn defect(message: impl Into<String>) -> Failure {
     Failure::Die(json!(message.into()))
+}
+
+async fn prepare_alone(database_path: &Path, migration_head: i64) -> Result<Prepared, String> {
+    let deadline = Instant::now() + ALONE_WAIT;
+    loop {
+        let path = database_path.to_owned();
+        // Each attempt waits for the lock itself.
+        let prepared =
+            tokio::task::spawn_blocking(move || prepare(&path, migration_head, now_millis()))
+                .await
+                .map_err(|error| error.to_string())?;
+        match prepared {
+            Err(Refusal::Owned) if Instant::now() < deadline => {}
+            prepared => return prepared.map_err(|refusal| refusal.to_string()),
+        }
+    }
 }
 
 impl Takeover {
@@ -107,19 +139,40 @@ impl Takeover {
     }
 
     async fn begin(&self, server: Value) -> Result<Value, Failure> {
+        let begun = self.start_writing(server, None).await;
+        begun.map(|()| Value::Null).map_err(defect)
+    }
+
+    /// Without Node. After an error nobody runs the threads for the rest of the run.
+    async fn own_alone(
+        &self,
+        database_path: &Path,
+        migration_head: i64,
+        server: Value,
+        alone: Alone,
+    ) -> Result<(), String> {
+        {
+            let mut state = self.state.lock().await;
+            if !matches!(*state, State::Undecided) {
+                return Err("who runs the threads is already settled".to_owned());
+            }
+            let prepared = prepare_alone(database_path, migration_head).await?;
+            let path = database_path.to_owned();
+            *state = State::Prepared(Box::new(prepared), path, migration_head);
+        }
+        self.start_writing(server, Some(alone)).await
+    }
+
+    async fn start_writing(&self, server: Value, alone: Option<Alone>) -> Result<(), String> {
         let mut state = self.state.lock().await;
-        let Some(run) = &self.run else {
-            return Err(defect("ortresd does not run the threads"));
-        };
+        let run = (self.run.as_ref()).ok_or("ortresd does not run the threads")?;
         // Settled before the first write, so that no failure or lost caller can lead to a second.
         let previous = std::mem::replace(&mut *state, State::Ortresd);
         let (prepared, database_path, migration_head) = match previous {
             State::Prepared(prepared, path, head) => (prepared, path, head),
             other => {
                 *state = other;
-                return Err(defect(
-                    "ortresd was not asked to run the threads, or already does",
-                ));
+                return Err("ortresd was not asked to run the threads, or already does".to_owned());
             }
         };
         let (ownership, database) = prepared.begin();
@@ -129,14 +182,24 @@ impl Takeover {
             database_path,
             migration_head,
             server,
+            alone,
         });
         // Its own task: a start that was given up halfway could leave agents running.
         tokio::spawn(started)
             .await
-            .map_err(|error| defect(error.to_string()))?
-            .map(|()| Value::Null)
-            .map_err(defect)
+            .map_err(|error| error.to_string())?
     }
+}
+
+/// Runs the threads of a server that no Node runs, over [`run::INSTANCES`], which has to be filled.
+pub async fn own_alone(
+    database_path: &Path,
+    migration_head: i64,
+    server: Value,
+    alone: Alone,
+) -> Result<(), String> {
+    let taken = TAKEOVER.own_alone(database_path, migration_head, server, alone);
+    taken.await
 }
 
 pub fn routes(router: Router) -> Router {

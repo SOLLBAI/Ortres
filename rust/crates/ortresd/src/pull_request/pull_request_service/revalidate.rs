@@ -244,6 +244,10 @@ impl Epochs {
         self.listings
     }
 
+    pub fn every_file_revision(&self) -> i64 {
+        self.every_file_revision
+    }
+
     pub fn bump_every_file_revision(&mut self) {
         self.every_file_revision = self.next();
     }

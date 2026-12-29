@@ -5,21 +5,38 @@
 //! or local mTLS. What `proxy.rs` hands to Node goes to a listener of this process instead, so no
 //! other program can take that port and read the secret in those requests.
 
+mod desktop;
 mod facts;
-mod feeds;
+pub mod feeds;
 mod identity_seed;
 mod keybindings;
+mod leases;
+mod needed;
 mod new_database;
 mod options;
 mod probe_commands;
 mod provider_answers;
 mod provider_services;
+mod session_instances;
 mod settings;
 mod sign_in;
+mod thread_answers;
+mod thread_credentials;
+mod thread_dispatch;
+mod thread_texts;
+mod threads;
+mod turn_answers;
 mod upgrade;
+mod upkeep_answers;
 mod web_app;
+mod work_answers;
+mod work_clones;
+mod work_start;
+mod work_team;
+mod work_workflows;
 
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -29,7 +46,11 @@ use anyhow::{Context, bail};
 use axum::Router;
 use futures::StreamExt as _;
 use futures::stream;
+use ortres_provider::provider_core::server_provider_continuation_requests::{
+    self, ProviderContinuationRequests,
+};
 use ortres_provider::provider_core::server_provider_host::ProviderHostPaths;
+use ortres_provider::server_mcp_provider_sessions::{self, McpProviderSessions};
 use ortres_shared::host_process;
 #[cfg(not(windows))]
 use ortres_shared::managed_policy_file::run::RegistryKey;
@@ -44,18 +65,28 @@ use self::keybindings::Keybindings;
 use self::options::{DEFAULT_PORT, Given, Options};
 use self::provider_answers::{Providers, Registered};
 use self::settings::SettingsService;
+use self::thread_credentials::ThreadCredentials;
+use self::thread_texts::ThreadTexts;
 use crate::auth_server_secret_store::{ServerSecretStore, chmod};
+use crate::device_test_host::DeviceTestHost;
 use crate::no_copy_on_write::mark_no_copy_on_write;
+use crate::orchestrator_runtime::takeover_rpc::Alone;
 use crate::policy::managed_policy;
 use crate::process::node_child_process_spawner::NodeChildProcessSpawner;
 use crate::provider::provider_instance_registry::Scope;
+use crate::resource_monitor::desktop_host_channel::record_desktop_host_sample_health::DesktopHostChannel;
 use crate::server_ownership::{
     AcquireServerOwnershipError, OwnershipHostProcess, ServerOwnership, acquire_server_ownership,
 };
+use crate::server_settings_codec::patch::decode_server_patch;
+use crate::server_update_settings::Update;
 use crate::sidecar::Listen;
+use crate::source_control::source_control_definitions::source_control_definitions;
 use crate::subscribe_server_config::{KEYBINDINGS_CHANGES, SETTINGS_CHANGES};
+use crate::terminal_without_node::{self, Devices};
+use crate::texts_without_node::{self, GetWriter, Writer};
 use crate::watch_directory_replacements::AbortOnDrop;
-use crate::{git_without_node, process_runner, shutdown};
+use crate::{forge_without_node, git_without_node, process_runner, shutdown};
 
 /// Has to come first, so that no command of Node's can carry it by chance.
 pub const ARGUMENT: &str = "--without-node";
@@ -92,6 +123,15 @@ async fn run(given: &Given, held: &mut Option<ServerOwnership>) -> anyhow::Resul
     };
     crate::auth::cli_channel::close();
     crate::auth::owner::begin_stop();
+    // First, over providers that still answer. Its own task, as `close_agents_after` waits for it
+    // where this does not.
+    let threads = tokio::spawn(async {
+        crate::workflows::host::WORKFLOWS.close().await;
+        crate::orchestrator_runtime::run::stop().await;
+    });
+    if tokio::time::timeout(CLOSE_WAIT, threads).await.is_err() {
+        tracing::warn!("the threads were still stopping when the providers closed");
+    }
     if tokio::time::timeout(CLOSE_WAIT, agents.close())
         .await
         .is_err()
@@ -113,28 +153,60 @@ async fn serve_home(
     let listen = prepare_home(&options, held).await?;
     let mut prepared = crate::prepare().await?;
     let (registered, registration) = watch::channel(None);
-    let (settings, _watches) = own_settings(&options, &prepared, registration).await?;
-    let port = serve(&listen, options.static_dir.clone(), &mut prepared).await?;
+    let owned = own_settings(&options, &prepared, registration).await?;
+    let (settings, credentials, devices, (desktop, _watches)) = owned;
+    terminal_without_node::start_terminals(prepared.vcs.node(), &options.base_dir)
+        .map_err(anyhow::Error::msg)?;
+    let address = serve(&listen, options.static_dir.clone(), &mut prepared).await?;
+    credentials.open(Path::new(&listen.state_dir), address)?;
+    if let Err(error) = desktop.announce_server_ready().await {
+        tracing::warn!(cause = %error.message(), "the desktop app was not told that the server is ready");
+    }
+    let port = address.port();
     let origin = crate::net::resolve_local_origin(listen.host.as_deref(), port);
     println!("Serving the web app at {origin} without Node.");
     if let Some(parts) = crate::server_get_config::parts().await {
         parts.set_interfaces(tokio::task::spawn_blocking(facts::network_interfaces).await?);
     }
-    if !sign_in::start(&options, &listen, held.as_ref(), port).await? {
-        println!("Nobody can sign in here yet, so only the web page itself loads.");
-    }
+    work_start::start(&options, &prepared, &settings).await?;
     let caches = options.base_dir.join("caches");
     let mut servers = std::mem::take(&mut prepared.servers);
+    // One pair for the providers and for the threads.
+    let mcp_sessions = server_mcp_provider_sessions::make();
+    let continuation_requests = server_provider_continuation_requests::layer();
     let providers = async {
-        registered.send_replace(Some(
-            start_providers(&options, &prepared, settings.clone(), agents).await?,
-        ));
+        let shared = (mcp_sessions.clone(), continuation_requests.clone());
+        let started = start_providers(&options, &prepared, settings.clone(), shared, agents);
+        let started = started.await.context("the providers did not start")?;
+        registered.send_replace(Some(Arc::clone(&started)));
+        // Before anybody can sign in, and only where somebody can.
+        let _following = if crate::auth::owner::opens_alone() {
+            let home = threads::Home {
+                base_dir: &options.base_dir,
+                cwd: &options.cwd,
+                migration_head: LATEST_MIGRATION_ID,
+            };
+            let alone = Alone {
+                mcp_sessions,
+                continuation_requests,
+                auth: started.auth.clone(),
+            };
+            let running = threads::start(home, prepared.vcs.node(), &started, alone);
+            Some(running.await.context("the threads did not start")?)
+        } else {
+            None
+        };
+        if !sign_in::start(&options, &listen, held.as_ref(), port).await? {
+            println!("Nobody can sign in here yet, so only the web page itself loads.");
+        }
         std::future::pending::<anyhow::Result<()>>().await
     };
     let telling = settings::answers::tell_followers(settings.clone(), caches);
     tokio::select! {
-        failed = Box::pin(providers) => failed.context("the providers did not start")?,
+        failed = Box::pin(providers) => failed?,
         () = telling => {}
+        () = work_start::follow(settings.clone()) => {}
+        () = devices.follow(&options.base_dir, told(settings.changes())) => {}
         ended = servers.join_next() => {
             if let Some(ended) = ended {
                 ended??;
@@ -149,6 +221,7 @@ async fn start_providers(
     options: &Options,
     prepared: &crate::Prepared,
     settings: SettingsService,
+    (mcp_sessions, continuation_requests): (McpProviderSessions, ProviderContinuationRequests),
     agents: &Scope,
 ) -> anyhow::Result<Arc<Providers>> {
     let state_dir = options.base_dir.join("userdata");
@@ -160,6 +233,8 @@ async fn start_providers(
         secrets: secrets.context("no secrets")?.resolver(),
         ports: Arc::clone(ports.context("no port discovery")?),
         should_run_scope_work: prepared.background.should_run_scope_work(),
+        mcp_sessions,
+        continuation_requests,
         paths: ProviderHostPaths {
             cwd: text(&options.cwd)?.to_owned(),
             base_dir: text(&options.base_dir)?.to_owned(),
@@ -182,21 +257,51 @@ fn told<T: Clone + Send + Sync + 'static>(changes: watch::Receiver<T>) -> feeds:
     stream::iter([Value::Null]).chain(later).boxed()
 }
 
+/// The models of the providers of this server, for its texts.
+fn writer_of(providers: Registered, settings: git_without_node::ReadSettings) -> GetWriter {
+    let texts = Arc::new(ThreadTexts::new(settings));
+    Arc::new(move || {
+        let (texts, providers) = (Arc::clone(&texts), providers.clone());
+        Box::pin(async move {
+            let providers = provider_answers::registered(providers).await?;
+            let snapshots = providers.registry.get_providers().await;
+            Some(Writer {
+                texts: texts.generation(&providers).await.ok()?,
+                providers: snapshots.iter().map(|snapshot| json!(snapshot)).collect(),
+            })
+        })
+    })
+}
+
 /// Makes this process the owner of the settings, the keybindings and the providers, for every part
 /// that asks Node about them.
 async fn own_settings(
     options: &Options,
     prepared: &crate::Prepared,
     providers: Registered,
-) -> anyhow::Result<(SettingsService, [AbortOnDrop; 2])> {
+) -> anyhow::Result<(
+    SettingsService,
+    Arc<ThreadCredentials>,
+    Arc<Devices>,
+    (Arc<DesktopHostChannel>, [AbortOnDrop; 3]),
+)> {
     let state_dir = options.base_dir.join("userdata");
     let settings = SettingsService::open(&state_dir, state_dir.join("statev2.sqlite"))?;
     let keybindings = Keybindings::of(state_dir.join("keybindings.json"));
-    let watches = [settings.start().await?, keybindings.start().await?];
+    let (watch, keybindings_watch) = (settings.start().await?, keybindings.start().await?);
+    let policy = Arc::clone(&prepared.background);
+    let (desktop, following) = desktop::start(options, &settings, policy).await?;
+    let watches = [watch, keybindings_watch, following];
+    let told_updates = Arc::clone(&desktop);
     let about_settings = settings::answers::answer_here(settings.clone());
-    let of_clients = settings::clients::answer_here(settings.clone());
+    let device_hosts = Arc::new(DeviceTestHost::new(&state_dir));
+    let of_clients = settings::clients::answer_here(settings.clone(), device_hosts);
     let about_keybindings = keybindings.answer_here();
     let about_providers = provider_answers::answer_here(providers.clone());
+    let about_turns = turn_answers::answer_here(providers.clone(), settings.clone());
+    let about_upkeep = upkeep_answers::answer_here(providers.clone());
+    let of_threads = providers.clone();
+    let registered = providers.clone();
     let told_settings = settings.clone();
     let about_feeds = feeds::answer_here(Box::new(move |feed| match feed["topic"].as_str()? {
         "settings" => Some(settings::answers::changes(&told_settings)),
@@ -206,16 +311,86 @@ async fn own_settings(
             providers.clone(),
             feed["options"].clone(),
         )),
+        "desktopUpdates" => Some(desktop::updates(&told_updates)),
         _ => None,
     }));
     let followed = settings.clone();
+    let read_settings: git_without_node::ReadSettings = Arc::new(move || {
+        let settings = followed.clone();
+        Box::pin(async move { settings.get().await.ok() })
+    });
+    let credentials = ThreadCredentials::new(
+        Arc::clone(&read_settings),
+        thread_credentials::serves_thread(Arc::clone(&prepared.tables)),
+    );
+    let about_credentials = credentials.answer_here();
+    let about_threads = thread_answers::answer_here(of_threads, Arc::clone(&read_settings));
+    let updated = settings.clone();
+    let update_settings: forge_without_node::UpdateSettings = Arc::new(move |patch| {
+        let settings = updated.clone();
+        Box::pin(async move {
+            let patch = decode_server_patch(&patch).ok_or("The patch does not fit the settings")?;
+            let update = Update {
+                patch,
+                instance_mutation: None,
+            };
+            // Not why: it can hold what the settings hold.
+            let updated = settings.update(update).await;
+            updated
+                .map(drop)
+                .map_err(|_| "The settings were not saved".to_owned())
+        })
+    });
+    let about_forge = forge_without_node::answer_here(forge_without_node::Inputs {
+        settings: Arc::clone(&read_settings),
+        update_settings: Arc::clone(&update_settings),
+    });
+    let about_forge = about_forge.map_err(anyhow::Error::msg)?;
+    let devices = Devices::new(
+        Arc::clone(&read_settings),
+        update_settings,
+        Arc::new(|references| {
+            Box::pin(async move {
+                match crate::secrets::secret_host::SECRETS.get() {
+                    Some(secrets) => secrets.resolver().read(&references, false).await,
+                    None => vec![None; references.len()],
+                }
+            })
+        }),
+    );
+    let secrets_dir = state_dir.join("secrets");
+    let about_work = work_answers::answer_here(work_answers::Inputs {
+        tables: Arc::clone(&prepared.tables),
+        secrets: Arc::new(ServerSecretStore::open(&secrets_dir)?),
+        secrets_dir,
+        http: crate::fetch_client::direct_client(),
+    });
+    let vcs = Arc::clone(&prepared.vcs);
+    let about_texts = texts_without_node::answer_here(texts_without_node::Inputs {
+        settings: Arc::clone(&read_settings),
+        writer: writer_of(registered, Arc::clone(&read_settings)),
+        threads: Arc::new(texts_without_node::StoredThreads(Arc::clone(
+            &prepared.tables,
+        ))),
+        git: Arc::new(move || vcs.git()),
+        definitions: Arc::new(source_control_definitions().map_err(anyhow::Error::msg)?),
+        templates: texts_without_node::host_templates(Arc::new(git_without_node::made_hosts)),
+        triage_host: texts_without_node::triage_host(
+            &options.base_dir,
+            facts::server_facts(options)["version"]
+                .as_str()
+                .unwrap_or_default(),
+        ),
+    });
+    let about_terminals = terminal_without_node::answer_here(terminal_without_node::Inputs {
+        settings: Arc::clone(&read_settings),
+        devices: Arc::clone(&devices),
+        state_dir,
+    });
     let about_git = git_without_node::answer_here(git_without_node::Inputs {
         vcs: Arc::clone(&prepared.vcs),
         tables: Arc::clone(&prepared.tables),
-        settings: Arc::new(move || {
-            let settings = followed.clone();
-            Box::pin(async move { settings.get().await.ok() })
-        }),
+        settings: read_settings,
         should_run_scope_work: prepared.background.should_run_scope_work(),
         hosts: Arc::new(git_without_node::made_hosts),
         base_dir: text(&options.base_dir)?.to_owned(),
@@ -229,18 +404,26 @@ async fn own_settings(
                 .or_else(|| of_clients(tag, payload))
                 .or_else(|| about_keybindings(tag, payload))
                 .or_else(|| about_providers(tag, payload))
+                .or_else(|| about_turns(tag, payload))
+                .or_else(|| about_upkeep(tag, payload))
                 .or_else(|| about_feeds(tag, payload))
                 .or_else(|| about_git(tag, payload))
+                .or_else(|| about_forge(tag, payload))
+                .or_else(|| about_terminals(tag, payload))
+                .or_else(|| about_texts(tag, payload))
+                .or_else(|| about_credentials(tag, payload))
+                .or_else(|| about_work(tag, payload))
+                .or_else(|| about_threads(tag, payload))
         }));
-    Ok((settings, watches))
+    Ok((settings, credentials, devices, (desktop, watches)))
 }
 
-/// Opens the public listener, with the web app where `proxy.rs` expects Node. Returns its port.
+/// Opens the public listener, with the web app where `proxy.rs` expects Node. Returns its address.
 async fn serve(
     listen: &Listen,
     static_dir: Option<PathBuf>,
     prepared: &mut crate::Prepared,
-) -> anyhow::Result<u16> {
+) -> anyhow::Result<SocketAddr> {
     let in_nodes_place = TcpListener::bind("127.0.0.1:0").await?;
     prepared.internal_port = in_nodes_place.local_addr()?.port();
     prepared.socket = crate::socket::Behind::Nothing;
@@ -251,7 +434,7 @@ async fn serve(
         .servers
         .spawn(axum::serve(in_nodes_place, app).into_future());
     let addresses = crate::serve(listen, prepared).await?;
-    Ok(addresses.first().context("no public listener")?.port())
+    addresses.first().copied().context("no public listener")
 }
 
 /// What Node does with its home before it listens. Nothing in it changes before `held` is set,
@@ -472,9 +655,12 @@ mod tests {
         assert_eq!(ask("peerLinksEnabled").await, Ok(json!(false)));
         assert!(options.base_dir.join("userdata/keybindings.json").is_file());
         assert_eq!(ask("anotherTag").await, Err(NodeCallError::NotConnected));
-        let port = serve(&listen, options.static_dir.clone(), &mut prepared)
+        let missing = needed::missing(prepared.vcs.node());
+        assert_eq!(missing, Vec::<String>::new());
+        let address = serve(&listen, options.static_dir.clone(), &mut prepared)
             .await
             .unwrap();
+        let port = address.port();
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
         let get = |path: &str| client.get(format!("http://127.0.0.1:{port}{path}")).send();
         let page = get("/threads/1").await.unwrap();

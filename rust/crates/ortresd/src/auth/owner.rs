@@ -421,6 +421,11 @@ pub fn may_own() -> bool {
     OWNER.may_own()
 }
 
+/// Whether [`own_alone`] signs anybody in. Without that nothing else of the server is needed.
+pub fn opens_alone() -> bool {
+    OWNER.open.is_some()
+}
+
 /// Opens sign-in for a server that has no Node to ask, with what [`BEGIN`] says of a server.
 /// `None` while this version cannot sign anybody in.
 pub async fn own_alone(
@@ -436,7 +441,8 @@ pub fn sign_in() -> Answering {
     OWNER.answering()
 }
 
-fn connect() -> Option<Arc<ConnectOwner>> {
+/// `None` unless Connect runs in this process.
+pub fn connect() -> Option<Arc<ConnectOwner>> {
     match OWNER.answering() {
         Answering::Ortresd(routes) => Some(Arc::clone(routes.connect())),
         Answering::Node | Answering::Nobody => None,

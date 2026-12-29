@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use crate::mcp::http_server::LOCAL_ENDPOINT;
 use crate::node_calls::{NodeCallError, NodeCalls};
 
-const CREDENTIALS: &str = "orchestrationCredentials";
+pub const CREDENTIALS: &str = "orchestrationCredentials";
 const TIMEOUT: Duration = Duration::from_secs(10);
 const RETRY_AFTER: Duration = Duration::from_millis(250);
 const TELL_ATTEMPTS: usize = 3;

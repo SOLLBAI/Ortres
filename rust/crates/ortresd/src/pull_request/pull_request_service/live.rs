@@ -363,6 +363,26 @@ impl PullRequestLive {
         live
     }
 
+    /// `servesProject`.
+    pub async fn serves_project(&self, project_id: &str) -> bool {
+        self.rpc.pull_requests.serves_project(project_id).await
+    }
+
+    /// `refreshAfterTurn`. `pushed` when Git just pushed for the project.
+    pub async fn refresh_after_turn(&self, project_id: &str, pushed: bool) {
+        let refresh = self
+            .rpc
+            .pull_requests
+            .refresh_after_turn(project_id, pushed);
+        refresh.boxed().await;
+    }
+
+    /// `canonicalRef`; `None` when no project serves the reference.
+    pub async fn canonical(&self, reference: &Value) -> Option<Value> {
+        let read = self.rpc.pull_requests.canonical_ref(reference).boxed();
+        read.await.ok()
+    }
+
     /// Answers one of [`METHODS`]; the caller has checked the scope. Everything that hands the
     /// request back to Node happens before the host is asked anything.
     pub async fn call(self: Arc<Self>, method: &str, payload: Value) -> Result<Value, Failure> {

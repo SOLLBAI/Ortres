@@ -26,7 +26,7 @@ use crate::provider::antigravity_installation::{
 };
 use crate::provider::codex_installation::fiber::make_codex_installation;
 use crate::provider::codex_installation::{
-    CodexInstallationOptions, CodexInstallationServices, ProviderInstallPhase,
+    CodexInstallation, CodexInstallationOptions, CodexInstallationServices, ProviderInstallPhase,
     ProviderInstallState, fetch_http_client,
 };
 use crate::provider::model_manifest::BUNDLED_MODEL_MANIFEST;
@@ -62,6 +62,7 @@ type Managed = Arc<dyn ManagedInstallation>;
 pub struct Installs {
     codex: Managed,
     antigravity: Managed,
+    codex_runtime: Arc<CodexInstallation>,
     /// The same installs, for those who launch the runtime.
     antigravity_runtime: Arc<dyn AntigravityInstallationService>,
 }
@@ -274,7 +275,8 @@ impl ProviderInstalls {
         wait_for_node(&codex_hold).await;
         codex.hold = Some(codex_hold);
         antigravity.hold = Some(node_hold(Arc::clone(&self.node), ANTIGRAVITY));
-        let codex: Managed = Arc::new(make_codex_installation(codex, services.clone()).await);
+        let codex_runtime = make_codex_installation(codex, services.clone()).await;
+        let codex: Managed = Arc::new(Arc::clone(&codex_runtime));
         watch_changes(Arc::clone(&self.node), CODEX, &codex);
         let antigravity: Arc<dyn AntigravityInstallationService> =
             Arc::new(make_antigravity_installation(antigravity, services).await);
@@ -284,21 +286,28 @@ impl ProviderInstalls {
         self.installs.send_replace(Some(Installs {
             codex,
             antigravity,
+            codex_runtime,
             antigravity_runtime,
         }));
     }
 
     /// Waits while they are taken over, which Node must let happen first.
-    pub(crate) async fn antigravity_runtime(
-        &self,
-    ) -> Option<Arc<dyn AntigravityInstallationService>> {
+    async fn taken_over(&self) -> Option<Installs> {
         let mut installs = self.installs.subscribe();
         let ready = installs.wait_for(Option::is_some);
         let ready = tokio::time::timeout(TAKE_OVER_TIMEOUT, ready).await;
         let installs = ready.ok()?.ok()?;
-        installs
-            .as_ref()
-            .map(|installs| Arc::clone(&installs.antigravity_runtime))
+        installs.clone()
+    }
+
+    pub(crate) async fn antigravity_runtime(
+        &self,
+    ) -> Option<Arc<dyn AntigravityInstallationService>> {
+        Some(self.taken_over().await?.antigravity_runtime)
+    }
+
+    pub(crate) async fn codex_runtime(&self) -> Option<Arc<CodexInstallation>> {
+        Some(self.taken_over().await?.codex_runtime)
     }
 
     async fn plan(&self, instance_id: &str, operation: &str) -> Result<Plan, ProviderSetupError> {

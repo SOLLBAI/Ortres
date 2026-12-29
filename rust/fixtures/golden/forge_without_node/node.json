@@ -1,0 +1,2203 @@
+{
+  "pullRequests": [
+    {
+      "name": "writes",
+      "steps": [
+        {
+          "ask": "pullRequestEpochs",
+          "payload": {
+            "projectId": "shop",
+            "host": "github.com",
+            "repository": "acme/shop",
+            "number": 1
+          }
+        },
+        {
+          "ask": "pullRequestListingEpochs",
+          "payload": {
+            "refs": [
+              {
+                "projectId": "shop",
+                "host": "github.com",
+                "repository": "acme/shop",
+                "number": 1
+              },
+              {
+                "projectId": "shop",
+                "host": "github.com",
+                "repository": "acme/shop",
+                "number": 2
+              },
+              {
+                "projectId": "site",
+                "host": "github.com",
+                "repository": "acme/site",
+                "number": 1
+              }
+            ]
+          }
+        },
+        {
+          "ask": "pullRequestWritten",
+          "payload": {
+            "projectId": "shop",
+            "host": "github.com",
+            "repository": "acme/shop",
+            "number": 1,
+            "succeeded": true
+          }
+        },
+        {
+          "ask": "pullRequestEpochs",
+          "payload": {
+            "projectId": "shop",
+            "host": "github.com",
+            "repository": "acme/shop",
+            "number": 1
+          }
+        },
+        {
+          "ask": "pullRequestListingEpochs",
+          "payload": {
+            "refs": [
+              {
+                "projectId": "shop",
+                "host": "github.com",
+                "repository": "acme/shop",
+                "number": 1
+              },
+              {
+                "projectId": "shop",
+                "host": "github.com",
+                "repository": "acme/shop",
+                "number": 2
+              },
+              {
+                "projectId": "site",
+                "host": "github.com",
+                "repository": "acme/site",
+                "number": 1
+              }
+            ]
+          }
+        },
+        {
+          "ask": "pullRequestWritten",
+          "payload": {
+            "projectId": "shop",
+            "host": "github.com",
+            "repository": "acme/shop",
+            "number": 1,
+            "succeeded": false
+          }
+        },
+        {
+          "ask": "pullRequestEpochs",
+          "payload": {
+            "projectId": "shop",
+            "host": "github.com",
+            "repository": "acme/shop",
+            "number": 1
+          }
+        },
+        {
+          "ask": "pullRequestListingEpochs",
+          "payload": {
+            "refs": [
+              {
+                "projectId": "shop",
+                "host": "github.com",
+                "repository": "acme/shop",
+                "number": 1
+              },
+              {
+                "projectId": "shop",
+                "host": "github.com",
+                "repository": "acme/shop",
+                "number": 2
+              },
+              {
+                "projectId": "site",
+                "host": "github.com",
+                "repository": "acme/site",
+                "number": 1
+              }
+            ]
+          }
+        },
+        {
+          "ask": "pullRequestWritten",
+          "payload": {
+            "projectId": "site",
+            "host": "github.com",
+            "repository": "acme/site",
+            "number": 1,
+            "succeeded": true
+          }
+        },
+        {
+          "ask": "pullRequestEpochs",
+          "payload": {
+            "projectId": "shop",
+            "host": "github.com",
+            "repository": "acme/shop",
+            "number": 1
+          }
+        },
+        {
+          "ask": "pullRequestListingEpochs",
+          "payload": {
+            "refs": [
+              {
+                "projectId": "shop",
+                "host": "github.com",
+                "repository": "acme/shop",
+                "number": 1
+              },
+              {
+                "projectId": "shop",
+                "host": "github.com",
+                "repository": "acme/shop",
+                "number": 2
+              },
+              {
+                "projectId": "site",
+                "host": "github.com",
+                "repository": "acme/site",
+                "number": 1
+              }
+            ]
+          }
+        }
+      ],
+      "results": [
+        {
+          "answer": {
+            "instance": 0,
+            "reads": 0,
+            "filesViewed": 0,
+            "listings": 0,
+            "everything": 0
+          }
+        },
+        {
+          "answer": {
+            "instance": 0,
+            "counter": 0,
+            "listings": 0,
+            "everything": 0,
+            "pulls": [
+              {
+                "reads": 0,
+                "filesViewed": 0
+              },
+              {
+                "reads": 0,
+                "filesViewed": 0
+              },
+              {
+                "reads": 0,
+                "filesViewed": 0
+              }
+            ]
+          }
+        },
+        {
+          "answer": null,
+          "revisions": [2]
+        },
+        {
+          "answer": {
+            "instance": 0,
+            "reads": 1,
+            "filesViewed": 0,
+            "listings": 2,
+            "everything": 0
+          }
+        },
+        {
+          "answer": {
+            "instance": 0,
+            "counter": 2,
+            "listings": 2,
+            "everything": 0,
+            "pulls": [
+              {
+                "reads": 1,
+                "filesViewed": 0
+              },
+              {
+                "reads": 0,
+                "filesViewed": 0
+              },
+              {
+                "reads": 0,
+                "filesViewed": 0
+              }
+            ]
+          }
+        },
+        {
+          "answer": null
+        },
+        {
+          "answer": {
+            "instance": 0,
+            "reads": 1,
+            "filesViewed": 0,
+            "listings": 2,
+            "everything": 0
+          }
+        },
+        {
+          "answer": {
+            "instance": 0,
+            "counter": 2,
+            "listings": 2,
+            "everything": 0,
+            "pulls": [
+              {
+                "reads": 1,
+                "filesViewed": 0
+              },
+              {
+                "reads": 0,
+                "filesViewed": 0
+              },
+              {
+                "reads": 0,
+                "filesViewed": 0
+              }
+            ]
+          }
+        },
+        {
+          "answer": null,
+          "revisions": [4]
+        },
+        {
+          "answer": {
+            "instance": 0,
+            "reads": 1,
+            "filesViewed": 0,
+            "listings": 4,
+            "everything": 0
+          }
+        },
+        {
+          "answer": {
+            "instance": 0,
+            "counter": 4,
+            "listings": 4,
+            "everything": 0,
+            "pulls": [
+              {
+                "reads": 1,
+                "filesViewed": 0
+              },
+              {
+                "reads": 0,
+                "filesViewed": 0
+              },
+              {
+                "reads": 3,
+                "filesViewed": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "actions",
+      "steps": [
+        {
+          "ask": "pullRequestActed",
+          "payload": {
+            "projectId": "shop",
+            "host": "github.com",
+            "repository": "acme/shop",
+            "number": 1,
+            "succeeded": true,
+            "stack": false
+          }
+        },
+        {
+          "ask": "pullRequestEpochs",
+          "payload": {
+            "projectId": "shop",
+            "host": "github.com",
+            "repository": "acme/shop",
+            "number": 1
+          }
+        },
+        {
+          "ask": "pullRequestListingEpochs",
+          "payload": {
+            "refs": [
+              {
+                "projectId": "shop",
+                "host": "github.com",
+                "repository": "acme/shop",
+                "number": 1
+              },
+              {
+                "projectId": "shop",
+                "host": "github.com",
+                "repository": "acme/shop",
+                "number": 2
+              },
+              {
+                "projectId": "site",
+                "host": "github.com",
+                "repository": "acme/site",
+                "number": 1
+              }
+            ]
+          }
+        },
+        {
+          "ask": "pullRequestActed",
+          "payload": {
+            "projectId": "shop",
+            "host": "github.com",
+            "repository": "acme/shop",
+            "number": 1,
+            "succeeded": false,
+            "stack": false
+          }
+        },
+        {
+          "ask": "pullRequestEpochs",
+          "payload": {
+            "projectId": "shop",
+            "host": "github.com",
+            "repository": "acme/shop",
+            "number": 1
+          }
+        },
+        {
+          "ask": "pullRequestListingEpochs",
+          "payload": {
+            "refs": [
+              {
+                "projectId": "shop",
+                "host": "github.com",
+                "repository": "acme/shop",
+                "number": 1
+              },
+              {
+                "projectId": "shop",
+                "host": "github.com",
+                "repository": "acme/shop",
+                "number": 2
+              },
+              {
+                "projectId": "site",
+                "host": "github.com",
+                "repository": "acme/site",
+                "number": 1
+              }
+            ]
+          }
+        },
+        {
+          "ask": "pullRequestActed",
+          "payload": {
+            "projectId": "shop",
+            "host": "github.com",
+            "repository": "acme/shop",
+            "number": 1,
+            "succeeded": true,
+            "stack": false,
+            "mergedAt": "2026-07-03T00:00:00.000Z"
+          }
+        },
+        {
+          "ask": "pullRequestEpochs",
+          "payload": {
+            "projectId": "shop",
+            "host": "github.com",
+            "repository": "acme/shop",
+            "number": 1
+          }
+        },
+        {
+          "ask": "pullRequestListingEpochs",
+          "payload": {
+            "refs": [
+              {
+                "projectId": "shop",
+                "host": "github.com",
+                "repository": "acme/shop",
+                "number": 1
+              },
+              {
+                "projectId": "shop",
+                "host": "github.com",
+                "repository": "acme/shop",
+                "number": 2
+              },
+              {
+                "projectId": "site",
+                "host": "github.com",
+                "repository": "acme/site",
+                "number": 1
+              }
+            ]
+          }
+        },
+        {
+          "ask": "pullRequestActed",
+          "payload": {
+            "projectId": "shop",
+            "host": "github.com",
+            "repository": "acme/shop",
+            "number": 1,
+            "succeeded": true,
+            "stack": true
+          }
+        },
+        {
+          "ask": "pullRequestEpochs",
+          "payload": {
+            "projectId": "shop",
+            "host": "github.com",
+            "repository": "acme/shop",
+            "number": 1
+          }
+        },
+        {
+          "ask": "pullRequestListingEpochs",
+          "payload": {
+            "refs": [
+              {
+                "projectId": "shop",
+                "host": "github.com",
+                "repository": "acme/shop",
+                "number": 1
+              },
+              {
+                "projectId": "shop",
+                "host": "github.com",
+                "repository": "acme/shop",
+                "number": 2
+              },
+              {
+                "projectId": "site",
+                "host": "github.com",
+                "repository": "acme/site",
+                "number": 1
+              }
+            ]
+          }
+        }
+      ],
+      "results": [
+        {
+          "answer": null,
+          "revisions": [2],
+          "states": [
+            {
+              "host": "github.com",
+              "repository": "acme/shop",
+              "number": 1
+            }
+          ]
+        },
+        {
+          "answer": {
+            "instance": 0,
+            "reads": 1,
+            "filesViewed": 0,
+            "listings": 2,
+            "everything": 0
+          }
+        },
+        {
+          "answer": {
+            "instance": 0,
+            "counter": 2,
+            "listings": 2,
+            "everything": 0,
+            "pulls": [
+              {
+                "reads": 1,
+                "filesViewed": 0
+              },
+              {
+                "reads": 0,
+                "filesViewed": 0
+              },
+              {
+                "reads": 0,
+                "filesViewed": 0
+              }
+            ]
+          }
+        },
+        {
+          "answer": null,
+          "revisions": [4]
+        },
+        {
+          "answer": {
+            "instance": 0,
+            "reads": 3,
+            "filesViewed": 0,
+            "listings": 4,
+            "everything": 0
+          }
+        },
+        {
+          "answer": {
+            "instance": 0,
+            "counter": 4,
+            "listings": 4,
+            "everything": 0,
+            "pulls": [
+              {
+                "reads": 3,
+                "filesViewed": 0
+              },
+              {
+                "reads": 0,
+                "filesViewed": 0
+              },
+              {
+                "reads": 0,
+                "filesViewed": 0
+              }
+            ]
+          }
+        },
+        {
+          "answer": null,
+          "revisions": [6],
+          "merges": [
+            {
+              "projectId": "shop",
+              "repository": "acme/shop",
+              "number": 1,
+              "mergedAt": "2026-07-03T00:00:00.000Z"
+            }
+          ],
+          "states": [
+            {
+              "host": "github.com",
+              "repository": "acme/shop",
+              "number": 1
+            }
+          ]
+        },
+        {
+          "answer": {
+            "instance": 0,
+            "reads": 5,
+            "filesViewed": 0,
+            "listings": 6,
+            "everything": 0
+          }
+        },
+        {
+          "answer": {
+            "instance": 0,
+            "counter": 6,
+            "listings": 6,
+            "everything": 0,
+            "pulls": [
+              {
+                "reads": 5,
+                "filesViewed": 0
+              },
+              {
+                "reads": 0,
+                "filesViewed": 0
+              },
+              {
+                "reads": 0,
+                "filesViewed": 0
+              }
+            ]
+          }
+        },
+        {
+          "answer": null,
+          "revisions": [7, 9],
+          "states": [
+            {
+              "host": "github.com",
+              "repository": "acme/shop",
+              "number": 1
+            }
+          ]
+        },
+        {
+          "answer": {
+            "instance": 0,
+            "reads": 8,
+            "filesViewed": 0,
+            "listings": 9,
+            "everything": 0
+          }
+        },
+        {
+          "answer": {
+            "instance": 0,
+            "counter": 9,
+            "listings": 9,
+            "everything": 0,
+            "pulls": [
+              {
+                "reads": 8,
+                "filesViewed": 0
+              },
+              {
+                "reads": 7,
+                "filesViewed": 0
+              },
+              {
+                "reads": 0,
+                "filesViewed": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "the end of a turn",
+      "steps": [
+        {
+          "ask": "orchestrationTurnEnded",
+          "payload": {
+            "projectId": "shop"
+          }
+        },
+        {
+          "ask": "pullRequestEpochs",
+          "payload": {
+            "projectId": "shop",
+            "host": "github.com",
+            "repository": "acme/shop",
+            "number": 1
+          }
+        },
+        {
+          "ask": "pullRequestListingEpochs",
+          "payload": {
+            "refs": [
+              {
+                "projectId": "shop",
+                "host": "github.com",
+                "repository": "acme/shop",
+                "number": 1
+              },
+              {
+                "projectId": "shop",
+                "host": "github.com",
+                "repository": "acme/shop",
+                "number": 2
+              },
+              {
+                "projectId": "site",
+                "host": "github.com",
+                "repository": "acme/site",
+                "number": 1
+              }
+            ]
+          }
+        },
+        {
+          "ask": "orchestrationTurnEnded",
+          "payload": {
+            "projectId": "unknown"
+          }
+        },
+        {
+          "ask": "pullRequestEpochs",
+          "payload": {
+            "projectId": "shop",
+            "host": "github.com",
+            "repository": "acme/shop",
+            "number": 1
+          }
+        },
+        {
+          "ask": "pullRequestListingEpochs",
+          "payload": {
+            "refs": [
+              {
+                "projectId": "shop",
+                "host": "github.com",
+                "repository": "acme/shop",
+                "number": 1
+              },
+              {
+                "projectId": "shop",
+                "host": "github.com",
+                "repository": "acme/shop",
+                "number": 2
+              },
+              {
+                "projectId": "site",
+                "host": "github.com",
+                "repository": "acme/site",
+                "number": 1
+              }
+            ]
+          }
+        }
+      ],
+      "results": [
+        {
+          "answer": null,
+          "revisions": [1]
+        },
+        {
+          "answer": {
+            "instance": 0,
+            "reads": 1,
+            "filesViewed": 0,
+            "listings": 0,
+            "everything": 0
+          }
+        },
+        {
+          "answer": {
+            "instance": 0,
+            "counter": 1,
+            "listings": 0,
+            "everything": 0,
+            "pulls": [
+              {
+                "reads": 1,
+                "filesViewed": 0
+              },
+              {
+                "reads": 1,
+                "filesViewed": 0
+              },
+              {
+                "reads": 0,
+                "filesViewed": 0
+              }
+            ]
+          }
+        },
+        {
+          "answer": null,
+          "revisions": [2]
+        },
+        {
+          "answer": {
+            "instance": 0,
+            "reads": 1,
+            "filesViewed": 0,
+            "listings": 0,
+            "everything": 0
+          }
+        },
+        {
+          "answer": {
+            "instance": 0,
+            "counter": 2,
+            "listings": 0,
+            "everything": 0,
+            "pulls": [
+              {
+                "reads": 1,
+                "filesViewed": 0
+              },
+              {
+                "reads": 1,
+                "filesViewed": 0
+              },
+              {
+                "reads": 0,
+                "filesViewed": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "what is forgotten",
+      "steps": [
+        {
+          "ask": "pullRequestsInvalidated",
+          "payload": {}
+        },
+        {
+          "ask": "pullRequestEpochs",
+          "payload": {
+            "projectId": "shop",
+            "host": "github.com",
+            "repository": "acme/shop",
+            "number": 1
+          }
+        },
+        {
+          "ask": "pullRequestListingEpochs",
+          "payload": {
+            "refs": [
+              {
+                "projectId": "shop",
+                "host": "github.com",
+                "repository": "acme/shop",
+                "number": 1
+              },
+              {
+                "projectId": "shop",
+                "host": "github.com",
+                "repository": "acme/shop",
+                "number": 2
+              },
+              {
+                "projectId": "site",
+                "host": "github.com",
+                "repository": "acme/site",
+                "number": 1
+              }
+            ]
+          }
+        },
+        {
+          "ask": "pullRequestsInvalidated",
+          "payload": {
+            "reference": {
+              "projectId": "shop",
+              "host": "github.com",
+              "repository": "acme/shop",
+              "number": 1
+            }
+          }
+        },
+        {
+          "ask": "pullRequestEpochs",
+          "payload": {
+            "projectId": "shop",
+            "host": "github.com",
+            "repository": "acme/shop",
+            "number": 1
+          }
+        },
+        {
+          "ask": "pullRequestListingEpochs",
+          "payload": {
+            "refs": [
+              {
+                "projectId": "shop",
+                "host": "github.com",
+                "repository": "acme/shop",
+                "number": 1
+              },
+              {
+                "projectId": "shop",
+                "host": "github.com",
+                "repository": "acme/shop",
+                "number": 2
+              },
+              {
+                "projectId": "site",
+                "host": "github.com",
+                "repository": "acme/site",
+                "number": 1
+              }
+            ]
+          }
+        },
+        {
+          "ask": "pullRequestsInvalidated",
+          "payload": {
+            "reference": {
+              "projectId": "shop",
+              "host": "github.com",
+              "repository": "acme/shop",
+              "number": 1
+            },
+            "filesViewedOnly": true
+          }
+        },
+        {
+          "ask": "pullRequestEpochs",
+          "payload": {
+            "projectId": "shop",
+            "host": "github.com",
+            "repository": "acme/shop",
+            "number": 1
+          }
+        },
+        {
+          "ask": "pullRequestListingEpochs",
+          "payload": {
+            "refs": [
+              {
+                "projectId": "shop",
+                "host": "github.com",
+                "repository": "acme/shop",
+                "number": 1
+              },
+              {
+                "projectId": "shop",
+                "host": "github.com",
+                "repository": "acme/shop",
+                "number": 2
+              },
+              {
+                "projectId": "site",
+                "host": "github.com",
+                "repository": "acme/site",
+                "number": 1
+              }
+            ]
+          }
+        },
+        {
+          "ask": "orchestrationPullRequestForget",
+          "payload": {
+            "reference": {
+              "projectId": "shop",
+              "host": "github.com",
+              "repository": "acme/shop",
+              "number": 2
+            }
+          }
+        },
+        {
+          "ask": "pullRequestEpochs",
+          "payload": {
+            "projectId": "shop",
+            "host": "github.com",
+            "repository": "acme/shop",
+            "number": 1
+          }
+        },
+        {
+          "ask": "pullRequestListingEpochs",
+          "payload": {
+            "refs": [
+              {
+                "projectId": "shop",
+                "host": "github.com",
+                "repository": "acme/shop",
+                "number": 1
+              },
+              {
+                "projectId": "shop",
+                "host": "github.com",
+                "repository": "acme/shop",
+                "number": 2
+              },
+              {
+                "projectId": "site",
+                "host": "github.com",
+                "repository": "acme/site",
+                "number": 1
+              }
+            ]
+          }
+        }
+      ],
+      "results": [
+        {
+          "answer": null,
+          "revisions": [3]
+        },
+        {
+          "answer": {
+            "instance": 0,
+            "reads": 0,
+            "filesViewed": 0,
+            "listings": 1,
+            "everything": 2
+          }
+        },
+        {
+          "answer": {
+            "instance": 0,
+            "counter": 3,
+            "listings": 1,
+            "everything": 2,
+            "pulls": [
+              {
+                "reads": 0,
+                "filesViewed": 0
+              },
+              {
+                "reads": 0,
+                "filesViewed": 0
+              },
+              {
+                "reads": 0,
+                "filesViewed": 0
+              }
+            ]
+          }
+        },
+        {
+          "answer": null,
+          "revisions": [5]
+        },
+        {
+          "answer": {
+            "instance": 0,
+            "reads": 4,
+            "filesViewed": 0,
+            "listings": 1,
+            "everything": 2
+          }
+        },
+        {
+          "answer": {
+            "instance": 0,
+            "counter": 5,
+            "listings": 1,
+            "everything": 2,
+            "pulls": [
+              {
+                "reads": 4,
+                "filesViewed": 0
+              },
+              {
+                "reads": 0,
+                "filesViewed": 0
+              },
+              {
+                "reads": 0,
+                "filesViewed": 0
+              }
+            ]
+          }
+        },
+        {
+          "answer": null
+        },
+        {
+          "answer": {
+            "instance": 0,
+            "reads": 4,
+            "filesViewed": 6,
+            "listings": 1,
+            "everything": 2
+          }
+        },
+        {
+          "answer": {
+            "instance": 0,
+            "counter": 6,
+            "listings": 1,
+            "everything": 2,
+            "pulls": [
+              {
+                "reads": 4,
+                "filesViewed": 6
+              },
+              {
+                "reads": 0,
+                "filesViewed": 0
+              },
+              {
+                "reads": 0,
+                "filesViewed": 0
+              }
+            ]
+          }
+        },
+        {
+          "answer": null
+        },
+        {
+          "answer": {
+            "instance": 0,
+            "reads": 4,
+            "filesViewed": 6,
+            "listings": 1,
+            "everything": 2
+          }
+        },
+        {
+          "answer": {
+            "instance": 0,
+            "counter": 7,
+            "listings": 1,
+            "everything": 2,
+            "pulls": [
+              {
+                "reads": 4,
+                "filesViewed": 6
+              },
+              {
+                "reads": 7,
+                "filesViewed": 0
+              },
+              {
+                "reads": 0,
+                "filesViewed": 0
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "states that others saw",
+      "steps": [
+        {
+          "ask": "pullRequestStateChanged",
+          "payload": {
+            "host": "github.com",
+            "repository": "acme/shop",
+            "number": 7
+          }
+        },
+        {
+          "ask": "pullRequestDetailRead",
+          "payload": {
+            "reference": {
+              "projectId": "shop",
+              "host": "github.com",
+              "repository": "acme/shop",
+              "number": 1
+            },
+            "summary": {
+              "provider": "github",
+              "projectId": "shop",
+              "host": "github.com",
+              "repository": "acme/shop",
+              "number": 1,
+              "title": "A made-up change",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseBranch": "main",
+              "headBranch": "topic",
+              "state": "open",
+              "isDraft": false,
+              "author": null,
+              "createdAt": "2026-07-01T00:00:00.000Z",
+              "updatedAt": "2026-07-02T00:00:00.000Z",
+              "observedAt": 1,
+              "labels": [],
+              "comments": 0,
+              "additions": 1,
+              "deletions": 1,
+              "changedFiles": 1
+            }
+          }
+        },
+        {
+          "ask": "pullRequestDetailRead",
+          "payload": {
+            "reference": {
+              "projectId": "shop",
+              "host": "github.com",
+              "repository": "acme/shop",
+              "number": 1
+            },
+            "summary": {
+              "provider": "github",
+              "projectId": "shop",
+              "host": "github.com",
+              "repository": "acme/shop",
+              "number": 1,
+              "title": "A made-up change",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseBranch": "main",
+              "headBranch": "topic",
+              "state": "open",
+              "isDraft": false,
+              "author": null,
+              "createdAt": "2026-07-01T00:00:00.000Z",
+              "updatedAt": "2026-07-02T00:00:00.000Z",
+              "observedAt": 1,
+              "labels": [],
+              "comments": 0,
+              "additions": 1,
+              "deletions": 1,
+              "changedFiles": 1
+            }
+          }
+        },
+        {
+          "ask": "pullRequestDetailRead",
+          "payload": {
+            "reference": {
+              "projectId": "shop",
+              "host": "github.com",
+              "repository": "acme/shop",
+              "number": 1
+            },
+            "summary": {
+              "provider": "github",
+              "projectId": "shop",
+              "host": "github.com",
+              "repository": "acme/shop",
+              "number": 1,
+              "title": "A made-up change",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseBranch": "main",
+              "headBranch": "topic",
+              "state": "open",
+              "isDraft": true,
+              "author": null,
+              "createdAt": "2026-07-01T00:00:00.000Z",
+              "updatedAt": "2026-07-03T00:00:00.000Z",
+              "observedAt": 2,
+              "labels": [],
+              "comments": 0,
+              "additions": 1,
+              "deletions": 1,
+              "changedFiles": 1
+            }
+          }
+        },
+        {
+          "ask": "pullRequestDetailRead",
+          "payload": {
+            "reference": {
+              "projectId": "shop",
+              "host": "github.com",
+              "repository": "acme/shop",
+              "number": 1
+            },
+            "summary": {
+              "provider": "github",
+              "projectId": "shop",
+              "host": "github.com",
+              "repository": "acme/shop",
+              "number": 1,
+              "title": "A made-up change",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseBranch": "main",
+              "headBranch": "topic",
+              "state": "open",
+              "isDraft": false,
+              "author": null,
+              "createdAt": "2026-07-01T00:00:00.000Z",
+              "updatedAt": "2026-07-01T00:00:00.000Z",
+              "observedAt": 3,
+              "labels": [],
+              "comments": 0,
+              "additions": 1,
+              "deletions": 1,
+              "changedFiles": 1
+            }
+          }
+        },
+        {
+          "ask": "pullRequestDetailRead",
+          "payload": {
+            "reference": {
+              "projectId": "shop",
+              "host": "github.com",
+              "repository": "acme/shop",
+              "number": 1
+            },
+            "summary": {
+              "provider": "github",
+              "projectId": "shop",
+              "host": "github.com",
+              "repository": "acme/shop",
+              "number": 1,
+              "title": "A made-up change",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseBranch": "main",
+              "headBranch": "topic",
+              "state": "merged",
+              "isDraft": false,
+              "author": null,
+              "createdAt": "2026-07-01T00:00:00.000Z",
+              "updatedAt": "2026-07-04T00:00:00.000Z",
+              "observedAt": 4,
+              "labels": [],
+              "comments": 0,
+              "additions": 1,
+              "deletions": 1,
+              "changedFiles": 1
+            }
+          }
+        },
+        {
+          "ask": "pullRequestDetailRead",
+          "payload": {
+            "reference": {
+              "projectId": "shop",
+              "host": "github.com",
+              "repository": "acme/shop",
+              "number": 1
+            },
+            "summary": {
+              "provider": "github",
+              "projectId": "shop",
+              "host": "github.com",
+              "repository": "acme/shop",
+              "number": 1,
+              "title": "A made-up change",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseBranch": "main",
+              "headBranch": "topic",
+              "state": "open",
+              "isDraft": false,
+              "author": null,
+              "createdAt": "2026-07-01T00:00:00.000Z",
+              "updatedAt": "2026-07-05T00:00:00.000Z",
+              "observedAt": 5,
+              "labels": [],
+              "comments": 0,
+              "additions": 1,
+              "deletions": 1,
+              "changedFiles": 1
+            }
+          }
+        },
+        {
+          "ask": "pullRequestEpochs",
+          "payload": {
+            "projectId": "shop",
+            "host": "github.com",
+            "repository": "acme/shop",
+            "number": 1
+          }
+        },
+        {
+          "ask": "pullRequestListingEpochs",
+          "payload": {
+            "refs": [
+              {
+                "projectId": "shop",
+                "host": "github.com",
+                "repository": "acme/shop",
+                "number": 1
+              },
+              {
+                "projectId": "shop",
+                "host": "github.com",
+                "repository": "acme/shop",
+                "number": 2
+              },
+              {
+                "projectId": "site",
+                "host": "github.com",
+                "repository": "acme/site",
+                "number": 1
+              }
+            ]
+          }
+        }
+      ],
+      "results": [
+        {
+          "answer": null,
+          "states": [
+            {
+              "host": "github.com",
+              "repository": "acme/shop",
+              "number": 7
+            }
+          ]
+        },
+        {
+          "answer": null,
+          "states": [
+            {
+              "host": "github.com",
+              "repository": "acme/shop",
+              "number": 1
+            }
+          ]
+        },
+        {
+          "answer": null
+        },
+        {
+          "answer": null,
+          "states": [
+            {
+              "host": "github.com",
+              "repository": "acme/shop",
+              "number": 1
+            }
+          ]
+        },
+        {
+          "answer": null
+        },
+        {
+          "answer": null,
+          "states": [
+            {
+              "host": "github.com",
+              "repository": "acme/shop",
+              "number": 1
+            }
+          ]
+        },
+        {
+          "answer": null
+        },
+        {
+          "answer": {
+            "instance": 0,
+            "reads": 0,
+            "filesViewed": 0,
+            "listings": 0,
+            "everything": 0
+          }
+        },
+        {
+          "answer": {
+            "instance": 0,
+            "counter": 0,
+            "listings": 0,
+            "everything": 0,
+            "pulls": [
+              {
+                "reads": 0,
+                "filesViewed": 0
+              },
+              {
+                "reads": 0,
+                "filesViewed": 0
+              },
+              {
+                "reads": 0,
+                "filesViewed": 0
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "app": [
+    {
+      "name": "signed in",
+      "session": "{\"accessToken\":\"made-up-current\",\"accessTokenExpiresAt\":14400000000000,\"refreshToken\":\"made-up-refresh\",\"refreshTokenExpiresAt\":14400000000000}",
+      "reply": {
+        "status": 200,
+        "body": {
+          "access_token": "made-up-next",
+          "expires_in": 28800,
+          "refresh_token": "made-up-next-refresh",
+          "refresh_token_expires_in": 15897600
+        }
+      },
+      "steps": [
+        {
+          "ask": "githubAppToken",
+          "payload": {
+            "host": "github.com"
+          }
+        },
+        {
+          "ask": "githubAppToken",
+          "payload": {
+            "host": "github.com",
+            "rejected": "another"
+          }
+        },
+        {
+          "ask": "githubAppToken",
+          "payload": {
+            "host": "ghe.example.com"
+          }
+        },
+        {
+          "ask": "githubAppToken",
+          "payload": {
+            "host": "github.com"
+          }
+        }
+      ],
+      "results": [
+        {
+          "answer": {
+            "token": "made-up-current"
+          },
+          "saved": ["made-up-current", "made-up-refresh"]
+        },
+        {
+          "answer": {
+            "token": "made-up-current"
+          },
+          "saved": ["made-up-current", "made-up-refresh"]
+        },
+        {
+          "answer": {
+            "token": null
+          },
+          "saved": ["made-up-current", "made-up-refresh"]
+        },
+        {
+          "answer": {
+            "token": "made-up-current"
+          },
+          "saved": ["made-up-current", "made-up-refresh"]
+        }
+      ]
+    },
+    {
+      "name": "signed out",
+      "session": null,
+      "reply": {
+        "status": 200,
+        "body": {
+          "access_token": "made-up-next",
+          "expires_in": 28800,
+          "refresh_token": "made-up-next-refresh",
+          "refresh_token_expires_in": 15897600
+        }
+      },
+      "steps": [
+        {
+          "ask": "githubAppToken",
+          "payload": {
+            "host": "github.com"
+          }
+        },
+        {
+          "ask": "githubAppToken",
+          "payload": {
+            "host": "github.com",
+            "rejected": "made-up-current"
+          }
+        }
+      ],
+      "results": [
+        {
+          "answer": {
+            "token": null
+          },
+          "saved": null
+        },
+        {
+          "answer": {
+            "token": null
+          },
+          "saved": null
+        }
+      ]
+    },
+    {
+      "name": "a refused token",
+      "session": "{\"accessToken\":\"made-up-current\",\"accessTokenExpiresAt\":14400000000000,\"refreshToken\":\"made-up-refresh\",\"refreshTokenExpiresAt\":14400000000000}",
+      "reply": {
+        "status": 200,
+        "body": {
+          "access_token": "made-up-next",
+          "expires_in": 28800,
+          "refresh_token": "made-up-next-refresh",
+          "refresh_token_expires_in": 15897600
+        }
+      },
+      "steps": [
+        {
+          "ask": "githubAppToken",
+          "payload": {
+            "host": "github.com",
+            "rejected": "made-up-current"
+          }
+        },
+        {
+          "ask": "githubAppToken",
+          "payload": {
+            "host": "github.com",
+            "rejected": "made-up-current"
+          }
+        },
+        {
+          "ask": "githubAppToken",
+          "payload": {
+            "host": "github.com"
+          }
+        }
+      ],
+      "results": [
+        {
+          "answer": {
+            "token": "made-up-next"
+          },
+          "saved": ["made-up-next", "made-up-next-refresh"],
+          "requests": [
+            {
+              "url": "https://github.com/login/oauth/access_token",
+              "form": {
+                "client_id": "Iv-made-up",
+                "grant_type": "refresh_token",
+                "refresh_token": "made-up-refresh"
+              }
+            }
+          ]
+        },
+        {
+          "answer": {
+            "token": "made-up-next"
+          },
+          "saved": ["made-up-next", "made-up-next-refresh"]
+        },
+        {
+          "answer": {
+            "token": "made-up-next"
+          },
+          "saved": ["made-up-next", "made-up-next-refresh"]
+        }
+      ]
+    },
+    {
+      "name": "a refresh that GitHub refuses",
+      "session": "{\"accessToken\":\"made-up-current\",\"accessTokenExpiresAt\":14400000000000,\"refreshToken\":\"made-up-refresh\",\"refreshTokenExpiresAt\":14400000000000}",
+      "reply": {
+        "status": 200,
+        "body": {
+          "error": "bad_refresh_token"
+        }
+      },
+      "steps": [
+        {
+          "ask": "githubAppToken",
+          "payload": {
+            "host": "github.com",
+            "rejected": "made-up-current"
+          }
+        },
+        {
+          "ask": "githubAppToken",
+          "payload": {
+            "host": "github.com"
+          }
+        }
+      ],
+      "results": [
+        {
+          "answer": {
+            "token": null
+          },
+          "saved": null,
+          "requests": [
+            {
+              "url": "https://github.com/login/oauth/access_token",
+              "form": {
+                "client_id": "Iv-made-up",
+                "grant_type": "refresh_token",
+                "refresh_token": "made-up-refresh"
+              }
+            }
+          ]
+        },
+        {
+          "answer": {
+            "token": null
+          },
+          "saved": null
+        }
+      ]
+    },
+    {
+      "name": "a GitHub that is away",
+      "session": "{\"accessToken\":\"made-up-current\",\"accessTokenExpiresAt\":14400000000000,\"refreshToken\":\"made-up-refresh\",\"refreshTokenExpiresAt\":14400000000000}",
+      "reply": {
+        "status": 502,
+        "body": {}
+      },
+      "steps": [
+        {
+          "ask": "githubAppToken",
+          "payload": {
+            "host": "github.com",
+            "rejected": "made-up-current"
+          }
+        }
+      ],
+      "results": [
+        {
+          "died": "Could not read the GitHub app sign-in",
+          "saved": ["made-up-current", "made-up-refresh"],
+          "requests": [
+            {
+              "url": "https://github.com/login/oauth/access_token",
+              "form": {
+                "client_id": "Iv-made-up",
+                "grant_type": "refresh_token",
+                "refresh_token": "made-up-refresh"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a sign-in and a sign-out",
+      "session": null,
+      "reply": {
+        "status": 200,
+        "body": {
+          "access_token": "made-up-next",
+          "expires_in": 28800,
+          "refresh_token": "made-up-next-refresh",
+          "refresh_token_expires_in": 15897600
+        }
+      },
+      "steps": [
+        {
+          "ask": "githubAppSaveSignIn",
+          "payload": {
+            "host": "github.com",
+            "session": "{\"accessToken\":\"made-up-current\",\"accessTokenExpiresAt\":14400000000000,\"refreshToken\":\"made-up-refresh\",\"refreshTokenExpiresAt\":14400000000000}"
+          }
+        },
+        {
+          "ask": "githubAppToken",
+          "payload": {
+            "host": "github.com"
+          }
+        },
+        {
+          "ask": "githubAppSaveSignIn",
+          "payload": {
+            "host": "github.com",
+            "session": "no session"
+          }
+        },
+        {
+          "ask": "githubAppToken",
+          "payload": {
+            "host": "github.com"
+          }
+        },
+        {
+          "ask": "githubAppSaveSignIn",
+          "payload": {
+            "host": "github.com",
+            "session": null
+          }
+        },
+        {
+          "ask": "githubAppToken",
+          "payload": {
+            "host": "github.com"
+          }
+        }
+      ],
+      "results": [
+        {
+          "answer": null,
+          "saved": ["made-up-current", "made-up-refresh"]
+        },
+        {
+          "answer": {
+            "token": "made-up-current"
+          },
+          "saved": ["made-up-current", "made-up-refresh"]
+        },
+        {
+          "died": "Could not save the GitHub app sign-in",
+          "saved": ["made-up-current", "made-up-refresh"]
+        },
+        {
+          "answer": {
+            "token": "made-up-current"
+          },
+          "saved": ["made-up-current", "made-up-refresh"]
+        },
+        {
+          "answer": null,
+          "saved": null
+        },
+        {
+          "answer": {
+            "token": null
+          },
+          "saved": null
+        }
+      ]
+    },
+    {
+      "name": "no request",
+      "session": "{\"accessToken\":\"made-up-current\",\"accessTokenExpiresAt\":14400000000000,\"refreshToken\":\"made-up-refresh\",\"refreshTokenExpiresAt\":14400000000000}",
+      "reply": {
+        "status": 200,
+        "body": {
+          "access_token": "made-up-next",
+          "expires_in": 28800,
+          "refresh_token": "made-up-next-refresh",
+          "refresh_token_expires_in": 15897600
+        }
+      },
+      "steps": [
+        {
+          "ask": "githubAppToken",
+          "payload": {}
+        },
+        {
+          "ask": "githubAppSaveSignIn",
+          "payload": {
+            "host": "github.com"
+          }
+        },
+        {
+          "ask": "githubAppSaveSignIn",
+          "payload": {
+            "host": "github.com",
+            "session": 1
+          }
+        },
+        {
+          "ask": "githubAppToken",
+          "payload": {
+            "host": "github.com"
+          }
+        }
+      ],
+      "results": [
+        {
+          "died": "Could not read the GitHub app sign-in",
+          "saved": ["made-up-current", "made-up-refresh"]
+        },
+        {
+          "died": "Could not save the GitHub app sign-in",
+          "saved": ["made-up-current", "made-up-refresh"]
+        },
+        {
+          "died": "Could not save the GitHub app sign-in",
+          "saved": ["made-up-current", "made-up-refresh"]
+        },
+        {
+          "answer": {
+            "token": "made-up-current"
+          },
+          "saved": ["made-up-current", "made-up-refresh"]
+        }
+      ]
+    }
+  ],
+  "terminalSettings": {
+    "providerInstances": {
+      "plain": {
+        "driver": "codex",
+        "enabled": true,
+        "config": {}
+      },
+      "codexHome": {
+        "driver": "codex",
+        "enabled": true,
+        "config": {
+          "homePath": "~/codex"
+        }
+      },
+      "codexShadow": {
+        "driver": "codex",
+        "enabled": true,
+        "config": {
+          "homePath": "~/codex",
+          "shadowHomePath": "~/shadow"
+        }
+      },
+      "codexVariables": {
+        "driver": "codex",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "CODEX_HOME",
+            "value": "~/theirs",
+            "sensitive": false
+          },
+          {
+            "name": "TOKEN",
+            "value": "made-up",
+            "sensitive": true
+          },
+          {
+            "name": "FROM_VAULT",
+            "value": {
+              "provider": "vault",
+              "reference": "made/up"
+            },
+            "sensitive": false
+          },
+          {
+            "name": "GIVEN",
+            "value": "new",
+            "sensitive": false
+          }
+        ],
+        "config": {
+          "homePath": "~/codex"
+        }
+      },
+      "codexTheirs": {
+        "driver": "codex",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "CODEX_HOME",
+            "value": "~/theirs",
+            "sensitive": false
+          }
+        ],
+        "config": {}
+      },
+      "claude": {
+        "driver": "claudeAgent",
+        "enabled": true,
+        "config": {}
+      },
+      "claudeHome": {
+        "driver": "claudeAgent",
+        "enabled": false,
+        "environment": [
+          {
+            "name": "CLAUDE_CONFIG_DIR",
+            "value": "theirs",
+            "sensitive": false
+          }
+        ],
+        "config": {
+          "homePath": "~/claude"
+        }
+      },
+      "broken": {
+        "driver": "codex",
+        "enabled": true,
+        "config": {
+          "homePath": 1
+        }
+      },
+      "other": {
+        "driver": "opencode",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "OTHER",
+            "value": "~/other",
+            "sensitive": false
+          }
+        ],
+        "config": {
+          "homePath": "~/ignored"
+        }
+      }
+    }
+  },
+  "environments": [
+    {
+      "input": {
+        "providerInstanceId": "plain",
+        "env": {
+          "GIVEN": "old",
+          "APPDIR": "/tmp/.mount_x",
+          "APPIMAGE": "/x.AppImage",
+          "KEPT": "kept"
+        }
+      },
+      "answer": {
+        "env": {
+          "GIVEN": "old",
+          "KEPT": "kept"
+        }
+      }
+    },
+    {
+      "input": {
+        "providerInstanceId": "codexHome",
+        "env": {
+          "GIVEN": "old",
+          "APPDIR": "/tmp/.mount_x",
+          "APPIMAGE": "/x.AppImage",
+          "KEPT": "kept"
+        }
+      },
+      "answer": {
+        "env": {
+          "GIVEN": "old",
+          "KEPT": "kept",
+          "CODEX_HOME": "$/codex"
+        }
+      }
+    },
+    {
+      "input": {
+        "providerInstanceId": "codexShadow",
+        "env": {
+          "GIVEN": "old",
+          "APPDIR": "/tmp/.mount_x",
+          "APPIMAGE": "/x.AppImage",
+          "KEPT": "kept"
+        }
+      },
+      "answer": {
+        "env": {
+          "GIVEN": "old",
+          "KEPT": "kept",
+          "CODEX_HOME": "$/shadow"
+        }
+      }
+    },
+    {
+      "input": {
+        "providerInstanceId": "codexVariables",
+        "env": {
+          "GIVEN": "old",
+          "APPDIR": "/tmp/.mount_x",
+          "APPIMAGE": "/x.AppImage",
+          "KEPT": "kept"
+        }
+      },
+      "answer": {
+        "env": {
+          "KEPT": "kept",
+          "CODEX_HOME": "$/codex",
+          "TOKEN": "made-up",
+          "GIVEN": "new"
+        }
+      }
+    },
+    {
+      "input": {
+        "providerInstanceId": "codexTheirs",
+        "env": {
+          "GIVEN": "old",
+          "APPDIR": "/tmp/.mount_x",
+          "APPIMAGE": "/x.AppImage",
+          "KEPT": "kept"
+        }
+      },
+      "answer": {
+        "env": {
+          "GIVEN": "old",
+          "KEPT": "kept",
+          "CODEX_HOME": "$/theirs"
+        }
+      }
+    },
+    {
+      "input": {
+        "providerInstanceId": "claude",
+        "env": {
+          "GIVEN": "old",
+          "APPDIR": "/tmp/.mount_x",
+          "APPIMAGE": "/x.AppImage",
+          "KEPT": "kept"
+        }
+      },
+      "answer": {
+        "env": {
+          "GIVEN": "old",
+          "KEPT": "kept"
+        }
+      }
+    },
+    {
+      "input": {
+        "providerInstanceId": "claudeHome",
+        "env": {
+          "GIVEN": "old",
+          "APPDIR": "/tmp/.mount_x",
+          "APPIMAGE": "/x.AppImage",
+          "KEPT": "kept"
+        }
+      },
+      "answer": {
+        "env": {
+          "GIVEN": "old",
+          "KEPT": "kept",
+          "CLAUDE_CONFIG_DIR": "$/claude"
+        }
+      }
+    },
+    {
+      "input": {
+        "providerInstanceId": "broken",
+        "env": {
+          "GIVEN": "old",
+          "APPDIR": "/tmp/.mount_x",
+          "APPIMAGE": "/x.AppImage",
+          "KEPT": "kept"
+        }
+      },
+      "answer": {
+        "env": {
+          "GIVEN": "old",
+          "KEPT": "kept"
+        }
+      }
+    },
+    {
+      "input": {
+        "providerInstanceId": "other",
+        "env": {
+          "GIVEN": "old",
+          "APPDIR": "/tmp/.mount_x",
+          "APPIMAGE": "/x.AppImage",
+          "KEPT": "kept"
+        }
+      },
+      "answer": {
+        "env": {
+          "GIVEN": "old",
+          "KEPT": "kept",
+          "OTHER": "~/other"
+        }
+      }
+    },
+    {
+      "input": {
+        "providerInstanceId": "plain",
+        "env": {}
+      },
+      "answer": {
+        "env": {}
+      }
+    },
+    {
+      "input": {
+        "providerInstanceId": "codex",
+        "env": {
+          "GIVEN": "old",
+          "APPDIR": "/tmp/.mount_x",
+          "APPIMAGE": "/x.AppImage",
+          "KEPT": "kept"
+        }
+      },
+      "answer": {
+        "env": {
+          "GIVEN": "old",
+          "KEPT": "kept"
+        }
+      }
+    },
+    {
+      "input": {
+        "providerInstanceId": "claudeAgent",
+        "env": {
+          "GIVEN": "old",
+          "APPDIR": "/tmp/.mount_x",
+          "APPIMAGE": "/x.AppImage",
+          "KEPT": "kept"
+        }
+      },
+      "answer": {
+        "env": {
+          "GIVEN": "old",
+          "KEPT": "kept"
+        }
+      }
+    },
+    {
+      "input": {
+        "providerInstanceId": "unknown",
+        "env": {
+          "GIVEN": "old",
+          "APPDIR": "/tmp/.mount_x",
+          "APPIMAGE": "/x.AppImage",
+          "KEPT": "kept"
+        }
+      },
+      "answer": {
+        "error": {
+          "_tag": "TerminalProviderInstanceNotFoundError",
+          "providerInstanceId": "unknown"
+        }
+      }
+    }
+  ]
+}

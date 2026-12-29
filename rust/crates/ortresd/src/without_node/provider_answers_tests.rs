@@ -11,7 +11,9 @@ use tokio::sync::{broadcast, mpsc};
 
 use super::*;
 use crate::node_calls::NodeCalls;
+use crate::provider::built_in_auth::BuiltInAuthInstances;
 use crate::provider::errors::ProviderDriverError;
+use crate::provider::provider_auth_service::make_auth_service_before_sessions;
 use crate::provider::provider_instance_registry::{
     DriverEffect, ManagedServerProvider, ProviderInstance, ServerProvider as Snapshot,
     SnapshotForCwd,
@@ -20,6 +22,7 @@ use crate::provider::provider_registry::{
     SetMaintenanceActionStateInput, make_manual_provider_maintenance_capabilities,
 };
 use crate::settings_secret_value::SecretReference;
+use crate::without_node::upkeep_answers::tests::idle_upkeep;
 
 const GOLDEN: &str = include_str!("../../../../fixtures/golden/provider_answers/node.json");
 
@@ -131,7 +134,7 @@ impl ProviderRegistry for Registry {
         _provider: &'a str,
         _fresh: Option<bool>,
     ) -> BoxFuture<'a, ProviderMaintenanceCapabilities> {
-        panic!("not asked for")
+        ready(make_manual_provider_maintenance_capabilities("made-up")).boxed()
     }
 
     fn set_provider_maintenance_action_state(
@@ -144,6 +147,15 @@ impl ProviderRegistry for Registry {
     fn stream_changes(&self) -> BoxStream<'static, Vec<ServerProvider>> {
         self.changes.lock().unwrap().take().unwrap()
     }
+}
+
+/// Of nobody, for a test that asks it nothing.
+pub(crate) fn idle_registry() -> Arc<dyn ProviderRegistry> {
+    Arc::new(Registry {
+        providers: Vec::new(),
+        calls: Calls::default(),
+        changes: Mutex::default(),
+    })
 }
 
 struct Instances(Vec<ProviderInstance>);
@@ -231,8 +243,12 @@ fn made(golden: &Value, signed_out: bool) -> Made {
         instance(id.as_str().unwrap(), scans, signed_out, &calls)
     });
     let forgetting = Arc::clone(&calls);
+    let instances: Arc<dyn ProviderInstanceRegistry> = Arc::new(Instances(instances.collect()));
+    let sign_ins = BuiltInAuthInstances::new(Arc::clone(&instances));
     let providers = Providers {
-        instances: Arc::new(Instances(instances.collect())),
+        upkeep: idle_upkeep(&instances),
+        instances,
+        auth: make_auth_service_before_sessions(Arc::new(sign_ins)),
         registry: Arc::new(Registry {
             providers: read(&golden["providers"]),
             calls: Arc::clone(&calls),

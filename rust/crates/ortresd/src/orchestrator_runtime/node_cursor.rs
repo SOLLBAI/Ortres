@@ -45,6 +45,10 @@ pub struct SdkWorker {
 pub async fn sdk_worker(node: &NodeCalls, worker: &str) -> Result<SdkWorker, String> {
     let answer = node.call(SDK_WORKER, json!({ "worker": worker }), TIMEOUT);
     let answer = answer.await.ok();
+    // Of a server that has no Node to run it with.
+    if let Some(detail) = answer.as_ref().and_then(|it| it["refused"].as_str()) {
+        return Err(detail.to_owned());
+    }
     answer
         .and_then(|answer| serde_json::from_value(answer).ok())
         .ok_or_else(|| "The server did not say how to start this agent. Try again.".to_owned())

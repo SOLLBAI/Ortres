@@ -407,7 +407,7 @@ async fn needs_push(git: &StackedGit, details: &Details) -> bool {
 }
 
 /// `limitContext`.
-fn limited(text: &str, max: usize) -> String {
+pub(crate) fn limited(text: &str, max: usize) -> String {
     if utf16_len(text) <= max {
         return text.to_owned();
     }

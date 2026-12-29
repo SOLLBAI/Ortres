@@ -58,7 +58,7 @@ use super::codex_home_layout::{
     CodexSettings as CodexHomeSettings, codex_home_launch_args, resolve_codex_home_layout,
 };
 use super::codex_managed_provider::{
-    MakeCodexManagedRuntime, ResolveManagedRuntime, make_managed_codex_provider,
+    MakeCodexManagedRuntime, ResolveManagedRuntime, make_managed_codex_instance,
 };
 use super::codex_usage::note_malformed_record::CODEX_USAGE_READER;
 use crate::provider::codex_gateway::{
@@ -71,6 +71,7 @@ use crate::provider::codex_provider::{
     with_codex_app_server_client,
 };
 use crate::provider::provider_compatibility::CompatibilityAdvisory;
+use crate::provider::session_members::ResetCredit;
 use crate::reset_credit_coordinator::{
     ProviderConsumeResetCreditOutcome, ResetCreditCoordinator, ServerProviderUsageLimits,
     ServerProviderUsageUnavailable, ServerProviderUsageUnavailableReason, UsageSnapshot,
@@ -490,13 +491,29 @@ fn into_map(value: Value) -> Map<String, Value> {
     }
 }
 
-/// `CodexDriver.create`, with the live snapshot that `ProviderInstance.snapshot` cannot hold.
+/// The instance, and what `ProviderInstance` cannot hold.
+pub struct CodexDriverInstance {
+    pub instance: ProviderInstance,
+    pub snapshot: DriverSnapshot<CodexSettings>,
+    pub managed_runtime: Option<ResolveManagedRuntime>,
+    pub reset_credit: Option<ResetCredit>,
+}
+
 pub async fn create_codex_provider_instance(
     input: ProviderDriverCreateInput<CodexSettings>,
     env: CodexDriverEnv,
 ) -> Result<(ProviderInstance, DriverSnapshot<CodexSettings>), ProviderDriverError> {
+    let made = create_codex_instance(input, env).await?;
+    Ok((made.instance, made.snapshot))
+}
+
+/// `CodexDriver.create`.
+pub async fn create_codex_instance(
+    input: ProviderDriverCreateInput<CodexSettings>,
+    env: CodexDriverEnv,
+) -> Result<CodexDriverInstance, ProviderDriverError> {
     if input.config.setup_mode == Some(CodexSetupMode::Managed) {
-        return make_managed_codex_provider(input, env).await;
+        return make_managed_codex_instance(input, env).await;
     }
     let failure = {
         let instance_id = input.instance_id.clone();
@@ -720,12 +737,47 @@ pub async fn create_codex_provider_instance(
         }
     };
 
+    let reset_credit = ResetCredit {
+        claim: {
+            let (launch, account_key) = (Arc::clone(&launch), account_key.clone());
+            Arc::new(move |_| {
+                let claim = json!({
+                    "driver": DRIVER_KIND,
+                    "accountKey": account_key,
+                    "binaryPath": launch.binary_path,
+                    "homePath": launch.home_path,
+                    "launchArgs": launch.launch_args,
+                    "environment": launch.environment,
+                });
+                std::future::ready(claim).boxed()
+            })
+        },
+        confirm: {
+            let (snapshot, failure) = (Arc::clone(&snapshot), failure.clone());
+            Arc::new(move |outcome| {
+                let (snapshot, failure) = (Arc::clone(&snapshot), failure.clone());
+                async move {
+                    let before = usage_snapshot(&snapshot_json(&snapshot).await);
+                    let confirmed = refresh_after_redemption(outcome, before, || async {
+                        usage_snapshot(&json!(snapshot.refresh().await))
+                    })
+                    .await;
+                    if confirmed {
+                        return Ok(());
+                    }
+                    let detail = "The reset was applied, but Codex could not confirm the new limits. Refresh to check.";
+                    Err(failure(detail.to_owned(), None))
+                }
+                .boxed()
+            })
+        },
+    };
     let consume_reset_credit = {
-        let (snapshot, codex) = (Arc::clone(&snapshot), env.codex.clone());
+        let (confirm, codex) = (Arc::clone(&reset_credit.confirm), env.codex.clone());
         let coordinator = Arc::clone(&env.reset_credits);
         let failure = failure.clone();
         move |_: Option<String>| {
-            let (snapshot, codex) = (Arc::clone(&snapshot), codex.clone());
+            let (confirm, codex) = (Arc::clone(&confirm), codex.clone());
             let (coordinator, launch) = (Arc::clone(&coordinator), Arc::clone(&launch));
             let (failure, account_key) = (failure.clone(), account_key.clone());
             async move {
@@ -742,15 +794,7 @@ pub async fn create_codex_provider_instance(
                             Some(cause),
                         )
                     })?;
-                let before = usage_snapshot(&snapshot_json(&snapshot).await);
-                let confirmed = refresh_after_redemption(outcome, before, || async {
-                    usage_snapshot(&json!(snapshot.refresh().await))
-                })
-                .await;
-                if !confirmed {
-                    let detail = "The reset was applied, but Codex could not confirm the new limits. Refresh to check.";
-                    return Err(failure(detail.to_owned(), None));
-                }
+                confirm(outcome).await?;
                 Ok(outcome.as_str().to_owned())
             }
             .boxed()
@@ -776,7 +820,12 @@ pub async fn create_codex_provider_instance(
         auth: None,
         acp_session_management: None,
     };
-    Ok((instance, snapshot))
+    Ok(CodexDriverInstance {
+        instance,
+        snapshot,
+        managed_runtime: None,
+        reset_credit: Some(reset_credit),
+    })
 }
 
 /// `CodexDriver`.

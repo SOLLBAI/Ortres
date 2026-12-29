@@ -338,6 +338,17 @@ ortresd repeat them. Record it again from `apps/server` with:
 node scripts/rust-provider-answers-golden.ts ../../rust/fixtures/golden/provider_answers/node.json
 ```
 
+## `turn_answers`
+
+`node.json` holds whether Node's gateway can carry what a provider instance needs from made-up model
+servers, and the local models that a usage summary leaves out of the spend.
+`without_node::turn_answers::tests` and `without_node::upkeep_answers::tests` in ortresd repeat them.
+Record it again from `apps/server` with:
+
+```sh
+node scripts/rust-turn-answers-golden.ts ../../rust/fixtures/golden/turn_answers/node.json
+```
+
 ## `socket_e2ee`
 
 `node.json` holds what the real client and server of `packages/shared/src/socketE2ee.ts` write to
@@ -371,16 +382,51 @@ them. Record it again from `apps/server` with:
 node scripts/rust-sign-in-without-node-golden.ts ../../rust/fixtures/golden/sign_in_without_node/node.json
 ```
 
+## `thread_credentials`
+
+`node.json` holds what Node answers ortresd about the credentials of its agents, one step after
+another: what it issues, resolves, lets expire and revokes, whom `/mcp` names for a request, and how
+it refuses one. `{{name}}` stands for a token or a session id. `without_node::thread_credentials` in
+ortresd repeats the steps. Record it again from `apps/server` with:
+
+```sh
+node scripts/rust-thread-credentials-golden.ts ../../rust/fixtures/golden/thread_credentials/node.json
+```
+
 ## `git_without_node`
 
 `node.json` holds what Node's Git services answer ortresd in temporary repositories: status fetches
 and pulls, pull requests from a made-up host, write leases, worktree plans and busy checkouts. `$`
 stands for the temporary folder, and `setup` makes the repositories before each case.
 `git_without_node::tests` in ortresd repeats the steps on its own answers. Record it again, which
-takes some minutes, from `apps/server` with:
+takes about a minute and a half, from `apps/server` with:
 
 ```sh
 node scripts/rust-git-without-node-golden.ts ../../rust/fixtures/golden/git_without_node/node.json
+```
+
+## `forge_without_node`
+
+`node.json` holds what Node answers ortresd about pull requests (epochs, and who is told of a merge
+or a changed state), the sign-in of the GitHub app over a made-up GitHub, and the environment of a
+provider's terminal, where `$` stands for the home folder. `forge_without_node::tests` and
+`terminal_without_node::tests` in ortresd repeat them on their own answers. Record it again from
+`apps/server` with:
+
+```sh
+node scripts/rust-forge-without-node-golden.ts ../../rust/fixtures/golden/forge_without_node/node.json
+```
+
+## `work_without_node`
+
+`node.json` holds which saves of a team's workflow Node refuses, the origin of the webhook URLs, the
+projects of clones over the real project service, and what the scheduled tasks do over restarts, two
+servers on one database and a changed clock. The recorder makes the threads and the time.
+`without_node::work_*::tests` and `scheduled_task_service::tests::without_node` in ortresd repeat
+them. Record it again from `apps/server` with:
+
+```sh
+node scripts/rust-work-without-node-golden.ts ../../rust/fixtures/golden/work_without_node/node.json
 ```
 
 ## `mcp_oauth`

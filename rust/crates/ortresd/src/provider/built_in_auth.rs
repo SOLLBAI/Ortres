@@ -2,6 +2,7 @@
 //! The sign-ins of the built-in drivers as `ProviderAuthService` reads them.
 
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use futures::future::{BoxFuture, FutureExt};
@@ -252,6 +253,29 @@ impl BuiltInAuth {
             return Err(UnknownAuth);
         };
         Ok(Some(known))
+    }
+
+    /// Of the account, which other instances can share.
+    pub fn credential_binding(&self) -> Option<CredentialBinding> {
+        self.clone().controller().credential_binding()
+    }
+
+    /// `isChangingCredentials`, which Antigravity does not tell.
+    pub async fn is_changing_credentials(&self) -> bool {
+        match self.clone().controller().is_changing_credentials() {
+            Some(changing) => changing.await,
+            None => false,
+        }
+    }
+
+    /// Whether `antigravitySessions.processRefusal` refuses. Its adapter then says so itself.
+    pub async fn refuses_processes(&self) -> bool {
+        let Self::Antigravity(auth) = self else {
+            return false;
+        };
+        let nothing_to_stop = Arc::new(|| std::future::ready(()).boxed());
+        let started = auth.with_process(nothing_to_stop, async { Ok::<_, Infallible>(()) });
+        started.await.is_err()
     }
 
     fn controller(self) -> Arc<dyn ProviderAuthController> {

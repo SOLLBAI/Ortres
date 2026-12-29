@@ -1119,6 +1119,12 @@ impl Inner {
             )
             .task(id));
         }
+        if !self.services.threads.are_ready() {
+            return Err(ScheduledTaskError::new(
+                "Scheduled tasks are not ready yet. Try again shortly.",
+            )
+            .task(id));
+        }
         match self.run_task(task, Trigger::Manual, None).await {
             Ok(result) => Ok(RunNowResult {
                 task: result.task,

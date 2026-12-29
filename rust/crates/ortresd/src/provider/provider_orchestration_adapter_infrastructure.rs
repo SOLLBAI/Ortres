@@ -31,7 +31,9 @@ pub struct ProviderOrchestrationAdapterInfrastructure<Claude, Codex, Cursor> {
     pub provider_continuation_requests: ProviderContinuationRequests,
 }
 
-fn legacy_subagent_thread_ids(connection: &Connection) -> rusqlite::Result<HashSet<String>> {
+pub(crate) fn legacy_subagent_thread_ids(
+    connection: &Connection,
+) -> rusqlite::Result<HashSet<String>> {
     connection
         .prepare(
             "SELECT thread_id AS \"threadId\" FROM orchestration_v2_projection_threads

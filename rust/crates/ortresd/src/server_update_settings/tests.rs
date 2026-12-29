@@ -361,7 +361,6 @@ fn takes_only_what_node_decodes_and_this_build_knows() {
         json!({ "patch": { "favorites": null } }),
         // JavaScript moves these keys to the front.
         json!({ "patch": { "usageModelAliases": { "b": "x", "1": "y" } } }),
-        // Compared with this machine first.
         json!({ "patch": { "deviceHosts": [{ "id": "a", "label": "A", "hostname": "a" }] } }),
     ] {
         assert!(!taken(payload.clone()), "{payload}");

@@ -1,34 +1,30 @@
-//! `branchPullRequest` of `GitManager.ts` with `refresh` and `includeHeadRepository`, which storage
-//! cleanup asks before it removes a worktree. So whatever is not certain is an error here: no pull
-//! request means that there is none.
+//! `branchPullRequest` of `GitManager.ts`. Storage cleanup asks it before it removes a worktree, and
+//! threads settle by it. So whatever is not certain is an error here: no pull request means that
+//! there is none.
 
 use std::collections::HashSet;
 
 use serde_json::{Value, json};
 
 use super::pull_request_lookup::{Asked, Lookup, RepositoryKeys, state_of};
-use super::pull_request_status::real_path;
-use super::{Answer, Server};
+use super::pull_request_status::{Refresh, real_path, status_pr};
+use super::{Answer, Server, text};
 use crate::git_run_stacked_action::StepError;
 use crate::git_stacked_pull_request::PullRequests;
 use crate::git_worktree_base_run::resolve_default_branch_name;
 use crate::list_refs::trim_ascii;
+use crate::server_source_control_provider::ChangeRequest;
 
-fn message(error: &Value) -> String {
-    crate::git_command_error::message_of(error)
-}
-
-fn uncertain(cwd: &str, detail: &str) -> String {
-    StepError::manager("branchPullRequest", cwd, detail).message
+fn uncertain(cwd: &str, detail: &str) -> StepError {
+    StepError::manager("branchPullRequest", cwd, detail)
 }
 
 impl PullRequests {
     /// The branch as this repository knows it; `None` without any remote.
-    async fn asked_for(&self, branch: &str) -> Result<Option<Asked>, String> {
+    async fn asked_for(&self, branch: &str) -> Result<Option<Asked>, StepError> {
         let remotes = self
             .remote_names("GitManager.branchPullRequest.remotes")
-            .await;
-        let remotes = remotes.map_err(|error| error.message)?;
+            .await?;
         let Some(first) = remotes.first() else {
             return Ok(None);
         };
@@ -39,7 +35,7 @@ impl PullRequests {
             &expected,
         ];
         let refs = (self.git).read("GitManager.branchPullRequest.branchRef", &args, false);
-        let refs = refs.await.map_err(|error| message(&error))?;
+        let refs = refs.await?;
         let fields = refs
             .split('\n')
             .map(|line| line.split('\0').collect::<Vec<_>>())
@@ -59,8 +55,7 @@ impl PullRequests {
         } else if fields.is_none() {
             let args = ["for-each-ref", "--format=%(refname)", "refs/remotes"];
             let operation = "GitManager.branchPullRequest.remoteTrackingRefs";
-            let refs = self.git.read(operation, &args, false).await;
-            let refs = refs.map_err(|error| message(&error))?;
+            let refs = self.git.read(operation, &args, false).await?;
             let refs: HashSet<&str> = refs.split('\n').map(trim_ascii).collect();
             let tracking = |remote: &&String| {
                 let name = format!("refs/remotes/{remote}/{branch}");
@@ -107,48 +102,104 @@ fn can_verify(looked_up: &RepositoryKeys, now: &RepositoryKeys) -> bool {
         || looked_up.target.is_some() && now.target.is_none())
 }
 
+/// `branchPullRequest` always reads Git anew here, so `freshGitState` and `confirmTerminal` of
+/// Node, which are about the seconds that it remembers a branch and its remotes, say nothing.
+struct Options {
+    refresh: bool,
+    includes_head_repository: bool,
+}
+
 impl Server {
-    pub(super) async fn branch_pull_request(&self, cwd: &str, branch: &str) -> Answer {
-        let checkout = self.pull_requests_at(&real_path(cwd).await)?;
+    async fn of_branch(
+        &self,
+        cwd: &str,
+        branch: &str,
+        options: Options,
+    ) -> Result<Option<(PullRequests, ChangeRequest)>, StepError> {
+        let _turn = self.branch_lookups.lock().await;
+        let checkout = self.pull_requests_at(&real_path(cwd).await);
+        let checkout = checkout.map_err(|error| uncertain(cwd, &error))?;
         let Some(asked) = checkout.asked_for(branch).await? else {
-            return Ok(Value::Null);
+            return Ok(None);
         };
-        let look_up = || async {
-            checkout
-                .look_up(&asked)
-                .await
-                .map_err(|error| error.message)
+        let refresh = if options.refresh {
+            Refresh::Found
+        } else {
+            Refresh::Nothing
         };
-        let mut lookup = look_up().await?;
+        let lookups = &self.pull_requests;
+        let mut lookup = lookups.look_up(&checkout, &asked, refresh).await?;
         let now = checkout.keys_now(&asked, &lookup).await;
         if !can_verify(&lookup.head.keys, &now) {
             let detail = format!("Repository identity for {branch} could not be verified.");
             return Err(uncertain(&checkout.git.cwd, &detail));
         }
         if lookup.head.keys != now {
-            lookup = look_up().await?;
+            lookup = lookups.look_up(&checkout, &asked, Refresh::Found).await?;
             if lookup.head.keys != checkout.keys_now(&asked, &lookup).await {
                 let detail =
                     format!("Repository identity for {branch} changed during pull request lookup.");
                 return Err(uncertain(&checkout.git.cwd, &detail));
             }
         }
-        let latest = match lookup.latest {
-            Some(latest) => Some(latest),
-            None => (checkout.merged_in_head_repository(&lookup.head).await)
-                .map_err(|error| error.message)?,
+        let latest = match &lookup.latest {
+            Some(latest) => Some(latest.clone()),
+            None if options.includes_head_repository => {
+                checkout.merged_in_head_repository(&lookup.head).await?
+            }
+            None => None,
         };
-        let Some(latest) = latest else {
-            return Ok(Value::Null);
+        let latest = latest.filter(|pr| !asked.is_default(branch) || state_of(pr) == "open");
+        Ok(latest.map(|latest| (checkout, latest)))
+    }
+
+    /// As `StorageCleanup` asks.
+    pub(super) async fn branch_to_clean_up(&self, cwd: &str, branch: &str) -> Answer {
+        let options = Options {
+            refresh: true,
+            includes_head_repository: true,
         };
-        if asked.is_default(branch) && state_of(&latest) != "open" {
-            return Ok(Value::Null);
-        }
-        Ok(json!({
-            "state": state_of(&latest),
-            "headRef": latest.head_ref_name,
-            "baseRef": latest.base_ref_name,
-            "headSha": latest.head_sha,
+        let found = self.of_branch(cwd, branch, options).await;
+        let found = found.map_err(|error| error.message)?;
+        Ok(found.map_or(Value::Null, |(_, latest)| {
+            json!({
+                "state": state_of(&latest),
+                "headRef": latest.head_ref_name,
+                "baseRef": latest.base_ref_name,
+                "headSha": latest.head_sha,
+            })
         }))
+    }
+
+    /// `orchestrationBranchPullRequest`: an error is an answer, by which a sweep decides.
+    pub(super) async fn branch_pull_request(&self, input: &Value) -> Answer {
+        let options = Options {
+            refresh: input["refresh"] == true,
+            includes_head_repository: false,
+        };
+        let found = (self.of_branch(text(input, "cwd")?, text(input, "branch")?, options)).await;
+        Ok(match found {
+            Ok(None) => json!({ "value": null }),
+            Ok(Some((checkout, latest))) => {
+                let mut shown = status_pr(&latest);
+                let definitions = &checkout.definitions;
+                let repository = definitions
+                    .parse_change_request_url(&latest.url)
+                    .map(|parsed| {
+                        definitions.repository_key_from_remote(&parsed.link.repository_url)
+                    });
+                shown["closedAt"] = json!(latest.closed_at.flatten());
+                shown["mergedAt"] = json!(latest.merged_at.flatten());
+                shown["headSha"] = json!(latest.head_sha);
+                shown["repositoryKey"] = json!(repository);
+                json!({ "value": shown })
+            }
+            Err(StepError { mut error, message }) => {
+                if let Some(error) = error.as_object_mut() {
+                    error.insert("message".to_owned(), json!(message));
+                }
+                json!({ "error": error })
+            }
+        })
     }
 }

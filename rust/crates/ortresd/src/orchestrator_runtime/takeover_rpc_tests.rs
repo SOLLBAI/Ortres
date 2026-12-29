@@ -3,8 +3,14 @@
 use std::sync::Mutex as StdMutex;
 
 use super::*;
+use crate::provider::provider_auth_service::{
+    ProviderAuthInstance, ProviderAuthInstances, make_auth_service_before_sessions,
+};
+use ortres_provider::provider_core::server_provider_continuation_requests;
+use ortres_provider::server_mcp_provider_sessions;
 use pretty_assertions::assert_eq;
 use rusqlite::Connection;
+use tokio::sync::broadcast;
 
 struct Home {
     database: PathBuf,
@@ -145,4 +151,78 @@ async fn a_failed_start_is_not_tried_again_nor_given_back() {
     assert!(takeover.take_over(&home.request(3)).await.is_err());
     assert_eq!(home.threads(), 1);
     held.lock().unwrap().clear();
+}
+
+struct NoAccounts;
+
+impl ProviderAuthInstances for NoAccounts {
+    fn get_instance(&self, _instance_id: &str) -> Option<ProviderAuthInstance> {
+        None
+    }
+
+    fn list_instances(&self) -> Vec<ProviderAuthInstance> {
+        Vec::new()
+    }
+
+    fn subscribe_changes(&self) -> broadcast::Receiver<()> {
+        broadcast::channel(1).1
+    }
+}
+
+fn alone() -> Alone {
+    Alone {
+        mcp_sessions: server_mcp_provider_sessions::make(),
+        continuation_requests: server_provider_continuation_requests::layer(),
+        auth: make_auth_service_before_sessions(Arc::new(NoAccounts)),
+    }
+}
+
+#[tokio::test]
+async fn owns_the_threads_alone_once_and_with_a_backup() {
+    let home = home();
+    let (run, held) = writing(Ok(()));
+    let takeover = Takeover::new(Some(run));
+    let own = || takeover.own_alone(&home.database, 3, json!({ "a": 1 }), alone());
+    own().await.unwrap();
+    {
+        let held = held.lock().unwrap();
+        assert_eq!((home.threads(), held.len()), (1, 1));
+        assert_eq!(held[0].server, json!({ "a": 1 }));
+        assert!(held[0].alone.is_some());
+    }
+    assert!(home.files().len() > 1);
+    assert!(own().await.is_err());
+    // Nor can a Node that comes later.
+    assert!(takeover.take_over(&home.request(3)).await.is_err());
+    assert!(takeover.begin(Value::Null).await.is_err());
+    assert_eq!(home.threads(), 1);
+    held.lock().unwrap().clear();
+}
+
+#[tokio::test]
+async fn alone_it_waits_for_the_one_before_it() {
+    let home = home();
+    let (run, held) = writing(Ok(()));
+    let first = Takeover::new(Some(Arc::clone(&run)));
+    let start = |takeover: Takeover| {
+        let database = home.database.clone();
+        async move { takeover.own_alone(&database, 3, Value::Null, alone()).await }
+    };
+    start(first).await.unwrap();
+    let ended = async { held.lock().unwrap().clear() };
+    let (second, ()) = tokio::join!(start(Takeover::new(Some(run))), ended);
+    second.unwrap();
+    assert_eq!(home.threads(), 2);
+    held.lock().unwrap().clear();
+}
+
+#[tokio::test]
+async fn alone_it_writes_nothing_into_a_database_of_another_version() {
+    let home = home();
+    let (run, held) = writing(Ok(()));
+    let takeover = Takeover::new(Some(run));
+    let started = takeover.own_alone(&home.database, 4, Value::Null, alone());
+    assert!(started.await.is_err());
+    assert!(held.lock().unwrap().is_empty());
+    assert_eq!(home.threads(), 0);
 }

@@ -27,12 +27,15 @@ fn version(listen: &Listen) -> &str {
         .unwrap_or_default()
 }
 
-/// What Node says of its server in `internal.auth.begin`.
+/// What Node says of its server in `internal.auth.begin`. Never log it: it can hold the secrets of
+/// the desktop app.
 fn server(options: &Options, listen: &Listen, port: u16) -> anyhow::Result<Value> {
     let state_dir = Path::new(&listen.state_dir);
     let identity = make_identity(state_dir, &state_dir.join("environment-id"))
         .map_err(|_| anyhow!("the id of this environment cannot be read"))?;
     let hosted = HostedApps::of_server(version(listen));
+    let desktop = options.desktop_bootstrap.as_ref();
+    let secret = desktop.and_then(|desktop| desktop.secret.as_ref());
     Ok(json!({
         "environmentId": identity.get_environment_id(),
         "mode": options.mode.name(),
@@ -45,6 +48,8 @@ fn server(options: &Options, listen: &Listen, port: u16) -> anyhow::Result<Value
         "settingsPath": text(&state_dir.join("settings.json"))?,
         "hostedAppUrl": hosted.app,
         "agentApprovalAppUrl": hosted.agent_approval,
+        "desktopBootstrapToken": desktop.map(|desktop| desktop.token.value()),
+        "desktopBootstrapSecret": secret.map(|secret| secret.value()),
     }))
 }
 
@@ -70,10 +75,6 @@ pub async fn start(
     held: Option<&ServerOwnership>,
     port: u16,
 ) -> anyhow::Result<bool> {
-    // It signs in with the secrets in its bootstrap envelope, which `options.rs` lets go.
-    if options.mode == Mode::Desktop {
-        return Ok(false);
-    }
     let database = Path::new(&listen.db_path);
     let server = server(options, listen, port)?;
     let opened = owner::own_alone(database, listen.migration_head, server).await;
@@ -88,6 +89,10 @@ pub async fn start(
         tracing::warn!(%error, "Failed to persist server runtime state");
     }
     routes.connect().start(state.origin);
+    // The app signs its own windows in, with what its envelope said.
+    if options.mode == Mode::Desktop {
+        return Ok(true);
+    }
     let origin = resolve_local_origin(options.host.as_deref(), port);
     let link = routes.auth().issue_startup_pairing_url(&origin).await;
     let link = link.map_err(|error| anyhow!("{error}"))?;
@@ -104,7 +109,9 @@ mod tests {
 
     use pretty_assertions::assert_eq;
 
+    use super::super::options::DesktopBootstrap;
     use super::*;
+    use crate::forge::source_control_github::server_git_hub_credentials::Redacted;
 
     const NODE: &str = include_str!("../../../../fixtures/golden/sign_in_without_node/node.json");
 
@@ -184,6 +191,25 @@ mod tests {
         assert_eq!(said["host"], Value::Null);
         assert_eq!(said["port"], 3774);
         assert_eq!(said["mode"], "web");
+        assert_eq!(said["desktopBootstrapToken"], Value::Null);
+        assert_eq!(said["desktopBootstrapSecret"], Value::Null);
+    }
+
+    #[test]
+    fn hands_the_secrets_of_the_desktop_app_on() {
+        let home = tempfile::tempdir().unwrap();
+        let mut options = options(None, false);
+        options.mode = Mode::Desktop;
+        options.desktop_bootstrap = Some(DesktopBootstrap {
+            token: Redacted::make("token".to_owned()),
+            secret: Some(Redacted::make("secret".to_owned())),
+            host_fd: None,
+            host_control_fd: None,
+        });
+        let said = server(&options, &listen(home.path()), 3774).unwrap();
+        assert_eq!(said["mode"], "desktop");
+        assert_eq!(said["desktopBootstrapToken"], "token");
+        assert_eq!(said["desktopBootstrapSecret"], "secret");
     }
 
     #[tokio::test]

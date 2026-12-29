@@ -111,6 +111,10 @@ pub async fn make_antigravity(
         instance_id: instance_id.clone(),
     };
     let launch = sessions.ask("launch", Value::Null).await;
+    // Of a server that has no Node to run it with.
+    if let Some(detail) = launch.as_ref().and_then(|it| it["refused"].as_str()) {
+        return Err(detail.to_owned());
+    }
     let launch = launch
         .and_then(|launch| serde_json::from_value::<LaunchPayload>(launch).ok())
         .ok_or("The server did not say how to start Antigravity. Try again.")?;

@@ -136,13 +136,18 @@ fn keeps_the_desktop_secrets_and_never_prints_them() {
         "tailscaleServePort": 443,
     });
     let without = resolve(&args, &[], Some(&envelope.to_string())).unwrap();
-    assert_eq!(without.desktop_bootstrap.unwrap().secret, None);
+    let without = without.desktop_bootstrap.unwrap();
+    assert_eq!(without.secret, None);
+    assert_eq!((without.host_fd, without.host_control_fd), (None, None));
     envelope["desktopBootstrapSecret"] = json!("sesame-secret");
+    envelope["desktopHostFd"] = json!(4);
+    envelope["desktopHostControlFd"] = json!(5.0);
     let options = resolve(&args, &[], Some(&envelope.to_string())).unwrap();
     assert!(!format!("{options:?}").contains("sesame"));
     let kept = options.desktop_bootstrap.unwrap();
     assert_eq!(kept.token.value(), "sesame-token");
     assert_eq!(kept.secret.unwrap().value(), "sesame-secret");
+    assert_eq!((kept.host_fd, kept.host_control_fd), (Some(4), Some(5)));
 }
 
 #[test]

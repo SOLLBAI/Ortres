@@ -7,14 +7,18 @@ use std::time::Duration;
 use indexmap::IndexMap;
 use ortres_shared::keyed_lock::{self, KeyedLock};
 use serde_json::{Value, json};
+use tokio::sync::broadcast;
 use tokio::time::Instant;
 
 use super::pull_request_lookup::{Asked, Head, Lookup, RepositoryKeys, state_of};
 use super::{Answer, Server, text};
+use crate::forge::source_control_core::shared_definition::http_url::SourceControlDefinitionRegistry;
+use crate::git_run_stacked_action::StepError;
 use crate::git_stacked_pull_request::PullRequests;
 use crate::git_worktree_base_run::resolve_default_branch_name;
 use crate::project::project_service::blocking;
 use crate::server_source_control_provider::ChangeRequest;
+use crate::source_control::thread_pull_requests::{ThreadPullRequestKeySource, ThreadPullRequests};
 use ortres_forge::server_pull_request_utils::to_iso_utc;
 
 const OPEN_TTL: Duration = Duration::from_secs(60);
@@ -22,6 +26,8 @@ const NO_OPEN_TTL: Duration = Duration::from_secs(5 * 60);
 const FIRST_FAILURE_TTL: Duration = Duration::from_secs(20);
 const MAX_FAILURE_TTL: Duration = Duration::from_secs(15 * 60);
 const CAPACITY: usize = 2048;
+/// What a follower that falls behind still gets.
+const CHANGES: usize = 64;
 
 /// Everything a lookup depends on. The epoch is counted up to forget what was found.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -31,10 +37,22 @@ struct Key {
     epoch: u64,
 }
 
+type Looked = Result<Arc<Lookup>, StepError>;
+
 #[derive(Clone)]
 struct Kept {
     until: Instant,
-    found: Result<Arc<Lookup>, String>,
+    found: Looked,
+}
+
+/// Which answers that are still kept a lookup does not take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refresh {
+    Nothing,
+    /// That there is no pull request.
+    Missing,
+    /// Whatever was found. A failure stays, so that a host in trouble is not asked at once.
+    Found,
 }
 
 /// The last answer for a branch, for when the host does not answer.
@@ -75,11 +93,14 @@ struct State {
     failures: IndexMap<Key, u32>,
     /// By folder and branch: another upstream must not lose it.
     last_known: IndexMap<(String, String), LastKnown>,
+    /// State and whether it is a draft, by pull request (`lookupStates`).
+    states: IndexMap<String, (String, bool)>,
 }
 
 pub struct PullRequestStatuses {
     state: Mutex<State>,
     lookups: KeyedLock<Key>,
+    state_changes: broadcast::Sender<Value>,
 }
 
 impl Default for PullRequestStatuses {
@@ -87,6 +108,7 @@ impl Default for PullRequestStatuses {
         Self {
             state: Mutex::default(),
             lookups: keyed_lock::make(),
+            state_changes: broadcast::Sender::new(CHANGES),
         }
     }
 }
@@ -139,13 +161,51 @@ impl PullRequestStatuses {
         *self.state().epochs.entry(cwd).or_default() += 1;
     }
 
-    fn kept(&self, key: &Key) -> Option<Result<Arc<Lookup>, String>> {
+    /// The pull requests whose state a lookup found changed, from now on.
+    pub fn state_changes(&self) -> broadcast::Receiver<Value> {
+        self.state_changes.subscribe()
+    }
+
+    /// `noteLookupState`: one never seen before counts as open until now.
+    fn note_state(&self, definitions: &Arc<SourceControlDefinitionRegistry>, pr: &ChangeRequest) {
+        let parsed = definitions.parse_change_request_url(&pr.url);
+        let Some(link) = parsed.map(|parsed| parsed.link) else {
+            return;
+        };
+        if link.number != pr.number {
+            return;
+        }
+        let key = ThreadPullRequests::over(Arc::clone(definitions))
+            .normalize_thread_pull_request_key(&ThreadPullRequestKeySource {
+                host: link.host,
+                repository: link.repository,
+                number: link.number,
+                authority: link.authority,
+                url: None,
+            });
+        let id = format!("{}/{}#{}", key.host, key.repository, key.number);
+        let now = (state_of(pr).to_owned(), pr.is_draft == Some(true));
+        let mut state = self.state();
+        let before = state.states.shift_remove(&id);
+        put(&mut state.states, id, now.clone());
+        drop(state);
+        if before.unwrap_or_else(|| ("open".to_owned(), false)) != now {
+            // Nobody may follow.
+            let _ = self.state_changes.send(json!({
+                "host": key.host,
+                "repository": key.repository,
+                "number": key.number,
+            }));
+        }
+    }
+
+    fn kept(&self, key: &Key) -> Option<Looked> {
         let state = self.state();
         let kept = state.kept.get(key)?;
         (Instant::now() < kept.until).then(|| kept.found.clone())
     }
 
-    fn keep(&self, key: &Key, found: &Result<Arc<Lookup>, String>) {
+    fn keep(&self, key: &Key, found: &Looked) {
         let mut state = self.state();
         let ttl = match found {
             Ok(lookup) => {
@@ -172,12 +232,12 @@ impl PullRequestStatuses {
     }
 
     /// `prLookupCache`: one lookup at a time for the same question.
-    async fn look_up(
+    pub async fn look_up(
         &self,
         checkout: &PullRequests,
         asked: &Asked,
-        refresh_missing: bool,
-    ) -> Result<Arc<Lookup>, String> {
+        refresh: Refresh,
+    ) -> Looked {
         let cwd = checkout.git.cwd.clone();
         let epoch = self.state().epochs.get(&cwd).copied().unwrap_or(0);
         let key = Key {
@@ -185,9 +245,9 @@ impl PullRequestStatuses {
             asked: asked.clone(),
             epoch,
         };
-        if refresh_missing
+        if refresh != Refresh::Nothing
             && let Some(Ok(lookup)) = self.kept(&key)
-            && lookup.latest.is_none()
+            && (refresh == Refresh::Found || lookup.latest.is_none())
         {
             self.state().kept.shift_remove(&key);
         }
@@ -195,8 +255,12 @@ impl PullRequestStatuses {
         if let Some(found) = self.kept(&key) {
             return found;
         }
-        let found = checkout.look_up(asked).await;
-        let found = found.map(Arc::new).map_err(|error| error.message);
+        let found = checkout.look_up(asked).await.map(Arc::new);
+        if let Ok(lookup) = &found
+            && let Some(latest) = &lookup.latest
+        {
+            self.note_state(&checkout.definitions, latest);
+        }
         self.keep(&key, &found);
         found
     }
@@ -207,10 +271,10 @@ impl PullRequestStatuses {
         checkout: &PullRequests,
         asked: &Asked,
         is_default_branch: bool,
-        refresh_missing: bool,
+        refresh: Refresh,
     ) -> (Option<Value>, Option<String>) {
         let branch_key = (checkout.git.cwd.clone(), asked.branch.clone());
-        let error = match self.look_up(checkout, asked, refresh_missing).await {
+        let error = match self.look_up(checkout, asked, refresh).await {
             Ok(lookup) => {
                 // On the default branch a merged one is usually a merge back, not this work.
                 let latest = (lookup.latest.as_ref())
@@ -227,7 +291,7 @@ impl PullRequestStatuses {
                 put(&mut self.state().last_known, branch_key, known);
                 return shown;
             }
-            Err(error) => error,
+            Err(error) => error.message,
         };
         tracing::warn!(error, branch = asked.branch, "a pull request lookup failed");
         let known = self.state().last_known.get(&branch_key).cloned();
@@ -296,10 +360,14 @@ impl Server {
             };
             let checkout = self.pull_requests_at(cwd)?;
             let is_default = details["isDefaultBranch"] == true;
-            let refresh_missing = input["refreshMissingPullRequest"] == true;
-            let found =
-                self.pull_requests
-                    .of_branch(&checkout, &asked, is_default, refresh_missing);
+            let refresh = if input["refreshMissingPullRequest"] == true {
+                Refresh::Missing
+            } else {
+                Refresh::Nothing
+            };
+            let found = self
+                .pull_requests
+                .of_branch(&checkout, &asked, is_default, refresh);
             let (found, head_sha) = found.await;
             is_shipped = self
                 .is_shipped(&checkout, details, found.as_ref(), head_sha.as_deref())

@@ -66,12 +66,13 @@ use super::drivers::claude_driver::{
     ClaudeDriverEnv, ClaudeDriverSettings, DRIVER_KIND as CLAUDE_DRIVER_KIND,
     create_claude_provider_instance,
 };
-use super::drivers::codex_driver::{CodexDriverEnv, create_codex_provider_instance};
+use super::drivers::codex_driver::{CodexDriverEnv, create_codex_instance};
 use super::errors::ProviderDriverError;
 use super::provider_instance_registry::{
     AnyProviderDriver, ManagedServerProvider, PresentationField, ProviderDriverCreateInput,
     ProviderInstance, Scope, WorkspaceRescans,
 };
+use super::session_members::SessionMembers;
 use crate::server_settings_codec::schema::Schema;
 use crate::server_settings_codec::{array, defaulted, flag, object, secret, text, trimmed};
 use crate::settings_secret_value::SecretReferenceField;
@@ -257,6 +258,7 @@ pub struct BuiltInDriverMembers {
     pub consume_reset_credit: Option<ConsumeResetCredit>,
     /// `snapshot.refreshUsage`; `None` where the provider has none.
     pub refresh_usage: RefreshUsage,
+    pub sessions: SessionMembers,
 }
 
 /// What a driver made for one instance.
@@ -265,6 +267,7 @@ struct Created {
     snapshot: ManagedServerProvider,
     refresh_usage: RefreshUsage,
     acp_session_management: Option<AcpRegistrySessionManagementService>,
+    sessions: SessionMembers,
     /// Ends the snapshot's background work and its change streams.
     close: Box<dyn FnOnce() + Send>,
 }
@@ -280,6 +283,7 @@ impl Created {
         let awaiting = Arc::clone(managed);
         let maintenance = Arc::clone(managed);
         let usage = Arc::clone(managed);
+        let applying = Arc::clone(managed);
         let closing = Arc::clone(managed);
         Self {
             instance,
@@ -309,6 +313,13 @@ impl Created {
                 async move { managed.refresh_usage().await }.boxed()
             }),
             acp_session_management: None,
+            sessions: SessionMembers {
+                apply_usage_limits: Some(Arc::new(move |report| {
+                    let managed = Arc::clone(&applying);
+                    async move { managed.apply_usage_limits(report).await }.boxed()
+                })),
+                ..SessionMembers::default()
+            },
             close: Box::new(move || closing.close()),
         }
     }
@@ -459,6 +470,7 @@ where
                         }) as _
                     }),
                     refresh_usage: created.refresh_usage,
+                    sessions: created.sessions,
                 }),
             })
         }
@@ -528,7 +540,25 @@ fn decode_contract<Config: DeserializeOwned>(
 fn codex_driver(
     env: &CodexDriverEnv,
 ) -> BuiltInProviderDriver<super::codex_provider::CodexSettings> {
-    driver(CODEX_DRIVER_KIND, env, create_codex_provider_instance)
+    let env = env.clone();
+    BuiltInProviderDriver {
+        driver_kind: CODEX_DRIVER_KIND,
+        secret_reference_fields: Vec::new(),
+        default_config: Default::default,
+        decode: decode_config,
+        from_decoded: decode_config,
+        create: Box::new(move |input, _scope| {
+            let env = env.clone();
+            async move {
+                let made = create_codex_instance(input, env).await?;
+                let mut created = Created::new(made.instance, &made.snapshot);
+                created.sessions.managed_runtime = made.managed_runtime;
+                created.sessions.reset_credit = made.reset_credit;
+                Ok(created)
+            }
+            .boxed()
+        }),
+    }
 }
 
 /// `CLAUDE_AUTO_COMPACT_WINDOW_PATTERN`.
@@ -564,12 +594,24 @@ pub(crate) fn decode_claude_settings(config: &Value) -> Result<ClaudeDriverSetti
 }
 
 fn claude_driver(env: &ClaudeDriverEnv) -> BuiltInProviderDriver<ClaudeDriverSettings> {
+    let env = env.clone();
     BuiltInProviderDriver {
+        driver_kind: CLAUDE_DRIVER_KIND,
+        secret_reference_fields: Vec::new(),
+        default_config: Default::default,
         decode: decode_claude_settings,
-        ..driver(CLAUDE_DRIVER_KIND, env, |input, env| async move {
-            let made = create_claude_provider_instance(input, env).await?;
-            Ok((made.instance, made.snapshot))
-        })
+        from_decoded: decode_config,
+        create: Box::new(move |input, _scope| {
+            let env = env.clone();
+            async move {
+                let made = create_claude_provider_instance(input, env).await?;
+                let mut created = Created::new(made.instance, &made.snapshot);
+                created.sessions.claude = Some(made.claude_sessions);
+                created.sessions.reset_credit = Some(made.reset_credit);
+                Ok(created)
+            }
+            .boxed()
+        }),
     }
 }
 

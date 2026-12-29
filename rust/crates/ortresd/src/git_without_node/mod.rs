@@ -15,8 +15,8 @@ mod worktree_plans;
 
 use std::sync::Arc;
 
-use futures::FutureExt as _;
 use futures::future::BoxFuture;
+use futures::{FutureExt as _, StreamExt as _, stream};
 use ortres_protocol::CauseReason;
 use serde_json::{Value, json};
 
@@ -28,11 +28,12 @@ use crate::git_execute::{GitFailure, GitResult, GitRun, execute_git};
 use crate::list_refs::{common_dir, trim_ascii};
 use crate::node_calls::AnswerHere;
 use crate::node_dispatch;
+use crate::orchestrator_host_ports::background::BRANCH_PULL_REQUEST;
 use crate::orchestrator_runtime::run::made_services;
 use crate::owned_tables::OwnedTables;
 use crate::source_control::source_control_provider_registry::SourceControlProviderRegistry;
 use crate::usage::usage_limit_sources::ShouldRunScopeWork;
-use crate::vcs_branch::VcsState;
+use crate::vcs_branch::{VcsState, stream_branch_changes};
 use crate::vcs_driver_registry::{self, VcsDriverHandle, VcsDriverRegistry, VcsDriverResolveInput};
 use crate::vcs_status::PULL_REQUEST_STATUS;
 use crate::vcs_status::owner::{AUTO_PULL, FETCH_FOR_STATUS, INVALIDATE_STATUS, STATUS_POLICY};
@@ -40,6 +41,7 @@ use crate::vcs_write::{
     CHECKOUT_IDLE, CLEAR_CACHES, CREATE_WORKTREE_PLAN, REMOVE_WORKTREE_PLAN, SHARE_BRANCH_BASE,
     WRITE_LEASE, WRITE_LEASE_RENEW, WRITE_RELEASE,
 };
+use crate::without_node::feeds::{self, Events, heard};
 
 /// The settings in force, or `None` when they cannot be read.
 pub type ReadSettings = Arc<dyn Fn() -> BoxFuture<'static, Option<Arc<Value>>> + Send + Sync>;
@@ -140,6 +142,8 @@ struct Server {
     leases: Arc<WriteLeases>,
     fetches: Arc<StatusFetches>,
     pull_requests: PullRequestStatuses,
+    /// `branchPrLookups`: one branch at a time.
+    branch_lookups: tokio::sync::Mutex<()>,
 }
 
 impl Server {
@@ -157,6 +161,7 @@ impl Server {
             leases,
             fetches,
             pull_requests: PullRequestStatuses::default(),
+            branch_lookups: tokio::sync::Mutex::default(),
         })
     }
 
@@ -218,9 +223,10 @@ impl Server {
             }
             "storageCleanupPullRequest" => async move {
                 let (cwd, branch) = (text(&input, "cwd")?, text(&input, "branch")?);
-                server.branch_pull_request(cwd, branch).await
+                server.branch_to_clean_up(cwd, branch).await
             }
             .boxed(),
+            BRANCH_PULL_REQUEST => async move { server.branch_pull_request(&input).await }.boxed(),
             "storageCleanupReconcileBranch" => async move {
                 let cwd = text(&input, "cwd")?;
                 server
@@ -231,6 +237,18 @@ impl Server {
             node_dispatch::TAG if node_dispatch::is_ready_for_git(payload) => {
                 async { Ok(json!({ "ok": null })) }.boxed()
             }
+            _ => return None,
+        })
+    }
+
+    /// The feeds of `OrtresdHostFeeds` that are about Git.
+    fn feed(&self, topic: &str) -> Option<Events> {
+        Some(match topic {
+            "gitPullRequestStates" => heard(self.pull_requests.state_changes()),
+            "branches" => stream_branch_changes(Arc::clone(&self.inputs.vcs))
+                .filter_map(|moves| std::future::ready(moves.ok()))
+                .flat_map(stream::iter)
+                .boxed(),
             _ => return None,
         })
     }
@@ -254,8 +272,12 @@ pub fn answer_here(inputs: Inputs) -> AnswerHere {
 }
 
 fn answers_of(server: Arc<Server>) -> AnswerHere {
+    let told = Arc::clone(&server);
+    let feeds = feeds::answer_here(Box::new(move |feed| told.feed(feed["topic"].as_str()?)));
     Box::new(move |tag, payload| {
-        let answer = server.answer(tag, payload)?;
+        let Some(answer) = server.answer(tag, payload) else {
+            return feeds(tag, payload);
+        };
         let answer =
             answer.map(|answer| answer.map_err(|message| vec![CauseReason::Die(json!(message))]));
         Some(answer.boxed())

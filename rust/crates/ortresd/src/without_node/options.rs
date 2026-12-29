@@ -45,12 +45,13 @@ impl Mode {
     }
 }
 
-/// What the desktop app signs its windows in with.
+/// What only the desktop app gives: the secrets its windows sign in with, and its host channel.
 #[derive(Debug, PartialEq, Eq)]
-#[allow(dead_code)] // Until sign_in.rs starts for the desktop app.
 pub struct DesktopBootstrap {
     pub token: Redacted,
     pub secret: Option<Redacted>,
+    pub host_fd: Option<i64>,
+    pub host_control_fd: Option<i64>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -65,7 +66,6 @@ pub struct Options {
     pub port: Option<u16>,
     pub static_dir: Option<PathBuf>,
     /// Only from a bootstrap envelope.
-    #[allow(dead_code)]
     pub desktop_bootstrap: Option<DesktopBootstrap>,
 }
 
@@ -341,6 +341,8 @@ impl Envelope {
             bootstrap: text("desktopBootstrapToken").map(|token| DesktopBootstrap {
                 token: Redacted::make(token),
                 secret: text("desktopBootstrapSecret").map(Redacted::make),
+                host_fd: fields.get("desktopHostFd").and_then(whole),
+                host_control_fd: fields.get("desktopHostControlFd").and_then(whole),
             }),
         })
     }
