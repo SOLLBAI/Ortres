@@ -768,26 +768,45 @@ impl EnvironmentThemeService {
             .settings
             .default_theme()
             .map_err(EnvironmentThemeError::Settings)?;
-        let theme = match theme_id {
-            None => None,
-            Some(theme_id) => match themes.iter().find(|candidate| candidate.id == theme_id) {
-                Some(theme) => Some(theme.clone()),
-                None => {
-                    return Err(EnvironmentThemeError::Refused {
-                        theme_id: theme_id.to_string(),
-                        problem: "is not a published theme.".to_string(),
-                        known: Some(themes.iter().map(|theme| theme.id.clone()).collect()),
-                    });
-                }
-            },
-        };
-        Ok(ReadThemes {
-            current,
-            themes_dir: self.themes_dir.clone(),
-            themes,
-            theme,
-        })
+        reading(self.themes_dir.clone(), themes, current, theme_id)
     }
+}
+
+/// `read` of the directory as it is now, without a service that follows it.
+pub fn read_themes(
+    themes_dir: String,
+    current: String,
+    theme_id: Option<&str>,
+) -> Result<ReadThemes, EnvironmentThemeError> {
+    let themes = read_published_themes(&themes_dir, &mut || {});
+    reading(themes_dir, themes, current, theme_id)
+}
+
+fn reading(
+    themes_dir: String,
+    themes: Vec<EnvironmentTheme>,
+    current: String,
+    theme_id: Option<&str>,
+) -> Result<ReadThemes, EnvironmentThemeError> {
+    let theme = match theme_id {
+        None => None,
+        Some(theme_id) => match themes.iter().find(|candidate| candidate.id == theme_id) {
+            Some(theme) => Some(theme.clone()),
+            None => {
+                return Err(EnvironmentThemeError::Refused {
+                    theme_id: theme_id.to_string(),
+                    problem: "is not a published theme.".to_string(),
+                    known: Some(themes.iter().map(|theme| theme.id.clone()).collect()),
+                });
+            }
+        },
+    };
+    Ok(ReadThemes {
+        current,
+        themes_dir,
+        themes,
+        theme,
+    })
 }
 
 #[cfg(test)]

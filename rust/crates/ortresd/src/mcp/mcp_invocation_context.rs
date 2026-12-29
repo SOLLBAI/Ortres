@@ -16,7 +16,8 @@ use crate::auth::pairing_grant_store::AuthMcpClientAccess;
 use crate::managed_settings::RuntimeMode;
 
 /// `McpCapability`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum McpCapability {
     Preview,
     Orchestration,
@@ -61,12 +62,14 @@ impl McpCapability {
 }
 
 /// `McpThreadCaller`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct McpThreadCaller {
     pub thread_id: String,
     pub provider_session_id: String,
     pub provider_instance_id: String,
     /// A delegated child task; its parent owns the work it hands back.
+    #[serde(default)]
     pub subagent: bool,
 }
 
@@ -80,13 +83,15 @@ pub struct OrchestrationV2LinkedSender {
 }
 
 /// `McpClientCaller`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct McpClientCaller {
     pub session_id: String,
     pub label: String,
     pub access: AuthMcpClientAccess,
     /// Another Ortres environment's peer link. What it starts here carries its session as
     /// `linkOrigin`, and it changes only that work (`linkOrigin.ts`).
+    #[serde(default)]
     pub linked: bool,
     /// When a peer link's session ends unless it is used again, in epoch milliseconds, answered as
     /// `T3-Link-Expires-At`.
@@ -115,7 +120,8 @@ pub const LINK_EXPIRES_AT_HEADER: &str = "t3-link-expires-at";
 pub const SENDER_THREAD_HEADER: &str = "t3-sender-thread";
 
 /// `ProviderInteractionMode` from `packages/contracts/src/providerPolicy.ts`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ProviderInteractionMode {
     Default,
     Plan,
@@ -131,7 +137,8 @@ impl ProviderInteractionMode {
 }
 
 /// `ClientModes`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ClientModes {
     pub runtime_mode: RuntimeMode,
     pub interaction_mode: ProviderInteractionMode,
@@ -217,7 +224,11 @@ pub fn with_runtime_mode_ceiling(
 
 /// `McpInvocationScope`. Thread callers default to their own thread; client callers need `thread`
 /// for tools that act as the caller.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// Read from what Node says of a request. A field unknown here could narrow what the caller may do,
+/// so a scope with one is not read.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct McpInvocationScope {
     pub environment_id: String,
     pub capabilities: HashSet<McpCapability>,
@@ -230,6 +241,7 @@ pub struct McpInvocationScope {
     /// The broadest runtime mode an administrator lets a thread run in here. Unset is full access.
     pub runtime_mode_ceiling: Option<RuntimeMode>,
     /// True while Labs → Workflows is on here; `/mcp` reads it per request.
+    #[serde(default)]
     pub workflows: bool,
     /// The origin this `/mcp` request reached, e.g. an Ortres Connect tunnel. Hosted clients cannot
     /// see the URL they were configured with, so links they must fetch carry it. Unset in-process.
