@@ -57,6 +57,7 @@ struct Fake {
     scratch: bool,
     launched: Mutex<Vec<Value>>,
     deleted: Mutex<Vec<String>>,
+    discarded: Mutex<Vec<String>>,
     created: Mutex<Vec<ProjectCreateInput>>,
     cloned: Mutex<Vec<(CloneInput, bool)>>,
 }
@@ -83,6 +84,7 @@ impl Default for Fake {
             scratch: false,
             launched: Mutex::default(),
             deleted: Mutex::default(),
+            discarded: Mutex::default(),
             created: Mutex::default(),
             cloned: Mutex::default(),
         }
@@ -215,6 +217,11 @@ impl ProjectPorts for Fake {
     ) -> BoxFuture<'_, Result<Project, ProjectServiceError>> {
         self.deleted.lock().unwrap().push(input.project_id.clone());
         ready(Ok(self.project(&input.project_id)))
+    }
+
+    fn discard_clone<'a>(&'a self, project_id: &'a str) -> BoxFuture<'a, ()> {
+        self.discarded.lock().unwrap().push(project_id.to_owned());
+        ready(())
     }
 
     fn is_scratch_project<'a>(&'a self, project_id: &'a str) -> BoxFuture<'a, bool> {
@@ -1017,6 +1024,14 @@ async fn an_agents_clone_is_not_cut_off_while_git_is_still_transferring() {
     );
     // No deadline is what keeps a long transfer alive.
     assert!(fake.cloned.lock().unwrap()[0].1);
+}
+
+#[tokio::test]
+async fn deleting_a_project_also_discards_its_clone_record() {
+    let fake = Arc::new(Fake::default());
+    call(&fake, Tool::Delete, json!({ "projectId": PROJECT })).await;
+    assert_eq!(*fake.deleted.lock().unwrap(), [PROJECT]);
+    assert_eq!(*fake.discarded.lock().unwrap(), [PROJECT]);
 }
 
 #[tokio::test]
