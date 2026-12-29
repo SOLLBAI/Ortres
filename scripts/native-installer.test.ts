@@ -60,16 +60,23 @@ beforeEach(() => {
 });
 afterEach(() => NodeFS.rmSync(temp, { recursive: true, force: true }));
 
-const stage = (folder = NodePath.join(temp, "out/package")) => {
+const stage = (folder = NodePath.join(temp, "out/package"), withoutNode = false) => {
   stagePackage({
     folder,
     inputs: {
       desktopDir: NodePath.join(temp, "built"),
       ortresd: NodePath.join(temp, "built/ortresd.exe"),
-      serverDir: NodePath.join(temp, "t3"),
+      serverDir: withoutNode
+        ? { webApp: NodePath.join(temp, "t3/client") }
+        : NodePath.join(temp, "t3"),
       helpersDir: NodePath.join(temp, "helpers"),
     },
-    package: { version: "1.2.3", arch: "x64", updates: null },
+    package: {
+      version: "1.2.3",
+      arch: "x64",
+      updates: null,
+      ...(withoutNode ? { withoutNode } : {}),
+    },
     ortresdVersion: "0.1.0",
   });
   writeFileList(folder);
@@ -94,6 +101,19 @@ describe("the native app's package", () => {
       "server/t3.exe",
     ]);
     expect(signableFiles(folder)).toHaveLength(6);
+  });
+
+  it("can leave the Node server out, but not the web app", () => {
+    const folder = stage(undefined, true);
+    expect(checkPackage(folder)).toEqual([]);
+    expect(NodeFS.readdirSync(NodePath.join(folder, "server"))).toEqual(["client"]);
+
+    write("t3/client/node.exe", program(0x8664));
+    NodeFS.rmSync(NodePath.join(temp, "t3/client/index.html"));
+    expect(checkPackage(stage(undefined, true))).toEqual([
+      "server/client/index.html is missing",
+      "server/client/node.exe belongs to Node",
+    ]);
   });
 
   it("replaces its own earlier stage, and no other folder", () => {

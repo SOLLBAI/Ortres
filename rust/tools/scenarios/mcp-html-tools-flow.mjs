@@ -90,6 +90,12 @@ export const mcpHtmlToolsFlow = {
       if (reached !== goesToNode) {
         misplaced.push(`${as} (${who.name}): answered by ${reached ? "Node" : "ortresd"}`);
       }
+      // STATUS_BREAKPOINT, with which Chrome gives up when its sandbox may not start.
+      if (answer.body.includes("exit code 2147483651")) {
+        throw new Error(
+          `Chrome's sandbox cannot start from ${server.home}. This folder inherits a permission for a single app package, as icacls shows. Set TEMP to a folder without one, or leave the browser out.`,
+        );
+      }
       const { result, error } = JSON.parse(answer.body);
       record(`${as} (${who.name})`, even({ status: answer.status, result: result ?? error }));
       return result?.structuredContent;
@@ -143,6 +149,8 @@ export const mcpHtmlToolsFlow = {
       NodeFS.writeFileSync(inWorkspace("fragment.html"), "<p>No document</p>");
       NodeFS.writeFileSync(inWorkspace("notes.txt"), "<!doctype html><p>Not a page</p>");
       NodeFS.symlinkSync(inWorkspace("notes.txt"), inWorkspace("link.html"));
+      NodeFS.writeFileSync(inWorkspace("one.html"), "<!doctype html><p>Two names</p>");
+      NodeFS.linkSync(inWorkspace("one.html"), inWorkspace("two.html"));
       NodeFS.writeFileSync(ownFile, "<!doctype html><p>The server's own</p>");
 
       const full = await agent("full", "full-access");
@@ -180,7 +188,16 @@ export const mcpHtmlToolsFlow = {
         fragment: { path: inWorkspace("fragment.html") },
         absent: { path: inWorkspace("absent.html") },
         relative: { path: "page.html" },
+        twoNames: { path: inWorkspace("two.html") },
+        share: { path: "//localhost/share/page.html" },
       };
+      if (NodePath.sep === "\\") {
+        NodeFS.symlinkSync(NodePath.join(userdata, "secrets"), inWorkspace("junction"), "junction");
+        Object.assign(refused, {
+          device: { path: `\\\\?\\${path}` },
+          ownThroughJunction: { path: inWorkspace("junction\\own.html") },
+        });
+      }
       for (const [name, page] of Object.entries(refused)) {
         await ask(full, "html_render", { ...page, title, height }, `render.${name}`);
         // This page renders without its image, for which Node would download a browser.

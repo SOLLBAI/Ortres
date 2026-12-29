@@ -1,0 +1,923 @@
+[
+  {
+    "name": "a session with its settings",
+    "lines": [
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "protocolVersion": 2,
+          "info": {
+            "name": "noname-acp",
+            "version": "1"
+          },
+          "capabilities": {
+            "session": {
+              "prompt": {
+                "image": {}
+              }
+            }
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+          "sessionId": "$session",
+          "configOptions": [
+            {
+              "configId": "model",
+              "name": "Model",
+              "category": "model",
+              "type": "select",
+              "currentValue": "default",
+              "options": [
+                {
+                  "value": "default",
+                  "name": "NoName default"
+                },
+                {
+                  "value": "spark1/glm",
+                  "name": "glm · spark1"
+                },
+                {
+                  "value": "spark1/mini",
+                  "name": "mini · spark1"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": {
+          "configOptions": [
+            {
+              "configId": "model",
+              "name": "Model",
+              "category": "model",
+              "type": "select",
+              "currentValue": "spark1/glm",
+              "options": [
+                {
+                  "value": "default",
+                  "name": "NoName default"
+                },
+                {
+                  "value": "spark1/glm",
+                  "name": "glm · spark1"
+                },
+                {
+                  "value": "spark1/mini",
+                  "name": "mini · spark1"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": "four",
+        "error": {
+          "code": -32602,
+          "message": "Unknown session unknown"
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 5,
+        "result": {
+          "configOptions": [
+            {
+              "configId": "model",
+              "name": "Model",
+              "category": "model",
+              "type": "select",
+              "currentValue": "default",
+              "options": [
+                {
+                  "value": "default",
+                  "name": "NoName default"
+                },
+                {
+                  "value": "spark1/glm",
+                  "name": "glm · spark1"
+                },
+                {
+                  "value": "spark1/mini",
+                  "name": "mini · spark1"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 6,
+        "error": {
+          "code": -32601,
+          "message": "Method not found: session/fork"
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 7,
+        "error": {
+          "code": -32601,
+          "message": "Method not found: other/method"
+        }
+      }
+    ],
+    "requests": ["GET /ui/models ", "GET /ui/models ", "GET /ui/models "]
+  },
+  {
+    "name": "a turn with a tool",
+    "lines": [
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "protocolVersion": 2,
+          "info": {
+            "name": "noname-acp",
+            "version": "1"
+          },
+          "capabilities": {
+            "session": {
+              "prompt": {
+                "image": {}
+              }
+            }
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+          "sessionId": "$session",
+          "configOptions": [
+            {
+              "configId": "model",
+              "name": "Model",
+              "category": "model",
+              "type": "select",
+              "currentValue": "default",
+              "options": [
+                {
+                  "value": "default",
+                  "name": "NoName default"
+                },
+                {
+                  "value": "spark1/glm",
+                  "name": "glm · spark1"
+                },
+                {
+                  "value": "spark1/mini",
+                  "name": "mini · spark1"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "$session",
+          "update": {
+            "sessionUpdate": "agent_thought_chunk",
+            "messageId": "reasoning-1-0",
+            "content": {
+              "type": "text",
+              "text": "hm"
+            }
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "$session",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": "content-1-0",
+            "content": {
+              "type": "text",
+              "text": "Chào "
+            }
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "$session",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "c1",
+            "name": "read_file",
+            "title": "read_file",
+            "kind": "read",
+            "status": "in_progress",
+            "rawInput": {
+              "path": "a.txt"
+            },
+            "locations": [
+              {
+                "path": "/work/a.txt"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "$session",
+          "update": {
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "c1",
+            "status": "completed",
+            "rawOutput": "text",
+            "content": [
+              {
+                "type": "content",
+                "content": {
+                  "type": "text",
+                  "text": "text"
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "$session",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": "content-1-1",
+            "content": {
+              "type": "text",
+              "text": "done"
+            }
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "$session",
+          "update": {
+            "sessionUpdate": "state_update",
+            "state": "idle",
+            "stopReason": "end_turn"
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": {}
+      }
+    ],
+    "requests": [
+      "GET /ui/models ",
+      "POST /ui/chat {\"session_id\":\"$session\",\"mode\":\"agent\",\"workspace\":\"/work\",\"content\":\"Chào\"}"
+    ]
+  },
+  {
+    "name": "a turn that asks for permission",
+    "lines": [
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "protocolVersion": 2,
+          "info": {
+            "name": "noname-acp",
+            "version": "1"
+          },
+          "capabilities": {
+            "session": {
+              "prompt": {
+                "image": {}
+              }
+            }
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+          "sessionId": "$session",
+          "configOptions": [
+            {
+              "configId": "model",
+              "name": "Model",
+              "category": "model",
+              "type": "select",
+              "currentValue": "default",
+              "options": [
+                {
+                  "value": "default",
+                  "name": "NoName default"
+                },
+                {
+                  "value": "spark1/glm",
+                  "name": "glm · spark1"
+                },
+                {
+                  "value": "spark1/mini",
+                  "name": "mini · spark1"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "method": "session/request_permission",
+        "params": {
+          "sessionId": "$session",
+          "title": "bash ls",
+          "subject": {
+            "type": "tool_call",
+            "toolCall": {
+              "toolCallId": "c1",
+              "title": "bash ls",
+              "kind": "other",
+              "status": "pending",
+              "rawInput": {
+                "command": "ls"
+              }
+            }
+          },
+          "options": [
+            {
+              "optionId": "allow",
+              "name": "Allow once",
+              "kind": "allow_once"
+            },
+            {
+              "optionId": "deny",
+              "name": "Deny",
+              "kind": "reject_once"
+            }
+          ]
+        },
+        "id": 1073741824
+      },
+      {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "$session",
+          "update": {
+            "sessionUpdate": "state_update",
+            "state": "idle",
+            "stopReason": "end_turn"
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": {}
+      }
+    ],
+    "requests": [
+      "GET /ui/models ",
+      "POST /ui/chat {\"session_id\":\"$session\",\"mode\":\"agent\",\"workspace\":\"/work\",\"content\":\"run\"}",
+      "POST /ui/approve {\"session_id\":\"$session\",\"id\":\"c1\",\"decision\":\"allow\"}"
+    ]
+  },
+  {
+    "name": "a turn whose permission is cancelled",
+    "lines": [
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "protocolVersion": 2,
+          "info": {
+            "name": "noname-acp",
+            "version": "1"
+          },
+          "capabilities": {
+            "session": {
+              "prompt": {
+                "image": {}
+              }
+            }
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+          "sessionId": "$session",
+          "configOptions": [
+            {
+              "configId": "model",
+              "name": "Model",
+              "category": "model",
+              "type": "select",
+              "currentValue": "default",
+              "options": [
+                {
+                  "value": "default",
+                  "name": "NoName default"
+                },
+                {
+                  "value": "spark1/glm",
+                  "name": "glm · spark1"
+                },
+                {
+                  "value": "spark1/mini",
+                  "name": "mini · spark1"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "method": "session/request_permission",
+        "params": {
+          "sessionId": "$session",
+          "title": "bash ls",
+          "subject": {
+            "type": "tool_call",
+            "toolCall": {
+              "toolCallId": "c1",
+              "title": "bash ls",
+              "kind": "other",
+              "status": "pending",
+              "rawInput": {
+                "command": "ls"
+              }
+            }
+          },
+          "options": [
+            {
+              "optionId": "allow",
+              "name": "Allow once",
+              "kind": "allow_once"
+            },
+            {
+              "optionId": "deny",
+              "name": "Deny",
+              "kind": "reject_once"
+            }
+          ]
+        },
+        "id": 1073741824
+      },
+      {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "$session",
+          "update": {
+            "sessionUpdate": "state_update",
+            "state": "idle",
+            "stopReason": "cancelled"
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": {}
+      }
+    ],
+    "requests": [
+      "GET /ui/models ",
+      "POST /ui/chat {\"session_id\":\"$session\",\"mode\":\"agent\",\"workspace\":\"/work\",\"content\":\"run\"}",
+      "POST /ui/approve {\"session_id\":\"$session\",\"id\":\"c1\",\"decision\":\"deny\"}",
+      "POST /ui/cancel {\"session_id\":\"$session\"}"
+    ]
+  },
+  {
+    "name": "a turn with a question",
+    "lines": [
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "protocolVersion": 2,
+          "info": {
+            "name": "noname-acp",
+            "version": "1"
+          },
+          "capabilities": {
+            "session": {
+              "prompt": {
+                "image": {}
+              }
+            }
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+          "sessionId": "$session",
+          "configOptions": [
+            {
+              "configId": "model",
+              "name": "Model",
+              "category": "model",
+              "type": "select",
+              "currentValue": "default",
+              "options": [
+                {
+                  "value": "default",
+                  "name": "NoName default"
+                },
+                {
+                  "value": "spark1/glm",
+                  "name": "glm · spark1"
+                },
+                {
+                  "value": "spark1/mini",
+                  "name": "mini · spark1"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "method": "elicitation/create",
+        "params": {
+          "message": "Which?",
+          "mode": "form",
+          "requestedSchema": {
+            "type": "object",
+            "properties": {
+              "answer": {
+                "type": "string",
+                "title": "Pick",
+                "description": "Which?",
+                "enum": ["A", "B"]
+              }
+            },
+            "required": ["answer"]
+          },
+          "sessionId": "$session"
+        },
+        "id": 1073741824
+      },
+      {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "$session",
+          "update": {
+            "sessionUpdate": "state_update",
+            "state": "idle",
+            "stopReason": "end_turn"
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": {}
+      }
+    ],
+    "requests": [
+      "GET /ui/models ",
+      "POST /ui/chat {\"session_id\":\"$session\",\"mode\":\"agent\",\"workspace\":\"/work\",\"content\":\"ask\"}",
+      "POST /ui/answer {\"session_id\":\"$session\",\"id\":\"q1\",\"text\":\"B\"}"
+    ]
+  },
+  {
+    "name": "a turn whose question fails",
+    "lines": [
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "protocolVersion": 2,
+          "info": {
+            "name": "noname-acp",
+            "version": "1"
+          },
+          "capabilities": {
+            "session": {
+              "prompt": {
+                "image": {}
+              }
+            }
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+          "sessionId": "$session",
+          "configOptions": [
+            {
+              "configId": "model",
+              "name": "Model",
+              "category": "model",
+              "type": "select",
+              "currentValue": "default",
+              "options": [
+                {
+                  "value": "default",
+                  "name": "NoName default"
+                },
+                {
+                  "value": "spark1/glm",
+                  "name": "glm · spark1"
+                },
+                {
+                  "value": "spark1/mini",
+                  "name": "mini · spark1"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "method": "elicitation/create",
+        "params": {
+          "message": "Which?",
+          "mode": "form",
+          "requestedSchema": {
+            "type": "object",
+            "properties": {
+              "answer": {
+                "type": "string",
+                "title": "Pick",
+                "description": "Which?",
+                "enum": ["A", "B"]
+              }
+            },
+            "required": ["answer"]
+          },
+          "sessionId": "$session"
+        },
+        "id": 1073741824
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "error": {
+          "code": -32000,
+          "message": "No form"
+        }
+      }
+    ],
+    "requests": [
+      "GET /ui/models ",
+      "POST /ui/chat {\"session_id\":\"$session\",\"mode\":\"agent\",\"workspace\":\"/work\",\"content\":\"ask\"}"
+    ]
+  },
+  {
+    "name": "a cancelled turn",
+    "lines": [
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "protocolVersion": 2,
+          "info": {
+            "name": "noname-acp",
+            "version": "1"
+          },
+          "capabilities": {
+            "session": {
+              "prompt": {
+                "image": {}
+              }
+            }
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+          "sessionId": "$session",
+          "configOptions": [
+            {
+              "configId": "model",
+              "name": "Model",
+              "category": "model",
+              "type": "select",
+              "currentValue": "default",
+              "options": [
+                {
+                  "value": "default",
+                  "name": "NoName default"
+                },
+                {
+                  "value": "spark1/glm",
+                  "name": "glm · spark1"
+                },
+                {
+                  "value": "spark1/mini",
+                  "name": "mini · spark1"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "$session",
+          "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "messageId": "content-1-0",
+            "content": {
+              "type": "text",
+              "text": "a"
+            }
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+          "sessionId": "$session",
+          "update": {
+            "sessionUpdate": "state_update",
+            "state": "idle",
+            "stopReason": "cancelled"
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": {}
+      }
+    ],
+    "requests": [
+      "GET /ui/models ",
+      "POST /ui/chat {\"session_id\":\"$session\",\"mode\":\"agent\",\"workspace\":\"/work\",\"content\":\"wait\"}",
+      "POST /ui/cancel {\"session_id\":\"$session\"}"
+    ]
+  },
+  {
+    "name": "a turn that the server refuses",
+    "lines": [
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "protocolVersion": 2,
+          "info": {
+            "name": "noname-acp",
+            "version": "1"
+          },
+          "capabilities": {
+            "session": {
+              "prompt": {
+                "image": {}
+              }
+            }
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+          "sessionId": "$session",
+          "configOptions": [
+            {
+              "configId": "model",
+              "name": "Model",
+              "category": "model",
+              "type": "select",
+              "currentValue": "default",
+              "options": [
+                {
+                  "value": "default",
+                  "name": "NoName default"
+                },
+                {
+                  "value": "spark1/glm",
+                  "name": "glm · spark1"
+                },
+                {
+                  "value": "spark1/mini",
+                  "name": "mini · spark1"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "error": {
+          "code": -32603,
+          "message": "busy. wait"
+        }
+      }
+    ],
+    "requests": [
+      "GET /ui/models ",
+      "POST /ui/chat {\"session_id\":\"$session\",\"mode\":\"agent\",\"workspace\":\"/work\",\"content\":\"x\"}"
+    ]
+  },
+  {
+    "name": "a turn that fails",
+    "lines": [
+      {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "protocolVersion": 2,
+          "info": {
+            "name": "noname-acp",
+            "version": "1"
+          },
+          "capabilities": {
+            "session": {
+              "prompt": {
+                "image": {}
+              }
+            }
+          }
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+          "sessionId": "$session",
+          "configOptions": [
+            {
+              "configId": "model",
+              "name": "Model",
+              "category": "model",
+              "type": "select",
+              "currentValue": "default",
+              "options": [
+                {
+                  "value": "default",
+                  "name": "NoName default"
+                },
+                {
+                  "value": "spark1/glm",
+                  "name": "glm · spark1"
+                },
+                {
+                  "value": "spark1/mini",
+                  "name": "mini · spark1"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "error": {
+          "code": -32603,
+          "message": "no model"
+        }
+      }
+    ],
+    "requests": [
+      "GET /ui/models ",
+      "POST /ui/chat {\"session_id\":\"$session\",\"mode\":\"agent\",\"workspace\":\"/work\",\"content\":\"x\"}"
+    ]
+  }
+]

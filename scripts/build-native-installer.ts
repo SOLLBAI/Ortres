@@ -6,6 +6,8 @@
 //     --desktop-dir rust/target/release --ortresd rust/target/release/ortresd.exe \
 //     --server-dir <unpacked build-cli-archive zip> --helpers-dir <folder of the native helpers>
 //
+// --web-app-dir <built web app> in the place of --server-dir leaves the Node server out.
+//
 // The output folder gets the installer, its package/ folder for verify-native-installer.ts and,
 // with --update-feed, the feed file. Nothing is published.
 import * as NodeChildProcess from "node:child_process";
@@ -62,6 +64,7 @@ const { values } = NodeUtil.parseArgs({
     "desktop-dir": { type: "string", default: "rust/target/release" },
     ortresd: { type: "string", default: "rust/target/release/ortresd.exe" },
     "server-dir": { type: "string" },
+    "web-app-dir": { type: "string" },
     "helpers-dir": { type: "string" },
     "output-dir": { type: "string", default: "release/native" },
     // Azure Trusted Signing through jsign, as scripts/lib/windows-jsign.ts reads it.
@@ -74,12 +77,19 @@ const { values } = NodeUtil.parseArgs({
 const {
   "build-version": version,
   "server-dir": serverDir,
+  "web-app-dir": webAppDir,
   "helpers-dir": helpersDir,
   arch,
 } = values;
-if (!version || !serverDir || !helpersDir || (arch !== "x64" && arch !== "arm64")) {
+const server = serverDir
+  ? NodePath.resolve(serverDir)
+  : webAppDir
+    ? { webApp: NodePath.resolve(webAppDir) }
+    : undefined;
+const isBoth = Boolean(serverDir && webAppDir);
+if (!version || !server || isBoth || !helpersDir || (arch !== "x64" && arch !== "arm64")) {
   throw new Error(
-    "Usage: build-native-installer.ts --build-version <version> --server-dir <folder> --helpers-dir <folder> [--arch x64|arm64]",
+    "Usage: build-native-installer.ts --build-version <version> (--server-dir|--web-app-dir) <folder> --helpers-dir <folder> [--arch x64|arm64]",
   );
 }
 // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone Node tooling has no Effect runtime.
@@ -103,10 +113,15 @@ stagePackage({
   inputs: {
     desktopDir: NodePath.resolve(values["desktop-dir"]),
     ortresd: NodePath.resolve(values.ortresd),
-    serverDir: NodePath.resolve(serverDir),
+    serverDir: server,
     helpersDir: NodePath.resolve(helpersDir),
   },
-  package: { version, arch, updates },
+  package: {
+    version,
+    arch,
+    updates,
+    ...(typeof server === "string" ? {} : { withoutNode: true as const }),
+  },
   ortresdVersion: ortresdAttachVersion(crateVersion, process.env.ORTRESD_GIT_SHA),
 });
 if (values.signed) {

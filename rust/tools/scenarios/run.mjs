@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
 import { acpImportFlow } from "./acp-import-flow.mjs";
+import { acpImportTurnFlow } from "./acp-import-turn-flow.mjs";
 import { antigravityFlow } from "./antigravity-flow.mjs";
 import { claudeDailyFlows } from "./claude-daily-flow.mjs";
 import { claudeFlow } from "./claude-flow.mjs";
@@ -66,6 +67,7 @@ const flows = [
   ...providerFlows,
   antigravityFlow,
   acpImportFlow,
+  acpImportTurnFlow,
   projectDoorsFlow,
   mcpFlow,
   mcpEndpointFlow,
