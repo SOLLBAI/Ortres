@@ -184,10 +184,36 @@ async function waitForOrtresdExit(home) {
 /**
  * What DesktopBackendManager.ts does: `ortresd --attach` first, then the server with ortresd's
  * address in its environment and the desktop's bootstrap on fd 3, and the server's output goes to
- * ortresd.
+ * ortresd. With `desktopHost` the server reads the desktop app's reports on fd 4 and writes its
+ * requests to fd 5.
  */
-async function spawnAsDesktop({ repoRoot, ortresdPath, env, home, port }) {
+async function spawnAsDesktop({ repoRoot, ortresdPath, env, home, port, desktopHost }) {
   const options = { cwd: repoRoot, windowsHide: true, detached: NodePath.sep !== "\\" };
+  const spawnServer = (attached) => {
+    const server = NodeChildProcess.spawn(
+      process.execPath,
+      ["apps/server/src/bin.ts", "--bootstrap-fd", "3"],
+      {
+        ...options,
+        env: { ...env, ...attached },
+        stdio: ["ignore", "pipe", "pipe", "pipe", ...(desktopHost ? ["pipe", "pipe"] : [])],
+      },
+    );
+    const bootstrap = {
+      mode: "desktop",
+      noBrowser: true,
+      port,
+      t3Home: home,
+      host: "127.0.0.1",
+      desktopBootstrapToken: "scenario-desktop",
+      tailscaleServeEnabled: false,
+      tailscaleServePort: 443,
+      ...(desktopHost ? { desktopHostFd: 4, desktopHostControlFd: 5 } : {}),
+    };
+    server.stdio[3].end(`${JSON.stringify(bootstrap)}\n`);
+    return server;
+  };
+  if (ortresdPath === undefined) return { server: spawnServer({}) };
   const ortresd = NodeChildProcess.spawn(ortresdPath, ["--attach"], {
     ...options,
     env,
@@ -208,32 +234,12 @@ async function spawnAsDesktop({ repoRoot, ortresdPath, env, home, port }) {
     ortresd.once("error", reject);
     ortresd.once("exit", (code) => reject(new Error(`ortresd exited before attaching (${code})`)));
   });
-  const server = NodeChildProcess.spawn(
-    process.execPath,
-    ["apps/server/src/bin.ts", "--bootstrap-fd", "3"],
-    {
-      ...options,
-      env: {
-        ...env,
-        ORTRES_SIDECAR_PORT: String(attach.internalPort),
-        ORTRES_SIDECAR_SECRET: attach.secret,
-        ORTRES_ORTRESD_URL: attach.ortresdUrl,
-      },
-      stdio: ["ignore", "pipe", "pipe", "pipe"],
-    },
-  );
+  const server = spawnServer({
+    ORTRES_SIDECAR_PORT: String(attach.internalPort),
+    ORTRES_SIDECAR_SECRET: attach.secret,
+    ORTRES_ORTRESD_URL: attach.ortresdUrl,
+  });
   server.stdout.pipe(ortresd.stdin);
-  const bootstrap = {
-    mode: "desktop",
-    noBrowser: true,
-    port,
-    t3Home: home,
-    host: "127.0.0.1",
-    desktopBootstrapToken: "scenario-desktop",
-    tailscaleServeEnabled: false,
-    tailscaleServePort: 443,
-  };
-  server.stdio[3].end(`${JSON.stringify(bootstrap)}\n`);
   return { server, ortresd };
 }
 
@@ -416,12 +422,16 @@ export async function startBackend(options) {
   }
   let child;
   let ortresd;
-  if (backend === "node" || backend === "t3") {
+  const { desktopHost } = options;
+  if (backend === "node" && desktopHost) {
+    ({ server: child } = await spawnAsDesktop({ repoRoot, env, home, port, desktopHost }));
+  } else if (backend === "node" || backend === "t3") {
     child = NodeChildProcess.spawn(process.execPath, ["apps/server/src/bin.ts", ...flags], {
       cwd: repoRoot,
       env:
         backend === "t3" ? { ...env, ORTRES_ORTRESD: "1", ORTRES_ORTRESD_PATH: ortresdPath } : env,
-      stdio: ["ignore", "pipe", "pipe"],
+      // The channel a service launcher has to the server it started.
+      stdio: ["ignore", "pipe", "pipe", ...(options.launcher ? ["ipc"] : [])],
       windowsHide: true,
       detached: NodePath.sep !== "\\",
     });
@@ -438,7 +448,8 @@ export async function startBackend(options) {
       },
     );
   } else if (backend === "desktop") {
-    ({ server: child, ortresd } = await spawnAsDesktop({ repoRoot, ortresdPath, env, home, port }));
+    const input = { repoRoot, ortresdPath, env, home, port, desktopHost };
+    ({ server: child, ortresd } = await spawnAsDesktop(input));
   } else {
     throw new Error(`Unknown backend: ${backend}`);
   }
@@ -530,6 +541,7 @@ export async function startBackend(options) {
       port,
       token,
       client,
+      child,
       logs: () => logs,
       processes: () => descendants([child.pid, ortresd?.pid]),
       /** `hard` leaves the server no moment to put anything in order, as a crash does. */

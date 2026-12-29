@@ -184,6 +184,7 @@ import * as OrtresdSecrets from "./ortresd/OrtresdSecrets.ts";
 import * as OrtresdStorageCleanup from "./ortresd/OrtresdStorageCleanup.ts";
 import * as OrtresdPreviews from "./ortresd/OrtresdPreviews.ts";
 import * as OrtresdProviderInstances from "./ortresd/OrtresdProviderInstances.ts";
+import * as OrtresdProviderRefresh from "./ortresd/OrtresdProviderRefresh.ts";
 import * as OrtresdTerminals from "./ortresd/OrtresdTerminals.ts";
 import * as OrtresdThreadCleanup from "./ortresd/OrtresdThreadCleanup.ts";
 import * as OrtresdThreadCredentials from "./ortresd/OrtresdThreadCredentials.ts";
@@ -649,6 +650,8 @@ const layerVcs = Layer.empty.pipe(
           AgentProfiles.layer,
           Keybindings.layer,
           layerServerSettings,
+          layerDesktopHostChannel,
+          ServiceLauncherClient.layer,
         ),
       ),
       Layer.provide(
@@ -684,6 +687,7 @@ const layerVcs = Layer.empty.pipe(
       OrtresdThreadCredentials.layer,
       OrtresdThreadTitles.layer,
       OrtresdProviderInstances.layer,
+      OrtresdProviderRefresh.layer,
     ),
   ),
   // Empty until `OrtresdPortDiscovery.layerPortDiscovery` and `OrtresdPreviews.layerManager` fill it.
@@ -916,8 +920,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   OrtresdThreadAgents.layerRegister,
   // Gives ortresd the providers that write the titles of its threads.
   OrtresdThreadTitles.layerRegister,
-  // Gives ortresd the provider instances and their sign-ins.
-  OrtresdProviderInstances.layerRegister,
+  // Gives ortresd the provider instances, their sign-ins and their refresh.
+  Layer.mergeAll(OrtresdProviderInstances.layerRegister, OrtresdProviderRefresh.layerRegister),
   // Gives ortresd what closes the terminals, tabs, devices and tasks of a deleted thread.
   OrtresdThreadCleanup.layerRegister.pipe(Layer.provide(ResourceCleanupService.layer)),
   // Gives ortresd the restore of a thread's missing worktree, for the terminals it opens.

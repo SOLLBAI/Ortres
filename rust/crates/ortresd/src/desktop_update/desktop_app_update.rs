@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! Port of `apps/server/src/desktopUpdate/DesktopAppUpdate.ts`.
 //!
 //! The service takes what it reads of `ServerConfig` (`mode`, `desktopHostControlFd`) and the
@@ -10,17 +9,17 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use futures::future::{BoxFuture, FutureExt};
+use futures::future::BoxFuture;
 use futures::stream::{self, BoxStream, StreamExt};
+use ortres_protocol::message::error_defect;
 use serde::Serialize;
-use tokio::sync::broadcast;
-use tokio::sync::broadcast::error::RecvError;
+use serde_json::{Value, json};
 
+use crate::resource_monitor::desktop_host_channel::DesktopTrackSwitch;
 use crate::resource_monitor::desktop_host_channel::record_desktop_host_sample_health::{
-    DesktopHostChannel, DesktopUpdateChannel, DesktopUpdateRemoteOutcome, DesktopUpdateState,
-    DesktopUpdateStatus, DesktopUpdateStatusReport,
+    DesktopUpdateChannel, DesktopUpdateRemoteOutcome, DesktopUpdateState, DesktopUpdateStatus,
+    DesktopUpdateStatusReport,
 };
-use crate::resource_monitor::desktop_host_channel::{DesktopHostControlError, DesktopTrackSwitch};
 
 const DESKTOP_UPDATE_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 const DESKTOP_INSTALL_TIMEOUT: Duration = Duration::from_secs(2 * 60);
@@ -57,12 +56,23 @@ pub struct ServerSelfUpdateTrackMismatch {
 pub struct ServerSelfUpdateError {
     pub reason: String,
     pub track_mismatch: Option<ServerSelfUpdateTrackMismatch>,
-    pub cause: Option<String>,
+    /// As `Schema.Defect` sends it.
+    pub cause: Option<Value>,
 }
 
 impl ServerSelfUpdateError {
-    pub fn message(&self) -> String {
-        format!("Server update failed: {}", self.reason)
+    pub fn wire(self) -> Value {
+        let mut error = json!({ "_tag": "ServerSelfUpdateError", "reason": self.reason });
+        if let Some(mismatch) = self.track_mismatch {
+            error["trackMismatch"] = json!({
+                "buildChannel": mismatch.build_channel,
+                "savedChannel": mismatch.saved_channel,
+            });
+        }
+        if let Some(cause) = self.cause {
+            error["cause"] = cause;
+        }
+        error
     }
 }
 
@@ -74,9 +84,9 @@ fn fail_with(reason: impl Into<String>) -> ServerSelfUpdateError {
     }
 }
 
-fn fail_with_cause(reason: &str, cause: impl Into<String>) -> ServerSelfUpdateError {
+fn fail_with_cause(reason: &str, cause: Value) -> ServerSelfUpdateError {
     ServerSelfUpdateError {
-        cause: Some(cause.into()),
+        cause: Some(cause),
         ..fail_with(reason)
     }
 }
@@ -87,69 +97,20 @@ pub struct DesktopUpdates {
     pub changes: BoxStream<'static, DesktopUpdateStatusReport>,
 }
 
-/// The `DesktopHostChannel` methods this service calls.
+/// The `DesktopHostChannel` methods this service calls. They fail with the error as
+/// `Schema.Defect` sends it.
 pub trait DesktopUpdateReceiver: Send + Sync + 'static {
-    fn desktop_updates(&self) -> DesktopUpdates;
+    /// Resolves once every later report is in `changes`.
+    fn desktop_updates(&self) -> BoxFuture<'_, Result<DesktopUpdates, Value>>;
     fn request_desktop_update<'a>(
         &'a self,
         request_id: &'a str,
         track_switch: Option<&'a DesktopTrackSwitch>,
-    ) -> BoxFuture<'a, Result<(), DesktopHostControlError>>;
-    fn commit_desktop_update<'a>(
-        &'a self,
-        request_id: &'a str,
-    ) -> BoxFuture<'a, Result<(), DesktopHostControlError>>;
-    fn cancel_desktop_update<'a>(
-        &'a self,
-        request_id: &'a str,
-    ) -> BoxFuture<'a, Result<(), DesktopHostControlError>>;
-}
-
-fn sliding_stream<T: Clone + Send + 'static>(
-    changes: broadcast::Receiver<T>,
-) -> BoxStream<'static, T> {
-    stream::unfold(changes, |mut changes| async move {
-        loop {
-            match changes.recv().await {
-                Ok(change) => return Some((change, changes)),
-                Err(RecvError::Lagged(_)) => {}
-                Err(RecvError::Closed) => return None,
-            }
-        }
-    })
-    .boxed()
-}
-
-impl DesktopUpdateReceiver for DesktopHostChannel {
-    fn desktop_updates(&self) -> DesktopUpdates {
-        let updates = DesktopHostChannel::desktop_updates(self);
-        DesktopUpdates {
-            latest: updates.latest,
-            changes: sliding_stream(updates.changes),
-        }
-    }
-
-    fn request_desktop_update<'a>(
-        &'a self,
-        request_id: &'a str,
-        track_switch: Option<&'a DesktopTrackSwitch>,
-    ) -> BoxFuture<'a, Result<(), DesktopHostControlError>> {
-        DesktopHostChannel::request_desktop_update(self, request_id, track_switch).boxed()
-    }
-
-    fn commit_desktop_update<'a>(
-        &'a self,
-        request_id: &'a str,
-    ) -> BoxFuture<'a, Result<(), DesktopHostControlError>> {
-        DesktopHostChannel::commit_desktop_update(self, request_id).boxed()
-    }
-
-    fn cancel_desktop_update<'a>(
-        &'a self,
-        request_id: &'a str,
-    ) -> BoxFuture<'a, Result<(), DesktopHostControlError>> {
-        DesktopHostChannel::cancel_desktop_update(self, request_id).boxed()
-    }
+    ) -> BoxFuture<'a, Result<(), Value>>;
+    fn commit_desktop_update<'a>(&'a self, request_id: &'a str)
+    -> BoxFuture<'a, Result<(), Value>>;
+    fn cancel_desktop_update<'a>(&'a self, request_id: &'a str)
+    -> BoxFuture<'a, Result<(), Value>>;
 }
 
 fn desktop_update_progress_stage(
@@ -204,15 +165,6 @@ pub fn make(
         receiver,
         in_flight: Arc::new(AtomicBool::new(false)),
     }
-}
-
-/// `layer`.
-pub fn layer(
-    mode: &str,
-    desktop_host_control_fd: Option<i64>,
-    receiver: Arc<dyn DesktopUpdateReceiver>,
-) -> DesktopAppUpdate {
-    make(mode, desktop_host_control_fd, receiver)
 }
 
 async fn consume_reports<F, Fut>(
@@ -334,24 +286,35 @@ impl DesktopAppUpdate {
             getrandom::fill(&mut random).map_err(|error| {
                 fail_with_cause(
                     "Could not generate a desktop update request id.",
-                    error.to_string(),
+                    error_defect("Error", &error.to_string()),
                 )
             })?;
             let request_id = uuid::Builder::from_random_bytes(random)
                 .into_uuid()
                 .to_string();
             // Subscribe before requesting to catch fast reports.
-            let changes = self.receiver.desktop_updates().changes;
-            self.receiver
-                .request_desktop_update(&request_id, track_switch)
+            let unreachable = |cause| {
+                fail_with_cause(
+                    "Could not reach the Ortres desktop app on this machine.",
+                    cause,
+                )
+            };
+            let changes = self
+                .receiver
+                .desktop_updates()
                 .await
-                .map_err(|error| {
-                    fail_with_cause(
-                        "Could not reach the Ortres desktop app on this machine.",
-                        error.message(),
-                    )
-                })?;
+                .map_err(unreachable)?
+                .changes;
+            // The app may have the request before this server hears so.
             guard.cancel = Some(request_id.clone());
+            let requested = self
+                .receiver
+                .request_desktop_update(&request_id, track_switch)
+                .await;
+            if let Err(cause) = requested {
+                guard.cancel = None;
+                return Err(unreachable(cause));
+            }
             let result = consume_reports(
                 &request_id,
                 changes,
@@ -390,21 +353,24 @@ impl DesktopAppUpdate {
         if !self.available {
             return Err(fail_with("This server cannot commit a desktop app update."));
         }
-        let DesktopUpdates { latest, changes } = self.receiver.desktop_updates();
+        let unreachable = |cause| fail_with_cause("Could not reach the Ortres desktop app.", cause);
+        let DesktopUpdates { latest, changes } =
+            self.receiver.desktop_updates().await.map_err(unreachable)?;
         let mut reports = stream::iter(latest).chain(changes);
         // Spawned so that dropping this future cannot split the request from its callback.
         let receiver = Arc::clone(&self.receiver);
         let id = request_id.to_string();
         let handoff = tokio::spawn(async move {
-            receiver.commit_desktop_update(&id).await.map_err(|error| {
-                fail_with_cause("Could not reach the Ortres desktop app.", error.message())
-            })?;
+            receiver
+                .commit_desktop_update(&id)
+                .await
+                .map_err(unreachable)?;
             on_handoff_accepted().await;
             Ok::<(), ServerSelfUpdateError>(())
         });
-        handoff.await.map_err(|error| {
-            fail_with_cause("Could not reach the Ortres desktop app.", error.to_string())
-        })??;
+        handoff
+            .await
+            .map_err(|error| unreachable(error_defect("Error", &error.to_string())))??;
 
         let failed = async {
             while let Some(report) = reports.next().await {
@@ -434,8 +400,8 @@ impl DesktopAppUpdate {
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
+    use futures::FutureExt as _;
     use std::sync::Mutex;
-
     use tokio::sync::watch;
 
     use super::*;
@@ -510,7 +476,7 @@ mod tests {
     }
 
     impl DesktopUpdateReceiver for Fake {
-        fn desktop_updates(&self) -> DesktopUpdates {
+        fn desktop_updates(&self) -> BoxFuture<'_, Result<DesktopUpdates, Value>> {
             let mut request_id = self.request_id.subscribe();
             let reports = Arc::clone(&self.reports);
             let keep_open = self.keep_open;
@@ -530,17 +496,18 @@ mod tests {
             })
             .flatten()
             .boxed();
-            DesktopUpdates {
+            let updates = DesktopUpdates {
                 latest: None,
                 changes,
-            }
+            };
+            async { Ok(updates) }.boxed()
         }
 
         fn request_desktop_update<'a>(
             &'a self,
             request_id: &'a str,
             _track_switch: Option<&'a DesktopTrackSwitch>,
-        ) -> BoxFuture<'a, Result<(), DesktopHostControlError>> {
+        ) -> BoxFuture<'a, Result<(), Value>> {
             self.request_id.send_if_modified(|current| {
                 let first = current.is_none();
                 if first {
@@ -554,14 +521,14 @@ mod tests {
         fn commit_desktop_update<'a>(
             &'a self,
             _request_id: &'a str,
-        ) -> BoxFuture<'a, Result<(), DesktopHostControlError>> {
+        ) -> BoxFuture<'a, Result<(), Value>> {
             async { Ok(()) }.boxed()
         }
 
         fn cancel_desktop_update<'a>(
             &'a self,
             request_id: &'a str,
-        ) -> BoxFuture<'a, Result<(), DesktopHostControlError>> {
+        ) -> BoxFuture<'a, Result<(), Value>> {
             self.cancelled.lock().unwrap().push(request_id.to_string());
             async { Ok(()) }.boxed()
         }
