@@ -26,6 +26,8 @@ fn provider<T: Send + Sync + 'static>(
         .map_err(|_| format!("The {kind} driver has another pull request provider."))
 }
 
+type Adapters = Vec<(String, Arc<dyn PullRequestProviderApi>)>;
+
 /// Only for a server without Node: beside it these forges are Node's, which holds their reads. A
 /// forge joins with an arm here; until then its projects answer that the host is not served.
 /// GitCafe has no driver among these: its provider is `SourceControlServices.gitcafe_pull_requests`.
@@ -33,7 +35,7 @@ pub(super) fn adapters(
     drivers: &[SourceControlDriverEntry],
     gitcafe: &Arc<GitCafePullRequestProvider>,
     host: &Arc<dyn SourceControlHost>,
-) -> Result<Vec<(String, Arc<dyn PullRequestProviderApi>)>, String> {
+) -> Result<Adapters, String> {
     let gitcafe: Arc<dyn PullRequestProviderApi> = Arc::new(GitCafeApi::new(Arc::clone(gitcafe))?);
     let mut adapters = vec![(GITCAFE.to_owned(), gitcafe)];
     for entry in drivers {

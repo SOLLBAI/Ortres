@@ -3,6 +3,7 @@
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
@@ -10,7 +11,10 @@ use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
 use super::*;
+use crate::forge::source_control_core::server_discovery::is_vcs_process_spawn_error::HostServices;
 use crate::forge::source_control_definitions::registry::built_in_source_control_definitions;
+use crate::forge::source_control_gitcafe::server_driver as gitcafe;
+use crate::forge::source_control_github::server_git_hub_rest::direct_http_client;
 use crate::pull_request::pull_request_service::provider_api::ProviderMethod;
 use crate::pull_request::pull_request_service::read_repository::preview_fields;
 use crate::server_source_control_host::{SourceControlHost, SourceControlProcessInput};
@@ -125,7 +129,14 @@ async fn adapter(kind: &str, host: Arc<dyn SourceControlHost>) -> Arc<dyn PullRe
     let drivers = built_in_drivers_for(&definitions, true, &host)
         .await
         .unwrap();
-    let adapters = adapters(&drivers).unwrap();
+    let cafe = gitcafe::make(
+        Arc::clone(&host),
+        direct_http_client(),
+        Arc::new(HostServices::process()),
+        HashMap::new(),
+        std::env::temp_dir().to_string_lossy().into_owned(),
+    );
+    let adapters = adapters(&drivers, &Arc::new(cafe.pull_requests), &host).unwrap();
     let found = adapters.into_iter().find(|(found, _)| found == kind);
     found.expect("an adapter").1
 }

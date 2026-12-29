@@ -2,7 +2,6 @@
 
 use std::path::Path;
 
-use futures::StreamExt as _;
 use ortres_protocol::{Router, Session};
 use ortres_provider::provider_acp::server_adapter::acp_mcp_call_launcher::{
     AcpProviderThreadInput, make_provider_thread,

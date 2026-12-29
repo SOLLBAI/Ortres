@@ -52,10 +52,9 @@ impl Text {
             if !(cell.is_object() || cell.is_array()) {
                 continue;
             }
-            let kind = match cell["cell_type"].as_str() {
-                Some(kind @ ("code" | "raw")) => kind,
-                _ => "markdown",
-            };
+            let kind = cell["cell_type"].as_str();
+            let kind = kind.filter(|kind| ["code", "raw"].contains(kind));
+            let kind = kind.unwrap_or("markdown");
             self.push(&format!("## Cell {} ({kind})\n", index + 1))?;
             self.push_lines(&cell["source"])?;
             if let Some(outputs) = cell["outputs"].as_array() {

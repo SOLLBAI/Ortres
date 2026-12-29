@@ -300,7 +300,7 @@ mod tests {
             assert_eq!(case["name"], want["name"]);
             assert!(is_local(case["payload"].clone()), "{}", case["name"]);
             assert_eq!(
-                answer(&case["payload"], state_dir.clone()).await,
+                answer(&case["payload"], state_dir.clone(), false).await,
                 Ok(Value::Null),
                 "{}",
                 case["name"]

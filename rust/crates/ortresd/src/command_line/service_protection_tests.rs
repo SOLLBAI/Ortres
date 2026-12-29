@@ -195,13 +195,10 @@ async fn asks_before_it_changes_anything() {
     for (undoes, answers, last) in cases {
         let mut answers = answers.iter();
         let mut said = Vec::new();
-        let done = machine.protector.protect(
-            1000,
-            &unit_path,
-            undoes,
-            &mut |line| said.push(line.to_owned()),
-            &mut |_| Ok(*answers.next().unwrap()),
-        );
+        let mut say = |line: &str| said.push(line.to_owned());
+        let mut confirm = |_: &str| Ok(*answers.next().unwrap());
+        let protector = &machine.protector;
+        let done = protector.protect(1000, &unit_path, undoes, &mut say, &mut confirm);
         done.await.unwrap();
         assert!(said.last().unwrap().starts_with(last), "{said:?}");
         assert_eq!(answers.next(), None);
