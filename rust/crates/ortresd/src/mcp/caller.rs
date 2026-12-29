@@ -37,8 +37,15 @@ pub async fn ask(
 ) -> Option<McpInvocationScope> {
     let headers = forwarded(headers, peer)?;
     let payload = json!({ "method": method.as_str(), "headers": headers });
-    let answer = node.call(CALLER, payload, TIMEOUT).await.ok()?;
-    serde_json::from_value(answer).ok()?
+    // Without what went wrong: that can quote the request or the scope.
+    let Ok(answer) = node.call(CALLER, payload, TIMEOUT).await else {
+        tracing::warn!("Node did not say whose an MCP request is, so it answers that itself");
+        return None;
+    };
+    serde_json::from_value(answer).unwrap_or_else(|_| {
+        tracing::warn!("Node named a caller of /mcp in a way ortresd does not know");
+        None
+    })
 }
 
 #[cfg(test)]
