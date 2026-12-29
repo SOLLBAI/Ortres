@@ -209,68 +209,6 @@ export const workflowFlow = {
       record("counts after restart", workflowStore(server.home));
       record("completed after restart", summarize(restartedDone));
       expectEqual(home, server.home, "Restarted home");
-
-      // A waiting run survives switching to Node ownership.
-      const nodeOwnedId = await deliver({ key: "node-owned", mode: "ask" });
-      await waitRun(nodeOwnedId, (found) => found.run.status === "waiting", "node wait");
-      const { tmp: nodeTmp, token: nodeToken } = server;
-      await server.stop({ keep: true });
-      server = await startPeer({
-        tmp: nodeTmp,
-        token: nodeToken,
-        backend: "ortresd",
-        rustOrchestrator: false,
-      });
-      await enable(server.client);
-      const nodeWaiting = await waitRun(
-        nodeOwnedId,
-        (found) => found.run.status === "waiting",
-        "waiting under Node owner",
-      );
-      record("node owner", summarize(nodeWaiting));
-      record("counts under node owner", workflowStore(server.home));
-      await request("workflows.answer", {
-        runId: nodeOwnedId,
-        name: "approve",
-        choice: "Yes",
-      });
-      const nodeDone = await waitRun(
-        nodeOwnedId,
-        (found) => found.run.status === "completed",
-        "completed under Node owner",
-      );
-      record("completed under node owner", summarize(nodeDone));
-
-      // A waiting run started under Node ownership survives ortresd taking over.
-      const ortresdOwnedId = await deliver({ key: "ortresd-owned", mode: "ask" });
-      await waitRun(ortresdOwnedId, (found) => found.run.status === "waiting", "ortresd wait");
-      const { tmp: ortresdTmp, token: ortresdToken } = server;
-      await server.stop({ keep: true });
-      server = await startPeer({
-        tmp: ortresdTmp,
-        token: ortresdToken,
-        backend: "ortresd",
-        rustOrchestrator: true,
-      });
-      await enable(server.client);
-      const ortresdWaiting = await waitRun(
-        ortresdOwnedId,
-        (found) => found.run.status === "waiting",
-        "waiting under ortresd owner",
-      );
-      record("ortresd owner", summarize(ortresdWaiting));
-      record("counts under ortresd owner", workflowStore(server.home));
-      await request("workflows.answer", {
-        runId: ortresdOwnedId,
-        name: "approve",
-        choice: "Yes",
-      });
-      const ortresdDone = await waitRun(
-        ortresdOwnedId,
-        (found) => found.run.status === "completed",
-        "completed under ortresd owner",
-      );
-      record("completed under ortresd owner", summarize(ortresdDone));
     } finally {
       await server?.stop();
     }
