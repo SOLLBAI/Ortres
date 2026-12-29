@@ -1,4 +1,5 @@
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
@@ -44,16 +45,25 @@ export function offlineEnv(tmp) {
   };
 }
 
+/**
+ * A free port for a server that starts a moment later. It lies below the ports that systems hand
+ * out for outgoing connections, or one of those could take it first.
+ */
 export async function reservePort() {
-  return await new Promise((resolve, reject) => {
+  for (let attempt = 0; ; attempt += 1) {
+    const port = NodeCrypto.randomInt(20_000, 32_768);
     const server = NodeNet.createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      const port = typeof address === "object" && address !== null ? address.port : 0;
-      server.close(() => resolve(port));
-    });
-  });
+    try {
+      await new Promise((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(port, "127.0.0.1", resolve);
+      });
+      await new Promise((resolve) => server.close(resolve));
+      return port;
+    } catch (error) {
+      if (attempt === 20 || !["EADDRINUSE", "EACCES"].includes(error.code)) throw error;
+    }
+  }
 }
 
 export function makeGitRepository(root, files = {}) {
@@ -598,7 +608,7 @@ const descendants = (roots) =>
 
 function processesUnder(roots) {
   const [command, args] =
-    process.platform === "win32"
+    NodePath.sep === "\\"
       ? [
           "powershell.exe",
           [
