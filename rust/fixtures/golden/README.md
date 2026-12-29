@@ -6,12 +6,14 @@ recordings live in `rust/fixtures/ws/`.
 
 ## Run against a throwaway server
 
-Use a fresh temporary base directory, never `~/.t3/userdata` or `~/.ortres/userdata`.
+Use a fresh temporary base directory, never `~/.t3/userdata` or `~/.ortres/userdata`. Start the
+server through `closed-server.mjs`: a bare one uses the `gh` sign-in of this machine and its
+network.
 
 ```sh
 tmp="$(mktemp -d)"
-node apps/server/src/bin.ts --base-dir "$tmp" --port 38981 --no-browser
-node apps/server/src/bin.ts auth session issue --base-dir "$tmp" --token-only > "$tmp/token"
+node rust/tools/scenarios/closed-server.mjs --base-dir "$tmp" --port 38981 --no-browser
+node rust/tools/scenarios/closed-server.mjs auth session issue --base-dir "$tmp" --token-only > "$tmp/token"
 
 cd apps/server
 node scripts/rust-rpc-golden.ts \
@@ -612,6 +614,16 @@ an empty one, or with `isWhole` on that of a server, and `legacy` on the one fro
 ```sh
 node scripts/rust-command-line-thread-golden.ts ../../rust/fixtures/golden/command_line/thread.json
 node scripts/rust-command-line-doctor-golden.ts ../../rust/fixtures/golden/command_line/doctor.json
+```
+
+`policy.json` holds what the `t3 policy` commands print for the policy file or the record of a server
+that a case has, and in `made` the templates they write. Record it on a machine without a managed
+policy. `uninstall.json` holds the paths that `t3 uninstall --all` looks for, taken from the function
+that lists them: the command itself is never run, as it would remove the app of whoever records it.
+
+```sh
+node scripts/rust-command-line-policy-golden.ts ../../rust/fixtures/golden/command_line/policy.json
+node scripts/rust-command-line-uninstall-golden.ts ../../rust/fixtures/golden/command_line/uninstall.json
 ```
 
 ## `acp-mcp-commands`

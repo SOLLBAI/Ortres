@@ -15,8 +15,8 @@ Run Node with no sidecar and with `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDAT
 
 ```sh
 echo '{"projectSettingsFolded":true}' > "$tmp/base/userdata/settings.json"
-node apps/server/src/bin.ts --base-dir "$tmp/base" --port 38987 --no-browser &
-issue() { node apps/server/src/bin.ts auth session issue --base-dir "$tmp/base" --token-only "$@"; }
+node rust/tools/scenarios/closed-server.mjs --base-dir "$tmp/base" --port 38987 --no-browser &
+issue() { node rust/tools/scenarios/closed-server.mjs auth session issue --base-dir "$tmp/base" --token-only "$@"; }
 issue --scope settings:write --scope providers:manage --scope access:write \
   --scope orchestration:operate --scope orchestration:read > "$tmp/token"
 export SCOPED_TOKENS='{"settings:write":"...","providers:manage":"...","settings:write providers:manage":"..."}'

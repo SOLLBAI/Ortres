@@ -35,6 +35,7 @@ pub(crate) mod options;
 mod probe_commands;
 mod provider_answers;
 mod provider_services;
+mod self_update_answers;
 mod server_answers;
 pub mod server_log;
 mod session_instances;
@@ -88,7 +89,9 @@ use ortres_provider::server_mcp_provider_sessions::{self, McpProviderSessions};
 use ortres_shared::host_process;
 #[cfg(not(windows))]
 use ortres_shared::managed_policy_file::run::RegistryKey;
-use ortres_shared::managed_policy_file::run::{CommandOutput, PlatformPolicyDeps, decode_text};
+use ortres_shared::managed_policy_file::run::{
+    CommandOutput, ManagedPolicyFileError, PlatformPolicyDeps, decode_text,
+};
 use ortres_shared::shell::ResolvedSpawnCommand;
 use ortres_shared::shell::resolve_command_path::{SpawnCommandOptions, resolve_spawn_command};
 use ortres_store::database_storage::{BoxFuture, ServerRestart};
@@ -115,7 +118,7 @@ use crate::marketplace::catalog::product_template_instructions::MARKETPLACE_CATA
 use crate::no_copy_on_write::mark_no_copy_on_write;
 use crate::orchestrator_runtime::takeover_rpc::Alone;
 use crate::owned_tables::OwnedTables;
-use crate::policy::managed_policy;
+use crate::policy::managed_policy::{self, ManagedPolicy};
 use crate::process::node_child_process_spawner::NodeChildProcessSpawner;
 use crate::provider::provider_instance_registry::Scope;
 use crate::resource_monitor::desktop_host_channel::record_desktop_host_sample_health::DesktopHostChannel;
@@ -259,6 +262,7 @@ async fn serve_home(
         &prepared,
         registration,
         agents_of_registry.clone(),
+        restart,
     )
     .await?;
     let (settings, credentials, devices, (desktop, _watches)) = owned;
@@ -534,6 +538,7 @@ async fn own_settings(
     prepared: &crate::Prepared,
     providers: Registered,
     (acp_registry, acp_coordinator): AgentsOfRegistry,
+    restart: &Arc<Notify>,
 ) -> anyhow::Result<(
     SettingsService,
     Arc<ThreadCredentials>,
@@ -551,6 +556,7 @@ async fn own_settings(
     let told_updates = Arc::clone(&desktop);
     let about_settings = settings::answers::answer_here(settings.clone());
     let about_server = server_answers::answer_here(&state_dir, settings.clone())?;
+    let about_updates = self_update_answers::answer_here(options, restart)?;
     let device_hosts = Arc::new(DeviceTestHost::new(&state_dir));
     let of_clients = settings::clients::answer_here(settings.clone(), device_hosts);
     let about_keybindings = keybindings.answer_here();
@@ -688,6 +694,7 @@ async fn own_settings(
                 .or_else(|| about_acp_agents(tag, payload))
                 .or_else(|| about_threads(tag, payload))
                 .or_else(|| about_server(tag, payload))
+                .or_else(|| about_updates(tag, payload))
         }));
     Ok((settings, credentials, devices, (desktop, watches)))
 }
@@ -885,9 +892,8 @@ async fn run_command(command: String, args: Vec<String>) -> Result<CommandOutput
     })
 }
 
-/// Node enforces a policy; what is served here would not follow one.
-pub(crate) async fn refuse_managed_policy(platform: &str) -> anyhow::Result<()> {
-    let deps = PlatformPolicyDeps {
+pub(crate) fn policy_deps() -> PlatformPolicyDeps {
+    PlatformPolicyDeps {
         spawn: Arc::new(|command, args| Box::pin(run_command(command, args))),
         #[cfg(windows)]
         read_machine_key: managed_policy::windows_registry::read_machine_key(),
@@ -895,8 +901,19 @@ pub(crate) async fn refuse_managed_policy(platform: &str) -> anyhow::Result<()> 
         read_machine_key: Arc::new(|_| Box::pin(async { Ok(None::<RegistryKey>) })),
         file_exists: Arc::new(|path| std::fs::exists(path).map_err(|error| error.to_string())),
         read_file: Arc::new(|path| std::fs::read(path).map_err(|error| error.to_string())),
-    };
-    let policy = managed_policy::make(&deps, platform, "latest", |_| None).await?;
+    }
+}
+
+/// The administrator's policy for this machine.
+pub(crate) async fn installed_policy(
+    platform: &str,
+) -> Result<ManagedPolicy, ManagedPolicyFileError> {
+    managed_policy::make(&policy_deps(), platform, "latest", |_| None).await
+}
+
+/// Node enforces a policy; what is served here would not follow one.
+pub(crate) async fn refuse_managed_policy(platform: &str) -> anyhow::Result<()> {
+    let policy = installed_policy(platform).await?;
     if policy.summary.is_some() {
         bail!(
             "a managed policy applies here ({}), which only the Node server enforces",
@@ -1033,9 +1050,16 @@ mod tests {
             Arc::new(Catalog::new(&options.base_dir).unwrap()),
             make_coordinator(),
         );
-        let _settings = own_settings(&options, &prepared, registration, agents_of_registry)
-            .await
-            .unwrap();
+        let restart = Arc::default();
+        let _settings = own_settings(
+            &options,
+            &prepared,
+            registration,
+            agents_of_registry,
+            &restart,
+        )
+        .await
+        .unwrap();
         let ask = |tag: &'static str| {
             let node = prepared.vcs.node().clone();
             async move { node.call(tag, json!({}), Duration::from_secs(30)).await }

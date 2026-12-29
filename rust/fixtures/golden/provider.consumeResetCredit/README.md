@@ -19,8 +19,8 @@ directory:
 node -p 'JSON.stringify(require("./rust/fixtures/golden/provider.consumeResetCredit/hub.json").settings)' \
   > "$tmp/base/userdata/settings.json"
 node rust/fixtures/golden/provider.consumeResetCredit/fake-hub.mjs &
-node apps/server/src/bin.ts --base-dir "$tmp/base" --port 38990 --no-browser &
-node apps/server/src/bin.ts auth session issue --base-dir "$tmp/base" --token-only > "$tmp/token"
+node rust/tools/scenarios/closed-server.mjs --base-dir "$tmp/base" --port 38990 --no-browser &
+node rust/tools/scenarios/closed-server.mjs auth session issue --base-dir "$tmp/base" --token-only > "$tmp/token"
 node rust/fixtures/golden/provider.consumeResetCredit/record.mjs --url http://127.0.0.1:38990 \
   --token-file "$tmp/token" --out node.ndjson
 ```

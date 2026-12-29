@@ -1,0 +1,137 @@
+//! A made-up home in a temporary folder. Nothing here is downloaded or started.
+
+use pretty_assertions::assert_eq;
+
+use super::*;
+use crate::cloud::service_protocol::{ServiceState, ServiceUpdateRecord};
+use crate::node_calls::NodeCalls;
+use crate::server_methods::{ServerMethods, ServerMethodsInput};
+use crate::service_launcher::restore_marker_path::write_service_state;
+
+const OLD: &str = "1.1.0";
+const NEW: &str = "1.2.0";
+const WAIT: Duration = Duration::from_secs(30);
+
+struct Home {
+    _folder: tempfile::TempDir,
+    base_dir: String,
+    node: Arc<NodeCalls>,
+    restart: Arc<Notify>,
+}
+
+impl Home {
+    /// With an installed [`NEW`], and a server of [`OLD`].
+    async fn new(is_supervised: bool) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let base_dir = folder.path().to_string_lossy().into_owned();
+        let runtime = folder.path().join("runtime").join("versions").join(NEW);
+        std::fs::create_dir_all(&runtime).unwrap();
+        let program = format!("t3{}", std::env::consts::EXE_SUFFIX);
+        std::fs::write(runtime.join(program), "").unwrap();
+        std::fs::write(runtime.join(".install-complete"), format!("{NEW}\n")).unwrap();
+        let userdata = folder.path().join("userdata");
+        std::fs::create_dir(&userdata).unwrap();
+        std::fs::write(userdata.join("statev2.sqlite"), "the database").unwrap();
+        let state = ServiceState {
+            protocol: 4,
+            active_version: OLD.to_owned(),
+            update: None,
+        };
+        let state_path = service_state_path(&base_dir);
+        write_service_state(&state_path, &state).await.unwrap();
+        let (node, restart) = (Arc::new(NodeCalls::default()), Arc::new(Notify::new()));
+        let server = Server {
+            db_path: userdata.join("statev2.sqlite").to_string_lossy().into(),
+            base_dir: base_dir.clone(),
+            mode: "web",
+            version: OLD.to_owned(),
+            is_supervised,
+            space: BackupSpaceProbe {
+                read_free_bytes: Some(Arc::new(|_| Box::pin(std::future::ready(Ok(u64::MAX))))),
+                can_clone: None,
+            },
+            restart: Arc::clone(&restart),
+        };
+        node.answer_here(server.answer_here());
+        Self {
+            _folder: folder,
+            base_dir,
+            node,
+            restart,
+        }
+    }
+
+    async fn ask(&self, target_version: &str) -> Value {
+        let facts = self.node.call("selfUpdateFacts", Value::Null, WAIT).await;
+        let request = json!({
+            "targetVersion": target_version,
+            "dbPath": facts.unwrap()["dbPath"],
+        });
+        let answer = self.node.call("selfUpdateRequestLauncher", request, WAIT);
+        answer.await.unwrap()
+    }
+
+    async fn update(&self) -> Option<ServiceUpdateRecord> {
+        let state = read_service_state(&service_state_path(&self.base_dir)).await;
+        state.unwrap().update
+    }
+}
+
+#[tokio::test]
+async fn selects_the_update_and_ends_the_server() {
+    let home = Home::new(true).await;
+    let answer = home.ask(NEW).await;
+    let Some(ServiceUpdateRecord::Pending(update)) = home.update().await else {
+        panic!("no update is selected: {answer}");
+    };
+    assert_eq!(answer, json!({ "updateId": update.id }));
+    assert_eq!(update.from_version, OLD);
+    assert_eq!(update.target_version, NEW);
+    tokio::time::timeout(WAIT, home.restart.notified())
+        .await
+        .unwrap();
+    // Asked again before it has ended.
+    let again = home.ask(NEW).await;
+    assert_eq!(again["reason"], "Another server update is already pending.");
+}
+
+#[tokio::test]
+async fn says_why_it_selects_nothing() {
+    for (is_supervised, target_version, reason) in [
+        (false, NEW, "This server is not managed by the launcher."),
+        (
+            true,
+            "1.3.0",
+            "The requested target runtime is missing or incomplete.",
+        ),
+        (
+            true,
+            "1.0.0",
+            "Remote updates must select a newer server version.",
+        ),
+    ] {
+        let home = Home::new(is_supervised).await;
+        let answer = home.ask(target_version).await;
+        assert_eq!(answer["reason"], reason);
+        assert_eq!(home.update().await, None);
+    }
+}
+
+/// What a client reads when it asks a server that nothing would start again.
+#[tokio::test]
+async fn refuses_an_update_without_a_launcher() {
+    let home = Home::new(false).await;
+    let methods = ServerMethods::new(ServerMethodsInput {
+        node: Arc::clone(&home.node),
+        source_control: None,
+        node_cwd: None,
+        refuses_updates: true,
+    });
+    let input = json!({ "targetVersion": NEW });
+    let refused = format!("{:?}", methods.ask_for_update(input).await.unwrap_err());
+    assert!(
+        refused.contains("Remote updates require the Ortres background service."),
+        "{refused}"
+    );
+    assert_eq!(home.update().await, None);
+}
