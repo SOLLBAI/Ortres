@@ -5,8 +5,12 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
+import { closeWorld, keepClosed } from "./closed-world.mjs";
 import { nodeServers, witnessNode } from "./node-witness.mjs";
 import { threadRefusals } from "./thread-tables.mjs";
+
+// Before any flow or recorder reads the environment.
+closeWorld({ identity: true });
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -28,7 +32,7 @@ export function sanitizedEnv(extra = {}) {
   return { ...env, ...extra };
 }
 
-/** No signed-in CLI and no way out but loopback, so that no server reaches a real account. */
+/** Configurations of its own for a server. What keeps it from the network is closed-world.mjs. */
 export function offlineEnv(tmp) {
   const closed = "http://127.0.0.1:9";
   return {
@@ -507,7 +511,9 @@ export async function startBackend(options) {
   NodeFS.rmSync(NodePath.join(home, "userdata", "server-runtime.json"), { force: true });
   // The name of a browser's cookie depends on the port.
   const port = options.port ?? (await reservePort());
-  const env = sanitizedEnv({ ...offlineEnv(tmp), ...prepared?.env });
+  const env = keepClosed(sanitizedEnv({ ...offlineEnv(tmp), ...prepared?.env }), {
+    throughProxy: backend !== "node",
+  });
   const withoutNode = backend === "without-node";
   const besideNode = backend !== "node" && !withoutNode;
   if (besideNode && options.rustOrchestrator) env.ORTRES_RUST_ORCHESTRATOR = "1";

@@ -9,7 +9,9 @@ import { acpImportTurnFlow } from "./acp-import-turn-flow.mjs";
 import { antigravityFlow } from "./antigravity-flow.mjs";
 import { claudeDailyFlows } from "./claude-daily-flow.mjs";
 import { claudeFlow } from "./claude-flow.mjs";
+import { takeRefused } from "./closed-world.mjs";
 import { codexFlow, codexLimitFlow } from "./codex-flow.mjs";
+import { commandFlows } from "./command-flows.mjs";
 import { connectLinkFlow } from "./connect-link-flow.mjs";
 import { flows as sharedFlows } from "./flows.mjs";
 import { forwardedFlows } from "./forwarded-flows.mjs";
@@ -27,6 +29,7 @@ import {
   sleep,
   startBackend,
 } from "./harness.mjs";
+import { homeMoveFlow } from "./home-move-flow.mjs";
 import { hostTokenFlow } from "./host-token-flow.mjs";
 import { linkThreadsFlow } from "./link-threads-flow.mjs";
 import { liveFlows } from "./live-flows.mjs";
@@ -102,6 +105,8 @@ const flows = [
   workflowFlow,
   workflowDefinitionsFlow,
   teamFlow,
+  ...commandFlows,
+  homeMoveFlow,
 ];
 const scriptDir = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const repoRoot = NodePath.resolve(scriptDir, "../../..");
@@ -427,6 +432,8 @@ async function runBackend(backendName, options, flowList) {
         });
         const node = withoutNode ? takeNodeSeen() : "";
         if (node !== "") throw new Error(`A Node server ran: ${node}`);
+        const hosts = takeRefused();
+        if (hosts.length > 0) throw new Error(`It asked for another host: ${hosts.join(", ")}`);
         results.push({ name: flow.name, ok: true, steps });
         const took = Math.round((Date.now() - began) / 1000);
         console.log(`[${backendName}] PASS ${flow.name} (${steps.length} steps, ${took} s)`);
