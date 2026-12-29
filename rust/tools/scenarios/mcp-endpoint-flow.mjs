@@ -106,11 +106,19 @@ export const holderProvider = (repoRoot, files) => ({
   },
 });
 
-/** The token of a new outside client of `server`, as an `authorization` header. */
-export function mintClient(repoRoot, server, ...args) {
+/** What makes the server's Node process note in `file` each tool call that reaches it, one line `<session> <id> <tool>`. */
+export const noteNodeCalls = (file) => ({
+  NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=${new URL("./note-mcp-calls.mjs", import.meta.url).href}`,
+  SCENARIO_MCP_CALLS: file,
+});
+
+export const namesIn = ({ body }) => JSON.parse(body).result.tools.map(({ name }) => name);
+
+/** The `authorization` header of a new outside client: its access, and `link` for a peer. */
+export function mintClient(repoRoot, home, ...args) {
   const { status, stdout, stderr } = NodeChildProcess.spawnSync(
     process.execPath,
-    [NodePath.join(repoRoot, "apps/server/scripts/mint-mcp-client.ts"), server.home, ...args],
+    [NodePath.join(repoRoot, "apps/server/scripts/mint-mcp-client.ts"), home, ...args],
     {
       cwd: NodePath.join(repoRoot, "apps/server"),
       env: sanitizedEnv(),
@@ -121,8 +129,6 @@ export function mintClient(repoRoot, server, ...args) {
   if (status !== 0) throw new Error(`No MCP client was made: ${stdout}${stderr}`);
   return `Bearer ${stdout.trim()}`;
 }
-
-const namesIn = ({ body }) => JSON.parse(body).result.tools.map(({ name }) => name);
 
 /** The server's `/mcp` itself, spoken to as a running agent and as outside clients. */
 export const mcpEndpointFlow = {
@@ -155,7 +161,7 @@ export const mcpEndpointFlow = {
         };
       },
     });
-    const mint = (...args) => mintClient(repoRoot, server, ...args);
+    const mint = (...args) => mintClient(repoRoot, server.home, ...args);
 
     try {
       const workspace = makeGitRepository(NodePath.join(server.tmp, "workspace-endpoint"));

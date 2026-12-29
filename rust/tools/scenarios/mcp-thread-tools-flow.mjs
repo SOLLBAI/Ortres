@@ -10,7 +10,15 @@ import {
   waitForRun,
 } from "./flows.mjs";
 import { createPathMask, makeGitRepository, sleep, unwrapExit } from "./harness.mjs";
-import { AGENT, call, door, holderProvider, mintClient, request } from "./mcp-endpoint-flow.mjs";
+import {
+  AGENT,
+  call,
+  door,
+  holderProvider,
+  mintClient,
+  noteNodeCalls,
+  request,
+} from "./mcp-endpoint-flow.mjs";
 
 const ANSWERS = { instanceId: "devReplay", model: "multi-turn" };
 const QUESTION = { instanceId: "devReplay", model: "question" };
@@ -45,13 +53,14 @@ async function until(what, read) {
   }
 }
 
-const WITNESS = new URL("./mcp-node-witness.mjs", import.meta.url).href;
-
-/** How often each tool reached Node, as `mcp-node-witness.mjs` wrote it down. */
+/** How often each tool reached Node, as `noteNodeCalls` had it written down. */
 function ranInNode(file) {
   const counts = {};
-  const names = NodeFS.existsSync(file) ? NodeFS.readFileSync(file, "utf8").split("\n") : [];
-  for (const name of names.filter(Boolean)) counts[name] = (counts[name] ?? 0) + 1;
+  const lines = NodeFS.existsSync(file) ? NodeFS.readFileSync(file, "utf8").split("\n") : [];
+  for (const line of lines.filter(Boolean)) {
+    const name = line.slice(line.lastIndexOf(" ") + 1);
+    counts[name] = (counts[name] ?? 0) + 1;
+  }
   return counts;
 }
 
@@ -77,7 +86,7 @@ export const mcpThreadToolsFlow = {
           inNode: NodePath.join(folder, "node-calls.txt"),
         };
         return {
-          env: { NODE_OPTIONS: `--import ${WITNESS}`, SCENARIO_MCP_CALLS: files.inNode },
+          env: noteNodeCalls(files.inNode),
           settings: {
             projectSettingsFolded: true,
             defaultModelSelection: AGENT,
@@ -162,7 +171,7 @@ export const mcpThreadToolsFlow = {
         name,
         session: await door(
           { url: new URL("/mcp", server.origin).href, mask },
-          mintClient(repoRoot, server, access),
+          mintClient(repoRoot, server.home, access),
         ).open(),
       });
       const full = await outside("full", "full-access");
