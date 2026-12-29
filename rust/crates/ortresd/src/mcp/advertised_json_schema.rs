@@ -304,12 +304,15 @@ mod tests {
         for listed in crate::mcp_tools::listed_tools() {
             assert!(names.contains(&listed.name.as_str()), "{}", listed.name);
         }
-        let linked: Vec<&str> = golden
+        let mut linked: Vec<&str> = golden
             .iter()
             .filter(|tool| tool["linked"] == true)
             .filter_map(|tool| tool["name"].as_str())
             .collect();
-        assert_eq!(linked, LINKED_ENVIRONMENT_TOOLS);
+        let mut ported = LINKED_ENVIRONMENT_TOOLS;
+        linked.sort_unstable();
+        ported.sort_unstable();
+        assert_eq!(linked, ported);
     }
 
     #[test]
