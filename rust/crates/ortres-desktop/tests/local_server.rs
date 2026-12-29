@@ -37,7 +37,7 @@ fn main() {
     if has("--list") {
         return;
     }
-    let tests: [(&str, fn()); 13] = [
+    let tests: [(&str, fn()); 14] = [
         ("starts_and_signs_in", starts_and_signs_in),
         ("runs_ortresd_without_node", runs_ortresd_without_node),
         (
@@ -53,6 +53,10 @@ fn main() {
         (
             "goes_on_without_a_broken_ortresd",
             goes_on_without_a_broken_ortresd,
+        ),
+        (
+            "goes_on_without_an_ortresd_that_ends_before_it_serves",
+            goes_on_without_an_ortresd_that_ends_before_it_serves,
         ),
         (
             "refuses_an_ortresd_of_another_version",
@@ -381,6 +385,18 @@ fn goes_on_without_a_broken_ortresd() {
     assert_eq!(setup.records("front").len(), 1);
 }
 
+fn goes_on_without_an_ortresd_that_ends_before_it_serves() {
+    let setup = Setup::new();
+    setup.want("front-ends-early");
+    let server = setup.start(false);
+    ready(&server);
+    let records = setup.records("server");
+    assert_eq!(records.len(), 2);
+    assert!(records[0]["frontSecret"].is_string());
+    assert!(records[1]["frontSecret"].is_null());
+    assert_eq!(setup.records("front").len(), 1);
+}
+
 fn refuses_an_ortresd_of_another_version() {
     let setup = Setup::new();
     setup.write("app/ortresd/ortresd-version.json", r#"{"version":"9.9.9"}"#);
@@ -426,7 +442,6 @@ fn gives_up_an_ortresd_that_crashes_twice() {
         wait("the crash", || {
             !is_alive(&setup.records("front")[start - 1])
         });
-        std::fs::remove_file(setup.home().join("want-front-crash")).unwrap();
     }
     wait("the server alone", || {
         setup
@@ -434,6 +449,9 @@ fn gives_up_an_ortresd_that_crashes_twice() {
             .last()
             .is_some_and(|record| record["frontSecret"].is_null() && is_alive(record))
     });
+    wait("its answer", || setup.log().contains("serves alone"));
+    let log = setup.log();
+    assert!(log.contains("it crashed a second time"), "{log}");
     assert_eq!(setup.records("front").len(), 2);
 }
 
@@ -548,7 +566,9 @@ mod fake {
         say(&format!("ORTRESD_ATTACH {attach}"));
         let crash_home = home.clone();
         std::thread::spawn(move || {
-            while !wants(&crash_home, "front-crash") {
+            // Taken away here: Windows needs two seconds to refuse a connection, so by the time the
+            // test sees the crash, the next one runs and would crash as well.
+            while std::fs::remove_file(crash_home.join("want-front-crash")).is_err() {
                 std::thread::sleep(Duration::from_millis(50));
             }
             std::process::exit(1);
@@ -557,6 +577,9 @@ mod fake {
             let Ok(line) = line else { break };
             // It only opens the port; the fake server answers there itself.
             if let Some(listen) = line.strip_prefix("ORTRES_SIDECAR_LISTEN ") {
+                if wants(&home, "front-ends-early") {
+                    std::process::exit(1);
+                }
                 let listen: Value = serde_json::from_str(listen).unwrap();
                 say("ready line follows");
                 say(&format!(
@@ -640,6 +663,8 @@ mod fake {
                 "ORTRES_SIDECAR_LISTEN {}",
                 json!({ "port": port })
             ));
+        } else {
+            say("serves alone");
         }
         let sessions = Mutex::new(0);
         for stream in listener.incoming() {
