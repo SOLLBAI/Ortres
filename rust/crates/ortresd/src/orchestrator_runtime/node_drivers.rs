@@ -309,6 +309,7 @@ fn commands(runtime: Arc<OpenCodeRuntime>) -> SpawnAndCollectFn {
 }
 
 async fn open_code(shared: Arc<Shared>, input: Input) -> Result<Adapter, String> {
+    let replaced = shared.input.instances.replaced(input.clone());
     let input = with_config(input, open_code_settings_from_decoded)?;
     let NodeDriversInput {
         acp,
@@ -362,6 +363,12 @@ async fn open_code(shared: Arc<Shared>, input: Input) -> Result<Adapter, String>
     if let Some(owner) = sessions.open_code2.owner() {
         close_at_exit(owner);
     }
+    // In Node the servers end with the scope of their instance.
+    let (server_owner, open_code2) = (sessions.server_owner, sessions.open_code2);
+    tokio::spawn(async move {
+        replaced.await;
+        tokio::join!(server_owner.close_owner(), open_code2.close());
+    });
     Ok(sessions.adapter)
 }
 

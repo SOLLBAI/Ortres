@@ -1,7 +1,7 @@
 // Stands in for `opencode serve`, as version 1.x or 2.x. It answers from this file alone, in the
 // shapes of the transcripts recorded for the replay tests, and what a turn does follows from the
 // words of the message: "run" asks for approval, "ask" puts a question, "wait" stays open until it
-// is stopped.
+// is stopped, "fail" ends in an error of the model's provider and "crash" ends the server.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
@@ -51,8 +51,12 @@ const load = (id) =>
 
 let made = 0;
 /** An id that sorts by time, as OpenCode's do. */
-const newId = (prefix) =>
-  `${prefix}_${Date.now().toString(16).padStart(12, "0")}${String(made++).padStart(6, "0")}${NodeCrypto.randomBytes(4).toString("hex")}`;
+const newId = (prefix) => {
+  const time = Date.now().toString(16).padStart(12, "0");
+  const count = String(made++).padStart(4, "0");
+  const random = NodeCrypto.randomBytes(6).toString("hex");
+  return `${prefix}_${time.slice(0, 8)}-${time.slice(8)}-${count}-8000-${random}`;
+};
 const NO_TOKENS = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } };
 const spent = ({ turns }) => ({
   input: 1787 + turns,
@@ -68,15 +72,42 @@ const send = (event) => {
 /** Turns by session, and what a request waits for by its id. */
 const running = new Map();
 const asked = new Map();
+/** Sessions whose user allowed the command for good. */
+const allowed = new Set();
+const crash = () => setTimeout(() => process.exit(1), 100);
 
-const wantedBy = (text) =>
-  /\brun\b/i.test(text)
-    ? "run"
-    : /\bask\b/i.test(text)
-      ? "ask"
-      : /\bwait\b/i.test(text)
-        ? "wait"
-        : "answer";
+/** The model servers that Ortres linked through the config it gives the process. */
+const LINKED = Object.entries(
+  JSON.parse(process.env.OPENCODE_CONFIG_CONTENT ?? "{}").provider ?? {},
+).filter(([id]) => id.startsWith("t3-"));
+/** Asks a linked server, the way OpenCode does, and answers what it said. */
+const generate = async (sessionID, providerID, model) => {
+  const { options } = LINKED.find(([id]) => id === providerID)[1];
+  const key = options.apiKey.replace(/^\{env:(\w+)\}$/, (_, name) => process.env[name]);
+  const response = await fetch(`${options.baseURL}/chat/completions`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${key}`,
+      ...(generation === "2" && { "x-opencode-session-id": sessionID }),
+    },
+    body: JSON.stringify({ model, messages: [{ role: "user", content: "Scenario OpenCode" }] }),
+  });
+  if (!response.ok) throw new Error(`The gateway answered ${response.status}`);
+  return (await response.json()).choices[0].message.content;
+};
+const isLinked = (providerID) => LINKED.some(([id]) => id === providerID);
+
+const FAILURE = "The scenario provider refused the request.";
+const wantedBy = (text) => {
+  // Without the earlier messages that Ortres repeats to a new session.
+  const latest = text.split("\n\nUser message:\n").at(-1);
+  return (
+    ["run", "ask", "wait", "fail", "crash"].find((word) =>
+      new RegExp(`\\b${word}\\b`, "i").test(latest),
+    ) ?? "answer"
+  );
+};
 const closing = (text, session) => `${text} Turn ${session.turns} of this session.`;
 const OK = { status: 200, body: true };
 const NO_CONTENT = { status: 204 };
@@ -172,13 +203,18 @@ function version1() {
     const call = tool(turn, "bash", { command: COMMAND, description: "Print approved" });
     const id = newId("per");
     const { id: sessionID } = turn.session;
+    const ran = () => {
+      call.completed("approved\n", { output: "approved\n", exit: 0, truncated: false });
+      answer(turn, "The command ran.");
+    };
+    // A command takes a moment; the server stores two states as one when they come at once.
+    if (allowed.has(sessionID)) return setTimeout(ran, 200);
     asked.set(id, ({ reply }) => {
       logged({ decision: reply, session: sessionID });
       event("permission.replied", { sessionID, requestID: id, reply });
-      if (reply === "once") {
-        call.completed("approved\n", { output: "approved\n", exit: 0, truncated: false });
-        answer(turn, "The command ran.");
-      } else {
+      if (reply === "always") allowed.add(sessionID);
+      if (reply === "once" || reply === "always") ran();
+      else {
         call.failed("The user rejected permission to use this specific tool call.");
         answer(turn, "The command was refused.");
       }
@@ -192,6 +228,15 @@ function version1() {
       always: ["echo *"],
       tool: { messageID: turn.info.id, callID: call.callID },
     });
+  };
+  const fail = (turn) => {
+    const error = {
+      name: "APIError",
+      data: { message: FAILURE, statusCode: 400, isRetryable: false },
+    };
+    event("session.error", { sessionID: turn.session.id, error });
+    assistant(turn, { error, time: { ...turn.info.time, completed: Date.now() } });
+    idle(turn);
   };
   const askQuestion = (turn) => {
     const questions = [{ question: QUESTION, header: HEADER, options: COLORS, multiple: false }];
@@ -257,7 +302,14 @@ function version1() {
     if (wanted === "run") askToRun(turn);
     else if (wanted === "ask") askQuestion(turn);
     else if (wanted === "wait") say(turn, "Waiting.");
-    else answer(turn, "Hello.");
+    else if (wanted === "fail") fail(turn);
+    else if (wanted === "crash") crash();
+    else if (isLinked(turn.info.providerID)) {
+      generate(session.id, turn.info.providerID, turn.info.modelID).then(
+        (said) => answer(turn, said),
+        () => fail(turn),
+      );
+    } else answer(turn, "Hello.");
     return NO_CONTENT;
   };
   const abort = ({ id }) => {
@@ -308,9 +360,22 @@ function version1() {
                 options: {},
                 models: { scenario: MODEL },
               },
+              ...LINKED.map(([id, { name, models }]) => ({
+                id,
+                name,
+                source: "config",
+                env: [],
+                options: {},
+                models: Object.fromEntries(
+                  Object.keys(models).map((model) => [
+                    model,
+                    { ...MODEL, id: model, providerID: id, name: model },
+                  ]),
+                ),
+              })),
             ],
             default: { scenario: "scenario" },
-            connected: ["scenario"],
+            connected: ["scenario", ...LINKED.map(([id]) => id)],
           }),
       ],
       [
@@ -485,6 +550,14 @@ function version2() {
   const askToRun = (turn) => {
     const call = tool(turn, "shell", { command: COMMAND });
     const { id: sessionID } = turn.session;
+    const ran = () => {
+      const metadata = { status: "completed", truncated: false, exit: 0 };
+      call.completed("approved\n", metadata, "The command ran.");
+    };
+    const { permissions } = turn.session;
+    if (permissions.some((rule) => rule.resource === "echo *" && rule.effect === "allow")) {
+      return setTimeout(ran, 200);
+    }
     const pending = {
       id: newId("per"),
       sessionID,
@@ -502,15 +575,25 @@ function version2() {
           requestID: pending.id,
           reply: decision,
         });
-        if (decision === "once") {
-          const metadata = { status: "completed", truncated: false, exit: 0 };
-          call.completed("approved\n", metadata, "The command ran.");
-        } else {
+        if (decision === "once") ran();
+        else {
           call.failed(`Unable to execute command: ${COMMAND}`, "The command was refused.");
         }
       },
     });
     passing(turn.session, "permission.asked", pending);
+  };
+  const fail = (turn) => {
+    const error = { type: "provider.unknown", message: FAILURE };
+    running.delete(turn.session.id);
+    durable(turn.session, "session.step.failed", {
+      assistantMessageID: turn.message,
+      error,
+      cost: 0,
+      tokens: NO_TOKENS,
+      files: [],
+    });
+    durable(turn.session, "session.execution.failed", { error });
   };
   const askQuestion = (turn) => {
     const questions = [{ question: QUESTION, header: HEADER, options: COLORS }];
@@ -556,7 +639,14 @@ function version2() {
     if (wanted === "run") askToRun(turn);
     else if (wanted === "ask") askQuestion(turn);
     else if (wanted === "wait") say(turn, "Waiting.");
-    else answer(turn, "Hello.");
+    else if (wanted === "fail") fail(turn);
+    else if (wanted === "crash") crash();
+    else if (isLinked(session.model.providerID)) {
+      generate(session.id, session.model.providerID, session.model.id).then(
+        (said) => answer(turn, said),
+        () => fail(turn),
+      );
+    } else answer(turn, "Hello.");
   };
   const prompt = (session, { id, text, delivery }) => {
     session.turns += 1;
@@ -591,7 +681,9 @@ function version2() {
     return NO_CONTENT;
   };
   const change = (session, fields) => {
-    save({ ...session, ...fields });
+    // The client sends null for what it leaves as it is.
+    for (const [key, value] of Object.entries(fields)) if (value !== null) session[key] = value;
+    save(session);
     return NO_CONTENT;
   };
   const ok = (body) => ({ status: 200, body });
@@ -637,7 +729,16 @@ function version2() {
             paths: { tmp: NodePath.join(root, "tmp") },
           }),
       ],
-      ["GET", "/api/model", list([MODEL])],
+      [
+        "GET",
+        "/api/model",
+        list([
+          MODEL,
+          ...LINKED.flatMap(([providerID, { models }]) =>
+            Object.keys(models).map((id) => ({ ...MODEL, id, modelID: id, providerID, name: id })),
+          ),
+        ]),
+      ],
       [
         "GET",
         "/api/provider",
@@ -650,6 +751,14 @@ function version2() {
             package: "@ai-sdk/openai-compatible",
             settings: {},
           },
+          ...LINKED.map(([id, { name }]) => ({
+            id,
+            integrationID: id,
+            name,
+            activation: "auto",
+            package: "@ai-sdk/openai-compatible",
+            settings: {},
+          })),
         ]),
       ],
       [
