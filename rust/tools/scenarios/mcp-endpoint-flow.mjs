@@ -31,16 +31,16 @@ const initialize = (protocolVersion = VERSION) => ({
   method: "initialize",
   params: { protocolVersion, capabilities: {}, clientInfo },
 });
-const request = (id, method, params) => ({
+export const request = (id, method, params) => ({
   jsonrpc: "2.0",
   id,
   method,
   ...(params === undefined ? {} : { params }),
 });
-const call = (id, name, args) =>
+export const call = (id, name, args) =>
   request(id, "tools/call", { name, ...(args === undefined ? {} : { arguments: args }) });
 
-function door({ url, mask }, authorization) {
+export function door({ url, mask }, authorization) {
   const masked = (text) =>
     mask(text)
       .replaceAll(new URL(url).host, "<HOST>")
@@ -90,7 +90,23 @@ function door({ url, mask }, authorization) {
   };
 }
 
-const namesIn = ({ body }) => JSON.parse(body).result.tools.map(({ name }) => name);
+export const namesIn = ({ body }) => JSON.parse(body).result.tools.map(({ name }) => name);
+
+/** The `authorization` header of a new outside client: its access, and `link` for a peer. */
+export function mintClient(repoRoot, home, ...args) {
+  const { status, stdout, stderr } = NodeChildProcess.spawnSync(
+    process.execPath,
+    [NodePath.join(repoRoot, "apps/server/scripts/mint-mcp-client.ts"), home, ...args],
+    {
+      cwd: NodePath.join(repoRoot, "apps/server"),
+      env: sanitizedEnv(),
+      encoding: "utf8",
+      timeout: 60_000,
+    },
+  );
+  if (status !== 0) throw new Error(`No MCP client was made: ${stdout}${stderr}`);
+  return `Bearer ${stdout.trim()}`;
+}
 
 /** The server's `/mcp` itself, spoken to as a running agent and as outside clients. */
 export const mcpEndpointFlow = {
@@ -136,20 +152,7 @@ export const mcpEndpointFlow = {
         };
       },
     });
-    const mint = (...args) => {
-      const { status, stdout, stderr } = NodeChildProcess.spawnSync(
-        process.execPath,
-        [NodePath.join(repoRoot, "apps/server/scripts/mint-mcp-client.ts"), server.home, ...args],
-        {
-          cwd: NodePath.join(repoRoot, "apps/server"),
-          env: sanitizedEnv(),
-          encoding: "utf8",
-          timeout: 60_000,
-        },
-      );
-      if (status !== 0) throw new Error(`No MCP client was made: ${stdout}${stderr}`);
-      return `Bearer ${stdout.trim()}`;
-    };
+    const mint = (...args) => mintClient(repoRoot, server.home, ...args);
 
     try {
       const workspace = makeGitRepository(NodePath.join(server.tmp, "workspace-endpoint"));
