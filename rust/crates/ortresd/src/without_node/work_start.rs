@@ -12,11 +12,13 @@ use serde_json::json;
 use super::options::Options;
 use super::settings::SettingsService;
 use super::text;
+use super::work_history_homes::HistorySettings;
 use super::work_workflows::NO_ENGINE;
 use crate::auth_server_secret_store::ServerSecretStore;
 use crate::orchestrator_runtime::run;
 use crate::owned_tables::now_millis;
 use crate::peer;
+use crate::project::agent_session_routes;
 use crate::scheduled_tasks::host::SCHEDULED_TASKS;
 use crate::scheduled_tasks::scheduled_task_service::ScheduledTaskError;
 use crate::scheduled_tasks::webhook_route::WebhookRoute;
@@ -33,6 +35,7 @@ pub async fn start(
     prepared: &crate::Prepared,
     settings: &SettingsService,
 ) -> anyhow::Result<()> {
+    agent_session_routes::find_homes_in(Arc::new(HistorySettings(settings.clone())));
     let (tables, node) = (&prepared.tables, prepared.vcs.node());
     let state_dir = options.base_dir.join("userdata");
     // A managed policy keeps this mode from starting.

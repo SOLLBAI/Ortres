@@ -1,0 +1,2899 @@
+{
+  "start": 1780000000000,
+  "cases": [
+    {
+      "name": "kinds of events",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "fields": {
+              "totalUsageEventsCount": 11
+            },
+            "runs": [
+              {
+                "from": 0,
+                "count": 1,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10.9,
+                    "cacheReadTokens": 30,
+                    "cacheWriteTokens": 2
+                  }
+                }
+              },
+              {
+                "from": 1,
+                "count": 1,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "outputTokens": 5,
+                    "totalCents": 12.5
+                  },
+                  "conversationId": "chat ü \"1\""
+                }
+              },
+              {
+                "from": 2,
+                "count": 2,
+                "event": {
+                  "model": "cursor-grok-4-thinking-high-fast",
+                  "tokenUsage": {
+                    "totalCents": 0
+                  }
+                }
+              },
+              {
+                "from": 4,
+                "count": 1,
+                "event": {
+                  "model": "gpt-5"
+                }
+              },
+              {
+                "from": 5,
+                "count": 1,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": null
+                }
+              },
+              {
+                "from": 6,
+                "count": 1,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {},
+                  "timestamp": 1780000000006.5,
+                  "conversationId": 7
+                }
+              },
+              {
+                "from": 7,
+                "count": 1,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {},
+                  "timestamp": " 1780000000007 "
+                }
+              },
+              {
+                "from": 8,
+                "count": 1,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {},
+                  "timestamp": "1.7800000000085e12"
+                }
+              },
+              {
+                "from": 9,
+                "count": 1,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {},
+                  "timestamp": "1779999999999"
+                }
+              },
+              {
+                "from": 10,
+                "count": 1,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "totalCents": 0.1234567
+                  },
+                  "timestamp": "1780010000001"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": null,
+        "count": 8,
+        "records": [
+          [
+            "cursor",
+            1780000000000,
+            "gpt-5",
+            "gpt-5",
+            "",
+            10,
+            30,
+            2,
+            0,
+            0,
+            null,
+            "standard",
+            "cursor-account:2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33:0b35ccf96922deb4d2a4f374c90cb3e92f3360caba7d457dfbd702ae885626ad:0"
+          ],
+          [
+            "cursor",
+            1780000000001,
+            "gpt-5",
+            "gpt-5",
+            "chat ü \"1\"",
+            0,
+            0,
+            0,
+            5,
+            0,
+            0.125,
+            "standard",
+            "cursor-account:2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33:89b9df7d1d7173baebf73d8d682dac4108a03fd3631a3116aa0b794bae2bdd22:0"
+          ],
+          [
+            "cursor",
+            1780000000002,
+            "cursor-grok-4-thinking-high-fast",
+            "xai/grok-4",
+            "",
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            "standard",
+            "cursor-account:2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33:2a478797ba667072485e4a2bf06ef9042e75ffd24907890b777adee9b49593a6:0"
+          ],
+          [
+            "cursor",
+            1780000000003,
+            "cursor-grok-4-thinking-high-fast",
+            "xai/grok-4",
+            "",
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            "standard",
+            "cursor-account:2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33:bd5399315e61e29bd037d581a8df729fd80dc15bee409e3e71a45fb5eb1b60ff:0"
+          ],
+          [
+            "cursor",
+            1780000000006.5,
+            "gpt-5",
+            "gpt-5",
+            "",
+            0,
+            0,
+            0,
+            0,
+            0,
+            null,
+            "standard",
+            "cursor-account:2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33:2b5964c859fa9246fd9e7f8120419b62ea2473893a5d4508ff521f12d0f9ae67:0"
+          ],
+          [
+            "cursor",
+            1780000000007,
+            "gpt-5",
+            "gpt-5",
+            "",
+            0,
+            0,
+            0,
+            0,
+            0,
+            null,
+            "standard",
+            "cursor-account:2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33:36a4796be706848c30df0a959b99d2b70696b8d0ed433bb7e2b51d9aa673a3fa:0"
+          ],
+          [
+            "cursor",
+            1780000000008.5,
+            "gpt-5",
+            "gpt-5",
+            "",
+            0,
+            0,
+            0,
+            0,
+            0,
+            null,
+            "standard",
+            "cursor-account:2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33:f5392683dfa514c6f270c9e2ec12912928a0ea6e6dd63eba51f125d368376959:0"
+          ],
+          [
+            "cursor",
+            1779999999999,
+            "gpt-5",
+            "gpt-5",
+            "",
+            0,
+            0,
+            0,
+            0,
+            0,
+            null,
+            "standard",
+            "cursor-account:2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33:c00e0e5fe74e37c5ec368f66c3ed7bcce29490ecdfcf6b709951aa54a142a2f8:0"
+          ]
+        ],
+        "digest": "60788cd8474c781c3bc98ac92db814537514e9fe49f25c50c7c4ea13b304ba09",
+        "requests": [
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {\"page\":1,\"pageSize\":1000,\"startDate\":\"0\",\"endDate\":\"1780010000000\"}",
+          "POST /aiserver.v1.DashboardService/GetMe Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {}",
+          "POST /aiserver.v1.DashboardService/GetTeams Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {}",
+          "POST /auth/exchange_user_api_key Bearer key  {}"
+        ]
+      }
+    },
+    {
+      "name": "equal events",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "fields": {
+              "totalUsageEventsCount": 4
+            },
+            "runs": [
+              {
+                "from": 0,
+                "count": 1,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10,
+                    "outputTokens": 5,
+                    "totalCents": 1
+                  }
+                }
+              },
+              {
+                "from": 0,
+                "count": 1,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10,
+                    "outputTokens": 5,
+                    "totalCents": 1
+                  }
+                }
+              },
+              {
+                "from": 0,
+                "count": 1,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10,
+                    "outputTokens": 5,
+                    "totalCents": 1
+                  }
+                }
+              },
+              {
+                "from": 0,
+                "count": 1,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10,
+                    "outputTokens": 5,
+                    "totalCents": 1
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": null,
+        "count": 4,
+        "records": [
+          [
+            "cursor",
+            1780000000000,
+            "gpt-5",
+            "gpt-5",
+            "",
+            10,
+            0,
+            0,
+            5,
+            0,
+            0.01,
+            "standard",
+            "cursor-account:2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33:261c755f909bbffe6c90aa2a507d8402c66cc7926786a0c377a358869cd07bd0:0"
+          ],
+          [
+            "cursor",
+            1780000000000,
+            "gpt-5",
+            "gpt-5",
+            "",
+            10,
+            0,
+            0,
+            5,
+            0,
+            0.01,
+            "standard",
+            "cursor-account:2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33:261c755f909bbffe6c90aa2a507d8402c66cc7926786a0c377a358869cd07bd0:1"
+          ],
+          [
+            "cursor",
+            1780000000000,
+            "gpt-5",
+            "gpt-5",
+            "",
+            10,
+            0,
+            0,
+            5,
+            0,
+            0.01,
+            "standard",
+            "cursor-account:2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33:261c755f909bbffe6c90aa2a507d8402c66cc7926786a0c377a358869cd07bd0:2"
+          ],
+          [
+            "cursor",
+            1780000000000,
+            "gpt-5",
+            "gpt-5",
+            "",
+            10,
+            0,
+            0,
+            5,
+            0,
+            0.01,
+            "standard",
+            "cursor-account:2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33:261c755f909bbffe6c90aa2a507d8402c66cc7926786a0c377a358869cd07bd0:3"
+          ]
+        ],
+        "digest": "1d0bba83c3d667157d6a07c5500aaf8915d2849dc80306106ff279ae9adacaaf",
+        "requests": [
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {\"page\":1,\"pageSize\":1000,\"startDate\":\"0\",\"endDate\":\"1780010000000\"}",
+          "POST /aiserver.v1.DashboardService/GetMe Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {}",
+          "POST /aiserver.v1.DashboardService/GetTeams Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {}",
+          "POST /auth/exchange_user_api_key Bearer key  {}"
+        ]
+      }
+    },
+    {
+      "name": "teams beside personal history",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[{\"id\":7},{\"id\":8,\"name\":\"x\"},{\"id\":7}]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "7": [
+          {
+            "fields": {
+              "totalUsageEventsCount": 2
+            },
+            "runs": [
+              {
+                "from": 0,
+                "count": 2,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10,
+                    "outputTokens": 5,
+                    "totalCents": 1
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "8": [
+          {
+            "text": "{}"
+          }
+        ],
+        "": [
+          {
+            "fields": {
+              "totalUsageEventsCount": 2
+            },
+            "runs": [
+              {
+                "from": 0,
+                "count": 2,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10,
+                    "outputTokens": 5,
+                    "totalCents": 1
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": null,
+        "count": 4,
+        "records": [
+          [
+            "cursor",
+            1780000000000,
+            "gpt-5",
+            "gpt-5",
+            "",
+            10,
+            0,
+            0,
+            5,
+            0,
+            0.01,
+            "standard",
+            "cursor-account:2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33:261c755f909bbffe6c90aa2a507d8402c66cc7926786a0c377a358869cd07bd0:0"
+          ],
+          [
+            "cursor",
+            1780000000001,
+            "gpt-5",
+            "gpt-5",
+            "",
+            10,
+            0,
+            0,
+            5,
+            0,
+            0.01,
+            "standard",
+            "cursor-account:2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33:41094cc2f91bf741ecdc0d25eea884edf938b146120cda4b3ba402a5cc811bda:0"
+          ],
+          [
+            "cursor",
+            1780000000000,
+            "gpt-5",
+            "gpt-5",
+            "",
+            10,
+            0,
+            0,
+            5,
+            0,
+            0.01,
+            "standard",
+            "cursor-account:2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33:2535822cf01643f618e2f7fe818b705d68a0fcc40fefbb6c9e3a41907f468992:0"
+          ],
+          [
+            "cursor",
+            1780000000001,
+            "gpt-5",
+            "gpt-5",
+            "",
+            10,
+            0,
+            0,
+            5,
+            0,
+            0.01,
+            "standard",
+            "cursor-account:2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33:14a2a510b0139c3ba0fba24b0f86b7efee0f7373848482b2bac03f2ffe00d6ed:0"
+          ]
+        ],
+        "digest": "34bcbefeb2464dee3e5d3a121af6bb3896c1470ed6e03f00c1c4ad3451b22612",
+        "requests": [
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {\"page\":1,\"pageSize\":1000,\"startDate\":\"0\",\"endDate\":\"1780010000000\",\"teamId\":7,\"userId\":42}",
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {\"page\":1,\"pageSize\":1000,\"startDate\":\"0\",\"endDate\":\"1780010000000\",\"teamId\":8,\"userId\":42}",
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {\"page\":1,\"pageSize\":1000,\"startDate\":\"0\",\"endDate\":\"1780010000000\"}",
+          "POST /aiserver.v1.DashboardService/GetMe Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {}",
+          "POST /aiserver.v1.DashboardService/GetTeams Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {}",
+          "POST /auth/exchange_user_api_key Bearer key  {}"
+        ]
+      }
+    },
+    {
+      "name": "many pages",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "fields": {
+              "totalUsageEventsCount": 8001
+            },
+            "runs": [
+              {
+                "from": 0,
+                "count": 1000,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10,
+                    "outputTokens": 5,
+                    "totalCents": 1
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "fields": {
+              "totalUsageEventsCount": 8001
+            },
+            "runs": [
+              {
+                "from": 1000,
+                "count": 1000,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10,
+                    "outputTokens": 5,
+                    "totalCents": 1
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "fields": {
+              "totalUsageEventsCount": 8001
+            },
+            "runs": [
+              {
+                "from": 2000,
+                "count": 1000,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10,
+                    "outputTokens": 5,
+                    "totalCents": 1
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "fields": {
+              "totalUsageEventsCount": 8001
+            },
+            "runs": [
+              {
+                "from": 3000,
+                "count": 1000,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10,
+                    "outputTokens": 5,
+                    "totalCents": 1
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "fields": {
+              "totalUsageEventsCount": 8001
+            },
+            "runs": [
+              {
+                "from": 4000,
+                "count": 1000,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10,
+                    "outputTokens": 5,
+                    "totalCents": 1
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "fields": {
+              "totalUsageEventsCount": 8001
+            },
+            "runs": [
+              {
+                "from": 5000,
+                "count": 1000,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10,
+                    "outputTokens": 5,
+                    "totalCents": 1
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "fields": {
+              "totalUsageEventsCount": 8001
+            },
+            "runs": [
+              {
+                "from": 6000,
+                "count": 1000,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10,
+                    "outputTokens": 5,
+                    "totalCents": 1
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "fields": {
+              "totalUsageEventsCount": 8001
+            },
+            "runs": [
+              {
+                "from": 7000,
+                "count": 1000,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10,
+                    "outputTokens": 5,
+                    "totalCents": 1
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "fields": {
+              "totalUsageEventsCount": 8001
+            },
+            "runs": [
+              {
+                "from": 8000,
+                "count": 1,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10,
+                    "outputTokens": 5,
+                    "totalCents": 1
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": null,
+        "count": 8001,
+        "records": [
+          [
+            "cursor",
+            1780000000000,
+            "gpt-5",
+            "gpt-5",
+            "",
+            10,
+            0,
+            0,
+            5,
+            0,
+            0.01,
+            "standard",
+            "cursor-account:2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33:261c755f909bbffe6c90aa2a507d8402c66cc7926786a0c377a358869cd07bd0:0"
+          ],
+          [
+            "cursor",
+            1780000008000,
+            "gpt-5",
+            "gpt-5",
+            "",
+            10,
+            0,
+            0,
+            5,
+            0,
+            0.01,
+            "standard",
+            "cursor-account:2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33:71e3bdea57f66d38c86de03d255609a87908e541902ff275daadc59d987c75fa:0"
+          ]
+        ],
+        "digest": "4437af389228d76b0ba5b0a6df0ffacb70c5f0b12368b55c3bcace34d1278bf1",
+        "requests": [
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {\"page\":1,\"pageSize\":1000,\"startDate\":\"0\",\"endDate\":\"1780010000000\"}",
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {\"page\":2,\"pageSize\":1000,\"startDate\":\"0\",\"endDate\":\"1780010000000\"}",
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {\"page\":3,\"pageSize\":1000,\"startDate\":\"0\",\"endDate\":\"1780010000000\"}",
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {\"page\":4,\"pageSize\":1000,\"startDate\":\"0\",\"endDate\":\"1780010000000\"}",
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {\"page\":5,\"pageSize\":1000,\"startDate\":\"0\",\"endDate\":\"1780010000000\"}",
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {\"page\":6,\"pageSize\":1000,\"startDate\":\"0\",\"endDate\":\"1780010000000\"}",
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {\"page\":7,\"pageSize\":1000,\"startDate\":\"0\",\"endDate\":\"1780010000000\"}",
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {\"page\":8,\"pageSize\":1000,\"startDate\":\"0\",\"endDate\":\"1780010000000\"}",
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {\"page\":9,\"pageSize\":1000,\"startDate\":\"0\",\"endDate\":\"1780010000000\"}",
+          "POST /aiserver.v1.DashboardService/GetMe Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {}",
+          "POST /aiserver.v1.DashboardService/GetTeams Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {}",
+          "POST /auth/exchange_user_api_key Bearer key  {}"
+        ]
+      }
+    },
+    {
+      "name": "overlap the count proves",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "fields": {
+              "totalUsageEventsCount": 2000
+            },
+            "runs": [
+              {
+                "from": 0,
+                "count": 1000,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10,
+                    "outputTokens": 5,
+                    "totalCents": 1
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "fields": {
+              "totalUsageEventsCount": 2000
+            },
+            "runs": [
+              {
+                "from": 999,
+                "count": 1000,
+                "event": {
+                  "tokenUsage": {
+                    "totalCents": 1,
+                    "outputTokens": 5,
+                    "inputTokens": 10
+                  },
+                  "model": "gpt-5"
+                }
+              }
+            ]
+          },
+          {
+            "fields": {
+              "totalUsageEventsCount": 2000
+            },
+            "runs": [
+              {
+                "from": 1999,
+                "count": 1,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10,
+                    "outputTokens": 5,
+                    "totalCents": 1
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": null,
+        "count": 2000,
+        "records": [
+          [
+            "cursor",
+            1780000000000,
+            "gpt-5",
+            "gpt-5",
+            "",
+            10,
+            0,
+            0,
+            5,
+            0,
+            0.01,
+            "standard",
+            "cursor-account:2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33:261c755f909bbffe6c90aa2a507d8402c66cc7926786a0c377a358869cd07bd0:0"
+          ],
+          [
+            "cursor",
+            1780000001999,
+            "gpt-5",
+            "gpt-5",
+            "",
+            10,
+            0,
+            0,
+            5,
+            0,
+            0.01,
+            "standard",
+            "cursor-account:2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33:5a4e6c38e4fb244556a539e67bd1b1216e2876071f4b9c2305601390e90996bf:0"
+          ]
+        ],
+        "digest": "97842ba573b52666a174c110f84504110b9b45ac8910fd313210711494e245c3",
+        "requests": [
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {\"page\":1,\"pageSize\":1000,\"startDate\":\"0\",\"endDate\":\"1780010000000\"}",
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {\"page\":2,\"pageSize\":1000,\"startDate\":\"0\",\"endDate\":\"1780010000000\"}",
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {\"page\":3,\"pageSize\":1000,\"startDate\":\"0\",\"endDate\":\"1780010000000\"}",
+          "POST /aiserver.v1.DashboardService/GetMe Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {}",
+          "POST /aiserver.v1.DashboardService/GetTeams Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {}",
+          "POST /auth/exchange_user_api_key Bearer key  {}"
+        ]
+      }
+    },
+    {
+      "name": "overlap the count refutes",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "fields": {
+              "totalUsageEventsCount": 2001
+            },
+            "runs": [
+              {
+                "from": 0,
+                "count": 1000,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10,
+                    "outputTokens": 5,
+                    "totalCents": 1
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "fields": {
+              "totalUsageEventsCount": 2001
+            },
+            "runs": [
+              {
+                "from": 999,
+                "count": 1000,
+                "event": {
+                  "tokenUsage": {
+                    "totalCents": 1,
+                    "outputTokens": 5,
+                    "inputTokens": 10
+                  },
+                  "model": "gpt-5"
+                }
+              }
+            ]
+          },
+          {
+            "fields": {
+              "totalUsageEventsCount": 2001
+            },
+            "runs": [
+              {
+                "from": 1999,
+                "count": 1,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10,
+                    "outputTokens": 5,
+                    "totalCents": 1
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": null,
+        "count": 2001,
+        "records": [
+          [
+            "cursor",
+            1780000000000,
+            "gpt-5",
+            "gpt-5",
+            "",
+            10,
+            0,
+            0,
+            5,
+            0,
+            0.01,
+            "standard",
+            "cursor-account:2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33:261c755f909bbffe6c90aa2a507d8402c66cc7926786a0c377a358869cd07bd0:0"
+          ],
+          [
+            "cursor",
+            1780000001999,
+            "gpt-5",
+            "gpt-5",
+            "",
+            10,
+            0,
+            0,
+            5,
+            0,
+            0.01,
+            "standard",
+            "cursor-account:2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33:5a4e6c38e4fb244556a539e67bd1b1216e2876071f4b9c2305601390e90996bf:0"
+          ]
+        ],
+        "digest": "40108425cd87e66404fbf28ac8d69797ef189585b2e13d6b79c3ba5eef644f00",
+        "requests": [
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {\"page\":1,\"pageSize\":1000,\"startDate\":\"0\",\"endDate\":\"1780010000000\"}",
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {\"page\":2,\"pageSize\":1000,\"startDate\":\"0\",\"endDate\":\"1780010000000\"}",
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {\"page\":3,\"pageSize\":1000,\"startDate\":\"0\",\"endDate\":\"1780010000000\"}",
+          "POST /aiserver.v1.DashboardService/GetMe Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {}",
+          "POST /aiserver.v1.DashboardService/GetTeams Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {}",
+          "POST /auth/exchange_user_api_key Bearer key  {}"
+        ]
+      }
+    },
+    {
+      "name": "overlap without a count",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "fields": {},
+            "runs": [
+              {
+                "from": 0,
+                "count": 1000,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10,
+                    "outputTokens": 5,
+                    "totalCents": 1
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "fields": {},
+            "runs": [
+              {
+                "from": 999,
+                "count": 1000,
+                "event": {
+                  "tokenUsage": {
+                    "totalCents": 1,
+                    "outputTokens": 5,
+                    "inputTokens": 10
+                  },
+                  "model": "gpt-5"
+                }
+              }
+            ]
+          },
+          {
+            "fields": {},
+            "runs": [
+              {
+                "from": 1999,
+                "count": 1,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10,
+                    "outputTokens": 5,
+                    "totalCents": 1
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": null,
+        "count": 2001,
+        "records": [
+          [
+            "cursor",
+            1780000000000,
+            "gpt-5",
+            "gpt-5",
+            "",
+            10,
+            0,
+            0,
+            5,
+            0,
+            0.01,
+            "standard",
+            "cursor-account:2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33:261c755f909bbffe6c90aa2a507d8402c66cc7926786a0c377a358869cd07bd0:0"
+          ],
+          [
+            "cursor",
+            1780000001999,
+            "gpt-5",
+            "gpt-5",
+            "",
+            10,
+            0,
+            0,
+            5,
+            0,
+            0.01,
+            "standard",
+            "cursor-account:2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33:5a4e6c38e4fb244556a539e67bd1b1216e2876071f4b9c2305601390e90996bf:0"
+          ]
+        ],
+        "digest": "40108425cd87e66404fbf28ac8d69797ef189585b2e13d6b79c3ba5eef644f00",
+        "requests": [
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {\"page\":1,\"pageSize\":1000,\"startDate\":\"0\",\"endDate\":\"1780010000000\"}",
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {\"page\":2,\"pageSize\":1000,\"startDate\":\"0\",\"endDate\":\"1780010000000\"}",
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {\"page\":3,\"pageSize\":1000,\"startDate\":\"0\",\"endDate\":\"1780010000000\"}",
+          "POST /aiserver.v1.DashboardService/GetMe Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {}",
+          "POST /aiserver.v1.DashboardService/GetTeams Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {}",
+          "POST /auth/exchange_user_api_key Bearer key  {}"
+        ]
+      }
+    },
+    {
+      "name": "surplus without an overlap",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "fields": {
+              "totalUsageEventsCount": 1001
+            },
+            "runs": [
+              {
+                "from": 0,
+                "count": 1000,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10,
+                    "outputTokens": 5,
+                    "totalCents": 1
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "fields": {
+              "totalUsageEventsCount": 1001
+            },
+            "runs": [
+              {
+                "from": 500,
+                "count": 1,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10,
+                    "outputTokens": 5,
+                    "totalCents": 1
+                  }
+                }
+              },
+              {
+                "from": 1000,
+                "count": 1,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10,
+                    "outputTokens": 5,
+                    "totalCents": 1
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "a full page before an empty one",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "fields": {
+              "totalUsageEventsCount": 1000
+            },
+            "runs": [
+              {
+                "from": 0,
+                "count": 1000,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10,
+                    "outputTokens": 5,
+                    "totalCents": 1
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "fields": {
+              "totalUsageEventsCount": 1000
+            },
+            "runs": []
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": null,
+        "count": 1000,
+        "records": [
+          [
+            "cursor",
+            1780000000000,
+            "gpt-5",
+            "gpt-5",
+            "",
+            10,
+            0,
+            0,
+            5,
+            0,
+            0.01,
+            "standard",
+            "cursor-account:2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33:261c755f909bbffe6c90aa2a507d8402c66cc7926786a0c377a358869cd07bd0:0"
+          ],
+          [
+            "cursor",
+            1780000000999,
+            "gpt-5",
+            "gpt-5",
+            "",
+            10,
+            0,
+            0,
+            5,
+            0,
+            0.01,
+            "standard",
+            "cursor-account:2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33:81f7d8368c9c92aeef50a1086c9dfa064eeca40e413b1b55e2cee8c4ec163b96:0"
+          ]
+        ],
+        "digest": "83131f127425c3773cc31700bf0696d26c2cbd17e839bfa8d6275fad0365016f",
+        "requests": [
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {\"page\":1,\"pageSize\":1000,\"startDate\":\"0\",\"endDate\":\"1780010000000\"}",
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {\"page\":2,\"pageSize\":1000,\"startDate\":\"0\",\"endDate\":\"1780010000000\"}",
+          "POST /aiserver.v1.DashboardService/GetMe Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {}",
+          "POST /aiserver.v1.DashboardService/GetTeams Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {}",
+          "POST /auth/exchange_user_api_key Bearer key  {}"
+        ]
+      }
+    },
+    {
+      "name": "a count that changes",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "fields": {
+              "totalUsageEventsCount": 1500
+            },
+            "runs": [
+              {
+                "from": 0,
+                "count": 1000,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10,
+                    "outputTokens": 5,
+                    "totalCents": 1
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "fields": {
+              "totalUsageEventsCount": 1501
+            },
+            "runs": [
+              {
+                "from": 1000,
+                "count": 501,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10,
+                    "outputTokens": 5,
+                    "totalCents": 1
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "fewer than counted",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "fields": {
+              "totalUsageEventsCount": 101
+            },
+            "runs": []
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "more than a page holds",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "fields": {
+              "totalUsageEventsCount": 1001
+            },
+            "runs": [
+              {
+                "from": 0,
+                "count": 1001,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10,
+                    "outputTokens": 5,
+                    "totalCents": 1
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "nothing at all",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "text": "{}"
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": null,
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": [
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {\"page\":1,\"pageSize\":1000,\"startDate\":\"0\",\"endDate\":\"1780010000000\"}",
+          "POST /aiserver.v1.DashboardService/GetMe Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {}",
+          "POST /aiserver.v1.DashboardService/GetTeams Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {}",
+          "POST /auth/exchange_user_api_key Bearer key  {}"
+        ]
+      }
+    },
+    {
+      "name": "only a count",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "text": "{\"totalUsageEventsCount\":0}"
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": null,
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": [
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {\"page\":1,\"pageSize\":1000,\"startDate\":\"0\",\"endDate\":\"1780010000000\"}",
+          "POST /aiserver.v1.DashboardService/GetMe Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {}",
+          "POST /aiserver.v1.DashboardService/GetTeams Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {}",
+          "POST /auth/exchange_user_api_key Bearer key  {}"
+        ]
+      }
+    },
+    {
+      "name": "only a count of some",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "text": "{\"totalUsageEventsCount\":3}"
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "a spelled-out count",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "text": "{\"totalUsageEventsCount\":0.0,\"usageEventsDisplay\":[]}"
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": null,
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": [
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {\"page\":1,\"pageSize\":1000,\"startDate\":\"0\",\"endDate\":\"1780010000000\"}",
+          "POST /aiserver.v1.DashboardService/GetMe Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {}",
+          "POST /aiserver.v1.DashboardService/GetTeams Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {}",
+          "POST /auth/exchange_user_api_key Bearer key  {}"
+        ]
+      }
+    },
+    {
+      "name": "no count and no events",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "text": "{\"other\":1}"
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "a count and something else",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "text": "{\"totalUsageEventsCount\":0,\"other\":1}"
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "a negative count",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "text": "{\"totalUsageEventsCount\":-1,\"usageEventsDisplay\":[]}"
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "a null count",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "text": "{\"totalUsageEventsCount\":null,\"usageEventsDisplay\":[]}"
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "a list",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "text": "[]"
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "an error envelope",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "text": "{\"message\":\"no\",\"usageEventsDisplay\":[]}"
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "not JSON",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "text": "<html>"
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "an empty body",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "text": ""
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "a server error",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "status": 500,
+            "text": "{}"
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "a redirect",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "status": 302,
+            "text": "{}"
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "signed out",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "status": 401,
+            "text": "{}"
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": "Sign in to Cursor again to read account usage.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "forbidden",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "status": 403,
+            "text": "{}"
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": "Sign in to Cursor again to read account usage.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "signed out of a team",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[{\"id\":7}]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "7": [
+          {
+            "status": 401,
+            "text": ""
+          }
+        ],
+        "": [
+          {
+            "fields": {
+              "totalUsageEventsCount": 1
+            },
+            "runs": [
+              {
+                "from": 0,
+                "count": 1,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10,
+                    "outputTokens": 5,
+                    "totalCents": 1
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": "Sign in to Cursor again to read account usage.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "negative tokens",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "fields": {
+              "totalUsageEventsCount": 1
+            },
+            "runs": [
+              {
+                "from": 0,
+                "count": 1,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": -1
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "tokens as text",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "fields": {
+              "totalUsageEventsCount": 1
+            },
+            "runs": [
+              {
+                "from": 0,
+                "count": 1,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "outputTokens": "5"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "null tokens",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "fields": {
+              "totalUsageEventsCount": 1
+            },
+            "runs": [
+              {
+                "from": 0,
+                "count": 1,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "outputTokens": null
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "a blank time",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "fields": {
+              "totalUsageEventsCount": 1
+            },
+            "runs": [
+              {
+                "from": 0,
+                "count": 1,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {},
+                  "timestamp": " "
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "a time that is no number",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "fields": {
+              "totalUsageEventsCount": 1
+            },
+            "runs": [
+              {
+                "from": 0,
+                "count": 1,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {},
+                  "timestamp": "soon"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "an infinite time",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "fields": {
+              "totalUsageEventsCount": 1
+            },
+            "runs": [
+              {
+                "from": 0,
+                "count": 1,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {},
+                  "timestamp": "Infinity"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "no model",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "fields": {
+              "totalUsageEventsCount": 1
+            },
+            "runs": [
+              {
+                "from": 0,
+                "count": 1,
+                "event": {
+                  "model": "",
+                  "tokenUsage": {}
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "token usage that is no object",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "fields": {
+              "totalUsageEventsCount": 1
+            },
+            "runs": [
+              {
+                "from": 0,
+                "count": 1,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": "x"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": null,
+        "count": 1,
+        "records": [
+          [
+            "cursor",
+            1780000000000,
+            "gpt-5",
+            "gpt-5",
+            "",
+            0,
+            0,
+            0,
+            0,
+            0,
+            null,
+            "standard",
+            "cursor-account:2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33:0e5c32030c8a8d1115476836cb61db93e18026df1eb3095debf27844489af58d:0"
+          ]
+        ],
+        "digest": "9ba15659734804ef86f3f702f372bc7fd7a4c8a433e58e1d8eb1056412925069",
+        "requests": [
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {\"page\":1,\"pageSize\":1000,\"startDate\":\"0\",\"endDate\":\"1780010000000\"}",
+          "POST /aiserver.v1.DashboardService/GetMe Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {}",
+          "POST /aiserver.v1.DashboardService/GetTeams Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {}",
+          "POST /auth/exchange_user_api_key Bearer key  {}"
+        ]
+      }
+    },
+    {
+      "name": "no user id",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{}"
+        }
+      },
+      "usage": {},
+      "node": {
+        "accountKey": null,
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "a user id of 0",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":0}"
+        }
+      },
+      "usage": {},
+      "node": {
+        "accountKey": null,
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "null teams",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":null}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {},
+      "node": {
+        "accountKey": null,
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "a negative team",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[{\"id\":-7}]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {},
+      "node": {
+        "accountKey": null,
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "a team error",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"code\":\"internal\"}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {},
+      "node": {
+        "accountKey": null,
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "a refused membership",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "status": 403,
+          "text": "{\"userId\":1}"
+        }
+      },
+      "usage": {},
+      "node": {
+        "accountKey": null,
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "a refused key",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "status": 401,
+          "text": "{}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {},
+      "node": {
+        "accountKey": null,
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "an empty token",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {},
+      "node": {
+        "accountKey": null,
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "a token of one part",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"opaque\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {},
+      "node": {
+        "accountKey": null,
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "a token without a subject",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJleHAiOjF9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {},
+      "node": {
+        "accountKey": null,
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "claims that are a list",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.WyJzdWIiXQ.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {},
+      "node": {
+        "accountKey": null,
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "an unusual subject",
+      "since": 0,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiLDvHxkZW1vIiwiZXhwIjoieCJ9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "text": "{}"
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "abeaa62b1392272d926d58f835f1536ca337372ee1d63f34d1e2cad984252ef9",
+        "missing": false,
+        "error": null,
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": [
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiLDvHxkZW1vIiwiZXhwIjoieCJ9.signature 1 {\"page\":1,\"pageSize\":1000,\"startDate\":\"0\",\"endDate\":\"1780010000000\"}",
+          "POST /aiserver.v1.DashboardService/GetMe Bearer header.eyJzdWIiOiLDvHxkZW1vIiwiZXhwIjoieCJ9.signature 1 {}",
+          "POST /aiserver.v1.DashboardService/GetTeams Bearer header.eyJzdWIiOiLDvHxkZW1vIiwiZXhwIjoieCJ9.signature 1 {}",
+          "POST /auth/exchange_user_api_key Bearer key  {}"
+        ]
+      }
+    },
+    {
+      "name": "a window that ends first",
+      "since": 5,
+      "until": 4,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {},
+      "node": {
+        "accountKey": null,
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "a window before 1970",
+      "since": -1,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {},
+      "node": {
+        "accountKey": null,
+        "missing": false,
+        "error": "Cursor account usage could not be read.",
+        "count": 0,
+        "records": [],
+        "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "requests": null
+      }
+    },
+    {
+      "name": "a window with a fraction",
+      "since": 1780000000000.5,
+      "until": 1780010000000,
+      "pages": {
+        "/auth/exchange_user_api_key": {
+          "text": "{\"accessToken\":\"header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature\"}"
+        },
+        "/aiserver.v1.DashboardService/GetTeams": {
+          "text": "{\"teams\":[]}"
+        },
+        "/aiserver.v1.DashboardService/GetMe": {
+          "text": "{\"userId\":42}"
+        }
+      },
+      "usage": {
+        "": [
+          {
+            "fields": {
+              "totalUsageEventsCount": 2
+            },
+            "runs": [
+              {
+                "from": 0,
+                "count": 2,
+                "event": {
+                  "model": "gpt-5",
+                  "tokenUsage": {
+                    "inputTokens": 10,
+                    "outputTokens": 5,
+                    "totalCents": 1
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "node": {
+        "accountKey": "2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33",
+        "missing": false,
+        "error": null,
+        "count": 1,
+        "records": [
+          [
+            "cursor",
+            1780000000001,
+            "gpt-5",
+            "gpt-5",
+            "",
+            10,
+            0,
+            0,
+            5,
+            0,
+            0.01,
+            "standard",
+            "cursor-account:2188c26da759c4fae3aa0252fc6d725eff0922ef0b022551e6f0987d02bfab33:41094cc2f91bf741ecdc0d25eea884edf938b146120cda4b3ba402a5cc811bda:0"
+          ]
+        ],
+        "digest": "7def11a89994a8344c3c95cbd3aeb269af3f1b93ef131a9193c87591968756f3",
+        "requests": [
+          "POST /aiserver.v1.DashboardService/GetFilteredUsageEvents Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {\"page\":1,\"pageSize\":1000,\"startDate\":\"1780000000000.5\",\"endDate\":\"1780010000000\"}",
+          "POST /aiserver.v1.DashboardService/GetMe Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {}",
+          "POST /aiserver.v1.DashboardService/GetTeams Bearer header.eyJzdWIiOiJhdXRofGRlbW8iLCJleHAiOjQxMDI0NDQ4MDB9.signature 1 {}",
+          "POST /auth/exchange_user_api_key Bearer key  {}"
+        ]
+      }
+    }
+  ]
+}

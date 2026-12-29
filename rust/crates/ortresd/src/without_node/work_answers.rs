@@ -186,8 +186,8 @@ async fn write_refusal(tables: Arc<OwnedTables>, payload: Value) -> Answer {
                 .flatten()
         }
     };
-    let refusal = work_team::workflow_write_refusal(&stored, &next, shell_of).await;
-    Ok(json!(refusal))
+    let refusal = work_team::workflow_write_refusal(&stored, &next, shell_of);
+    Ok(json!(refusal.await.map_err(died)?))
 }
 
 #[cfg(test)]
