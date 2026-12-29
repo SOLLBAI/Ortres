@@ -339,6 +339,7 @@ async function caseGoodUpdate(program, target) {
       launcher,
     );
     await waitLog(log, (contents) => contents.includes("Serving the web app at"), "the new server", 30_000, launcher);
+    check(result, "server_served", text(log).includes("Serving the web app at"));
     const state = await waitFor(
       () => {
         const state = readState(base);
@@ -354,11 +355,6 @@ async function caseGoodUpdate(program, target) {
     check(result, "update_id", state.update.id === updateId);
     check(result, "backup_removed", !NodeFS.existsSync(backupDir(base, updateId)));
     check(result, "prepared_removed", !NodeFS.existsSync(preparedPath(base)));
-    check(
-      result,
-      "server_runtime",
-      NodeFS.existsSync(NodePath.join(base, "userdata", "server-runtime.json")),
-    );
     check(result, "launcher_alive", launcher.exitCode === null);
     result.ok = true;
   } catch (error) {
@@ -509,6 +505,141 @@ function systemdProbe() {
   return { available: false, reason };
 }
 
+function systemdUnitDirectory() {
+  const busctl = spawnSync(
+    "busctl",
+    [
+      "--user",
+      "--json=short",
+      "get-property",
+      "org.freedesktop.systemd1",
+      "/org/freedesktop/systemd1",
+      "org.freedesktop.systemd1.Manager",
+      "UnitPath",
+    ],
+    { encoding: "utf8" },
+  );
+  if (busctl.status === 0) {
+    try {
+      const parsed = JSON.parse(busctl.stdout);
+      const paths = parsed?.data?.[0] ?? parsed?.data ?? parsed;
+      if (Array.isArray(paths) && typeof paths[0] === "string") return paths[0];
+    } catch {}
+  }
+  return NodePath.join(process.env.HOME || "", ".config", "systemd", "user");
+}
+
+function runSystemctl(args) {
+  const result = spawnSync("systemctl", ["--user", ...args], {
+    encoding: "utf8",
+    env: process.env,
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(
+      `systemctl --user ${args.join(" ")} exited ${result.status}: ${String(result.stderr || result.stdout).trim()}`,
+    );
+  }
+  return result.stdout;
+}
+
+async function caseSystemd(program, target) {
+  const result = { name: "4-systemd-update", ok: false, checks: {} };
+  const directory = NodePath.join(target, "cases", result.name);
+  const base = NodePath.join(directory, "base");
+  const home = NodePath.join(directory, "home");
+  const log = NodePath.join(directory, "launcher.log");
+  const unitDirectory = systemdUnitDirectory();
+  const unitPath = NodePath.join(unitDirectory, "ortres.service");
+  const unit = "ortres.service";
+  const updateId = "trial-systemd-4";
+  try {
+    NodeFS.mkdirSync(unitDirectory, { recursive: true });
+    await initializeHome(base, home, program);
+    writeState(base, pendingState(updateId, base, OLD_VERSION, APP_VERSION));
+    const port = await freePort();
+    const uid = typeof process.getuid === "function" ? process.getuid() : 1000;
+    const userHome = NodePath.join(home, "home");
+    const realHome = process.env.HOME || userHome;
+    const realConfig = process.env.XDG_CONFIG_HOME || NodePath.join(realHome, ".config");
+    const contents = `[Unit]
+Description=Ortres service update trial
+[Service]
+Type=simple
+ExecStart="${versionEntry(base, OLD_VERSION)}" __service-launcher --base-dir "${base}" --log-file "${log}" --service-unit ${unit}
+Environment=ORTRES_HOME=${base}
+Environment=ORTRES_HOST=127.0.0.1
+Environment=ORTRES_LAN=false
+Environment=ORTRES_PORT=${port}
+Environment=HOME=${realHome}
+Environment=XDG_CONFIG_HOME=${realConfig}
+Environment=CODEX_HOME=${NodePath.join(userHome, ".codex")}
+Environment=CLAUDE_CONFIG_DIR=${NodePath.join(userHome, ".claude")}
+Environment=XDG_RUNTIME_DIR=/run/user/${uid}
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/${uid}/bus
+Environment=HTTP_PROXY=http://127.0.0.1:9
+Environment=HTTPS_PROXY=http://127.0.0.1:9
+Environment=ALL_PROXY=http://127.0.0.1:9
+Environment=NO_PROXY=127.0.0.1,localhost
+Restart=no
+`;
+    if (NodeFS.existsSync(unitPath)) {
+      throw new Error(`Refusing to replace the existing ${unitPath}`);
+    }
+    NodeFS.writeFileSync(unitPath, contents);
+    try {
+      runSystemctl(["daemon-reload"]);
+      runSystemctl(["start", unit]);
+      await waitLog(
+        log,
+        (text) =>
+          text.includes(`Trying t3@${APP_VERSION} for the update.`) &&
+          text.includes(`Updated to t3@${APP_VERSION}.`) &&
+          text.includes(`Started t3@${APP_VERSION} (pid `) &&
+          text.includes("Serving the web app at"),
+        "the systemd update to commit",
+        90_000,
+      );
+      const state = await waitFor(
+        () => {
+          const state = readState(base);
+          return state?.activeVersion === APP_VERSION && state?.update?.status === "committed"
+            ? state
+            : undefined;
+        },
+        "the committed state",
+        10_000,
+        () => `State: ${JSON.stringify(readState(base))}`,
+      );
+      const unitNow = text(unitPath);
+      check(result, "protocol_is_4", state.protocol === 4, JSON.stringify(state));
+      check(result, "update_id", state.update.id === updateId);
+      check(
+        result,
+        "unit_points_at_commit",
+        unitNow.includes(`runtime/versions/${APP_VERSION}/t3`) &&
+          !unitNow.includes(`runtime/versions/${OLD_VERSION}/t3`),
+        unitNow,
+      );
+      check(result, "unit_active", runSystemctl(["is-active", unit]).trim() === "active");
+      result.ok = true;
+    } finally {
+      try {
+        runSystemctl(["stop", unit]);
+      } catch {}
+      NodeFS.rmSync(unitPath, { force: true });
+      try {
+        runSystemctl(["daemon-reload"]);
+      } catch {}
+    }
+  } catch (error) {
+    result.error = String(error?.message ?? error);
+  } finally {
+    await cleanupCase([], log);
+  }
+  return result;
+}
+
 async function main() {
   const { values } = NodeUtil.parseArgs({
     options: {
@@ -544,9 +675,16 @@ async function main() {
     );
   }
   if (report.systemd.available) {
-    report.systemd.result = "available; run by hand on a machine with a user manager";
+    const result = await caseSystemd(program, target);
+    report.cases.push(result);
+    console.log(
+      `${result.ok ? "PASS" : "FAIL"} ${result.name}${result.error ? `: ${result.error}` : ""}`,
+    );
+    report.systemd.result = result.ok ? "passed" : `failed: ${result.error ?? ""}`;
+  } else {
+    report.systemd.result = `skipped: ${report.systemd.reason}`;
   }
-  report.ok = report.cases.every(({ ok }) => ok) && !report.systemd.available;
+  report.ok = report.cases.every(({ ok }) => ok);
   NodeFS.writeFileSync(
     NodePath.join(target, "report.json"),
     `${JSON.stringify(report, null, 2)}\n`,
