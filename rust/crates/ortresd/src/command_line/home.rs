@@ -11,7 +11,10 @@ use ortres_store::migrations::LATEST_MIGRATION_ID;
 use super::{Failure, taken};
 use crate::cli::invocation::{HostProcess, resolve_host_cli_command};
 use crate::os_jank::resolve_base_dir;
-use crate::server_ownership::{AcquireServerOwnershipError, ServerOwnership};
+use crate::server_ownership::{
+    AcquireServerOwnershipError, ServerOwnership, is_server_ownership_held,
+};
+use crate::without_node::legacy_home::LEGACY_HOME;
 use crate::without_node::{self, facts, new_database};
 
 /// What a command reads of its process.
@@ -54,11 +57,18 @@ impl Host {
     pub fn command(&self, subcommand: &str, args: &[&str]) -> String {
         let process = self.process();
         let found = resolve_host_cli_command(&process, subcommand, args);
-        // By its own path this program runs a command only behind the option.
+        // By its own path this program runs a command only behind the option, unless it is `t3`.
         let is_own = found.launcher && found.command.contains(&process.executable_path);
         let first = subcommand.split(' ').next().unwrap_or(subcommand);
+        if !is_own || taken(&[first.to_owned()], &process.executable_path).is_some() {
+            return found.command;
+        }
+        let (first, subcommand) = match subcommand {
+            "" => ("start", "start"),
+            _ => (first, subcommand),
+        };
         let words = [without_node::ARGUMENT, first].map(str::to_owned);
-        if is_own && taken(&words, "").is_some() {
+        if taken(&words, "").is_some() {
             let behind = format!("{} {subcommand}", without_node::ARGUMENT);
             return resolve_host_cli_command(&process, &behind, args).command;
         }
@@ -121,11 +131,15 @@ impl Home {
         }
         let kept = host.variable("ORTRES_LEGACY_HOME");
         let usual = PathBuf::from(resolve_base_dir(None, kept, &host.home_directory));
-        // Only Node moves the folder, so an empty new home must not hide it.
-        let legacy = Path::new(&host.home_directory).join(".t3");
+        // Only a server that starts moves the folder, so an empty new home must not hide it.
+        let legacy = Path::new(&host.home_directory).join(LEGACY_HOME);
         if !usual.exists() && legacy.exists() {
+            let kept = Self::at(&legacy);
+            if is_server_ownership_held(&kept.runtime_state()) {
+                return Ok(kept);
+            }
             return Err(Failure::from(format!(
-                "{} was not moved to {} yet. Pass --base-dir to say which folder to use.",
+                "{} was not moved to {} yet. The server moves it when it starts. Pass --base-dir to say which folder to use until then.",
                 legacy.display(),
                 usual.display()
             )));

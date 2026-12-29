@@ -97,7 +97,7 @@ pub fn store_defect(error: &ProjectStoreV2Error) -> Value {
     caused_by("ProjectStoreV2Error", &error.to_string(), cause)
 }
 
-fn workspace_paths_defect(error: &WorkspacePathsError) -> Value {
+pub(crate) fn workspace_paths_defect(error: &WorkspacePathsError) -> Value {
     let (name, cause) = match error {
         WorkspacePathsError::NotExists(_) => ("WorkspaceRootNotExistsError", None),
         WorkspacePathsError::CreateFailed(error) => {

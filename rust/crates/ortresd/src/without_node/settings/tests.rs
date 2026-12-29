@@ -485,6 +485,22 @@ async fn keeps_only_the_device_hosts_that_are_other_machines() {
     }
 }
 
+#[test]
+fn names_the_file_that_cannot_be_read() {
+    let home = tempfile::tempdir().unwrap();
+    let file = home.path().join("settings.json");
+    std::fs::create_dir(&file).unwrap();
+    let service = SettingsService::open(home.path(), home.path().join("statev2.sqlite")).unwrap();
+    assert_eq!(
+        clients::read_now(&service, SettingsClient::default()),
+        Err(json!({
+            "_tag": "ServerSettingsError",
+            "settingsPath": file.to_str().unwrap(),
+            "operation": "read-file",
+        }))
+    );
+}
+
 /// What a client is shown of each kind of setting is among the golden cases.
 #[tokio::test]
 async fn answers_a_client_that_reads_after_a_write() {

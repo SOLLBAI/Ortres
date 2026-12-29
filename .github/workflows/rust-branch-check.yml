@@ -97,6 +97,9 @@ jobs:
         include: ${{ fromJSON(inputs.compile-check && '[{"check":"compile"}]' || '[]') }}
     env:
       PACKAGE: ${{ inputs.package }}
+      # Line numbers of a backtrace are not worth the memory; a failed test names its own line.
+      CARGO_PROFILE_DEV_DEBUG: ${{ matrix.check == 'test' && 'none' || 'line-tables-only' }}
+      CARGO_BUILD_JOBS: ${{ matrix.check == 'test' && '2' || '4' }}
       # As rust-workspace.yml tests ortresd.
       FEATURES: ${{ matrix.check == 'test' && (inputs.package == '' || contains(format(' {0} ', inputs.package), ' ortresd ')) && '--features=ortresd/fake-openai' || '' }}
     steps:
@@ -167,6 +170,17 @@ jobs:
           else
             cargo clippy --locked --workspace --all-targets --keep-going --exclude ortres-types -- -D warnings
           fi
+
+      # The unit tests of ortresd are one program, and compiling it takes about all the memory of the
+      # Linux runner, which GitHub then shuts down without a word.
+      - name: Add swap space
+        if: ${{ matrix.check == 'test' && runner.os == 'Linux' }}
+        run: |
+          sudo dd if=/dev/zero of=/mnt/more.swap bs=1M count=10240 status=none
+          sudo chmod 600 /mnt/more.swap
+          sudo mkswap /mnt/more.swap
+          sudo swapon /mnt/more.swap
+          free -m
 
       - name: Build unit tests
         if: ${{ matrix.check == 'test' && (inputs.package == '' || contains(format(' {0} ', inputs.package), ' ortresd ')) }}

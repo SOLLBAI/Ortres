@@ -72,13 +72,43 @@ fn installs_of_one_time_go_by_their_numbers() {
     assert_eq!(outdated(&parent, AGENT_DEVICE_VERSION, COMMANDS), [old]);
 }
 
+/// The id of a program that has run and was waited for.
+fn ended_process() -> u32 {
+    let mut program = if cfg!(windows) {
+        let mut program = std::process::Command::new("cmd.exe");
+        program.args(["/C", "exit"]);
+        program
+    } else {
+        std::process::Command::new("true")
+    };
+    let mut child = program.spawn().unwrap();
+    child.wait().unwrap();
+    child.id()
+}
+
+#[cfg(windows)]
+#[test]
+fn a_running_install_counts_however_its_path_is_spelled() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    install(root, AGENT_DEVICE_VERSION, 1);
+    install(root, "0.9.0", 5);
+    let running = install(root, "0.8.0", 6);
+    let parent = root.join("tools/agent-device");
+    let spelled = running.display().to_string().replace('\\', "/");
+    for path in [spelled.to_uppercase(), spelled] {
+        let commands = format!("node {path}/entry.mjs");
+        assert!(outdated(&parent, AGENT_DEVICE_VERSION, &commands).is_empty());
+    }
+}
+
 #[tokio::test]
 async fn takes_the_lock_of_a_process_that_ended() {
     let directory = tempfile::tempdir().unwrap();
     let lock = lock_of(directory.path());
     fs::create_dir_all(&lock).unwrap();
-    // No system gives out this id.
-    fs::write(lock.join("dead.json"), r#"{"pid":4294967294}"#).unwrap();
+    let ended = ended_process();
+    fs::write(lock.join("dead.json"), json!({ "pid": ended }).to_string()).unwrap();
     prune(directory.path(), Some(COMMANDS)).await;
     assert!(!lock.exists());
 }

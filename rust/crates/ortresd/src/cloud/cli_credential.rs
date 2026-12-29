@@ -1,6 +1,6 @@
-//! `getExisting` of `apps/server/src/cloud/CliTokenManager.ts`: the credential that
-//! `t3 connect login` stored, renewed when it is about to end. Signing in itself, with its browser
-//! page and device code, belongs to the `t3` commands alone.
+//! The credential that `t3 connect login` stored, renewed when it is about to end, as
+//! `apps/server/src/cloud/CliTokenManager.ts` keeps it. Signing in itself, with its browser page and
+//! device code, belongs to the `t3` commands alone (`command_line/connect_sign_in.rs`).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,6 +30,12 @@ struct PersistedToken {
     expires_at_epoch_ms: serde_json::Number,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     identity: Option<String>,
+}
+
+/// Who the `t3` commands are signed in as. No `Debug`.
+pub struct SignedIn {
+    pub access_token: String,
+    pub identity: Option<String>,
 }
 
 /// Why there is no credential to use, in fixed words.
@@ -70,15 +76,56 @@ impl CliCredential {
 
     /// The access token. `None` when nobody signed the `t3` commands in.
     pub async fn existing(self: &Arc<Self>) -> Result<Option<String>, CliCredentialError> {
+        let signed_in = self.signed_in().await?;
+        Ok(signed_in.map(|signed_in| signed_in.access_token))
+    }
+
+    pub async fn signed_in(self: &Arc<Self>) -> Result<Option<SignedIn>, CliCredentialError> {
         // The refresh token can be used up by the time a caller goes away, so its successor is
         // stored whatever happens to the caller.
         let credential = Arc::clone(self);
         let existing = tokio::spawn(async move { credential.read_or_refresh().await });
-        existing.await.unwrap_or(Err(failed("task")))
+        let token = existing.await.unwrap_or(Err(failed("task")))?;
+        Ok(token.map(|token| SignedIn {
+            access_token: token.access_token,
+            identity: token.identity,
+        }))
     }
 
-    async fn read_or_refresh(&self) -> Result<Option<String>, CliCredentialError> {
+    /// `hasCredential`. An unreadable one is an error.
+    pub async fn is_stored(&self) -> Result<bool, CliCredentialError> {
         let _turn = self.turn.lock().await;
+        Ok(self.read().await?.is_some())
+    }
+
+    /// Stores what the sign-in service answered, and returns who that is.
+    pub async fn accept_sign_in(
+        &self,
+        answer: &Value,
+    ) -> Result<Option<String>, CliCredentialError> {
+        let nothing = PersistedToken {
+            access_token: String::new(),
+            refresh_token: String::new(),
+            expires_at_epoch_ms: 0.into(),
+            identity: None,
+        };
+        let token = self.accept(answer, nothing);
+        let token = token.ok_or(failed("the answer of the sign-in service is unreadable"))?;
+        let _turn = self.turn.lock().await;
+        self.store(&token).await?;
+        Ok(token.identity)
+    }
+
+    pub async fn clear(&self) -> Result<(), CliCredentialError> {
+        let _turn = self.turn.lock().await;
+        let secrets = Arc::clone(&self.secrets);
+        tokio::task::spawn_blocking(move || secrets.remove(CLOUD_CLI_OAUTH_TOKEN_SECRET))
+            .await
+            .map_err(|_| failed("task"))?
+            .map_err(|error| failed(error.tag()))
+    }
+
+    async fn read(&self) -> Result<Option<PersistedToken>, CliCredentialError> {
         let secrets = Arc::clone(&self.secrets);
         let stored = tokio::task::spawn_blocking(move || secrets.get(CLOUD_CLI_OAUTH_TOKEN_SECRET))
             .await
@@ -87,22 +134,34 @@ impl CliCredential {
         let Some(stored) = stored else {
             return Ok(None);
         };
-        let token: PersistedToken = serde_json::from_str(&bytes_to_string(&stored))
-            .map_err(|_| failed("the stored credential is unreadable"))?;
-        let expires_at = token.expires_at_epoch_ms.as_f64().unwrap_or_default();
-        if expires_at - REFRESH_EARLY_MS > (self.now)() as f64 {
-            return Ok(Some(token.access_token));
-        }
-        let refreshed = self.refresh(token).await?;
-        let text = serde_json::to_string(&refreshed).map_err(|_| failed("encode"))?;
+        serde_json::from_str(&bytes_to_string(&stored))
+            .map(Some)
+            .map_err(|_| failed("the stored credential is unreadable"))
+    }
+
+    async fn store(&self, token: &PersistedToken) -> Result<(), CliCredentialError> {
+        let text = serde_json::to_string(token).map_err(|_| failed("encode"))?;
         let secrets = Arc::clone(&self.secrets);
         tokio::task::spawn_blocking(move || {
             secrets.set(CLOUD_CLI_OAUTH_TOKEN_SECRET, text.as_bytes())
         })
         .await
         .map_err(|_| failed("task"))?
-        .map_err(|error| failed(error.tag()))?;
-        Ok(Some(refreshed.access_token))
+        .map_err(|error| failed(error.tag()))
+    }
+
+    async fn read_or_refresh(&self) -> Result<Option<PersistedToken>, CliCredentialError> {
+        let _turn = self.turn.lock().await;
+        let Some(token) = self.read().await? else {
+            return Ok(None);
+        };
+        let expires_at = token.expires_at_epoch_ms.as_f64().unwrap_or_default();
+        if expires_at - REFRESH_EARLY_MS > (self.now)() as f64 {
+            return Ok(Some(token));
+        }
+        let refreshed = self.refresh(token).await?;
+        self.store(&refreshed).await?;
+        Ok(Some(refreshed))
     }
 
     async fn refresh(&self, token: PersistedToken) -> Result<PersistedToken, CliCredentialError> {
@@ -271,6 +330,33 @@ mod tests {
             "identity": "user",
         });
         assert_eq!(String::from_utf8(stored).unwrap(), expected.to_string());
+    }
+
+    #[tokio::test]
+    async fn keeps_a_new_sign_in_until_it_is_cleared() {
+        let (credential, secrets, asked) = credential(0, 500, &json!({}));
+        let claims = base64_url_encode(json!({ "email": "me@example.test" }).to_string());
+        let answer = json!({
+            "access_token": "test-access-3",
+            "refresh_token": "test-refresh-3",
+            "id_token": format!("a.{claims}.b"),
+            "expires_in": 3600,
+            "token_type": "bearer",
+        });
+        let identity = credential.accept_sign_in(&answer).await.unwrap();
+        assert_eq!(identity.as_deref(), Some("me@example.test"));
+        let signed_in = credential.signed_in().await.unwrap().unwrap();
+        assert_eq!(signed_in.access_token, "test-access-3");
+        assert_eq!(signed_in.identity, identity);
+        assert!(credential.accept_sign_in(&json!({})).await.is_err());
+        assert!(credential.is_stored().await.unwrap());
+
+        credential.clear().await.unwrap();
+        assert!(!credential.is_stored().await.unwrap());
+        assert_eq!(credential.existing().await.unwrap(), None);
+        secrets.set(CLOUD_CLI_OAUTH_TOKEN_SECRET, b"{}").unwrap();
+        assert!(credential.is_stored().await.is_err());
+        assert!(asked.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

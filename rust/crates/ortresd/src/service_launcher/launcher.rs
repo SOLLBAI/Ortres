@@ -3,9 +3,9 @@
 //! selection: `#selectState`, `#repointServiceUnit` and `#handleUpdateRequest`, with
 //! `repointServiceUnit`.
 //!
-//! The run loop, the trial and rollback transitions and the child's IPC channel are not ported.
-//! The server child is a [`ServiceChild`], and starting the trial after an accepted request
-//! (`HANDOFF_DELAY_MS`, `#beginTrial`) is left to the caller.
+//! The trial and the way back are in [`super::trial`], and the run loop is in
+//! `command_line::service_launcher`. The server child is a [`ServiceChild`], and starting the trial
+//! after an accepted request (`HANDOFF_DELAY_MS`, `#beginTrial`) is left to the caller.
 
 use std::future::Future;
 use std::io;
@@ -88,6 +88,19 @@ pub trait ServiceChild: Send + Sync {
     fn send(&self, message: ServiceLauncherParentMessage) -> ProbeFuture<Result<(), String>>;
 }
 
+/// Whoever asks is this process, so it is still there.
+struct NoChild;
+
+impl ServiceChild for NoChild {
+    fn connected(&self) -> bool {
+        true
+    }
+
+    fn send(&self, _: ServiceLauncherParentMessage) -> ProbeFuture<Result<(), String>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+}
+
 /// `ServiceLauncherChildMessage` of type `request-update`.
 pub struct UpdateRequest<'a> {
     pub target_version: &'a str,
@@ -120,7 +133,7 @@ impl Launcher {
     }
 
     /// `#selectState`.
-    async fn select_state(&mut self, next: ServiceState) -> Result<(), String> {
+    pub(super) async fn select_state(&mut self, next: ServiceState) -> Result<(), String> {
         let release = acquire_service_selection_lock(Path::new(&self.state_path), None)
             .await
             .map_err(|error| error.to_string())?;
@@ -242,6 +255,28 @@ impl Launcher {
             })
             .await?;
         Ok(Some(next))
+    }
+
+    /// For `t3 update` and for a server without Node, neither of which has the launcher's IPC
+    /// channel: selects the update, which the launcher tries as soon as it starts or the server of
+    /// `version` has ended. `Err` is why not.
+    pub async fn request_update(
+        &mut self,
+        version: &str,
+        message: UpdateRequest<'_>,
+    ) -> Result<PendingServiceUpdate, String> {
+        let accepted = self.accept_update(ChildRole::Active, version, &NoChild, &message);
+        let gone = || "The service launcher took no update.".to_owned();
+        accepted.await?.ok_or_else(gone)
+    }
+
+    /// Only where no launcher can have begun with it.
+    pub async fn withdraw_update(&mut self) -> Result<(), String> {
+        self.select_state(ServiceState {
+            update: None,
+            ..self.state.clone()
+        })
+        .await
     }
 
     /// `Err` is the reason to reject; `None` leaves a child that disconnected unanswered.

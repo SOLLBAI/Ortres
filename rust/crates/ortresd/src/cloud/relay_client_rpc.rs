@@ -53,7 +53,7 @@ pub(super) fn node_environment() -> Option<RelayClientEnvironment> {
     })
 }
 
-pub(super) fn client(base_dir: &std::path::Path) -> RelayClient {
+pub fn client(base_dir: &std::path::Path) -> RelayClient {
     RelayClient::new(CloudflaredRelayClientOptions {
         base_dir: base_dir.to_string_lossy().into_owned(),
         release_asset: None,
@@ -69,7 +69,7 @@ fn available(client: &AvailableRelayClient) -> Value {
     })
 }
 
-async fn status(client: &RelayClient, environment: &RelayClientEnvironment) -> Value {
+pub async fn status(client: &RelayClient, environment: &RelayClientEnvironment) -> Value {
     match client.resolve_in(environment).await {
         RelayClientStatus::Available {
             executable_path,
@@ -97,7 +97,7 @@ async fn status(client: &RelayClient, environment: &RelayClientEnvironment) -> V
 }
 
 /// The pinned release over HTTP, following the redirects its host answers with.
-pub(super) fn download() -> Option<ortres_shared::relay_client::Download> {
+pub fn download() -> Option<ortres_shared::relay_client::Download> {
     let http = ortres_provider::outbound_client::client_builder()
         .build()
         .ok()?;

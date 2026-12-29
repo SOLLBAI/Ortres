@@ -13,6 +13,7 @@
 //! the newest values, in the order they were published.
 
 use super::{local, remote};
+use crate::git_without_node::refusals::unread;
 use crate::vcs_branch::{Branch, ChunkStream, Unanswered, VcsState, normalize_cwd};
 use futures::{FutureExt, StreamExt, future, stream};
 use serde_json::{Value, json};
@@ -1406,6 +1407,9 @@ impl Drop for PollerLease {
     }
 }
 
+/// What a status that could not be read is told of.
+pub const LOCAL_STATUS: &str = "GitWorkflowService.localStatus";
+
 /// What a subscriber holds for the life of its stream.
 struct Subscription {
     changes: watch::Receiver<Published>,
@@ -1451,7 +1455,9 @@ pub fn stream_status(state: Arc<VcsState>, raw_cwd: String, include_remote: bool
         let mut head_watch = state.retain_watch(&cwd);
         head_watch.ready().await;
         let Ok(local) = get_or_load_local(&state, &cwd).await else {
-            return stream::once(future::ready(Err(crate::methods::hand_back()))).boxed();
+            let left = crate::methods::hand_back();
+            let failure = unread(LOCAL_STATUS, &cwd, left).await;
+            return stream::once(future::ready(Err(failure))).boxed();
         };
         let cached_remote = state.owner().cached(&cwd).and_then(|entry| entry.remote);
         let remote = cached_remote

@@ -17,11 +17,39 @@ use tokio::time::Instant;
 use super::Failure;
 use super::home::{Home, version};
 use super::parse::Invocation;
-use super::spec::{Check, Command, argument, command, group};
+use super::spec::{Argument, Check, Command, argument, command, group};
 use crate::cloud::service_protocol::{compare_exact_service_versions, is_exact_service_version};
 use crate::desktop_update::desktop_update_marker::DesktopUpdateMarker;
 use crate::service_launcher::restore_marker_path::service_launcher_is_serving;
 use crate::without_node;
+
+const fn value(name: &'static str) -> Argument {
+    argument(name, Check::Any, "")
+}
+
+const PORT_FILE: Argument = value("port-file");
+const DEFAULT_PORT: Argument = value("default-port");
+const SCAN_WINDOW: Argument = value("scan-window");
+const PORT: Argument = value("port");
+const TIMEOUT_MS: Argument = value("timeout-ms");
+const PROBE_TIMEOUT_MS: Argument = value("probe-timeout-ms");
+const RUNTIME_FILE: Argument = value("runtime-file");
+const MARKER_FILE: Argument = value("marker-file");
+const BASE_DIR: Argument = value("base-dir");
+const PID: Argument = value("pid");
+
+const PICK_PORT_COMMAND: Command = command(
+    "pick-port",
+    "",
+    &[],
+    &[PORT_FILE, DEFAULT_PORT, SCAN_WINDOW],
+);
+const WAIT_READY_COMMAND: Command =
+    command("wait-ready", "", &[], &[PORT, TIMEOUT_MS, PROBE_TIMEOUT_MS]);
+const RUNTIME_PORT_COMMAND: Command = command("runtime-port", "", &[], &[RUNTIME_FILE]);
+const UPDATE_REMAINING_COMMAND: Command = command("update-remaining", "", &[], &[MARKER_FILE]);
+const HOME_OWNED_COMMAND: Command = command("home-owned", "", &[], &[BASE_DIR]);
+const KEEP_SERVER_COMMAND: Command = command("keep-server", "", &[], &[RUNTIME_FILE, PID]);
 
 pub const COMMAND: Command = Command {
     is_listed: false,
@@ -29,53 +57,12 @@ pub const COMMAND: Command = Command {
         "__ssh-helper",
         "",
         &[
-            command(
-                "pick-port",
-                "",
-                &[],
-                &[
-                    argument("port-file", Check::Any, ""),
-                    argument("default-port", Check::Any, ""),
-                    argument("scan-window", Check::Any, ""),
-                ],
-            ),
-            command(
-                "wait-ready",
-                "",
-                &[],
-                &[
-                    argument("port", Check::Any, ""),
-                    argument("timeout-ms", Check::Any, ""),
-                    argument("probe-timeout-ms", Check::Any, ""),
-                ],
-            ),
-            command(
-                "runtime-port",
-                "",
-                &[],
-                &[argument("runtime-file", Check::Any, "")],
-            ),
-            command(
-                "update-remaining",
-                "",
-                &[],
-                &[argument("marker-file", Check::Any, "")],
-            ),
-            command(
-                "home-owned",
-                "",
-                &[],
-                &[argument("base-dir", Check::Any, "")],
-            ),
-            command(
-                "keep-server",
-                "",
-                &[],
-                &[
-                    argument("runtime-file", Check::Any, ""),
-                    argument("pid", Check::Any, ""),
-                ],
-            ),
+            PICK_PORT_COMMAND,
+            WAIT_READY_COMMAND,
+            RUNTIME_PORT_COMMAND,
+            UPDATE_REMAINING_COMMAND,
+            HOME_OWNED_COMMAND,
+            KEEP_SERVER_COMMAND,
         ],
     )
 };

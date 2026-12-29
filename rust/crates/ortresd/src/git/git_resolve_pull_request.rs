@@ -39,7 +39,7 @@ impl ResolvePullRequestInput {
 }
 
 /// `registry.resolve({ cwd })`, for its failure as the `cause` of the caller's error. Anything but
-/// a folder without a repository goes to Node.
+/// a folder without a repository goes to Node, when there is one.
 pub async fn unresolved_repository(vcs: &VcsDriverRegistry, cwd: &str) -> Result<(), Failure> {
     let input = VcsProjectConfigResolveInput {
         cwd: cwd.to_owned(),
@@ -47,7 +47,10 @@ pub async fn unresolved_repository(vcs: &VcsDriverRegistry, cwd: &str) -> Result
     };
     match vcs.resolve(&input).await {
         Ok(_) => Ok(()),
-        Err(error @ VcsError::UnsupportedOperation { .. }) => {
+        Err(error)
+            if matches!(error, VcsError::UnsupportedOperation { .. })
+                || ortres_fs::collation::alone() =>
+        {
             Err(Failure::Fail(error_defect(error.tag(), &error.message())))
         }
         Err(_) => Err(hand_back_because(HandBack::NoGit)),

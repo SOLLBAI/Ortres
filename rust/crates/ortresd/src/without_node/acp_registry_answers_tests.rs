@@ -170,11 +170,14 @@ async fn lends_an_agent_that_nobody_uses_for_its_removal() {
         "lab": { "driver": "acpRegistry", "enabled": false, "config": { "agentId": "cline" } },
     } });
     let asked = Asked::new(|_| None, used).await;
-    for (id, agent) in [("a", "cline"), ("b", "../alpha")] {
+    for (id, agent, reason) in [
+        ("a", "cline", AGENT_IN_USE),
+        ("b", "../alpha", "The agent has an invalid id"),
+    ] {
         let refused = asked
             .ask("acpRegistryUninstallLease", lease(id, agent))
             .await;
-        assert!(refused.is_err(), "{agent}");
+        assert_eq!(refused, Err(defect(reason)), "{agent}");
     }
     let lent = asked.ask("acpRegistryUninstallLease", lease("c", "alpha"));
     assert_eq!(lent.await, Ok(Value::Null));
@@ -208,7 +211,7 @@ async fn lends_an_agent_that_nobody_uses_for_its_removal() {
     let released = asked.ask("acpRegistryPrepareLeaseRelease", prepared);
     assert_eq!(released.await, Ok(Value::Null));
     let refused = asked.ask("acpRegistryUninstallLease", lease("e", "beta"));
-    assert!(refused.await.is_err());
+    assert_eq!(refused.await, Err(defect(AGENT_IN_USE)));
 }
 
 #[tokio::test]

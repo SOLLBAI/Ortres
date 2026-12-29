@@ -6,6 +6,8 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import { closeWorld, keepClosed } from "../../../tools/scenarios/closed-world.mjs";
+
 const [checkout, root, port] = process.argv.slice(2);
 const here = import.meta.dirname;
 const base = NodePath.join(root, "base");
@@ -41,13 +43,13 @@ NodeFS.writeFileSync(
   }),
 );
 
-const env = Object.fromEntries(
-  Object.entries(process.env).filter(([name]) => !/^(ORTRES_|T3|GH_|GITHUB_)/i.test(name)),
-);
-for (const name of Object.keys(env)) if (/^path$/i.test(name)) delete env[name];
+closeWorld();
+const given = { ...process.env };
+for (const name of Object.keys(given)) if (/^path$/i.test(name)) delete given[name];
 // Without the command-line agents of this machine.
 const PATH = NodePath.sep === "\\" ? "C:\\Windows\\System32" : "/usr/bin:/bin";
-Object.assign(env, { HOME: home, USERPROFILE: home, ORTRES_HOME: base, PATH });
+Object.assign(given, { HOME: home, USERPROFILE: home, ORTRES_HOME: base, PATH });
+const env = keepClosed(given, { own: [root] });
 const bin = NodePath.join(checkout, "apps/server/src/bin.ts");
 const log = NodeFS.openSync(NodePath.join(root, "server.log"), "w");
 const server = NodeChildProcess.spawn(

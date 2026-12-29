@@ -144,7 +144,7 @@ fn is_certificate_code(code: &str) -> bool {
 
 /// `probeFailure` of PeerLinks.ts for a connection that failed. `null` when there is no more to
 /// say than that nothing answered.
-async fn probe_failure(http: HttpClient, payload: Value) -> Answer {
+pub async fn probe_failure(http: HttpClient, payload: Value) -> Answer {
     let origin = text(&payload, "origin")?;
     let sent = http(HttpRequest {
         method: Method::GET,

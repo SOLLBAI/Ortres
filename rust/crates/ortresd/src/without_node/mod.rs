@@ -11,7 +11,7 @@ mod acp_registry_catalog;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod client_surface_tests;
-mod database_repair;
+pub mod database_repair;
 mod desktop;
 pub(crate) mod facts;
 pub mod feeds;
@@ -19,6 +19,7 @@ mod identity_seed;
 pub mod inference_access;
 mod keybindings;
 mod leases;
+pub(crate) mod legacy_home;
 mod linked_thread_changes;
 mod native_events;
 mod needed;
@@ -34,6 +35,7 @@ pub(crate) mod options;
 mod probe_commands;
 mod provider_answers;
 mod provider_services;
+mod self_update_answers;
 mod server_answers;
 pub mod server_log;
 mod session_instances;
@@ -53,7 +55,7 @@ mod upgrade;
 mod upkeep_answers;
 pub(crate) mod web_app;
 mod work_agent_activity;
-mod work_answers;
+pub(crate) mod work_answers;
 mod work_clones;
 mod work_held_webhooks;
 pub(crate) mod work_history_homes;
@@ -87,7 +89,9 @@ use ortres_provider::server_mcp_provider_sessions::{self, McpProviderSessions};
 use ortres_shared::host_process;
 #[cfg(not(windows))]
 use ortres_shared::managed_policy_file::run::RegistryKey;
-use ortres_shared::managed_policy_file::run::{CommandOutput, PlatformPolicyDeps, decode_text};
+use ortres_shared::managed_policy_file::run::{
+    CommandOutput, ManagedPolicyFileError, PlatformPolicyDeps, decode_text,
+};
 use ortres_shared::shell::ResolvedSpawnCommand;
 use ortres_shared::shell::resolve_command_path::{SpawnCommandOptions, resolve_spawn_command};
 use ortres_store::database_storage::{BoxFuture, ServerRestart};
@@ -98,7 +102,7 @@ use tokio::sync::{Notify, watch};
 
 use self::acp_registry_catalog::{AgentRuntimes, Catalog};
 use self::keybindings::Keybindings;
-use self::options::{DEFAULT_PORT, Given, Mode, Options};
+use self::options::{DEFAULT_PORT, Given, Options};
 use self::provider_answers::{Providers, Registered};
 use self::settings::SettingsService;
 use self::tailscale_serve::TailscaleServe;
@@ -114,7 +118,7 @@ use crate::marketplace::catalog::product_template_instructions::MARKETPLACE_CATA
 use crate::no_copy_on_write::mark_no_copy_on_write;
 use crate::orchestrator_runtime::takeover_rpc::Alone;
 use crate::owned_tables::OwnedTables;
-use crate::policy::managed_policy;
+use crate::policy::managed_policy::{self, ManagedPolicy};
 use crate::process::node_child_process_spawner::NodeChildProcessSpawner;
 use crate::provider::provider_instance_registry::Scope;
 use crate::resource_monitor::desktop_host_channel::record_desktop_host_sample_health::DesktopHostChannel;
@@ -123,9 +127,11 @@ use crate::resource_monitor::resource_monitor_binary::ResourceMonitorBinary;
 use crate::scheduled_tasks::webhook_route;
 use crate::server_ownership::{
     AcquireServerOwnershipError, OwnershipHostProcess, ServerOwnership, acquire_server_ownership,
+    is_state_dir_owned,
 };
 use crate::server_settings_codec::patch::decode_server_patch;
 use crate::server_update_settings::Update;
+use crate::service_launcher::trial_server;
 use crate::sidecar::{Listen, TlsFiles};
 use crate::source_control::source_control_definitions::source_control_definitions;
 use crate::subscribe_server_config::{KEYBINDINGS_CHANGES, SETTINGS_CHANGES};
@@ -145,11 +151,6 @@ const AFTER_PROVIDERS: Duration = Duration::from_millis(750);
 
 /// `argv` starts with [`ARGUMENT`]. Returns the exit code.
 pub fn main(argv: Vec<String>) -> i32 {
-    if argv.get(1).map(String::as_str) == Some(database_repair::COMMAND) {
-        let repairing = database_repair::doctor(argv.into_iter().skip(2));
-        let runtime = crate::runtime().map_err(anyhow::Error::from);
-        return exit_code(runtime.and_then(|runtime| runtime.block_on(repairing)));
-    }
     // Held until nothing of this server writes any more.
     let mut held = None;
     let given = Given::parse(argv.into_iter().skip(1), host_process::environment());
@@ -185,7 +186,7 @@ async fn run(given: &Given, held: &mut Option<ServerOwnership>) -> anyhow::Resul
     let ended = tokio::select! {
         ended = Box::pin(serve_home(given, held, &agents, &tailscale, &restart)) => ended,
         () = stop.next() => Ok(()),
-        // The desktop app starts the server again once it is gone.
+        // Whatever started the server does so again once it is gone.
         () = restart.notified() => Ok(()),
     };
     crate::auth::cli_channel::close();
@@ -261,6 +262,7 @@ async fn serve_home(
         &prepared,
         registration,
         agents_of_registry.clone(),
+        restart,
     )
     .await?;
     let (settings, credentials, devices, (desktop, _watches)) = owned;
@@ -272,6 +274,12 @@ async fn serve_home(
     terminal_without_node::start_terminals(prepared.vcs.node(), &options.base_dir)
         .map_err(anyhow::Error::msg)?;
     let address = serve(&listen, options.static_dir.clone(), &mut prepared).await?;
+    trial_server::confirm(
+        &options.base_dir.to_string_lossy(),
+        &facts::app_version().unwrap_or_default(),
+    )
+    .await
+    .context("the service launcher did not switch to this version")?;
     credentials.open(Path::new(&listen.state_dir), address)?;
     if let Err(error) = desktop.announce_server_ready().await {
         tracing::warn!(cause = %error.message(), "the desktop app was not told that the server is ready");
@@ -400,9 +408,7 @@ async fn maintain_database(
     restart: &Arc<Notify>,
 ) -> anyhow::Result<()> {
     let base_dir = text(&options.base_dir)?;
-    // Only the desktop app gives an envelope, and starts the server again.
-    let supervised = options.mode == Mode::Desktop && options.desktop_bootstrap.is_some();
-    let restart: ServerRestart = supervised.then(|| {
+    let restart: ServerRestart = options.starts_again().then(|| {
         let restart = Arc::clone(restart);
         Arc::new(move || {
             restart.notify_one();
@@ -532,6 +538,7 @@ async fn own_settings(
     prepared: &crate::Prepared,
     providers: Registered,
     (acp_registry, acp_coordinator): AgentsOfRegistry,
+    restart: &Arc<Notify>,
 ) -> anyhow::Result<(
     SettingsService,
     Arc<ThreadCredentials>,
@@ -549,6 +556,7 @@ async fn own_settings(
     let told_updates = Arc::clone(&desktop);
     let about_settings = settings::answers::answer_here(settings.clone());
     let about_server = server_answers::answer_here(&state_dir, settings.clone())?;
+    let about_updates = self_update_answers::answer_here(options, restart)?;
     let device_hosts = Arc::new(DeviceTestHost::new(&state_dir));
     let of_clients = settings::clients::answer_here(settings.clone(), device_hosts);
     let about_keybindings = keybindings.answer_here();
@@ -686,6 +694,7 @@ async fn own_settings(
                 .or_else(|| about_acp_agents(tag, payload))
                 .or_else(|| about_threads(tag, payload))
                 .or_else(|| about_server(tag, payload))
+                .or_else(|| about_updates(tag, payload))
         }));
     Ok((settings, credentials, devices, (desktop, watches)))
 }
@@ -807,10 +816,7 @@ async fn prepare_home(
         .context("ortresd does not read its own listen line")
 }
 
-/// Keeps every other server out of this home while what it returns lives.
-pub(crate) async fn own_home(
-    state_dir: &Path,
-) -> Result<ServerOwnership, AcquireServerOwnershipError> {
+fn ownership_host() -> (OwnershipHostProcess, process_runner::ProcessRunner) {
     let platform = host_process::platform();
     let environment: HashMap<String, String> = host_process::environment()
         .into_iter()
@@ -829,8 +835,22 @@ pub(crate) async fn own_home(
         home_directory: host_process::home_directory(),
         launcher_connected: false,
     };
+    (host, runner)
+}
+
+/// Keeps every other server out of this home while what it returns lives.
+pub(crate) async fn own_home(
+    state_dir: &Path,
+) -> Result<ServerOwnership, AcquireServerOwnershipError> {
+    let (host, runner) = ownership_host();
     let runtime_state = state_dir.join("server-runtime.json");
     acquire_server_ownership(&runtime_state, &host, &runner).await
+}
+
+/// Whether a server runs on this home.
+pub(crate) async fn is_home_owned(state_dir: &Path) -> bool {
+    let (host, runner) = ownership_host();
+    is_state_dir_owned(&state_dir.join("server-runtime.json"), &host, &runner).await
 }
 
 /// `auth/mtls_server.rs` reads these certificates again for the listener, without the names of this
@@ -872,9 +892,8 @@ async fn run_command(command: String, args: Vec<String>) -> Result<CommandOutput
     })
 }
 
-/// Node enforces a policy; what is served here would not follow one.
-pub(crate) async fn refuse_managed_policy(platform: &str) -> anyhow::Result<()> {
-    let deps = PlatformPolicyDeps {
+pub(crate) fn policy_deps() -> PlatformPolicyDeps {
+    PlatformPolicyDeps {
         spawn: Arc::new(|command, args| Box::pin(run_command(command, args))),
         #[cfg(windows)]
         read_machine_key: managed_policy::windows_registry::read_machine_key(),
@@ -882,8 +901,19 @@ pub(crate) async fn refuse_managed_policy(platform: &str) -> anyhow::Result<()> 
         read_machine_key: Arc::new(|_| Box::pin(async { Ok(None::<RegistryKey>) })),
         file_exists: Arc::new(|path| std::fs::exists(path).map_err(|error| error.to_string())),
         read_file: Arc::new(|path| std::fs::read(path).map_err(|error| error.to_string())),
-    };
-    let policy = managed_policy::make(&deps, platform, "latest", |_| None).await?;
+    }
+}
+
+/// The administrator's policy for this machine.
+pub(crate) async fn installed_policy(
+    platform: &str,
+) -> Result<ManagedPolicy, ManagedPolicyFileError> {
+    managed_policy::make(&policy_deps(), platform, "latest", |_| None).await
+}
+
+/// Node enforces a policy; what is served here would not follow one.
+pub(crate) async fn refuse_managed_policy(platform: &str) -> anyhow::Result<()> {
+    let policy = installed_policy(platform).await?;
     if policy.summary.is_some() {
         bail!(
             "a managed policy applies here ({}), which only the Node server enforces",
@@ -929,6 +959,7 @@ mod tests {
     use pretty_assertions::assert_eq;
     use tracing::level_filters::LevelFilter;
 
+    use super::options::Mode;
     use super::*;
     use crate::node_calls::NodeCallError;
 
@@ -946,6 +977,7 @@ mod tests {
             bootstraps_project: false,
             opens_browser: false,
             log_level: LevelFilter::WARN,
+            is_supervised: false,
             desktop_bootstrap: None,
         }
     }
@@ -1018,9 +1050,16 @@ mod tests {
             Arc::new(Catalog::new(&options.base_dir).unwrap()),
             make_coordinator(),
         );
-        let _settings = own_settings(&options, &prepared, registration, agents_of_registry)
-            .await
-            .unwrap();
+        let restart = Arc::default();
+        let _settings = own_settings(
+            &options,
+            &prepared,
+            registration,
+            agents_of_registry,
+            &restart,
+        )
+        .await
+        .unwrap();
         let ask = |tag: &'static str| {
             let node = prepared.vcs.node().clone();
             async move { node.call(tag, json!({}), Duration::from_secs(30)).await }

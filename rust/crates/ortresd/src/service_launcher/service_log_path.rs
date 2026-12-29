@@ -17,17 +17,30 @@ use crate::cloud::service_protocol::{
     service_unit_log_path_of,
 };
 use crate::no_copy_on_write::{is_no_copy_on_write, mark_no_copy_on_write};
+use crate::provider::antigravity_installation::free_space::read_disk;
 
 pub type ProbeFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
-/// `BackupSpaceProbe`. `read_free_bytes` has no Rust default yet: reading
-/// `statfs` needs a platform helper (see the X480 breakdown).
+/// `BackupSpaceProbe`. The default reads nothing; [`BackupSpaceProbe::of_host`] does.
 #[derive(Clone, Default)]
 pub struct BackupSpaceProbe {
     pub read_free_bytes:
         Option<Arc<dyn Fn(String) -> ProbeFuture<Result<u64, std::io::Error>> + Send + Sync>>,
     pub can_clone:
         Option<Arc<dyn Fn(String, String) -> ProbeFuture<Result<bool, String>> + Send + Sync>>,
+}
+
+impl BackupSpaceProbe {
+    pub fn of_host() -> Self {
+        Self {
+            read_free_bytes: Some(Arc::new(|folder| {
+                let free = read_disk(Path::new(&folder)).map(|(_, free)| free);
+                let free = free.ok_or_else(|| std::io::Error::other("the free space is not known"));
+                Box::pin(std::future::ready(free))
+            })),
+            can_clone: None,
+        }
+    }
 }
 
 pub const DB_FILE_SUFFIXES: [&str; 3] = ["", "-wal", "-shm"];

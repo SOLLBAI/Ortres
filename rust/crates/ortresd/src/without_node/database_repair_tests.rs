@@ -166,28 +166,6 @@ async fn repairs_once_when_asked_and_only_a_database_that_nothing_has_open() {
     assert_eq!(auto_vacuum(&path), 2);
 }
 
-#[tokio::test]
-async fn repairs_by_hand_only_the_home_it_was_given() {
-    let home = tempfile::tempdir().unwrap();
-    let base_dir = home.path().to_str().unwrap().to_owned();
-    let run = |arguments: &[&str]| {
-        let arguments: Vec<String> = arguments.iter().map(|it| (*it).to_owned()).collect();
-        doctor(arguments.into_iter())
-    };
-    let refused = run(&[]).await.unwrap_err().to_string();
-    assert!(refused.starts_with("usage: "), "{refused}");
-    let refused = run(&["--base-dir", &base_dir]).await.unwrap_err();
-    assert!(refused.to_string().contains("no database"), "{refused}");
-    assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 0);
-
-    let state_dir = home.path().join("userdata");
-    std::fs::create_dir(&state_dir).unwrap();
-    let path = state_dir.join("statev2.sqlite");
-    drop(seeded(&path, &[]));
-    run(&["--base-dir", &base_dir]).await.unwrap();
-    assert_eq!(auto_vacuum(&path), 2);
-}
-
 #[test]
 fn names_a_command_that_this_machine_has() {
     assert_eq!(

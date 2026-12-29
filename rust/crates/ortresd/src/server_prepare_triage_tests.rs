@@ -124,7 +124,7 @@ async fn answers_and_writes_like_node_in_the_recorded_cases() {
 
         assert!(takes(case["payload"].clone()), "{name}");
         let input = read_input(&case["payload"]).unwrap();
-        let answer = prepare(&triage, &input).await.unwrap();
+        let answer = prepare(&triage, &input, false).await.unwrap();
 
         let sessions = base.join("userdata").join("triage");
         let session = std::fs::read_dir(sessions)
@@ -163,7 +163,7 @@ async fn names_the_server_log_only_without_node() {
 
     let triage = make(&node, "no-such-git").await.unwrap();
     let input = read_input(&json!({ "client": {} })).unwrap();
-    prepare(&triage, &input).await.unwrap();
+    prepare(&triage, &input, true).await.unwrap();
 
     let sessions = std::fs::read_dir(base.join("userdata").join("triage")).unwrap();
     let session = sessions.last().unwrap().unwrap().path();
@@ -221,8 +221,16 @@ async fn hands_back_when_the_session_cannot_be_written() {
     std::fs::write(root.path().join("userdata"), "a file").unwrap();
     let triage = triage_in(root.path(), git_over("abc", false)).await;
     let input = read_input(&json!({ "client": {} })).unwrap();
-    let Err(Failure::Die(defect)) = prepare(&triage, &input).await else {
+    let Err(Failure::Die(defect)) = prepare(&triage, &input, false).await else {
         panic!("expected a hand-back");
     };
     assert_eq!(defect["_tag"], "OrtresdDefer");
+
+    let Err(Failure::Fail(error)) = prepare(&triage, &input, true).await else {
+        panic!("expected the error of the contract");
+    };
+    assert_eq!(error["_tag"], "ServerPrepareTriageError");
+    let folder = root.path().join("userdata").join("triage");
+    let cause = error["cause"].as_str().unwrap();
+    assert!(cause.starts_with(folder.to_str().unwrap()), "{cause}");
 }

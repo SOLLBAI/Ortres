@@ -208,12 +208,18 @@ const record = Effect.fn("record")(function* (recorded: ForgeCase) {
 
 const order = (call: Json) => JSON.stringify([call.command, call.args, call.method, call.url]);
 
+const servedHosts = ["bitbucket.org", "git.example.test", "github.com", "source.tanstack.com"];
+
 const describe = Effect.gen(function* () {
   const { pullRequests } = yield* forge.driver.make;
   const provider = pullRequests as unknown as Json;
   return {
     capabilities: wire(provider.capabilities),
     unavailableRequirement: wire(provider.unavailableRequirement),
+    readsPublicHostWithoutCheckout: provider.readsPublicHostWithoutCheckout === true,
+    servesHost: Object.fromEntries(
+      servedHosts.map((host) => [host, pullRequests?.servesHost?.(host) ?? true]),
+    ),
     methods: Object.keys(provider)
       .filter((key) => typeof provider[key] === "function")
       .toSorted(),

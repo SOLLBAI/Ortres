@@ -15,9 +15,10 @@ use super::service_log_path::{
 };
 use super::{join_path, runtime_paths};
 use crate::cloud::service_protocol::{
-    PendingServiceUpdate, SERVICE_LAUNCHER_LOCK_FILE, SERVICE_LAUNCHER_PROTOCOL,
-    SERVICE_SERVING_LOCK_FILE, SERVICE_STATE_FILE, ServiceState, ServiceUpdateRecord,
-    parse_legacy_service_state, parse_service_state,
+    AUTH_LOCK_FILE, ORCHESTRATION_LOCK_FILE, ORTRESD_LOCK_FILE, PendingServiceUpdate,
+    SERVICE_LAUNCHER_LOCK_FILE, SERVICE_LAUNCHER_PROTOCOL, SERVICE_SERVING_LOCK_FILE,
+    SERVICE_STATE_FILE, ServiceState, ServiceUpdateRecord, parse_legacy_service_state,
+    parse_service_state,
 };
 
 /// `restoreMarkerPath`.
@@ -96,6 +97,42 @@ pub async fn restore_target(path: &str) -> Result<String, String> {
     Err(format!("Too many symbolic links resolving {path}."))
 }
 
+/// A WAL that stays would be applied to the restored database.
+async fn remove_if_present(path: &str) -> Result<(), String> {
+    match tokio::fs::remove_file(path).await {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("Could not remove {path}: {error}"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// `waitForOrtresdExit`: the ortresd of a Node server can outlive that server for a moment.
+pub async fn wait_for_ortresd_exit(
+    db_path: &str,
+    limit: std::time::Duration,
+) -> Result<(), String> {
+    let folder = dirname(db_path);
+    let locks = [ORTRESD_LOCK_FILE, ORCHESTRATION_LOCK_FILE, AUTH_LOCK_FILE];
+    let locks = locks.map(|file| join_path(&[&folder, file]));
+    let deadline = std::time::Instant::now() + limit;
+    loop {
+        let mut is_held = false;
+        for lock in &locks {
+            is_held |= service_launcher_is_running(lock)?;
+        }
+        if !is_held {
+            return Ok(());
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(
+                "The Rust server of the stopped Ortres server still uses the database.".to_owned(),
+            );
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
 /// `restoreDatabaseBackup`.
 pub async fn restore_database_backup(
     base_dir: &str,
@@ -118,7 +155,7 @@ pub async fn restore_database_backup(
             format!("{main_target}{suffix}")
         };
         if live_path != format!("{}{suffix}", pending.db_path) {
-            let _ = tokio::fs::remove_file(format!("{}{suffix}", pending.db_path)).await;
+            remove_if_present(&format!("{}{suffix}", pending.db_path)).await?;
         }
         let source = database_backup_file(&backup_dir, suffix);
         if path_exists(&source)
@@ -133,7 +170,7 @@ pub async fn restore_database_backup(
                 directories.push(directory);
             }
         } else {
-            let _ = tokio::fs::remove_file(&live_path).await;
+            remove_if_present(&live_path).await?;
         }
     }
     for directory in directories {
@@ -179,7 +216,7 @@ pub fn adopt_legacy_service_state(contents: &str) -> Option<ServiceState> {
     })
 }
 
-fn update_record_value(update: &ServiceUpdateRecord) -> Value {
+pub(super) fn update_record_value(update: &ServiceUpdateRecord) -> Value {
     match update {
         ServiceUpdateRecord::Pending(pending) => json!({
             "id": pending.id,

@@ -31,7 +31,7 @@ use crate::node_calls::NodeCalls;
 use crate::server_pull_request_utils::normalize_host;
 use crate::server_source_control_host::SourceControlHost;
 
-const DEFAULT_MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+pub(in crate::forge) const DEFAULT_MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 /// `fetch` gives up after this many redirects.
 const MAX_REDIRECTS: usize = 20;
 
@@ -318,7 +318,7 @@ fn classify(
 
 /// `collectUint8StreamText`: the text, whether it was cut short, and whether it is not UTF-8.
 /// Keeps draining after truncation.
-pub(super) async fn collect_uint8_stream_text(
+pub(in crate::forge) async fn collect_uint8_stream_text(
     mut stream: BoxStream<'static, Result<Vec<u8>, String>>,
     max_bytes: usize,
 ) -> Result<(String, bool, bool), String> {
@@ -341,6 +341,25 @@ pub(super) async fn collect_uint8_stream_text(
             true,
         ),
     })
+}
+
+/// The first 8 MB of an answer's text as `fetch` decodes it, and whether there was more. What is
+/// over is left unread, since it may never end.
+pub(in crate::forge) async fn read_limited_text(
+    mut stream: BoxStream<'static, Result<Vec<u8>, String>>,
+) -> Result<(String, bool), String> {
+    let mut bytes: Vec<u8> = Vec::new();
+    while bytes.len() <= DEFAULT_MAX_RESPONSE_BYTES
+        && let Some(chunk) = stream.next().await
+    {
+        bytes.extend_from_slice(&chunk?);
+    }
+    let truncated = bytes.len() > DEFAULT_MAX_RESPONSE_BYTES;
+    bytes.truncate(DEFAULT_MAX_RESPONSE_BYTES);
+    let text = String::from_utf8_lossy(&bytes);
+    // `TextDecoder` drops a byte order mark.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned();
+    Ok((text, truncated))
 }
 
 pub struct GitHubRest {

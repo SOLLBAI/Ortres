@@ -128,6 +128,13 @@ async fn an_installed_service_stays_as_it_is() {
         told,
         format!("Ortres service is already installed with t3@{version} ({program}).")
     );
+    let updated = told_by(&harness, &machine, "update").await.unwrap();
+    assert_eq!(
+        updated,
+        format!(
+            "`t3 service update` is deprecated: run `t3 update` to move to a newer release, or `t3 service install` to repair the service. Repairing now.\nOrtres service is already using t3@{version} ({program})."
+        )
+    );
     let commands = harness.manager_commands();
     assert!(!commands.iter().any(|line| line.contains(" stop ")));
 }
@@ -151,6 +158,35 @@ async fn a_new_service_keeps_to_this_machine_unless_it_was_told_otherwise() {
         keep_to_this_machine(&home).await.unwrap();
         assert_eq!(read(&path.to_string_lossy()), after);
     }
+}
+
+/// The cases of apps/server/src/cli/up.test.ts.
+#[test]
+fn rewrites_only_the_named_entries() {
+    let before = "# my settings\nORTRES_PORT=4000\nexport ORTRES_LAN=0\nORTRES_LAN=1\n";
+    assert_eq!(
+        upsert_service_env(
+            before,
+            &[("ORTRES_LAN", Some("true")), ("ORTRES_HOST", None)]
+        ),
+        "# my settings\nORTRES_PORT=4000\nORTRES_LAN=true\n"
+    );
+    assert_eq!(
+        upsert_service_env(before, &[("ORTRES_LAN", None)]),
+        "# my settings\nORTRES_PORT=4000\n"
+    );
+    let closed = |before: &str| upsert_service_env(before, &[("ORTRES_LAN", Some("false"))]);
+    assert_eq!(closed(""), "ORTRES_LAN=false\n");
+    assert_eq!(
+        closed("ORTRES_LAN=\"a\nb\"\nCUSTOM=\"x\nORTRES_LAN=y\"\nORTRES_LAN=true\n"),
+        "ORTRES_LAN=false\nCUSTOM=\"x\nORTRES_LAN=y\"\n"
+    );
+    assert_eq!(
+        closed("ORTRES_LAN=\u{a0}\"unused\nCUSTOM=keep\nEND=\"\nORTRES_LAN=true\n"),
+        "ORTRES_LAN=false\nCUSTOM=keep\nEND=\"\n"
+    );
+    let long = format!("CUSTOM=\"{}\"\n", "\n".repeat(130_000));
+    assert!(closed(&format!("{long}ORTRES_LAN=true\n")) == format!("{long}ORTRES_LAN=false\n"));
 }
 
 #[test]

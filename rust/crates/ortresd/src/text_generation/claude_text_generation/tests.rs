@@ -746,7 +746,7 @@ fn encodes_base64_with_padding() {
 #[tokio::test]
 async fn names_a_missing_claude_cli() {
     let cause = json!({
-        "reason": { "_tag": "NotFound" },
+        "reason": { "_tag": "NotFound", "module": "ChildProcess" },
         "message": "NotFound: ChildProcess.spawn (claude -p): missing",
     });
     let error = cli_failure(
@@ -758,6 +758,14 @@ async fn names_a_missing_claude_cli() {
     assert_eq!(
         error.detail,
         "Claude CLI (`claude`) is required but not available on PATH."
+    );
+    let cause = json!({
+        "reason": { "_tag": "NotFound", "module": "FileSystem" },
+        "message": "NotFound: FileSystem.access (/gone)",
+    });
+    assert_eq!(
+        process_failure_message("claude", &cause),
+        "NotFound: FileSystem.access (/gone)"
     );
 }
 

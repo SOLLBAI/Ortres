@@ -99,6 +99,14 @@ export const WITHOUT_NODE_STATES = {
   "workflow-flow": fails(JAVASCRIPT_BODIES, /the workflow definition to load/),
   "workflow-definitions": fails(JAVASCRIPT_BODIES, /workflows\.|definition/),
   "tasks-and-team": runs,
+  "command-project": runs,
+  "command-thread": runs,
+  "command-theme": runs,
+  "command-status": runs,
+  "command-pair": runs,
+  "command-environment": runs,
+  "command-install": runs,
+  "start-moves-old-home": runs,
 };
 
 /** The flows without a line and the lines without a flow, each in words. */

@@ -20,8 +20,8 @@ Run Node with no sidecar and with `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDAT
 `CODEX_HOME` pointed into the temporary directory, so no real home file is read:
 
 ```sh
-node apps/server/src/bin.ts --base-dir "$tmp/base" --port 38981 --no-browser &
-node apps/server/src/bin.ts auth session issue --base-dir "$tmp/base" --token-only > "$tmp/token"
+node rust/tools/scenarios/closed-server.mjs --base-dir "$tmp/base" --port 38981 --no-browser &
+node rust/tools/scenarios/closed-server.mjs auth session issue --base-dir "$tmp/base" --token-only > "$tmp/token"
 node rust/fixtures/golden/server.getSettings/record.mjs --url http://127.0.0.1:38981 \
   --token-file "$tmp/token" --fixture <name> --out node.ndjson
 cp "$tmp/base/userdata/settings.json" fixtures/<name>/settings.after.json

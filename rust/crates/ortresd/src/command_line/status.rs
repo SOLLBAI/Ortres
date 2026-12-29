@@ -8,9 +8,11 @@ use super::Failure;
 use super::auth::json_text;
 use super::home::{Home, Host, version};
 use super::parse::{Invocation, boolean};
-use super::service::Machine;
+use super::service::{Machine, command};
 use crate::auth_server_secret_store::ServerSecretStore;
-use crate::cloud::boot_service::boot_service_unit_path::format_boot_service_base_dir_option;
+use crate::cloud::boot_service::boot_service_unit_path::{
+    BootServiceStatus, format_boot_service_base_dir_option,
+};
 use crate::cloud::config::CLOUD_LINK_REVOKED;
 use crate::cloud::link_state::{DesiredLink, LinkState};
 use crate::cloud::public_config::PublicConfig;
@@ -43,7 +45,7 @@ impl Setup {
         self.is_installed && self.other_base_dir.is_none()
     }
 
-    fn is_lan_on(&self) -> bool {
+    pub fn is_lan_on(&self) -> bool {
         self.lan.unwrap_or_else(|| self.serves_this_home())
     }
 
@@ -72,9 +74,18 @@ impl Setup {
     }
 
     pub fn text(&self, hints: &Hints) -> String {
+        let setup = self.lines(hints);
+        if self.other_base_dir.is_some() {
+            return format!("This machine\n{setup}");
+        }
+        format!("This machine\n{setup}\n\nChange access: `{}`.", hints.up)
+    }
+
+    /// `formatSetup`.
+    pub fn lines(&self, hints: &Hints) -> String {
         if let Some(other) = &self.other_base_dir {
             return format!(
-                "This machine\n  {:15}installed for another T3 home · {other}\n\nPass `{}` to manage it.",
+                "  {:15}installed for another T3 home · {other}\n\nPass `{}` to manage it.",
                 "Service",
                 format_boot_service_base_dir_option(other)
             );
@@ -121,25 +132,44 @@ impl Setup {
                 hints.up_no_lan
             ));
         }
-        let mut lines = vec!["This machine".to_owned()];
         let rows = rows.into_iter();
-        lines.extend(rows.map(|(label, value)| format!("  {label:15}{value}")));
+        let rows = rows.map(|(label, value)| format!("  {label:15}{value}"));
+        let mut lines: Vec<String> = rows.collect();
         if !notes.is_empty() {
             lines.push(String::new());
             lines.extend(notes);
         }
-        lines.extend([String::new(), format!("Change access: `{}`.", hints.up)]);
         lines.join("\n")
     }
 }
 
-async fn read_service(home: &Home, setup: &mut Setup) -> Result<(), Failure> {
-    let status = Machine::of_process(home).await.status().await?;
-    setup.is_supported = status.supported;
-    setup.is_installed = status.installed;
-    setup.installed_version = status.installed_version;
-    setup.other_base_dir = status.other_base_dir;
-    Ok(())
+/// `readSetup`. `has_connect` is for a build with Ortres Connect.
+pub async fn read(
+    home: &Home,
+    service: &BootServiceStatus,
+    has_connect: bool,
+) -> Result<Setup, Failure> {
+    let mut setup = Setup {
+        is_supported: service.supported,
+        is_installed: service.installed,
+        installed_version: service.installed_version.clone(),
+        other_base_dir: service.other_base_dir.clone(),
+        ..Setup::default()
+    };
+    read_network(home, &mut setup).await?;
+    if has_connect {
+        read_connect(home, &mut setup)?;
+    }
+    Ok(setup)
+}
+
+pub fn hints(invocation: &Invocation, host: &Host) -> Hints {
+    let command = |name: &str, more: &[&str]| command(invocation, host, name, more);
+    Hints {
+        up: command("up", &[]),
+        up_no_lan: command("up", &["--no-lan"]),
+        connect: command("connect", &[]),
+    }
 }
 
 async fn read_network(home: &Home, setup: &mut Setup) -> Result<(), Failure> {
@@ -160,9 +190,6 @@ async fn read_network(home: &Home, setup: &mut Setup) -> Result<(), Failure> {
 }
 
 fn read_connect(home: &Home, setup: &mut Setup) -> Result<(), Failure> {
-    if !PublicConfig::of_server().is_complete {
-        return Ok(());
-    }
     setup.connect = Some(false);
     // Opening the store would make the folder.
     if !home.secrets_dir().is_dir() {
@@ -184,27 +211,15 @@ fn read_connect(home: &Home, setup: &mut Setup) -> Result<(), Failure> {
 }
 
 pub async fn run(invocation: &Invocation, host: &Host) -> Result<(), Failure> {
-    let given = invocation.flag("base-dir");
-    let home = Home::find(host, given)?;
-    let mut setup = Setup::default();
-    read_service(&home, &mut setup).await?;
-    read_network(&home, &mut setup).await?;
-    read_connect(&home, &mut setup)?;
+    let home = Home::find(host, invocation.flag("base-dir"))?;
+    let service = Machine::of_process(&home).await.status().await?;
+    let has_connect = PublicConfig::of_server().is_complete;
+    let setup = read(&home, &service, has_connect).await?;
     if invocation.is_on("json") {
         println!("{}", json_text(&setup.json()).trim_end());
         return Ok(());
     }
-    let command = |name: &str, more: &[&str]| {
-        let mut args = given.map_or_else(Vec::new, |folder| vec!["--base-dir", folder]);
-        args.extend(more);
-        host.command(name, &args)
-    };
-    let hints = Hints {
-        up: command("up", &[]),
-        up_no_lan: command("up", &["--no-lan"]),
-        connect: command("connect", &[]),
-    };
-    println!("{}", setup.text(&hints));
+    println!("{}", setup.text(&hints(invocation, host)));
     Ok(())
 }
 

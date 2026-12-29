@@ -169,7 +169,8 @@ impl Machine {
             state_dir: &self.state_dir,
             allow_downgrade: false,
         };
-        self.service.take_over(&self.system, newcomer).await
+        let taken = self.service.take_over(&self.system, newcomer).await;
+        taken.map_err(|error| error.reason)
     }
 
     fn is_stopped(&self) -> bool {

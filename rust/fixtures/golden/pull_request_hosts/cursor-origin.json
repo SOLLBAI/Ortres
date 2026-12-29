@@ -23,6 +23,13 @@
       }
     },
     "unavailableRequirement": null,
+    "readsPublicHostWithoutCheckout": false,
+    "servesHost": {
+      "bitbucket.org": true,
+      "git.example.test": true,
+      "github.com": true,
+      "source.tanstack.com": true
+    },
     "methods": [
       "comment",
       "getChangeRequest",

@@ -85,6 +85,10 @@ pub fn triage_source_cache_dir(base_dir: &str) -> String {
     join(base_dir, "source")
 }
 
+fn naming(path: &str) -> impl FnOnce(std::io::Error) -> std::io::Error {
+    move |error| std::io::Error::new(error.kind(), format!("{path}: {error}"))
+}
+
 /// Writes `context.md` and the playbook prompt into a fresh `<stateDir>/triage/<time>`
 /// folder. Both `t3 triage` and the in-app entry point start from these files.
 pub fn write_triage_session(
@@ -100,7 +104,7 @@ pub fn write_triage_session(
         .join(&session_name)
         .to_string_lossy()
         .into_owned();
-    std::fs::create_dir_all(&session_dir)?;
+    std::fs::create_dir_all(&session_dir).map_err(naming(&session_dir))?;
 
     let context_file_path = join(&session_dir, "context.md");
     let context = build_triage_context(&TriageContextInput {
@@ -131,13 +135,14 @@ pub fn write_triage_session(
             source_cache_dir: triage_source_cache_dir(&input.base_dir),
         },
     });
-    std::fs::write(&context_file_path, context)?;
+    std::fs::write(&context_file_path, context).map_err(naming(&context_file_path))?;
 
     let prompt_file_path = join(&session_dir, TRIAGE_PROMPT_FILE_NAME);
     std::fs::write(
         &prompt_file_path,
         build_triage_seed_prompt(&context_file_path, &input.entry),
-    )?;
+    )
+    .map_err(naming(&prompt_file_path))?;
 
     Ok(WriteTriageSessionResult {
         session_dir,

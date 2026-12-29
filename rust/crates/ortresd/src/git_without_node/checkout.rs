@@ -83,7 +83,7 @@ impl Server {
     /// says so itself.
     pub(super) async fn checkout_idle(&self, input: &Value) -> Answer {
         let sql = self.inputs.tables.reader().await;
-        let sql = sql.ok_or("The database is not ready")?;
+        let sql = sql.ok_or("The server's database could not be read.")?;
         let projects = sql.read(|connection| list_shells(connection, None)).await;
         let read = |options: ShellRowOptions| {
             let sql = sql.clone();

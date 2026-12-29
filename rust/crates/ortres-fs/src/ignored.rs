@@ -8,6 +8,7 @@ use std::fs;
 use ortres_paths::expand_home_path;
 use serde_json::{Map, Value};
 
+use crate::collation::alone;
 use crate::metadata::namespaced_path;
 use crate::read_file::{is_plain_root, resolve_absolute, separator};
 
@@ -57,6 +58,9 @@ pub fn select(stdout: &str, query: &str, root: &str) -> Option<Value> {
     for path in paths.iter().take(IGNORED_FILES_LIMIT) {
         // `ProjectIgnoredFile.path` is trimmed; Node's schema would rewrite or refuse these.
         if path.starts_with(char::is_whitespace) || path.ends_with(char::is_whitespace) {
+            if alone() {
+                continue;
+            }
             return None;
         }
         let joined = format!(

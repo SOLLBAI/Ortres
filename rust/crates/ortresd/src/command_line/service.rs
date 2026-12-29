@@ -2,12 +2,14 @@
 //! install takes the place of a service that runs Node, or puts that one back. `protect` is in
 //! `service_protection`.
 
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use futures::future::BoxFuture;
 use ortres_shared::host_process;
+use regex::Regex;
 use serde_json::json;
 
 use super::Failure;
@@ -15,13 +17,16 @@ use super::home::{Home, Host, version};
 use super::pair::is_server;
 use super::parse::Invocation;
 use super::running_server::http_client;
+use super::served_home;
 use super::service_protection::{Protection, Protector};
 use crate::auth::owner::opens_alone;
 use crate::cloud::boot_service::boot_service_unit_path::{
     BootService, BootServiceInput, BootServiceRestart, BootServiceStatus,
     format_boot_service_base_dir_option, format_boot_service_problem,
 };
-use crate::cloud::boot_service::takeover::{Newcomer, System, context_of, told};
+use crate::cloud::boot_service::takeover::{
+    Newcomer, NotTaken, System, TakenOver, context_of, told,
+};
 use crate::cloud::boot_service::with_stopped;
 use crate::cloud::service_protocol::{SERVICE_ENV_FILE, compare_exact_service_versions};
 use crate::process::node_child_process_spawner::NodeChildProcessSpawner;
@@ -30,6 +35,7 @@ use crate::process_runner::{
 };
 use crate::service_launcher::service_log_path::read_service_environment;
 
+const SERVICE_ENV_KEY: &str = r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=";
 const NOT_INSTALLED: &str = "Ortres service is not installed.";
 
 /// This machine. In a test of this crate it runs nothing.
@@ -84,7 +90,7 @@ impl System for ThisSystem {
         const DETACHED_PROCESS: u32 = 0x8;
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x200;
         let system = |name: &str| {
-            let variable = |name: &str| host_process::environment_value(name);
+            let variable = |name: &str| std::env::var(name).ok();
             ortres_shared::windows_system::windows_system32_path(&variable, name)
         };
         let ping = PathBuf::from(system("ping.exe"));
@@ -159,86 +165,180 @@ pub fn other_home_text(other: &str, done: &str, to_do: &str) -> String {
     )
 }
 
+/// `upsertServiceEnv`: sets entries of `service.env`, or removes those without a value, and keeps
+/// every other line as it was written.
+fn upsert_service_env(contents: &str, entries: &[(&str, Option<&str>)]) -> String {
+    static KEY: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(SERVICE_ENV_KEY).ok());
+    let source: Vec<&str> = contents.split('\n').collect();
+    let mut written = Vec::new();
+    let mut lines: Vec<String> = Vec::new();
+    let (mut index, mut offset) = (0, 0);
+    while let Some(line) = source.get(index) {
+        let found = KEY.as_ref().and_then(|pattern| pattern.captures(line));
+        let mut end = index + 1;
+        if let Some(found) = &found {
+            // A quoted value runs to its closing quote, also over lines.
+            let value = line[found[0].len()..].trim_start_matches([' ', '\t', '\r']);
+            let quote = value.chars().next();
+            let after = &contents[offset + line.len()..];
+            if let Some(quote) = quote.filter(|quote| "\"'`".contains(*quote))
+                && !value[1..].contains(quote)
+                && let Some(closing) = after.find(quote)
+            {
+                end += after[..closing].matches('\n').count();
+            }
+        }
+        let span = source[index..end].join("\n");
+        offset += span.len() + 1;
+        index = end;
+        let key = found.as_ref().map(|found| &found[1]);
+        let entry = entries.iter().find(|(name, _)| Some(*name) == key);
+        match entry {
+            None => lines.push(span),
+            Some((key, Some(value))) if !written.contains(key) => {
+                written.push(*key);
+                lines.push(format!("{key}={value}"));
+            }
+            Some(_) => {}
+        }
+    }
+    while lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    for (key, value) in entries {
+        if let Some(value) = value.filter(|_| !written.contains(key)) {
+            lines.push(format!("{key}={value}"));
+        }
+    }
+    if lines.is_empty() {
+        return String::new();
+    }
+    lines.join("\n") + "\n"
+}
+
+/// `writeServiceEnv`.
+pub fn write_service_env(home: &Home, entries: &[(&str, Option<&str>)]) -> Result<(), Failure> {
+    let path = home.base_dir.join(SERVICE_ENV_FILE);
+    let current = match std::fs::read_to_string(&path) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == ErrorKind::NotFound => String::new(),
+        Err(error) => {
+            let error = format!("Could not read {}: {error}", path.display());
+            return Err(Failure::from(error));
+        }
+    };
+    let next = upsert_service_env(&current, entries);
+    if next == current {
+        return Ok(());
+    }
+    std::fs::create_dir_all(&home.base_dir)
+        .and_then(|()| std::fs::write(&path, next))
+        .map_err(|error| Failure::from(format!("Could not write {}: {error}", path.display())))
+}
+
 /// A new service listens on this machine only, until somebody opens the local network.
 async fn keep_to_this_machine(home: &Home) -> Result<(), Failure> {
     let base_dir = home.base_dir.to_string_lossy();
     let set = read_service_environment(&base_dir, &[]).await?;
-    if set
-        .iter()
-        .any(|(name, _)| name == "ORTRES_LAN" || name == "ORTRES_HOST")
-    {
+    let mut names = set.iter().map(|(name, _)| name.as_str());
+    if names.any(|name| matches!(name, "ORTRES_LAN" | "ORTRES_HOST")) {
         return Ok(());
     }
-    let path = home.base_dir.join(SERVICE_ENV_FILE);
-    let mut contents = if path.exists() {
-        std::fs::read_to_string(&path).map_err(|error| error.to_string())?
-    } else {
-        String::new()
-    };
-    contents.truncate(contents.trim_end_matches('\n').len());
-    if !contents.is_empty() {
-        contents.push('\n');
-    }
-    contents.push_str("ORTRES_LAN=false\n");
-    std::fs::create_dir_all(&home.base_dir)
-        .and_then(|()| std::fs::write(&path, contents))
-        .map_err(|error| Failure::from(format!("Could not write {}: {error}", path.display())))
+    write_service_env(home, &[("ORTRES_LAN", Some("false"))])
 }
 
-async fn install(
-    invocation: &Invocation,
-    host: &Host,
-    home: &Home,
-    machine: &Machine,
-) -> Result<String, Failure> {
-    if !machine.signs_in {
-        return Err(Failure::from(
-            "This version cannot sign anybody in without Node, so it does not become the service. Nothing was changed.".to_owned(),
-        ));
+pub const SIGNS_NOBODY_IN: &str = "This version cannot sign anybody in without Node, so it does not become the service. Nothing was changed.";
+
+impl Machine {
+    /// Whether the service is this program, as it should be.
+    pub fn is_current(&self, status: &BootServiceStatus) -> bool {
+        status.current && status.other_base_dir.is_none() && self.service.has_program(&self.program)
     }
-    let status = machine.status().await?;
-    let version = version();
-    if status.current
-        && status.other_base_dir.is_none()
-        && machine.service.has_program(&machine.program)
-    {
-        return Ok(format!(
-            "Ortres service is already installed with t3@{version} ({}).",
-            machine.program.display()
-        ));
+
+    /// `reconcileService`: what it did, or `None` when the service is this program already.
+    pub async fn reconcile(
+        &self,
+        home: &Home,
+        allow_downgrade: bool,
+    ) -> Result<Option<TakenOver>, NotTaken> {
+        if !self.signs_in {
+            return Err(SIGNS_NOBODY_IN.to_owned().into());
+        }
+        let status = self.status().await.map_err(|Failure(error)| error)?;
+        if self.is_current(&status) {
+            return Ok(None);
+        }
+        if status.supported && !status.installed {
+            let kept = keep_to_this_machine(home).await;
+            kept.map_err(|Failure(error)| error)?;
+        }
+        let newcomer = Newcomer {
+            program: &self.program,
+            state_dir: &home.state_dir,
+            allow_downgrade,
+        };
+        self.service
+            .take_over(&self.system, newcomer)
+            .await
+            .map(Some)
     }
-    if status.supported && !status.installed {
-        keep_to_this_machine(home).await?;
-    }
-    let newcomer = Newcomer {
-        program: &machine.program,
-        state_dir: &home.state_dir,
-        allow_downgrade: invocation.is_on("allow-downgrade"),
-    };
-    let taken = machine.service.take_over(&machine.system, newcomer).await?;
+}
+
+/// `formatServiceChange`.
+pub fn change_text(taken: &TakenOver) -> String {
     let what = if taken.was_installed {
         "updated"
     } else {
         "installed"
     };
     let mut lines = vec![
-        format!("Service {what} · t3@{version}"),
+        format!("Service {what} · t3@{}", version()),
         format!("Log: {}", taken.log_path),
     ];
-    if let Some(backup) = taken.backup {
+    if let Some(backup) = &taken.backup {
         lines.push(format!("The database as it was before: {backup}"));
     }
-    if !taken.was_installed {
-        let up = command(invocation, host, "up", &[]);
-        lines.push(format!(
-            "Run `{up}` to choose how your other devices reach it."
-        ));
-    }
-    Ok(lines.join("\n"))
+    lines.join("\n")
+}
+
+/// Also `service update`, which Node keeps for those who knew it.
+async fn install(
+    invocation: &Invocation,
+    host: &Host,
+    home: &Home,
+    machine: &Machine,
+) -> Result<String, Failure> {
+    let is_update = invocation.path[1..] == ["update"];
+    let deprecated = if is_update {
+        "`t3 service update` is deprecated: run `t3 update` to move to a newer release, or `t3 service install` to repair the service. Repairing now.\n"
+    } else {
+        ""
+    };
+    let taken = machine
+        .reconcile(home, invocation.is_on("allow-downgrade"))
+        .await
+        .map_err(|error| Failure(format!("{deprecated}{}", error.reason)))?;
+    let text = match taken {
+        None => format!(
+            "Ortres service is already {} t3@{} ({}).",
+            if is_update { "using" } else { "installed with" },
+            version(),
+            machine.program.display()
+        ),
+        Some(taken) if taken.was_installed || is_update => change_text(&taken),
+        Some(taken) => {
+            let up = command(invocation, host, "up", &[]);
+            format!(
+                "{}\nRun `{up}` to choose how your other devices reach it.",
+                change_text(&taken)
+            )
+        }
+    };
+    Ok(format!("{deprecated}{text}"))
 }
 
 /// Named for the same home.
-fn command(invocation: &Invocation, host: &Host, name: &str, more: &[&str]) -> String {
+pub fn command(invocation: &Invocation, host: &Host, name: &str, more: &[&str]) -> String {
     let mut args = invocation
         .flag("base-dir")
         .map_or_else(Vec::new, |folder| vec!["--base-dir", folder]);
@@ -377,7 +477,7 @@ pub async fn answer(
     machine: &Machine,
 ) -> Result<String, Failure> {
     match invocation.path[..] {
-        [_, "install"] => install(invocation, host, home, machine).await,
+        [_, "install" | "update"] => install(invocation, host, home, machine).await,
         [_, "restart"] => restart(machine).await,
         [_, "stop"] => stop(invocation, host, machine).await,
         [_, "start"] => start(machine).await,
@@ -403,7 +503,11 @@ pub async fn answer(
 }
 
 pub async fn run(invocation: &Invocation, host: &Host) -> Result<(), Failure> {
-    let home = Home::find(host, invocation.flag("base-dir"))?;
+    let home = if invocation.path == ["service", "install"] {
+        served_home::find(invocation, host).await?
+    } else {
+        Home::find(host, invocation.flag("base-dir"))?
+    };
     let machine = Machine::of_process(&home).await;
     println!("{}", answer(invocation, host, &home, &machine).await?);
     Ok(())

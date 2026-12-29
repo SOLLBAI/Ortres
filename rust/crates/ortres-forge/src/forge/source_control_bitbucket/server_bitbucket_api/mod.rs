@@ -20,6 +20,8 @@ use crate::settings_secret_value::SettingsSecretUnresolvedError;
 pub const DEFAULT_API_BASE_URL: &str = "https://api.bitbucket.org/2.0";
 pub const DEFAULT_MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_REDIRECTS: u32 = 3;
+/// The cause of an answer over the limit.
+const TOO_LARGE: &str = "Bitbucket sent a response too large to read.";
 pub const BITBUCKET_API_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// A sweep over many branches would otherwise reach Bitbucket as one burst of lookups.
 pub const CONCURRENCY: usize = 4;
@@ -182,6 +184,9 @@ impl BitbucketApiError {
             Self::BitbucketResponseError { status, .. }
             | Self::BitbucketResponseBodyReadError { status, .. } => {
                 format!("Bitbucket returned HTTP {status}.")
+            }
+            Self::BitbucketResponseDecodeError { cause, .. } if cause["message"] == TOO_LARGE => {
+                TOO_LARGE.to_string()
             }
             Self::BitbucketResponseDecodeError { .. } => {
                 "Bitbucket returned invalid JSON for the requested resource.".to_string()

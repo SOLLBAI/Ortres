@@ -11,6 +11,7 @@ use crate::git::{Collect, collect};
 use crate::ignore_patterns::IgnoreDecision;
 use fff_search::SharedFilePicker;
 use fff_search::grep::{GrepMode, GrepSearchOptions, parse_grep_query};
+use ortres_fs::collation::alone;
 use regex::{Regex, RegexBuilder};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -181,17 +182,16 @@ pub fn parse_input(payload: &Value) -> Option<ContentInput> {
 }
 
 pub fn to_json(contents: &Contents) -> Option<Value> {
+    let is_padded =
+        |found: &ContentMatch| found.path.is_empty() || js_trim(&found.path) != found.path;
     // `path` is trimmed on encode; Node would rewrite or refuse these.
-    if contents
-        .matches
-        .iter()
-        .any(|found| found.path.is_empty() || js_trim(&found.path) != found.path)
-    {
+    if !alone() && contents.matches.iter().any(is_padded) {
         return None;
     }
     let matches: Vec<Value> = contents
         .matches
         .iter()
+        .filter(|found| !is_padded(found))
         .map(|found| {
             let ranges: Vec<Value> = found
                 .ranges
@@ -221,7 +221,8 @@ pub async fn search(
     input: &ContentInput,
 ) -> Option<Contents> {
     // Rust runs no git with an inherited git config, where Node still would.
-    if std::env::vars_os().any(|(key, _)| key.eq_ignore_ascii_case("GIT_CONFIG_COUNT")) {
+    if !alone() && std::env::vars_os().any(|(key, _)| key.eq_ignore_ascii_case("GIT_CONFIG_COUNT"))
+    {
         return None;
     }
     let (cwd, home) = (input.cwd.clone(), home.to_string());
@@ -496,7 +497,8 @@ fn is_excluded_by_ignore_files(decider: &mut IgnoreFileDecider, path: &str) -> b
         })
 }
 
-/// `line.slice(0, CONTENT_LINE_MAX_LENGTH)`; `None` when that splits a surrogate pair.
+/// `line.slice(0, CONTENT_LINE_MAX_LENGTH)`; `None` when that splits a surrogate pair. Without
+/// Node such a line ends before the pair.
 fn cut_line(line: &str) -> Option<&str> {
     let mut units = 0;
     for (offset, c) in line.char_indices() {
@@ -505,7 +507,7 @@ fn cut_line(line: &str) -> Option<&str> {
         }
         units += c.len_utf16();
         if units > LINE_MAX_LENGTH {
-            return None;
+            return line.get(..offset).filter(|_| alone());
         }
     }
     Some(line)
@@ -649,7 +651,13 @@ fn visible_page(
         return Some(page);
     };
     if page.literal_fallback && call.file_offset > 0 {
-        return None;
+        if !alone() {
+            return None;
+        }
+        // The hits of the pages before stand.
+        page.items.clear();
+        page.next_file_offset = 0;
+        return Some(page);
     }
     let mut hidden = drop_hidden(&mut page.items, hides)?;
     while page.items.len() < call.page_limit && page.next_file_offset != 0 {
@@ -675,7 +683,7 @@ fn visible_page(
     // With only hidden hits, Node's fff finds nothing and falls back to a literal search,
     // which the hidden hits kept this one from.
     let falls_back = hidden && page.items.is_empty() && page.next_file_offset == 0;
-    if falls_back && !parse_grep_query(call.query).constraints.is_empty() {
+    if falls_back && !alone() && !parse_grep_query(call.query).constraints.is_empty() {
         return None;
     }
     Some(page)
@@ -873,7 +881,9 @@ fn page_through(
             file_offset,
             time_budget_ms: 250,
         };
-        finds_more(&call, hides, &mut grep)?;
+        if finds_more(&call, hides, &mut grep).is_none() && !alone() {
+            return None;
+        }
     }
     let truncated = matches.len() > input.limit || file_offset != 0;
     matches.truncate(input.limit);

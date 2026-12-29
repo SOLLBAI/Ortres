@@ -117,6 +117,44 @@ impl ServerClient {
     }
 }
 
+/// Signed in to the server at an origin, for no longer than the given time.
+async fn ask<T>(
+    home: &Home,
+    sign_in: &SignIn<'_>,
+    scopes: &[&str],
+    (origin, time): (&str, Duration),
+    by_server: impl AsyncFnOnce(&ServerClient) -> Result<T, Failed>,
+) -> Result<T, Failed> {
+    let client = ServerClient::sign_in(home, sign_in, origin, scopes).await?;
+    let answer = tokio::time::timeout(time, by_server(&client)).await;
+    // Its lifetime bounds a session that this cannot end.
+    let session_id = client.session_id;
+    let _ = sign_in.call(CliCall::RevokeSession { session_id }).await;
+    answer.unwrap_or(Err(Failed::Unanswered))
+}
+
+/// For what only a server that runs can do. [`Failed::NotConnected`] when there is none.
+pub async fn with_server<T>(
+    home: &Home,
+    sign_in: &SignIn<'_>,
+    scopes: &[&str],
+    time: Duration,
+    by_server: impl AsyncFnOnce(&ServerClient) -> Result<T, Failed>,
+) -> Result<T, Failed> {
+    let running = read_live_server_runtime_state(&home.runtime_state());
+    let Some(state) = running else {
+        return Err(Failed::NotConnected);
+    };
+    ask(
+        home,
+        sign_in,
+        scopes,
+        (state.origin.as_str(), time),
+        by_server,
+    )
+    .await
+}
+
 /// `changeState`. `here` runs while this process owns the home.
 pub async fn change_state<T>(
     home: &Home,
@@ -128,17 +166,13 @@ pub async fn change_state<T>(
     let state_path = home.runtime_state();
     let running = read_live_server_runtime_state(&state_path).map(|state| state.origin);
     if let Some(origin) = &running {
-        let client = ServerClient::sign_in(home, sign_in, origin, scopes).await?;
-        let answer = tokio::time::timeout(REQUEST_TIMEOUT, by_server(&client)).await;
-        // Its lifetime bounds a session that this cannot end.
-        let session_id = client.session_id;
-        let _ = sign_in.call(CliCall::RevokeSession { session_id }).await;
-        match answer {
-            Ok(Ok(changed)) => return Ok(changed),
-            Ok(Err(Failed::Refused(failure))) => return Err(failure),
+        let asked = (origin.as_str(), REQUEST_TIMEOUT);
+        match ask(home, sign_in, scopes, asked, by_server).await {
+            Ok(changed) => return Ok(changed),
+            Err(Failed::Refused(failure)) => return Err(failure),
             // Whether a server still runs is for the lock to say.
-            Ok(Err(Failed::NotConnected)) => {}
-            Ok(Err(Failed::Unanswered)) | Err(_) => {
+            Err(Failed::NotConnected) => {}
+            Err(Failed::Unanswered) => {
                 return Err(Failure::from(format!(
                     "The Ortres server at {origin} did not reply, so the change may or may not have been made. Check the current state before you retry."
                 )));

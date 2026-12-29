@@ -38,6 +38,13 @@
       "missing": "Azure CLI (`az`) with the Azure DevOps extension is required. Install `az`, then run `az extension add --name azure-devops`.",
       "unauthenticated": "Azure CLI is not signed in. Run `az login` and retry."
     },
+    "readsPublicHostWithoutCheckout": false,
+    "servesHost": {
+      "bitbucket.org": true,
+      "git.example.test": true,
+      "github.com": true,
+      "source.tanstack.com": true
+    },
     "methods": [
       "comment",
       "getChangeRequest",

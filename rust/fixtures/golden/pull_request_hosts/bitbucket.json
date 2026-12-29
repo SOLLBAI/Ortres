@@ -30,6 +30,13 @@
       "missing": "Bitbucket needs API credentials on the server. Add them in Settings → Source control & issues.",
       "unauthenticated": "Bitbucket rejected the configured credentials. Check them in Settings → Source control & issues."
     },
+    "readsPublicHostWithoutCheckout": true,
+    "servesHost": {
+      "bitbucket.org": true,
+      "git.example.test": false,
+      "github.com": false,
+      "source.tanstack.com": false
+    },
     "methods": [
       "comment",
       "getChangeRequest",

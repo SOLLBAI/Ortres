@@ -4,6 +4,7 @@
 //! What only Node could answer fails at once, so that no client waits for it.
 
 mod access;
+mod optional_fields;
 
 use std::fmt::Display;
 use std::io::ErrorKind;
@@ -470,7 +471,7 @@ fn take(
     scopes: &[String],
     calls: &mut Calls,
 ) -> Vec<FromServer> {
-    let messages = match decode_frame(text) {
+    let mut messages = match decode_frame(text) {
         Ok(messages) => messages,
         // The text differs from that of V8, which clients only show.
         Err(error) => {
@@ -478,6 +479,9 @@ fn take(
             return vec![FromServer::Defect(defect)];
         }
     };
+    if text.contains("null") {
+        messages.iter_mut().for_each(optional_fields::drop_nulls);
+    }
     let mut replies = Vec::new();
     for message in &messages {
         // Before anything is said about what this server can do.
@@ -560,13 +564,14 @@ fn refuse_request(message: &Value, calls: &Calls) -> Option<FromServer> {
     if message["isNotification"] == true {
         return None;
     }
-    let failure = if reason == "gate" {
-        without_node()
+    let defect = if reason == "gate" {
+        // Node says which part its schema refuses, also as a string.
+        format!("Invalid input for {tag}")
     } else {
         // As an older Node says of a method it does not know, which clients expect.
-        Failure::Die(json!(format!("Unknown request tag: {tag}")))
+        format!("Unknown request tag: {tag}")
     };
-    Some(failed(id, failure))
+    Some(failed(id, Failure::Die(json!(defect))))
 }
 
 #[cfg(test)]

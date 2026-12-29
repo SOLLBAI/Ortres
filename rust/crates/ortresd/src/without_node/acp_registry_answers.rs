@@ -32,7 +32,8 @@ use crate::acp_registry_catalog::prepare::{
     PREPARE_LEASE, PREPARE_LEASE_RELEASE, PREPARE_LEASE_RENEW,
 };
 use crate::acp_registry_catalog::{
-    SEARCH_HOST, UNINSTALL_LEASE, UNINSTALL_LEASE_RELEASE, UNINSTALL_LEASE_RENEW,
+    AGENT_IN_USE, REFERENCES_UNREAD, SEARCH_HOST, UNINSTALL_LEASE, UNINSTALL_LEASE_RELEASE,
+    UNINSTALL_LEASE_RENEW,
 };
 use crate::node_calls::AnswerHere;
 use crate::orchestrator_runtime::run;
@@ -421,19 +422,21 @@ async fn release(leases: &Leases, payload: &Value) -> Answer {
     Ok(Value::Null)
 }
 
-/// Null once `take` holds something, and a defect when it does not.
+/// Null once `take` holds something, and a defect with the reason when it does not.
 async fn acquire<Kept: Send + 'static>(
     leases: &Arc<Leases>,
     lease_id: &str,
-    take: impl Future<Output = Option<Kept>> + Send + 'static,
+    take: impl Future<Output = Result<Kept, &'static str>> + Send + 'static,
 ) -> Answer {
     let take = async move {
-        let kept = take.await;
-        (kept.is_some(), kept)
+        match take.await {
+            Ok(kept) => (Ok(()), Some(kept)),
+            Err(reason) => (Err(reason), None),
+        }
     };
     match leases.acquire(lease_id, ACQUIRE_TIMEOUT, take).await {
-        Ok(true) => Ok(Value::Null),
-        Ok(false) => Err(defect("The agent is in use, so its lease was not given")),
+        Ok(Ok(())) => Ok(Value::Null),
+        Ok(Err(reason)) => Err(defect(reason)),
         Err(message) => Err(defect(&message)),
     }
 }
@@ -469,13 +472,16 @@ impl Agents {
         let take = async move {
             // The id becomes a path.
             if !is_bounded_agent_id(&agent_id) {
-                return None;
+                return Err("The agent has an invalid id");
             }
-            let (settings, unchanged) = settings.hold().await.ok()?;
-            let permit = catalog.install_permit(&agent_id).await?;
+            let held = settings.hold().await;
+            let (settings, unchanged) = held.map_err(|_| REFERENCES_UNREAD)?;
+            let permit = catalog.install_permit(&agent_id).await;
+            let permit = permit.ok_or("The server stops")?;
             catalog
                 .may_uninstall(&agent_id, &settings)
                 .then_some((permit, unchanged))
+                .ok_or(AGENT_IN_USE)
         };
         acquire(&self.uninstalls, &lease_id, take).await
     }
@@ -486,7 +492,7 @@ impl Agents {
         let take = async move {
             let permit = agents.catalog.install_permit(&agent_id).await;
             lock(&agents.prepared).remove(&agent_id);
-            Some(Preparing {
+            Ok(Preparing {
                 agents,
                 agent_id,
                 _permit: permit,
@@ -523,7 +529,9 @@ impl Agents {
                 };
                 let _ = coordinator.with_session_mutation(hold).await;
             });
-            held.await.ok().map(|()| kept)
+            held.await
+                .map(|()| kept)
+                .map_err(|_| "The sessions of the agent could not be held")
         };
         acquire(&self.deletes, &lease_id, take).await
     }

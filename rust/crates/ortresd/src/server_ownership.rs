@@ -421,6 +421,21 @@ pub fn is_server_ownership_held(state_path: &Path) -> bool {
     probe().is_err_and(|cause| is_sqlite_busy(&cause))
 }
 
+/// `stateDirOwned`: also for a server from before the lock, which publishes only its record.
+pub async fn is_state_dir_owned(
+    state_path: &Path,
+    host: &OwnershipHostProcess,
+    runner: &ProcessRunner,
+) -> bool {
+    if is_server_ownership_held(state_path) {
+        return true;
+    }
+    match read_persisted_server_runtime_state(state_path) {
+        Some(state) if state.owner_id.is_none() => legacy_owner_is_live(&state, host, runner).await,
+        _ => false,
+    }
+}
+
 /// The ownership lock alone, released on drop.
 pub struct HeldOwnershipLock {
     _db: Mutex<Connection>,

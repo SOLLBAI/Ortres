@@ -1,23 +1,21 @@
 //! The repair of a database that does not shrink on its own, which needs the file for itself:
 //! `compact` and `runRequestedReclaim` of DatabaseMaintenance.ts. It runs before this server opens
-//! the database when Settings asked for it, and as `ortresd --without-node doctor` where nothing
+//! the database when Settings asked for it, and by `t3 doctor`, which Settings names where nothing
 //! starts the server again.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use anyhow::{Context, anyhow, bail};
 use futures::FutureExt as _;
 use ortres_store::database_maintenance::{
-    CompactSummary, DatabaseCompactError, DatabaseCompactStep, DatabaseMaintenanceError,
-    DatabaseMissingError, OnStepFn, RebuildSearchFn, ReclaimOutcome, SqlFn, compact,
-    run_requested_reclaim,
+    CompactSummary, DatabaseCompactError, DatabaseMaintenanceError, DatabaseMissingError, OnStepFn,
+    RebuildSearchFn, ReclaimOutcome, SqlFn, compact, run_requested_reclaim,
 };
 use ortres_store::migrations::rebuild_message_search;
 use rusqlite::{Connection, ErrorCode, OpenFlags};
 
-use super::{ARGUMENT, own_home};
+use super::ARGUMENT;
 use crate::cli::invocation::host_shell_word;
 use crate::database_storage_host::{Shared, prune, rows_of, with_connection};
 
@@ -27,8 +25,8 @@ pub const COMMAND: &str = "doctor";
 const RETRIES: usize = 10;
 const RETRY_DELAY: Duration = Duration::from_secs(1);
 
-/// What Settings shows for a server that nothing starts again. Node names its own `t3 doctor`, which
-/// need not be on a machine without Node.
+/// What Settings shows for a server that nothing starts again, by the path of this program, as `t3`
+/// need not be installed.
 pub fn command(platform: &str, program: &str, base_dir: &str) -> String {
     // PowerShell runs a quoted path only through the call operator.
     let call = if platform == "win32" { "& " } else { "" };
@@ -68,7 +66,8 @@ fn sql_over(connection: &Shared) -> SqlFn {
     })
 }
 
-async fn compact_once(
+/// Refuses while anything else has the database open.
+pub async fn compact_once(
     database: &Path,
     on_step: &OnStepFn,
 ) -> Result<CompactSummary, DatabaseMaintenanceError> {
@@ -106,8 +105,7 @@ async fn compact_once(
     compact(&sql, &path, prune_event_store, rebuild_search, on_step).await
 }
 
-/// Refuses while anything else has the database open. Killed midway, it leaves the database as it
-/// was or with whole pages of old events gone.
+/// Killed midway, it leaves the database as it was or with whole pages of old events gone.
 async fn compact_alone(
     database: &Path,
     on_step: &OnStepFn,
@@ -138,43 +136,6 @@ pub async fn run_requested(database: &Path) {
             tracing::warn!(message, "Database space reclamation failed");
         }
     }
-}
-
-fn step_label(step: DatabaseCompactStep) -> &'static str {
-    match step {
-        DatabaseCompactStep::PruneEvents => "Removing superseded events",
-        DatabaseCompactStep::Vacuum => "Rewriting the database file",
-        DatabaseCompactStep::RebuildSearch => "Rebuilding the search index",
-        DatabaseCompactStep::Checkpoint => "Flushing the write-ahead log",
-    }
-}
-
-/// `ortresd --without-node doctor --base-dir <folder>`. The usual home is never assumed.
-pub async fn doctor(mut arguments: impl Iterator<Item = String>) -> anyhow::Result<()> {
-    let given = (arguments.next(), arguments.next(), arguments.next());
-    let base_dir = match given {
-        (Some(flag), Some(folder), None) if flag == "--base-dir" => PathBuf::from(folder),
-        _ => bail!("usage: ortresd {ARGUMENT} {COMMAND} --base-dir <folder>"),
-    };
-    let state_dir = std::path::absolute(base_dir)?.join("userdata");
-    let database = state_dir.join("statev2.sqlite");
-    // Before the lock, which makes its file.
-    let before = std::fs::metadata(&database)
-        .with_context(|| format!("no database at {}", database.display()))?;
-    let _held = own_home(&state_dir).await?;
-    println!("Reclaiming database space. Each step is shown as it starts.");
-    let repaired = compact_alone(&database, &|step| {
-        println!("  {}", step_label(step));
-        std::future::ready(()).boxed()
-    });
-    let repaired = repaired.await.map_err(|error| anyhow!(error.message()))?;
-    println!(
-        "Done: {} -> {} bytes, {} superseded events removed.",
-        before.len(),
-        std::fs::metadata(&database)?.len(),
-        repaired.deleted_event_count
-    );
-    Ok(())
 }
 
 #[cfg(test)]

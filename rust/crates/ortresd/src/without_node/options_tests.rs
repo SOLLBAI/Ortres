@@ -196,6 +196,29 @@ fn keeps_the_desktop_secrets_and_never_prints_them() {
 }
 
 #[test]
+fn knows_who_starts_it_again() {
+    let starts_again = |args: &[&str], envelope: Option<&Value>| {
+        let envelope = envelope.map(Value::to_string);
+        let options = resolve(args, &[("ORTRES_HOME", "home")], envelope.as_deref());
+        options.unwrap().starts_again()
+    };
+    assert!(!starts_again(&[], None));
+    assert!(!starts_again(&["--mode=desktop"], None));
+    assert!(!starts_again(&["--supervised=false"], None));
+    assert!(starts_again(&["--supervised"], None));
+    let envelope = json!({
+        "mode": "desktop",
+        "noBrowser": true,
+        "port": 3773,
+        "host": "127.0.0.1",
+        "desktopBootstrapToken": "sesame-token",
+        "tailscaleServeEnabled": false,
+        "tailscaleServePort": 443,
+    });
+    assert!(starts_again(&[], Some(&envelope)));
+}
+
+#[test]
 fn never_repeats_what_an_envelope_holds() {
     for envelope in [
         r#"{"mode":"desktop","noBrowser":true,"port":1,"host":"h","desktopBootstrapToken":["sesame"]}"#,

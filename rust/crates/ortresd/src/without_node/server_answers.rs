@@ -97,12 +97,9 @@ async fn apply(themes: &EnvironmentThemeService, payload: &Value) -> Value {
 fn refusal(tag: &str) -> Option<&'static str> {
     match tag {
         "databaseStorageRestart" => Some("This server cannot restart itself"),
-        "selfUpdateFacts"
-        | "selfUpdateRequestLauncher"
-        | "selfUpdateDesktopControl"
-        | "selfUpdateInstallHold"
-        | "selfUpdateInstallHoldRenew"
-        | "selfUpdateInstallHoldRelease" => Some("This server cannot update itself without Node"),
+        "selfUpdateDesktopControl" => {
+            Some("This server cannot update the desktop app without Node")
+        }
         // Asked only while no threads run here; their owner cleans their records itself.
         "storageCleanupThreadRecords" => {
             Some("No threads run on this server, so their records stay as they are")
@@ -200,8 +197,8 @@ mod tests {
                 "This server cannot restart itself",
             ),
             (
-                "selfUpdateFacts",
-                "This server cannot update itself without Node",
+                "selfUpdateDesktopControl",
+                "This server cannot update the desktop app without Node",
             ),
             (
                 "storageCleanupThreadRecords",

@@ -12,6 +12,7 @@
 //! NOT DONE: selectUnusedRuntimes, prunePinnedRuntimes, prune tests (TS lines 680+),
 //! and the body-resume download retry tests (TS lines 244-388).
 
+use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
@@ -39,11 +40,11 @@ pub fn platform_key(input: &PinnedRuntimeInstallInput) -> Option<CliArchivePlatf
     cli_archive_platform_key(&input.platform, &input.arch)
 }
 
-pub async fn published_archive(
+/// The digests of a release, by file name. Every download is checked against these and nothing else
+/// says what is genuine, so a signature over the file has to be checked here before it is parsed.
+async fn release_checksums(
     input: &PinnedRuntimeInstallInput,
-    platform_key: CliArchivePlatformKey,
-) -> Result<(String, String), PinnedRuntimeInstallError> {
-    let file_name = cli_archive_file_name(&input.version, platform_key);
+) -> Result<HashMap<String, String>, PinnedRuntimeInstallError> {
     let checksums_url = cli_release_asset_url(
         &input.version,
         CLI_RELEASE_CHECKSUMS_FILE,
@@ -60,7 +61,15 @@ pub async fn published_archive(
         input.stall_timeout_ms(),
     )
     .await?;
-    let checksums = parse_checksums(&String::from_utf8_lossy(&checksums_bytes));
+    Ok(parse_checksums(&String::from_utf8_lossy(&checksums_bytes)))
+}
+
+pub async fn published_archive(
+    input: &PinnedRuntimeInstallInput,
+    platform_key: CliArchivePlatformKey,
+) -> Result<(String, String), PinnedRuntimeInstallError> {
+    let file_name = cli_archive_file_name(&input.version, platform_key);
+    let checksums = release_checksums(input).await?;
     let expected = checksums.get(&file_name).cloned().ok_or_else(|| {
         PinnedRuntimeInstallError::new(&format!("finding {file_name} in the t3 release checksums"))
     })?;

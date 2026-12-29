@@ -59,6 +59,7 @@ const parsed: ReadonlyArray<ReadonlyArray<string>> = [
     ["service", "uninstall"],
     ["service", "status"],
     ["service", "protect"],
+    ["service", "update"],
     ["uninstall"],
   ].map((path) => [...path, "--help"]),
   ["auth"],

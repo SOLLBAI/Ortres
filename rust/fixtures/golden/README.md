@@ -6,12 +6,14 @@ recordings live in `rust/fixtures/ws/`.
 
 ## Run against a throwaway server
 
-Use a fresh temporary base directory, never `~/.t3/userdata` or `~/.ortres/userdata`.
+Use a fresh temporary base directory, never `~/.t3/userdata` or `~/.ortres/userdata`. Start the
+server through `closed-server.mjs`: a bare one uses the `gh` sign-in of this machine and its
+network.
 
 ```sh
 tmp="$(mktemp -d)"
-node apps/server/src/bin.ts --base-dir "$tmp" --port 38981 --no-browser
-node apps/server/src/bin.ts auth session issue --base-dir "$tmp" --token-only > "$tmp/token"
+node rust/tools/scenarios/closed-server.mjs --base-dir "$tmp" --port 38981 --no-browser
+node rust/tools/scenarios/closed-server.mjs auth session issue --base-dir "$tmp" --token-only > "$tmp/token"
 
 cd apps/server
 node scripts/rust-rpc-golden.ts \
@@ -571,6 +573,59 @@ the machine.
 node scripts/rust-command-line-golden.ts ../../rust/fixtures/golden/command_line/node.json
 ```
 
+`install.json` and `update.json` hold the help and the refusals of those commands. `ssh-helper.json` holds what
+`t3 __ssh-helper` prints and exits with for made-up runtime files, where `<self>` stands for the id
+of the process that records or tests:
+
+```sh
+node scripts/rust-command-line-install-golden.ts ../../rust/fixtures/golden/command_line/install.json
+node scripts/rust-command-line-ssh-helper-golden.ts ../../rust/fixtures/golden/command_line/ssh-helper.json
+node scripts/rust-command-line-update-golden.ts ../../rust/fixtures/golden/command_line/update.json
+```
+
+`connect.json` holds the same for `t3 up` and `t3 connect`: `rootHelp` is `t3 --help`, `steps` are commands
+that ask nobody, each list in a home whose secret store first gets `secrets`, and `signedInPage` is
+what the browser shows after a sign-in. The relay and the sign-in service in it are made up:
+
+```sh
+node scripts/rust-command-line-connect-golden.ts ../../rust/fixtures/golden/command_line/connect.json
+```
+
+`environment.json` and `theme.json` hold the help and refusals of those commands, and in `flows` what
+they print one after the other in a home, after `files` are written and the machines in `stop` are
+stopped. `{one}` and the like are the addresses of the made-up environments in `machines`, all on
+this machine. `left` is the settings and theme files after a step. Node's log lines are left out:
+
+```sh
+node scripts/rust-command-line-environment-golden.ts ../../rust/fixtures/golden/command_line/environment.json
+node scripts/rust-command-line-theme-golden.ts ../../rust/fixtures/golden/command_line/theme.json
+```
+
+`thread.json` holds what `t3 thread` prints and asks of a made-up MCP server that gives a tool the
+next of its `answers` with each call. `$` at the start of a text there is the folder. `waits` are the
+cases with `--wait`, `wire` is every request of the first case, and `none`, `dead` and `closed` are
+without a server, with the record of one that ended, and with one that does not answer. Recording
+takes about six minutes, as a wait lasts for real.
+
+`doctor.json` holds what `t3 doctor` prints for the databases that a case makes: `current` runs on
+an empty one, or with `isWhole` on that of a server, and `legacy` on the one from before 0.1.0.
+`left` is what is there afterwards. `<size>` stands for sizes that differ with the version of SQLite:
+
+```sh
+node scripts/rust-command-line-thread-golden.ts ../../rust/fixtures/golden/command_line/thread.json
+node scripts/rust-command-line-doctor-golden.ts ../../rust/fixtures/golden/command_line/doctor.json
+```
+
+`policy.json` holds what the `t3 policy` commands print for the policy file or the record of a server
+that a case has, and in `made` the templates they write. Record it on a machine without a managed
+policy. `uninstall.json` holds the paths that `t3 uninstall --all` looks for, taken from the function
+that lists them: the command itself is never run, as it would remove the app of whoever records it.
+
+```sh
+node scripts/rust-command-line-policy-golden.ts ../../rust/fixtures/golden/command_line/policy.json
+node scripts/rust-command-line-uninstall-golden.ts ../../rust/fixtures/golden/command_line/uninstall.json
+```
+
 ## `acp-mcp-commands`
 
 `node.json` holds what the real `acp-mcp-bridge` and `acp-mcp-call` commands print and ask of a local
@@ -617,7 +672,7 @@ node scripts/rust-document-text-golden.ts ../../rust/fixtures/golden/document_te
 ## `pull_request_hosts`
 
 `pull_request_hosts/<kind>.json` holds what a forge's real pull request provider answers over a
-made-up host, with every command it ran. From `apps/server`:
+made-up host, with every command it ran and every request it sent. From `apps/server`, for each kind:
 
 ```sh
 node scripts/rust-pull-request-host-golden.ts gitlab ../../rust/fixtures/golden/pull_request_hosts/gitlab.json

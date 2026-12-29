@@ -51,6 +51,10 @@ pub const SERVICE_STOP_MARKER_FILE: &str = ".service-stopping";
 pub const SERVICE_RESTART_PENDING_FILE: &str = ".restart-pending";
 pub const SERVICE_LAUNCHER_LOCK_FILE: &str = "service-launcher.lock";
 pub const SERVICE_SERVING_LOCK_FILE: &str = "service-serving.lock";
+/// Of the ortresd beside a Node server, in the folder of the database.
+pub const ORTRESD_LOCK_FILE: &str = "ortresd-owner.sqlite";
+pub const ORCHESTRATION_LOCK_FILE: &str = "orchestration-owner.sqlite";
+pub const AUTH_LOCK_FILE: &str = "auth-owner.sqlite";
 
 pub fn unquote_systemd_value(raw: &str) -> String {
     let mut s = if raw.starts_with('"') && raw.ends_with('"') {

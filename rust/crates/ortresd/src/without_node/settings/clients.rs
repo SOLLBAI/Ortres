@@ -48,11 +48,17 @@ pub fn answer_here(service: SettingsService, device_hosts: Arc<DeviceTestHost>) 
 /// Lets [`crate::server_settings::get_settings`] read these settings.
 pub fn own(service: &SettingsService) {
     let (path, service) = (service.path().to_path_buf(), service.clone());
-    let read = move |client| {
-        let settings = service.now().ok()?;
-        encode_server_settings(&for_client(&settings, client))
-    };
+    let read = move |client| read_now(&service, client);
     crate::server_settings::own(path, Box::new(read));
+}
+
+pub(super) fn read_now(service: &SettingsService, client: SettingsClient) -> Result<Value, Value> {
+    let settings = service.now();
+    let settings = settings.map_err(|error| on_the_wire(service, &error))?;
+    encode_server_settings(&for_client(&settings, client)).ok_or_else(|| {
+        let error = SettingsError::new("normalize", "The settings do not encode");
+        on_the_wire(service, &error)
+    })
 }
 
 /// `remoteSshDeviceHosts` over `deviceHosts`: this machine is there without a host of its own.

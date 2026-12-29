@@ -213,6 +213,7 @@ struct Options {
     held_launcher: bool,
     desktop_available: bool,
     policy: Option<Value>,
+    runs_without_node: bool,
 }
 
 impl Default for Options {
@@ -227,6 +228,7 @@ impl Default for Options {
             held_launcher: false,
             desktop_available: false,
             policy: None,
+            runs_without_node: false,
         }
     }
 }
@@ -326,6 +328,14 @@ fn harness(options: Options) -> Harness {
                         .expect("extracted entry");
                     return Ok(output(String::new(), 0));
                 }
+                // As a release of Node does with this word.
+                if input
+                    .args
+                    .first()
+                    .is_some_and(|arg| arg == "--without-node")
+                {
+                    return Ok(output(String::new(), 1));
+                }
                 started.notify_one();
                 if let Some(duration) = duration {
                     assert_eq!(input.timeout.as_deref(), Some("3 minutes"));
@@ -406,6 +416,7 @@ fn harness(options: Options) -> Harness {
             )]),
             current_version: VERSION.to_owned(),
         },
+        runs_without_node: options.runs_without_node,
     });
     Harness {
         service,
@@ -454,6 +465,17 @@ async fn update_id(service: &Arc<ServerSelfUpdate>, version: &str) -> Option<Str
 
 fn launcher_id() -> Option<String> {
     Some("launcher-id".to_owned())
+}
+
+#[tokio::test]
+async fn refuses_a_release_with_node_where_there_is_none() {
+    let harness = harness(Options {
+        runs_without_node: true,
+        ..Options::default()
+    });
+    let refused = refusal(&harness.service, "1.1.0").await;
+    assert!(refused.contains("t3@1.1.0 still needs Node"), "{refused}");
+    assert!(!entries(&harness.order).contains(&"accept".to_owned()));
 }
 
 // "reports an HTTP $status downloading $asset and allows retry"

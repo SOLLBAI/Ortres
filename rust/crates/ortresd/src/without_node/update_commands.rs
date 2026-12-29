@@ -71,7 +71,9 @@ impl<Spawner: ChildProcessSpawner> ChildProcessSpawner for UpdateCommands<Spawne
         );
         async move {
             spawned.await.map_err(|error| {
-                if error["reason"]["_tag"] == "NotFound" {
+                // A folder that is gone is a `NotFound` too, of the module "FileSystem".
+                let reason = &error["reason"];
+                if reason["_tag"] == "NotFound" && reason["module"] == "ChildProcess" {
                     missing(&named)
                 } else {
                     error
@@ -121,6 +123,24 @@ mod tests {
             failure(made_up, folder.path()).await,
             Some(missing(made_up))
         );
+    }
+
+    #[tokio::test]
+    async fn a_deleted_folder_is_not_a_missing_command() {
+        let folder = tempfile::tempdir().unwrap();
+        let gone = folder.path().to_string_lossy().into_owned();
+        folder.close().unwrap();
+        let spawned = UpdateCommands(update_command_spawner()).spawn(
+            "ortres-made-up-installer".to_owned(),
+            Vec::new(),
+            Some(gone),
+            None,
+            false,
+            false,
+            1_000,
+        );
+        let error = spawned.await.err().unwrap();
+        assert_eq!(error["reason"]["module"], "FileSystem");
     }
 
     #[tokio::test]

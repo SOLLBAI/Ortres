@@ -1,0 +1,165 @@
+[
+  {
+    "platform": "linux",
+    "homeDir": "/home/me",
+    "env": {},
+    "paths": [
+      "/home/me/.config/t3code-v2",
+      "/home/me/.config/t3code-dev",
+      "/home/me/.config/t3code",
+      "/home/me/.config/Ortres",
+      "/home/me/.config/Ortres (Beta)",
+      "/home/me/.config/Ortres (Nightly)",
+      "/home/me/.config/Ortres (Dev)",
+      "/home/me/.config/T3 Code (Alpha)",
+      "/home/me/.config/T3 Code (Dev)",
+      "/home/me/.cache/m3code",
+      "/home/me/.cache/Ortres",
+      "/home/me/.cache/t3code",
+      "/home/me/.cache/t3code-v2",
+      "/home/me/.local/share/applications/m3code-url-handler.desktop",
+      "/home/me/.local/share/applications/t3code-url-handler.desktop",
+      "/home/me/.local/share/gnome-shell/extensions/snap-shot@t3.codes"
+    ]
+  },
+  {
+    "platform": "linux",
+    "homeDir": "/home/me",
+    "env": {
+      "XDG_CONFIG_HOME": " /srv/config/ ",
+      "XDG_CACHE_HOME": "/srv/../cache",
+      "XDG_DATA_HOME": " "
+    },
+    "paths": [
+      "/srv/config/t3code-v2",
+      "/srv/config/t3code-dev",
+      "/srv/config/t3code",
+      "/srv/config/Ortres",
+      "/srv/config/Ortres (Beta)",
+      "/srv/config/Ortres (Nightly)",
+      "/srv/config/Ortres (Dev)",
+      "/srv/config/T3 Code (Alpha)",
+      "/srv/config/T3 Code (Dev)",
+      "/cache/m3code",
+      "/cache/Ortres",
+      "/cache/t3code",
+      "/cache/t3code-v2",
+      "/home/me/.local/share/applications/m3code-url-handler.desktop",
+      "/home/me/.local/share/applications/t3code-url-handler.desktop",
+      "/home/me/.local/share/gnome-shell/extensions/snap-shot@t3.codes"
+    ]
+  },
+  {
+    "platform": "linux",
+    "homeDir": "/home/me",
+    "env": {
+      "XDG_CONFIG_HOME": "/srv",
+      "XDG_CACHE_HOME": "/srv",
+      "XDG_DATA_HOME": "/srv"
+    },
+    "paths": [
+      "/srv/t3code-v2",
+      "/srv/t3code-dev",
+      "/srv/t3code",
+      "/srv/Ortres",
+      "/srv/Ortres (Beta)",
+      "/srv/Ortres (Nightly)",
+      "/srv/Ortres (Dev)",
+      "/srv/T3 Code (Alpha)",
+      "/srv/T3 Code (Dev)",
+      "/srv/m3code",
+      "/srv/applications/m3code-url-handler.desktop",
+      "/srv/applications/t3code-url-handler.desktop",
+      "/srv/gnome-shell/extensions/snap-shot@t3.codes"
+    ]
+  },
+  {
+    "platform": "darwin",
+    "homeDir": "/Users/me",
+    "env": {
+      "XDG_CONFIG_HOME": "/srv"
+    },
+    "paths": [
+      "/Users/me/Library/Application Support/t3code-v2",
+      "/Users/me/Library/Application Support/t3code-dev",
+      "/Users/me/Library/Application Support/t3code",
+      "/Users/me/Library/Application Support/Ortres",
+      "/Users/me/Library/Application Support/Ortres (Beta)",
+      "/Users/me/Library/Application Support/Ortres (Nightly)",
+      "/Users/me/Library/Application Support/Ortres (Dev)",
+      "/Users/me/Library/Application Support/T3 Code (Alpha)",
+      "/Users/me/Library/Application Support/T3 Code (Dev)",
+      "/Applications/Ortres.app",
+      "/Users/me/Applications/Ortres.app",
+      "/Applications/Ortres (Beta).app",
+      "/Users/me/Applications/Ortres (Beta).app",
+      "/Applications/Ortres (Nightly).app",
+      "/Users/me/Applications/Ortres (Nightly).app",
+      "/Users/me/Library/Caches/com.m3code.m3code",
+      "/Users/me/Library/Caches/com.m3code.m3code.ShipIt",
+      "/Users/me/Library/Caches/Ortres",
+      "/Users/me/Library/Caches/Ortres (Beta)",
+      "/Users/me/Library/Caches/Ortres (Nightly)",
+      "/Users/me/Library/Caches/Ortres (Dev)",
+      "/Users/me/Library/Caches/com.t3tools.t3code",
+      "/Users/me/Library/Caches/com.t3tools.t3code.ShipIt",
+      "/Users/me/Library/Preferences/com.m3code.m3code.plist",
+      "/Users/me/Library/Preferences/com.m3code.m3code.helper.plist",
+      "/Users/me/Library/Preferences/com.t3tools.t3code.plist",
+      "/Users/me/Library/Saved Application State/com.m3code.m3code.savedState",
+      "/Users/me/Library/Saved Application State/com.t3tools.t3code.savedState",
+      "/Users/me/Library/Logs/Ortres",
+      "/Users/me/Library/Logs/Ortres (Beta)",
+      "/Users/me/Library/Logs/Ortres (Nightly)",
+      "/Users/me/Library/Logs/Ortres (Dev)",
+      "/Users/me/Library/Logs/t3code-v2",
+      "/Users/me/Library/HTTPStorages/com.m3code.m3code",
+      "/Users/me/Library/WebKit/com.m3code.m3code",
+      "/Users/me/Library/HTTPStorages/com.t3tools.t3code",
+      "/Users/me/Library/WebKit/com.t3tools.t3code"
+    ]
+  },
+  {
+    "platform": "win32",
+    "homeDir": "C:\\Users\\me",
+    "env": {},
+    "paths": [
+      "C:\\Users\\me\\AppData\\Roaming\\t3code-v2",
+      "C:\\Users\\me\\AppData\\Roaming\\t3code-dev",
+      "C:\\Users\\me\\AppData\\Roaming\\t3code",
+      "C:\\Users\\me\\AppData\\Roaming\\Ortres",
+      "C:\\Users\\me\\AppData\\Roaming\\Ortres (Beta)",
+      "C:\\Users\\me\\AppData\\Roaming\\Ortres (Nightly)",
+      "C:\\Users\\me\\AppData\\Roaming\\Ortres (Dev)",
+      "C:\\Users\\me\\AppData\\Roaming\\T3 Code (Alpha)",
+      "C:\\Users\\me\\AppData\\Roaming\\T3 Code (Dev)",
+      "C:\\Users\\me\\AppData\\Local\\Ortres",
+      "C:\\Users\\me\\AppData\\Local\\m3code-updater",
+      "C:\\Users\\me\\AppData\\Local\\t3code-updater",
+      "C:\\Users\\me\\AppData\\Local\\Programs\\Ortres"
+    ]
+  },
+  {
+    "platform": "win32",
+    "homeDir": "C:\\Users\\me",
+    "env": {
+      "APPDATA": "D:\\Roaming",
+      "LOCALAPPDATA": "D:/Local/"
+    },
+    "paths": [
+      "D:\\Roaming\\t3code-v2",
+      "D:\\Roaming\\t3code-dev",
+      "D:\\Roaming\\t3code",
+      "D:\\Roaming\\Ortres",
+      "D:\\Roaming\\Ortres (Beta)",
+      "D:\\Roaming\\Ortres (Nightly)",
+      "D:\\Roaming\\Ortres (Dev)",
+      "D:\\Roaming\\T3 Code (Alpha)",
+      "D:\\Roaming\\T3 Code (Dev)",
+      "D:\\Local\\Ortres",
+      "D:\\Local\\m3code-updater",
+      "D:\\Local\\t3code-updater",
+      "D:\\Local\\Programs\\Ortres"
+    ]
+  }
+]

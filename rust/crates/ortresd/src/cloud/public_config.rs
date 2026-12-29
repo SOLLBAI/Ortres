@@ -40,6 +40,14 @@ pub struct CliOAuth {
     pub client_id: String,
 }
 
+impl CliOAuth {
+    /// Both endpoints have the same address but for the last word.
+    pub fn device_authorization_endpoint(&self) -> String {
+        let api = self.token_endpoint.trim_end_matches("/token");
+        format!("{api}/device_authorization")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PublicConfig {
     /// `relayUrlConfig`.
@@ -122,7 +130,7 @@ impl HostedApps {
 }
 
 /// `cliBuildChannel` of vite.config.ts.
-fn is_nightly(version: &str) -> bool {
+pub fn is_nightly(version: &str) -> bool {
     version.split_once('-').is_some_and(|(release, channel)| {
         !release.is_empty()
             && !release.contains('+')

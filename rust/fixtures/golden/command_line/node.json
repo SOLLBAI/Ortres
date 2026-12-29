@@ -367,6 +367,16 @@
   },
   {
    "args": [
+    "service",
+    "update",
+    "--help"
+   ],
+   "code": 0,
+   "stdout": "DESCRIPTION\n  Deprecated. Run `t3 update` to move to a newer release.\n\nUSAGE\n  t3 service update [flags]\n\nFLAGS\n  --base-dir string    Explicit Ortres data directory; runtime state is stored under userdata (equivalent to ORTRES_HOME).\n  --allow-downgrade    Allow replacing a newer installed service with this older CLI version.\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+   "stderr": ""
+  },
+  {
+   "args": [
     "uninstall",
     "--help"
    ],
@@ -1622,7 +1632,7 @@
  },
  "pair": {
   "none": "No running Ortres server found.\n  checked $/home/userdata/server-runtime.json\n  checked $/home/dev/server-runtime.json\nStart one with `t3 serve \"--base-dir\" \"$/home\"`, or connect this machine with Ortres Connect: `t3 connect \"--base-dir\" \"$/home\"`.",
-  "paired": "Pairing with Test machine (http://127.0.0.1:62860).\n\n                                     \n  █▀▀▀▀▀█ ▀▄ ▀ █▄██▄▄▀ ▀█▀█ █▀▀▀▀▀█  \n  █ ███ █  ▀█▄██▀█▀▄█▀▀▀ █  █ ███ █  \n  █ ▀▀▀ █ ███ ███▄▄ ▄ ▀█▀ ▄ █ ▀▀▀ █  \n  ▀▀▀▀▀▀▀ ▀▄█▄█▄█▄█ █ █▄▀▄█ ▀▀▀▀▀▀▀  \n  ▄▀▀█▀█▀▀▄▀▄▄   ▄▀▀█▄▀▄ ▄█▄▄█▀▄▄ █  \n  ▄▄▄▀█ ▀▀▀▄ ▀▀▀███▀▄  ▄█ █▄█ █▄██   \n  █▄▄▄ █▀ ▀▀ ▄██  ▀▄██▀▀▀ ▀▀▄▀▀▀ ▄▄  \n    █▀▄█▀   ▄▀▄ ██▄▀▄ ▄▄▀▄▄▄  ███▀   \n  █▄██▄▄▀▄▄██▀██▄ ▀▀█▄▀ ▄▄▄▄▄█▀█▄ █  \n  █ █ ▀▀▀█▄▀▄▄█▀▄██▄▄▄ ▄ ▄▀█  █▄█▀   \n  ▄▀▀▄█▄▀▄▄  █ ▄▀ ▄█  ████▄▀▄▀▀▀▄ ▄  \n  █ ▄▄▀ ▀▀  █ █ ▄▀ ▄  ▄█▄   ▄▀  ▄▀▄  \n  ▀ ▀  ▀▀ ▄▄▀▄█ █▄▄▀▀█▀ ▄▀█▀▀▀█ ▄██  \n  █▀▀▀▀▀█ ██▄ ▄▀▄▀▄ █▄▄▄ ▀█ ▀ █ ██▄  \n  █ ███ █ █▄▀ ██▀ ▄▄▀ ▄▀█▄▀▀▀██▀▄▀█  \n  █ ▀▀▀ █ █▀▀▀▀▄██▄   █▄ █▀███▄█▄    \n  ▀▀▀▀▀▀▀      ▀▀▀▀   ▀   ▀ ▀▀▀▀ ▀   \n                                     \n\nPairing URL: http://127.0.0.1:62860/pair#token=3BV7JZULT4B6\nApp link: t3code://pair?pairingUrl=http%3A%2F%2F127.0.0.1%3A62860%2Fpair%23token%3D3BV7JZULT4B6\nToken: 3BV7JZULT4B6\nExpires: 2026-12-29T17:33:20.526Z\n\nNote: This URL is only reachable from this machine. To reach it from your other devices, run `t3 up`, or re-run with --tailscale.\n\n",
+  "paired": "Pairing with Test machine (http://127.0.0.1:64634).\n\n                                     \n  █▀▀▀▀▀█ █ ▀ ██▄▄ ▄▄██▀ █▀ █▀▀▀▀▀█  \n  █ ███ █ █▀  █▄██  ▀██▄█▀  █ ███ █  \n  █ ▀▀▀ █ ▀▄█▀▀ █▄▀▄▄█▀▄▀▄▄ █ ▀▀▀ █  \n  ▀▀▀▀▀▀▀ █▄▀ ▀ ▀▄▀▄▀▄▀▄▀▄█ ▀▀▀▀▀▀▀  \n  ▄█▀▄█ ▀█ ▄███▄█▄ █▀▀ ▀▀ ▀ █▄▀▀▀██  \n  ▄▀█ ▀▄▀ ▄  ▄ ▄▄█ █▀ ███▄▀ ▄▀▄ ▀▀▀  \n  ██▄▀ █▀  ▄▄█▄ █▀▄ ▀▄█  ▄███  █▄ █  \n  █▀█▀▀ ▀ ███▄▄ ▀▀▀  ▄▀█ ▄█ ▀▀▄▀▀█▀  \n  ▄█ █ █▀██ █▀█▄▄▄█▀▀▀ ██   █▄ ▀ ▄▄  \n  ▄ ██ ▀▀  ▀▀ ▄▄▀█ █▄▄██▄ █▀▀▀▄ ▀█▀  \n  ▀▄▄ ▄█▀ ▄▄▄▀▄█▀▀▄▄█  ███▄██  █ ▄█  \n  ▀▄ █▀█▀  ██▀▀ ▄▄▀▀█▄▀▄█▄▄▄█ ▀▄ ██  \n  ▀ ▀   ▀ ▄▄ ▄▄ ▀█▄██▀ ████▀▀▀█▄ ▀▄  \n  █▀▀▀▀▀█ ▀▄▀▄ ██▀▀█▄ █▄▄██ ▀ █▄▀▀█  \n  █ ███ █ ▀█▀▄▀█▀██▀▄▄▄ ▄ ██▀███ █▄  \n  █ ▀▀▀ █ █▄▄▄█ ▄█  █▄ █▀▀█▀▄▄█▀ ▄▀  \n  ▀▀▀▀▀▀▀   ▀▀▀▀  ▀▀▀  ▀▀ ▀    ▀ ▀▀  \n                                     \n\nPairing URL: http://127.0.0.1:64634/pair#token=TEJKG5QX8H42\nApp link: t3code://pair?pairingUrl=http%3A%2F%2F127.0.0.1%3A64634%2Fpair%23token%3DTEJKG5QX8H42\nToken: TEJKG5QX8H42\nExpires: 2026-12-29T18:09:14.665Z\n\nNote: This URL is only reachable from this machine. To reach it from your other devices, run `t3 up`, or re-run with --tailscale.\n\n",
   "other": "The running Ortres server (9.8.7) speaks orchestration protocol 3, but this CLI speaks protocol 2.\nPair with the matching CLI instead: `npx t3@9.8.7 pair`."
  },
  "triage": {

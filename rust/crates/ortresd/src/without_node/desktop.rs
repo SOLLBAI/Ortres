@@ -151,6 +151,7 @@ mod tests {
             bootstraps_project: false,
             opens_browser: false,
             log_level: tracing::level_filters::LevelFilter::WARN,
+            is_supervised: false,
             desktop_bootstrap: None,
         };
         let policy = LivePolicy::new();

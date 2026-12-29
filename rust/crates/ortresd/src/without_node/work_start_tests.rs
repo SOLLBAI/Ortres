@@ -227,6 +227,7 @@ async fn walk(home: &Path) {
         bootstraps_project: false,
         opens_browser: false,
         log_level: tracing::level_filters::LevelFilter::OFF,
+        is_supervised: false,
         desktop_bootstrap: None,
     };
     let mut held = None;

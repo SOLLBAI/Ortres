@@ -1,0 +1,405 @@
+{
+  "cases": [
+    {
+      "name": "no database",
+      "args": ["doctor"],
+      "code": 1,
+      "stdout": "",
+      "message": "No existing Ortres database was found in this data directory.",
+      "left": {
+        "autoVacuum": null,
+        "legacy": false
+      }
+    },
+    {
+      "name": "no database to repair",
+      "args": ["doctor", "--fix"],
+      "code": 1,
+      "stdout": "",
+      "message": "No existing Ortres database was found in this data directory.",
+      "left": {
+        "autoVacuum": null,
+        "legacy": false
+      }
+    },
+    {
+      "name": "not a database",
+      "args": ["doctor"],
+      "current": [],
+      "code": 1,
+      "stdout": "",
+      "message": "Could not read the database. Check that this user can open it.",
+      "left": {
+        "autoVacuum": null,
+        "legacy": false
+      }
+    },
+    {
+      "name": "nothing to repair",
+      "args": ["doctor", "--fix"],
+      "current": [
+        "PRAGMA auto_vacuum = 2",
+        "CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY)",
+        "CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY)",
+        "INSERT INTO projection_projects VALUES ('one')",
+        "INSERT INTO orchestration_v2_projection_threads VALUES ('one')"
+      ],
+      "code": 0,
+      "stdout": "Database: 24 KiB, 0 KiB reclaimable.\nNothing to repair.\n",
+      "message": null,
+      "left": {
+        "autoVacuum": 2,
+        "legacy": false
+      }
+    },
+    {
+      "name": "a database that grows",
+      "args": ["doctor"],
+      "current": [
+        "CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY)",
+        "CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY)",
+        "INSERT INTO projection_projects VALUES ('one')",
+        "INSERT INTO orchestration_v2_projection_threads VALUES ('one')"
+      ],
+      "code": 0,
+      "stdout": "Database: 20 KiB, 0 KiB reclaimable.\n\nReclaim database space (recommended)\n  Returns unused space to disk and turns on automatic shrinking.\n  Rewrites the whole 20 KiB database, which can take more than an hour on a large database or slow disk.\n  Pauses the background service, if installed, while it runs and may need temporary disk space.\n\nRun in a terminal to choose repairs, or pass --fix for the recommended ones.\n",
+      "message": null,
+      "left": {
+        "autoVacuum": 0,
+        "legacy": false
+      }
+    },
+    {
+      "name": "a dry run",
+      "args": ["doctor", "--dry-run"],
+      "current": [
+        "CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY)",
+        "CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY)",
+        "INSERT INTO projection_projects VALUES ('one')",
+        "INSERT INTO orchestration_v2_projection_threads VALUES ('one')"
+      ],
+      "code": 0,
+      "stdout": "Database: 20 KiB, 0 KiB reclaimable.\n\nReclaim database space (recommended)\n  Returns unused space to disk and turns on automatic shrinking.\n  Rewrites the whole 20 KiB database, which can take more than an hour on a large database or slow disk.\n  Pauses the background service, if installed, while it runs and may need temporary disk space.\n\nDry run: nothing changed.\n",
+      "message": null,
+      "left": {
+        "autoVacuum": 0,
+        "legacy": false
+      }
+    },
+    {
+      "name": "a dry run with --fix",
+      "args": ["doctor", "--fix", "--dry-run"],
+      "isWhole": true,
+      "current": ["PRAGMA auto_vacuum = 0; VACUUM"],
+      "code": 0,
+      "stdout": "Database: <size>, <size> reclaimable.\n\nReclaim database space (recommended)\n  Returns unused space to disk and turns on automatic shrinking.\n  Rewrites the whole <size> database, which can take more than an hour on a large database or slow disk.\n  Pauses the background service, if installed, while it runs and may need temporary disk space.\n\nDry run: nothing changed.\n",
+      "message": null,
+      "left": {
+        "autoVacuum": 0,
+        "legacy": false
+      }
+    },
+    {
+      "name": "space that is not worth it",
+      "args": ["doctor", "--fix"],
+      "current": [
+        "PRAGMA auto_vacuum = 2",
+        "CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY)",
+        "CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY)",
+        "INSERT INTO projection_projects VALUES ('one')",
+        "INSERT INTO orchestration_v2_projection_threads VALUES ('one')",
+        "CREATE TABLE filler (value BLOB)",
+        "INSERT INTO filler VALUES (zeroblob(100000))",
+        "DELETE FROM filler"
+      ],
+      "code": 0,
+      "stdout": "Database: 124 KiB, 96 KiB reclaimable.\n\nReclaim database space\n  Returns unused space to disk.\n  Rewrites the whole 124 KiB database, which can take more than an hour on a large database or slow disk.\n  Pauses the background service, if installed, while it runs and may need temporary disk space.\nNo recommended repairs; nothing changed.\n",
+      "message": null,
+      "left": {
+        "autoVacuum": 2,
+        "legacy": false
+      }
+    },
+    {
+      "name": "mebibytes",
+      "args": ["doctor", "--dry-run"],
+      "current": [
+        "PRAGMA auto_vacuum = 2",
+        "CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY)",
+        "CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY)",
+        "INSERT INTO projection_projects VALUES ('one')",
+        "INSERT INTO orchestration_v2_projection_threads VALUES ('one')",
+        "CREATE TABLE filler (value BLOB)",
+        "INSERT INTO filler VALUES (zeroblob(3000000))",
+        "DELETE FROM filler"
+      ],
+      "code": 0,
+      "stdout": "Database: 2.9 MiB, 2.9 MiB reclaimable.\n\nReclaim database space\n  Returns unused space to disk.\n  Rewrites the whole 2.9 MiB database, which can take more than an hour on a large database or slow disk.\n  Pauses the background service, if installed, while it runs and may need temporary disk space.\n\nDry run: nothing changed.\n",
+      "message": null,
+      "left": {
+        "autoVacuum": 2,
+        "legacy": false
+      }
+    },
+    {
+      "name": "a repair",
+      "args": ["doctor", "--fix"],
+      "isWhole": true,
+      "current": ["PRAGMA auto_vacuum = 0; VACUUM"],
+      "code": 0,
+      "stdout": "Database: <size>, <size> reclaimable.\n\nReclaim database space (recommended)\n  Returns unused space to disk and turns on automatic shrinking.\n  Rewrites the whole <size> database, which can take more than an hour on a large database or slow disk.\n  Pauses the background service, if installed, while it runs and may need temporary disk space.\n\nReclaiming database space. Each step is shown as it starts.\n  [<elapsed>] Removing superseded events\n  [<elapsed>] Rewriting the database file\n  [<elapsed>] Rebuilding the search index\n  [<elapsed>] Flushing the write-ahead log\nDone in <elapsed>: <size> -> <size>, 0 superseded events removed.\n",
+      "message": null,
+      "left": {
+        "autoVacuum": 2,
+        "legacy": false
+      }
+    },
+    {
+      "name": "a repair that fails",
+      "args": ["doctor", "--fix"],
+      "current": [
+        "CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY)",
+        "CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY)",
+        "INSERT INTO projection_projects VALUES ('one')",
+        "INSERT INTO orchestration_v2_projection_threads VALUES ('one')"
+      ],
+      "code": 1,
+      "stdout": "Database: 20 KiB, 0 KiB reclaimable.\n\nReclaim database space (recommended)\n  Returns unused space to disk and turns on automatic shrinking.\n  Rewrites the whole 20 KiB database, which can take more than an hour on a large database or slow disk.\n  Pauses the background service, if installed, while it runs and may need temporary disk space.\n\nReclaiming database space. Each step is shown as it starts.\n  [<elapsed>] Removing superseded events\n",
+      "message": "Database compaction failed. Check that no other process has the database open and enough disk space is available.",
+      "left": {
+        "autoVacuum": 0,
+        "legacy": false
+      }
+    },
+    {
+      "name": "a server that someone started",
+      "args": ["doctor", "--fix"],
+      "isWhole": true,
+      "current": ["PRAGMA auto_vacuum = 0; VACUUM"],
+      "server": {
+        "serviceManaged": false
+      },
+      "code": 1,
+      "stdout": "Database: <size>, <size> reclaimable.\n\nReclaim database space (recommended)\n  Returns unused space to disk and turns on automatic shrinking.\n  Rewrites the whole <size> database, which can take more than an hour on a large database or slow disk.\n  Pauses the background service, if installed, while it runs and may need temporary disk space.\n\nReclaiming database space. Each step is shown as it starts.\n",
+      "message": "Stop Ortres server process <pid>, which the background service did not start, before repairing the database.",
+      "left": {
+        "autoVacuum": 0,
+        "legacy": false
+      }
+    },
+    {
+      "name": "a server of the service",
+      "args": ["doctor", "--fix"],
+      "isWhole": true,
+      "current": ["PRAGMA auto_vacuum = 0; VACUUM"],
+      "server": {
+        "serviceManaged": true
+      },
+      "code": 1,
+      "stdout": "Database: <size>, <size> reclaimable.\n\nReclaim database space (recommended)\n  Returns unused space to disk and turns on automatic shrinking.\n  Rewrites the whole <size> database, which can take more than an hour on a large database or slow disk.\n  Pauses the background service, if installed, while it runs and may need temporary disk space.\n\nReclaiming database space. Each step is shown as it starts.\n",
+      "message": "Stop Ortres server process <pid> before repairing the database.",
+      "left": {
+        "autoVacuum": 0,
+        "legacy": false
+      }
+    },
+    {
+      "name": "a server that did not say who it is",
+      "args": ["doctor", "--fix"],
+      "isWhole": true,
+      "current": ["PRAGMA auto_vacuum = 0; VACUUM"],
+      "server": {},
+      "code": 1,
+      "stdout": "Database: <size>, <size> reclaimable.\n\nReclaim database space (recommended)\n  Returns unused space to disk and turns on automatic shrinking.\n  Rewrites the whole <size> database, which can take more than an hour on a large database or slow disk.\n  Pauses the background service, if installed, while it runs and may need temporary disk space.\n\nReclaiming database space. Each step is shown as it starts.\n",
+      "message": "Stop the Ortres server and desktop app, including any version before 0.1.0, before repairing the database.",
+      "left": {
+        "autoVacuum": 0,
+        "legacy": false
+      }
+    },
+    {
+      "name": "a dry run beside a server",
+      "args": ["doctor", "--dry-run"],
+      "isWhole": true,
+      "current": ["PRAGMA auto_vacuum = 0; VACUUM"],
+      "server": {
+        "serviceManaged": false
+      },
+      "code": 0,
+      "stdout": "Database: <size>, <size> reclaimable.\n\nReclaim database space (recommended)\n  Returns unused space to disk and turns on automatic shrinking.\n  Rewrites the whole <size> database, which can take more than an hour on a large database or slow disk.\n  Pauses the background service, if installed, while it runs and may need temporary disk space.\n\nDry run: nothing changed.\n",
+      "message": null,
+      "left": {
+        "autoVacuum": 0,
+        "legacy": false
+      }
+    },
+    {
+      "name": "another program",
+      "args": ["doctor", "--fix"],
+      "isWhole": true,
+      "current": ["PRAGMA auto_vacuum = 0; VACUUM"],
+      "isOpen": true,
+      "code": 1,
+      "stdout": "Database: <size>, <size> reclaimable.\n\nReclaim database space (recommended)\n  Returns unused space to disk and turns on automatic shrinking.\n  Rewrites the whole <size> database, which can take more than an hour on a large database or slow disk.\n  Pauses the background service, if installed, while it runs and may need temporary disk space.\n\nReclaiming database space. Each step is shown as it starts.\n",
+      "message": "Stop the Ortres server and desktop app, including any version before 0.1.0, before repairing the database.",
+      "left": {
+        "autoVacuum": 0,
+        "legacy": false
+      }
+    },
+    {
+      "name": "an old database",
+      "args": ["doctor"],
+      "current": [
+        "PRAGMA auto_vacuum = 2",
+        "CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY)",
+        "CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY)",
+        "INSERT INTO projection_projects VALUES ('one')",
+        "INSERT INTO orchestration_v2_projection_threads VALUES ('one')"
+      ],
+      "legacy": [
+        "CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, deleted_at TEXT)",
+        "CREATE TABLE projection_threads (thread_id TEXT PRIMARY KEY, deleted_at TEXT)",
+        "INSERT INTO projection_projects VALUES ('one', NULL), ('gone', '2026-01-01')",
+        "INSERT INTO projection_threads VALUES ('one', NULL), ('gone', '2026-01-01')"
+      ],
+      "code": 0,
+      "stdout": "Database: 24 KiB, 0 KiB reclaimable.\nDatabase from before 0.1.0: 20 KiB, kept for rolling back.\n\nDelete the database from before 0.1.0\n  Frees 20 KiB.\n  Warning: after this, an Ortres version before 0.1.0 starts with no threads or settings, so you can no longer roll back.\n\nRun in a terminal to choose repairs, or pass --fix for the recommended ones.\n",
+      "message": null,
+      "left": {
+        "autoVacuum": 2,
+        "legacy": true
+      }
+    },
+    {
+      "name": "an old database that --fix keeps",
+      "args": ["doctor", "--fix"],
+      "current": [
+        "PRAGMA auto_vacuum = 2",
+        "CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY)",
+        "CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY)",
+        "INSERT INTO projection_projects VALUES ('one')",
+        "INSERT INTO orchestration_v2_projection_threads VALUES ('one')"
+      ],
+      "legacy": [
+        "CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, deleted_at TEXT)",
+        "CREATE TABLE projection_threads (thread_id TEXT PRIMARY KEY, deleted_at TEXT)",
+        "INSERT INTO projection_projects VALUES ('one', NULL), ('gone', '2026-01-01')",
+        "INSERT INTO projection_threads VALUES ('one', NULL), ('gone', '2026-01-01')"
+      ],
+      "code": 0,
+      "stdout": "Database: 24 KiB, 0 KiB reclaimable.\nDatabase from before 0.1.0: 20 KiB, kept for rolling back.\n\nDelete the database from before 0.1.0\n  Frees 20 KiB.\n  Warning: after this, an Ortres version before 0.1.0 starts with no threads or settings, so you can no longer roll back.\nNo recommended repairs; nothing changed.\n",
+      "message": null,
+      "left": {
+        "autoVacuum": 2,
+        "legacy": true
+      }
+    },
+    {
+      "name": "an old database beside one to repair",
+      "args": ["doctor", "--fix"],
+      "isWhole": true,
+      "current": [
+        "PRAGMA auto_vacuum = 0; VACUUM",
+        "INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at) VALUES ('one', 'One', '/one', '[]', '2026-01-01', '2026-01-01')"
+      ],
+      "legacy": [
+        "CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, deleted_at TEXT)",
+        "CREATE TABLE projection_threads (thread_id TEXT PRIMARY KEY, deleted_at TEXT)",
+        "INSERT INTO projection_projects VALUES ('one', NULL), ('gone', '2026-01-01')",
+        "INSERT INTO projection_threads VALUES ('one', NULL), ('gone', '2026-01-01')",
+        "DELETE FROM projection_threads"
+      ],
+      "code": 0,
+      "stdout": "Database: <size>, <size> reclaimable.\nDatabase from before 0.1.0: <size>, kept for rolling back.\n\nReclaim database space (recommended)\n  Returns unused space to disk and turns on automatic shrinking.\n  Rewrites the whole <size> database, which can take more than an hour on a large database or slow disk.\n  Pauses the background service, if installed, while it runs and may need temporary disk space.\n\nDelete the database from before 0.1.0\n  Frees <size>.\n  Warning: after this, an Ortres version before 0.1.0 starts with no threads or settings, so you can no longer roll back.\n\nReclaiming database space. Each step is shown as it starts.\n  [<elapsed>] Removing superseded events\n  [<elapsed>] Rewriting the database file\n  [<elapsed>] Rebuilding the search index\n  [<elapsed>] Flushing the write-ahead log\nDone in <elapsed>: <size> -> <size>, 0 superseded events removed.\n",
+      "message": null,
+      "left": {
+        "autoVacuum": 2,
+        "legacy": true
+      }
+    },
+    {
+      "name": "an old database with more",
+      "args": ["doctor", "--fix"],
+      "current": [
+        "PRAGMA auto_vacuum = 2",
+        "CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY)",
+        "CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY)",
+        "INSERT INTO projection_projects VALUES ('one')",
+        "INSERT INTO orchestration_v2_projection_threads VALUES ('one')"
+      ],
+      "legacy": [
+        "CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, deleted_at TEXT)",
+        "CREATE TABLE projection_threads (thread_id TEXT PRIMARY KEY, deleted_at TEXT)",
+        "INSERT INTO projection_projects VALUES ('one', NULL), ('gone', '2026-01-01')",
+        "INSERT INTO projection_threads VALUES ('one', NULL), ('gone', '2026-01-01')",
+        "INSERT INTO projection_projects VALUES ('two', NULL)",
+        "INSERT INTO projection_threads VALUES ('two', NULL), ('three', NULL)"
+      ],
+      "code": 0,
+      "stdout": "Database: 24 KiB, 0 KiB reclaimable.\nDatabase from before 0.1.0: 20 KiB, kept for rolling back.\n  The current database is missing legacy records. Projects missing: 1. Threads missing: 2. Keep the old database for recovery.\nNothing to repair.\n",
+      "message": null,
+      "left": {
+        "autoVacuum": 2,
+        "legacy": true
+      }
+    },
+    {
+      "name": "an old database that cannot be read",
+      "args": ["doctor", "--fix"],
+      "current": [
+        "PRAGMA auto_vacuum = 2",
+        "CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY)",
+        "CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY)",
+        "INSERT INTO projection_projects VALUES ('one')",
+        "INSERT INTO orchestration_v2_projection_threads VALUES ('one')"
+      ],
+      "legacy": "Not a database",
+      "code": 0,
+      "stdout": "Database: 24 KiB, 0 KiB reclaimable.\nDatabase from before 0.1.0: 1 KiB, kept for rolling back.\n  Could not check for missing projects or threads. Keep the old database.\nNothing to repair.\n",
+      "message": null,
+      "left": {
+        "autoVacuum": 2,
+        "legacy": true
+      }
+    }
+  ],
+  "parsed": [
+    {
+      "args": ["doctor", "--help"],
+      "code": 0,
+      "stdout": "DESCRIPTION\n  Inspect this Ortres data directory and repair it. Pauses and restarts the background service as needed.\n\nUSAGE\n  t3 doctor [flags]\n\nFLAGS\n  --base-dir string    Explicit Ortres data directory; runtime state is stored under userdata (equivalent to ORTRES_HOME).\n  --fix                Apply the recommended repairs without prompting.\n  --dry-run            Show the repairs without changing anything, even with --fix.\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": ""
+    },
+    {
+      "args": ["doctor", "extra"],
+      "code": 1,
+      "stdout": "DESCRIPTION\n  Inspect this Ortres data directory and repair it. Pauses and restarts the background service as needed.\n\nUSAGE\n  t3 doctor [flags]\n\nFLAGS\n  --base-dir string    Explicit Ortres data directory; runtime state is stored under userdata (equivalent to ORTRES_HOME).\n  --fix                Apply the recommended repairs without prompting.\n  --dry-run            Show the repairs without changing anything, even with --fix.\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": "\nERROR\n  Unexpected positional argument: \"extra\"\n"
+    },
+    {
+      "args": ["doctor", "--fix=maybe"],
+      "code": 1,
+      "stdout": "DESCRIPTION\n  Inspect this Ortres data directory and repair it. Pauses and restarts the background service as needed.\n\nUSAGE\n  t3 doctor [flags]\n\nFLAGS\n  --base-dir string    Explicit Ortres data directory; runtime state is stored under userdata (equivalent to ORTRES_HOME).\n  --fix                Apply the recommended repairs without prompting.\n  --dry-run            Show the repairs without changing anything, even with --fix.\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": "\nERROR\n  Invalid value for flag --fix: \"maybe\". Expected \"true\" | \"yes\" | \"on\" | \"1\" | \"y\" | \"false\" | \"no\" | \"off\" | \"0\" | \"n\"\n"
+    },
+    {
+      "args": ["doctor", "--dry-run", "--dry-run"],
+      "code": 1,
+      "stdout": "DESCRIPTION\n  Inspect this Ortres data directory and repair it. Pauses and restarts the background service as needed.\n\nUSAGE\n  t3 doctor [flags]\n\nFLAGS\n  --base-dir string    Explicit Ortres data directory; runtime state is stored under userdata (equivalent to ORTRES_HOME).\n  --fix                Apply the recommended repairs without prompting.\n  --dry-run            Show the repairs without changing anything, even with --fix.\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": "\nERROR\n  Invalid value for flag --dry-run: \"2 occurrences\". Expected: at most 1 value\n"
+    },
+    {
+      "args": ["doctor", "--fixx"],
+      "code": 1,
+      "stdout": "DESCRIPTION\n  Inspect this Ortres data directory and repair it. Pauses and restarts the background service as needed.\n\nUSAGE\n  t3 doctor [flags]\n\nFLAGS\n  --base-dir string    Explicit Ortres data directory; runtime state is stored under userdata (equivalent to ORTRES_HOME).\n  --fix                Apply the recommended repairs without prompting.\n  --dry-run            Show the repairs without changing anything, even with --fix.\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": "\nERROR\n  Unrecognized flag: --fixx in command t3 doctor\n\n  Did you mean this?\n    --fix\n"
+    },
+    {
+      "args": ["doctor", "--dev-url", "nothing"],
+      "code": 1,
+      "stdout": "DESCRIPTION\n  Inspect this Ortres data directory and repair it. Pauses and restarts the background service as needed.\n\nUSAGE\n  t3 doctor [flags]\n\nFLAGS\n  --base-dir string    Explicit Ortres data directory; runtime state is stored under userdata (equivalent to ORTRES_HOME).\n  --fix                Apply the recommended repairs without prompting.\n  --dry-run            Show the repairs without changing anything, even with --fix.\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": "\nERROR\n  Unrecognized flag: --dev-url in command t3 doctor\n"
+    }
+  ]
+}

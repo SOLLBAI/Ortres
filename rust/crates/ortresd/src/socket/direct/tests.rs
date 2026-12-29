@@ -526,10 +526,19 @@ async fn fails_at_once_where_node_would_have_answered() {
 
     // A payload the port does not take, and a method with no port.
     socket.text(&request("3", "projects.readFile")).await;
-    assert_eq!(socket.message().await, died("3", &without_node));
+    let invalid = json!("Invalid input for projects.readFile");
+    assert_eq!(socket.message().await, died("3", &invalid));
     socket.text(&request("4", "review.unknown")).await;
     let unknown = json!("Unknown request tag: review.unknown");
     assert_eq!(socket.message().await, died("4", &unknown));
+
+    // Clients write a field given as `undefined` like this.
+    let mut read = request("5", "projects.readFile");
+    read["payload"] = json!({ "cwd": "/a", "relativePath": "b", "allowMissing": null });
+    socket.text(&read).await;
+    let exit = json!({ "_tag": "Success", "value": 1 });
+    let done = json!({ "_tag": "Exit", "requestId": "5", "exit": exit });
+    assert_eq!(socket.message().await, done);
 }
 
 /// Neither a payload that the server cannot take nor a method it does not have hides that the
@@ -593,8 +602,8 @@ async fn refreshes_a_branch_that_node_would_refresh() {
     let refreshed = json!({ "_tag": "Exit", "requestId": "1", "exit": exit });
     assert_eq!(socket.message().await, refreshed);
     socket.text(&refresh("2", json!({ "cwd": "" }))).await;
-    let without_node = error_defect("Error", WITHOUT_NODE);
-    assert_eq!(socket.message().await, died("2", &without_node));
+    let invalid = json!("Invalid input for vcs.refreshBranch");
+    assert_eq!(socket.message().await, died("2", &invalid));
 
     let client = host.client(Some(&["access:read"]), None).await;
     let mut socket = host.socket(&client, "").await;

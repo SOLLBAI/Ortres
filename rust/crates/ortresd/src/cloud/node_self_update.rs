@@ -59,6 +59,9 @@ struct Facts {
     launcher_protocol: Option<u32>,
     release_base_url: Option<String>,
     policy: Option<ManagedPolicyDocument>,
+    /// Node does not say it.
+    #[serde(default)]
+    runs_without_node: bool,
 }
 
 /// Fails before anything of an update started.
@@ -98,10 +101,11 @@ pub async fn connect(node: &Arc<NodeCalls>) -> Result<Arc<ServerSelfUpdate>, Nod
             environment,
             current_version: facts.version,
         },
+        runs_without_node: facts.runs_without_node,
     }))
 }
 
-fn runner() -> PinnedRuntimeRunner {
+pub(crate) fn runner() -> PinnedRuntimeRunner {
     PinnedRuntimeRunner::new(|input| {
         let environment = HostServices::process().environment;
         let runner = process_runner::make(
@@ -118,7 +122,7 @@ fn runner() -> PinnedRuntimeRunner {
     })
 }
 
-fn http_client() -> PinnedRuntimeHttpClient {
+pub(crate) fn http_client() -> PinnedRuntimeHttpClient {
     PinnedRuntimeHttpClient::new(|url, range| {
         async move {
             let response = fetch_client::download(&url, range.as_deref())

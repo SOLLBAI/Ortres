@@ -2,15 +2,14 @@
 //! <https://code.claude.com/docs/en/managed-settings>. What cannot be read is an error, never "no
 //! policy": the caller then keeps bypass off.
 //!
-//! Not here: combining several sources (`managedSourcesBehavior`), which is refused, and the
-//! Windows policy that WSL can inherit.
+//! Not here: the Windows policy that WSL can inherit.
 
 use std::io;
 use std::path::Path;
 
 use serde_json::Value;
 
-use super::settings::{Settings, enforced, is_blank, merge};
+use super::settings::{Settings, enforced, is_blank, merge, merge_below};
 
 const DELIVERY: &str = "managedSourcesBehavior";
 const DELIVERY_KEYS: [&str; 2] = [DELIVERY, "wslInheritsWindowsSettings"];
@@ -167,8 +166,9 @@ impl Machine {
     }
 
     /// The policy that applies: that of the highest source with one, and the variables that only
-    /// a lower one sets. `remote` came from the organization's account.
-    pub(super) fn policy(self, remote: Option<Settings>) -> Result<Option<Settings>, String> {
+    /// a lower one sets, or all of them together where the highest says so. `remote` came from the
+    /// organization's account.
+    pub(super) fn policy(self, remote: Option<Settings>) -> Option<Settings> {
         let mut admin: Vec<Settings> = [remote, self.device, self.files]
             .into_iter()
             .flatten()
@@ -178,14 +178,15 @@ impl Machine {
         let merges = delivery.is_some_and(|delivery| delivery == "merge");
         admin.retain(carries_policy);
         if merges && admin.len() > 1 {
-            return Err("This server cannot combine managed settings of Claude yet.".to_owned());
+            let admin: Vec<_> = admin.into_iter().map(enforced).collect();
+            return Some(combined(&admin)).filter(|policy| !policy.is_empty());
         }
         let mut admin = admin.into_iter().map(enforced);
         let mut policy = match admin.next() {
             Some(policy) => policy,
             None => match self.user.filter(carries_policy) {
                 Some(user) => enforced(user),
-                None => return Ok(None),
+                None => return None,
             },
         };
         for lower in admin {
@@ -201,6 +202,23 @@ impl Machine {
                 }
             }
         }
-        Ok((!policy.is_empty()).then_some(policy))
+        (!policy.is_empty()).then_some(policy)
     }
+}
+
+/// `managedSourcesBehavior: "merge"`, as the types of the agent SDK describe it. The highest source
+/// comes first.
+fn combined(sources: &[Settings]) -> Settings {
+    let first_with = |name: &str| sources.iter().position(|source| source.contains_key(name));
+    let mut policy = Settings::new();
+    for (index, source) in sources.iter().enumerate() {
+        merge_below(&mut policy, source, index == 0);
+    }
+    policy.shift_remove(DELIVERY);
+    // Below the list of the models, a source could give one of them the name of another.
+    let overrides = first_with("modelOverrides");
+    if first_with("availableModels").is_some_and(|models| overrides > Some(models)) {
+        policy.shift_remove("modelOverrides");
+    }
+    policy
 }

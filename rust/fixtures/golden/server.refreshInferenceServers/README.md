@@ -16,8 +16,8 @@ Run Node with no sidecar and with `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDAT
 ```sh
 node -p 'JSON.stringify(require("./rust/fixtures/golden/server.refreshInferenceServers/server.json").settings)' \
   > "$tmp/base/userdata/settings.json"
-node apps/server/src/bin.ts --base-dir "$tmp/base" --port 38989 --no-browser &
-node apps/server/src/bin.ts auth session issue --base-dir "$tmp/base" --token-only > "$tmp/token"
+node rust/tools/scenarios/closed-server.mjs --base-dir "$tmp/base" --port 38989 --no-browser &
+node rust/tools/scenarios/closed-server.mjs auth session issue --base-dir "$tmp/base" --token-only > "$tmp/token"
 node rust/fixtures/golden/server.refreshInferenceServers/record.mjs --url http://127.0.0.1:38989 \
   --token-file "$tmp/token" --out node.ndjson
 ```

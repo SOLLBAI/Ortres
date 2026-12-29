@@ -47,6 +47,13 @@
       "missing": "GitLab CLI (`glab`) is required to browse change requests on this host. Install it from https://gitlab.com/gitlab-org/cli and reload.",
       "unauthenticated": "GitLab CLI is not authenticated. Run `glab auth login` and retry."
     },
+    "readsPublicHostWithoutCheckout": false,
+    "servesHost": {
+      "bitbucket.org": true,
+      "git.example.test": true,
+      "github.com": true,
+      "source.tanstack.com": true
+    },
     "methods": [
       "comment",
       "forgetChangeRequestReads",

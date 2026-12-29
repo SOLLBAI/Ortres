@@ -10,6 +10,7 @@ use crate::git_prepare_pull_request_thread::{
     PreparePullRequestServices, PreparePullRequestThreadInput, prepare_pull_request_thread,
 };
 use crate::git_resolve_pull_request::{ResolvePullRequestInput, resolve_pull_request};
+use crate::git_without_node::refusals;
 use crate::inference::inference_host::rpc as inference_host;
 use crate::inference::latest_for_thread;
 use crate::layout_command_approval_writes::{ApproveLayoutCommandsInput, approve_layout_commands};
@@ -41,6 +42,8 @@ use crate::team_workspace_service::WorkspaceWrite;
 use crate::usage::usage_limit_sources_host as usage_limits;
 use crate::vcs_branch::VcsState;
 use crate::workspace::client_bounds::{BRANCH_COMMITS, ClientBounds, DIFF_CONTENTS, DIFF_PREVIEW};
+use crate::workspace::folder_answers;
+use crate::workspace::folder_failures::{self, Listing};
 use crate::workspace::task_folders::AddRepository;
 use crate::workspace::task_folders::live::LiveTaskFolders;
 use futures::future::BoxFuture;
@@ -1020,6 +1023,8 @@ pub enum HandBack {
     NotInProject,
     /// Node did not give a git write lease (or the checkout was busy).
     Lease,
+    /// Only without Node: another Git action held the lock of a write for as long as that waited.
+    Busy,
     /// The port has no answer exactly like Node's for this input.
     Unsupported,
     /// A file or process could not be read.
@@ -1038,6 +1043,7 @@ impl HandBack {
             Self::NodeCall => "node_call",
             Self::NotInProject => "not_in_project",
             Self::Lease => "lease",
+            Self::Busy => "busy",
             Self::Unsupported => "unsupported",
             Self::Io => "io",
             Self::Other => "other",
@@ -1175,7 +1181,7 @@ async fn answer_turn_diff(
     .await
     .map_err(|join| Failure::Die(json!(join.to_string())))?
     .ok_or_else(|| hand_back_because(HandBack::Db))?
-    .ok_or_else(unsupported)?;
+    .ok_or_else(|| request.unread())?;
     let needs_git = matches!(plan, crate::turn_diff::Plan::Diff(_));
     let git = match git.as_ref() {
         Some(git) => git.clone(),
@@ -1185,7 +1191,7 @@ async fn answer_turn_diff(
     match crate::turn_diff::answer(&git, &request, plan).await {
         Some(Ok(value)) => Ok(value),
         Some(Err(error)) => Err(Failure::Fail(error)),
-        None => Err(unsupported()),
+        None => Err(request.unread()),
     }
 }
 
@@ -1226,6 +1232,26 @@ async fn read_db(read: impl FnOnce() -> Option<Value> + Send + 'static) -> Resul
         Ok(None) => Err(unsupported()),
         Err(join) => Err(Failure::Die(json!(join.to_string()))),
     }
+}
+
+/// A read off the async threads that words every failure itself.
+async fn read_alone(
+    read: impl FnOnce() -> Result<Value, Failure> + Send + 'static,
+) -> Result<Value, Failure> {
+    let answer = tokio::task::spawn_blocking(read).await;
+    answer.unwrap_or_else(|join| Err(Failure::Die(json!(join.to_string()))))
+}
+
+/// Why a listing of a project's folder has no answer.
+async fn unlisted(
+    listing: Listing,
+    payload: Value,
+    files: Arc<ortres_fs::metadata::MetadataHost>,
+) -> Failure {
+    let looked = tokio::task::spawn_blocking(move || {
+        folder_failures::unlisted(listing, &payload, &files.home, unsupported())
+    });
+    looked.await.unwrap_or_else(|_| unsupported())
 }
 
 /// `read_db` of one database read: the store not read hands back as `Db`, the module's
@@ -1347,6 +1373,7 @@ pub fn router(
     let layout_db = db.clone();
     let folders_scopes = scopes.clone();
     let folders_db = db.clone();
+    let folders_files = state.files.clone();
     let marketplace_scopes = scopes.clone();
     let marketplace = state.marketplace.clone();
     let marketplace_manager = Arc::clone(&state.marketplace_manager);
@@ -1498,9 +1525,14 @@ pub fn router(
                 require_scope(&scopes, "orchestration:read")?;
                 let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
                 let local_only = payload.get("localOnly") == Some(&Value::Bool(true));
-                crate::vcs_status::owner::refresh_status(&vcs, cwd, local_only)
-                    .await
-                    .map_err(|_| unsupported())
+                match crate::vcs_status::owner::refresh_status(&vcs, cwd.clone(), local_only).await
+                {
+                    Ok(status) => Ok(status),
+                    Err(_) => {
+                        let operation = crate::vcs_status::owner::LOCAL_STATUS;
+                        Err(refusals::unread(operation, &cwd, unsupported()).await)
+                    }
+                }
             }
             .boxed()
         })
@@ -1513,7 +1545,8 @@ pub fn router(
                 let git = git
                     .as_deref()
                     .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
-                crate::vcs_write::create_ref(&vcs, git, &payload).await
+                let answer = crate::vcs_write::create_ref(&vcs, git, &payload).await;
+                refusals::settle("GitWorkflowService.createRef", &payload, answer).await
             }
             .boxed()
         })
@@ -1536,7 +1569,9 @@ pub fn router(
                 let git = git
                     .as_deref()
                     .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
-                crate::vcs_write::create_worktree(&vcs, git, &payload, &tables, &scopes).await
+                let answer =
+                    crate::vcs_write::create_worktree(&vcs, git, &payload, &tables, &scopes).await;
+                refusals::settle("GitWorkflowService.createWorktree", &payload, answer).await
             }
             .boxed()
         })
@@ -1550,7 +1585,9 @@ pub fn router(
                 let git = git
                     .as_deref()
                     .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
-                crate::vcs_write::remove_worktree(&vcs, git, &payload, &tables, &scopes).await
+                let answer =
+                    crate::vcs_write::remove_worktree(&vcs, git, &payload, &tables, &scopes).await;
+                refusals::settle("GitWorkflowService.removeWorktree", &payload, answer).await
             }
             .boxed()
         })
@@ -1563,7 +1600,8 @@ pub fn router(
                 let git = git
                     .as_deref()
                     .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
-                crate::vcs_write::pull(&vcs, git, &payload).await
+                let answer = crate::vcs_write::pull(&vcs, git, &payload).await;
+                refusals::settle("GitWorkflowService.pullCurrentBranch", &payload, answer).await
             }
             .boxed()
         })
@@ -1576,7 +1614,8 @@ pub fn router(
                 let git = git
                     .as_deref()
                     .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
-                crate::vcs_write::switch_ref(&vcs, git, &payload).await
+                let answer = crate::vcs_write::switch_ref(&vcs, git, &payload).await;
+                refusals::settle("GitWorkflowService.switchRef", &payload, answer).await
             }
             .boxed()
         })
@@ -1598,11 +1637,11 @@ pub fn router(
                     return Err(hand_back_because(HandBack::NoGit));
                 };
                 let input = crate::file_search::parse_input(&payload).ok_or_else(gate)?;
-                crate::file_search::search(&indexes, git, &files.home, &input)
-                    .await
-                    .as_ref()
-                    .and_then(crate::file_search::to_json)
-                    .ok_or_else(unsupported)
+                let found = crate::file_search::search(&indexes, git, &files.home, &input).await;
+                match found.as_ref().and_then(crate::file_search::to_json) {
+                    Some(found) => Ok(found),
+                    None => Err(unlisted(Listing::Search, payload, files).await),
+                }
             }
             .boxed()
         })
@@ -1632,14 +1671,16 @@ pub fn router(
                     return Err(hand_back_because(HandBack::Locale));
                 }
                 tokio::task::spawn_blocking(move || {
-                    ortres_fs::browse::browse(
-                        payload["partialPath"].as_str().unwrap_or_default(),
-                        payload["cwd"].as_str(),
-                        &files.home,
-                    )
+                    let partial_path = payload["partialPath"].as_str().unwrap_or_default();
+                    let cwd = payload["cwd"].as_str();
+                    if ortres_fs::collation::alone() {
+                        return ortres_fs::browse::browse_alone(partial_path, cwd, &files.home)
+                            .map_err(|reason| folder_failures::unbrowsed(&payload, reason));
+                    }
+                    sorted(ortres_fs::browse::browse(partial_path, cwd, &files.home))
                 })
                 .await
-                .map_or_else(|_| Err(unsupported()), sorted)
+                .unwrap_or_else(|_| Err(unsupported()))
             }
             .boxed()
         })
@@ -1654,7 +1695,13 @@ pub fn router(
                 if !collation_ported {
                     return Err(hand_back_because(HandBack::Locale));
                 }
-                sorted(crate::list_refs::answer(git, &payload).await)
+                match crate::list_refs::answer(git, &payload).await {
+                    None if ortres_fs::collation::alone() => {
+                        let cwd = payload["cwd"].as_str().unwrap_or_default();
+                        Err(refusals::unlisted_refs(cwd).await)
+                    }
+                    listed => sorted(listed),
+                }
             }
             .boxed()
         })
@@ -1704,13 +1751,16 @@ pub fn router(
                 };
                 let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
                 let query = payload["query"].as_str().unwrap_or_default().to_string();
+                let looked = files.clone();
                 let root = tokio::task::spawn_blocking(move || {
-                    ortres_fs::ignored::workspace_root(&cwd, &files.home)
+                    ortres_fs::ignored::workspace_root(&cwd, &looked.home)
                 })
                 .await
                 .ok()
-                .flatten()
-                .ok_or_else(unsupported)?;
+                .flatten();
+                let Some(root) = root else {
+                    return Err(unlisted(Listing::Entries, payload, files).await);
+                };
                 let stdout = match crate::git::run(
                     git,
                     ortres_fs::ignored::GIT_ARGS,
@@ -1722,6 +1772,9 @@ pub fn router(
                 {
                     crate::git::GitRun::Output(stdout) => stdout,
                     crate::git::GitRun::Failed => return Ok(ortres_fs::ignored::empty()),
+                    crate::git::GitRun::Defer if ortres_fs::collation::alone() => {
+                        return Ok(ortres_fs::ignored::empty());
+                    }
                     crate::git::GitRun::Defer => return Err(hand_back_because(HandBack::Io)),
                 };
                 tokio::task::spawn_blocking(move || {
@@ -1743,10 +1796,18 @@ pub fn router(
                     .as_str()
                     .unwrap_or_default()
                     .to_string();
-                read_db(move || {
-                    ortres_fs::workflow_script::read_workflow_script(&script_path, &files.home)
+                tokio::task::spawn_blocking(move || {
+                    ortres_fs::workflow_script::read(&script_path, &files.home)
                 })
                 .await
+                .map_err(|join| Failure::Die(json!(join.to_string())))?
+                .map_err(|unread| {
+                    if ortres_fs::collation::alone() {
+                        folder_failures::unread_script(&unread)
+                    } else {
+                        unsupported()
+                    }
+                })
             }
             .boxed()
         })
@@ -1983,6 +2044,9 @@ pub fn router(
                     .as_str()
                     .unwrap_or_default()
                     .to_string();
+                if ortres_fs::collation::alone() {
+                    return read_alone(move || folder_answers::task_folder(&db, &target)).await;
+                }
                 read_db(move || {
                     let candidates = crate::task_folder::candidates(&target)?;
                     db.read(|connection| {
@@ -2002,6 +2066,10 @@ pub fn router(
                     .as_str()
                     .unwrap_or_default()
                     .to_string();
+                if ortres_fs::collation::alone() {
+                    let read = move || folder_answers::layout_commands(&db, &project_id);
+                    return read_alone(read).await;
+                }
                 read_store(db, move |connection| {
                     crate::task_folder::layout_commands_answer(connection, &project_id)
                 })
@@ -2011,13 +2079,17 @@ pub fn router(
         })
         .unary(WORKSPACE_LIST_FOLDERS, move |payload, _| {
             let scopes = folders_scopes.clone();
-            let db = folders_db.clone();
+            let (db, files) = (folders_db.clone(), folders_files.clone());
             async move {
                 require_scope(&scopes, "filesystem:read")?;
                 let project_id = payload["projectId"]
                     .as_str()
                     .unwrap_or_default()
                     .to_string();
+                if ortres_fs::collation::alone() {
+                    let read = move || folder_answers::list_folders(&db, &project_id, &files.home);
+                    return read_alone(read).await;
+                }
                 read_db(move || {
                     let project = db.read(|connection| {
                         crate::list_folders::read_project(connection, &project_id)
@@ -2326,11 +2398,13 @@ pub fn router(
                     }
                     let cwd = payload["cwd"].as_str().ok_or_else(gate)?;
                     let listed = crate::file_search::list(&indexes, git, &files.home, cwd).await;
-                    return sorted(
-                        listed
-                            .map(|found| found.map(|found| crate::file_search::to_json(&found)))
-                            .and_then(Result::transpose),
-                    );
+                    let listed = listed
+                        .map(|found| found.map(|found| crate::file_search::to_json(&found)))
+                        .and_then(Result::transpose);
+                    return match listed {
+                        None => Err(unlisted(Listing::Entries, payload, files).await),
+                        listed => sorted(listed),
+                    };
                 }
                 let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
                 let directory_path = payload["directoryPath"]
@@ -2436,7 +2510,7 @@ fn with_pull_request_lookup(
         async move {
             require_scope(&scopes, "orchestration:read")?;
             let services = services.ok_or_else(hand_back)?;
-            services.require_settings()?;
+            services.require_settings_for(GIT_RESOLVE_PULL_REQUEST, &payload)?;
             let input = ResolvePullRequestInput::read(&payload).ok_or_else(gate)?;
             resolve_pull_request(&services.vcs, &services.providers, input, answers_here).await
         }
@@ -2506,7 +2580,7 @@ fn with_pull_request_thread(
                 require_scope(&scopes, "orchestration:operate")?;
             }
             let services = services.ok_or_else(hand_back)?;
-            services.require_settings()?;
+            services.require_settings_for(GIT_PREPARE_PULL_REQUEST_THREAD, &payload)?;
             let git = git
                 .as_deref()
                 .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
@@ -2946,11 +3020,15 @@ fn with_environment_tools(
                 return Err(hand_back_because(HandBack::NoGit));
             };
             let input = crate::file_search::contents::parse_input(&payload).ok_or_else(gate)?;
-            crate::file_search::contents::search(&indexes, git, &files.home, &input)
-                .await
+            let found =
+                crate::file_search::contents::search(&indexes, git, &files.home, &input).await;
+            match found
                 .as_ref()
                 .and_then(crate::file_search::contents::to_json)
-                .ok_or_else(unsupported)
+            {
+                Some(found) => Ok(found),
+                None => Err(unlisted(Listing::Contents, payload, files).await),
+            }
         }
         .boxed()
     });
@@ -2985,6 +3063,13 @@ fn with_environment_tools(
         let (scopes, files) = (scan_scopes.clone(), scan_files.clone());
         async move {
             require_scope(&scopes, "filesystem:read")?;
+            if ortres_fs::collation::alone() {
+                let read = move || {
+                    let root = payload["workspaceRoot"].as_str().unwrap_or_default();
+                    folder_answers::scan(root, &files.home)
+                };
+                return read_alone(read).await;
+            }
             match tokio::task::spawn_blocking(move || {
                 crate::workspace_scan_folders::answer(&payload, &files.home)
             })
@@ -4644,6 +4729,7 @@ mod tests {
             (HandBack::NodeCall, "node_call"),
             (HandBack::NotInProject, "not_in_project"),
             (HandBack::Lease, "lease"),
+            (HandBack::Busy, "busy"),
             (HandBack::Unsupported, "unsupported"),
             (HandBack::Io, "io"),
         ] {

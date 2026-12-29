@@ -163,6 +163,32 @@ pub struct TakenOver {
     pub log_path: String,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct NotTaken {
+    pub reason: String,
+    /// Whether the old service was stopped, and so started again, before this was known.
+    pub was_stopped: bool,
+}
+
+impl From<String> for NotTaken {
+    fn from(reason: String) -> Self {
+        Self {
+            reason,
+            was_stopped: false,
+        }
+    }
+}
+
+fn after_the_stop(reason: String) -> NotTaken {
+    NotTaken {
+        reason,
+        was_stopped: true,
+    }
+}
+
+/// An install from inside the service would end itself.
+pub const RUNS_INSIDE: &str = "This session runs inside the service that would be replaced. Run this in a terminal outside Ortres.";
+
 impl BootService {
     pub fn runs_this(&self) -> bool {
         self.0.running_inside_service
@@ -345,7 +371,7 @@ impl BootService {
     async fn refuse(&self, newcomer: Newcomer<'_>) -> Result<(), String> {
         let service = &self.0;
         if self.runs_this() {
-            return Err("This session runs inside the service that would be replaced. Run this in a terminal outside Ortres.".to_owned());
+            return Err(RUNS_INSIDE.to_owned());
         }
         let status = self.status().await.map_err(told)?;
         if let Some(installed_base_dir) = status.other_base_dir {
@@ -394,7 +420,7 @@ impl BootService {
         &self,
         system: &Arc<dyn System>,
         newcomer: Newcomer<'_>,
-    ) -> Result<TakenOver, String> {
+    ) -> Result<TakenOver, NotTaken> {
         let service = &self.0;
         let manager = service.require_manager().map_err(told)?;
         self.refuse(newcomer).await?;
@@ -402,7 +428,7 @@ impl BootService {
         let runtime_state = runtime_state(newcomer.state_dir);
         if old.unit.is_none() && is_server_ownership_held(&runtime_state) {
             let owner = owner_text(newcomer.state_dir);
-            return Err(format!("{owner} Stop it, then retry."));
+            return Err(format!("{owner} Stop it, then retry.").into());
         }
         let version = service.cli_version.clone();
         let (program, paths) = (newcomer.program.to_owned(), service.runtime_paths.clone());
@@ -431,7 +457,7 @@ impl BootService {
             let space = space_probe();
             let blocker = database_backup_blocker(&service.base_dir, &database, &space);
             if let Some(blocker) = blocker.await? {
-                return Err(blocker);
+                return Err(blocker.into());
             }
         }
 
@@ -439,8 +465,8 @@ impl BootService {
         let lock = if old.unit.is_some() {
             // As in an install, so the tunnel outlives the pause.
             let _mark = service.mark_restart().await;
-            self.stop_old(&manager, &old, system, newcomer.state_dir)
-                .await?
+            let stopped = self.stop_old(&manager, &old, system, newcomer.state_dir);
+            stopped.await.map_err(after_the_stop)?
         } else {
             self.own_home(system, None, newcomer.state_dir, 1).await?
         };
@@ -450,7 +476,10 @@ impl BootService {
             if let Err(error) = copied.await {
                 drop(lock);
                 let error = format!("Could not back up the database: {error}.");
-                return Err(self.start_old(&manager, &old, error).await);
+                return Err(NotTaken {
+                    reason: self.start_old(&manager, &old, error).await,
+                    was_stopped: old.unit.is_some(),
+                });
             }
         }
         drop(lock);
@@ -486,13 +515,17 @@ impl BootService {
                 if let (Ok(()), Some(backup)) = (&back, &backup) {
                     let _ = discard_database_backup(&service.base_dir, &backup.id).await;
                 }
-                Err(match back {
+                let reason = match back {
                     Ok(()) if old.runs => format!("{error} The service runs again as before."),
                     Ok(()) => format!("{error} Everything is as it was before."),
                     Err(failed) => format!(
                         "{error} The way back failed too: {failed}{}",
                         kept.unwrap_or_default()
                     ),
+                };
+                Err(NotTaken {
+                    reason,
+                    was_stopped: old.unit.is_some(),
                 })
             }
         }

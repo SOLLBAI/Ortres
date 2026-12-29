@@ -162,7 +162,8 @@ pub fn task_folder_answer(connection: &Connection, candidates: &[String]) -> Opt
     let Some(row) = found.first() else {
         return Some(json!({ "taskFolder": null }));
     };
-    if found.get(1).is_some_and(|next| next[7] == row[7]) {
+    let is_tie = found.get(1).is_some_and(|next| next[7] == row[7]);
+    if is_tie && !ortres_fs::collation::alone() {
         return None;
     }
     Some(json!({

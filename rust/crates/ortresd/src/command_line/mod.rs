@@ -1,10 +1,13 @@
 //! The commands of `t3` that ortresd runs itself, for the time without Node:
-//! `ortresd --without-node <command>`. A command word in the first place still goes to Node.
+//! `ortresd --without-node <command>`, or `t3 <command>` where this program is installed under that
+//! name. A command word in the first place still goes to Node otherwise.
 //!
 //! A failure prints Effect's `ERROR` frame; Node logs most of them with a stack instead.
 
 use std::fmt::Write as _;
 use std::path::Path;
+
+use ortres_shared::js_text::js_trim;
 
 use self::home::Host;
 use self::parse::{Invocation, Parsed};
@@ -14,23 +17,38 @@ use crate::without_node;
 
 mod auth;
 mod browser_setup;
+mod connect;
+mod connect_sign_in;
+mod doctor;
+mod environment;
 mod home;
+mod install;
 mod mtls;
 mod pair;
 mod parse;
+mod policy;
+mod policy_templates;
 mod project;
 mod running_server;
+mod served_home;
 mod service;
 mod service_launcher;
 mod service_protection;
 mod sign_in;
 mod spec;
+mod ssh_helper;
 mod status;
+mod terminal;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests;
+mod theme;
+mod thread;
 mod triage;
 mod uninstall;
+mod uninstall_places;
+mod up;
+mod update;
 
 pub use service_launcher::run_internal;
 
@@ -59,12 +77,14 @@ pub fn taken<'a>(argv: &'a [String], program: &str) -> Option<&'a [String]> {
         {
             Some(args)
         }
-        // How the service asks the program it is about to run (`cloud/pinned_runtime`).
-        [only] if only == "--version" => {
+        // These are for the server itself.
+        [first, ..] if [without_node::ARGUMENT, "--node", "--node-entry"].contains(&&**first) => {
+            None
+        }
+        _ => {
             let name = Path::new(program).file_stem()?;
             name.eq_ignore_ascii_case("t3").then_some(argv)
         }
-        _ => None,
     }
 }
 
@@ -97,6 +117,9 @@ fn unrun(parsed: Parsed) -> Result<Invocation, (i32, String, Option<String>)> {
     }
 }
 
+/// As a shell reports a program that Ctrl+C ended.
+const QUIT: i32 = 130;
+
 /// Returns the exit code. `args` is what [`taken`] gave.
 pub fn main(args: &[String]) -> i32 {
     let invocation = match unrun(parse::parse(args)) {
@@ -110,6 +133,9 @@ pub fn main(args: &[String]) -> i32 {
         }
     };
     let host = Host::of_process();
+    if !install::offer(args, &invocation, &host) {
+        return QUIT;
+    }
     match run(&invocation, &host) {
         Ok(code) => code,
         Err(Failure(message)) => {
@@ -120,24 +146,42 @@ pub fn main(args: &[String]) -> i32 {
 }
 
 fn run(invocation: &Invocation, host: &Host) -> Result<i32, Failure> {
-    if let ["serve" | "start"] = invocation.path[..] {
-        if invocation.path == ["start"] {
+    if let [] | ["serve" | "start"] = invocation.path[..] {
+        if invocation.path.is_empty() {
+            refuse_unknown_command(invocation, host)?;
+        }
+        let home = {
+            let runtime = crate::runtime().map_err(|error| error.to_string())?;
+            runtime.block_on(served_home::choose(invocation, host))?
+        };
+        if invocation.path != ["serve"] {
             refuse_second_server(invocation, host)?;
         }
-        return Ok(without_node::main(server_arguments(invocation, host)));
+        let args = server_arguments(invocation, host);
+        return Ok(without_node::main(served_home::tell(args, home.as_ref())));
     }
     let runtime = crate::runtime().map_err(|error| error.to_string())?;
     runtime.block_on(async {
         match invocation.path[..] {
             ["auth", ..] => auth::run(invocation, host).await.map(|()| 0),
+            ["connect", _] => connect::run(invocation, host).await.map(|()| 0),
+            ["up"] | ["connect"] => up::run(invocation, host).await,
             ["browser", "setup"] => browser_setup::run(invocation, host).await.map(|()| 0),
+            ["install"] => install::run(host).map(|()| 0),
+            ["doctor"] => doctor::run(invocation, host).await,
+            ["environment", _] => environment::run(invocation, host).await.map(|()| 0),
+            ["policy", _] => policy::run(invocation, host).await.map(|()| 0),
             ["project", _] => project::run(invocation, host).await.map(|()| 0),
             ["pair"] => pair::run(invocation, host).await.map(|()| 0),
             ["service", "protect"] => service_protection::run(invocation, host).await.map(|()| 0),
             ["service", _] => service::run(invocation, host).await.map(|()| 0),
+            ["__ssh-helper", _] => ssh_helper::run(invocation).await,
             ["status"] => status::run(invocation, host).await.map(|()| 0),
+            ["theme", _] => theme::run(invocation, host).map(|()| 0),
+            ["thread", _] => thread::run(invocation, host).await,
             ["triage"] => triage::run(invocation, host),
             ["uninstall"] => uninstall::run(invocation, host).await.map(|()| 0),
+            ["update"] => update::run(invocation, host).await.map(|()| 0),
             _ => Err(Failure::from("This command is not here.".to_owned())),
         }
     })
@@ -171,6 +215,25 @@ fn server_arguments(invocation: &Invocation, host: &Host) -> Vec<String> {
         args.extend(["--".to_owned(), cwd.clone()]);
     }
     args
+}
+
+/// `runDefaultServerCommand`: a word after `t3` is a folder only if there is one, or if it is
+/// written as a path.
+fn refuse_unknown_command(invocation: &Invocation, host: &Host) -> Result<(), Failure> {
+    let Some(word) = invocation.arguments.first() else {
+        return Ok(());
+    };
+    let word = js_trim(word);
+    let drive = word.as_bytes();
+    let has_drive = cfg!(windows) && drive.get(1) == Some(&b':') && drive[0].is_ascii_alphabetic();
+    let is_path = matches!(word, "." | ".." | "~") || word.contains(['/', '\\']) || has_drive;
+    if is_path || (!word.is_empty() && host.working_directory.join(word).is_dir()) {
+        return Ok(());
+    }
+    Err(Failure(format!(
+        "Unknown command {}. Use \"t3 --help\" for commands or an explicit path such as \"t3 ./my-project\" for a new directory.",
+        serde_json::Value::from(word)
+    )))
 }
 
 /// `t3` opens the server that runs. This only names it.

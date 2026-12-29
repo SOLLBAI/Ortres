@@ -1,6 +1,7 @@
 //! `pruneLocalDeviceTools` of `apps/server/src/device/deviceToolMaintenance.ts`. SSH hosts still run
 //! its script, `DEVICE_TOOL_MAINTENANCE_SCRIPT`; both hold the same lock.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -159,6 +160,15 @@ fn newer(left: &Install, right: &Install) -> Ordering {
     modified.then_with(|| version_parts(&left.version).cmp(&version_parts(&right.version)))
 }
 
+/// A path as it is compared: Windows takes both separators and any case.
+fn comparable(path: &str) -> Cow<'_, str> {
+    if cfg!(windows) {
+        path.replace('/', "\\").to_lowercase().into()
+    } else {
+        path.into()
+    }
+}
+
 /// The installs under `parent` that may go: neither `required`, nor the last other one that
 /// completed, nor one that a running program was started from. `commands` holds the command lines
 /// of all programs.
@@ -173,6 +183,7 @@ fn outdated(parent: &Path, required: &str, commands: &str) -> Vec<PathBuf> {
     if needed.is_empty() {
         return Vec::new();
     }
+    let commands = comparable(commands);
     let previous = others.iter().max_by(|left, right| newer(left, right));
     let previous = previous.map(|install| install.version.clone());
     others
@@ -181,7 +192,7 @@ fn outdated(parent: &Path, required: &str, commands: &str) -> Vec<PathBuf> {
         .map(|install| install.directory)
         .filter(|directory| {
             let inside = format!("{}{}", directory.display(), std::path::MAIN_SEPARATOR);
-            !commands.contains(&inside)
+            !commands.contains(&*comparable(&inside))
         })
         .collect()
 }

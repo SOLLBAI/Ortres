@@ -18,13 +18,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use futures::TryStreamExt;
+use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::forge::source_control_github::server_git_hub_rest::{
-    HttpClient, HttpRequest, reqwest_http,
+    HttpClient, HttpRequest, collect_uint8_stream_text, direct_http_client,
 };
 pub use crate::server_source_control_host::{
     SourceControlHost, SourceControlProcessInput, SourceControlProcessOutput,
@@ -35,13 +35,14 @@ pub mod authenticate_fj;
 
 /// A Gitea list page can hold 50 pull request bodies; CLI output is otherwise capped at 1 MB.
 pub const API_MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
+const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 
 /// `Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))`: any value -> JSON string.
 pub fn encode_api_body(value: &Value) -> Result<String, serde_json::Error> {
     serde_json::to_string(value)
 }
 
-/// Browser-safe `URL` parse used by `parseForgejoRemote`/`requestFj`.
+/// Browser-safe `URL` parse used by `parseForgejoRemote`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedUrl {
     pub href: String,
@@ -104,54 +105,6 @@ fn parse_url(value: &str) -> Option<ParsedUrl> {
         username,
         password,
     })
-}
-
-/// Resolves `path` against `from` like `URL.parse(path, from)`.
-fn resolve_url(path: &str, from: &str) -> Option<ParsedUrl> {
-    if let Some(parsed) = parse_url(path) {
-        return Some(parsed);
-    }
-    let base = parse_url(from)?;
-    if let Some(stripped) = path.strip_prefix("//") {
-        return parse_url(&format!(
-            "{}://{}",
-            base.protocol.trim_end_matches(':'),
-            stripped
-        ));
-    }
-    let absolute = if let Some(rest) = path.strip_prefix('/') {
-        format!("{}/{rest}", base.origin)
-    } else {
-        // Relative to base pathname's directory.
-        let dir_end = base.pathname.rfind('/').map(|i| i + 1).unwrap_or(1);
-        format!("{}{}{path}", base.origin, &base.pathname[..dir_end])
-    };
-    parse_url(&normalize_dot_segments(&absolute))
-}
-
-fn normalize_dot_segments(url: &str) -> String {
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return url.to_owned();
-    };
-    let Some(slash) = rest.find('/') else {
-        return url.to_owned();
-    };
-    let (authority, path) = rest.split_at(slash);
-    let mut segments: Vec<&str> = Vec::new();
-    for seg in path.split('/') {
-        match seg {
-            "" | "." => {}
-            ".." => {
-                segments.pop();
-            }
-            other => segments.push(other),
-        }
-    }
-    let mut out = format!("{scheme}://{authority}/{}", segments.join("/"));
-    if path.ends_with('/') && !out.ends_with('/') {
-        out.push('/');
-    }
-    out
 }
 
 /// `ForgejoCliError` tagged error (lines 26-43).
@@ -555,11 +508,12 @@ impl ForgejoCli {
             keys_config,
             ortres_shared::host_process::platform().to_owned(),
             ortres_shared::host_process::home_directory(),
-            reqwest_http(ortres_provider::outbound_client::client()),
+            direct_http_client(),
         )
     }
 
-    /// `make` on a machine that the caller describes.
+    /// `make` on a machine that the caller describes. `http` must follow no redirect itself, or it
+    /// would carry the token out of the API.
     pub fn make_on(
         process: Arc<dyn SourceControlHost>,
         keys_config: ForgejoKeysConfig,
@@ -773,18 +727,17 @@ impl ForgejoCli {
         body: Option<&str>,
     ) -> Result<SourceControlProcessOutput, ForgejoCliError> {
         let request_fj_inner = async {
-            let base = parse_url(&format!("{base_url}/api/v1/"))
-                .ok_or_else(|| ForgejoCliError::new("fj", cwd, "Invalid Forgejo API path."))?;
-            let api_url = |candidate: &str, from: &str| -> Option<ParsedUrl> {
-                let url = resolve_url(candidate, from)?;
-                (url.origin == base.origin
-                    && url.pathname.starts_with(&base.pathname)
-                    && url.username.is_empty()
-                    && url.password.is_empty())
+            let invalid_path = || ForgejoCliError::new("fj", cwd, "Invalid Forgejo API path.");
+            let base = Url::parse(&format!("{base_url}/api/v1/")).map_err(|_| invalid_path())?;
+            let api_url = |candidate: &str, from: &Url| -> Option<Url> {
+                let url = from.join(candidate).ok()?;
+                (url.origin() == base.origin()
+                    && url.path().starts_with(base.path())
+                    && url.username().is_empty()
+                    && url.password().unwrap_or_default().is_empty())
                 .then_some(url)
             };
-            let mut url = api_url(path, &base.href)
-                .ok_or_else(|| ForgejoCliError::new("fj", cwd, "Invalid Forgejo API path."))?;
+            let mut url = api_url(path, &base).ok_or_else(invalid_path)?;
 
             let method = match method.unwrap_or("GET") {
                 "POST" => reqwest::Method::POST,
@@ -793,14 +746,14 @@ impl ForgejoCli {
                 "DELETE" => reqwest::Method::DELETE,
                 _ => reqwest::Method::GET,
             };
-            let send = |target: &ParsedUrl| {
+            let send = |target: &Url| {
                 let mut headers = vec![("authorization".to_owned(), format!("token {token}"))];
                 if body.is_some() {
                     headers.push(("content-type".to_owned(), "application/json".to_owned()));
                 }
                 (self.http)(HttpRequest {
                     method: method.clone(),
-                    url: target.href.clone(),
+                    url: target.to_string(),
                     headers,
                     body: body.map(|body| body.as_bytes().to_vec()),
                 })
@@ -815,7 +768,9 @@ impl ForgejoCli {
                 let status = response.status;
                 let location = response.headers.get("location").cloned();
                 let next = match (&location, status) {
-                    (Some(loc), 301 | 302 | 307 | 308) => api_url(loc, &url.href),
+                    (Some(location), 301 | 302 | 307 | 308) if !location.is_empty() => {
+                        api_url(location, &url)
+                    }
                     _ => None,
                 };
                 let Some(next) = next else { break };
@@ -829,11 +784,17 @@ impl ForgejoCli {
             let body_text = if status == 204 || status == 205 {
                 String::new()
             } else {
-                let chunks: Vec<Vec<u8>> = response.body.try_collect().await.map_err(|_| {
-                    ForgejoCliError::new("fj", cwd, "Forgejo API request failed or timed out.")
-                })?;
-                let bytes = chunks.concat();
-                if bytes.len() > 8 * 1024 * 1024 {
+                let (text, truncated, invalid_utf8) =
+                    collect_uint8_stream_text(response.body, MAX_RESPONSE_BYTES)
+                        .await
+                        .map_err(|_| {
+                            ForgejoCliError::new(
+                                "fj",
+                                cwd,
+                                "Forgejo API request failed or timed out.",
+                            )
+                        })?;
+                if truncated || invalid_utf8 {
                     return Err(ForgejoCliError::new(
                         "fj",
                         cwd,
@@ -841,17 +802,7 @@ impl ForgejoCli {
                     )
                     .with_reason("invalid-response"));
                 }
-                match String::from_utf8(bytes) {
-                    Ok(text) => text,
-                    Err(_) => {
-                        return Err(ForgejoCliError::new(
-                            "fj",
-                            cwd,
-                            "Forgejo returned an oversized or invalid response.",
-                        )
-                        .with_reason("invalid-response"));
-                    }
-                }
+                text
             };
             if !(200..300).contains(&status) {
                 let detail = if status == 404 {
@@ -904,6 +855,11 @@ impl ForgejoCli {
 // part-1 struct so later parts share one instance without redefining it.
 #[allow(dead_code)]
 type AuthLock = AsyncMutex<()>;
+
+#[cfg(test)]
+#[path = "request_tests.rs"]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod request_tests;
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]

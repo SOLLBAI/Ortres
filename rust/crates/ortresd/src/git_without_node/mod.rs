@@ -9,6 +9,7 @@ mod isolated_fetch;
 mod leases;
 mod pull_request_lookup;
 mod pull_request_status;
+pub mod refusals;
 mod status;
 mod status_fetch;
 mod worktree_plans;

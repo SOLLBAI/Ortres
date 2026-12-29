@@ -385,6 +385,15 @@ impl LinkState {
         ))
     }
 
+    /// `dropRevokedCloudLink`: whether there was a revoked link.
+    pub fn drop_revoked_link(&self) -> Result<bool, SecretStoreError> {
+        let is_revoked = self.secrets.get(CLOUD_LINK_REVOKED)?.is_some();
+        if is_revoked {
+            self.write_all(&drop_revoked_writes(false))?;
+        }
+        Ok(is_revoked)
+    }
+
     fn drop_revoked(&self, next_user_id: &str) -> Result<(), SecretStoreError> {
         let is_revoked = self.secrets.get(CLOUD_LINK_REVOKED)?.is_some();
         let previous_user_id = self.text(CLOUD_LINKED_USER_ID)?;

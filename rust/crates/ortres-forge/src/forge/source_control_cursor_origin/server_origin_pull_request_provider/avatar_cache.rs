@@ -226,7 +226,7 @@ impl OriginPullRequestProvider {
         input: &ProviderRepositoryRef,
         number: i64,
     ) -> Provided<()> {
-        let read = async |number: i64| {
+        let read = |number: i64| async move {
             let pull_request = self.get_pull(input, number).await;
             pull_request.map_err(|error| fail("runAction", error))
         };
@@ -358,8 +358,7 @@ impl OriginPullRequestProvider {
         // Share a sign-in's read, or start the pictures alongside the first list.
         let (page, _) = futures::try_join!(
             self.read::<OriginPullRequestList>(&input.cwd, "listChangeRequests", path),
-            self.initial_avatars(&input.cwd, avatar_args.clone())
-                .map(Ok),
+            async { Ok(self.initial_avatars(&input.cwd, avatar_args.clone()).await) },
         )
         .map_err(|error| fail("listChangeRequests", error))?;
         let pull_requests: Vec<Arc<OriginPullRequest>> = (page.pull_requests.flatten())
