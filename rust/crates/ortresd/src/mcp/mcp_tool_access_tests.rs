@@ -467,3 +467,13 @@ fn takes_environment_id_only_from_the_tools_that_run_there() {
     );
     assert_eq!(params, json!({ "threadId": "t" }));
 }
+
+/// A `ToolHandler` returns a `Send` future, so the checks it awaits must be too.
+#[test]
+fn checks_a_call_in_a_future_a_tool_handler_may_return() {
+    fn sendable<T: Send>(_: T) {}
+    let Golden { value, threads } = golden();
+    let scope = scope(&value["scopes"]["client full-access"]);
+    sendable(check_here(&Access::Reads, &scope, &threads));
+    sendable(route(&Access::Reads, &scope, &threads, None));
+}
