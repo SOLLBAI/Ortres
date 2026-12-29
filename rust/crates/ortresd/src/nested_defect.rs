@@ -151,6 +151,13 @@ pub fn file_system_defect(method: &str, path: &str, error: &Error) -> Value {
     platform_defect(method, path, &format!("{syscall} '{path}'"), error)
 }
 
+/// `text(cause)` of the same error: its message and then that of its cause.
+pub fn file_system_text(method: &str, syscall: &str, path: &str, error: &Error) -> String {
+    let defect = platform_defect(method, path, &format!("{syscall} '{path}'"), error);
+    let message = |value: &Value| value["message"].as_str().unwrap_or_default().to_owned();
+    format!("{}: {}", message(&defect), message(&defect["cause"]))
+}
+
 /// The `PlatformError` of a failed `FileSystem.symlink`, which names what the link points at.
 pub fn symlink_defect(target: &str, link: &str, error: &Error) -> Value {
     platform_defect(

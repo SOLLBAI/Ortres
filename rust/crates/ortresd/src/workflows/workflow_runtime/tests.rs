@@ -1130,6 +1130,27 @@ async fn close_during_a_held_retry_leaves_the_engine_closed() {
 }
 
 #[tokio::test]
+async fn a_file_that_cannot_be_written_or_removed_says_what_node_says() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("gone").join("gone.ts");
+    let at = path.display();
+    let removed = DISK.remove(&path).await.unwrap_err();
+    assert_eq!(
+        removed.to_string(),
+        format!(
+            "NotFound: FileSystem.remove ({at}): ENOENT: no such file or directory, lstat '{at}'"
+        )
+    );
+    let written = DISK.write_file_string(&path, "").await.unwrap_err();
+    assert_eq!(
+        written.to_string(),
+        format!(
+            "NotFound: FileSystem.writeFileString ({at}): ENOENT: no such file or directory, open '{at}'"
+        )
+    );
+}
+
+#[tokio::test]
 async fn two_saves_at_once_run_one_after_the_other() {
     let (_home, parts) = setup();
     let runtime = parts.runtime().await;
