@@ -289,3 +289,24 @@ async fn a_document_without_its_text_is_left_to_node_before_it_is_sent() {
         .unwrap();
     assert!(records.messages.is_empty());
 }
+
+#[tokio::test]
+async fn a_team_document_that_only_node_reads_is_left_to_node() {
+    let fixture = Fixture::new().await;
+    let mut tools = fixture.tools();
+    // No `skills`, `x` or the rest that this server requires of an agent.
+    let doc = json!({
+        "groups": [{ "id": "g", "name": "Team" }],
+        "agents": [{ "id": "a", "name": "Ann", "groupId": "g", "threadId": "parent" }],
+        "edges": [],
+        "tasks": [],
+    });
+    tools.teams = Arc::new(Teams(Some(doc.to_string())));
+    let tool = "t3_thread_send_attachments";
+    let outcome = call(tools, scope(Some("parent")), tool, send(PENDING)).await;
+    assert!(matches!(outcome, ToolOutcome::ToNode));
+    let mut tools = fixture.tools();
+    // Not a document for Node either.
+    tools.teams = Arc::new(Teams(Some("{}".to_owned())));
+    succeeded(call(tools, scope(Some("parent")), tool, send(PENDING)).await);
+}

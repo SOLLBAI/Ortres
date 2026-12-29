@@ -404,7 +404,8 @@ async fn send(
     let thread = &records.thread;
     let target = thread["id"].as_str().ok_or_else(unavailable)?;
     let teams = Some(services.teams.as_ref());
-    if let Some(refusal) = teammate_send_refusal(scope, threads, teams, target).await {
+    let refusal = teammate_send_refusal(scope, threads, teams, target).await;
+    if let Some(refusal) = refusal.map_err(|_| Stop::ToNode)? {
         return Err(refused("invalid_request", refusal));
     }
     if !thread["archivedAt"].is_null() {
