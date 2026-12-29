@@ -453,5 +453,10 @@ async fn project_clone(ports: &Ports, scope: &McpInvocationScope, arguments: &Va
 
 #[cfg(test)]
 #[path = "handlers_tests.rs"]
-#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#[allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::result_large_err,
+    clippy::unwrap_used
+)]
 mod tests;

@@ -18,8 +18,16 @@ const WAIT_MS = 60_000;
 const TASK_ID = /scheduled-task:[^"\\\s]+/gu;
 const NEXT_RUN = /(\\*"nextRunAt\\*":)\\*"[^"\\]*\\*"/gu;
 
+/** An id inside an encoded one, where the runner's own mask does not see it. */
+const ENCODED_ID = /mcp%3A[0-9a-f-]{36}/gu;
+
 const even = (value) =>
-  JSON.parse(JSON.stringify(value).replace(TASK_ID, "<TASK>").replace(NEXT_RUN, "$1null"));
+  JSON.parse(
+    JSON.stringify(value)
+      .replace(TASK_ID, "<TASK>")
+      .replace(NEXT_RUN, "$1null")
+      .replace(ENCODED_ID, "mcp%3A<ID>"),
+  );
 
 async function until(what, read) {
   const deadline = Date.now() + WAIT_MS;
