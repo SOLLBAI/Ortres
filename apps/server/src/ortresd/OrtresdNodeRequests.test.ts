@@ -37,6 +37,7 @@ import * as OrtresdDevices from "./OrtresdDevices.ts";
 import * as OrtresdDispatch from "./OrtresdDispatch.ts";
 import * as OrtresdInstallation from "./OrtresdInstallation.ts";
 import * as OrtresdResetCredits from "./OrtresdResetCredits.ts";
+import * as OrtresdMcpCallers from "./OrtresdMcpCallers.ts";
 import * as OrtresdPortDiscovery from "./OrtresdPortDiscovery.ts";
 import * as OrtresdPreviews from "./OrtresdPreviews.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
@@ -490,6 +491,7 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
               OrtresdStorageCleanup.layer,
               OrtresdThreadCleanup.layer,
               OrtresdThreadCredentials.layer,
+              OrtresdMcpCallers.layer,
               OrtresdThreadAgents.layer,
               OrtresdThreadTitles.layer,
               OrtresdProviderInstances.layer,

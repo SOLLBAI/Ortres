@@ -169,6 +169,7 @@ import * as OrtresdInference from "./ortresd/OrtresdInference.ts";
 import * as OrtresdLocalEngines from "./ortresd/OrtresdLocalEngines.ts";
 import * as OrtresdMcpSessions from "./ortresd/OrtresdMcpSessions.ts";
 import * as OrtresdInstallOwner from "./ortresd/OrtresdInstallOwner.ts";
+import * as OrtresdMcpCallers from "./ortresd/OrtresdMcpCallers.ts";
 import * as OrtresdOrchestration from "./ortresd/OrtresdOrchestration.ts";
 import * as OrtresdPortDiscovery from "./ortresd/OrtresdPortDiscovery.ts";
 import * as OrtresdPeerLinks from "./ortresd/OrtresdPeerLinks.ts";
@@ -682,6 +683,7 @@ const layerVcs = Layer.empty.pipe(
       OrtresdThreadAgents.layer,
       OrtresdThreadCleanup.layer,
       OrtresdThreadCredentials.layer,
+      OrtresdMcpCallers.layer,
       OrtresdThreadTitles.layer,
       OrtresdProviderInstances.layer,
     ),

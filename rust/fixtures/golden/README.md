@@ -229,3 +229,17 @@ made-up messages and records from a fixed seed, and citation links at the edges 
 Not an RPC method: what `getLimitRecoveryCandidates` and `getLimitRecoveryWakeAt` of Node's
 `ProjectionStore` answer after each change of the rows they read. `record.mts` changes an in-memory
 database with the SQL statements it writes to `node.jsonl`, so the Rust test runs the same ones.
+
+## `mcp_endpoint`
+
+`node.json` holds what Node's `/mcp` answered in the scenario flow `mcp-endpoint`, whole but for
+the masked ids, folders, addresses and name of this machine. `mcp::http_server::tests` sends the
+same requests. The answer to `tools/list` is left out, since the catalog
+(`rust/schema/mcp-tools.json`) holds every tool as Node lists it; its names stay. Record it again
+with:
+
+```sh
+node rust/tools/scenarios/run.mjs --backend node --flows mcp-endpoint --out "$tmp/out.json"
+jq '[.results.node[0].steps[] | select(.step != "tools.list.agent")]' "$tmp/out.json" \
+  > rust/fixtures/golden/mcp_endpoint/node.json
+```

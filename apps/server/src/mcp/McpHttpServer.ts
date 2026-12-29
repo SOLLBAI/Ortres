@@ -105,6 +105,7 @@ import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
+import * as OrtresdMcpCallers from "../ortresd/OrtresdMcpCallers.ts";
 import { requestUrl } from "../requestUrl.ts";
 
 const mcpResourceMetadataUrl = (request: HttpServerRequest.HttpServerRequest) =>
@@ -383,6 +384,16 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       ...(forge === undefined ? {} : { forge }),
     };
   });
+  const ortresdCallers = yield* Effect.serviceOption(OrtresdMcpCallers.OrtresdMcpCallers);
+  if (Option.isSome(ortresdCallers)) {
+    yield* ortresdCallers.value.register((request) =>
+      authenticateRequest(request).pipe(
+        Effect.map((admitted) =>
+          HttpServerResponse.isHttpServerResponse(admitted) ? undefined : admitted,
+        ),
+      ),
+    );
+  }
   // Untraced: a span here would wrap the tool call; the HTTP server span already covers it.
   return Effect.fnUntraced(function* (httpEffect) {
     const request = yield* HttpServerRequest.HttpServerRequest;
