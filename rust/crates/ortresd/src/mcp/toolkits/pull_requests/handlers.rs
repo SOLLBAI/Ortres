@@ -83,7 +83,7 @@ pub(super) struct Named {
 }
 
 #[derive(Debug)]
-struct ReviewComment {
+pub(super) struct ReviewComment {
     path: String,
     line: i64,
     start_line: Option<i64>,
@@ -92,7 +92,7 @@ struct ReviewComment {
 }
 
 #[derive(Debug, Default)]
-struct Update {
+pub(super) struct Update {
     title: Option<String>,
     body: Option<String>,
     ready: Option<bool>,

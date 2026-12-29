@@ -3,7 +3,6 @@
 
 use std::sync::{Arc, Mutex};
 
-use futures::FutureExt as _;
 use pretty_assertions::assert_eq;
 
 use super::*;
