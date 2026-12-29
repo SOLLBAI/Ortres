@@ -22,9 +22,10 @@ use serde_json::{Map, Value};
 use crate::background_activity_settings::{
     BackgroundActivityOverrides, BackgroundActivityProfile, BackgroundActivityProfileSelection,
     BackgroundActivitySettings, DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL,
-    DEFAULT_BACKGROUND_ACTIVITY_PROFILE, DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL, ServerSettings,
-    get_background_activity_base_profile, normalize_background_activity_settings,
-    normalize_server_background_activity_settings, resolve_background_activity_settings,
+    DEFAULT_BACKGROUND_ACTIVITY_PROFILE, DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
+    ResolvedBackgroundActivitySettings, ServerSettings, get_background_activity_base_profile,
+    normalize_background_activity_settings, normalize_server_background_activity_settings,
+    resolve_background_activity_settings, resolve_server_background_activity_settings,
 };
 use crate::js_text::js_trim;
 use crate::project_settings::PROJECT_SCOPED_SERVER_SETTING_KEYS;
@@ -1061,14 +1062,8 @@ fn background_activity_json(activity: &BackgroundActivitySettings) -> Value {
     Value::Object(out)
 }
 
-/// The `backgroundActivity` part of `applyServerSettingsPatch`, with the older fields it keeps in
-/// step. `backgroundActivity` in a patch outranks the older fields beside it.
-fn apply_background_activity(
-    next: &mut Map<String, Value>,
-    current: &Map<String, Value>,
-    patch: &Map<String, Value>,
-) {
-    let saved = normalize_server_background_activity_settings(&ServerSettings {
+fn background_activity_settings(current: &Map<String, Value>) -> ServerSettings {
+    ServerSettings {
         background_activity: read_background_activity(current.get("backgroundActivity")),
         background_activity_profile: read_profile(current.get("backgroundActivityProfile"))
             .unwrap_or(DEFAULT_BACKGROUND_ACTIVITY_PROFILE),
@@ -1080,7 +1075,25 @@ fn apply_background_activity(
             .get("providerHealthRefreshInterval")
             .and_then(Value::as_f64)
             .unwrap_or(DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL),
-    });
+    }
+}
+
+/// `resolveServerBackgroundActivitySettings` of decoded settings.
+pub fn resolve_background_activity(
+    settings: &Map<String, Value>,
+) -> ResolvedBackgroundActivitySettings {
+    resolve_server_background_activity_settings(&background_activity_settings(settings))
+}
+
+/// The `backgroundActivity` part of `applyServerSettingsPatch`, with the older fields it keeps in
+/// step. `backgroundActivity` in a patch outranks the older fields beside it.
+fn apply_background_activity(
+    next: &mut Map<String, Value>,
+    current: &Map<String, Value>,
+    patch: &Map<String, Value>,
+) {
+    let saved =
+        normalize_server_background_activity_settings(&background_activity_settings(current));
     let fetch = patch
         .get("automaticGitFetchInterval")
         .and_then(Value::as_f64);

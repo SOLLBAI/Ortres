@@ -10,7 +10,7 @@ import * as Schema from "effect/Schema";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 
-const CLOUD_LINK_KEY_PAIR = "cloud-link-ed25519-key-pair";
+export const CLOUD_LINK_KEY_PAIR = "cloud-link-ed25519-key-pair";
 const CLOUD_LINK_PRIVATE_KEY = "cloud-link-ed25519-private-key";
 const CLOUD_LINK_PUBLIC_KEY = "cloud-link-ed25519-public-key";
 

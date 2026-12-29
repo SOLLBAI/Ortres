@@ -83,7 +83,7 @@ impl UsageLimitSourcesHost {
     }
 
     /// `None` for a payload that holds no settings.
-    fn receive_settings(&self, payload: &Value) -> Option<()> {
+    pub fn receive_settings(&self, payload: &Value) -> Option<()> {
         let settings = payload.get("settings").filter(|value| value.is_object())?;
         self.settings.receive(settings);
         self.service.send_if_modified(|service| {

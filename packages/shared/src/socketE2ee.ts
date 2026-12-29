@@ -379,10 +379,9 @@ const makeE2eeSocket = Effect.fn("socketE2ee.makeSocket")(function* (
   socket: Socket.Socket,
   config: E2eeSocketConfig,
 ) {
-  // The deferred for the connection a writer may send on. Each reader
-  // acquisition installs its own deferred before the handshake and resolves it
-  // on completion, so a writer either sends on the live session or waits for
-  // the next handshake.
+  // The deferred for the connection a writer may send on. The reader resolves
+  // it once its handshake is done, so a writer either sends on the live
+  // session or waits for the next handshake.
   const tickets = yield* Ref.make<Deferred.Deferred<ActiveConnection, Socket.SocketError>>(
     yield* Deferred.make<ActiveConnection, Socket.SocketError>(),
   );
@@ -555,7 +554,11 @@ const makeE2eeSocket = Effect.fn("socketE2ee.makeSocket")(function* (
     reader: Effect.gen(function* () {
       const reader = yield* socket.reader;
       const writer = yield* socket.writer;
-      const ticket = yield* Deferred.make<ActiveConnection, Socket.SocketError>();
+      // Writers may already wait for this connection, on the ticket that no one resolved yet.
+      const pending = yield* Ref.get(tickets);
+      const ticket = Deferred.isDoneUnsafe(pending)
+        ? Deferred.makeUnsafe<ActiveConnection, Socket.SocketError>()
+        : pending;
       yield* Ref.set(tickets, ticket);
       const outcome = yield* Effect.result(
         (config.role === "client"

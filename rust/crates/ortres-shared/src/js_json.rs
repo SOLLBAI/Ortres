@@ -4,8 +4,8 @@
 //! [`Hidden::show`] puts it back, so text rewritten through Rust keeps every character.
 
 use serde::Serialize;
-use serde_json::Value;
-use serde_json::ser::Formatter;
+use serde_json::ser::{Formatter, PrettyFormatter};
+use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::io;
 
@@ -166,6 +166,98 @@ impl Formatter for JsFormatter {
     }
 }
 
+/// `value` with the keys of each object in JavaScript's order: array indexes first, by number.
+pub fn in_key_order(value: &Value) -> Value {
+    match value {
+        Value::Array(items) => items.iter().map(in_key_order).collect(),
+        Value::Object(entries) => {
+            let mut keys: Vec<_> = entries.keys().collect();
+            keys.sort_by_key(|key| array_index(key).map_or((true, 0), |index| (false, index)));
+            keys.into_iter()
+                .filter_map(|key| Some((key.clone(), in_key_order(entries.get(key)?))))
+                .collect::<Map<_, _>>()
+                .into()
+        }
+        other => other.clone(),
+    }
+}
+
+fn array_index(key: &str) -> Option<u32> {
+    let index: u32 = key.parse().ok()?;
+    (index != u32::MAX && index.to_string() == key).then_some(index)
+}
+
+struct JsPrettyFormatter(PrettyFormatter<'static>);
+
+/// Numbers as [`JsFormatter`] writes them, and the layout of [`PrettyFormatter`].
+impl Formatter for JsPrettyFormatter {
+    fn write_i64<W: ?Sized + io::Write>(&mut self, writer: &mut W, value: i64) -> io::Result<()> {
+        JsFormatter.write_i64(writer, value)
+    }
+
+    fn write_u64<W: ?Sized + io::Write>(&mut self, writer: &mut W, value: u64) -> io::Result<()> {
+        JsFormatter.write_u64(writer, value)
+    }
+
+    fn write_f64<W: ?Sized + io::Write>(&mut self, writer: &mut W, value: f64) -> io::Result<()> {
+        JsFormatter.write_f64(writer, value)
+    }
+
+    fn begin_array<W: ?Sized + io::Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.0.begin_array(writer)
+    }
+
+    fn end_array<W: ?Sized + io::Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.0.end_array(writer)
+    }
+
+    fn begin_array_value<W: ?Sized + io::Write>(
+        &mut self,
+        writer: &mut W,
+        first: bool,
+    ) -> io::Result<()> {
+        self.0.begin_array_value(writer, first)
+    }
+
+    fn end_array_value<W: ?Sized + io::Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.0.end_array_value(writer)
+    }
+
+    fn begin_object<W: ?Sized + io::Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.0.begin_object(writer)
+    }
+
+    fn end_object<W: ?Sized + io::Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.0.end_object(writer)
+    }
+
+    fn begin_object_key<W: ?Sized + io::Write>(
+        &mut self,
+        writer: &mut W,
+        first: bool,
+    ) -> io::Result<()> {
+        self.0.begin_object_key(writer, first)
+    }
+
+    fn begin_object_value<W: ?Sized + io::Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.0.begin_object_value(writer)
+    }
+
+    fn end_object_value<W: ?Sized + io::Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.0.end_object_value(writer)
+    }
+}
+
+/// `JSON.stringify(value, null, 2)`.
+pub fn stringify_pretty(value: &Value) -> serde_json::Result<String> {
+    let mut text = Vec::new();
+    let formatter = JsPrettyFormatter(PrettyFormatter::new());
+    value.serialize(&mut serde_json::Serializer::with_formatter(
+        &mut text, formatter,
+    ))?;
+    String::from_utf8(text).map_err(serde::ser::Error::custom)
+}
+
 /// `JSON.stringify(value)`: serde_json's text with numbers spelled as JavaScript spells them.
 pub fn stringify(value: &Value) -> serde_json::Result<String> {
     let mut text = Vec::new();
@@ -223,6 +315,27 @@ mod tests {
         ] {
             assert_eq!(stringify(&value).expect("text"), text);
         }
+    }
+
+    #[test]
+    fn writes_indented_text_in_the_order_of_javascript() {
+        let value = json!({ "b": 1e21, "10": [], "9": { "x": [1.0, "a"] }, "09": {}, "a": null });
+        let text = stringify_pretty(&in_key_order(&value)).expect("text");
+        let lines = [
+            "{",
+            "  \"9\": {",
+            "    \"x\": [",
+            "      1,",
+            "      \"a\"",
+            "    ]",
+            "  },",
+            "  \"10\": [],",
+            "  \"b\": 1e+21,",
+            "  \"09\": {},",
+            "  \"a\": null",
+            "}",
+        ];
+        assert_eq!(text, lines.join("\n"));
     }
 
     #[test]

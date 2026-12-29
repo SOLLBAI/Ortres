@@ -2,7 +2,7 @@
 //! Port of `apps/server/src/provider/ProviderInstanceRegistryHydration.ts`: builds the instance
 //! registry from the settings, and follows them.
 //!
-//! The settings service that writes is still Node's, so [`ServerSettingsService`] is an input.
+//! With Node its settings service is the one that writes, so [`ServerSettingsService`] is an input.
 
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;

@@ -69,6 +69,8 @@ export interface OrtresdAttach {
   readonly secret: string;
   /** Absent from binaries older than the version handshake. */
   readonly version?: string;
+  /** Whether it can serve local mTLS; absent from binaries that never can. */
+  readonly mtls?: boolean;
 }
 
 export class OrtresdStartError extends Schema.TaggedError<OrtresdStartError>()(
@@ -104,6 +106,7 @@ const AttachHeader = Schema.Struct({
   ortresdUrl: Schema.String.check(Schema.isPattern(/^ws:\/\/127\.0\.0\.1:\d+\//)),
   secret: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
   version: Schema.optionalKey(Schema.String),
+  mtls: Schema.optionalKey(Schema.Boolean),
 });
 const decodeAttachHeader = Schema.decodeUnknownOption(Schema.fromJsonString(AttachHeader));
 

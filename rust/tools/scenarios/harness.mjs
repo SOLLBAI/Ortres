@@ -431,7 +431,10 @@ export class NoTakeover extends Error {
   }
 }
 
-/** `options.tmp` is the folder of an earlier server, for a restart with what that one stored. */
+/**
+ * With `options.mtls` the server asks its clients for a certificate, and has no `client` here.
+ * `options.tmp` is the folder of an earlier server, for a restart with what that one stored.
+ */
 export async function startBackend(options) {
   const { backend, repoRoot, ortresdPath } = options;
   const timeoutMs = options.startupTimeoutMs ?? 60_000;
@@ -454,6 +457,7 @@ export async function startBackend(options) {
   const rustAuth = backend !== "node" && options.rustAuth === true;
   if (rustAuth) env.ORTRES_RUST_AUTH = "1";
   const flags = ["--base-dir", home, "--port", String(port), "--host", "127.0.0.1", "--no-browser"];
+  if (options.mtls) flags.push("--mtls");
   if (backend !== "node" && (ortresdPath === undefined || !NodeFS.existsSync(ortresdPath))) {
     throw new Error(`ortresd binary not found at ${ortresdPath}`);
   }
@@ -541,38 +545,43 @@ export async function startBackend(options) {
     }
     const { origin } = runtime;
     const token = options.token ?? (await issueToken(repoRoot, home, env, timeoutMs));
-    const started = Date.now();
-    let ticket;
-    let lastError = "";
-    while (Date.now() - started < timeoutMs) {
-      try {
-        const response = await fetch(`${origin}/api/auth/websocket-ticket/rpc`, {
-          method: "POST",
-          headers: { authorization: `Bearer ${token}` },
-        });
-        if (response.ok) {
-          const body = await response.json();
-          if (typeof body.ticket === "string") {
-            ticket = body.ticket;
-            break;
+    const connect = async () => {
+      const started = Date.now();
+      let ticket;
+      let lastError = "";
+      while (Date.now() - started < timeoutMs) {
+        try {
+          const response = await fetch(`${origin}/api/auth/websocket-ticket/rpc`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${token}` },
+          });
+          if (response.ok) {
+            const body = await response.json();
+            if (typeof body.ticket === "string") {
+              ticket = body.ticket;
+              break;
+            }
           }
+          lastError = `HTTP ${response.status}: ${(await response.text()).slice(0, 200)}`;
+        } catch (error) {
+          lastError = String(error);
         }
-        lastError = `HTTP ${response.status}: ${(await response.text()).slice(0, 200)}`;
-      } catch (error) {
-        lastError = String(error);
+        await sleep(100);
       }
-      await sleep(100);
-    }
-    if (ticket === undefined) {
-      throw new Error(`${backend} did not issue a WebSocket ticket: ${lastError}\n${logs}`);
-    }
-    if (backend === "desktop") assertPublicPort(pairingOrigin(repoRoot, home, env));
-    const wsUrl = new URL(origin);
-    wsUrl.protocol = wsUrl.protocol === "https:" ? "wss:" : "ws:";
-    wsUrl.pathname = "/ws";
-    wsUrl.search = `?orchestrationProtocol=2&wsTicket=${encodeURIComponent(ticket)}`;
-    const client = createRpcClient(wsUrl.toString());
-    await client.ready;
+      if (ticket === undefined) {
+        throw new Error(`${backend} did not issue a WebSocket ticket: ${lastError}\n${logs}`);
+      }
+      if (backend === "desktop") assertPublicPort(pairingOrigin(repoRoot, home, env));
+      const wsUrl = new URL(origin);
+      wsUrl.protocol = wsUrl.protocol === "https:" ? "wss:" : "ws:";
+      wsUrl.pathname = "/ws";
+      wsUrl.search = `?orchestrationProtocol=2&wsTicket=${encodeURIComponent(ticket)}`;
+      const opened = createRpcClient(wsUrl.toString());
+      await opened.ready;
+      return opened;
+    };
+    // With mTLS a flow shows its own certificates.
+    const client = options.mtls ? undefined : await connect();
 
     return {
       backend,
@@ -589,7 +598,7 @@ export async function startBackend(options) {
       processes: () => descendants([child.pid, ortresd?.pid]),
       /** `hard` leaves the server no moment to put anything in order, as a crash does. */
       async stop({ keep = options.keep, hard = false } = {}) {
-        client.close();
+        client?.close();
         if (hard) killHard([child.pid, ortresd?.pid]);
         else killTree(child);
         const limit = keep ? 15_000 : 5000;
@@ -626,7 +635,7 @@ export async function startBackend(options) {
             before.some(({ pid, name }) => pid === now.pid && name === now.name),
           );
         const endRest = async () => {
-          client.close();
+          client?.close();
           for (const { pid } of left()) killOne(pid);
           const started = Date.now();
           while (left().length > 0) {

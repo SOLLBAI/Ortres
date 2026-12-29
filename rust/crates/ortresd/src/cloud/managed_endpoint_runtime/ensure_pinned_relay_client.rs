@@ -521,9 +521,10 @@ impl CloudManagedEndpointRuntime {
         // A caller that goes away must not leave a spawned client unowned or unwatched.
         let applied = tokio::spawn(async move {
             let _permit = permit;
-            let config = requested.filter(|_| runtime.deps.connect_allowed);
-            {
+            let config = {
                 let mut state = lock(&runtime.state);
+                let may_run = runtime.deps.connect_allowed && !state.is_shut_down;
+                let config = requested.filter(|_| may_run);
                 // Keep backoff when recovery returns the same tunnel/token, or every recovery respawns a crash loop.
                 let unchanged = matches!(
                     (&state.desired_config, &config),
@@ -534,7 +535,8 @@ impl CloudManagedEndpointRuntime {
                     state.restart_delay = 0;
                 }
                 state.desired_config = config.clone();
-            }
+                config
+            };
             runtime.reconcile_config(config).await
         });
         match applied.await {

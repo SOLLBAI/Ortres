@@ -39,7 +39,7 @@ fn asset_suffix(path: &str) -> Option<&str> {
 }
 
 /// A header as Node reads it: repeats are joined.
-fn request_header(headers: &HeaderMap, name: &str) -> Option<String> {
+pub fn request_header(headers: &HeaderMap, name: &str) -> Option<String> {
     let values: Vec<_> = headers
         .get_all(name)
         .iter()

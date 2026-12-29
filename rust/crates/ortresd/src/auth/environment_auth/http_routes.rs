@@ -1,8 +1,9 @@
 #![allow(dead_code)]
 
-//! The routes of `apps/server/src/auth/http.ts`, and those of [`mcp`], on the ported services,
-//! for when ortresd owns sign-in (`auth/owner.rs`). A request that Node would judge in a way this cannot copy is
-//! refused here, never forwarded: two processes must not both read one credential.
+//! The routes of `apps/server/src/auth/http.ts`, those of [`mcp`], and those of Ortres Connect
+//! (`cloud/http.ts`), on the ported services, for when ortresd owns sign-in (`auth/owner.rs`). A request
+//! that Node would judge in a way this cannot copy is refused here, never forwarded: two processes
+//! must not both read one credential.
 //!
 //! Requests, forms and replies hold credentials, so nothing here has a `Debug` and only fixed
 //! names are logged.
@@ -42,6 +43,8 @@ use crate::auth_transport_security::{
     transport_allowed_by_policy,
 };
 use crate::auth_utils::derive_auth_client_metadata;
+use crate::cloud::connect_credentials::{ConnectCredentials, ConnectRefusal, RelayRequest};
+use crate::cloud::connect_owner::{ConnectOwner, ConnectRequest, Refused};
 use crate::http_cors::{BROWSER_API_CORS_ALLOWED_HEADERS, BROWSER_API_CORS_ALLOWED_METHODS};
 use crate::request_url::request_url;
 
@@ -130,6 +133,8 @@ pub fn covers(path: &str) -> bool {
         segments.as_slice(),
         ["api", "auth", ..]
             | ["api", "peer-link", "client-pairing", ..]
+            | ["api", "t3-connect", "health" | "mint-credential", ..]
+            | ["api", "connect", ..]
             | ["oauth", "token" | "mcp", ..]
     )
 }
@@ -181,6 +186,10 @@ enum Route {
     RevokeOtherClients,
     ApproveConnectDevice,
     RevokeConnectDevice,
+    /// Asked by the relay.
+    Relay(RelayRequest),
+    /// Asked by a client.
+    Connect(ConnectRequest),
     Mcp(mcp::McpRoute),
 }
 
@@ -189,6 +198,9 @@ impl Route {
     fn of(method: &Method, path: &str) -> Option<Self> {
         if let Some(route) = mcp::McpRoute::of(method, path) {
             return Some(Self::Mcp(route));
+        }
+        if let Some(request) = ConnectRequest::of(method, path) {
+            return Some(Self::Connect(request));
         }
         if path == "/api/auth/session" {
             // Effect answers HEAD with the GET route, and hyper leaves out the body.
@@ -207,6 +219,8 @@ impl Route {
             "/api/auth/clients/revoke-others" => Self::RevokeOtherClients,
             "/api/auth/connect-devices/approve" => Self::ApproveConnectDevice,
             "/api/auth/connect-devices/revoke" => Self::RevokeConnectDevice,
+            "/api/t3-connect/health" => Self::Relay(RelayRequest::Health),
+            "/api/t3-connect/mint-credential" => Self::Relay(RelayRequest::Mint),
             path => {
                 let ticket_use = path.strip_prefix(TICKET_PATH)?.strip_prefix('/')?;
                 if ticket_use.is_empty() || ticket_use.contains(['/', '%']) {
@@ -680,6 +694,8 @@ pub struct AuthRoutes {
     auth: EnvironmentAuth,
     transport_policy: TransportPolicySource,
     mcp: McpSignIn,
+    relay_credentials: ConnectCredentials,
+    connect: Arc<ConnectOwner>,
 }
 
 impl AuthRoutes {
@@ -687,16 +703,24 @@ impl AuthRoutes {
         auth: EnvironmentAuth,
         transport_policy: TransportPolicySource,
         mcp: McpSignIn,
+        relay_credentials: ConnectCredentials,
+        connect: Arc<ConnectOwner>,
     ) -> Self {
         Self {
             auth,
             transport_policy,
             mcp,
+            relay_credentials,
+            connect,
         }
     }
 
     pub fn auth(&self) -> &EnvironmentAuth {
         &self.auth
+    }
+
+    pub fn connect(&self) -> &Arc<ConnectOwner> {
+        &self.connect
     }
 
     /// Answers any request whose path [`covers`] accepts. `peer` is the connection's address.
@@ -713,7 +737,7 @@ impl AuthRoutes {
     async fn answer(&self, parts: Parts, body: Body, peer: IpAddr) -> Answer {
         let route = Route::of(&parts.method, parts.uri.path())
             .ok_or_else(|| Reply::empty(StatusCode::NOT_FOUND))?;
-        // ortresd ends no TLS itself.
+        // `x-forwarded-proto` says so when ortresd ended TLS (mtls_server.rs).
         let request =
             node_request(&parts, peer, false).map_err(|_| Reply::empty(StatusCode::BAD_REQUEST))?;
         let call = Call {
@@ -725,11 +749,54 @@ impl AuthRoutes {
             Route::Session => self.session(&call).await,
             Route::BrowserSession => self.browser_session(&call, body).await,
             Route::Token => self.token(&call, body).await,
+            Route::Relay(request) => self.relay(request, &call, body).await,
             Route::Mcp(route) => self.mcp_route(route, &call, body).await,
             _ => {
                 let session = self.authenticate(&call).await?;
                 self.authenticated(route, &call, body, &session).await
             }
+        }
+    }
+
+    /// The proof is the relay's whole credential, so these have no session.
+    async fn relay(&self, request: RelayRequest, call: &Call, body: Body) -> Answer {
+        let proof = call.json_field(body, "proof").await?;
+        match self.relay_credentials.answer(request, proof).await {
+            Ok(answer) => no_store(Ok(Reply::json(StatusCode::OK, &answer))),
+            Err(refusal) => Err(connect_refusal(&refusal)),
+        }
+    }
+
+    async fn connect_route(
+        &self,
+        request: ConnectRequest,
+        call: &Call,
+        body: Body,
+        session: &AuthenticatedSession,
+    ) -> Answer {
+        let payload = if request.has_payload() {
+            call.json(body).await?
+        } else {
+            Map::new()
+        };
+        if !request.is_readable(&payload) {
+            return Err(undecodable());
+        }
+        require_scope(session, request.scope())?;
+        let may_link = ["relay:configure", "relay:write"]
+            .iter()
+            .all(|scope| require_scope(session, scope).is_ok());
+        let answer = self.connect.answer(request, &payload, may_link).await;
+        let answer = answer.map_err(|refused| match refused {
+            Refused::Undecodable => undecodable(),
+            Refused::Stopping => Reply::empty(StatusCode::SERVICE_UNAVAILABLE),
+            Refused::Refusal(refusal) => connect_refusal(&refusal),
+        })?;
+        let reply = Ok(Reply::json(StatusCode::OK, &answer));
+        if request.is_secret() {
+            no_store(reply)
+        } else {
+            reply
         }
     }
 
@@ -924,8 +991,15 @@ impl AuthRoutes {
         let auth = &self.auth;
         let id = &session.session_id;
         let answer = match route {
-            Route::Session | Route::BrowserSession | Route::Token | Route::Mcp(_) => {
+            Route::Session
+            | Route::BrowserSession
+            | Route::Token
+            | Route::Relay(_)
+            | Route::Mcp(_) => {
                 return Err(Reply::empty(StatusCode::NOT_FOUND));
+            }
+            Route::Connect(request) => {
+                return self.connect_route(request, call, body, session).await;
             }
             Route::Ticket => return self.ticket(session, None),
             Route::TicketFor => {
@@ -1038,6 +1112,10 @@ impl AuthRoutes {
         })?;
         Ok(Reply::json(StatusCode::OK, &issued))
     }
+}
+
+fn connect_refusal(refusal: &ConnectRefusal) -> Box<Reply> {
+    Box::new(Reply::json(refusal.status, &refusal.body()))
 }
 
 /// `appendDpopChallengeOnUnauthorized`.

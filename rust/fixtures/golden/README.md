@@ -244,6 +244,109 @@ jq '[.results.node[0].steps[] | select(.step != "tools.list.agent")]' "$tmp/out.
   > rust/fixtures/golden/mcp_endpoint/node.json
 ```
 
+## `connect`
+
+`node.json` holds what Node answers the relay (health and credentials) and the client that links and
+unlinks this environment, and which secrets each step wrote. No relay is asked: the keys are made
+from fixed bytes, the clock stands still, and `{{name}}` stands for what differs in every run.
+`cloud::connect_credentials::tests` repeats the steps under `/api/t3-connect`, and
+`cloud::link_state::tests` those under `/api/connect`. The `route.*` steps are answered before
+Connect is asked, so they are for the routes. `clientSteps` holds what each route under
+`/api/connect` answers per scope, over real sign-in, to a readable and an unreadable payload;
+`auth::environment_auth::http_routes::tests` repeats it. Record it again from `apps/server` with:
+
+```sh
+node scripts/rust-connect-golden.ts ../../rust/fixtures/golden/connect/node.json
+```
+
+`relay.json` holds the other direction: each request that Node sends to a made-up relay for
+a link, its recovery and its release, with the answers it was given, the secrets it left
+and what a check of the tunnel's reachability says. `cloud::cloud_link::tests` and
+`cloud::connect_reachability::tests` repeat it, but for the two cases that set `unwritable`.
+Record it again from `apps/server` with:
+
+```sh
+node scripts/rust-connect-relay-golden.ts ../../rust/fixtures/golden/connect/relay.json
+```
+
+## `link_threads`
+
+`node.json` holds what Node answers a linked environment that reads a thread here
+(`/api/links/thread/*`), over real sign-in and threads told apart by their ids. `items` is what a
+subscriber of `thread:box` gets. `peer::link_thread_http::tests` repeats the steps. Record it again
+from `apps/server` with:
+
+```sh
+node scripts/rust-link-threads-golden.ts ../../rust/fixtures/golden/link_threads/node.json
+```
+
+## `migrations.rows`
+
+`node.json` holds steps for made-up rows and what Node's migrations make of them: rows for each
+migration that changes data, inserted at the head before it, more rows than a page for those that
+read in pages, and two rows in every table from the first V2 head on, with the rows and the schema
+after each later migration. A digest stands for what is large or repeats; the full rows follow each
+changed step. `golden_rows_tests` in ortres-store repeats the steps. Record it again from
+`apps/server` with:
+
+```sh
+node scripts/rust-migration-rows-golden.ts ../../rust/fixtures/golden/migrations.rows/node.json
+```
+
+## `without_node`, `web_app` and `server_options`
+
+What ortresd does itself with `--without-node`, compared with Node. `without_node/node.json` holds
+what Node makes of the E2EE identity seed for each kind of file it finds, and the settings that stay
+in a new database file; the recorder stops when that database's schema is not the one in
+`migrations.schema/head.json`. `web_app/node.json` holds the files of a made-up web app and what
+Node's static route, with its CORS and compression, answers for them to requests written by hand to
+the socket. `server_options/node.json` holds what `resolveServerConfig` makes of flags, variables
+and the desktop app's envelope; `null` is a refusal, and a `null` port one that Node picks itself.
+`without_node`'s tests in ortresd repeat all three. Record them again from `apps/server` with:
+
+```sh
+node scripts/rust-without-node-golden.ts ../../rust/fixtures/golden/without_node/node.json
+node scripts/rust-web-app-golden.ts ../../rust/fixtures/golden/web_app/node.json
+node scripts/rust-server-options-golden.ts ../../rust/fixtures/golden/server_options/node.json
+```
+
+## `settings_owner` and `keybindings_owner`
+
+`node.json` holds what `ServerSettingsService` makes of made-up settings files, secrets and rows:
+the settings after each step (only what differs from the defaults), what it tells its subscribers,
+the file and the secrets it leaves, the order of its writes, and its answers to ortresd's requests.
+Where `restarted` is there, it is what a new server makes of the home as it was before each write.
+`without_node::settings::tests` in ortresd repeats the steps. `keybindings_owner/node.json` holds the
+same for the `Keybindings` service, with each default as its place in the list; `keybindings::tests`
+beside it repeats those. Record them again from `apps/server` with:
+
+```sh
+node scripts/rust-settings-golden.ts ../../rust/fixtures/golden/settings_owner/node.json
+node scripts/rust-keybindings-golden.ts ../../rust/fixtures/golden/keybindings_owner/node.json
+```
+
+## `socket_e2ee`
+
+`node.json` holds what the real client and server of `packages/shared/src/socketE2ee.ts` write to
+each other with fixed keys and randomness, and how the server ends a socket for every kind of frame
+it refuses. The keys in it are made up. `socket_e2ee::client_socket::tests` in ortresd gives the
+same frames to its own server side. Record it again from `packages/shared` with:
+
+```sh
+node scripts/rust-socket-e2ee-golden.ts ../../rust/fixtures/golden/socket_e2ee/node.json
+```
+
+## `socket_route`
+
+`node.json` holds how a throwaway Node server answers upgrades of `/ws`, what it says to messages
+that no method answers, when it sends its heartbeat, whom it counts as connected and how it ends
+sockets. `<ticket>` and the like stand for a credential. `socket::direct::tests` in ortresd repeats
+it on the route it serves without Node. Record it again from the repository root with:
+
+```sh
+node rust/fixtures/golden/socket_route/record.mjs
+```
+
 ## `mcp_oauth`
 
 `node.json` holds what Node's sign-in for MCP clients answers, with whom `/mcp` then names and the

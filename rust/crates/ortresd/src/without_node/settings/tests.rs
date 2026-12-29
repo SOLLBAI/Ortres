@@ -1,0 +1,452 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
+use std::collections::{BTreeMap, HashMap};
+use std::io;
+
+use ortres_shared::js_json;
+use pretty_assertions::assert_eq;
+use serde_json::{Map, json};
+
+use super::answers::answer;
+use super::home::ProjectRow;
+use super::view::for_client;
+use super::*;
+use crate::auth_server_secret_store::SecretStoreError;
+use crate::provider::built_in_drivers::tests::no_name;
+use crate::provider::drivers::antigravity_driver::driver_tests::{Fixture, soon};
+use crate::provider::provider_instance_registry_hydration::tests::hydrate_from;
+use crate::server_settings::SettingsClient;
+use crate::server_settings_codec::patch::{decode_instance_mutation, decode_server_patch};
+use crate::server_settings_codec::{default_server_settings, encode_server_settings};
+use crate::server_update_settings::secrets::SecretFiles;
+
+const GOLDEN: &str = include_str!("../../../../../fixtures/golden/settings_owner/node.json");
+
+/// `file` and `secrets` as the recorder writes them.
+fn read_home(state_dir: &Path) -> Value {
+    let file = std::fs::read_to_string(state_dir.join("settings.json")).ok();
+    let secrets: BTreeMap<String, String> = std::fs::read_dir(state_dir.join("secrets"))
+        .unwrap()
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            let name = path.file_stem().unwrap().to_str().unwrap().to_owned();
+            (name, std::fs::read_to_string(path).unwrap())
+        })
+        .collect();
+    json!({ "file": file, "secrets": secrets })
+}
+
+fn write_home(state_dir: &Path, home: &Value) {
+    let secrets = state_dir.join("secrets");
+    std::fs::create_dir_all(&secrets).unwrap();
+    if let Some(file) = home["file"].as_str() {
+        std::fs::write(state_dir.join("settings.json"), file).unwrap();
+    }
+    for (name, value) in home["secrets"].as_object().into_iter().flatten() {
+        let path = secrets.join(format!("{name}.bin"));
+        std::fs::write(path, value.as_str().unwrap()).unwrap();
+    }
+}
+
+fn write_database(path: &Path, case: &Value) {
+    let database = rusqlite::Connection::open(path).unwrap();
+    database
+        .execute_batch(
+            "CREATE TABLE projection_thread_sessions (
+               provider_name TEXT, provider_instance_id TEXT);
+             CREATE TABLE provider_session_runtime (
+               provider_name TEXT, provider_instance_id TEXT);
+             CREATE TABLE projection_projects (
+               project_id TEXT PRIMARY KEY, default_model_selection_json TEXT,
+               default_thread_env_mode TEXT, auto_pull INTEGER NOT NULL DEFAULT 0,
+               scripts_json TEXT NOT NULL DEFAULT '[]', deleted_at TEXT);",
+        )
+        .unwrap();
+    for used in case["used"].as_array().into_iter().flatten() {
+        database
+            .execute(
+                "INSERT INTO projection_thread_sessions VALUES (?1, ?2)",
+                (used[0].as_str(), used[1].as_str()),
+            )
+            .unwrap();
+    }
+    for project in case["projects"].as_array().into_iter().flatten() {
+        database
+            .execute(
+                "INSERT INTO projection_projects VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                (
+                    project["project_id"].as_str(),
+                    project["default_model_selection_json"].as_str(),
+                    project["default_thread_env_mode"].as_str(),
+                    project["auto_pull"].as_i64().unwrap_or(0),
+                    project["scripts_json"].as_str().unwrap_or("[]"),
+                    project["deleted_at"].as_str(),
+                ),
+            )
+            .unwrap();
+    }
+}
+
+#[derive(Default)]
+struct Log {
+    failing: Option<String>,
+    /// The home before each write, and what is written.
+    writes: Vec<(String, Value)>,
+}
+
+/// Writes down each write, and fails the one it is told to.
+struct Watched {
+    files: HomeFiles,
+    log: Arc<Mutex<Log>>,
+}
+
+impl Watched {
+    fn about(&self, name: &str) -> bool {
+        let mut log = self.log.lock().unwrap();
+        let goes = log.failing.as_deref() != Some(name);
+        if goes {
+            let before = read_home(self.files.path().parent().unwrap());
+            log.writes.push((name.to_owned(), before));
+        }
+        goes
+    }
+
+    fn about_secret(&self, name: &str) -> Result<(), SecretStoreError> {
+        let failed = || SecretStoreError::Persist {
+            resource: format!("secret {name}"),
+            cause: "made-up".to_owned(),
+            already_exists: false,
+        };
+        self.about(name).then_some(()).ok_or_else(failed)
+    }
+}
+
+impl SecretFiles for Watched {
+    fn get(&self, name: &str) -> Result<Option<Vec<u8>>, SecretStoreError> {
+        self.files.get(name)
+    }
+
+    fn set(&self, name: &str, value: &[u8]) -> Result<(), SecretStoreError> {
+        self.about_secret(name)?;
+        self.files.set(name, value)
+    }
+
+    fn remove(&self, name: &str) -> Result<(), SecretStoreError> {
+        self.about_secret(name)?;
+        self.files.remove(name)
+    }
+}
+
+impl Home for Watched {
+    fn path(&self) -> &Path {
+        self.files.path()
+    }
+
+    fn read_file(&self) -> io::Result<Option<Vec<u8>>> {
+        self.files.read_file()
+    }
+
+    fn write_file(&self, text: &str) -> io::Result<()> {
+        if !self.about("settings.json") {
+            return Err(io::Error::other("made-up"));
+        }
+        self.files.write_file(text)
+    }
+
+    fn used_providers(&self) -> rusqlite::Result<Vec<(String, Option<String>)>> {
+        self.files.used_providers()
+    }
+
+    fn projects(&self) -> rusqlite::Result<Vec<ProjectRow>> {
+        self.files.projects()
+    }
+}
+
+/// Numbers and key order as JavaScript has them, for a readable difference.
+fn plain(value: &Value) -> Value {
+    let text = js_json::stringify(value).unwrap();
+    js_json::parse(&text).unwrap()
+}
+
+/// What differs from the defaults, as the recorder writes it.
+fn changed(encoded: &Value) -> Value {
+    let defaults = plain(&encode_server_settings(default_server_settings()).unwrap());
+    let encoded = plain(encoded);
+    let defaults = defaults.as_object().unwrap();
+    let encoded = encoded.as_object().unwrap();
+    let missing = defaults
+        .keys()
+        .filter(|key| !encoded.contains_key(*key))
+        .map(|key| (key.clone(), json!("<missing>")));
+    encoded
+        .iter()
+        .filter(|(key, value)| defaults.get(*key) != Some(*value))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .chain(missing)
+        .collect::<Map<_, _>>()
+        .into()
+}
+
+fn seen(settings: &Value) -> Value {
+    changed(&encode_server_settings(settings).unwrap())
+}
+
+fn result_of(settings: Result<Settings, SettingsError>) -> Map<String, Value> {
+    let result = match settings {
+        Ok(settings) => json!({ "settings": seen(&settings) }),
+        Err(error) => {
+            let mut wire = json!({ "operation": error.operation });
+            if let Some(id) = error.provider_instance_id {
+                wire["providerInstanceId"] = id.into();
+            }
+            if let Some(name) = error.environment_variable {
+                wire["environmentVariable"] = name.into();
+            }
+            json!({ "error": wire })
+        }
+    };
+    result.as_object().unwrap().clone()
+}
+
+fn made_up(name: &str) -> Option<String> {
+    (name == "PATH").then(|| "/made-up".to_owned())
+}
+
+struct Case {
+    _folder: tempfile::TempDir,
+    state_dir: PathBuf,
+    log: Arc<Mutex<Log>>,
+    service: SettingsService,
+}
+
+impl Case {
+    fn new(case: &Value, home: &Value) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let state_dir = folder.path().join("userdata");
+        write_home(&state_dir, home);
+        let database = state_dir.join("statev2.sqlite");
+        write_database(&database, case);
+        let log = Arc::<Mutex<Log>>::default();
+        let service = SettingsService::of(Box::new(Watched {
+            files: HomeFiles::open(&state_dir, database).unwrap(),
+            log: Arc::clone(&log),
+        }));
+        Self {
+            _folder: folder,
+            state_dir,
+            log,
+            service,
+        }
+    }
+
+    async fn outside(&self, text: Option<&str>) -> Map<String, Value> {
+        let path = self.state_dir.join("settings.json");
+        match text {
+            Some(text) => std::fs::write(path, text).unwrap(),
+            None => std::fs::remove_file(path).unwrap(),
+        }
+        self.service.0.read_outside_edit();
+        result_of(self.service.get().await)
+    }
+
+    async fn step(&self, step: &Value) -> Map<String, Value> {
+        let service = &self.service;
+        if step.get("read").is_some() {
+            let settings = service.get().await;
+            let mut result = result_of(settings.clone());
+            if let Ok(settings) = settings {
+                let shown = |new: bool| {
+                    let client = SettingsClient {
+                        secret_references: new,
+                        http_usage_limit_sources: new,
+                    };
+                    seen(&for_client(&settings, client))
+                };
+                let clients = json!({ "old": shown(false), "new": shown(true) });
+                result.insert("clients".to_owned(), clients);
+            }
+            return result;
+        }
+        if let Some(tag) = step["ask"].as_str() {
+            let payload = step.get("payload").cloned().unwrap_or_else(|| json!({}));
+            let answered = answer(service.clone(), tag, &payload, made_up)
+                .expect(tag)
+                .await;
+            let result = match answered {
+                Err(_) => json!({ "died": true }),
+                Ok(answer) if tag.starts_with("orchestration") => {
+                    json!({ "answer": changed(&answer) })
+                }
+                Ok(answer) => json!({ "answer": plain(&answer) }),
+            };
+            return result.as_object().unwrap().clone();
+        }
+        if let Some(patch) = step.get("update").or(step.get("instance")) {
+            let (patch, instance) = if step.get("instance").is_some() {
+                let given = step.get("patch").cloned().unwrap_or_else(|| json!({}));
+                (given, Some(decode_instance_mutation(patch).unwrap()))
+            } else {
+                (patch.clone(), None)
+            };
+            let update = Update {
+                patch: decode_server_patch(&patch).unwrap(),
+                instance_mutation: instance,
+            };
+            return result_of(service.update(update).await);
+        }
+        if let Some(text) = step.get("outside") {
+            return self.outside(text.as_str()).await;
+        }
+        if let Some(name) = step["secret"].as_str() {
+            let path = self.state_dir.join("secrets").join(format!("{name}.bin"));
+            std::fs::write(path, step["value"].as_str().unwrap()).unwrap();
+        } else {
+            let failing = step["failing"].as_str().unwrap().to_owned();
+            self.log.lock().unwrap().failing = Some(failing);
+        }
+        Map::new()
+    }
+}
+
+#[tokio::test]
+async fn owns_the_settings_as_node_does() {
+    let cases: Vec<Value> = serde_json::from_str(GOLDEN).unwrap();
+    for case in &cases {
+        let name = case["name"].as_str().unwrap();
+        let given = json!({ "file": case["file"], "secrets": case["secrets"] });
+        let running = Case::new(case, &given);
+        let results = case["results"].as_array().unwrap();
+        let mut first = result_of(running.service.get().await);
+        first.insert("home".to_owned(), read_home(&running.state_dir));
+        assert_eq!(Value::from(first), plain(&results[0]), "{name}");
+
+        let mut changes = running.service.changes();
+        let steps = case["steps"].as_array().into_iter().flatten();
+        for (step, expected) in steps.zip(&results[1..]) {
+            let mut result = running.step(step).await;
+            let told = changes.has_changed().unwrap().then(|| {
+                let settings = changes.borrow_and_update();
+                seen(settings.as_deref().unwrap())
+            });
+            result.insert("told".to_owned(), told.into_iter().collect());
+            result.insert("home".to_owned(), read_home(&running.state_dir));
+            assert_eq!(Value::from(result), plain(expected), "{name}: {step}");
+        }
+
+        let writes = std::mem::take(&mut running.log.lock().unwrap().writes);
+        let names: Vec<&String> = writes.iter().map(|(name, _)| name).collect();
+        assert_eq!(json!(names), case["writes"], "{name}");
+
+        // Stopped right before each of these writes and started again.
+        let restarted = case["restarted"].as_array().into_iter().flatten();
+        for ((_, left), expected) in writes.iter().zip(restarted) {
+            let before = &expected["before"];
+            assert_eq!(*left, expected["left"], "{name}, stopped before {before}");
+            let again = Case::new(case, left);
+            let mut then = result_of(again.service.get().await);
+            then.insert("home".to_owned(), read_home(&again.state_dir));
+            let then = Value::from(then);
+            assert_eq!(
+                then,
+                plain(&expected["next"]),
+                "{name}, stopped before {before}"
+            );
+        }
+    }
+}
+
+async fn next(changes: &mut watch::Receiver<Option<Settings>>) -> Settings {
+    let changed = tokio::time::timeout(Duration::from_secs(30), changes.changed()).await;
+    changed.expect("no change").unwrap();
+    changes.borrow_and_update().clone().unwrap()
+}
+
+#[tokio::test]
+async fn sees_an_edit_from_outside() {
+    let running = Case::new(&json!({}), &json!({ "file": "{}" }));
+    let _watch = running.service.start().await.unwrap();
+    let mut changes = running.service.changes();
+    let path = running.state_dir.join("settings.json");
+    // As an editor does that writes another file first.
+    let other = running.state_dir.join("other");
+    std::fs::write(&other, r#"{ "branchNamePrefix": "edited" }"#).unwrap();
+    std::fs::rename(&other, &path).unwrap();
+    assert_eq!(next(&mut changes).await["branchNamePrefix"], "edited");
+    let settings = running.service.get().await.unwrap();
+    assert_eq!(settings["branchNamePrefix"], "edited");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn sees_an_edit_of_the_file_a_link_leads_to() {
+    let running = Case::new(&json!({}), &json!({}));
+    let folder = running.state_dir.parent().unwrap().join("dotfiles");
+    std::fs::create_dir(&folder).unwrap();
+    let real = folder.join("ortres.json");
+    std::fs::write(&real, "{}").unwrap();
+    std::os::unix::fs::symlink(&real, running.state_dir.join("settings.json")).unwrap();
+    let _watch = running.service.start().await.unwrap();
+    let mut changes = running.service.changes();
+    std::fs::write(&real, r#"{ "branchNamePrefix": "edited" }"#).unwrap();
+    // The write may be seen before its text is there.
+    while next(&mut changes).await["branchNamePrefix"] != "edited" {}
+}
+
+#[tokio::test]
+async fn says_which_read_of_the_database_failed() {
+    let running = Case::new(&json!({}), &json!({}));
+    std::fs::remove_file(running.state_dir.join("statev2.sqlite")).unwrap();
+    let error = running.service.get().await.unwrap_err();
+    assert_eq!(error.operation, "read-provider-history");
+}
+
+/// With a made-up driver, whose agent has no on/off choice in the file yet.
+#[tokio::test]
+async fn builds_and_follows_the_provider_instances() {
+    let file = r#"{ "providerInstances": { "noname": { "driver": "noname" } } }"#;
+    let running = Case::new(&json!({}), &json!({ "file": file }));
+    let _watch = running.service.start().await.unwrap();
+    let fixture = Fixture::new();
+    let (driver, _up) = no_name(&fixture);
+    let service = Arc::new(running.service.clone());
+    let (services, scope, _) = hydrate_from(service, HashMap::new(), driver).await;
+    let is_on = || {
+        let instance = services.registry.get_instance("noname");
+        instance.unwrap().enabled
+    };
+    assert!(is_on());
+    let path = running.state_dir.join("settings.json");
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved["providerInstances"]["noname"]["enabled"], true);
+
+    let mut changes = services.registry.subscribe_changes();
+    let mut edited = saved;
+    edited["providerInstances"]["noname"]["enabled"] = json!(false);
+    std::fs::write(&path, edited.to_string()).unwrap();
+    while is_on() {
+        soon(changes.recv()).await.unwrap();
+    }
+    scope.close().await;
+}
+
+#[tokio::test]
+async fn has_no_provider_instances_to_give_a_secret_to() {
+    let running = Case::new(&json!({}), &json!({}));
+    let ask = |payload: Value| {
+        answer(running.service.clone(), "applySecret", &payload, made_up).expect("an answer")
+    };
+    let reference = json!({ "provider": "vault", "reference": "op://made/up/field" });
+    let answered = ask(json!({ "reference": reference, "value": "made-up" })).await;
+    assert_eq!(answered, Err("No provider instances are registered yet"));
+    let answered = ask(json!({ "reference": reference })).await;
+    assert_eq!(answered, Err("Invalid applySecret payload"));
+    assert!(
+        answer(
+            running.service.clone(),
+            "vcsWriteLease",
+            &json!({}),
+            made_up
+        )
+        .is_none()
+    );
+}

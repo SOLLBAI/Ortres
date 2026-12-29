@@ -1,0 +1,1222 @@
+{
+  "items": [
+    {
+      "kind": "snapshot",
+      "snapshotSequence": 7,
+      "projection": {
+        "thread": {
+          "createdBy": "user",
+          "creationSource": "web",
+          "id": "thread:box",
+          "projectId": "project:mcp-test",
+          "title": "Trên máy 😀",
+          "providerInstanceId": "codex",
+          "modelSelection": {
+            "instanceId": "codex",
+            "model": "gpt-5"
+          },
+          "runtimeMode": "full-access",
+          "interactionMode": "default",
+          "branch": null,
+          "worktreePath": null,
+          "activeProviderThreadId": null,
+          "lineage": {
+            "parentThreadId": null,
+            "relationshipToParent": null,
+            "rootThreadId": "thread:box"
+          },
+          "forkedFrom": null,
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "archivedAt": null,
+          "settledOverride": null,
+          "settledAt": null,
+          "lastVisitedAt": null,
+          "deletedAt": null
+        },
+        "runs": [],
+        "attempts": [],
+        "nodes": [],
+        "subagents": [],
+        "providerSessions": [],
+        "providerThreads": [],
+        "providerTurns": [],
+        "runtimeRequests": [],
+        "messages": [],
+        "plans": [],
+        "turnItems": [],
+        "checkpointScopes": [],
+        "checkpoints": [],
+        "contextHandoffs": [],
+        "contextTransfers": [],
+        "visibleTurnItems": [],
+        "updatedAt": "2026-01-01T00:00:00.000Z"
+      },
+      "historyCursor": null,
+      "hasMoreHistory": false,
+      "latestLocalTurnOrdinal": null
+    },
+    {
+      "kind": "event",
+      "sequence": 8,
+      "event": {
+        "id": "event:8",
+        "threadId": "thread:box",
+        "occurredAt": "1970-01-01T00:00:00.000Z",
+        "type": "thread.archived",
+        "payload": {
+          "createdBy": "user",
+          "creationSource": "web",
+          "id": "thread:box",
+          "projectId": "project:mcp-test",
+          "title": "Trên máy 😀",
+          "providerInstanceId": "codex",
+          "modelSelection": {
+            "instanceId": "codex",
+            "model": "gpt-5"
+          },
+          "runtimeMode": "full-access",
+          "interactionMode": "default",
+          "branch": null,
+          "worktreePath": null,
+          "activeProviderThreadId": null,
+          "lineage": {
+            "parentThreadId": null,
+            "relationshipToParent": null,
+            "rootThreadId": "thread:box"
+          },
+          "forkedFrom": null,
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
+          "archivedAt": null,
+          "settledOverride": null,
+          "settledAt": null,
+          "lastVisitedAt": null,
+          "deletedAt": null
+        }
+      }
+    }
+  ],
+  "steps": [
+    {
+      "session": "link",
+      "access": "read-only",
+      "peerLink": true
+    },
+    {
+      "session": "fullLink",
+      "access": "full-access",
+      "peerLink": true
+    },
+    {
+      "session": "app",
+      "access": "full-access",
+      "peerLink": false
+    },
+    {
+      "step": "stream.link",
+      "path": "/api/links/thread/stream?thread=thread%3Abox",
+      "as": "link",
+      "headers": {},
+      "status": 200,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store, no-transform",
+        "content-type": "text/event-stream",
+        "t3-link-expires-at": "",
+        "x-accel-buffering": "no"
+      },
+      "body": "data: {\"kind\":\"snapshot\",\"snapshotSequence\":7,\"projection\":{\"thread\":{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"thread:box\",\"projectId\":\"project:mcp-test\",\"title\":\"Trên máy 😀\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"thread:box\"},\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null},\"runs\":[],\"attempts\":[],\"nodes\":[],\"subagents\":[],\"providerSessions\":[],\"providerThreads\":[],\"providerTurns\":[],\"runtimeRequests\":[],\"messages\":[],\"plans\":[],\"turnItems\":[],\"checkpointScopes\":[],\"checkpoints\":[],\"contextHandoffs\":[],\"contextTransfers\":[],\"visibleTurnItems\":[],\"updatedAt\":\"2026-01-01T00:00:00.000Z\"},\"historyCursor\":null,\"hasMoreHistory\":false,\"latestLocalTurnOrdinal\":null}\n\ndata: {\"kind\":\"event\",\"sequence\":8,\"event\":{\"id\":\"event:8\",\"threadId\":\"thread:box\",\"occurredAt\":\"1970-01-01T00:00:00.000Z\",\"type\":\"thread.archived\",\"payload\":{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"thread:box\",\"projectId\":\"project:mcp-test\",\"title\":\"Trên máy 😀\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"thread:box\"},\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}}}\n\n"
+    },
+    {
+      "step": "stream.fullLink",
+      "path": "/api/links/thread/stream?thread=thread%3Abox",
+      "as": "fullLink",
+      "headers": {},
+      "status": 200,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store, no-transform",
+        "content-type": "text/event-stream",
+        "t3-link-expires-at": "",
+        "x-accel-buffering": "no"
+      },
+      "body": "data: {\"kind\":\"snapshot\",\"snapshotSequence\":7,\"projection\":{\"thread\":{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"thread:box\",\"projectId\":\"project:mcp-test\",\"title\":\"Trên máy 😀\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"thread:box\"},\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null},\"runs\":[],\"attempts\":[],\"nodes\":[],\"subagents\":[],\"providerSessions\":[],\"providerThreads\":[],\"providerTurns\":[],\"runtimeRequests\":[],\"messages\":[],\"plans\":[],\"turnItems\":[],\"checkpointScopes\":[],\"checkpoints\":[],\"contextHandoffs\":[],\"contextTransfers\":[],\"visibleTurnItems\":[],\"updatedAt\":\"2026-01-01T00:00:00.000Z\"},\"historyCursor\":null,\"hasMoreHistory\":false,\"latestLocalTurnOrdinal\":null}\n\ndata: {\"kind\":\"event\",\"sequence\":8,\"event\":{\"id\":\"event:8\",\"threadId\":\"thread:box\",\"occurredAt\":\"1970-01-01T00:00:00.000Z\",\"type\":\"thread.archived\",\"payload\":{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"thread:box\",\"projectId\":\"project:mcp-test\",\"title\":\"Trên máy 😀\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"thread:box\"},\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}}}\n\n"
+    },
+    {
+      "step": "stream.gzip",
+      "path": "/api/links/thread/stream?thread=thread%3Abox",
+      "as": "link",
+      "headers": {
+        "accept-encoding": "gzip"
+      },
+      "status": 200,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store, no-transform",
+        "content-type": "text/event-stream",
+        "t3-link-expires-at": "",
+        "x-accel-buffering": "no"
+      },
+      "body": "data: {\"kind\":\"snapshot\",\"snapshotSequence\":7,\"projection\":{\"thread\":{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"thread:box\",\"projectId\":\"project:mcp-test\",\"title\":\"Trên máy 😀\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"thread:box\"},\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null},\"runs\":[],\"attempts\":[],\"nodes\":[],\"subagents\":[],\"providerSessions\":[],\"providerThreads\":[],\"providerTurns\":[],\"runtimeRequests\":[],\"messages\":[],\"plans\":[],\"turnItems\":[],\"checkpointScopes\":[],\"checkpoints\":[],\"contextHandoffs\":[],\"contextTransfers\":[],\"visibleTurnItems\":[],\"updatedAt\":\"2026-01-01T00:00:00.000Z\"},\"historyCursor\":null,\"hasMoreHistory\":false,\"latestLocalTurnOrdinal\":null}\n\ndata: {\"kind\":\"event\",\"sequence\":8,\"event\":{\"id\":\"event:8\",\"threadId\":\"thread:box\",\"occurredAt\":\"1970-01-01T00:00:00.000Z\",\"type\":\"thread.archived\",\"payload\":{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"thread:box\",\"projectId\":\"project:mcp-test\",\"title\":\"Trên máy 😀\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"thread:box\"},\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}}}\n\n"
+    },
+    {
+      "step": "stream.nobody",
+      "path": "/api/links/thread/stream?thread=thread%3Abox",
+      "as": "nobody",
+      "headers": {},
+      "status": 401,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "step": "stream.forged",
+      "path": "/api/links/thread/stream?thread=thread%3Abox",
+      "as": "forged",
+      "headers": {},
+      "status": 401,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "step": "stream.person",
+      "path": "/api/links/thread/stream?thread=thread%3Abox",
+      "as": "person",
+      "headers": {},
+      "status": 401,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "step": "stream.app",
+      "path": "/api/links/thread/stream?thread=thread%3Abox",
+      "as": "app",
+      "headers": {},
+      "status": 403,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"not_a_link_session\"}"
+    },
+    {
+      "step": "stream.origin",
+      "path": "/api/links/thread/stream?thread=thread%3Abox",
+      "as": "link",
+      "headers": {
+        "origin": "https://app.example"
+      },
+      "status": 403,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"origin_not_allowed\"}"
+    },
+    {
+      "step": "stream.originNobody",
+      "path": "/api/links/thread/stream?thread=thread%3Abox",
+      "as": "nobody",
+      "headers": {
+        "origin": "null"
+      },
+      "status": 403,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"origin_not_allowed\"}"
+    },
+    {
+      "step": "stream.noQuery",
+      "path": "/api/links/thread/stream",
+      "as": "link",
+      "headers": {},
+      "status": 400,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"invalid_request\"}"
+    },
+    {
+      "step": "stream.noThread",
+      "path": "/api/links/thread/stream?other=1",
+      "as": "link",
+      "headers": {},
+      "status": 400,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"invalid_request\"}"
+    },
+    {
+      "step": "stream.emptyThread",
+      "path": "/api/links/thread/stream?thread=",
+      "as": "link",
+      "headers": {},
+      "status": 400,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"invalid_request\"}"
+    },
+    {
+      "step": "stream.blankThread",
+      "path": "/api/links/thread/stream?thread=%20",
+      "as": "link",
+      "headers": {},
+      "status": 500,
+      "answered": {
+        "access-control-allow-origin": "*"
+      },
+      "body": ""
+    },
+    {
+      "step": "stream.untrimmedThread",
+      "path": "/api/links/thread/stream?thread=%20thread%3Abox",
+      "as": "link",
+      "headers": {},
+      "status": 200,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store, no-transform",
+        "content-type": "text/event-stream",
+        "t3-link-expires-at": "",
+        "x-accel-buffering": "no"
+      },
+      "body": "data: {\"kind\":\"snapshot\",\"snapshotSequence\":7,\"projection\":{\"thread\":{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"thread:box\",\"projectId\":\"project:mcp-test\",\"title\":\"Trên máy 😀\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"thread:box\"},\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null},\"runs\":[],\"attempts\":[],\"nodes\":[],\"subagents\":[],\"providerSessions\":[],\"providerThreads\":[],\"providerTurns\":[],\"runtimeRequests\":[],\"messages\":[],\"plans\":[],\"turnItems\":[],\"checkpointScopes\":[],\"checkpoints\":[],\"contextHandoffs\":[],\"contextTransfers\":[],\"visibleTurnItems\":[],\"updatedAt\":\"2026-01-01T00:00:00.000Z\"},\"historyCursor\":null,\"hasMoreHistory\":false,\"latestLocalTurnOrdinal\":null}\n\ndata: {\"kind\":\"event\",\"sequence\":8,\"event\":{\"id\":\"event:8\",\"threadId\":\"thread:box\",\"occurredAt\":\"1970-01-01T00:00:00.000Z\",\"type\":\"thread.archived\",\"payload\":{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"thread:box\",\"projectId\":\"project:mcp-test\",\"title\":\"Trên máy 😀\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"thread:box\"},\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}}}\n\n"
+    },
+    {
+      "step": "stream.missing",
+      "path": "/api/links/thread/stream?thread=thread%3Amissing",
+      "as": "link",
+      "headers": {},
+      "status": 404,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"thread_not_found\"}"
+    },
+    {
+      "step": "stream.deleted",
+      "path": "/api/links/thread/stream?thread=thread%3Adeleted",
+      "as": "link",
+      "headers": {},
+      "status": 404,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"thread_not_found\"}"
+    },
+    {
+      "step": "stream.unreadable",
+      "path": "/api/links/thread/stream?thread=thread%3Aunreadable",
+      "as": "link",
+      "headers": {},
+      "status": 500,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"thread_read_failed\"}"
+    },
+    {
+      "step": "stream.broken",
+      "path": "/api/links/thread/stream?thread=thread%3Abroken",
+      "as": "link",
+      "headers": {},
+      "status": 500,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"thread_read_failed\"}"
+    },
+    {
+      "step": "stream.repeated",
+      "path": "/api/links/thread/stream?thread=thread%3Abox&thread=thread%3Amissing",
+      "as": "link",
+      "headers": {},
+      "status": 200,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store, no-transform",
+        "content-type": "text/event-stream",
+        "t3-link-expires-at": "",
+        "x-accel-buffering": "no"
+      },
+      "body": "data: {\"kind\":\"snapshot\",\"snapshotSequence\":7,\"projection\":{\"thread\":{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"thread:box\",\"projectId\":\"project:mcp-test\",\"title\":\"Trên máy 😀\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"thread:box\"},\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null},\"runs\":[],\"attempts\":[],\"nodes\":[],\"subagents\":[],\"providerSessions\":[],\"providerThreads\":[],\"providerTurns\":[],\"runtimeRequests\":[],\"messages\":[],\"plans\":[],\"turnItems\":[],\"checkpointScopes\":[],\"checkpoints\":[],\"contextHandoffs\":[],\"contextTransfers\":[],\"visibleTurnItems\":[],\"updatedAt\":\"2026-01-01T00:00:00.000Z\"},\"historyCursor\":null,\"hasMoreHistory\":false,\"latestLocalTurnOrdinal\":null}\n\ndata: {\"kind\":\"event\",\"sequence\":8,\"event\":{\"id\":\"event:8\",\"threadId\":\"thread:box\",\"occurredAt\":\"1970-01-01T00:00:00.000Z\",\"type\":\"thread.archived\",\"payload\":{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"thread:box\",\"projectId\":\"project:mcp-test\",\"title\":\"Trên máy 😀\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"thread:box\"},\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}}}\n\n"
+    },
+    {
+      "step": "stream.unicode",
+      "path": "/api/links/thread/stream?thread=thread%3A%C3%A9%F0%9F%98%80+x",
+      "as": "link",
+      "headers": {},
+      "status": 200,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store, no-transform",
+        "content-type": "text/event-stream",
+        "t3-link-expires-at": "",
+        "x-accel-buffering": "no"
+      },
+      "body": "data: {\"kind\":\"snapshot\",\"snapshotSequence\":7,\"projection\":{\"thread\":{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"thread:é😀 x\",\"projectId\":\"project:mcp-test\",\"title\":\"Trên máy 😀\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"thread:é😀 x\"},\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null},\"runs\":[],\"attempts\":[],\"nodes\":[],\"subagents\":[],\"providerSessions\":[],\"providerThreads\":[],\"providerTurns\":[],\"runtimeRequests\":[],\"messages\":[],\"plans\":[],\"turnItems\":[],\"checkpointScopes\":[],\"checkpoints\":[],\"contextHandoffs\":[],\"contextTransfers\":[],\"visibleTurnItems\":[],\"updatedAt\":\"2026-01-01T00:00:00.000Z\"},\"historyCursor\":null,\"hasMoreHistory\":false,\"latestLocalTurnOrdinal\":null}\n\ndata: {\"kind\":\"event\",\"sequence\":8,\"event\":{\"id\":\"event:8\",\"threadId\":\"thread:box\",\"occurredAt\":\"1970-01-01T00:00:00.000Z\",\"type\":\"thread.archived\",\"payload\":{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"thread:box\",\"projectId\":\"project:mcp-test\",\"title\":\"Trên máy 😀\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"thread:box\"},\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}}}\n\n"
+    },
+    {
+      "step": "stream.secondMark",
+      "path": "/api/links/thread/stream?thread=thread%3Abox?thread=x&cursor=y&item=z",
+      "as": "link",
+      "headers": {},
+      "status": 200,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store, no-transform",
+        "content-type": "text/event-stream",
+        "t3-link-expires-at": "",
+        "x-accel-buffering": "no"
+      },
+      "body": "data: {\"kind\":\"snapshot\",\"snapshotSequence\":7,\"projection\":{\"thread\":{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"thread:box\",\"projectId\":\"project:mcp-test\",\"title\":\"Trên máy 😀\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"thread:box\"},\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null},\"runs\":[],\"attempts\":[],\"nodes\":[],\"subagents\":[],\"providerSessions\":[],\"providerThreads\":[],\"providerTurns\":[],\"runtimeRequests\":[],\"messages\":[],\"plans\":[],\"turnItems\":[],\"checkpointScopes\":[],\"checkpoints\":[],\"contextHandoffs\":[],\"contextTransfers\":[],\"visibleTurnItems\":[],\"updatedAt\":\"2026-01-01T00:00:00.000Z\"},\"historyCursor\":null,\"hasMoreHistory\":false,\"latestLocalTurnOrdinal\":null}\n\ndata: {\"kind\":\"event\",\"sequence\":8,\"event\":{\"id\":\"event:8\",\"threadId\":\"thread:box\",\"occurredAt\":\"1970-01-01T00:00:00.000Z\",\"type\":\"thread.archived\",\"payload\":{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"thread:box\",\"projectId\":\"project:mcp-test\",\"title\":\"Trên máy 😀\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"thread:box\"},\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null}}}\n\n"
+    },
+    {
+      "step": "history.link",
+      "path": "/api/links/thread/history?thread=thread%3Abox&cursor=a%20b%2Bc",
+      "as": "link",
+      "headers": {},
+      "status": 200,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "t3-link-expires-at": "",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"snapshotSequence\":7,\"items\":[],\"nextCursor\":\"a b+c\",\"hasMoreHistory\":false}"
+    },
+    {
+      "step": "history.fullLink",
+      "path": "/api/links/thread/history?thread=thread%3Abox&cursor=a%20b%2Bc",
+      "as": "fullLink",
+      "headers": {},
+      "status": 200,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "t3-link-expires-at": "",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"snapshotSequence\":7,\"items\":[],\"nextCursor\":\"a b+c\",\"hasMoreHistory\":false}"
+    },
+    {
+      "step": "history.gzip",
+      "path": "/api/links/thread/history?thread=thread%3Abox&cursor=a%20b%2Bc",
+      "as": "link",
+      "headers": {
+        "accept-encoding": "gzip"
+      },
+      "status": 200,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "t3-link-expires-at": "",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"snapshotSequence\":7,\"items\":[],\"nextCursor\":\"a b+c\",\"hasMoreHistory\":false}"
+    },
+    {
+      "step": "history.nobody",
+      "path": "/api/links/thread/history?thread=thread%3Abox&cursor=a%20b%2Bc",
+      "as": "nobody",
+      "headers": {},
+      "status": 401,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "step": "history.forged",
+      "path": "/api/links/thread/history?thread=thread%3Abox&cursor=a%20b%2Bc",
+      "as": "forged",
+      "headers": {},
+      "status": 401,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "step": "history.person",
+      "path": "/api/links/thread/history?thread=thread%3Abox&cursor=a%20b%2Bc",
+      "as": "person",
+      "headers": {},
+      "status": 401,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "step": "history.app",
+      "path": "/api/links/thread/history?thread=thread%3Abox&cursor=a%20b%2Bc",
+      "as": "app",
+      "headers": {},
+      "status": 403,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"not_a_link_session\"}"
+    },
+    {
+      "step": "history.origin",
+      "path": "/api/links/thread/history?thread=thread%3Abox&cursor=a%20b%2Bc",
+      "as": "link",
+      "headers": {
+        "origin": "https://app.example"
+      },
+      "status": 403,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"origin_not_allowed\"}"
+    },
+    {
+      "step": "history.originNobody",
+      "path": "/api/links/thread/history?thread=thread%3Abox&cursor=a%20b%2Bc",
+      "as": "nobody",
+      "headers": {
+        "origin": "null"
+      },
+      "status": 403,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"origin_not_allowed\"}"
+    },
+    {
+      "step": "history.noQuery",
+      "path": "/api/links/thread/history",
+      "as": "link",
+      "headers": {},
+      "status": 400,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"invalid_request\"}"
+    },
+    {
+      "step": "history.noThread",
+      "path": "/api/links/thread/history?other=1&cursor=a%20b%2Bc",
+      "as": "link",
+      "headers": {},
+      "status": 400,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"invalid_request\"}"
+    },
+    {
+      "step": "history.emptyThread",
+      "path": "/api/links/thread/history?thread=&cursor=a%20b%2Bc",
+      "as": "link",
+      "headers": {},
+      "status": 400,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"invalid_request\"}"
+    },
+    {
+      "step": "history.blankThread",
+      "path": "/api/links/thread/history?thread=%20&cursor=a%20b%2Bc",
+      "as": "link",
+      "headers": {},
+      "status": 500,
+      "answered": {
+        "access-control-allow-origin": "*"
+      },
+      "body": ""
+    },
+    {
+      "step": "history.untrimmedThread",
+      "path": "/api/links/thread/history?thread=%20thread%3Abox&cursor=a%20b%2Bc",
+      "as": "link",
+      "headers": {},
+      "status": 200,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "t3-link-expires-at": "",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"snapshotSequence\":7,\"items\":[],\"nextCursor\":\"a b+c\",\"hasMoreHistory\":false}"
+    },
+    {
+      "step": "history.missing",
+      "path": "/api/links/thread/history?thread=thread%3Amissing&cursor=a%20b%2Bc",
+      "as": "link",
+      "headers": {},
+      "status": 404,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"thread_not_found\"}"
+    },
+    {
+      "step": "history.deleted",
+      "path": "/api/links/thread/history?thread=thread%3Adeleted&cursor=a%20b%2Bc",
+      "as": "link",
+      "headers": {},
+      "status": 404,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"thread_not_found\"}"
+    },
+    {
+      "step": "history.unreadable",
+      "path": "/api/links/thread/history?thread=thread%3Aunreadable&cursor=a%20b%2Bc",
+      "as": "link",
+      "headers": {},
+      "status": 500,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"thread_read_failed\"}"
+    },
+    {
+      "step": "history.broken",
+      "path": "/api/links/thread/history?thread=thread%3Abroken&cursor=a%20b%2Bc",
+      "as": "link",
+      "headers": {},
+      "status": 500,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"thread_read_failed\"}"
+    },
+    {
+      "step": "history.repeated",
+      "path": "/api/links/thread/history?thread=thread%3Abox&thread=thread%3Amissing&cursor=a%20b%2Bc",
+      "as": "link",
+      "headers": {},
+      "status": 200,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "t3-link-expires-at": "",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"snapshotSequence\":7,\"items\":[],\"nextCursor\":\"a b+c\",\"hasMoreHistory\":false}"
+    },
+    {
+      "step": "history.unicode",
+      "path": "/api/links/thread/history?thread=thread%3A%C3%A9%F0%9F%98%80+x&cursor=a%20b%2Bc",
+      "as": "link",
+      "headers": {},
+      "status": 200,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "t3-link-expires-at": "",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"snapshotSequence\":7,\"items\":[],\"nextCursor\":\"a b+c\",\"hasMoreHistory\":false}"
+    },
+    {
+      "step": "history.secondMark",
+      "path": "/api/links/thread/history?thread=thread%3Abox&cursor=a%20b%2Bc?thread=x&cursor=y&item=z",
+      "as": "link",
+      "headers": {},
+      "status": 200,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "t3-link-expires-at": "",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"snapshotSequence\":7,\"items\":[],\"nextCursor\":\"a b+c\",\"hasMoreHistory\":false}"
+    },
+    {
+      "step": "item.link",
+      "path": "/api/links/thread/item?thread=thread%3Abox&item=item%3A1",
+      "as": "link",
+      "headers": {},
+      "status": 200,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "t3-link-expires-at": "",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"item\":null}"
+    },
+    {
+      "step": "item.fullLink",
+      "path": "/api/links/thread/item?thread=thread%3Abox&item=item%3A1",
+      "as": "fullLink",
+      "headers": {},
+      "status": 200,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "t3-link-expires-at": "",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"item\":null}"
+    },
+    {
+      "step": "item.gzip",
+      "path": "/api/links/thread/item?thread=thread%3Abox&item=item%3A1",
+      "as": "link",
+      "headers": {
+        "accept-encoding": "gzip"
+      },
+      "status": 200,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "t3-link-expires-at": "",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"item\":null}"
+    },
+    {
+      "step": "item.nobody",
+      "path": "/api/links/thread/item?thread=thread%3Abox&item=item%3A1",
+      "as": "nobody",
+      "headers": {},
+      "status": 401,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "step": "item.forged",
+      "path": "/api/links/thread/item?thread=thread%3Abox&item=item%3A1",
+      "as": "forged",
+      "headers": {},
+      "status": 401,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "step": "item.person",
+      "path": "/api/links/thread/item?thread=thread%3Abox&item=item%3A1",
+      "as": "person",
+      "headers": {},
+      "status": 401,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "step": "item.app",
+      "path": "/api/links/thread/item?thread=thread%3Abox&item=item%3A1",
+      "as": "app",
+      "headers": {},
+      "status": 403,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"not_a_link_session\"}"
+    },
+    {
+      "step": "item.origin",
+      "path": "/api/links/thread/item?thread=thread%3Abox&item=item%3A1",
+      "as": "link",
+      "headers": {
+        "origin": "https://app.example"
+      },
+      "status": 403,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"origin_not_allowed\"}"
+    },
+    {
+      "step": "item.originNobody",
+      "path": "/api/links/thread/item?thread=thread%3Abox&item=item%3A1",
+      "as": "nobody",
+      "headers": {
+        "origin": "null"
+      },
+      "status": 403,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"origin_not_allowed\"}"
+    },
+    {
+      "step": "item.noQuery",
+      "path": "/api/links/thread/item",
+      "as": "link",
+      "headers": {},
+      "status": 400,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"invalid_request\"}"
+    },
+    {
+      "step": "item.noThread",
+      "path": "/api/links/thread/item?other=1&item=item%3A1",
+      "as": "link",
+      "headers": {},
+      "status": 400,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"invalid_request\"}"
+    },
+    {
+      "step": "item.emptyThread",
+      "path": "/api/links/thread/item?thread=&item=item%3A1",
+      "as": "link",
+      "headers": {},
+      "status": 400,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"invalid_request\"}"
+    },
+    {
+      "step": "item.blankThread",
+      "path": "/api/links/thread/item?thread=%20&item=item%3A1",
+      "as": "link",
+      "headers": {},
+      "status": 500,
+      "answered": {
+        "access-control-allow-origin": "*"
+      },
+      "body": ""
+    },
+    {
+      "step": "item.untrimmedThread",
+      "path": "/api/links/thread/item?thread=%20thread%3Abox&item=item%3A1",
+      "as": "link",
+      "headers": {},
+      "status": 200,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "t3-link-expires-at": "",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"item\":null}"
+    },
+    {
+      "step": "item.missing",
+      "path": "/api/links/thread/item?thread=thread%3Amissing&item=item%3A1",
+      "as": "link",
+      "headers": {},
+      "status": 404,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"thread_not_found\"}"
+    },
+    {
+      "step": "item.deleted",
+      "path": "/api/links/thread/item?thread=thread%3Adeleted&item=item%3A1",
+      "as": "link",
+      "headers": {},
+      "status": 404,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"thread_not_found\"}"
+    },
+    {
+      "step": "item.unreadable",
+      "path": "/api/links/thread/item?thread=thread%3Aunreadable&item=item%3A1",
+      "as": "link",
+      "headers": {},
+      "status": 500,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"thread_read_failed\"}"
+    },
+    {
+      "step": "item.broken",
+      "path": "/api/links/thread/item?thread=thread%3Abroken&item=item%3A1",
+      "as": "link",
+      "headers": {},
+      "status": 500,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"thread_read_failed\"}"
+    },
+    {
+      "step": "item.repeated",
+      "path": "/api/links/thread/item?thread=thread%3Abox&thread=thread%3Amissing&item=item%3A1",
+      "as": "link",
+      "headers": {},
+      "status": 200,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "t3-link-expires-at": "",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"item\":null}"
+    },
+    {
+      "step": "item.unicode",
+      "path": "/api/links/thread/item?thread=thread%3A%C3%A9%F0%9F%98%80+x&item=item%3A1",
+      "as": "link",
+      "headers": {},
+      "status": 200,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "t3-link-expires-at": "",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"item\":null}"
+    },
+    {
+      "step": "item.secondMark",
+      "path": "/api/links/thread/item?thread=thread%3Abox&item=item%3A1?thread=x&cursor=y&item=z",
+      "as": "link",
+      "headers": {},
+      "status": 200,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "t3-link-expires-at": "",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"item\":null}"
+    },
+    {
+      "step": "stream.breaks",
+      "path": "/api/links/thread/stream?thread=thread%3Abreaks",
+      "as": "link",
+      "headers": {},
+      "status": 200,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store, no-transform",
+        "content-type": "text/event-stream",
+        "t3-link-expires-at": "",
+        "x-accel-buffering": "no"
+      },
+      "body": "data: {\"kind\":\"snapshot\",\"snapshotSequence\":7,\"projection\":{\"thread\":{\"createdBy\":\"user\",\"creationSource\":\"web\",\"id\":\"thread:breaks\",\"projectId\":\"project:mcp-test\",\"title\":\"Trên máy 😀\",\"providerInstanceId\":\"codex\",\"modelSelection\":{\"instanceId\":\"codex\",\"model\":\"gpt-5\"},\"runtimeMode\":\"full-access\",\"interactionMode\":\"default\",\"branch\":null,\"worktreePath\":null,\"activeProviderThreadId\":null,\"lineage\":{\"parentThreadId\":null,\"relationshipToParent\":null,\"rootThreadId\":\"thread:breaks\"},\"forkedFrom\":null,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\",\"archivedAt\":null,\"settledOverride\":null,\"settledAt\":null,\"lastVisitedAt\":null,\"deletedAt\":null},\"runs\":[],\"attempts\":[],\"nodes\":[],\"subagents\":[],\"providerSessions\":[],\"providerThreads\":[],\"providerTurns\":[],\"runtimeRequests\":[],\"messages\":[],\"plans\":[],\"turnItems\":[],\"checkpointScopes\":[],\"checkpoints\":[],\"contextHandoffs\":[],\"contextTransfers\":[],\"visibleTurnItems\":[],\"updatedAt\":\"2026-01-01T00:00:00.000Z\"},\"historyCursor\":null,\"hasMoreHistory\":false,\"latestLocalTurnOrdinal\":null}\n\n"
+    },
+    {
+      "step": "history.noCursor",
+      "path": "/api/links/thread/history?thread=thread%3Abox",
+      "as": "link",
+      "headers": {},
+      "status": 400,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"invalid_request\"}"
+    },
+    {
+      "step": "history.emptyCursor",
+      "path": "/api/links/thread/history?thread=thread%3Abox&cursor=",
+      "as": "link",
+      "headers": {},
+      "status": 400,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"invalid_request\"}"
+    },
+    {
+      "step": "history.long",
+      "path": "/api/links/thread/history?thread=thread%3Abox&cursor=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "as": "link",
+      "headers": {},
+      "status": 200,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "t3-link-expires-at": "",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"snapshotSequence\":7,\"items\":[],\"nextCursor\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"hasMoreHistory\":false}"
+    },
+    {
+      "step": "history.long.gzip",
+      "path": "/api/links/thread/history?thread=thread%3Abox&cursor=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "as": "link",
+      "headers": {
+        "accept-encoding": "gzip"
+      },
+      "status": 200,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-encoding": "gzip",
+        "content-type": "application/json",
+        "t3-link-expires-at": "",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"snapshotSequence\":7,\"items\":[],\"nextCursor\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"hasMoreHistory\":false}"
+    },
+    {
+      "step": "item.noItem",
+      "path": "/api/links/thread/item?thread=thread%3Abox",
+      "as": "link",
+      "headers": {},
+      "status": 400,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"invalid_request\"}"
+    },
+    {
+      "step": "item.emptyItem",
+      "path": "/api/links/thread/item?thread=thread%3Abox&item=",
+      "as": "link",
+      "headers": {},
+      "status": 400,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"invalid_request\"}"
+    },
+    {
+      "step": "item.blankItem",
+      "path": "/api/links/thread/item?thread=thread%3Abox&item=%20",
+      "as": "link",
+      "headers": {},
+      "status": 500,
+      "answered": {
+        "access-control-allow-origin": "*"
+      },
+      "body": ""
+    },
+    {
+      "step": "item.untrimmedItem",
+      "path": "/api/links/thread/item?thread=thread%3Abox&item=%20x",
+      "as": "link",
+      "headers": {},
+      "status": 200,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "t3-link-expires-at": "",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"item\":null}"
+    },
+    {
+      "linkedEnvironments": false
+    },
+    {
+      "step": "off.link",
+      "path": "/api/links/thread/stream?thread=thread%3Abox",
+      "as": "link",
+      "headers": {},
+      "status": 403,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"linked_environments_off\"}"
+    },
+    {
+      "step": "off.app",
+      "path": "/api/links/thread/stream?thread=thread%3Abox",
+      "as": "app",
+      "headers": {},
+      "status": 403,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"not_a_link_session\"}"
+    },
+    {
+      "step": "off.noThread",
+      "path": "/api/links/thread/stream",
+      "as": "link",
+      "headers": {},
+      "status": 403,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"error\":\"linked_environments_off\"}"
+    },
+    {
+      "linkedEnvironments": true
+    },
+    {
+      "step": "on.link",
+      "path": "/api/links/thread/item?thread=thread%3Abox&item=x",
+      "as": "link",
+      "headers": {},
+      "status": 200,
+      "answered": {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "t3-link-expires-at": "",
+        "vary": "Accept-Encoding"
+      },
+      "body": "{\"item\":null}"
+    }
+  ]
+}

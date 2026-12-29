@@ -9,6 +9,8 @@
 #[cfg(test)]
 mod fixture_001_065;
 #[cfg(test)]
+mod golden_rows_tests;
+#[cfg(test)]
 mod golden_schema_tests;
 mod legacy_thread_pull_request_key;
 mod m001_orchestration_events;

@@ -179,10 +179,13 @@ describe("ORTRES_RUST_AUTH", () => {
         mode: config.mode,
         host: null,
         port: config.port,
+        baseDir: config.baseDir,
         stateDir: config.stateDir,
+        logsDir: config.logsDir,
         secretsDir: config.secretsDir,
         settingsPath: config.settingsPath,
         hostedAppUrl: "https://app.t3.codes",
+        agentApprovalAppUrl: "https://app.t3.codes",
         desktopBootstrapToken: "desktop-token",
         desktopBootstrapSecret: null,
       });
@@ -226,7 +229,7 @@ it.effect("builds the sign-in of the process that owns it", () =>
   }).pipe(Effect.scoped),
 );
 
-it.effect("keeps this server from the signing key and the DPoP markers once ortresd has them", () =>
+it.effect("keeps this server from the secrets of sign-in and Connect once ortresd has them", () =>
   Effect.gen(function* () {
     const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "ortresd-auth-" });
     const services = yield* Layer.build(
@@ -247,6 +250,9 @@ it.effect("keeps this server from the signing key and the DPoP markers once ortr
       Effect.flip(secrets.create("dpop-proof-a", value)),
       Effect.flip(secrets.remove("server-signing-key")),
       Effect.flip(secrets.getOrCreateRandom("dpop-proof-b", 32)),
+      ...["mint-jti", "mint-nonce", "health-jti", "health-nonce"].map((kind) =>
+        Effect.flip(secrets.create(`cloud-${kind}-a`, value)),
+      ),
     ]);
     assert.deepStrictEqual(
       refused.map((error) => error._tag),
@@ -255,10 +261,32 @@ it.effect("keeps this server from the signing key and the DPoP markers once ortr
         "SecretStorePersistError",
         "SecretStoreRemoveError",
         "SecretStorePersistError",
+        ...Array.from({ length: 4 }, () => "SecretStorePersistError"),
       ],
     );
     assert.deepStrictEqual(yield* secrets.getOrCreateRandom("server-signing-key", 32), value);
-    yield* secrets.create("cloud-mint-jti-a", value);
+    for (const name of [
+      "cloud-cli-desired-link",
+      "cloud-cli-oauth-token",
+      "cloud-endpoint-confirmed-origin",
+      "cloud-endpoint-http2-fallback",
+      "cloud-endpoint-runtime-config",
+      "cloud-hold-webhooks-while-offline",
+      "cloud-link-ed25519-key-pair",
+      "cloud-link-revoked",
+      "cloud-linked-user-id",
+      "cloud-mint-ed25519-public-key",
+      "cloud-publish-agent-activity",
+      "cloud-relay-environment-credential",
+      "cloud-relay-issuer",
+      "cloud-relay-url",
+    ]) {
+      assert.strictEqual(
+        (yield* Effect.flip(secrets.set(name, value)))._tag,
+        "SecretStorePersistError",
+      );
+      assert.strictEqual((yield* Effect.flip(secrets.remove(name)))._tag, "SecretStoreRemoveError");
+    }
     yield* secrets.set("mcp-oauth-signing-key", value);
   }).pipe(Effect.scoped),
 );

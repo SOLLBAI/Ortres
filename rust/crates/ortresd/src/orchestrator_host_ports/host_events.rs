@@ -16,8 +16,8 @@ use tokio::task::AbortHandle;
 use crate::node_calls::NodeCalls;
 
 const HOST_EVENT: &str = "internal.orchestration.hostEvent";
-const FOLLOW: &str = "orchestrationFollow";
-const UNFOLLOW: &str = "orchestrationUnfollow";
+pub(crate) const FOLLOW: &str = "orchestrationFollow";
+pub(crate) const UNFOLLOW: &str = "orchestrationUnfollow";
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// A restarted Node follows nothing until it is asked again. The services' own sweeps make up for
 /// what it did not tell in between.
@@ -33,7 +33,7 @@ fn feeds() -> MutexGuard<'static, Feeds> {
 }
 
 /// Answers whether the feed is followed.
-fn receive(mut payload: Value) -> Result<Value, Failure> {
+pub(crate) fn receive(mut payload: Value) -> Result<Value, Failure> {
     let value = payload["value"].take();
     let (Some(id), Some(ended)) = (payload["id"].as_str(), payload["ended"].as_bool()) else {
         let message = format!("Invalid payload for {HOST_EVENT}");

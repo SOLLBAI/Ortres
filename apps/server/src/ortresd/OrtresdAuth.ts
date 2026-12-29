@@ -1,5 +1,4 @@
 import { DEFAULT_HOSTED_APP_URL } from "@ortres/shared/connectAuth";
-import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -9,17 +8,39 @@ import { AuthOwner } from "../auth/AuthOwner.ts";
 import { DPOP_REPLAY_MARKER_PREFIX } from "../auth/dpop.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { SIGNING_SECRET_NAME } from "../auth/SessionStore.ts";
-import { hostedAppUrlConfig } from "../cloud/publicConfig.ts";
+import { CLOUD_REPLAY_MARKER_PREFIXES } from "../cloud/CloudLink.ts";
+import { agentApprovalAppUrlConfig, hostedAppUrlConfig } from "../cloud/publicConfig.ts";
+import { CLOUD_CLI_DESIRED_LINK_SECRET } from "../cloud/CliState.ts";
+import { CLOUD_CLI_OAUTH_TOKEN_SECRET } from "../cloud/CliTokenManager.ts";
+import * as CloudConfig from "../cloud/config.ts";
+import { CLOUD_LINK_KEY_PAIR } from "../cloud/environmentKeys.ts";
+import { HTTP2_FALLBACK_STATE } from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { BUILD_MIGRATION_HEAD } from "../persistence/databaseMigrationHead.ts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Settings from "../serverSettings.ts";
+import { wantsOrtresdSignIn } from "../sidecar.ts";
 import { OrtresdAuthCalls } from "./OrtresdAuthRpcs.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 
-/** Signs clients in with ortresd. Off unless the variable is set. ortresd reads it too. */
-const enabled = Config.Boolean("ORTRES_RUST_AUTH").pipe(Config.withDefault(false), Effect.orDie);
+/** Every name that Connect writes. A `t3` command is another process and still writes its own. */
+const CONNECT_SECRETS: ReadonlySet<string> = new Set([
+  CloudConfig.CLOUD_MINT_PUBLIC_KEY,
+  CloudConfig.CLOUD_ENDPOINT_RUNTIME_CONFIG,
+  CloudConfig.CLOUD_ENDPOINT_CONFIRMED_ORIGIN,
+  CloudConfig.CLOUD_LINKED_USER_ID,
+  CloudConfig.RELAY_URL_SECRET,
+  CloudConfig.RELAY_ISSUER_SECRET,
+  CloudConfig.RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+  CloudConfig.PUBLISH_AGENT_ACTIVITY_SECRET,
+  CloudConfig.HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,
+  CloudConfig.CLOUD_LINK_REVOKED,
+  CLOUD_CLI_DESIRED_LINK_SECRET,
+  CLOUD_CLI_OAUTH_TOKEN_SECRET,
+  CLOUD_LINK_KEY_PAIR,
+  HTTP2_FALLBACK_STATE,
+]);
 
 const AUTH_TABLES = ["auth_sessions", "auth_pairing_links", "auth_connect_devices"] as const;
 
@@ -53,11 +74,19 @@ const refuseWrites = Effect.gen(function* () {
   }
 });
 
-/** Not the markers of cloud proofs, which this server still checks. */
+/**
+ * ortresd alone signs with the key of sessions, spends proofs, those of clients and those of the
+ * relay, and links this server with Ortres Connect.
+ */
 export const leaveSecrets = (secretsDir: string) =>
   ServerSecretStore.refuseWrites(
     secretsDir,
-    (name) => name === SIGNING_SECRET_NAME || name.startsWith(DPOP_REPLAY_MARKER_PREFIX),
+    (name) =>
+      name === SIGNING_SECRET_NAME ||
+      CONNECT_SECRETS.has(name) ||
+      [DPOP_REPLAY_MARKER_PREFIX, ...CLOUD_REPLAY_MARKER_PREFIXES].some((prefix) =>
+        name.startsWith(prefix),
+      ),
   );
 
 /**
@@ -89,10 +118,15 @@ const askOrtresd = Effect.gen(function* () {
     mode: config.mode,
     host: config.host ?? null,
     port: config.port,
+    baseDir: config.baseDir,
     stateDir: config.stateDir,
+    logsDir: config.logsDir,
     secretsDir: config.secretsDir,
     settingsPath: config.settingsPath,
     hostedAppUrl: yield* hostedAppUrlConfig.pipe(
+      Effect.orElseSucceed(() => DEFAULT_HOSTED_APP_URL),
+    ),
+    agentApprovalAppUrl: yield* agentApprovalAppUrlConfig.pipe(
       Effect.orElseSucceed(() => DEFAULT_HOSTED_APP_URL),
     ),
     desktopBootstrapToken: config.desktopBootstrapToken ?? null,
@@ -116,7 +150,7 @@ export const layerOwner = <E, R, E2, R2>(
 ) =>
   Layer.unwrap(
     Effect.gen(function* () {
-      if (!(yield* enabled)) return Layer.empty;
+      if (!(yield* wantsOrtresdSignIn)) return Layer.empty;
       if (Option.isNone(yield* OrtresdInternal.OrtresdInternalConfig)) {
         return Layer.effectDiscard(keepSignInHere("ortresd did not start this server"));
       }

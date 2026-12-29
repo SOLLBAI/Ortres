@@ -69,8 +69,13 @@ model.
   key: it asks for every check and change, never asks twice, and refuses the client when no usable
   answer comes. Each live Node socket waits on ortresd for its session to end, so losing that
   connection closes them all; a revocation could no longer reach them.
-  Node still reads the key of MCP client ids: only it knows the Ortres Connect tunnel's name, so it
-  answers a sign-in that the hosted app may approve.
+  Ortres Connect moves with it, since the relay's credentials and the tunnel's name decide who may
+  sign in: Node then writes no link, runs no tunnel, and treats an unanswered question about the
+  tunnel as no tunnel.
+- **Node decides whether a socket must be encrypted, also when ortresd encrypts it.** While ortresd
+  owns sign-in it ends the end-to-end encryption of `/ws` itself, to answer the calls on it. Node
+  still checks the transport policy and encryption mode at every upgrade, and leaves the encryption
+  out only when ortresd says it does it. ortresd must drop that header from a client's own request.
 - **A project's worktree layout commands run only as a person approved them.** The commands come
   from the project folder's `t3.json` and run as the server's OS user, so each runs only after a
   client session holding `terminal:operate` approved its exact text for that project.

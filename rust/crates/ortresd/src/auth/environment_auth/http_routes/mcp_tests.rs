@@ -5,6 +5,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Mutex;
 
 use axum::body::to_bytes;
+use axum::http::request::Parts;
 use axum::http::{Request, Response};
 use jiff::Timestamp;
 use pretty_assertions::assert_eq;
@@ -377,34 +378,39 @@ async fn an_approval_belongs_to_the_key_of_a_browser() {
     assert!(!approved.value("code").is_empty());
 }
 
+#[test]
+fn only_the_tunnel_of_the_link_leads_to_the_hosted_approval() {
+    let app = "https://nightly.app.example";
+    let issuer = "https://abc.tunnel.example";
+    let url =
+        |hostname: &str, query: &str| hosted_approval_url(app, "env 1", issuer, hostname, query);
+    assert_eq!(url("other.tunnel.example", "client_id=a"), None);
+    // What Node's `URL` and `URLSearchParams` make of the same.
+    assert_eq!(
+        url("abc.tunnel.example", "client_id=a.b&state=x%20y~*").unwrap(),
+        "https://nightly.app.example/approve-agent?client_id=a.b&state=x+y%7E*&environment=env+1"
+    );
+    assert_eq!(
+        url(
+            "abc.tunnel.example",
+            "environment=evil&client_id=a&environment=worse"
+        )
+        .unwrap(),
+        "https://nightly.app.example/approve-agent?environment=env+1&client_id=a"
+    );
+}
+
 #[tokio::test]
-async fn node_answers_only_what_ortres_connect_may_approve() {
-    let Server {
-        routes, switches, ..
-    } = server().await;
-    switches.lock().unwrap().linked_environments = true;
-    let app = client_id(&routes, json!({ "redirect_uris": [REDIRECT] })).await;
-    let link = json!({ "redirect_uris": [REDIRECT], "software_id": "t3code-peer-link" });
-    let link = client_id(&routes, link).await;
-    let leaves = |(parts, _): (Parts, Body)| routes.leaves_to_node(&parts, PEER);
-    assert!(!leaves(authorize(&app)));
-
+async fn a_linked_server_without_a_tunnel_keeps_its_own_approval_page() {
+    let Server { routes, .. } = &server().await;
+    let app = client_id(routes, json!({ "redirect_uris": [REDIRECT] })).await;
     let secrets = &routes.auth.inner.secrets;
-    secrets.set(CLOUD_LINKED_USER_ID, b"user").unwrap();
-    assert!(leaves(authorize(&app)));
-    assert!(!leaves(authorize(&link)));
-    assert!(!leaves(authorize("forged.id")));
-    let headers = [("host", HOST), JSON];
-    for path in [
-        "/oauth/mcp/approval",
-        "/oauth/mcp/decision",
-        "/oauth/mcp/token",
-    ] {
-        assert!(!leaves(request("POST", path, &headers, "")), "{path}");
-    }
-
-    secrets.set(CLOUD_LINK_REVOKED, b"1").unwrap();
-    assert!(!leaves(authorize(&app)));
+    secrets.set("cloud-linked-user-id", b"user").unwrap();
+    secrets.set("cloud-endpoint-runtime-config", b"{}").unwrap();
+    let answered = send(routes, authorize(&app)).await;
+    assert_eq!(answered.status, 302);
+    let location = &answered.headers["location"];
+    assert!(location.starts_with("/connect-agent?"), "{location}");
 }
 
 #[tokio::test]

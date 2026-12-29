@@ -212,7 +212,12 @@ import * as TerminalManager from "./terminal/Manager.ts";
 import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
 import { withOutputWindow } from "./terminal/OutputProtocol.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
-import { isSidecarRequest, SidecarConfig, withSidecarSessionFrame } from "./sidecar.ts";
+import {
+  isE2eeEndedBySidecar,
+  isSidecarRequest,
+  SidecarConfig,
+  withSidecarSessionFrame,
+} from "./sidecar.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
@@ -3874,7 +3879,10 @@ export const layer = Layer.unwrap(
         // it only splits string frames, which E2EE would turn into binary records.
         const framedRequested = url.value.searchParams.has(SOCKET_FRAME_PARTS_QUERY_PARAM);
         const e2eeActive =
-          e2eeRequested && currentSettings.e2eeMode !== "off" && Option.isSome(e2eeIdentity);
+          e2eeRequested &&
+          currentSettings.e2eeMode !== "off" &&
+          Option.isSome(e2eeIdentity) &&
+          !isE2eeEndedBySidecar(request.headers, sidecar.secret);
         // Under the E2EE wrap: ortresd reads this frame in plaintext and drops it.
         const rawUpgrade = isSidecarRequest(request.headers, sidecar.secret)
           ? Effect.map(request.upgrade, (socket) => withSidecarSessionFrame(socket, session))

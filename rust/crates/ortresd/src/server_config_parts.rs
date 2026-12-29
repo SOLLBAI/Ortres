@@ -28,7 +28,7 @@ use crate::process_runner;
 pub const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(5);
 /// For the discovery that reports after the first config, which may take what it needs.
 pub const LATE_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(600);
-const IDENTITY_SECRET_NAME: &str = "e2ee-identity-seed-v1";
+pub const IDENTITY_SECRET_NAME: &str = "e2ee-identity-seed-v1";
 
 /// What Node's listen line says about the server.
 #[derive(Debug, Clone)]
@@ -239,14 +239,15 @@ impl ServerParts {
     }
 
     /// `None` when the seed is missing or unreadable. It is only read.
-    pub async fn identity(self: &Arc<Self>) -> Option<(String, String)> {
+    pub async fn identity_seed(self: &Arc<Self>) -> Option<Vec<u8>> {
         let parts = Arc::clone(self);
-        tokio::task::spawn_blocking(move || {
-            let seed = parts.secrets.get(IDENTITY_SECRET_NAME).ok()??;
-            identity_descriptor(&seed)
-        })
-        .await
-        .ok()?
+        tokio::task::spawn_blocking(move || parts.secrets.get(IDENTITY_SECRET_NAME).ok()?)
+            .await
+            .ok()?
+    }
+
+    pub async fn identity(self: &Arc<Self>) -> Option<(String, String)> {
+        identity_descriptor(&self.identity_seed().await?)
     }
 
     pub fn set_interfaces(&self, interfaces: NetworkInterfacesMap) {
