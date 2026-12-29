@@ -132,7 +132,7 @@ export const homeMoveFlow = {
           .logs()
           .split("\n")
           .filter((line) => /\bMoved\b/.test(line))
-          .map((line) => line.trim()),
+          .map((line) => line.trim().replaceAll(old.tmp, "<TMP>")),
       );
     } finally {
       if (!isStopped) await old.stop({ keep: true });
