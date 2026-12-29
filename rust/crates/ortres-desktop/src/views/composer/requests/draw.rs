@@ -10,8 +10,49 @@ use crate::views::requests::{approvals, questions};
 use crate::views::{ViewContext, color};
 
 const APPROVALS_HEIGHT: f32 = 260.0;
+/// `max-h-80`
+const CHILD_APPROVALS_HEIGHT: f32 = 320.0;
 
 impl Composer {
+    fn draw_child_requests(
+        &mut self,
+        ui: &mut Ui,
+        cx: &ViewContext<'_>,
+        backend: Option<&dyn Backend>,
+    ) {
+        let Some(opened) = &self.opened else { return };
+        if (opened.children.list.iter()).all(|child| child.approvals.is_empty()) {
+            return;
+        }
+        let mut decided = None;
+        ScrollArea::vertical()
+            .id_salt("child-approvals")
+            .max_height(CHILD_APPROVALS_HEIGHT)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                for child in &opened.children.list {
+                    let thread = (opened.key.0.clone(), child.id.clone());
+                    for approval in &child.approvals {
+                        let deciding = self.is_deciding(&thread, &approval.request_id);
+                        let from = Some(child.title.as_str());
+                        if let Some(decision) = approvals::show(ui, cx, approval, deciding, from) {
+                            decided = Some((thread.clone(), approval.request_id.clone(), decision));
+                        }
+                        if let Some((request_id, notice)) = &child.error
+                            && *request_id == approval.request_id
+                        {
+                            let text = RichText::new(notice.text(cx.i18n)).small();
+                            ui.label(text.color(ui.visuals().error_fg_color));
+                        }
+                    }
+                }
+            });
+        ui.add_space(6.0);
+        if let Some((thread, request_id, decision)) = decided {
+            self.decide(ui.ctx(), thread, &request_id, decision, backend);
+        }
+    }
+
     pub(in crate::views::composer) fn draw_requests(
         &mut self,
         ui: &mut Ui,
@@ -21,6 +62,7 @@ impl Composer {
         let info = self.info();
         let ctx = ui.ctx().clone();
         let mut decided = None;
+        self.draw_child_requests(ui, cx, backend);
         if self.shown_approvals(&info).next().is_some() {
             let thread = self.thread_key();
             ScrollArea::vertical()
@@ -30,7 +72,7 @@ impl Composer {
                 .show(ui, |ui| {
                     for approval in self.shown_approvals(&info) {
                         let deciding = self.is_deciding(&thread, &approval.request_id);
-                        if let Some(decision) = approvals::show(ui, cx, approval, deciding) {
+                        if let Some(decision) = approvals::show(ui, cx, approval, deciding, None) {
                             decided = Some((approval.request_id.clone(), decision));
                         }
                     }
@@ -38,7 +80,7 @@ impl Composer {
             ui.add_space(6.0);
         }
         if let Some((request_id, decision)) = decided {
-            self.decide(&ctx, &request_id, decision, backend);
+            self.decide(&ctx, self.thread_key(), &request_id, decision, backend);
         }
         let Some(open) = self.open_question() else {
             return;

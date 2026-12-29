@@ -62,12 +62,12 @@ pub fn transcript_line_gate<'a>(markers: &'a [&'a str]) -> impl Fn(&[u8]) -> boo
 
 /// `StringDecoder("utf8")`: holds back a character that the next write may complete.
 #[derive(Default)]
-struct StringDecoder {
+pub(crate) struct StringDecoder {
     pending: Vec<u8>,
 }
 
 impl StringDecoder {
-    fn write(&mut self, bytes: &[u8]) -> String {
+    pub(crate) fn write(&mut self, bytes: &[u8]) -> String {
         self.pending.extend_from_slice(bytes);
         let bytes = std::mem::take(&mut self.pending);
         let mut incomplete = 0;
@@ -84,7 +84,7 @@ impl StringDecoder {
         String::from_utf8_lossy(complete).into_owned()
     }
 
-    fn end(self) -> String {
+    pub(crate) fn end(self) -> String {
         String::from_utf8_lossy(&self.pending).into_owned()
     }
 }
@@ -177,25 +177,51 @@ impl<State> LineReader<'_, State> {
 /// Node's `ZSTD_d_windowLogMax`: a frame asking for a larger window is refused before allocating.
 const MAX_WINDOW_BYTES: u64 = 1 << 27;
 
-type ZstdFrame = StreamingDecoder<BufReader<std::fs::File>, FrameDecoder>;
-
 /// `handle.createReadStream().compose(NodeZlib.createZstdDecompress())`.
 ///
 /// Holds one frame, as Node's stream does: bytes after it are an error, and so are a cut-off frame
 /// and a wrong checksum.
-struct ZstdDecompress(Option<Box<ZstdFrame>>);
+pub(crate) struct ZstdFrame(Box<StreamingDecoder<BufReader<std::fs::File>, FrameDecoder>>);
+
+impl ZstdFrame {
+    pub(crate) fn open(file_path: &str) -> std::io::Result<Self> {
+        let source = BufReader::with_capacity(READ_CHUNK_BYTES, std::fs::File::open(file_path)?);
+        StreamingDecoder::new_with_max_window_size(source, MAX_WINDOW_BYTES)
+            .map(|frame| Self(Box::new(frame)))
+            .map_err(std::io::Error::other)
+    }
+
+    /// Fills `chunk` as far as the file goes; 0 is its end.
+    pub(crate) fn fill(&mut self, chunk: &mut [u8]) -> std::io::Result<usize> {
+        let Self(frame) = self;
+        let mut filled = 0;
+        while let Some(rest) = chunk.get_mut(filled..).filter(|rest| !rest.is_empty()) {
+            let bytes_read = frame.read(rest)?;
+            if bytes_read == 0 {
+                break;
+            }
+            filled += bytes_read;
+        }
+        if filled == 0 {
+            // The decoder only computes the checksum; comparing it is up to its caller.
+            let stored = frame.decoder.get_checksum_from_data();
+            let is_wrong = stored.is_some() && stored != frame.decoder.get_calculated_checksum();
+            if is_wrong || frame.get_mut().read(&mut [0])? != 0 {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+        }
+        Ok(filled)
+    }
+}
+
+/// The frame while no read of it runs.
+struct ZstdDecompress(Option<ZstdFrame>);
 
 impl ZstdDecompress {
     async fn open(file_path: &str) -> std::io::Result<Self> {
         let file_path = file_path.to_string();
-        blocking(move || {
-            let source =
-                BufReader::with_capacity(READ_CHUNK_BYTES, std::fs::File::open(file_path)?);
-            StreamingDecoder::new_with_max_window_size(source, MAX_WINDOW_BYTES)
-                .map(|frame| Self(Some(Box::new(frame))))
-                .map_err(std::io::Error::other)
-        })
-        .await
+        let frame = blocking(move || ZstdFrame::open(&file_path)).await?;
+        Ok(Self(Some(frame)))
     }
 
     /// Fills `buffer` as far as the file goes; 0 is its end.
@@ -205,23 +231,7 @@ impl ZstdDecompress {
         };
         let mut chunk = std::mem::take(buffer);
         let (frame, chunk, filled) = blocking(move || {
-            let mut filled = 0;
-            while let Some(rest) = chunk.get_mut(filled..).filter(|rest| !rest.is_empty()) {
-                let bytes_read = frame.read(rest)?;
-                if bytes_read == 0 {
-                    break;
-                }
-                filled += bytes_read;
-            }
-            if filled == 0 {
-                // The decoder only computes the checksum; comparing it is up to its caller.
-                let stored = frame.decoder.get_checksum_from_data();
-                let is_wrong =
-                    stored.is_some() && stored != frame.decoder.get_calculated_checksum();
-                if is_wrong || frame.get_mut().read(&mut [0])? != 0 {
-                    return Err(std::io::ErrorKind::InvalidData.into());
-                }
-            }
+            let filled = frame.fill(&mut chunk)?;
             Ok((frame, chunk, filled))
         })
         .await?;

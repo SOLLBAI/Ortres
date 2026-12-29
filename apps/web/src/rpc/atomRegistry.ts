@@ -3,14 +3,17 @@ import { evictIdleAtoms } from "@ortres/client-runtime/state/atom-retention";
 import { type Atom, AtomRegistry } from "effect/reactivity";
 import { createElement } from "react";
 
+import { teamRuntimeRegistry } from "../components/agentsWorkspace/teamRuntimeRegistry";
+
 export const appAtomRegistry = AtomRegistry.make();
 
 /**
- * Turns every warm atom cold at once: data kept only for its idle TTL is dropped now and read
- * again on next use. The hook point for a memory-pressure signal. Returns the count dropped.
+ * "Evict idle": turns everything warm cold at once. Idle team runtimes unmount and data kept only
+ * for its idle TTL is dropped, to be read again on next use. The hook point for a memory-pressure
+ * signal. Returns the count dropped.
  */
 export function evictIdleAppAtoms(): number {
-  return evictIdleAtoms(appAtomRegistry);
+  return teamRuntimeRegistry.evictIdle() + evictIdleAtoms(appAtomRegistry);
 }
 
 export function AppAtomRegistryProvider({ children }: React.PropsWithChildren) {

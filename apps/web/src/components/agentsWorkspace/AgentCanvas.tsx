@@ -186,14 +186,12 @@ function AgentCard({
           <div className="flex min-w-0 items-center gap-1.5">
             <h3 className="min-w-0 truncate text-sm font-semibold text-foreground">{agent.name}</h3>
             {connectSource ? (
-              <span className="rounded bg-muted px-1 text-4xs uppercase tracking-wider text-muted-foreground">
+              <span className="rounded bg-muted px-1 text-4xs text-muted-foreground">
                 <T>source</T>
               </span>
             ) : null}
           </div>
-          <p className="truncate text-3xs uppercase tracking-widest text-muted-foreground">
-            {agent.role}
-          </p>
+          <p className="truncate text-3xs text-muted-foreground">{agent.role}</p>
         </div>
         <span className="flex shrink-0 items-center gap-1 rounded-full border border-border bg-muted/60 px-1.5 py-0.5 text-4xs font-medium text-foreground/75">
           <StatusDot status={agent.status} />
@@ -241,7 +239,7 @@ function AgentCard({
                     "Switched to a backup model ({backup}) after a stop; returns to {original} when this request finishes.",
                     { backup: backup.model, original: backup.original },
                   )}
-                  className="shrink-0 rounded bg-warning/15 px-1 text-4xs font-medium uppercase tracking-wider text-warning"
+                  className="shrink-0 rounded bg-warning/15 px-1 text-4xs font-medium text-warning"
                 >
                   <T>Backup</T>
                 </span>

@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use eframe::egui::pos2;
 use ortres_client::store::{Row, ThreadState, VisibleRow};
 use serde_json::{Value, json};
 
@@ -303,4 +304,62 @@ fn a_thread_that_was_read_shows_its_title() {
     assert!(has(&window.settle(&state), "Read thread “Fixed”"));
     window.threads = thread("Fixed", "2026-01-01T00:00:00Z".into());
     assert!(!has(&window.settle(&state), "Fixed"));
+}
+
+#[test]
+fn a_working_turn_ends_with_what_it_does_while_no_step_shows_it() {
+    let mut window = window();
+    let prompt = in_run(
+        "u",
+        json!({"type": "user_message", "inputIntent": "turn_start", "text": "go"}),
+    );
+    let shown = window.settle(&working(vec![prompt.clone()]));
+    assert!(has(&shown, "Thinking"));
+
+    let now = json!({"type": "command_execution", "input": "cargo a", "status": "running"});
+    let shown = window.settle(&working(vec![prompt.clone(), in_run("a", now)]));
+    assert!(has(&shown, "Running cargo") && !has(&shown, "Thinking"));
+
+    let agent = |id: &str| {
+        in_run(
+            id,
+            json!({"type": "subagent", "subagentId": id, "title": format!("Agent {id}"),
+                "status": "running", "childThreadId": format!("thread-{id}"), "result": null}),
+        )
+    };
+    let rows = vec![prompt.clone(), agent("a")];
+    let shown = window.settle(&working(rows.clone()));
+    assert!(has(&shown, "Waiting on a subagent") && !has(&shown, "Thinking"));
+    let shown = window.settle(&working(vec![prompt, agent("a"), agent("b")]));
+    assert!(has(&shown, "Waiting on 2 subagents"));
+
+    // The turn ends, and the row goes.
+    let shown = window.settle(&state_of(rows));
+    assert!(!has(&shown, "Waiting on a subagent"));
+}
+
+#[test]
+fn the_title_of_a_read_thread_leads_to_it() {
+    let mut window = window();
+    let read = json!({"type": "dynamic_tool", "toolName": "mcp__t3-code__t3_thread_read",
+        "input": {"threadId": "other"}});
+    let state = state_of(vec![step("a", read)]);
+    let row = json!({"id": "other", "title": "Fix it", "archivedAt": null, "deletedAt": null});
+    window.threads = Some(Arc::new(vec![Row::from(row)]));
+    let shown = window.settle(&state);
+    assert!(
+        has(&shown, "Read thread") && has(&shown, "Fix it"),
+        "{shown:?}"
+    );
+    // The sentence is one text, with the title at its end.
+    let line = shown.iter().find(|(text, _)| text.contains("Fix it"));
+    let line = line.expect("the row").1;
+    window.click_at(&state, pos2(line.right() - 12.0, line.center().y));
+    assert_eq!(window.asked.thread.as_deref(), Some("other"));
+    window.asked.thread = None;
+    window.click_at(&state, pos2(line.left() + 12.0, line.center().y));
+    assert_eq!(
+        window.asked.thread, None,
+        "the rest of the line opens the step"
+    );
 }

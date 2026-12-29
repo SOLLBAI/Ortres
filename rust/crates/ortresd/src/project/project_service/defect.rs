@@ -1,11 +1,11 @@
-//! A `ProjectServiceError` as `Schema.Defect` sends it.
+//! A `ProjectServiceError` as `Schema.Defect` sends it, and as its own schema encodes it.
 
 use ortres_protocol::message::error_defect;
 use ortres_store::control_reads::{ControlReadError, ReadCause};
 use ortres_store::project_store::{ProjectStoreCause, ProjectStoreV2Error};
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use super::{ProjectOperationCause, ProjectServiceError};
+use super::{ProjectOperation, ProjectOperationCause, ProjectServiceError};
 use crate::nested_defect::{caused_by, defect, sql_defect};
 use crate::workspace_paths::WorkspacePathsError;
 
@@ -18,6 +18,41 @@ impl ProjectServiceError {
             Self::Node(refusal) => (*refusal.defect).clone(),
             _ => error_defect(self.tag(), &self.message()),
         }
+    }
+
+    pub fn to_value(&self) -> Value {
+        let mut fields = match self {
+            Self::NotFound(error) => json!({ "projectId": error.project_id }),
+            Self::NotEmpty(error) => json!({ "projectId": error.project_id }),
+            Self::Conflict(error) => json!({
+                "projectId": error.project_id,
+                "workspaceRoot": error.workspace_root,
+                "conflictingProjectId": error.conflicting_project_id,
+            }),
+            Self::Invalid(error) => json!({
+                "projectId": error.project_id,
+                "detail": error.detail,
+            }),
+            Self::Operation(error) => {
+                let mut fields = json!({
+                    "operation": error.operation.as_str(),
+                    "cause": error.cause.to_defect(),
+                });
+                if let Some(project_id) = &error.project_id {
+                    fields["projectId"] = json!(project_id);
+                }
+                if let Some(workspace_root) = &error.workspace_root {
+                    fields["workspaceRoot"] = json!(workspace_root);
+                }
+                fields
+            }
+            Self::Node(refusal) => json!({
+                "operation": ProjectOperation::DispatchProjectCommand.as_str(),
+                "cause": *refusal.defect,
+            }),
+        };
+        fields["_tag"] = json!(self.tag());
+        fields
     }
 }
 

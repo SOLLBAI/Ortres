@@ -433,7 +433,7 @@ pub fn blocks(item: &Row, tool: &Tool, workspace: Option<&str>, i18n: &I18n) -> 
         "todo_list" => {
             let steps = list(item, "steps").map(|step| {
                 let mark = match string(step, "status") {
-                    Some("completed") => "✓",
+                    Some("completed") => "✔",
                     Some("running") => "◉",
                     _ => "○",
                 };

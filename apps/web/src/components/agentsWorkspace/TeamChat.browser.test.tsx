@@ -903,7 +903,7 @@ it("shows a lone agent's approval above the composer while it waits", async () =
       onOpenAgent={() => {}}
       environmentId={environmentId}
       gitCwd="/workspace"
-      waitingAgent={{ threadId: "thread-scout", name: "Scout" }}
+      waitingAgents={[{ threadId: "thread-scout", name: "Scout" }]}
     />,
   );
   await expect.element(page.getByText("Requests from Scout in thread-scout")).toBeVisible();

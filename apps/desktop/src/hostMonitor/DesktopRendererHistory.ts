@@ -24,6 +24,8 @@ export class DesktopRendererHistory extends Context.Service<
       identity: RendererIdentity,
     ) => Effect.Effect<void>;
     readonly recordMetrics: (metrics: ReadonlyArray<Electron.ProcessMetric>) => Effect.Effect<void>;
+    /** What each live renderer process draws; the app window wins a process it shares. */
+    readonly surfacesByPid: Effect.Effect<ReadonlyMap<number, RendererIdentity["surface"]>>;
     readonly shutdown: Effect.Effect<void>;
   }
 >()("@ortres/desktop/hostMonitor/DesktopRendererHistory") {}
@@ -269,6 +271,16 @@ const make = Effect.fn("DesktopRendererHistory.make")(function* () {
         () => Effect.void,
       ),
     );
+  const surfacesByPid = Effect.sync(() => {
+    const surfaces = new Map<number, RendererIdentity["surface"]>();
+    for (const renderer of active.values()) {
+      if (readPid(renderer) !== "current" || renderer.pid === null) continue;
+      if (surfaces.get(renderer.pid) !== "main") {
+        surfaces.set(renderer.pid, renderer.identity.surface);
+      }
+    }
+    return surfaces;
+  });
   const shutdown = Effect.sync(() => {
     accepting = false;
     for (const renderer of active.values()) renderer.removeListeners();
@@ -280,7 +292,7 @@ const make = Effect.fn("DesktopRendererHistory.make")(function* () {
   );
   yield* Effect.addFinalizer(() => shutdown);
 
-  return DesktopRendererHistory.of({ register, recordMetrics, shutdown });
+  return DesktopRendererHistory.of({ register, recordMetrics, surfacesByPid, shutdown });
 });
 
 export const layer = Layer.effect(DesktopRendererHistory, make());

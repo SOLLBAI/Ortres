@@ -206,7 +206,7 @@ const locates = <A, E>(there: Effect.Effect<A | null, E | LocateError>) =>
 const onHost = (hostId: DeviceHostId | undefined) => (hostId === undefined ? {} : { hostId });
 
 const makeProxy = Effect.gen(function* () {
-  const ortresd = yield* OrtresdInternal.OrtresdInternal;
+  const ortresd = yield* OrtresdInternal.OrtresdDeviceCalls;
 
   const hubAccess = ({ hostId, hub, routes }: HubAccess): DeviceService.DeviceHubAccess => ({
     hostId,
@@ -365,7 +365,7 @@ const makeProxy = Effect.gen(function* () {
 
 /** Sends the settings now, which starts the service in ortresd, and after each change. */
 const sendSettings = Effect.fn("OrtresdDevices.sendSettings")(function* (services: Services) {
-  const ortresd = yield* OrtresdInternal.OrtresdInternal;
+  const ortresd = yield* OrtresdInternal.OrtresdDeviceCalls;
   const devices = yield* OrtresdDevices;
   const { baseDir } = yield* ServerConfig.ServerConfig;
   const environment = yield* HostProcess.Environment;

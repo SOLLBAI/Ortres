@@ -35,6 +35,7 @@ import {
   makeAntigravityTextGeneration,
 } from "../../textGeneration/AntigravityTextGeneration.ts";
 import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts";
+import { AntigravityAuthHost } from "../AntigravityAuthHost.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
@@ -522,7 +523,7 @@ export const AntigravityDriver: ProviderDriver<
       yield* runtime.drainEvents;
     }, Effect.scoped);
 
-    const authFlow: AntigravityAuth = yield* makeAntigravityAuth({
+    const signInHere = makeAntigravityAuth({
       instanceId,
       makeRuntime: makeDisposableRuntime,
       // A new sign-in may be another account; drop any in-flight quota read first.
@@ -534,6 +535,33 @@ export const AntigravityDriver: ProviderDriver<
       usesBrowser: antigravityAuthUsesBrowser(auth.authMethod),
       codeLogin,
     });
+    // What `onAuthenticated` does with a runtime of its own, after a sign-in run elsewhere.
+    const readAccount = Effect.gen(function* () {
+      yield* provider.onSignedIn;
+      const runtime = yield* makeDisposableRuntime({});
+      yield* publishCatalog(yield* runtime.start(), runtime);
+    }).pipe(
+      Effect.scoped,
+      Effect.timeout("90 seconds"),
+      Effect.catchCause(() => Effect.logWarning("Could not read the Antigravity account.")),
+    );
+    const authHost = yield* Effect.serviceOption(AntigravityAuthHost);
+    const authFlow: AntigravityAuth = Option.isNone(authHost)
+      ? yield* signInHere
+      : yield* authHost.value.make(
+          {
+            instanceId,
+            stateDir: host.paths.stateDir,
+            auth,
+            binaryPath: settings.binaryPath,
+            environment: processEnvironment,
+            executablePath: yield* HostProcess.ExecutablePath,
+            isExecutable: yield* HostProcess.IsExecutable,
+            onChanged: (authenticated) =>
+              authenticated ? readAccount : Effect.suspend(() => provider.onSignedOut),
+          },
+          signInHere,
+        );
 
     // The probe must not spawn. The agent is a PyInstaller one-file bundle
     // that unpacks about 1 GB per launch, and the health check runs every

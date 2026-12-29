@@ -24,17 +24,30 @@ import type { ProviderAuthController } from "@ortres/provider-core/server/auth";
 const AUTH_TIMEOUT_MS = 300_000;
 
 // The SDK has no code distinguishing these failures, so classify by its fixed message prefixes.
-const loginFailureDetail = (cause: unknown) => {
-  if (isCursorSdkError(cause, "CursorSdkError")) {
-    if (cause.message.startsWith("Login succeeded, but creating an SDK API key failed")) {
-      return "Cursor signed you in but could not create an API key. Your team's settings may restrict API keys: ask a team admin, or add CURSOR_API_KEY in provider settings.";
-    }
-    if (cause.message.startsWith("Login failed or timed out")) {
-      return "Cursor sign-in failed or timed out. Check that this machine can reach Cursor, then start sign-in again.";
-    }
-  }
-  return "Cursor sign-in failed. Start sign-in again.";
+const LOGIN_FAILURES = {
+  "Login succeeded, but creating an SDK API key failed":
+    "Cursor signed you in but could not create an API key. Your team's settings may restrict API keys: ask a team admin, or add CURSOR_API_KEY in provider settings.",
+  "Login failed or timed out":
+    "Cursor sign-in failed or timed out. Check that this machine can reach Cursor, then start sign-in again.",
 };
+
+/** How the message of a login failure the user can act on begins. It holds nothing else of it. */
+export const loginFailurePrefix = (cause: unknown) =>
+  isCursorSdkError(cause, "CursorSdkError")
+    ? (Object.keys(LOGIN_FAILURES) as Array<keyof typeof LOGIN_FAILURES>).find((prefix) =>
+        cause.message.startsWith(prefix),
+      )
+    : undefined;
+
+const loginFailureDetail = (cause: unknown) => {
+  const prefix = loginFailurePrefix(cause);
+  return prefix === undefined
+    ? "Cursor sign-in failed. Start sign-in again."
+    : LOGIN_FAILURES[prefix];
+};
+
+export const SIGN_IN_CHANGING =
+  "Cursor sign-in or sign-out is in progress. Try again after it finishes.";
 
 interface AuthFlow {
   readonly id: string;
@@ -111,7 +124,7 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
       return yield* new ProviderSetupError({
         instanceId: options.instanceId,
         operation: "credentials",
-        detail: "Cursor sign-in or sign-out is in progress. Try again after it finishes.",
+        detail: SIGN_IN_CHANGING,
       });
     }
     const apiKey = yield* readApiKey;
@@ -136,7 +149,7 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
               return yield* new ProviderSetupError({
                 instanceId: options.instanceId,
                 operation: "session",
-                detail: "Cursor sign-in or sign-out is in progress. Try again after it finishes.",
+                detail: SIGN_IN_CHANGING,
               });
             const child = yield* Scope.make();
             sessions.add(child);

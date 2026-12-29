@@ -1,0 +1,324 @@
+[
+  {
+    "name": "a model writes",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m1",
+      "cwd": "<root>/repos/written",
+      "action": "commit"
+    }
+  },
+  {
+    "name": "a model writes about selected files, from a subfolder",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m2",
+      "cwd": "<root>/repos/picked/sub",
+      "action": "commit",
+      "filePaths": ["new.txt", "sub/b.txt"]
+    }
+  },
+  {
+    "name": "nothing for a model to write about",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m3",
+      "cwd": "<root>/repos/clean",
+      "action": "commit"
+    }
+  },
+  {
+    "name": "a model that fails",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m4",
+      "cwd": "<root>/repos/broken",
+      "action": "commit"
+    }
+  },
+  {
+    "name": "a feature branch named after the message",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m5",
+      "cwd": "<root>/repos/named",
+      "action": "commit",
+      "commitMessage": "Fix the Thing!\n\nIt was broken.",
+      "featureBranch": true
+    }
+  },
+  {
+    "name": "a feature branch whose names are taken",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m6",
+      "cwd": "<root>/repos/numbered",
+      "action": "commit",
+      "commitMessage": "Fix the thing",
+      "featureBranch": true
+    }
+  },
+  {
+    "name": "a feature branch beside a branch named feature",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m7",
+      "cwd": "<root>/repos/nested",
+      "action": "commit",
+      "commitMessage": "Fix the thing",
+      "featureBranch": true,
+      "filePaths": ["a.txt"]
+    }
+  },
+  {
+    "name": "a feature branch that a model names",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m8",
+      "cwd": "<root>/repos/suggested",
+      "action": "commit",
+      "featureBranch": true
+    }
+  },
+  {
+    "name": "a long message for a feature branch",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m9",
+      "cwd": "<root>/repos/long",
+      "action": "commit",
+      "commitMessage": "Rename every setting that nobody could tell apart, and then some more of the others",
+      "featureBranch": true
+    }
+  },
+  {
+    "name": "a feature branch without changes",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m10",
+      "cwd": "<root>/repos/unchanged",
+      "action": "commit",
+      "commitMessage": "Nothing",
+      "featureBranch": true
+    }
+  },
+  {
+    "name": "a feature branch that cannot be made",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m11",
+      "cwd": "<root>/repos/locked",
+      "action": "commit",
+      "commitMessage": "Held",
+      "featureBranch": true
+    }
+  },
+  {
+    "name": "a feature branch that cannot be switched to",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m12",
+      "cwd": "<root>/repos/unswitched",
+      "action": "commit",
+      "commitMessage": "Fix the thing",
+      "featureBranch": true
+    }
+  },
+  {
+    "name": "a hook that refuses on a feature branch",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m13",
+      "cwd": "<root>/repos/refused",
+      "action": "commit",
+      "commitMessage": "Fix the thing",
+      "featureBranch": true
+    }
+  },
+  {
+    "name": "something is staged",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m14",
+      "cwd": "<root>/repos/staged",
+      "action": "commit",
+      "commitMessage": "Everything"
+    }
+  },
+  {
+    "name": "something else is staged",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m15",
+      "cwd": "<root>/repos/unselected",
+      "action": "commit",
+      "commitMessage": "Only the new one",
+      "filePaths": ["new.txt"]
+    }
+  },
+  {
+    "name": "what is staged was undone",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m16",
+      "cwd": "<root>/repos/undone",
+      "action": "commit",
+      "commitMessage": "Nothing"
+    }
+  },
+  {
+    "name": "a selected folder",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m17",
+      "cwd": "<root>/repos/folder",
+      "action": "commit",
+      "commitMessage": "The folder",
+      "filePaths": ["sub"]
+    }
+  },
+  {
+    "name": "no commit yet",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m18",
+      "cwd": "<root>/repos/unborn",
+      "action": "commit",
+      "filePaths": ["new.txt"]
+    }
+  },
+  {
+    "name": "a feature branch before the first commit",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m19",
+      "cwd": "<root>/repos/branchless",
+      "action": "commit",
+      "commitMessage": "First",
+      "featureBranch": true
+    }
+  },
+  {
+    "name": "conflict markers",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m20",
+      "cwd": "<root>/repos/conflicted",
+      "action": "commit",
+      "commitMessage": "Merge"
+    }
+  },
+  {
+    "name": "conflict markers, for a model",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m21",
+      "cwd": "<root>/repos/conflicted",
+      "action": "commit"
+    }
+  },
+  {
+    "name": "a resolved merge",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m22",
+      "cwd": "<root>/repos/resolved",
+      "action": "commit",
+      "commitMessage": "Merge side"
+    }
+  },
+  {
+    "name": "a merge that keeps our files",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m23",
+      "cwd": "<root>/repos/ours",
+      "action": "commit",
+      "commitMessage": "Merge side"
+    }
+  },
+  {
+    "name": "selected files in a merge",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m24",
+      "cwd": "<root>/repos/partial",
+      "action": "commit",
+      "commitMessage": "Some",
+      "filePaths": ["a.txt"]
+    }
+  },
+  {
+    "name": "a merge that a model writes about",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m25",
+      "cwd": "<root>/repos/partial",
+      "action": "commit"
+    }
+  },
+  {
+    "name": "selected files in a cherry-pick",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m26",
+      "cwd": "<root>/repos/picking",
+      "action": "commit",
+      "commitMessage": "Some",
+      "filePaths": ["a.txt"]
+    }
+  },
+  {
+    "name": "a resolved cherry-pick",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m27",
+      "cwd": "<root>/repos/picking",
+      "action": "commit",
+      "commitMessage": "Pick"
+    }
+  },
+  {
+    "name": "selected files in a revert",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m28",
+      "cwd": "<root>/repos/reverting",
+      "action": "commit",
+      "commitMessage": "Some",
+      "filePaths": ["a.txt"]
+    }
+  },
+  {
+    "name": "selected files beside a conflict",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m29",
+      "cwd": "<root>/repos/kept",
+      "action": "commit",
+      "commitMessage": "Some",
+      "filePaths": ["sub/b.txt"]
+    }
+  },
+  {
+    "name": "selected files beside a conflict, unchanged",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m30",
+      "cwd": "<root>/repos/kept",
+      "action": "commit",
+      "commitMessage": "Some",
+      "filePaths": ["sub/b.txt"]
+    }
+  },
+  {
+    "name": "a heading that looks like a marker",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "m31",
+      "cwd": "<root>/repos/headed",
+      "action": "commit",
+      "commitMessage": "Rest"
+    }
+  }
+]

@@ -6,7 +6,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { getProjection, launchThread } from "./flows.mjs";
+import { getProjection, launchThread, waitForRun } from "./flows.mjs";
 import { makeGitRepository, sleep, TERMINAL_RUN_STATUSES, unwrapExit } from "./harness.mjs";
 import {
   entityOf,
@@ -20,19 +20,19 @@ import {
 
 const WAIT_MS = 60_000;
 /** Holds its turn until the question is answered. */
-const QUESTION = { instanceId: "devReplay", model: "question" };
+export const QUESTION = { instanceId: "devReplay", model: "question" };
 /** Holds its turn until the write is approved or declined. */
 const APPROVAL = { instanceId: "devReplay", model: "approval" };
 /** Answers at once: "first fixture turn complete", then "second fixture turn complete". */
-const ANSWERS = { instanceId: "devReplay", model: "multi-turn" };
+export const ANSWERS = { instanceId: "devReplay", model: "multi-turn" };
 /** Runs one command that prints a line of JSON. */
 const COMMAND = { instanceId: "devReplay", model: "command-output" };
 
-function expect(condition, message, value) {
+export function expect(condition, message, value) {
   if (!condition) throw new Error(`${message}: ${JSON.stringify(value)?.slice(0, 1500)}`);
 }
 
-function expectEqual(actual, expected, message) {
+export function expectEqual(actual, expected, message) {
   const [left, right] = [JSON.stringify(actual), JSON.stringify(expected)];
   if (left === right) return;
   // Around the first difference, as the records are long.
@@ -95,6 +95,7 @@ class OpenThread {
       "orchestration.subscribeThread",
       { threadId: this.id },
       (item) => {
+        if (item.kind === "event" && item.sequence <= this.sequence) return;
         this.items.push(item);
         if (item.kind === "snapshot") {
           this.sequence = item.snapshotSequence;
@@ -132,7 +133,10 @@ class OpenThread {
       const left = deadline - Date.now();
       if (left <= 0 || this.ended !== undefined) {
         const known = [...this.records.values()].map(({ id, status }) => `${id} ${status}`);
-        const why = this.ended === undefined ? "Timed out" : "The stream ended";
+        const why =
+          this.ended === undefined
+            ? "Timed out"
+            : `The stream ended with ${JSON.stringify(this.ended)}`;
         throw new Error(`${why} waiting for ${what} in ${this.id}: ${known.join(", ")}`);
       }
       let timer;
@@ -234,7 +238,7 @@ class OpenThread {
 }
 
 /** One user with one project, whose ids start with the name of the flow. */
-class Flow {
+export class Flow {
   threads = [];
   shell = [];
 
@@ -296,10 +300,32 @@ class Flow {
     return this.openThread(name);
   }
 
-  async openThread(name) {
-    const thread = await new OpenThread(this, this.id(name)).open();
+  async openThread(name, id = this.id(name)) {
+    const thread = await new OpenThread(this, id).open();
     this.threads.push(thread);
     return thread;
+  }
+
+  /** Waits until nothing in the thread is still writing. */
+  async quietThread(threadId) {
+    const deadline = Date.now() + WAIT_MS;
+    let calm = 0;
+    while (calm < 2) {
+      if (Date.now() > deadline) throw new Error(`${this.name}: the effects never end`);
+      calm = isQuiet(this.home, [threadId]) ? calm + 1 : 0;
+      await sleep(100);
+    }
+  }
+
+  /**
+   * Opens a thread again that was open while something ran in it. What is compared then begins once
+   * nothing more happens, so at the same event each time.
+   */
+  async openAtRest(thread) {
+    await this.quiet();
+    thread.close();
+    this.threads = this.threads.filter((other) => other !== thread);
+    return this.openThread(undefined, thread.id);
   }
 
   async #settled(what, isSettled) {
@@ -406,7 +432,7 @@ class Flow {
   }
 }
 
-function threadFlow(name, run) {
+export function threadFlow(name, run) {
   return {
     name,
     threads: true,
@@ -713,8 +739,11 @@ export const threadFlows = [
     const cancel = (threadId) => client.request("worktreeSetup.cancel", { threadId });
 
     const launched = await launch("root");
+    await waitForRun(client, flow.id("root"), 1);
+    await flow.quietThread(flow.id("root"));
     const root = await flow.openThread("root");
     await root.over("root-first");
+    await flow.openAtRest(root);
     const repeated = await launch("root");
     record("a launch, twice", [launched.resumed, repeated.resumed]);
     expectEqual(repeated.projection.runs.length, 1, "The runs after the second launch");
@@ -741,13 +770,9 @@ export const threadFlows = [
       baseRef,
       stages: stages.map(({ id, status }) => ({ id, status })),
     });
-    // The stream to compare begins once nothing more happens, so it starts at the same event.
     const watcher = await flow.openThread("worktree");
     await watcher.over("worktree-first", "failed");
-    await flow.quiet();
-    watcher.close();
-    flow.threads = flow.threads.filter((thread) => thread !== watcher);
-    await flow.openThread("worktree");
+    await flow.openAtRest(watcher);
   }),
   // From the owner of the threads to a Node server alone and back, each time in the middle of a
   // turn. The threads of all flows before must come through too.

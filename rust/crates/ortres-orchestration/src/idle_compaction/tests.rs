@@ -315,3 +315,30 @@ async fn keeps_the_latest_runs_compaction_when_an_earlier_run_reports_completed_
         })]
     );
 }
+
+#[tokio::test]
+async fn a_run_compacts_once_and_a_restart_does_not_wait_for_it_again() {
+    let settings = json!({
+        "idleCompaction": "beforeCacheExpires",
+        "providerInstances": { "claudeAgent": { "driver": "claudeAgent", "enabled": true } },
+    });
+    let records = records(10 * MINUTE_MS);
+    let ended = completed(&records.runs[0]);
+    let command_ids = async |events: Vec<Value>, after_ms: i64| {
+        let world = run_service(records.clone(), settings.clone(), events, after_ms).await;
+        let dispatched = world.dispatched.lock().unwrap().clone();
+        let ids = dispatched
+            .iter()
+            .map(|command| command["commandId"].clone());
+        ids.collect::<Vec<Value>>()
+    };
+    let compacted = command_ids(vec![ended.clone(), ended.clone()], 9 * MINUTE_MS).await;
+    assert_eq!(compacted.len(), 1);
+    // A repeated end after a restart asks under the same id, whose receipt answers it.
+    let again = command_ids(vec![ended.clone()], 9 * MINUTE_MS).await;
+    assert_eq!(again, compacted);
+
+    // Node keeps the wait in memory too: a stop before its end leaves the thread as it is.
+    assert!(command_ids(vec![ended], 0).await.is_empty());
+    assert!(command_ids(Vec::new(), 9 * MINUTE_MS).await.is_empty());
+}

@@ -54,6 +54,7 @@ const CHANGED_ATTEMPTS: u32 = 6;
 const READY_TIMEOUT: Duration = Duration::from_secs(60);
 const CODEX: &str = "codex";
 const ANTIGRAVITY: &str = "antigravity";
+const TAKE_OVER_TIMEOUT: Duration = Duration::from_secs(60);
 
 type Managed = Arc<dyn ManagedInstallation>;
 
@@ -61,8 +62,8 @@ type Managed = Arc<dyn ManagedInstallation>;
 pub struct Installs {
     codex: Managed,
     antigravity: Managed,
-    #[allow(dead_code)]
-    antigravity_service: Arc<dyn AntigravityInstallationService>,
+    /// The same installs, for those who launch the runtime.
+    antigravity_runtime: Arc<dyn AntigravityInstallationService>,
 }
 
 /// What `provider.install.*` answer from.
@@ -275,36 +276,29 @@ impl ProviderInstalls {
         antigravity.hold = Some(node_hold(Arc::clone(&self.node), ANTIGRAVITY));
         let codex: Managed = Arc::new(make_codex_installation(codex, services.clone()).await);
         watch_changes(Arc::clone(&self.node), CODEX, &codex);
-        let antigravity_service: Arc<dyn AntigravityInstallationService> =
+        let antigravity: Arc<dyn AntigravityInstallationService> =
             Arc::new(make_antigravity_installation(antigravity, services).await);
-        let antigravity: Managed = Arc::new(Arc::clone(&antigravity_service));
+        let antigravity_runtime = Arc::clone(&antigravity);
+        let antigravity: Managed = Arc::new(antigravity);
         watch_changes(Arc::clone(&self.node), ANTIGRAVITY, &antigravity);
         self.installs.send_replace(Some(Installs {
             codex,
             antigravity,
-            antigravity_service,
+            antigravity_runtime,
         }));
     }
 
-    /// The managed Antigravity installation once start-up has built it.
-    #[allow(dead_code)]
-    pub async fn antigravity_service(
+    /// Waits while they are taken over, which Node must let happen first.
+    pub(crate) async fn antigravity_runtime(
         &self,
-    ) -> Result<Arc<dyn AntigravityInstallationService>, String> {
-        let mut ready = self.installs.subscribe();
-        let wait = async {
-            loop {
-                if let Some(installs) = ready.borrow_and_update().as_ref().cloned() {
-                    return Ok(Arc::clone(&installs.antigravity_service));
-                }
-                if ready.changed().await.is_err() {
-                    return Err("Provider installs are unavailable.".to_owned());
-                }
-            }
-        };
-        tokio::time::timeout(READY_TIMEOUT, wait)
-            .await
-            .map_err(|_| "Provider installs did not become ready.".to_owned())?
+    ) -> Option<Arc<dyn AntigravityInstallationService>> {
+        let mut installs = self.installs.subscribe();
+        let ready = installs.wait_for(Option::is_some);
+        let ready = tokio::time::timeout(TAKE_OVER_TIMEOUT, ready).await;
+        let installs = ready.ok()?.ok()?;
+        installs
+            .as_ref()
+            .map(|installs| Arc::clone(&installs.antigravity_runtime))
     }
 
     async fn plan(&self, instance_id: &str, operation: &str) -> Result<Plan, ProviderSetupError> {

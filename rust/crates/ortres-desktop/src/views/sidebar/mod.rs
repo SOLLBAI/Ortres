@@ -17,6 +17,7 @@ mod snooze;
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests;
 
+pub(in crate::views) use self::model::children_asking_approval;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
