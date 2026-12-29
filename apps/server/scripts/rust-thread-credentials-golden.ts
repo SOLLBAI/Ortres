@@ -170,17 +170,14 @@ const ask = async (
   payload: Json,
   keep: Readonly<Record<string, string>> = {},
 ) => {
-  const handler =
-    tag === "mcpCaller"
-      ? OrtresdMcpCallers.makeHandlers.pipe(Effect.map((handlers) => handlers.mcpCaller))
-      : OrtresdThreadCredentials.makeHandlers.pipe(
-          Effect.map((handlers) => handlers.orchestrationCredentials),
-        );
   const exit = await Effect.runPromiseExit(
-    handler.pipe(
-      Effect.flatMap((answer) => answer(fill(payload)) as Effect.Effect<unknown>),
-      Effect.provideContext(live),
-    ),
+    Effect.gen(function* () {
+      const { mcpCaller } = yield* OrtresdMcpCallers.makeHandlers;
+      const { orchestrationCredentials } = yield* OrtresdThreadCredentials.makeHandlers;
+      const answer: Effect.Effect<unknown> =
+        tag === "mcpCaller" ? mcpCaller(fill(payload)) : orchestrationCredentials(fill(payload));
+      return yield* answer;
+    }).pipe(Effect.provideContext(live)),
   );
   if (Exit.isFailure(exit)) {
     steps.push({ step, tag, payload, keep });

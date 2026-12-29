@@ -28,6 +28,7 @@ use winit::platform::run_on_demand::EventLoopExtRunOnDemand as _;
 use winit::window::{Window, WindowId};
 
 use crate::app::{APP_NAME, App};
+use crate::update;
 use icon::TrayIcon;
 use place::Place;
 pub use repaint::Repaint;
@@ -35,13 +36,37 @@ pub use repaint::Repaint;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayCommand {
     Open,
+    /// The entry of the menu about a new version.
+    Update,
     Quit,
+    /// Something outside the window has changed: the app's server or an update.
+    Refresh,
+}
+
+/// Hands a command to the app from any thread; whether it can still take one.
+pub type TraySender = Arc<dyn Fn(TrayCommand) -> bool + Send + Sync>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpdateLabel {
+    pub text: String,
+    /// Off while the update is on its way.
+    pub enabled: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Labels {
     pub open: String,
+    /// Only while there is something to say about a new version.
+    pub update: Option<UpdateLabel>,
     pub quit: String,
+}
+
+/// How the app ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ending {
+    Quit,
+    /// The user wants the installed update to start.
+    Restart,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -57,8 +82,8 @@ pub fn app_icon() -> IconData {
     eframe::icon_data::from_png_bytes(include_bytes!("../../assets/tray.png")).unwrap_or_default()
 }
 
-/// Builds the app inside its first window.
-pub type CreateApp = Box<dyn FnOnce(&CreationContext<'_>) -> App>;
+/// Builds the app inside its first window, or before there is one.
+pub type CreateApp = Box<dyn FnOnce(&egui::Context) -> App>;
 
 /// What stays when the window goes.
 struct Session {
@@ -82,7 +107,7 @@ impl Session {
         if let Some(app) = &mut self.app {
             app.attach(ctx);
         } else if let Some(create) = self.create.take() {
-            self.app = Some(create(creation));
+            self.app = Some(create(ctx));
         }
         if let Some(window) = creation.winit_window() {
             self.window = Arc::downgrade(window);
@@ -98,12 +123,54 @@ impl Session {
         self.memory = self.app.as_mut().and_then(App::detach);
     }
 
+    /// The app without a window, as after closing it.
+    fn open_hidden(&mut self) {
+        if let Some(create) = self.create.take() {
+            self.app = Some(create(&egui::Context::default()));
+            self.release();
+        }
+    }
+
+    /// Starts what must not run in a new version that does not even get this far.
+    fn begin(&mut self) {
+        if update::confirm_start()
+            && let Some(app) = &mut self.app
+        {
+            app.start_server();
+        }
+    }
+
+    /// Does what needs no window. The rest comes back.
+    fn follow(&mut self, command: TrayCommand) -> Option<Next> {
+        match command {
+            TrayCommand::Open => Some(Next::Open),
+            TrayCommand::Quit => Some(Next::End(Ending::Quit)),
+            TrayCommand::Update => self
+                .app
+                .as_ref()
+                .is_some_and(App::click_update)
+                .then_some(Next::End(Ending::Restart)),
+            TrayCommand::Refresh => {
+                if let Some(app) = &mut self.app {
+                    app.refresh();
+                }
+                None
+            }
+        }
+    }
+
     fn focus(&self) {
         if let Some(window) = self.window.upgrade() {
             window.set_minimized(false);
             window.focus_window();
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Next {
+    Open,
+    End(Ending),
 }
 
 struct SessionWindow<'a>(&'a RefCell<Session>);
@@ -128,7 +195,7 @@ struct Tray {
     icon: Option<TrayIcon>,
     labels: Option<Labels>,
     commands: Receiver<TrayCommand>,
-    send: Arc<dyn Fn(TrayCommand) + Send + Sync>,
+    send: TraySender,
 }
 
 impl Tray {
@@ -138,7 +205,7 @@ impl Tray {
         let proxy = Mutex::new(event_loop.create_proxy());
         let send = Arc::new(move |command| {
             // Both fail only when the app is already ending.
-            let _ = sender.send(command);
+            let taken = sender.send(command).is_ok();
             // eframe owns the event type; an outdated repaint wakes the loop and does no more.
             let wake = UserEvent::RequestRepaint {
                 viewport_id: ViewportId::ROOT,
@@ -146,7 +213,7 @@ impl Tray {
                 cumulative_pass_nr: 0,
             };
             let proxy = proxy.lock().unwrap_or_else(PoisonError::into_inner);
-            let _ = proxy.send_event(wake);
+            taken && proxy.send_event(wake).is_ok()
         });
         Self {
             icon: None,
@@ -157,7 +224,10 @@ impl Tray {
     }
 
     /// Creates the icon the first time, and follows the app's language after that.
-    fn update(&mut self, labels: Labels) {
+    fn update(&mut self, session: &RefCell<Session>) {
+        let Some(labels) = session.borrow().app.as_ref().map(App::tray_labels) else {
+            return;
+        };
         if self.labels.as_ref() == Some(&labels) {
             return;
         }
@@ -183,16 +253,7 @@ struct Foreground<'a> {
     window: EframeWinitApplication<'a>,
     session: &'a RefCell<Session>,
     tray: &'a mut Tray,
-    quit: bool,
-}
-
-impl Foreground<'_> {
-    fn update_tray(&mut self) {
-        let labels = self.session.borrow().app.as_ref().map(App::tray_labels);
-        if let Some(labels) = labels {
-            self.tray.update(labels);
-        }
-    }
+    ending: Option<Ending>,
 }
 
 impl ApplicationHandler<UserEvent> for Foreground<'_> {
@@ -202,18 +263,20 @@ impl ApplicationHandler<UserEvent> for Foreground<'_> {
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         self.window.resumed(event_loop);
-        self.update_tray();
+        self.tray.update(self.session);
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         self.window.user_event(event_loop, event);
         while let Ok(command) = self.tray.commands.try_recv() {
-            match command {
-                TrayCommand::Open => self.session.borrow().focus(),
-                TrayCommand::Quit => {
-                    self.quit = true;
+            let next = self.session.borrow_mut().follow(command);
+            match next {
+                Some(Next::Open) => self.session.borrow().focus(),
+                Some(Next::End(ending)) => {
+                    self.ending = Some(ending);
                     event_loop.exit();
                 }
+                None => self.tray.update(self.session),
             }
         }
     }
@@ -222,7 +285,8 @@ impl ApplicationHandler<UserEvent> for Foreground<'_> {
         let drawn = matches!(event, WindowEvent::RedrawRequested);
         self.window.window_event(event_loop, id, event);
         if drawn {
-            self.update_tray();
+            self.session.borrow_mut().begin();
+            self.tray.update(self.session);
         }
     }
 
@@ -249,25 +313,30 @@ impl ApplicationHandler<UserEvent> for Foreground<'_> {
 
 /// The event loop while there is no window: asleep until the tray says something.
 struct Background<'a> {
-    commands: &'a Receiver<TrayCommand>,
-    command: Option<TrayCommand>,
+    session: &'a RefCell<Session>,
+    tray: &'a mut Tray,
+    next: Option<Next>,
 }
 
 impl Background<'_> {
     fn receive(&mut self, event_loop: &ActiveEventLoop) {
-        while let Ok(command) = self.commands.try_recv() {
+        while let Ok(command) = self.tray.commands.try_recv() {
+            let next = self.session.borrow_mut().follow(command);
             // A second click on the icon must not undo Quit.
-            if self.command != Some(TrayCommand::Quit) {
-                self.command = Some(command);
+            if next.is_some() && !matches!(self.next, Some(Next::End(_))) {
+                self.next = next;
+                event_loop.exit();
             }
-            event_loop.exit();
         }
+        self.tray.update(self.session);
     }
 }
 
 impl ApplicationHandler<UserEvent> for Background<'_> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         event_loop.set_control_flow(ControlFlow::Wait);
+        // Only does something in an app that started without a window.
+        self.session.borrow_mut().begin();
         self.receive(event_loop);
     }
 
@@ -298,10 +367,17 @@ fn after_window(quit: bool, closed: bool, tray_shown: impl FnOnce() -> bool) -> 
     }
 }
 
-/// Runs the app until the user quits. `options` makes the options of each new window.
-pub fn run(options: impl Fn() -> NativeOptions, create: CreateApp) -> Result<(), RunError> {
+/// Runs the app until the user quits. `options` makes the options of each new window, `connect`
+/// gets the way to reach the app from outside, and `hidden` starts it without a window.
+pub fn run(
+    options: impl Fn() -> NativeOptions,
+    create: impl FnOnce(&TraySender) -> CreateApp,
+    connect: impl FnOnce(TraySender),
+    hidden: bool,
+) -> Result<Ending, RunError> {
     let mut event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
     let mut tray = Tray::new(&event_loop);
+    let create = create(&tray.send);
     let session = RefCell::new(Session {
         create: Some(create),
         app: None,
@@ -310,36 +386,71 @@ pub fn run(options: impl Fn() -> NativeOptions, create: CreateApp) -> Result<(),
         window: Weak::new(),
         closed: false,
     });
+    connect(Arc::clone(&tray.send));
+    let ending = run_session(&mut event_loop, &session, &mut tray, options, hidden);
+    // Before the app and its server stop, which takes a while: from here on nobody may think that
+    // this app still takes requests.
+    drop(tray);
+    ending
+}
+
+fn run_session(
+    event_loop: &mut EventLoop<UserEvent>,
+    session: &RefCell<Session>,
+    tray: &mut Tray,
+    options: impl Fn() -> NativeOptions,
+    mut hidden: bool,
+) -> Result<Ending, RunError> {
+    if hidden {
+        session.borrow_mut().open_hidden();
+    }
     loop {
-        let create_window = Box::new(|creation: &CreationContext<'_>| {
-            session.borrow_mut().open(creation);
-            Ok(Box::new(SessionWindow(&session)) as Box<dyn eframe::App>)
-        });
-        let mut foreground = Foreground {
-            window: eframe::create_native(APP_NAME, options(), create_window, &event_loop),
-            session: &session,
-            tray: &mut tray,
-            quit: false,
-        };
-        event_loop.run_app_on_demand(&mut foreground)?;
-        let quit = foreground.quit;
-        drop(foreground);
-
-        let closed = session.borrow().closed;
-        match after_window(quit, closed, || tray.is_shown()) {
-            AfterWindow::Quit => return Ok(()),
-            AfterWindow::Failed => return Err(RunError::Window),
-            AfterWindow::Background => {}
+        if !hidden && let Some(ending) = run_window(event_loop, session, tray, options())? {
+            return Ok(ending);
         }
-        session.borrow_mut().release();
-
+        hidden = false;
         let mut background = Background {
-            commands: &tray.commands,
-            command: None,
+            session,
+            tray,
+            next: None,
         };
         event_loop.run_app_on_demand(&mut background)?;
-        if background.command != Some(TrayCommand::Open) {
-            return Ok(());
+        match background.next {
+            Some(Next::Open) => {}
+            Some(Next::End(ending)) => return Ok(ending),
+            None => return Ok(Ending::Quit),
+        }
+    }
+}
+
+/// Shows one window until it closes; how the app ends, unless it stays without one.
+fn run_window(
+    event_loop: &mut EventLoop<UserEvent>,
+    session: &RefCell<Session>,
+    tray: &mut Tray,
+    options: NativeOptions,
+) -> Result<Option<Ending>, RunError> {
+    let create_window = Box::new(|creation: &CreationContext<'_>| {
+        session.borrow_mut().open(creation);
+        Ok(Box::new(SessionWindow(session)) as Box<dyn eframe::App>)
+    });
+    let mut foreground = Foreground {
+        window: eframe::create_native(APP_NAME, options, create_window, event_loop),
+        session,
+        tray,
+        ending: None,
+    };
+    event_loop.run_app_on_demand(&mut foreground)?;
+    let ending = foreground.ending;
+    drop(foreground);
+
+    let closed = session.borrow().closed;
+    match after_window(ending.is_some(), closed, || tray.is_shown()) {
+        AfterWindow::Quit => Ok(Some(ending.unwrap_or(Ending::Quit))),
+        AfterWindow::Failed => Err(RunError::Window),
+        AfterWindow::Background => {
+            session.borrow_mut().release();
+            Ok(None)
         }
     }
 }

@@ -24,6 +24,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 
 import * as AgentProfiles from "../src/agentProfiles/AgentProfileService.ts";
 import * as BackgroundPolicy from "../src/background/BackgroundPolicy.ts";
@@ -33,6 +34,7 @@ import * as GitWorkflowService from "../src/git/GitWorkflowService.ts";
 import { assertCheckoutIdle } from "../src/git/sharedCheckoutGuard.ts";
 import * as Keybindings from "../src/keybindings.ts";
 import * as ThreadManagementService from "../src/orchestration-v2/ThreadManagementService.ts";
+import * as OrtresdBackgroundReads from "../src/ortresd/OrtresdBackgroundReads.ts";
 import * as OrtresdCheckoutGuard from "../src/ortresd/OrtresdCheckoutGuard.ts";
 import * as OrtresdNodeRequests from "../src/ortresd/OrtresdNodeRequests.ts";
 import * as OrtresdWorktreePlans from "../src/ortresd/OrtresdWorktreePlans.ts";
@@ -59,8 +61,8 @@ if (target === undefined) throw new Error("Usage: rust-git-without-node-golden.t
 const output = NodePath.resolve(target);
 
 const slashed = (path: string) => path.replaceAll("\\", "/");
-const root = slashed(requireGoldenPath(NodePath.join(goldenHome, "made")));
-NodeFS.mkdirSync(root);
+const home = slashed(requireGoldenPath(NodePath.join(goldenHome, "made")));
+NodeFS.mkdirSync(home);
 
 type Json = Record<string, unknown>;
 /** `headOf` names the branch of `work` whose commit is the head of the pull request. */
@@ -151,6 +153,15 @@ const status = (branch: string | null, more: Json = {}, options: Json = {}) =>
 const forgets = ask("invalidateStatus", { cwd: "$/work" });
 const branchPr = (branch: string, cwd = "$/work") =>
   ask("storageCleanupPullRequest", { cwd, branch });
+const threadPr = (branch: string, more: Json = {}, cwd = "$/work") =>
+  ask("orchestrationBranchPullRequest", {
+    cwd,
+    branch,
+    refresh: false,
+    freshGitState: false,
+    confirmTerminal: false,
+    ...more,
+  });
 const pushed = (branch: string) => [
   git("work", `switch -q -c ${branch} main`),
   ...commit("work", branch.replaceAll("/", "-")),
@@ -419,6 +430,28 @@ const cleanupCases: ReadonlyArray<Case> = [
   },
 ];
 
+const threadCases: ReadonlyArray<Case> = [
+  {
+    name: "the pull request of a thread's branch",
+    steps: [
+      threadPr("main", {}, "$/plain"),
+      threadPr("main", {}, "$/empty"),
+      ...pushed("topic"),
+      { host: {} },
+      threadPr("topic"),
+      { host: { topic: [pr(1, "topic", { isDraft: true, headOf: "topic" })] } },
+      threadPr("topic"),
+      threadPr("topic", { refresh: true, freshGitState: true }),
+      { host: { topic: [pr(1, "topic", { ...merged, headOf: "topic" })] } },
+      threadPr("topic"),
+      threadPr("topic", { refresh: true, freshGitState: true, confirmTerminal: true }),
+      { host: null },
+      threadPr("topic"),
+      threadPr("topic", { refresh: true }),
+    ],
+  },
+];
+
 const tag = "Signature: 8a477f597d28d172789f06886806bc55\n";
 const checkoutCases: ReadonlyArray<Case> = [
   {
@@ -635,284 +668,315 @@ const settings = {
   projectSettingsOverrides: { shop: { worktreeSubmodules: "none", defaultAutoPull: true } },
 } as const;
 
-/** `$` for the folder, in what is asked, and the other way round in what is answered. */
-const placed = <A>(value: A): A => JSON.parse(JSON.stringify(value).replaceAll("$", root)) as A;
-const named = (value: unknown): unknown =>
-  value === undefined
-    ? null
-    : JSON.parse(JSON.stringify(value).replaceAll("\\\\", "/").replaceAll(root, "$"));
+/** Each case has a folder of its own, so that several are recorded at once. */
+const recorderIn = (root: string) => {
+  /** `$` for the folder, in what is asked, and the other way round in what is answered. */
+  const placed = <A>(value: A): A => JSON.parse(JSON.stringify(value).replaceAll("$", root)) as A;
+  const named = (value: unknown): unknown =>
+    value === undefined
+      ? null
+      : JSON.parse(JSON.stringify(value).replaceAll("\\\\", "/").replaceAll(root, "$"));
 
-const date = "2026-01-01T00:00:00Z";
-const gitEnvironment = {
-  ...process.env,
-  GIT_CONFIG_NOSYSTEM: "1",
-  GIT_AUTHOR_NAME: "Made Up",
-  GIT_AUTHOR_EMAIL: "made-up@example.com",
-  GIT_AUTHOR_DATE: date,
-  GIT_COMMITTER_NAME: "Made Up",
-  GIT_COMMITTER_EMAIL: "made-up@example.com",
-  GIT_COMMITTER_DATE: date,
-};
-const runGit = (folder: string, args: ReadonlyArray<string>) =>
-  NodeChildProcess.execFileSync("git", [...args], {
-    cwd: NodePath.join(root, folder),
-    env: gitEnvironment,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "inherit"],
-  }).trim();
+  const date = "2026-01-01T00:00:00Z";
+  const gitEnvironment = {
+    ...process.env,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_AUTHOR_NAME: "Made Up",
+    GIT_AUTHOR_EMAIL: "made-up@example.com",
+    GIT_AUTHOR_DATE: date,
+    GIT_COMMITTER_NAME: "Made Up",
+    GIT_COMMITTER_EMAIL: "made-up@example.com",
+    GIT_COMMITTER_DATE: date,
+  };
+  const runGit = (folder: string, args: ReadonlyArray<string>) =>
+    NodeChildProcess.execFileSync("git", [...args], {
+      cwd: NodePath.join(root, folder),
+      env: gitEnvironment,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "inherit"],
+    }).trim();
 
-const prepare = (step: Step) => {
-  if ("git" in step) runGit(step.in, placed(step.git));
-  else if ("write" in step) {
-    const path = NodePath.join(root, step.write);
-    NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
-    NodeFS.writeFileSync(path, step.text);
-  }
-};
-
-const kind = "github" as SourceControlProviderKind;
-interface Host {
-  lists: Readonly<Record<string, ReadonlyArray<PullRequest>>> | null;
-  listed: Array<Json>;
-}
-const changeRequest = ({ headOf, updatedAt, ...rest }: PullRequest) =>
-  ({
-    provider: kind,
-    closedAt: null,
-    mergedAt: null,
-    ...rest,
-    ...(headOf === undefined ? {} : { headSha: runGit("work", ["rev-parse", headOf]) }),
-    updatedAt:
-      updatedAt === undefined
-        ? Option.none()
-        : Option.some(DateTime.makeUnsafe(updatedAt as string)),
-  }) as unknown as ChangeRequest;
-const unused = () => Effect.die("not asked for here");
-const providerOf = (host: Host): SourceControlProvider["Service"] => ({
-  kind,
-  // Only that it exists decides whether a fork is searched too.
-  createsChangeRequestsIn: () => Effect.succeed(true),
-  listChangeRequests: ({ cwd, headSelector, state, limit, repository: searched }) =>
-    Effect.suspend(() => {
-      const listed = { headSelector, state, limit: limit ?? null, repository: searched ?? null };
-      host.listed.push(listed);
-      if (host.lists === null) {
-        return Effect.fail(
-          new SourceControlProviderError({
-            provider: kind,
-            operation: "listChangeRequests",
-            cwd,
-            detail: "The host is away.",
-          }),
-        );
-      }
-      const key = searched === undefined ? headSelector : `${searched} ${headSelector}`;
-      return Effect.succeed((host.lists[key] ?? []).map(changeRequest));
-    }),
-  getChangeRequest: unused,
-  createChangeRequest: unused,
-  getRepositoryCloneUrls: unused,
-  createRepository: unused,
-  getDefaultBranch: unused,
-  checkoutChangeRequest: unused,
-});
-
-const layerFor = (host: Host) => {
-  const provider = providerOf(host);
-  const resolved = Effect.succeed(provider);
-  const handle = Effect.succeed({ provider, context: null });
-  const layerBase = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
-  const layerConfig = Layer.succeed(ServerConfig.ServerConfig, {
-    worktreesDir: `${root}/base/worktrees`,
-    baseDir: `${root}/base`,
-    cwd: root,
-  } as ServerConfig.ServerConfig["Service"]);
-  const layerServices = Layer.mergeAll(
-    Layer.mock(TextGeneration.TextGeneration)({}),
-    Layer.mock(PullRequestService.PullRequestService)({}),
-    Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-    Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({}),
-    Layer.mock(AgentProfiles.AgentProfileService)({}),
-    Layer.mock(Keybindings.Keybindings)({}),
-    Layer.mock(ServerSettings.ServerSettingsService)({
-      getSettings: Effect.succeed({
-        ...DEFAULT_SERVER_SETTINGS,
-        ...placed(settings),
-      } as unknown as typeof DEFAULT_SERVER_SETTINGS),
-    }),
-    Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-      shouldRunScopeWork: (scope) =>
-        Effect.succeed(scope.type === "vcs-status" && scope.cwd === `${root}/active`),
-    }),
-    Layer.succeed(VcsAutoPullPolicy, {
-      isEnabled: Effect.fn("isEnabled")((cwd: string) => Effect.succeed(cwd === `${root}/work`)),
-    }),
-    Layer.succeed(VcsAutomaticFetchInterval, Effect.succeed(Duration.seconds(30))),
-    Layer.mock(TaskFolders.TaskFolders)({
-      createsForProjectFolder: () => Effect.succeed(false),
-      isTaskFolderPath: () => Effect.succeed(false),
-    }),
-    ManagedPolicy.layerTest(),
-    Layer.succeed(SourceControlProviderRegistry.SourceControlProviderRegistry, {
-      resolveLink: () => undefined,
-      get: () => resolved,
-      resolveHandle: () => handle,
-      resolve: () => resolved,
-      discover: Effect.succeed([]),
-      forgetUnknownRemotes: Effect.void,
-    }),
-    Layer.merge(ProjectionStore.layer, ProjectStore.layer).pipe(
-      Layer.provideMerge(SqlitePersistence.layerMemory),
-    ),
-  );
-  return GitWorkflowService.layer.pipe(
-    Layer.provideMerge(GitManager.layer),
-    Layer.provideMerge(layerServices),
-    Layer.provideMerge(OrtresdCheckoutGuard.layer),
-    Layer.provideMerge(VcsDriverRegistry.layer),
-    Layer.provideMerge(GitVcsDriver.layer),
-    Layer.provideMerge(VcsProcess.layer),
-    Layer.provideMerge(layerConfig),
-    Layer.provideMerge(layerBase),
-    Layer.provideMerge(Layer.succeed(HostProcess.HomeDirectory, `${root}/home`)),
-  );
-};
-
-type Handlers = Readonly<Record<string, (payload: unknown) => Effect.Effect<unknown>>>;
-const answerOf = (exit: Exit.Exit<unknown, unknown>) => {
-  if (Exit.isSuccess(exit)) return { answer: named(exit.value) };
-  const error = Cause.squash(exit.cause);
-  return { died: named(error instanceof Error ? error.message : String(error)) };
-};
-/** Long enough for Git to answer, and much shorter than any limit of a lease. */
-const QUIET = "1500 millis";
-
-const inFolder = <A, E, R>(steps: ReadonlyArray<Step>, effect: Effect.Effect<A, E, R>) =>
-  Effect.acquireUseRelease(
-    Effect.sync(() => {
-      NodeFS.mkdirSync(root, { recursive: true });
-      for (const step of [...setup, ...steps]) prepare(step);
-    }),
-    () => effect,
-    () =>
-      Effect.sync(() =>
-        NodeFS.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
-      ),
-  );
-
-const record = Effect.fn("record")(function* ({ name, steps }: Case) {
-  console.error(name);
-  const host: Host = { lists: {}, listed: [] };
-  const run = Effect.gen(function* () {
-    const groups = yield* Effect.all([
-      OrtresdNodeRequests.makeHandlers,
-      OrtresdWorktreePlans.makeHandlers,
-      OrtresdCheckoutGuard.makeHandlers,
-    ]);
-    const manager = yield* GitManager.GitManager;
-    const handlers = Object.assign({}, ...groups, {
-      // As `StorageCleanup` registers it, with `null` for a commit that is not known.
-      storageCleanupPullRequest: (payload: unknown) =>
-        manager
-          .branchPullRequest(payload as { cwd: string; branch: string }, {
-            refresh: true,
-            includeHeadRepository: true,
-          })
-          .pipe(
-            Effect.map((found) =>
-              found === null
-                ? null
-                : {
-                    state: found.state,
-                    headRef: found.headRef,
-                    baseRef: found.baseRef,
-                    headSha: found.headSha ?? null,
-                  },
-            ),
-            Effect.orDie,
-          ),
-    }) as Handlers;
-    const waiting = new Set<string>();
-    const settled: Json = {};
-    const results: Array<unknown> = [];
-    for (const step of steps) {
-      if ("host" in step) host.lists = step.host;
-      else if ("look" in step) results.push(named(runGit(step.in, step.look)));
-      else if ("exists" in step) results.push(NodeFS.existsSync(NodePath.join(root, step.exists)));
-      else if ("start" in step) {
-        waiting.add(step.start);
-        yield* Effect.forkScoped(
-          Effect.exit(handlers[step.ask]!(placed(step.payload))).pipe(
-            Effect.map((exit) => {
-              waiting.delete(step.start);
-              settled[step.start] = "died" in answerOf(exit) ? "died" : "held";
-            }),
-          ),
-        );
-        yield* Effect.sleep(QUIET);
-        results.push({ waiting: [...waiting], settled: { ...settled } });
-      } else if ("ask" in step) {
-        const answer = answerOf(yield* Effect.exit(handlers[step.ask]!(placed(step.payload))));
-        const isLease = step.ask.startsWith("vcsWrite");
-        if (isLease) yield* Effect.sleep(QUIET);
-        results.push({
-          ...answer,
-          ...(isLease ? { waiting: [...waiting], settled: { ...settled } } : {}),
-          ...(host.listed.length === 0 ? {} : { listed: host.listed }),
-        });
-        host.listed = [];
-      } else {
-        prepare(step);
-        // Node keeps some refs for a moment.
-        if ("git" in step) yield* (yield* GitVcsDriver.GitVcsDriver).invalidateRefs(`${root}/work`);
-      }
+  const prepare = (step: Step) => {
+    if ("git" in step) runGit(step.in, placed(step.git));
+    else if ("write" in step) {
+      const path = NodePath.join(root, step.write);
+      NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
+      NodeFS.writeFileSync(path, step.text);
     }
-    return results;
+  };
+
+  const kind = "github" as SourceControlProviderKind;
+  interface Host {
+    lists: Readonly<Record<string, ReadonlyArray<PullRequest>>> | null;
+    listed: Array<Json>;
+  }
+  const changeRequest = ({ headOf, updatedAt, ...rest }: PullRequest) =>
+    ({
+      provider: kind,
+      closedAt: null,
+      mergedAt: null,
+      ...rest,
+      ...(headOf === undefined ? {} : { headSha: runGit("work", ["rev-parse", headOf]) }),
+      updatedAt:
+        updatedAt === undefined
+          ? Option.none()
+          : Option.some(DateTime.makeUnsafe(updatedAt as string)),
+    }) as unknown as ChangeRequest;
+  const unused = () => Effect.die("not asked for here");
+  const providerOf = (host: Host): SourceControlProvider["Service"] => ({
+    kind,
+    // Only that it exists decides whether a fork is searched too.
+    createsChangeRequestsIn: () => Effect.succeed(true),
+    listChangeRequests: ({ cwd, headSelector, state, limit, repository: searched }) =>
+      Effect.suspend(() => {
+        const listed = { headSelector, state, limit: limit ?? null, repository: searched ?? null };
+        host.listed.push(listed);
+        if (host.lists === null) {
+          return Effect.fail(
+            new SourceControlProviderError({
+              provider: kind,
+              operation: "listChangeRequests",
+              cwd,
+              detail: "The host is away.",
+            }),
+          );
+        }
+        const key = searched === undefined ? headSelector : `${searched} ${headSelector}`;
+        return Effect.succeed((host.lists[key] ?? []).map(changeRequest));
+      }),
+    getChangeRequest: unused,
+    createChangeRequest: unused,
+    getRepositoryCloneUrls: unused,
+    createRepository: unused,
+    getDefaultBranch: unused,
+    checkoutChangeRequest: unused,
   });
-  const results = yield* inFolder(
-    [],
-    Effect.scoped(run.pipe(Effect.provide(Layer.fresh(layerFor(host))))),
-  );
-  return { name, steps, results };
-});
 
-const checkIdle = Effect.fn("checkIdle")(function* (checkout: Checkout) {
-  const { cwd, projects, threads, archivedThreads = [] } = placed(checkout);
-  const layerThreads = Layer.mergeAll(
-    Layer.mock(ProjectService.ProjectService)({
-      snapshot: Effect.succeed({ projects } as never),
-    }),
-    Layer.mock(ThreadManagementService.ThreadManagementService)({
-      getShellSnapshot: () =>
-        Effect.succeed({ threads, archivedThreads } as unknown as OrchestrationV2ShellSnapshot),
-    }),
-  );
-  const exit = yield* Effect.exit(
-    assertCheckoutIdle("made-up", cwd).pipe(Effect.provide(layerThreads)),
-  );
-  if (Exit.isSuccess(exit)) return { ...checkout, error: null };
-  const { _tag, operation, command, detail } = Cause.squash(exit.cause) as never as Json;
-  return { ...checkout, error: { _tag, operation, command, cwd: checkout.cwd, detail } };
-});
+  const layerFor = (host: Host) => {
+    const provider = providerOf(host);
+    const resolved = Effect.succeed(provider);
+    const handle = Effect.succeed({ provider, context: null });
+    const layerBase = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+    const layerConfig = Layer.succeed(ServerConfig.ServerConfig, {
+      worktreesDir: `${root}/base/worktrees`,
+      baseDir: `${root}/base`,
+      cwd: root,
+    } as ServerConfig.ServerConfig["Service"]);
+    const layerServices = Layer.mergeAll(
+      Layer.mock(TextGeneration.TextGeneration)({}),
+      Layer.mock(PullRequestService.PullRequestService)({}),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+      Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({}),
+      Layer.mock(AgentProfiles.AgentProfileService)({}),
+      Layer.mock(Keybindings.Keybindings)({}),
+      Layer.mock(ServerSettings.ServerSettingsService)({
+        getSettings: Effect.succeed({
+          ...DEFAULT_SERVER_SETTINGS,
+          ...placed(settings),
+        } as unknown as typeof DEFAULT_SERVER_SETTINGS),
+      }),
+      Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+        shouldRunScopeWork: (scope) =>
+          Effect.succeed(scope.type === "vcs-status" && scope.cwd === `${root}/active`),
+      }),
+      Layer.succeed(VcsAutoPullPolicy, {
+        isEnabled: Effect.fn("isEnabled")((cwd: string) => Effect.succeed(cwd === `${root}/work`)),
+      }),
+      Layer.succeed(VcsAutomaticFetchInterval, Effect.succeed(Duration.seconds(30))),
+      Layer.mock(TaskFolders.TaskFolders)({
+        createsForProjectFolder: () => Effect.succeed(false),
+        isTaskFolderPath: () => Effect.succeed(false),
+      }),
+      ManagedPolicy.layerTest(),
+      Layer.succeed(SourceControlProviderRegistry.SourceControlProviderRegistry, {
+        resolveLink: () => undefined,
+        get: () => resolved,
+        resolveHandle: () => handle,
+        resolve: () => resolved,
+        discover: Effect.succeed([]),
+        forgetUnknownRemotes: Effect.void,
+      }),
+      Layer.merge(ProjectionStore.layer, ProjectStore.layer).pipe(
+        Layer.provideMerge(SqlitePersistence.layerMemory),
+      ),
+    );
+    return GitWorkflowService.layer.pipe(
+      Layer.provideMerge(GitManager.layer),
+      Layer.provideMerge(layerServices),
+      Layer.provideMerge(OrtresdCheckoutGuard.layer),
+      Layer.provideMerge(VcsDriverRegistry.layer),
+      Layer.provideMerge(GitVcsDriver.layer),
+      Layer.provideMerge(VcsProcess.layer),
+      Layer.provideMerge(layerConfig),
+      Layer.provideMerge(layerBase),
+      Layer.provideMerge(Layer.succeed(HostProcess.HomeDirectory, `${root}/home`)),
+    );
+  };
 
+  type Handlers = Readonly<Record<string, (payload: unknown) => Effect.Effect<unknown>>>;
+  const answerOf = (exit: Exit.Exit<unknown, unknown>) => {
+    if (Exit.isSuccess(exit)) return { answer: named(exit.value) };
+    const error = Cause.squash(exit.cause);
+    return { died: named(error instanceof Error ? error.message : String(error)) };
+  };
+  /** Long enough for Git to answer, and much shorter than any limit of a lease. */
+  const QUIET = "1500 millis";
+
+  const inFolder = <A, E, R>(steps: ReadonlyArray<Step>, effect: Effect.Effect<A, E, R>) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        NodeFS.mkdirSync(root, { recursive: true });
+        for (const step of [...setup, ...steps]) prepare(step);
+      }),
+      () => effect,
+      () =>
+        Effect.sync(() =>
+          NodeFS.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
+        ),
+    );
+
+  const record = Effect.fn("record")(function* ({ name, steps }: Case) {
+    console.error(name);
+    const host: Host = { lists: {}, listed: [] };
+    const run = Effect.gen(function* () {
+      const groups = yield* Effect.all([
+        OrtresdNodeRequests.makeHandlers,
+        OrtresdBackgroundReads.makeHandlers,
+        OrtresdWorktreePlans.makeHandlers,
+        OrtresdCheckoutGuard.makeHandlers,
+      ]);
+      const manager = yield* GitManager.GitManager;
+      let announced: Array<unknown> = [];
+      yield* (yield* manager.subscribePullRequestStateChanges).pipe(
+        Stream.runForEach((change) => Effect.sync(() => announced.push(change))),
+        Effect.forkScoped,
+      );
+      const handlers = Object.assign({}, ...groups, {
+        // As `StorageCleanup` registers it, with `null` for a commit that is not known.
+        storageCleanupPullRequest: (payload: unknown) =>
+          manager
+            .branchPullRequest(payload as { cwd: string; branch: string }, {
+              refresh: true,
+              includeHeadRepository: true,
+            })
+            .pipe(
+              Effect.map((found) =>
+                found === null
+                  ? null
+                  : {
+                      state: found.state,
+                      headRef: found.headRef,
+                      baseRef: found.baseRef,
+                      headSha: found.headSha ?? null,
+                    },
+              ),
+              Effect.orDie,
+            ),
+      }) as Handlers;
+      const waiting = new Set<string>();
+      const settled: Json = {};
+      const results: Array<unknown> = [];
+      for (const step of steps) {
+        if ("host" in step) host.lists = step.host;
+        else if ("look" in step) results.push(named(runGit(step.in, step.look)));
+        else if ("exists" in step)
+          results.push(NodeFS.existsSync(NodePath.join(root, step.exists)));
+        else if ("start" in step) {
+          waiting.add(step.start);
+          yield* Effect.forkScoped(
+            Effect.exit(handlers[step.ask]!(placed(step.payload))).pipe(
+              Effect.map((exit) => {
+                waiting.delete(step.start);
+                settled[step.start] = "died" in answerOf(exit) ? "died" : "held";
+              }),
+            ),
+          );
+          yield* Effect.sleep(QUIET);
+          results.push({ waiting: [...waiting], settled: { ...settled } });
+        } else if ("ask" in step) {
+          const answer = answerOf(yield* Effect.exit(handlers[step.ask]!(placed(step.payload))));
+          const isLease = step.ask.startsWith("vcsWrite");
+          yield* Effect.sleep(isLease ? QUIET : "20 millis");
+          results.push({
+            ...answer,
+            ...(isLease ? { waiting: [...waiting], settled: { ...settled } } : {}),
+            ...(host.listed.length === 0 ? {} : { listed: host.listed }),
+            ...(announced.length === 0 ? {} : { announced }),
+          });
+          announced = [];
+          host.listed = [];
+        } else {
+          prepare(step);
+          // Node keeps some refs for a moment.
+          if ("git" in step)
+            yield* (yield* GitVcsDriver.GitVcsDriver).invalidateRefs(`${root}/work`);
+        }
+      }
+      return results;
+    });
+    const results = yield* inFolder(
+      [],
+      Effect.scoped(run.pipe(Effect.provide(Layer.fresh(layerFor(host))))),
+    );
+    return { name, steps, results };
+  });
+
+  const checkIdle = Effect.fn("checkIdle")(function* (checkout: Checkout) {
+    const { cwd, projects, threads, archivedThreads = [] } = placed(checkout);
+    const layerThreads = Layer.mergeAll(
+      Layer.mock(ProjectService.ProjectService)({
+        snapshot: Effect.succeed({ projects } as never),
+      }),
+      Layer.mock(ThreadManagementService.ThreadManagementService)({
+        getShellSnapshot: () =>
+          Effect.succeed({ threads, archivedThreads } as unknown as OrchestrationV2ShellSnapshot),
+      }),
+    );
+    const exit = yield* Effect.exit(
+      assertCheckoutIdle("made-up", cwd).pipe(Effect.provide(layerThreads)),
+    );
+    if (Exit.isSuccess(exit)) return { ...checkout, error: null };
+    const { _tag, operation, command, detail } = Cause.squash(exit.cause) as never as Json;
+    return { ...checkout, error: { _tag, operation, command, cwd: checkout.cwd, detail } };
+  });
+
+  return { record, checkIdle, inFolder, layerFor };
+};
+
+const AT_ONCE = 6;
+/** Fewer, and after the others: what a lease says after a moment depends on how fast Git is. */
+const LEASES_AT_ONCE = 4;
 const cases = [
   ...statusCases,
   ...pullRequestCases,
   ...cleanupCases,
+  ...threadCases,
   ...checkoutCases,
-  ...leaseCases,
 ];
 const golden = await Effect.runPromise(
   Effect.gen(function* () {
-    const recorded = yield* Effect.forEach(cases, record);
-    const idle = yield* inFolder(
-      checkoutSetup,
-      Effect.forEach(checkouts, checkIdle).pipe(
-        Effect.provide(layerFor({ lists: {}, listed: [] })),
-        Effect.scoped,
-      ),
+    const { checkIdle, inFolder, layerFor } = recorderIn(`${home}/checkouts`);
+    const record = (made: string, cases: ReadonlyArray<Case>, concurrency: number) =>
+      Effect.forEach(
+        cases,
+        (recorded, index) => recorderIn(`${home}/${made}-${index}`).record(recorded),
+        { concurrency },
+      );
+    const [recorded, idle] = yield* Effect.all(
+      [
+        record("case", cases, AT_ONCE),
+        inFolder(
+          checkoutSetup,
+          Effect.forEach(checkouts, checkIdle).pipe(
+            Effect.provide(layerFor({ lists: {}, listed: [] })),
+            Effect.scoped,
+          ),
+        ),
+      ],
+      { concurrency: "unbounded" },
     );
-    return { setup, settings, cases: recorded, checkoutSetup, checkouts: idle };
+    const leases = yield* record("lease", leaseCases, LEASES_AT_ONCE);
+    return { setup, settings, cases: [...recorded, ...leases], checkoutSetup, checkouts: idle };
   }).pipe(Effect.provide(Logger.layer([]))),
 );
 NodeFS.mkdirSync(NodePath.dirname(output), { recursive: true });
