@@ -43,7 +43,9 @@ pub fn command(platform: &str, program: &str, base_dir: &str) -> String {
 fn open(path: &Path) -> rusqlite::Result<Connection> {
     // Never made here.
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    Connection::open_with_flags(path, flags)
+    let connection = Connection::open_with_flags(path, flags)?;
+    ortres_db::prepare_writer(&connection)?;
+    Ok(connection)
 }
 
 fn sql_over(connection: &Shared) -> SqlFn {

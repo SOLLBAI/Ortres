@@ -123,8 +123,12 @@ pub fn make_cursor_credential_store(
 
 pub fn read_stored_cursor_api_key(host: &ProviderHost, instance_id: &str) -> Option<String> {
     let credentials = (host.credentials)("cursor", instance_id);
-    let stored = (credentials.get)().ok().flatten()?;
-    let decoded = decode_credentials(&String::from_utf8_lossy(&stored)).ok()?;
+    unexpired_api_key(&(credentials.get)().ok().flatten()?)
+}
+
+/// The key of a stored sign-in, unless it has expired.
+pub fn unexpired_api_key(stored: &[u8]) -> Option<String> {
+    let decoded = decode_credentials(&String::from_utf8_lossy(stored)).ok()?;
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis() as f64)

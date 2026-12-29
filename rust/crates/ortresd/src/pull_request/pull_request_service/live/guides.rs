@@ -165,7 +165,7 @@ fn outcome(mut answer: Value) -> Result<Value, Value> {
     }
 }
 
-/// Reads GitHub here, and everything else through Node.
+/// Reads here what the registry holds a provider for, and everything else through Node.
 struct PullRequests(Arc<PullRequestLive>);
 
 impl PullRequests {
@@ -174,7 +174,7 @@ impl PullRequests {
         self.0.services.require_settings().ok()?;
         let service = &self.0.rpc.pull_requests;
         let project = service.require_project(input).await.ok()?;
-        (project.kind == "github").then(|| live_listings::reference_in(&project, &input["number"]))
+        Some(live_listings::reference_in(&project, &input["number"]))
     }
 
     /// Node verifies `expectedAccountId` before each of these.

@@ -18,7 +18,8 @@
 //! - Prepare: the agent's install permit, and the reservation of a binary just installed.
 //!
 //! A failure hands the request back, so Node's cached index and error texts apply; only a
-//! prepare that already holds its lease answers with its own error.
+//! prepare that already holds its lease answers with its own error. Without Node the cached index is
+//! read here.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -34,9 +35,9 @@ use ortres_provider::provider_acp_registry::server_acp_registry_support::paths::
     AcpRegistrySearchInput, search,
 };
 use ortres_provider::provider_acp_registry::server_acp_registry_support::{
-    ACP_REGISTRY_MAX_AGENTS, ACP_REGISTRY_URL, AcpRegistryAgent, MAX_REGISTRY_BYTES,
-    REGISTRY_SEARCH_MAX_AGE_MS, decode_registry_agent, decode_registry_index_envelope,
-    is_bounded_agent_id, resolve_acp_registry_platform_target,
+    ACP_REGISTRY_MAX_AGENTS, ACP_REGISTRY_URL, AcpRegistryAgent, AcpRegistryError,
+    MAX_REGISTRY_BYTES, REGISTRY_SEARCH_MAX_AGE_MS, decode_registry_agent,
+    decode_registry_index_envelope, is_bounded_agent_id, resolve_acp_registry_platform_target,
 };
 use ortres_shared::js_text::js_trim;
 use serde::Deserialize;
@@ -173,10 +174,10 @@ impl AcpRegistryCatalog {
         payload: &Value,
         now_ms: u64,
     ) -> Result<Value, Failure> {
-        let index = self
-            .recent_index(now_ms)
-            .await
-            .ok_or_else(|| hand_back_because(HandBack::Io))?;
+        let index = match self.recent_index(now_ms).await {
+            Some(index) => index,
+            None => self.cached_index(node).await?,
+        };
         let host = self
             .host(node, &index)
             .await
@@ -260,6 +261,28 @@ impl AcpRegistryCatalog {
         *current = Some(index.clone());
         self.revision.fetch_add(1, Ordering::SeqCst);
         Some(index)
+    }
+
+    /// After a failed download. The next request downloads again, as this index is not kept.
+    async fn cached_index(&self, node: &NodeCalls) -> Result<Index, Failure> {
+        if !node.answers_here() {
+            return Err(hand_back_because(HandBack::Io));
+        }
+        let cache_file = self.cache_file.clone();
+        let cached = tokio::task::spawn_blocking(move || {
+            decode_index(&std::fs::read_to_string(cache_file).ok()?)
+        });
+        let agents = cached.await.ok().flatten().ok_or_else(|| {
+            prepare::failure(&AcpRegistryError {
+                reason: "registry_unavailable".to_owned(),
+                detail: format!("Could not fetch ACP Registry index from {ACP_REGISTRY_URL}."),
+            })
+        })?;
+        Ok(Index {
+            agents: Arc::new(agents),
+            fetched_at_ms: 0,
+            adopted: true,
+        })
     }
 
     async fn mark_adopted(&self, fetched_at_ms: u64) {

@@ -103,6 +103,23 @@ pub fn quiet(program: impl AsRef<OsStr>) -> Command {
     command
 }
 
+/// Opens a text for a user who has just clicked the app's shortcut and would see nothing.
+pub fn show_text(file: &Path) {
+    if !cfg!(windows) {
+        return;
+    }
+    let env = |name: &str| std::env::var(name).ok();
+    let opened = quiet(windows_system32_path(&env, "notepad.exe"))
+        .arg(file)
+        // It may stay open, and Windows removes no folder that a program works in.
+        .current_dir(std::env::temp_dir())
+        .stdout(Stdio::null())
+        .spawn();
+    if let Err(error) = opened {
+        eprintln!("Could not show {}: {error}", file.display());
+    }
+}
+
 pub struct System {
     client: reqwest::Client,
     runtime: tokio::runtime::Runtime,

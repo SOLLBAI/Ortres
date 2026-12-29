@@ -17,6 +17,7 @@ use serde_json::{Map, Value, json};
 use tokio::sync::OnceCell;
 
 use super::provider_answers::{Providers, Registered, registered};
+use super::update_commands::UpdateCommands;
 use crate::inference::inference_host::INFERENCE;
 use crate::node_calls::AnswerHere;
 use crate::provider::antigravity_installation::AntigravityInstallationService;
@@ -98,7 +99,7 @@ impl Upkeep {
         Ok(layer(ProviderMaintenanceRunnerServices {
             provider_registry: Arc::clone(&self.checks.providers),
             manifest: Arc::new(manifest.clone()),
-            spawner: Arc::new(update_command_spawner()),
+            spawner: Arc::new(UpdateCommands(update_command_spawner())),
             resolve_spawn_command: host_resolve_spawn_command(),
             http_client: Arc::clone(&self.http_client),
             latest_versions: Arc::clone(&self.latest_versions),

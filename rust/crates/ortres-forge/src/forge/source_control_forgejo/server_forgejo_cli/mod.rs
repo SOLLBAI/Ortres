@@ -7,8 +7,8 @@
 //! Effect services become plain Rust: `SourceControlHost` is the existing
 //! trait in `crate::server_source_control_host`, `Semaphore(1)` is a tokio
 //! `Mutex<()>`, the `authenticated` map is a `Mutex<HashMap>`, `Config`
-//! XDG/APPDATA is read from the injected `ForgejoKeysConfig`, `HttpClient`
-//! is `reqwest` (already an ortresd dependency) with manual redirects, and
+//! XDG/APPDATA is read from the injected `ForgejoKeysConfig`, redirects are
+//! followed by hand as in Node, and
 //! `decodeJsonResult` from `schemaJson.ts` is a local `serde_json` decode
 //! (its `Result` failure is `None` here, matching every call site's
 //! `Result.isFailure -> []/error` handling).
@@ -18,10 +18,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use futures::TryStreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::Mutex as AsyncMutex;
 
+use crate::forge::source_control_github::server_git_hub_rest::{
+    HttpClient, HttpRequest, reqwest_http,
+};
 pub use crate::server_source_control_host::{
     SourceControlHost, SourceControlProcessInput, SourceControlProcessOutput,
 };
@@ -527,7 +531,7 @@ pub struct ForgejoCli {
     keys_config: ForgejoKeysConfig,
     pub(in crate::forge::source_control_forgejo) platform: String,
     pub(in crate::forge::source_control_forgejo) home: String,
-    http: reqwest::Client,
+    http: HttpClient,
     authenticated: Arc<Mutex<HashMap<String, (String, u128)>>>,
 }
 
@@ -546,12 +550,29 @@ pub struct ForgejoExecuteInput {
 impl ForgejoCli {
     /// `make` (ForgejoKeysConfig suspension + host/fileSystem/httpClient wiring).
     pub fn make(process: Arc<dyn SourceControlHost>, keys_config: ForgejoKeysConfig) -> Self {
+        Self::make_on(
+            process,
+            keys_config,
+            ortres_shared::host_process::platform().to_owned(),
+            ortres_shared::host_process::home_directory(),
+            reqwest_http(ortres_provider::outbound_client::client()),
+        )
+    }
+
+    /// `make` on a machine that the caller describes.
+    pub fn make_on(
+        process: Arc<dyn SourceControlHost>,
+        keys_config: ForgejoKeysConfig,
+        platform: String,
+        home: String,
+        http: HttpClient,
+    ) -> Self {
         Self {
             process,
-            platform: ortres_shared::host_process::platform().to_owned(),
-            home: ortres_shared::host_process::home_directory(),
+            platform,
+            home,
             keys_config,
-            http: ortres_provider::outbound_client::client(),
+            http,
             authenticated: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -765,31 +786,24 @@ impl ForgejoCli {
             let mut url = api_url(path, &base.href)
                 .ok_or_else(|| ForgejoCliError::new("fj", cwd, "Invalid Forgejo API path."))?;
 
+            let method = match method.unwrap_or("GET") {
+                "POST" => reqwest::Method::POST,
+                "PUT" => reqwest::Method::PUT,
+                "PATCH" => reqwest::Method::PATCH,
+                "DELETE" => reqwest::Method::DELETE,
+                _ => reqwest::Method::GET,
+            };
             let send = |target: &ParsedUrl| {
-                let client = self.http.clone();
-                let method = method.unwrap_or("GET").to_owned();
-                let token = token.to_owned();
-                let body = body.map(str::to_owned);
-                let href = target.href.clone();
-                async move {
-                    let mut request = match method.as_str() {
-                        "POST" => client.post(&href),
-                        "PUT" => client.put(&href),
-                        "PATCH" => client.patch(&href),
-                        "DELETE" => client.delete(&href),
-                        _ => client.get(&href),
-                    }
-                    .header("Authorization", format!("token {token}"));
-                    if let Some(body) = body {
-                        request = request
-                            .header("Content-Type", "application/json")
-                            .body(body);
-                    }
-                    client
-                        .execute(request.build().map_err(|e| e.to_string())?)
-                        .await
-                        .map_err(|e| e.to_string())
+                let mut headers = vec![("authorization".to_owned(), format!("token {token}"))];
+                if body.is_some() {
+                    headers.push(("content-type".to_owned(), "application/json".to_owned()));
                 }
+                (self.http)(HttpRequest {
+                    method: method.clone(),
+                    url: target.href.clone(),
+                    headers,
+                    body: body.map(|body| body.as_bytes().to_vec()),
+                })
             };
 
             let mut response = send(&url).await.map_err(|_| {
@@ -798,12 +812,8 @@ impl ForgejoCli {
             // Forgejo redirects a renamed repository's API paths before running the handler,
             // so the same method and body are re-sent. The token never leaves the API base.
             for _hop in 0..5 {
-                let status = response.status().as_u16();
-                let location = response
-                    .headers()
-                    .get("location")
-                    .and_then(|v| v.to_str().ok())
-                    .map(str::to_owned);
+                let status = response.status;
+                let location = response.headers.get("location").cloned();
                 let next = match (&location, status) {
                     (Some(loc), 301 | 302 | 307 | 308) => api_url(loc, &url.href),
                     _ => None,
@@ -814,18 +824,15 @@ impl ForgejoCli {
                     ForgejoCliError::new("fj", cwd, "Forgejo API request failed or timed out.")
                 })?;
             }
-            let status = response.status().as_u16();
-            let link_header = response
-                .headers()
-                .get("link")
-                .and_then(|v| v.to_str().ok())
-                .map(str::to_owned);
+            let status = response.status;
+            let link_header = response.headers.get("link").cloned();
             let body_text = if status == 204 || status == 205 {
                 String::new()
             } else {
-                let bytes = response.bytes().await.map_err(|_| {
+                let chunks: Vec<Vec<u8>> = response.body.try_collect().await.map_err(|_| {
                     ForgejoCliError::new("fj", cwd, "Forgejo API request failed or timed out.")
                 })?;
+                let bytes = chunks.concat();
                 if bytes.len() > 8 * 1024 * 1024 {
                     return Err(ForgejoCliError::new(
                         "fj",
@@ -834,7 +841,7 @@ impl ForgejoCli {
                     )
                     .with_reason("invalid-response"));
                 }
-                match String::from_utf8(bytes.to_vec()) {
+                match String::from_utf8(bytes) {
                     Ok(text) => text,
                     Err(_) => {
                         return Err(ForgejoCliError::new(
@@ -871,7 +878,7 @@ impl ForgejoCli {
                 return Err(error);
             }
             let mut stderr = format!("HTTP/1.1 {status}\n");
-            if let Some(link) = link_header {
+            if let Some(link) = link_header.filter(|link| !link.is_empty()) {
                 stderr.push_str(&format!("link: {link}\n"));
             }
             Ok(SourceControlProcessOutput {

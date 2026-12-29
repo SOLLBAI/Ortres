@@ -1,6 +1,7 @@
 //! The files that clients send with a message, an answer or a launch. Clients upload them to Node,
-//! which also extracts the text of a document then. ortresd has no extractor, so Node answers a
-//! request with a document whose text is missing.
+//! which also extracts the text of a document then. ortresd has an extractor for notebooks only, so
+//! Node answers a request with a document whose text is missing. Without Node such a document is
+//! sent as one whose text cannot be extracted: the message names its file alone.
 
 use std::sync::Arc;
 
@@ -18,7 +19,7 @@ use ortres_orchestration::thread_message_intake::{
 use serde::Deserialize as _;
 use serde_json::{Value, json};
 
-use crate::provider::document_text::{DocumentText, EXTENSIONS, stored_only};
+use crate::provider::document_text::{DocumentText, EXTENSIONS, stored_only, without_node};
 use crate::provider::user_input_attachments::{
     UserInputAttachments, append_user_input_attachment_paths,
 };
@@ -26,6 +27,7 @@ use crate::provider::user_input_attachments::{
 pub struct ClientFiles {
     pub intake: ThreadMessageIntake,
     attachments_dir: String,
+    is_alone: bool,
 }
 
 /// Whether a document at `path` waits for its text.
@@ -44,8 +46,9 @@ fn has_texts(attachments_dir: &str, payload: &Value) -> bool {
 }
 
 impl ClientFiles {
+    /// Whether ortresd can answer a request with these documents.
     pub fn has_texts(&self, payload: &Value) -> bool {
-        has_texts(&self.attachments_dir, payload)
+        self.is_alone || has_texts(&self.attachments_dir, payload)
     }
 }
 
@@ -107,8 +110,13 @@ pub fn make(
     threads: Arc<ThreadManagement>,
     launches: Arc<ThreadLaunchService>,
     attachments_dir: String,
+    is_alone: bool,
 ) -> ClientFiles {
-    let documents = stored_only();
+    let documents = if is_alone {
+        without_node()
+    } else {
+        stored_only()
+    };
     let intake = layer(ThreadMessageIntakeServices {
         threads,
         launches,
@@ -125,6 +133,7 @@ pub fn make(
     ClientFiles {
         intake,
         attachments_dir,
+        is_alone,
     }
 }
 

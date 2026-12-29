@@ -1,6 +1,8 @@
 //! Forwards every HTTP request that ortresd does not answer to the Node server
 //! unchanged, and hands WebSocket upgrades to `socket`.
 
+use crate::assets::asset_route::Rest;
+use crate::assets::source_control_media;
 use crate::auth::owner::{self, Answering};
 use crate::http_without_node;
 use crate::mcp::http_server::{self, McpEndpoint};
@@ -94,9 +96,17 @@ pub async fn handle(
         Answering::Nobody => return status(StatusCode::SERVICE_UNAVAILABLE),
         Answering::Ortresd(routes) => return routes.serve(parts, body, peer.ip()).await,
     }
+    let rest_of_assets = match state.socket {
+        socket::Behind::Node => Rest::Node,
+        socket::Behind::Nothing => {
+            let services = state.source_control.as_deref();
+            Rest::Here(services.map(source_control_media::of))
+        }
+    };
     if let Some(assets) = &state.assets
         && let Some(response) = crate::assets::asset_route::serve(
             assets,
+            rest_of_assets,
             &parts.method,
             parts.uri.path(),
             &parts.headers,

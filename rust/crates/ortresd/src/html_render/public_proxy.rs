@@ -15,6 +15,7 @@ use tokio::net::TcpSocket;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 use tokio::task::{AbortHandle, JoinSet};
+#[cfg(any(test, not(windows)))]
 use tokio::time::Instant;
 
 // The blocked ranges of TypeScript. They are not those of the webhook check.

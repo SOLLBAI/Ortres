@@ -1,3 +1,4 @@
+use std::pin::Pin;
 use std::sync::Mutex;
 
 use axum::extract::Request;
@@ -7,6 +8,8 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::methods::hand_back_because;
+use crate::server_secret_resolver::{self, SecretProviderDriver, SecretProviderSettings};
+use futures::future::ready;
 
 /// Where the fake model API listened when Node's answers were recorded.
 const RECORDED_ADDRESS: &str = "127.0.0.1:38999";
@@ -90,6 +93,43 @@ struct Home {
     folder: tempfile::TempDir,
 }
 
+/// A secret provider that has one key.
+struct Vault;
+
+impl SecretProviderDriver for Vault {
+    fn kind(&self) -> &str {
+        "fake"
+    }
+
+    fn decode_config(&self, config: &Value) -> Option<Value> {
+        Some(config.clone())
+    }
+
+    fn is_reference(&self, _reference: &str) -> bool {
+        true
+    }
+
+    fn read<'a>(
+        &'a self,
+        _config: &'a Value,
+        references: &'a [String],
+    ) -> Pin<Box<dyn Future<Output = Vec<Option<String>>> + Send + 'a>> {
+        let answer = |reference: &String| (reference == "a/b").then(|| "golden-key".to_owned());
+        Box::pin(ready(references.iter().map(answer).collect()))
+    }
+}
+
+fn vault() -> SecretResolver {
+    server_secret_resolver::make(vec![Arc::new(Vault)], || {
+        let vault = SecretProviderSettings {
+            kind: "fake".to_owned(),
+            label: "Vault".to_owned(),
+            config: json!({}),
+        };
+        [("vault".to_owned(), vault)].into()
+    })
+}
+
 impl Home {
     fn new(settings: &str) -> Self {
         let folder = tempfile::tempdir().expect("folder");
@@ -128,6 +168,7 @@ impl Home {
             self.folder.path().join("secrets"),
             managed_policy,
             is_alone,
+            vault(),
             move |name| {
                 let found = variables.iter().find(|(variable, _)| *variable == name);
                 found.map(|(_, value)| (*value).to_owned())
@@ -265,6 +306,36 @@ async fn answers_with_more_authorities_and_wherever_there_is_no_node_server() {
         managed.handle(&draft).await,
         Err(hand_back_because(HandBack::Unsupported))
     );
+}
+
+#[tokio::test]
+async fn reads_a_key_from_a_secret_provider_without_node() {
+    let (address, seen) = fake_api().await;
+    let config = |reference: &str| {
+        json!({
+            "kind": "openaiCompatible",
+            "baseUrl": format!("http://{address}/v1"),
+            "apiKey": { "provider": "vault", "reference": reference },
+        })
+    };
+    let home = Home::new(NOTHING_SAVED);
+    let service = home.service_of(false, true, &[]);
+    let draft = json!({ "id": "draft", "config": config("a/b") });
+    assert!(service.handle(&draft).await.is_ok());
+    let unknown = json!({ "id": "draft", "config": config("a/c") });
+    let answer = service.handle(&unknown).await;
+    let Err(Failure::Fail(error)) = answer else {
+        panic!("{answer:?}");
+    };
+    assert_eq!(error["_tag"], "TextGeneratorError");
+    assert!(error["detail"].as_str().unwrap().contains("\"Vault\""));
+
+    let saved = json!({
+        "projectSettingsFolded": true, "textGenerators": { "saved": config("a/b") },
+    });
+    home.write(&saved.to_string());
+    assert!(service.handle(&json!({ "id": "saved" })).await.is_ok());
+    assert_eq!(seen.lock().expect("log").len(), 2);
 }
 
 #[tokio::test]

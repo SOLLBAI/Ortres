@@ -5,7 +5,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
-use ortres_db::Database;
+use ortres_db::{Database, WritableDatabase};
 use ortres_store::migrations::{
     LATEST_MIGRATION_ID, RunMigrationsOptions, assert_v2_migrations_can_run,
     has_pending_migrations, run_migration_module, run_migrations,
@@ -66,7 +66,10 @@ pub fn exists(path: &Path) -> std::io::Result<bool> {
 
 fn use_existing(path: &Path, log: &mut dyn FnMut(String)) -> anyhow::Result<()> {
     match upgrade::history(path)? {
-        History::Current => check(path),
+        History::Current => {
+            check(path)?;
+            set_file_pragmas(path)
+        }
         History::Older => upgrade::upgrade(path, log),
     }
 }
@@ -76,6 +79,27 @@ fn check(path: &Path) -> anyhow::Result<()> {
     assert_v2_migrations_can_run(database.connection(), None)?;
     if has_pending_migrations(database.connection())? {
         bail!("it still holds the history of a preview version");
+    }
+    Ok(())
+}
+
+/// As Sqlite.ts does at each start. A backup has a rollback journal, under which every reader keeps
+/// the writer waiting, and statistics of small tables mislead once those grow.
+fn set_file_pragmas(path: &Path) -> anyhow::Result<()> {
+    let database = WritableDatabase::open(path, LATEST_MIGRATION_ID)?.into_connection();
+    let mode: String = database.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
+    if !mode.eq_ignore_ascii_case("wal") {
+        let set: String = database.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
+        if !set.eq_ignore_ascii_case("wal") {
+            bail!("it cannot keep a write-ahead log: its journal mode stays {set}");
+        }
+    }
+    let exists = "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_stat1')";
+    let holds = "SELECT EXISTS (SELECT 1 FROM sqlite_stat1)";
+    let is_true = |sql: &str| database.query_row(sql, [], |row| row.get::<_, bool>(0));
+    // Not at every start: this waits for whoever writes.
+    if is_true(exists)? && is_true(holds)? {
+        database.execute_batch("DELETE FROM sqlite_stat1")?;
     }
     Ok(())
 }
@@ -216,6 +240,31 @@ mod tests {
         let before = std::fs::read(&path).unwrap();
         ensure(&path).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn gives_a_restored_backup_its_write_ahead_log_again() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("statev2.sqlite");
+        ensure(&path).unwrap();
+        let database = Connection::open(&path).unwrap();
+        database
+            .execute_batch(
+                "PRAGMA journal_mode = DELETE; CREATE TABLE kept (value); CREATE INDEX of_kept ON kept (value);
+                 INSERT INTO kept VALUES (1), (2); ANALYZE;",
+            )
+            .unwrap();
+        database.close().unwrap();
+        assert_eq!(rows(&read(&path), "PRAGMA journal_mode")[0][0], "delete");
+
+        ensure(&path).unwrap();
+        let database = read(&path);
+        assert_eq!(rows(&database, "PRAGMA journal_mode")[0][0], "wal");
+        assert_eq!(rows(&database, "SELECT COUNT(*) FROM kept")[0][0], 2);
+        assert_eq!(
+            rows(&database, "SELECT COUNT(*) FROM sqlite_stat1")[0][0],
+            0
+        );
     }
 
     /// Runs `change` on a database at the head, which `ensure` then has to refuse and leave.

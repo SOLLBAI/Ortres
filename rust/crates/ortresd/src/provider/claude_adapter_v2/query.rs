@@ -251,10 +251,13 @@ impl SessionInner {
                 *lock(&self.bypass) = Some((cwd.map(str::to_owned), availability));
                 availability
             }
-            Err(_) => ClaudeBypassAvailability {
-                bypass_disabled: true,
-                auto_disabled: false,
-            },
+            Err(reason) => {
+                tracing::warn!(reason, "orchestration-v2.claude-bypass-settings-unreadable");
+                ClaudeBypassAvailability {
+                    bypass_disabled: true,
+                    auto_disabled: false,
+                }
+            }
         }
     }
 

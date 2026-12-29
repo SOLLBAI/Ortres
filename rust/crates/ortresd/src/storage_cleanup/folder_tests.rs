@@ -21,6 +21,7 @@ use super::service::{CleanupConfig, StartSources, StorageCleanup};
 use super::testkit::*;
 use super::{BranchPullRequest, CleanupError, Outcome, Report, ReportEntry};
 use crate::git_execute::{GitFailure, GitResult, GitRun};
+#[cfg(unix)]
 use crate::workspace::task_folders::testkit::World;
 use crate::workspace::task_folders::{RemoveTaskFolder, TaskFolderRemoval, TaskFolderService};
 use crate::workspace::workspace_folders::TaskFolder;

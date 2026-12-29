@@ -722,22 +722,23 @@ impl<H: Host> Service<H> {
         }
     }
 
+    async fn work(&self) {
+        loop {
+            let request = self.requests.next().await;
+            if let Err(error) = self.synchronize(&request).await {
+                tracing::warn!(error, "thread pull request refresh failed");
+            }
+            self.requests.done();
+        }
+    }
+
     /// Never ends.
     async fn run(&self, events: BoxStream<'static, Value>, may_sweep: ShouldRunOpportunisticWork) {
         let hearing = events.for_each(|event| {
             self.hear(&event);
             std::future::ready(())
         });
-        let working = async {
-            loop {
-                let request = self.requests.next().await;
-                if let Err(error) = self.synchronize(&request).await {
-                    tracing::warn!(error, "thread pull request refresh failed");
-                }
-                self.requests.done();
-            }
-        };
-        tokio::join!(hearing, working, self.sweep(may_sweep));
+        tokio::join!(hearing, self.work(), self.sweep(may_sweep));
     }
 }
 

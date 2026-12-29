@@ -56,9 +56,11 @@ impl Host {
         let found = resolve_host_cli_command(&process, subcommand, args);
         // By its own path this program runs a command only behind the option.
         let is_own = found.launcher && found.command.contains(&process.executable_path);
-        let words = [without_node::ARGUMENT, subcommand];
-        if is_own && taken(&words.map(str::to_owned), "").is_some() {
-            return resolve_host_cli_command(&process, &words.join(" "), args).command;
+        let first = subcommand.split(' ').next().unwrap_or(subcommand);
+        let words = [without_node::ARGUMENT, first].map(str::to_owned);
+        if is_own && taken(&words, "").is_some() {
+            let behind = format!("{} {subcommand}", without_node::ARGUMENT);
+            return resolve_host_cli_command(&process, &behind, args).command;
         }
         found.command
     }
@@ -82,8 +84,12 @@ impl Host {
 
     /// `path.resolve` of what `expandHomePath` makes of it.
     pub fn resolve(&self, path: &str) -> String {
-        let expanded = expand_home_path(path, &self.home_directory);
-        let absolute = self.working_directory.join(expanded);
+        self.absolute(&expand_home_path(path, &self.home_directory))
+    }
+
+    /// `path.resolve`.
+    pub fn absolute(&self, path: &str) -> String {
+        let absolute = self.working_directory.join(path);
         ortres_fs::read_file::resolve_absolute(&absolute.to_string_lossy())
     }
 }

@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use futures::FutureExt;
+use tokio::sync::watch;
 
 use super::InstanceState;
 use crate::provider_acp_registry::server_auth::{
@@ -122,6 +123,11 @@ impl AcpRegistrySessionManagementService {
     /// `agent`: what the catalog starts the agent of this instance from.
     pub fn launch(&self) -> (&AcpRegistrySettings, &HashMap<String, String>) {
         (&self.state.settings, &self.state.environment)
+    }
+
+    /// How many probes of the agent run.
+    pub fn probes(&self) -> watch::Receiver<usize> {
+        self.state.probes.subscribe()
     }
 
     /// `providersChanged`.

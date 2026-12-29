@@ -63,6 +63,42 @@ fn unreadable() -> MarketplaceFailure {
     MarketplaceFailure::HandBack(HandBack::Io)
 }
 
+fn unreadable_config(error: &dyn std::fmt::Display) -> MarketplaceFailure {
+    if !ortres_fs::collation::alone() {
+        return unreadable();
+    }
+    let reason = bounded(&error.to_string());
+    MarketplaceFailure::detail(&format!(
+        "The library's mcp.json is unreadable and will not be overwritten: {reason}"
+    ))
+}
+
+/// `readState` of a server without Node, which words a syntax error in its own way.
+fn state_alone(contents: io::Result<Vec<u8>>) -> Outcome<Map<String, Value>> {
+    let parsed = match contents {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Map::new()),
+        Err(error) => Err(error.to_string()),
+        Ok(contents) => serde_json::from_slice(&contents).map_err(|error| error.to_string()),
+    };
+    let parsed = parsed.map_err(|reason| {
+        let reason = bounded(&reason);
+        MarketplaceFailure::detail(&format!(
+            "The marketplace state file is unreadable and will not be overwritten: {reason}"
+        ))
+    })?;
+    let Value::Object(mut state) = parsed else {
+        return Err(MarketplaceFailure::detail(
+            "The marketplace state file is malformed and will not be overwritten.",
+        ));
+    };
+    match state.shift_remove("installations") {
+        Some(Value::Object(installations)) => Ok(installations),
+        _ => Err(MarketplaceFailure::detail(
+            "The marketplace state file has no valid installations map.",
+        )),
+    }
+}
+
 /// Whether JavaScript writes `value` back as `serde_json` does: it moves integer-like keys first,
 /// drops `__proto__` and spells other numbers its own way.
 fn rewrites_alike(value: &Value) -> bool {
@@ -172,6 +208,9 @@ impl Library {
 
     /// `readState`, refused where Node would fail or could answer or rewrite a record another way.
     pub(super) fn read_state(&self) -> Outcome<Map<String, Value>> {
+        if ortres_fs::collation::alone() {
+            return state_alone(std::fs::read(self.state_file()));
+        }
         let path = self.state_file();
         let state = (path.to_str().and_then(read_installations)).ok_or_else(unreadable)?;
         let known = (state.iter()).all(|(id, stored)| {
@@ -188,7 +227,13 @@ impl Library {
         let items = (self.catalog()?.iter())
             .map(|item| with_installation(item, state))
             .collect::<Option<Vec<_>>>()
-            .ok_or(MarketplaceFailure::HandBack(HandBack::Unsupported))?;
+            .ok_or_else(|| {
+                if ortres_fs::collation::alone() {
+                    MarketplaceFailure::detail("The marketplace state file has an invalid record.")
+                } else {
+                    MarketplaceFailure::HandBack(HandBack::Unsupported)
+                }
+            })?;
         Ok(json!({
             "items": items,
             "libraryPath": self.marketplace.library_dir,
@@ -223,16 +268,19 @@ impl Library {
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 return Ok(Map::from_iter([("mcpServers".to_owned(), empty())]));
             }
-            contents => contents.map_err(|_| unreadable())?,
+            contents => contents.map_err(|error| unreadable_config(&error))?,
         };
         // Node words a syntax error its own way.
-        let config = serde_json::from_slice(&contents).map_err(|_| unreadable())?;
+        let config =
+            serde_json::from_slice(&contents).map_err(|error| unreadable_config(&error))?;
         let Value::Object(mut config) = config else {
             return Err(MarketplaceFailure::detail(
                 "The library's mcp.json is malformed and will not be overwritten.",
             ));
         };
-        if !config.values().all(rewrites_alike) || !config.keys().all(|key| is_plain_key(key)) {
+        let is_nodes =
+            !config.values().all(rewrites_alike) || !config.keys().all(|key| is_plain_key(key));
+        if is_nodes && !ortres_fs::collation::alone() {
             return Err(MarketplaceFailure::HandBack(HandBack::Unsupported));
         }
         if !config.get("mcpServers").is_some_and(Value::is_object) {
@@ -441,4 +489,30 @@ fn skill_file(folder: &Path, file: &Value) -> Option<PathBuf> {
     (relative.components())
         .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
         .then(|| folder.join(relative))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+
+    #[test]
+    fn a_broken_state_file_is_told_and_not_taken_as_empty_without_node() {
+        let told = |contents: &str| match state_alone(Ok(contents.as_bytes().to_vec())) {
+            Err(MarketplaceFailure::Error { detail }) => detail,
+            other => format!("{other:?}"),
+        };
+        let unreadable = "The marketplace state file is unreadable and will not be overwritten: ";
+        assert!(told("{ not json").starts_with(unreadable));
+        assert!(told("[]").contains("malformed"));
+        assert!(told(r#"{"installations":[]}"#).contains("no valid installations map"));
+
+        let missing = state_alone(Err(io::Error::from(ErrorKind::NotFound)));
+        assert_eq!(missing, Ok(Map::new()));
+        let state = r#"{"installations":{"mcp:gone":{"size":1.5}}}"#;
+        let kept = state_alone(Ok(state.as_bytes().to_vec())).unwrap();
+        assert_eq!(kept["mcp:gone"], json!({ "size": 1.5 }));
+    }
 }

@@ -47,11 +47,15 @@ pub struct Command {
     pub flags: &'static [Flag],
     pub arguments: &'static [Argument],
     pub subcommands: &'static [Command],
+    /// `Command.unlisted` where not: it runs, and no help names it.
+    pub is_listed: bool,
+    /// Whether a command with subcommands does something without one.
+    pub runs_alone: bool,
     /// What each does, and the command.
     pub examples: &'static [(&'static str, &'static str)],
 }
 
-const fn flag(name: &'static str, kind: Kind, description: &'static str) -> Flag {
+pub const fn flag(name: &'static str, kind: Kind, description: &'static str) -> Flag {
     Flag {
         name,
         alias: None,
@@ -62,14 +66,19 @@ const fn flag(name: &'static str, kind: Kind, description: &'static str) -> Flag
     }
 }
 
-const fn checked(name: &'static str, kind: Kind, check: Check, description: &'static str) -> Flag {
+pub const fn checked(
+    name: &'static str,
+    kind: Kind,
+    check: Check,
+    description: &'static str,
+) -> Flag {
     Flag {
         check,
         ..flag(name, kind, description)
     }
 }
 
-const fn argument(name: &'static str, check: Check, description: &'static str) -> Argument {
+pub const fn argument(name: &'static str, check: Check, description: &'static str) -> Argument {
     Argument {
         name,
         required: true,
@@ -78,7 +87,7 @@ const fn argument(name: &'static str, check: Check, description: &'static str) -
     }
 }
 
-const fn command(
+pub const fn command(
     name: &'static str,
     description: &'static str,
     flags: &'static [Flag],
@@ -90,11 +99,13 @@ const fn command(
         flags,
         arguments,
         subcommands: &[],
+        is_listed: true,
+        runs_alone: false,
         examples: &[],
     }
 }
 
-const fn group(
+pub const fn group(
     name: &'static str,
     description: &'static str,
     subcommands: &'static [Command],
@@ -106,7 +117,7 @@ const fn group(
 }
 
 /// `AuthGrantScope`.
-const SCOPES: Kind = Kind::Choice(&[
+pub const SCOPES: Kind = Kind::Choice(&[
     "orchestration:read",
     "orchestration:operate",
     "settings:write",
@@ -130,23 +141,23 @@ const LOG_LEVELS: Kind = Kind::Choice(&[
     "all", "trace", "debug", "info", "warn", "warning", "error", "fatal", "none",
 ]);
 
-const BASE_DIR: Flag = flag(
+pub const BASE_DIR: Flag = flag(
     "base-dir",
     Kind::Text,
     "Explicit Ortres data directory; runtime state is stored under userdata (equivalent to ORTRES_HOME).",
 );
-const DEV_URL: Flag = checked(
+pub const DEV_URL: Flag = checked(
     "dev-url",
     Kind::Text,
     Check::Url,
     "Dev web URL to proxy/redirect to (equivalent to VITE_DEV_SERVER_URL).",
 );
-const JSON: Flag = flag(
+pub const JSON: Flag = flag(
     "json",
     Kind::Boolean,
     "Emit JSON instead of human-readable output.",
 );
-const SCOPE: Flag = Flag {
+pub const SCOPE: Flag = Flag {
     repeats: true,
     ..flag(
         "scope",
@@ -154,13 +165,13 @@ const SCOPE: Flag = Flag {
         "Authorization scope to grant. Repeat for multiple scopes; replaces the default set: orchestration:read, orchestration:operate, settings:write, providers:manage, environment:maintain, preview:operate, diagnostics:read, terminal:read, terminal:operate, source-control:write, filesystem:read, filesystem:write, relay:read, access:read, access:write, relay:write.",
     )
 };
-const TTL: Flag = checked(
+pub const TTL: Flag = checked(
     "ttl",
     Kind::Text,
     Check::Duration,
     "TTL, for example `5m`, `1h`, `30d`, or `15 minutes`.",
 );
-const LABEL: Flag = flag("label", Kind::Text, "Optional human-readable label.");
+pub const LABEL: Flag = flag("label", Kind::Text, "Optional human-readable label.");
 
 const MODE: Flag = flag(
     "mode",
@@ -178,8 +189,9 @@ const HOST: Flag = flag(
     Kind::Text,
     "Host/interface to bind (for example 127.0.0.1, 0.0.0.0, or a Tailnet IP).",
 );
+pub const NO_BROWSER_NAME: &str = "no-browser";
 const NO_BROWSER: Flag = flag(
-    "no-browser",
+    NO_BROWSER_NAME,
     Kind::Boolean,
     "Disable automatic browser opening.",
 );
@@ -394,11 +406,117 @@ const SESSION: Command = group(
     &[SESSION_ISSUE, SESSION_LIST, SESSION_REVOKE],
 );
 
-/// `connect-device` and `mtls` are not here yet.
+const DEVICE_CODE: Argument = argument(
+    "code",
+    Check::Any,
+    "The code the device shows, such as `K7QM-2XFD`.",
+);
+const CONNECT_DEVICE_LIST: Command = command(
+    "list",
+    "List Ortres Connect devices waiting for approval and those already trusted.",
+    &[BASE_DIR, DEV_URL, JSON],
+    &[],
+);
+const CONNECT_DEVICE_APPROVE: Command = command(
+    "approve",
+    "Approve the waiting Ortres Connect device that shows this code.",
+    &[BASE_DIR, DEV_URL],
+    &[DEVICE_CODE],
+);
+const CONNECT_DEVICE_REVOKE: Command = command(
+    "revoke",
+    "Stop trusting an Ortres Connect device and end its sessions.",
+    &[BASE_DIR, DEV_URL],
+    &[DEVICE_CODE],
+);
+const CONNECT_DEVICE: Command = group(
+    "connect-device",
+    "Approve and revoke devices that reach this host through Ortres Connect.",
+    &[
+        CONNECT_DEVICE_LIST,
+        CONNECT_DEVICE_APPROVE,
+        CONNECT_DEVICE_REVOKE,
+    ],
+);
+
+const SAN: Flag = flag(
+    "san",
+    Kind::Text,
+    "Additional DNS hostname or IP address to include in the server certificate SAN list (repeatable).",
+);
+const REGENERATE: Flag = flag(
+    "force",
+    Kind::Boolean,
+    "Regenerate the local CA and server certificate even if they already exist.",
+);
+const CERTIFICATE_LABEL: Flag = flag(
+    "label",
+    Kind::Text,
+    "Human-readable name for the client certificate (e.g. `laptop`, `phone`).",
+);
+const CERTIFICATE_TTL: Flag = checked(
+    "ttl",
+    Kind::Text,
+    Check::Duration,
+    "Certificate validity duration, for example `30d`, `90d`, or `365d`.",
+);
+const OUT_DIR: Flag = flag(
+    "out-dir",
+    Kind::Text,
+    "Optional directory to write the client cert, private key, and CA cert bundle into.",
+);
+const CERTIFICATE: Argument = argument(
+    "id-or-fingerprint",
+    Check::Any,
+    "Client certificate id, serial number, or SHA-256 fingerprint.",
+);
+const MTLS_INIT: Command = command(
+    "init",
+    "Initialize (or inspect) the local mTLS CA and server certificate.",
+    &[BASE_DIR, DEV_URL, SAN, REGENERATE, JSON],
+    &[],
+);
+const MTLS_ISSUE: Command = command(
+    "issue",
+    "Issue a client certificate signed by the local mTLS CA.",
+    &[
+        BASE_DIR,
+        DEV_URL,
+        CERTIFICATE_LABEL,
+        CERTIFICATE_TTL,
+        OUT_DIR,
+        JSON,
+    ],
+    &[],
+);
+const MTLS_LIST: Command = command(
+    "list",
+    "List issued local mTLS client certificates.",
+    &[BASE_DIR, DEV_URL, JSON],
+    &[],
+);
+const MTLS_REVOKE: Command = command(
+    "revoke",
+    "Revoke an issued local mTLS client certificate.",
+    &[BASE_DIR, DEV_URL],
+    &[CERTIFICATE],
+);
+const MTLS_STATUS: Command = command(
+    "status",
+    "Show local mTLS CA, server certificate, and client counts.",
+    &[BASE_DIR, DEV_URL, JSON],
+    &[],
+);
+const MTLS_CERTIFICATES: Command = group(
+    "mtls",
+    "Manage local TLS 1.3 mutual-TLS (mTLS) certificates.",
+    &[MTLS_INIT, MTLS_ISSUE, MTLS_LIST, MTLS_REVOKE, MTLS_STATUS],
+);
+
 const AUTH: Command = group(
     "auth",
     "Manage the local auth control plane for headless deployments.",
-    &[PAIRING, SESSION],
+    &[PAIRING, SESSION, CONNECT_DEVICE, MTLS_CERTIFICATES],
 );
 
 const TITLE: Flag = flag("title", Kind::Text, "Optional project title.");
@@ -486,11 +604,120 @@ const TRIAGE: Command = command(
     &[],
 );
 
+const BROWSER_SETUP: Command = command(
+    "setup",
+    "Set up this Linux host for T3's browser: allow Chrome's sandbox and install its libraries and fonts.",
+    &[BASE_DIR],
+    &[],
+);
+const BROWSER: Command = group(
+    "browser",
+    "Manage T3's headless browser on this host.",
+    &[BROWSER_SETUP],
+);
+
+const ALLOW_DOWNGRADE: Flag = flag(
+    "allow-downgrade",
+    Kind::Boolean,
+    "Allow replacing a newer installed service with this older CLI version.",
+);
+const SERVICE_INSTALL: Command = command(
+    "install",
+    "Install Ortres as a background service for this user. `t3 up` also chooses how your other devices reach it.",
+    &[BASE_DIR, ALLOW_DOWNGRADE],
+    &[],
+);
+const SERVICE_RESTART: Command = command(
+    "restart",
+    "Restart the background service. Picks up a version installed by `t3 update` that was not restarted at the time.",
+    &[BASE_DIR],
+    &[],
+);
+const SERVICE_UNINSTALL: Command = command(
+    "uninstall",
+    "Stop and remove the Ortres background service.",
+    &[BASE_DIR],
+    &[],
+);
+const SERVICE_STATUS: Command = command(
+    "status",
+    "Show whether the Ortres background service is installed.",
+    &[BASE_DIR],
+    &[],
+);
+const SERVICE_STOP: Command = command(
+    "stop",
+    "Stop the background service without removing it.",
+    &[BASE_DIR],
+    &[],
+);
+const SERVICE_START: Command = command(
+    "start",
+    "Start the background service again.",
+    &[BASE_DIR],
+    &[],
+);
+const UNDO: Flag = flag(
+    "undo",
+    Kind::Boolean,
+    "Remove the protection this command set up.",
+);
+const PROTECT_YES: Flag = flag(
+    "yes",
+    Kind::Boolean,
+    "Answer yes to every question, including SSH and Tailscale.",
+);
+const SERVICE_PROTECT: Command = command(
+    "protect",
+    "Protect the Ortres server from agents under memory pressure (Linux with systemd). Asks for sudo.",
+    &[BASE_DIR, UNDO, PROTECT_YES],
+    &[],
+);
+/// The last two are not in Node.
+const SERVICE: Command = group(
+    "service",
+    "Manage the Ortres background service.",
+    &[
+        SERVICE_INSTALL,
+        SERVICE_RESTART,
+        SERVICE_UNINSTALL,
+        SERVICE_STATUS,
+        SERVICE_PROTECT,
+        SERVICE_STOP,
+        SERVICE_START,
+    ],
+);
+
+const ALL: Flag = Flag {
+    alias: Some("a"),
+    ..flag(
+        "all",
+        Kind::Boolean,
+        "Completely remove Ortres: also delete all user data, databases, settings, caches, preferences, and the desktop app.",
+    )
+};
+const YES: Flag = Flag {
+    alias: Some("y"),
+    ..flag(
+        "yes",
+        Kind::Boolean,
+        "Remove everything without asking. Required from a script, where there is no prompt.",
+    )
+};
+const UNINSTALL: Command = command(
+    "uninstall",
+    "Remove Ortres from this machine: the background service, launchers, and downloaded versions. Pass --all to also remove user data, caches, preferences, and the desktop app.",
+    &[BASE_DIR, ALL, YES],
+    &[],
+);
+
 /// Its own options and help stay with whoever ran without a command word before.
 pub static ROOT: Command = group(
     "t3",
     "",
-    &[SERVE, START, PAIR, AUTH, PROJECT, STATUS, TRIAGE],
+    &[
+        SERVE, START, PAIR, AUTH, PROJECT, STATUS, SERVICE, UNINSTALL, BROWSER, TRIAGE,
+    ],
 );
 
 /// Allowed anywhere. `--wizard` and `--completions` are not here.
@@ -592,6 +819,7 @@ pub fn help(command: &Command, path: &[&str]) -> String {
     if !command.subcommands.is_empty() {
         let rows = command.subcommands.iter();
         let rows: Vec<_> = rows
+            .filter(|command| command.is_listed)
             .map(|command| (command.name.to_owned(), command.description.to_owned()))
             .collect();
         sections.push(format!("SUBCOMMANDS\n{}", table(&rows, Some(20))));

@@ -9,15 +9,24 @@
 //! `customModels` entry that is not a string, say) hands back. The environment is Node's own
 //! (`HostProcess.Environment`): ortresd's, which Node inherits, with the `ORTRES_`/`T3CODE_`
 //! aliases `bin.ts` applies. A sensitive variable, whose value is a stored secret, hands back.
+//!
+//! Without Node there is nobody to hand back to: a secret counts as unset, and what the settings
+//! already hold is not checked again. Cursor's accounts are then read here, over its HTTPS API.
 
 use crate::list_folders::is_js_space;
 use crate::usage_codex::CodexDirectoryConfig;
 use crate::usage_service::{DriverInstances, UsageInstance};
+use ortres_provider::provider_cursor::server_account_usage::CursorAccountUsageReader;
+use ortres_provider::provider_cursor::server_credential_store::unexpired_api_key;
+use ortres_provider::provider_cursor::server_cursor_usage_accounts::{
+    CursorUsageAccounts, ProviderUsageScan, ScanInput, UsageInstanceInput,
+};
+use ortres_shared::app_image_runtime_env::strip_app_image_runtime_env;
 use ortres_shared::host_process::repaired_environment;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 /// `HOME_PATH_VARIABLES` (pathExpansion.ts): values `expandHomeVariable` expands.
 const HOME_PATH_VARIABLES: [&str; 3] = ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "GROK_HOME"];
@@ -39,9 +48,15 @@ pub struct Host<'a> {
 
 /// Node's process environment: this process's, with `applyOrtresEnvAliases`. `None` when a name
 /// or value is not UTF-8 (Node would read it lossily) or an AppImage runtime is set
-/// (`stripAppImageRuntimeEnv` rewrites it).
+/// (`stripAppImageRuntimeEnv` rewrites it). Without Node both are done here.
 pub fn node_environment() -> Option<HostEnvironment> {
     let mut list: ortres_shared::ortres_env::EnvList = Vec::new();
+    if ortres_fs::collation::alone() {
+        let lossy = |text: std::ffi::OsString| text.to_string_lossy().into_owned();
+        list.extend(std::env::vars_os().map(|(name, value)| (lossy(name), Some(lossy(value)))));
+        let list = strip_app_image_runtime_env(&list);
+        return Some(as_node_reads(list));
+    }
     for (name, value) in std::env::vars_os() {
         list.push((name.into_string().ok()?, Some(value.into_string().ok()?)));
     }
@@ -51,13 +66,15 @@ pub fn node_environment() -> Option<HostEnvironment> {
     {
         return None;
     }
+    Some(as_node_reads(list))
+}
+
+fn as_node_reads(list: ortres_shared::ortres_env::EnvList) -> HostEnvironment {
     let mut list = repaired_environment().merged(list);
     ortres_shared::ortres_env::apply_ortres_env_aliases(&mut list, &mut |_| {});
-    Some(
-        list.into_iter()
-            .filter_map(|(name, value)| Some((name, value?)))
-            .collect(),
-    )
+    list.into_iter()
+        .filter_map(|(name, value)| Some((name, value?)))
+        .collect()
 }
 
 /// JavaScript's `String.prototype.trim`.
@@ -117,8 +134,8 @@ pub(crate) fn is_enabled(instance: &Map<String, Value>, driver: &str) -> Option<
 }
 
 /// `isKiloAcpAgent` over the decoded config, which `kiloUsageReader.readsInstance` asks.
-fn runs_kilo(config: Option<&Value>) -> Option<bool> {
-    let Some(config) = decode(config, ACP_REGISTRY_FIELDS).ok()? else {
+fn runs_kilo(config: Option<&Value>, is_alone: bool) -> Option<bool> {
+    let Some(config) = decode_for(config, ACP_REGISTRY_FIELDS, is_alone).ok()? else {
         return Some(false);
     };
     let source = text(&config, "source");
@@ -137,19 +154,43 @@ fn runs_kilo(config: Option<&Value>) -> Option<bool> {
     Some(matches!(stem, "kilo" | "kilocode"))
 }
 
+/// The instances some project turns on, which `deriveProviderInstanceConfigMap` counts as on.
+fn turned_on_by_projects(settings: &Value) -> HashSet<&str> {
+    settings
+        .get("projectSettingsOverrides")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(Map::values)
+        .filter_map(|project| project.get("providerInstances")?.as_object())
+        .flatten()
+        .filter(|(_, instance)| instance.get("enabled") == Some(&Value::Bool(true)))
+        .map(|(id, _)| id.as_str())
+        .collect()
+}
+
 /// `Object.entries(settings.providerInstances)` for `driver`, then the driver's default instance.
 /// Empty unless one of them is turned on (and, for the ACP driver, runs Kilo).
-fn entries<'a>(instances: &'a Map<String, Value>, driver: &str) -> Option<Vec<Entry<'a>>> {
+fn entries<'a>(
+    instances: &'a Map<String, Value>,
+    turned_on: &HashSet<&str>,
+    driver: &str,
+    is_alone: bool,
+) -> Option<Vec<Entry<'a>>> {
     let mut out = Vec::new();
-    let mut connected = false;
+    // Of the usage drivers only this one has no default instance.
+    let mut connected =
+        driver != "acpRegistry" && !instances.contains_key(driver) && turned_on.contains(driver);
     for (id, instance) in instances {
         let instance = instance.as_object()?;
         if instance.get("driver").and_then(Value::as_str)? != driver {
             continue;
         }
-        if is_enabled(instance, driver)?
+        if (is_enabled(instance, driver)? || turned_on.contains(id.as_str()))
             && (driver != "acpRegistry"
-                || runs_kilo(instance.get("config").filter(|config| !config.is_null()))?)
+                || runs_kilo(
+                    instance.get("config").filter(|config| !config.is_null()),
+                    is_alone,
+                )?)
         {
             connected = true;
         }
@@ -181,6 +222,14 @@ pub(crate) fn merged_environment(
     variables: Option<&Vec<Value>>,
     host: &Host<'_>,
 ) -> Option<HashMap<String, String>> {
+    merged_environment_for(variables, host, ortres_fs::collation::alone())
+}
+
+fn merged_environment_for(
+    variables: Option<&Vec<Value>>,
+    host: &Host<'_>,
+    is_alone: bool,
+) -> Option<HashMap<String, String>> {
     let mut next: Vec<(String, String)> = host.environment.clone();
     let variables = variables.filter(|variables| !variables.is_empty());
     match variables {
@@ -201,13 +250,12 @@ pub(crate) fn merged_environment(
             for variable in variables {
                 let variable = variable.as_object()?;
                 // A stored secret: its value is not in the file.
-                if variable.get("sensitive").and_then(Value::as_bool) != Some(false)
-                    || variable.contains_key("secret")
-                {
+                let is_secret = variable.get("sensitive").and_then(Value::as_bool) != Some(false)
+                    || variable.contains_key("secret");
+                if is_secret && !is_alone {
                     return None;
                 }
                 let name = variable.get("name")?.as_str()?;
-                let value = variable.get("value")?.as_str()?;
                 let name = if host.windows {
                     name.to_uppercase()
                 } else {
@@ -218,6 +266,10 @@ pub(crate) fn merged_environment(
                 } else {
                     next.retain(|(key, _)| *key != name);
                 }
+                if is_secret {
+                    continue;
+                }
+                let value = variable.get("value")?.as_str()?;
                 let value = if HOME_PATH_VARIABLES.contains(&name.as_str()) {
                     ortres_paths::expand_home_path(value, host.home)
                 } else {
@@ -260,6 +312,14 @@ pub(crate) fn decode(
     config: Option<&Value>,
     fields: &[(&str, Kind)],
 ) -> Result<Option<Decoded>, ()> {
+    decode_for(config, fields, ortres_fs::collation::alone())
+}
+
+fn decode_for(
+    config: Option<&Value>,
+    fields: &[(&str, Kind)],
+    is_alone: bool,
+) -> Result<Option<Decoded>, ()> {
     let empty = Map::new();
     let config = match config {
         None => &empty,
@@ -294,7 +354,11 @@ pub(crate) fn decode(
                     .all(|item| item.is_string() || item.is_object())
                 {
                     // `CustomModelEntry` is not checked here.
-                    Err(())
+                    if is_alone {
+                        Ok(Some(value.clone()))
+                    } else {
+                        Err(())
+                    }
                 } else {
                     Ok(None)
                 }
@@ -387,16 +451,26 @@ pub(crate) fn text(decoded: &HashMap<String, Value>, name: &str) -> String {
 /// (`server.getSettings`'s answer, whose instance configs are as stored), with
 /// `muse_installed` and `cursor_has_api_key` filled in.
 pub fn driver_instances(settings: &Value, host: &Host<'_>) -> Option<DriverInstances> {
+    driver_instances_for(settings, host, ortres_fs::collation::alone())
+}
+
+fn driver_instances_for(
+    settings: &Value,
+    host: &Host<'_>,
+    is_alone: bool,
+) -> Option<DriverInstances> {
     let empty = Map::new();
     let configured = match settings.get("providerInstances") {
         None => &empty,
         Some(value) => value.as_object()?,
     };
-    if configured.keys().any(|key| is_array_index(key)) {
+    // Only their order differs, which nothing without Node has to match.
+    if !is_alone && configured.keys().any(|key| is_array_index(key)) {
         return None;
     }
-    // A project can turn an instance on by itself, which this port does not resolve.
-    if let Some(projects) = settings.get("projectSettingsOverrides")
+    // A project can turn an instance on by itself, which this port resolves only without Node.
+    if !is_alone
+        && let Some(projects) = settings.get("projectSettingsOverrides")
         && projects
             .as_object()?
             .values()
@@ -404,13 +478,14 @@ pub fn driver_instances(settings: &Value, host: &Host<'_>) -> Option<DriverInsta
     {
         return None;
     }
+    let turned_on = turned_on_by_projects(settings);
     let instances = |driver: &str| -> Option<Vec<(UsageInstance, Option<&Value>)>> {
-        entries(configured, driver)?
+        entries(configured, &turned_on, driver, is_alone)?
             .into_iter()
             .map(|entry| {
                 Some((
                     UsageInstance {
-                        environment: merged_environment(entry.environment, host)?,
+                        environment: merged_environment_for(entry.environment, host, is_alone)?,
                         instance_id: entry.instance_id,
                     },
                     entry.config,
@@ -426,13 +501,14 @@ pub fn driver_instances(settings: &Value, host: &Host<'_>) -> Option<DriverInsta
                 .collect(),
         )
     };
-    let decoded =
-        |driver: &str, fields: &[(&str, Kind)]| -> Option<Vec<(UsageInstance, Option<Decoded>)>> {
-            instances(driver)?
-                .into_iter()
-                .map(|(instance, config)| Some((instance, decode(config, fields).ok()?)))
-                .collect()
-        };
+    let decoded = |driver: &str,
+                   fields: &[(&str, Kind)]|
+     -> Option<Vec<(UsageInstance, Option<Decoded>)>> {
+        instances(driver)?
+            .into_iter()
+            .map(|(instance, config)| Some((instance, decode_for(config, fields, is_alone).ok()?)))
+            .collect()
+    };
 
     let claude = decoded("claudeAgent", CLAUDE_FIELDS)?
         .into_iter()
@@ -468,8 +544,10 @@ pub fn driver_instances(settings: &Value, host: &Host<'_>) -> Option<DriverInsta
             .filter(|binary| !binary.is_empty())
             .unwrap_or_else(|| "muse".to_string());
         let binary = ortres_paths::expand_home_path(&binary, host.home);
-        if may_resolve_executable(&binary, &instance.environment, host.windows)? {
-            muse_installed = true;
+        match may_resolve_executable(&binary, &instance.environment, host.windows) {
+            Some(resolves) => muse_installed |= resolves,
+            None if is_alone => {}
+            None => return None,
         }
     }
     let cursor = plain("cursor")?;
@@ -492,20 +570,25 @@ pub fn driver_instances(settings: &Value, host: &Host<'_>) -> Option<DriverInsta
         opencode: plain("opencode")?,
         muse_installed: Some(muse_installed),
         antigravity: plain("antigravity")?,
+        cursor,
         cursor_has_api_key: Some(cursor_has_api_key),
         kilo: plain("acpRegistry")?,
+        ..DriverInstances::default()
     })
 }
 
-/// Whether `ProviderCredentialStore.make("cursor", instanceId).get` may find a stored sign-in:
-/// anything but a missing `<secretsDir>/provider-auth-<sha256>.bin`. The file is never read.
-fn may_have_stored_cursor_key(secrets_dir: &Path, instance_id: &str) -> bool {
+/// Where `ProviderCredentialStore.make("cursor", instanceId)` keeps a sign-in.
+fn cursor_sign_in_file(secrets_dir: &Path, instance_id: &str) -> PathBuf {
     let driver = "cursor";
     let binding = format!("{}:{driver}{instance_id}", driver.len());
     let hash = hex::encode(Sha256::digest(binding.as_bytes()));
-    let path = secrets_dir.join(format!("provider-auth-{hash}.bin"));
+    secrets_dir.join(format!("provider-auth-{hash}.bin"))
+}
+
+/// Whether that store may find a sign-in: anything but a missing file, which is not read.
+fn may_have_stored_cursor_key(secrets_dir: &Path, instance_id: &str) -> bool {
     !matches!(
-        std::fs::symlink_metadata(path),
+        std::fs::symlink_metadata(cursor_sign_in_file(secrets_dir, instance_id)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound
     )
 }
@@ -695,6 +778,52 @@ struct Prepared {
     desktop_host_scope: Option<String>,
 }
 
+/// Without Node nobody reads Muse, and the usage of the others is worth an answer. Cursor is
+/// left to [`cursor_scans`].
+fn leave_out_unread(instances: &mut DriverInstances) {
+    if instances.muse_installed.replace(false) != Some(false) {
+        instances.unread.push("muse");
+    }
+    instances.cursor_has_api_key = Some(false);
+}
+
+/// `CursorUsageAccounts.scan` for the accounts of `instances`.
+async fn cursor_scans(
+    payload: &Value,
+    sources: &SummarySources,
+    prepared: &Prepared,
+) -> Option<Vec<ProviderUsageScan>> {
+    let now_ms = now_millis()?;
+    let server = &sources.files.server;
+    let instances = prepared.instances.cursor.iter();
+    let input = ScanInput {
+        instances: instances
+            .map(|instance| UsageInstanceInput {
+                instance_id: instance.instance_id.clone(),
+                environment: instance.environment.clone(),
+            })
+            .collect(),
+        #[allow(clippy::cast_precision_loss)]
+        window_start_ms: crate::usage_service::window_start_ms(payload)? as f64,
+        retention_cutoff_ms: retention_cutoff(&prepared.settings, now_ms)?,
+        await_refresh: payload.get("awaitRefresh") == Some(&Value::Bool(true)),
+    };
+    let state_dir = server.state_dir.to_str()?;
+    let accounts = sources.state.cursor.get_or_init(|| {
+        let secrets_dir = server.secrets_dir.clone();
+        CursorUsageAccounts::make(
+            state_dir.to_owned(),
+            std::sync::Arc::new(CursorAccountUsageReader::default()),
+            std::sync::Arc::new(move |instance_id: &str| {
+                unexpired_api_key(
+                    &std::fs::read(cursor_sign_in_file(&secrets_dir, instance_id)).ok()?,
+                )
+            }),
+        )
+    });
+    Some(accounts.scan(&input, now_ms).await)
+}
+
 fn prepare(sources: &SummarySources) -> Option<Prepared> {
     let settings = crate::server_settings::get_settings(
         &sources.settings.path,
@@ -709,7 +838,10 @@ fn prepare(sources: &SummarySources) -> Option<Prepared> {
         secrets_dir: &sources.files.server.secrets_dir,
         windows: cfg!(windows),
     };
-    let instances = driver_instances(&settings, &host)?;
+    let mut instances = driver_instances(&settings, &host)?;
+    if sources.node.answers_here() {
+        leave_out_unread(&mut instances);
+    }
     if instances.muse_installed != Some(false) || instances.cursor_has_api_key != Some(false) {
         return None;
     }
@@ -796,12 +928,15 @@ fn scan(
 pub async fn answer(payload: Value, sources: SummarySources) -> Option<Value> {
     let started = std::time::Instant::now();
     let sources = std::sync::Arc::new(sources);
-    let prepared = {
+    let mut prepared = {
         let sources = sources.clone();
         tokio::task::spawn_blocking(move || prepare(&sources))
             .await
             .ok()??
     };
+    if sources.node.answers_here() {
+        prepared.instances.cursor_scans = cursor_scans(&payload, &sources, &prepared).await?;
+    }
     let plan = sources
         .node
         .call(USAGE_SUMMARY_PLAN, payload.clone(), PLAN_TIMEOUT)
@@ -925,6 +1060,25 @@ mod tests {
     }
 
     #[test]
+    fn leaves_out_only_the_providers_it_cannot_read() {
+        for (muse, cursor, unread) in [
+            (Some(false), Some(false), &[][..]),
+            (Some(true), Some(false), &["muse"][..]),
+            (None, Some(true), &["muse"][..]),
+        ] {
+            let mut instances = DriverInstances {
+                muse_installed: muse,
+                cursor_has_api_key: cursor,
+                ..DriverInstances::default()
+            };
+            leave_out_unread(&mut instances);
+            assert_eq!(instances.unread, unread);
+            assert_eq!(instances.muse_installed, Some(false));
+            assert_eq!(instances.cursor_has_api_key, Some(false));
+        }
+    }
+
+    #[test]
     fn lists_only_drivers_with_an_instance_turned_on() {
         let dir = tempfile::tempdir().unwrap();
         let environment: HostEnvironment = vec![("PATH".into(), String::new())];
@@ -970,6 +1124,58 @@ mod tests {
     }
 
     #[test]
+    fn counts_instances_a_project_turned_on_without_node() {
+        let dir = tempfile::tempdir().unwrap();
+        let environment: HostEnvironment = vec![("PATH".into(), String::new())];
+        let host = host_with(&environment, "/home/u", dir.path(), false);
+        let of = |instances: Value, projects: Value| {
+            let settings = json!({
+                "providerInstances": instances,
+                "projectSettingsOverrides": {"p": {}, "q": {"providerInstances": projects}},
+            });
+            driver_instances_for(&settings, &host, true).unwrap()
+        };
+        let off =
+            json!({"work": {"driver": "grok", "enabled": false, "config": {"enabled": false}}});
+        assert!(
+            of(off.clone(), json!({"work": {"enabled": false}}))
+                .grok
+                .is_empty()
+        );
+        assert!(
+            of(off.clone(), json!({"other": {"enabled": true}}))
+                .grok
+                .is_empty()
+        );
+        let on = of(off, json!({"work": {"enabled": true}})).grok;
+        let ids: Vec<_> = on.iter().map(|on| on.instance_id.as_str()).collect();
+        assert_eq!(ids, ["work", "grok"]);
+        // The default instance needs no entry of its own.
+        let on = of(
+            json!({}),
+            json!({"cursor": {"enabled": true}, "acpRegistry": {"enabled": true}}),
+        );
+        assert_eq!(on.cursor.len(), 1);
+        assert!(on.kilo.is_empty() && on.grok.is_empty());
+    }
+
+    #[test]
+    fn reads_an_unexpired_cursor_sign_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = cursor_sign_in_file(dir.path(), "cursor");
+        let stored = |expires: f64| {
+            json!({"version": 1, "backendUrl": "https://example.test", "apiKey": "k",
+                   "createdAtMs": 1, "apiKeyExpiresAtMs": expires})
+            .to_string()
+        };
+        std::fs::write(&file, stored(4_102_444_800_000.0)).unwrap();
+        let read = || unexpired_api_key(&std::fs::read(&file).unwrap());
+        assert_eq!(read().as_deref(), Some("k"));
+        std::fs::write(&file, stored(1.0)).unwrap();
+        assert_eq!(read(), None);
+    }
+
+    #[test]
     fn hands_back_secrets_numeric_ids_and_unchecked_models() {
         let dir = tempfile::tempdir().unwrap();
         let environment: HostEnvironment = vec![("PATH".into(), String::new())];
@@ -982,7 +1188,26 @@ mod tests {
                 "config": {"customModels": [{"slug": "m"}]}}}}),
         ] {
             assert!(driver_instances(&settings, &host).is_none(), "{settings}");
+            assert!(
+                driver_instances_for(&settings, &host, true).is_some(),
+                "{settings}"
+            );
         }
+    }
+
+    #[test]
+    fn a_secret_counts_as_unset_without_node() {
+        let environment: HostEnvironment = vec![
+            ("GROK_HOME".into(), "/inherited".into()),
+            ("KEPT".into(), "1".into()),
+        ];
+        let host = host_with(&environment, "/home/u", Path::new("/none"), false);
+        let variables = vec![json!({
+            "name": "GROK_HOME", "value": "", "sensitive": true, "valueRedacted": true
+        })];
+        assert_eq!(merged_environment_for(Some(&variables), &host, false), None);
+        let merged = merged_environment_for(Some(&variables), &host, true).unwrap();
+        assert_eq!(merged, HashMap::from([("KEPT".into(), "1".into())]));
     }
 
     #[test]

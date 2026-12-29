@@ -40,9 +40,9 @@ use serde_json::{Map, Value, json};
 use self::result::ChildRead;
 use super::task_state::{ends_task_wait, is_terminal_task_status};
 use super::{
-    McpTarget, OrchestratorMcpError, OrchestratorMcpService, ResolveTarget, ResolvedTarget, Result,
-    failure, field, modes_of, owned, request_key, stable_command_id, text_of,
-    thread_management_failure, unset,
+    AcknowledgeTaskRead, McpTarget, OrchestratorMcpError, OrchestratorMcpService, ResolveTarget,
+    ResolvedTarget, Result, failure, field, modes_of, owned, request_key, stable_command_id,
+    text_of, thread_management_failure, unset,
 };
 use crate::managed_settings::RuntimeMode;
 use crate::mcp::delegated_task_modes::{
@@ -52,6 +52,7 @@ use crate::mcp::mcp_invocation_context::{
     McpInvocationScope, McpThreadInvocationScope, ProviderInteractionMode, require_thread_scope,
 };
 use crate::orchestrator_runtime::run::RunningThreads;
+use crate::peer::remote_delegation::{self, RemoteDelegation};
 use crate::project::project_service::Project;
 
 const MAX_LISTED_TASKS: usize = 10;
@@ -148,15 +149,43 @@ async fn task_status<T: TaskThreads>(
 struct Read {
     wait_timed_out: bool,
     acknowledge_terminal: bool,
+    /// `acknowledgeOperation`.
+    operation: &'static str,
 }
+
+const STATUS_ACKNOWLEDGE: &str = "task-status-acknowledge";
 
 impl Read {
     fn acknowledging() -> Self {
         Self {
             wait_timed_out: false,
             acknowledge_terminal: true,
+            operation: STATUS_ACKNOWLEDGE,
         }
     }
+}
+
+impl AcknowledgeTaskRead for OrchestratorMcpService {
+    fn acknowledge<'a>(
+        &'a self,
+        scope: &'a McpInvocationScope,
+        task_id: &'a str,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(acknowledge_thread_read(self, scope, task_id))
+    }
+}
+
+async fn acknowledge_thread_read<T: TaskThreads>(
+    threads: &T,
+    scope: &McpInvocationScope,
+    task_id: &str,
+) -> Result<()> {
+    let scope = require_thread_scope(scope, "t3_thread_read")?;
+    let read = Read {
+        operation: "thread-read-acknowledge",
+        ..Read::acknowledging()
+    };
+    read_task(threads, scope, task_id, read).await.map(drop)
 }
 
 fn is_app_owned(task: &Value) -> bool {
@@ -236,6 +265,7 @@ async fn acknowledge<T: TaskThreads>(
     threads: &T,
     scope: McpThreadInvocationScope<'_>,
     task_id: &str,
+    operation: &str,
 ) -> Result<()> {
     let thread_id = &scope.thread.thread_id;
     let parent = threads.caller_records(thread_id).await?;
@@ -246,12 +276,7 @@ async fn acknowledge<T: TaskThreads>(
         .filter(|run| field(run, "providerInstanceId") == Some(instance))
         .collect();
     let observing = latest_active_run(&own).map(|run| run["id"].clone());
-    let command_id = stable_command_id(
-        scope.scope,
-        &request_key(None),
-        "task-status-acknowledge",
-        None,
-    );
+    let command_id = stable_command_id(scope.scope, &request_key(None), operation, None);
     let command = json!({
         "type": "delegated_task.completion-delivery.acknowledge",
         "commandId": command_id,
@@ -336,12 +361,12 @@ async fn read_task<T: TaskThreads>(
         && is_terminal_task_status(text_of(&answer, "status"))
         && !matches!(delivery_state(&task), Some("acknowledged" | "disposed"))
     {
-        acknowledge(threads, scope, task_id).await?;
+        acknowledge(threads, scope, task_id, read.operation).await?;
     }
     Ok(answer)
 }
 
-/// `readRemoteTask`. Only Node can ask a linked environment how far its run is.
+/// `readRemoteTask`.
 async fn read_remote_task<T: TaskThreads>(
     threads: &T,
     scope: McpThreadInvocationScope<'_>,
@@ -349,7 +374,12 @@ async fn read_remote_task<T: TaskThreads>(
     read: Read,
 ) -> Result<Value> {
     if unset(task, "result") {
-        return Err(OrchestratorMcpError::ToNode);
+        // Beside Node only Node asks the linked environment how far its run is.
+        let remote = threads.remote_delegation();
+        let remote = remote.ok_or(OrchestratorMcpError::ToNode)?;
+        let starting = remote.run_status(scope, task).await.as_deref() == Some("starting");
+        let status = if starting { "starting" } else { "running" };
+        return Ok(result::remote_result(task, status, read.wait_timed_out));
     }
     let status = field(task, "status")
         .filter(|status| is_terminal_task_status(status))
@@ -358,7 +388,7 @@ async fn read_remote_task<T: TaskThreads>(
     if read.acknowledge_terminal
         && !matches!(delivery_state(task), Some("acknowledged" | "disposed"))
     {
-        acknowledge(threads, scope, task_id).await?;
+        acknowledge(threads, scope, task_id, read.operation).await?;
     }
     Ok(result::remote_result(task, status, read.wait_timed_out))
 }
@@ -582,6 +612,38 @@ async fn request_task<T: TaskThreads>(
     Ok(task_id)
 }
 
+/// `delegateTask` to a linked environment.
+async fn delegate_remotely<T: TaskThreads>(
+    threads: &T,
+    caller: &McpInvocationScope,
+    input: DelegateTaskInput,
+) -> Result<Value> {
+    let remote = threads.remote_delegation();
+    let remote = remote.ok_or(OrchestratorMcpError::ToNode)?;
+    OrchestratorMcpService::require_capability(caller)?;
+    let scope = require_thread_scope(caller, "delegate_task")?;
+    let timeout_ms = input.timeout_ms;
+    let (owned_threads, owned_scope) = (threads.clone(), caller.clone());
+    // A caller that goes away leaves no thread there without its task here.
+    let delegated = outlive(async move {
+        let scope = require_thread_scope(&owned_scope, "delegate_task")?;
+        let target = input.target.clone().unwrap_or_default();
+        let environment_id = target.environment_id.clone().unwrap_or_default();
+        let task_id = remote
+            .delegate(scope, &input, &target, &environment_id)
+            .await?;
+        let wake = input
+            .wait
+            .then(|| UpgradeWake::new(&owned_threads, scope, &task_id, &task_id));
+        Ok::<_, OrchestratorMcpError>((task_id, wake))
+    });
+    let (task_id, wake) = delegated.await?;
+    match wake {
+        Some(wake) => await_task(threads, scope, wake, timeout_ms).await,
+        None => read_task(threads, scope, &task_id, Read::acknowledging()).await,
+    }
+}
+
 async fn delegate_task<T: TaskThreads>(
     threads: &T,
     workspaces: Arc<dyn DelegationWorkspaces>,
@@ -593,9 +655,8 @@ async fn delegate_task<T: TaskThreads>(
         .as_ref()
         .and_then(|target| target.environment_id.as_deref())
         .is_some_and(|environment| environment != caller.environment_id);
-    // `RemoteDelegation` is only in Node.
     if remote {
-        return Err(OrchestratorMcpError::ToNode);
+        return delegate_remotely(threads, caller, input).await;
     }
     OrchestratorMcpService::require_capability(caller)?;
     let scope = require_thread_scope(caller, "delegate_task")?;

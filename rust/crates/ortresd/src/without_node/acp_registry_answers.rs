@@ -5,15 +5,18 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
-use futures::FutureExt as _;
 use futures::future::BoxFuture;
+use futures::stream::BoxStream;
+use futures::{FutureExt as _, StreamExt as _};
 use ortres_orchestration::provider_session_manager::ProviderSessionManagerV2Shape as _;
 use ortres_protocol::CauseReason;
 use ortres_provider::provider_acp_registry::server_acp_registry_runtime_coordinator::AcpRegistryRuntimeCoordinator;
 use ortres_provider::provider_acp_registry::server_acp_registry_support::{
     AcpRegistryError, is_bounded_agent_id,
 };
-use ortres_provider::provider_acp_registry::server_driver::AcpRegistrySessionManagementService;
+use ortres_provider::provider_acp_registry::server_driver::{
+    AcpRegistrySessionManagementService, is_acp_registry_check_running,
+};
 use ortres_provider::settings::AcpRegistrySettings;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -22,6 +25,7 @@ use tokio::task::AbortHandle;
 
 use super::acp_registry_catalog::{Catalog, TempFolder};
 use super::leases::Leases;
+use super::native_events;
 use super::provider_answers::{Providers, Registered, registered};
 use super::settings::SettingsService;
 use crate::acp_registry_catalog::prepare::{
@@ -41,6 +45,8 @@ type Answer = Result<Value, Vec<CauseReason>>;
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Past the 60 s that an agent gets, for an operation whose close never came.
 const OPERATION_TTL: Duration = Duration::from_secs(90);
+/// Below the 10 s that the callers of `acpManagementInstance` wait.
+const CHECK_WAIT: Duration = Duration::from_secs(8);
 
 /// Has the sign-in pages that the providers of this server wait with.
 static COORDINATOR: OnceLock<AcpRegistryRuntimeCoordinator> = OnceLock::new();
@@ -54,6 +60,22 @@ pub async fn accept_url_authentication(input: &Value) -> Option<bool> {
 /// From now on [`accept_url_authentication`] asks `coordinator`.
 pub fn own_sign_in_pages(coordinator: &AcpRegistryRuntimeCoordinator) {
     let _ = COORDINATOR.set(coordinator.clone());
+}
+
+/// Has the instances of this server.
+static PROVIDERS: OnceLock<Registered> = OnceLock::new();
+
+/// From now on [`status_once_checked`] reads `providers`.
+pub fn own_statuses(providers: &Registered) {
+    let _ = PROVIDERS.set(providers.clone());
+}
+
+/// The status of an ACP instance, or why it is not known. `None` for any other instance, and
+/// where Node has the providers.
+pub async fn status_once_checked(instance_id: &str) -> Option<Result<Value, Value>> {
+    let providers = registered(PROVIDERS.get()?.clone()).await?;
+    let (instance, manager) = session_manager(&providers, instance_id).ok()?;
+    Some(checked_status(&instance, &manager).await)
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -158,8 +180,10 @@ struct EventsRequest {
 #[derive(Deserialize)]
 #[serde(tag = "_tag", rename_all_fields = "camelCase")]
 enum AgentEvent {
-    /// For the native log, which this server does not keep.
-    NativeEvent {},
+    NativeEvent {
+        event: Value,
+        thread_id: Option<String>,
+    },
     AvailableCommands {
         instance_id: String,
         commands: Value,
@@ -206,6 +230,48 @@ fn session_manager(
         refusal("session_list_unsupported", &message)
     })?;
     Ok((instance, manager))
+}
+
+/// The status of an instance once its agent was asked what it can do. `None` when that takes too
+/// long. `changes` are followed since before `now`, and `probes` counts the probes that run.
+async fn checked(
+    changes: BoxStream<'static, Value>,
+    now: BoxFuture<'static, Value>,
+    mut probes: watch::Receiver<usize>,
+) -> Option<Value> {
+    let mut changes = changes.fuse();
+    let ended = async {
+        let mut snapshot = now.await;
+        loop {
+            // Read before the changes: a probe publishes before it ends.
+            let is_probing = *probes.borrow_and_update() > 0;
+            while let Some(Some(next)) = changes.next().now_or_never() {
+                snapshot = next;
+            }
+            if !is_acp_registry_check_running(&snapshot, is_probing) {
+                return snapshot;
+            }
+            tokio::select! {
+                next = changes.next() => match next {
+                    Some(next) => snapshot = next,
+                    None => return snapshot,
+                },
+                Ok(()) = probes.changed() => {}
+            }
+        }
+    };
+    tokio::time::timeout(CHECK_WAIT, ended).await.ok()
+}
+
+async fn checked_status(
+    instance: &ProviderInstance,
+    manager: &AcpRegistrySessionManagementService,
+) -> Result<Value, Value> {
+    let changes = (instance.snapshot.stream_changes)();
+    let now = (instance.snapshot.get_snapshot)();
+    let status = checked(changes, now, manager.probes()).await;
+    let message = "The ACP agent was not ready in time. Try again.";
+    status.ok_or_else(|| refusal("probe_failed", message))
 }
 
 /// The install permit of an agent that a client prepares.
@@ -465,11 +531,14 @@ impl Agents {
     async fn instance(&self, payload: &Value) -> Answer {
         let InstanceRequest { instance_id } = read(payload)?;
         let providers = self.providers().await?;
-        let instance = match session_manager(&providers, &instance_id) {
-            Ok((instance, _)) => instance,
+        let (instance, manager) = match session_manager(&providers, &instance_id) {
+            Ok(found) => found,
             Err(refused) => return Ok(json!({ "refused": refused })),
         };
-        let snapshot = (instance.snapshot.get_snapshot)().await;
+        let snapshot = match checked_status(&instance, &manager).await {
+            Ok(snapshot) => snapshot,
+            Err(refused) => return Ok(json!({ "refused": refused })),
+        };
         let is = |pointer: &str| snapshot.pointer(pointer) == Some(&Value::Bool(true));
         Ok(json!({
             "driver": instance.driver_kind,
@@ -619,7 +688,9 @@ impl Agents {
 
     async fn take_event(self: &Arc<Self>, event: AgentEvent) {
         match event {
-            AgentEvent::NativeEvent {} => {}
+            AgentEvent::NativeEvent { event, thread_id } => {
+                native_events::write(event, thread_id).await;
+            }
             AgentEvent::AvailableCommands {
                 instance_id,
                 commands,

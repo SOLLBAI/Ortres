@@ -13,7 +13,7 @@ use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use super::{Algorithm, negotiate, serve};
+use super::{Algorithm, Rest, negotiate, serve};
 use crate::assets::asset_access::contracts::AssetResource;
 use crate::assets::asset_access::issue_asset_url::IssueAssetUrlInput;
 use crate::assets::asset_access::resolve_canonical_file::{AssetFileSystem, AssetFiles};
@@ -142,7 +142,13 @@ impl Fixture {
     }
 
     async fn request(&self, method: Method, path: &str) -> Option<Response<Body>> {
-        serve(&self.access, &method, path, &HeaderMap::new()).await
+        serve(&self.access, Rest::Node, &method, path, &HeaderMap::new()).await
+    }
+
+    async fn get_without_node(&self, path: &str) -> Response<Body> {
+        let rest = Rest::Here(None);
+        let answer = serve(&self.access, rest, &Method::GET, path, &HeaderMap::new()).await;
+        answer.unwrap()
     }
 
     async fn get(&self, path: &str) -> Option<Response<Body>> {
@@ -230,6 +236,32 @@ async fn leaves_what_only_node_can_open_to_node() {
     ] {
         let path = fixture.signed(claims.clone());
         assert!(fixture.get(&path).await.is_none(), "{claims}");
+    }
+}
+
+#[tokio::test]
+async fn opens_what_node_would_when_there_is_none() {
+    let fixture = fixture();
+    let project = text(Path::new(&fixture.root).join("project"));
+    fixture.write("project/page.html", "<p>page</p>");
+    let page = json!({ "kind": "workspace-file", "workspaceRoot": project,
+        "baseRelativePath": ".", "entryFileName": "page.html" });
+    // Its name has to be the page's.
+    let page = fixture.signed(page).replace("/file.png", "/page.html");
+    let answer = fixture.get_without_node(&page).await;
+    assert_eq!(answer.status(), StatusCode::OK);
+    assert!(body(answer).await.starts_with(b"<p>page</p>"));
+    for claims in [
+        json!({ "kind": "github-media", "url": "https://github.com/a.png", "cwd": project }),
+        json!({ "kind": "native-app-icon",
+            "app": { "_tag": "app-id", "appId": "com.example.a" } }),
+        json!({ "kind": "tool-output-image", "threadId": "thread-1", "itemId": "unread",
+            "index": 0 }),
+    ] {
+        let answer = fixture
+            .get_without_node(&fixture.signed(claims.clone()))
+            .await;
+        assert_eq!(answer.status(), StatusCode::NOT_FOUND, "{claims}");
     }
 }
 

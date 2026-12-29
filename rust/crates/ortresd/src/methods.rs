@@ -1306,6 +1306,7 @@ pub fn router(
     let link_db = db.clone();
     let turn_item_scopes = scopes.clone();
     let turn_item_db = db.clone();
+    let is_alone = state.vcs.node().answers_here();
     let projection_scopes = scopes.clone();
     let projection_db = db.clone();
     let family_scopes = scopes.clone();
@@ -1348,6 +1349,7 @@ pub fn router(
     let folders_db = db.clone();
     let marketplace_scopes = scopes.clone();
     let marketplace = state.marketplace.clone();
+    let marketplace_manager = Arc::clone(&state.marketplace_manager);
     let script_scopes = scopes.clone();
     let script_files = files.clone();
     let metadata_scopes = scopes.clone();
@@ -1606,9 +1608,12 @@ pub fn router(
         })
         .unary(MARKETPLACE_LIST, move |_, _| {
             let scopes = marketplace_scopes.clone();
-            let marketplace = marketplace.clone();
+            let (marketplace, manager) = (marketplace.clone(), Arc::clone(&marketplace_manager));
             async move {
                 require_scope(&scopes, "orchestration:read")?;
+                if ortres_fs::collation::alone() {
+                    return manager.list().await.map_err(Failure::from);
+                }
                 // `checkedAt` is the clock, which may differ from Node's by the time between them.
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -1872,11 +1877,10 @@ pub fn router(
             async move {
                 require_scope(&scopes, "orchestration:read")?;
                 let thread_id = payload["threadId"].as_str().unwrap_or_default().to_string();
+                let asked = thread_id.clone();
                 let answer = tokio::task::spawn_blocking(move || {
                     db.read(|connection| {
-                        Some(crate::thread_projection_rpcs::answer(
-                            connection, &thread_id,
-                        ))
+                        Some(crate::thread_projection_rpcs::answer(connection, &asked))
                     })
                 })
                 .await
@@ -1884,6 +1888,7 @@ pub fn router(
                 match answer {
                     Some(Some(Ok(projection))) => Ok(projection),
                     Some(Some(Err(error))) => Err(Failure::Fail(error)),
+                    _ if is_alone => client_methods::thread_projection(&thread_id).await,
                     Some(None) => Err(unsupported()),
                     None => Err(hand_back_because(HandBack::Db)),
                 }
@@ -1897,6 +1902,9 @@ pub fn router(
                 require_scope(&scopes, "orchestration:read")?;
                 let thread_id = payload["threadId"].as_str().unwrap_or_default().to_string();
                 let item_id = payload["itemId"].as_str().unwrap_or_default().to_string();
+                if is_alone {
+                    return client_methods::turn_item(&thread_id, &item_id).await;
+                }
                 read_store(db, move |connection| {
                     crate::turn_item::answer(connection, &thread_id, &item_id)
                 })
@@ -2079,7 +2087,8 @@ pub fn router(
             let dirs = delete_attachment_dirs.clone();
             async move {
                 require_scope(&scopes, "orchestration:operate")?;
-                crate::attachments_delete::answer(&payload, dirs.server.state_dir.clone()).await
+                let state_dir = dirs.server.state_dir.clone();
+                crate::attachments_delete::answer(&payload, state_dir, is_alone).await
             }
             .boxed()
         })
@@ -2570,11 +2579,15 @@ fn with_devices(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppState)
     use crate::device_simlock_identity::{DEVICE_SIMLOCK_IDENTITY, identity};
     use crate::device_test_host::{DEVICE_TEST_HOST, test_host};
 
+    let is_alone = state.vcs.node().answers_here();
     let (eas_scopes, eas_credentials) = (scopes.clone(), state.device_credentials.clone());
     router = router.unary(DEVICE_EAS_ACCOUNT, move |payload, _| {
         let (scopes, credentials) = (eas_scopes.clone(), eas_credentials.clone());
         async move {
             require_scope(&scopes, "settings:write")?;
+            if is_alone {
+                return rpc::check_sign_in(DEVICE_EAS_ACCOUNT, payload).await;
+            }
             eas_account(&credentials, &payload).await
         }
         .boxed()
@@ -2584,15 +2597,16 @@ fn with_devices(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppState)
         let (scopes, credentials) = (simlock_scopes.clone(), simlock_credentials.clone());
         async move {
             require_scope(&scopes, "settings:write")?;
+            if is_alone {
+                return rpc::check_sign_in(DEVICE_SIMLOCK_IDENTITY, payload).await;
+            }
             identity(&credentials, &payload).await
         }
         .boxed()
     });
     let (host_scopes, hosts) = (scopes.clone(), state.device_test_host.clone());
-    let node = Arc::clone(state.vcs.node());
     router = router.unary(DEVICE_TEST_HOST, move |payload, _| {
         let (scopes, host) = (host_scopes.clone(), hosts.clone());
-        let is_alone = node.answers_here();
         async move {
             require_scope(&scopes, "settings:write")?;
             if is_alone {
@@ -3736,7 +3750,7 @@ mod tests {
             (
                 "preview.list",
                 json!({ "threadId": "thread-1" }),
-                json!({ "threadId": " thread-1" }),
+                json!({ "threadId": " " }),
             ),
             ("subscribePreviewEvents", json!({}), json!([])),
         ] {

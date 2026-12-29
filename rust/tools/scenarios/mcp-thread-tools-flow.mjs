@@ -36,7 +36,7 @@ const HASHES = /(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])|(?<=moved-)[0-9a-f]{16}/gu
 /** A percent-encoded `:` ends in `A`, so the runner would not see where the id after it starts. */
 const ENCODED_ID = /(%(?:25)*3A)(?=[0-9a-f]{8}-[0-9a-f]{4}-)/gu;
 
-const even = (value) =>
+export const even = (value) =>
   JSON.parse(
     JSON.stringify(value)
       .replace(VOLATILE_NUMBERS, (_, key) => `${key}0`)

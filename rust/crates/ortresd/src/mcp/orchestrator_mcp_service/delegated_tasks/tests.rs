@@ -340,6 +340,11 @@ impl TaskThreads for Fake {
     fn project<'a>(&'a self, _project_id: &'a str) -> BoxFuture<'a, Result<Project>> {
         Box::pin(async { Err(failure("invalid_request", "no project")) })
     }
+
+    /// As beside Node, which has it.
+    fn remote_delegation(&self) -> Option<Arc<RemoteDelegation>> {
+        None
+    }
 }
 
 #[derive(Default)]
@@ -384,6 +389,42 @@ fn scope() -> McpInvocationScope {
         origin: None,
         forge: None,
     }
+}
+
+#[test]
+fn a_task_that_still_runs_in_a_linked_environment_has_no_result_yet() {
+    let remote = json!({ "environmentId": "box", "threadId": "there", "label": "Box" });
+    let open = task(json!({ "childThreadId": null, "remoteChild": remote }));
+    let read = result::remote_result(&open, "running", false);
+    assert_eq!(read["status"], "running");
+    assert_eq!(read["workState"], "working");
+    for key in ["latestTerminalStatus", "latestTerminalSummary", "summary"] {
+        assert_eq!(read[key], Value::Null, "{key}");
+    }
+    let done = task(json!({ "childThreadId": null, "remoteChild": remote, "result": "Done." }));
+    let read = result::remote_result(&done, "completed", false);
+    assert_eq!(read["workState"], "result_available");
+    assert_eq!(read["latestTerminalStatus"], "completed");
+}
+
+#[tokio::test]
+async fn beside_node_a_task_in_a_linked_environment_is_nodes() {
+    let remote = json!({ "environmentId": "box", "threadId": "there", "label": "Box" });
+    let open = task(json!({ "childThreadId": null, "remoteChild": remote }));
+    let fake = Fake::new(parent_of(vec![open]), child_of(Vec::new()));
+    let read = task_status(&fake, &scope(), TASK).await;
+    assert!(matches!(read, Err(OrchestratorMcpError::ToNode)));
+    let input = DelegateTaskInput {
+        target: Some(McpTarget {
+            environment_id: Some("box".to_owned()),
+            ..McpTarget::default()
+        }),
+        ..DelegateTaskInput::default()
+    };
+    let workspaces = Arc::new(Workspaces::default());
+    let delegated = delegate_task(&fake, workspaces, &scope(), input).await;
+    assert!(matches!(delegated, Err(OrchestratorMcpError::ToNode)));
+    assert!(fake.dispatched().is_empty());
 }
 
 async fn status(fake: &Fake) -> Value {
@@ -467,6 +508,14 @@ async fn retries_terminal_acknowledgement_with_a_fresh_command_id() {
     let commands = fake.dispatched();
     assert_eq!(commands.len(), 2);
     assert_ne!(commands[0]["commandId"], commands[1]["commandId"]);
+
+    // `t3_thread_read` showed the same result.
+    let caller = scope();
+    acknowledge_thread_read(&fake, &caller, TASK).await.unwrap();
+    let read = fake.dispatched().pop().unwrap();
+    assert_eq!(read["type"], commands[1]["type"]);
+    assert_eq!(read["taskId"], TASK);
+    assert_ne!(read["commandId"], commands[1]["commandId"]);
 
     let (code, message) = refused(task_status(&fake, &scope(), "node:missing").await);
     assert_eq!(code, "task_not_found");

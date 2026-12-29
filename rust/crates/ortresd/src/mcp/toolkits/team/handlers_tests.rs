@@ -25,6 +25,7 @@ struct Harness {
     live: HashSet<&'static str>,
     promised: PromisedTeamCards,
     no_issues: bool,
+    without_node: bool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -104,6 +105,10 @@ impl TeamHost for Harness {
 
     fn promised(&self) -> &PromisedTeamCards {
         &self.promised
+    }
+
+    fn node_promises(&self) -> bool {
+        !self.without_node
     }
 
     fn now(&self) -> String {
@@ -194,6 +199,7 @@ fn harness_live(initial: &Value, live: &[&'static str]) -> Harness {
         live: live.iter().copied().collect(),
         promised: PromisedTeamCards::default(),
         no_issues: false,
+        without_node: false,
     }
 }
 
@@ -429,6 +435,29 @@ async fn the_manager_removes_any_card_nobody_is_working_on() {
     harness
         .goes_to_node("team_queue_remove", json!({ "keys": ["card #9"] }))
         .await;
+}
+
+#[tokio::test]
+async fn without_node_a_card_nobody_promised_is_refused() {
+    let mut harness = harness(&doc());
+    harness.without_node = true;
+    harness.no_issues = true;
+    let sent = json!({ "message": "go", "tasks": [{ "card": 9, "to": "Other" }] });
+    for (tool, params, said) in [
+        ("team_send", sent, "not on the team's board"),
+        (
+            "team_queue_move",
+            json!({ "cards": [9] }),
+            "not waiting in To do",
+        ),
+        ("team_queue_remove", json!({ "keys": ["card #9"] }), "#9"),
+    ] {
+        let refusal = harness.call(tool, params).await;
+        refused(&refusal, "invalid_request");
+        has(&refusal, said);
+    }
+    let add = json!({ "tasks": [{ "key": "one", "task": "Do one" }] });
+    succeeded(&harness.call("team_queue_add", add).await);
 }
 
 #[tokio::test]

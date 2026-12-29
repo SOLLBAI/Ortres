@@ -1,0 +1,2382 @@
+{
+  "cases": [
+    {
+      "name": "an open one is asked for once a minute",
+      "steps": [
+        { "git": ["switch", "-q", "-c", "topic", "main"], "in": "work" },
+        { "write": "work/topic.txt", "text": "topic\n" },
+        { "git": ["add", "."], "in": "work" },
+        { "git": ["commit", "-q", "-m", "topic"], "in": "work" },
+        { "git": ["push", "-q", "-u", "origin", "topic"], "in": "work" },
+        {
+          "host": {
+            "topic": [
+              {
+                "number": 1,
+                "title": "Pull request 1",
+                "url": "https://github.com/acme/shop/pull/1",
+                "baseRefName": "main",
+                "headRefName": "topic",
+                "state": "open",
+                "updatedAt": "2026-01-01T00:00:00.000Z",
+                "headOf": "topic"
+              }
+            ]
+          }
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "wait": 50000 },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "wait": 10000 },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "wait": 60000 },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": true,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        }
+      ],
+      "results": [
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "open",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }]
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "open",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          }
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "open",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }]
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "open",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }]
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "open",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }]
+        }
+      ]
+    },
+    {
+      "name": "none and a merged one are asked for every five minutes",
+      "steps": [
+        { "git": ["switch", "-q", "-c", "topic", "main"], "in": "work" },
+        { "write": "work/topic.txt", "text": "topic\n" },
+        { "git": ["add", "."], "in": "work" },
+        { "git": ["commit", "-q", "-m", "topic"], "in": "work" },
+        { "git": ["push", "-q", "-u", "origin", "topic"], "in": "work" },
+        { "host": {} },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "wait": 290000 },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        {
+          "host": {
+            "topic": [
+              {
+                "number": 1,
+                "title": "Pull request 1",
+                "url": "https://github.com/acme/shop/pull/1",
+                "baseRefName": "main",
+                "headRefName": "topic",
+                "state": "merged",
+                "updatedAt": "2026-01-01T00:00:00.000Z",
+                "headOf": "topic",
+                "mergedAt": "2026-01-02T00:00:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "wait": 10000 },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "wait": 290000 },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": true
+          }
+        },
+        { "wait": 10000 },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": true
+          }
+        },
+        { "wait": 300000 },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": true
+          }
+        }
+      ],
+      "results": [
+        {
+          "answer": { "value": null },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }]
+        },
+        { "answer": { "value": null } },
+        { "answer": { "value": null } },
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "merged",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": "2026-01-02T00:00:00Z",
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }],
+          "announced": [{ "host": "github.com", "repository": "acme/shop", "number": 1 }]
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "merged",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": "2026-01-02T00:00:00Z",
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          }
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "merged",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": "2026-01-02T00:00:00Z",
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          }
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "merged",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": "2026-01-02T00:00:00Z",
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }]
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "merged",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": "2026-01-02T00:00:00Z",
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }]
+        }
+      ]
+    },
+    {
+      "name": "a host in trouble is asked less and less",
+      "steps": [
+        { "git": ["switch", "-q", "-c", "topic", "main"], "in": "work" },
+        { "write": "work/topic.txt", "text": "topic\n" },
+        { "git": ["add", "."], "in": "work" },
+        { "git": ["commit", "-q", "-m", "topic"], "in": "work" },
+        { "git": ["push", "-q", "-u", "origin", "topic"], "in": "work" },
+        { "host": null },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": true,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "wait": 10000 },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "wait": 10000 },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "wait": 30000 },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "wait": 10000 },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "wait": 70000 },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "wait": 10000 },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "wait": 160000 },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "wait": 320000 },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "wait": 630000 },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "wait": 10000 },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "wait": 890000 },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "wait": 10000 },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "wait": 900000 },
+        {
+          "host": {
+            "topic": [
+              {
+                "number": 1,
+                "title": "Pull request 1",
+                "url": "https://github.com/acme/shop/pull/1",
+                "baseRefName": "main",
+                "headRefName": "topic",
+                "state": "open",
+                "updatedAt": "2026-01-01T00:00:00.000Z",
+                "headOf": "topic"
+              }
+            ]
+          }
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "wait": 60000 },
+        { "host": null },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "wait": 20000 },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        }
+      ],
+      "results": [
+        {
+          "answer": {
+            "error": {
+              "_tag": "SourceControlProviderError",
+              "provider": "github",
+              "operation": "listChangeRequests",
+              "cwd": "$/work",
+              "detail": "The host is away.",
+              "message": "Source control provider github failed in listChangeRequests: The host is away."
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }]
+        },
+        {
+          "answer": {
+            "error": {
+              "_tag": "SourceControlProviderError",
+              "provider": "github",
+              "operation": "listChangeRequests",
+              "cwd": "$/work",
+              "detail": "The host is away.",
+              "message": "Source control provider github failed in listChangeRequests: The host is away."
+            }
+          }
+        },
+        {
+          "answer": {
+            "error": {
+              "_tag": "SourceControlProviderError",
+              "provider": "github",
+              "operation": "listChangeRequests",
+              "cwd": "$/work",
+              "detail": "The host is away.",
+              "message": "Source control provider github failed in listChangeRequests: The host is away."
+            }
+          }
+        },
+        {
+          "answer": {
+            "error": {
+              "_tag": "SourceControlProviderError",
+              "provider": "github",
+              "operation": "listChangeRequests",
+              "cwd": "$/work",
+              "detail": "The host is away.",
+              "message": "Source control provider github failed in listChangeRequests: The host is away."
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }]
+        },
+        {
+          "answer": {
+            "error": {
+              "_tag": "SourceControlProviderError",
+              "provider": "github",
+              "operation": "listChangeRequests",
+              "cwd": "$/work",
+              "detail": "The host is away.",
+              "message": "Source control provider github failed in listChangeRequests: The host is away."
+            }
+          }
+        },
+        {
+          "answer": {
+            "error": {
+              "_tag": "SourceControlProviderError",
+              "provider": "github",
+              "operation": "listChangeRequests",
+              "cwd": "$/work",
+              "detail": "The host is away.",
+              "message": "Source control provider github failed in listChangeRequests: The host is away."
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }]
+        },
+        {
+          "answer": {
+            "error": {
+              "_tag": "SourceControlProviderError",
+              "provider": "github",
+              "operation": "listChangeRequests",
+              "cwd": "$/work",
+              "detail": "The host is away.",
+              "message": "Source control provider github failed in listChangeRequests: The host is away."
+            }
+          }
+        },
+        {
+          "answer": {
+            "error": {
+              "_tag": "SourceControlProviderError",
+              "provider": "github",
+              "operation": "listChangeRequests",
+              "cwd": "$/work",
+              "detail": "The host is away.",
+              "message": "Source control provider github failed in listChangeRequests: The host is away."
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }]
+        },
+        {
+          "answer": {
+            "error": {
+              "_tag": "SourceControlProviderError",
+              "provider": "github",
+              "operation": "listChangeRequests",
+              "cwd": "$/work",
+              "detail": "The host is away.",
+              "message": "Source control provider github failed in listChangeRequests: The host is away."
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }]
+        },
+        {
+          "answer": {
+            "error": {
+              "_tag": "SourceControlProviderError",
+              "provider": "github",
+              "operation": "listChangeRequests",
+              "cwd": "$/work",
+              "detail": "The host is away.",
+              "message": "Source control provider github failed in listChangeRequests: The host is away."
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }]
+        },
+        {
+          "answer": {
+            "error": {
+              "_tag": "SourceControlProviderError",
+              "provider": "github",
+              "operation": "listChangeRequests",
+              "cwd": "$/work",
+              "detail": "The host is away.",
+              "message": "Source control provider github failed in listChangeRequests: The host is away."
+            }
+          }
+        },
+        {
+          "answer": {
+            "error": {
+              "_tag": "SourceControlProviderError",
+              "provider": "github",
+              "operation": "listChangeRequests",
+              "cwd": "$/work",
+              "detail": "The host is away.",
+              "message": "Source control provider github failed in listChangeRequests: The host is away."
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }]
+        },
+        {
+          "answer": {
+            "error": {
+              "_tag": "SourceControlProviderError",
+              "provider": "github",
+              "operation": "listChangeRequests",
+              "cwd": "$/work",
+              "detail": "The host is away.",
+              "message": "Source control provider github failed in listChangeRequests: The host is away."
+            }
+          }
+        },
+        {
+          "answer": {
+            "error": {
+              "_tag": "SourceControlProviderError",
+              "provider": "github",
+              "operation": "listChangeRequests",
+              "cwd": "$/work",
+              "detail": "The host is away.",
+              "message": "Source control provider github failed in listChangeRequests: The host is away."
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }]
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "open",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }]
+        },
+        {
+          "answer": {
+            "error": {
+              "_tag": "SourceControlProviderError",
+              "provider": "github",
+              "operation": "listChangeRequests",
+              "cwd": "$/work",
+              "detail": "The host is away.",
+              "message": "Source control provider github failed in listChangeRequests: The host is away."
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }]
+        },
+        {
+          "answer": {
+            "error": {
+              "_tag": "SourceControlProviderError",
+              "provider": "github",
+              "operation": "listChangeRequests",
+              "cwd": "$/work",
+              "detail": "The host is away.",
+              "message": "Source control provider github failed in listChangeRequests: The host is away."
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }]
+        }
+      ]
+    },
+    {
+      "name": "another upstream is seen after five minutes",
+      "steps": [
+        { "git": ["switch", "-q", "-c", "topic", "main"], "in": "work" },
+        { "write": "work/topic.txt", "text": "topic\n" },
+        { "git": ["add", "."], "in": "work" },
+        { "git": ["commit", "-q", "-m", "topic"], "in": "work" },
+        { "git": ["push", "-q", "-u", "origin", "topic"], "in": "work" },
+        {
+          "host": {
+            "topic": [
+              {
+                "number": 1,
+                "title": "Pull request 1",
+                "url": "https://github.com/acme/shop/pull/1",
+                "baseRefName": "main",
+                "headRefName": "topic",
+                "state": "open",
+                "updatedAt": "2026-01-01T00:00:00.000Z",
+                "headOf": "topic"
+              }
+            ],
+            "again": [
+              {
+                "number": 2,
+                "title": "Pull request 2",
+                "url": "https://github.com/acme/shop/pull/2",
+                "baseRefName": "main",
+                "headRefName": "again",
+                "state": "open",
+                "updatedAt": "2026-01-02T00:00:00.000Z",
+                "headOf": "topic"
+              }
+            ]
+          }
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "git": ["push", "-q", "origin", "topic:again"], "in": "work" },
+        { "git": ["branch", "-q", "--set-upstream-to", "origin/again", "topic"], "in": "work" },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "wait": 60000 },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "wait": 230000 },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "wait": 10000 },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        }
+      ],
+      "results": [
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "open",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }]
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "open",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          }
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "open",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }]
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "open",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }]
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 2,
+              "title": "Pull request 2",
+              "url": "https://github.com/acme/shop/pull/2",
+              "baseRef": "main",
+              "headRef": "again",
+              "state": "open",
+              "updatedAt": "2026-01-02T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "again", "state": "all", "limit": 20, "repository": null }]
+        }
+      ]
+    },
+    {
+      "name": "another upstream is seen at once with fresh Git state",
+      "steps": [
+        { "git": ["switch", "-q", "-c", "topic", "main"], "in": "work" },
+        { "write": "work/topic.txt", "text": "topic\n" },
+        { "git": ["add", "."], "in": "work" },
+        { "git": ["commit", "-q", "-m", "topic"], "in": "work" },
+        { "git": ["push", "-q", "-u", "origin", "topic"], "in": "work" },
+        {
+          "host": {
+            "topic": [
+              {
+                "number": 1,
+                "title": "Pull request 1",
+                "url": "https://github.com/acme/shop/pull/1",
+                "baseRefName": "main",
+                "headRefName": "topic",
+                "state": "open",
+                "updatedAt": "2026-01-01T00:00:00.000Z",
+                "headOf": "topic"
+              }
+            ],
+            "again": [
+              {
+                "number": 2,
+                "title": "Pull request 2",
+                "url": "https://github.com/acme/shop/pull/2",
+                "baseRefName": "main",
+                "headRefName": "again",
+                "state": "open",
+                "updatedAt": "2026-01-02T00:00:00.000Z",
+                "headOf": "topic"
+              }
+            ]
+          }
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "git": ["push", "-q", "origin", "topic:again"], "in": "work" },
+        { "git": ["branch", "-q", "--set-upstream-to", "origin/again", "topic"], "in": "work" },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": true,
+            "confirmTerminal": false
+          }
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        }
+      ],
+      "results": [
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "open",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }]
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 2,
+              "title": "Pull request 2",
+              "url": "https://github.com/acme/shop/pull/2",
+              "baseRef": "main",
+              "headRef": "again",
+              "state": "open",
+              "updatedAt": "2026-01-02T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "again", "state": "all", "limit": 20, "repository": null }]
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 2,
+              "title": "Pull request 2",
+              "url": "https://github.com/acme/shop/pull/2",
+              "baseRef": "main",
+              "headRef": "again",
+              "state": "open",
+              "updatedAt": "2026-01-02T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "another upstream is seen at once with a refresh",
+      "steps": [
+        { "git": ["switch", "-q", "-c", "topic", "main"], "in": "work" },
+        { "write": "work/topic.txt", "text": "topic\n" },
+        { "git": ["add", "."], "in": "work" },
+        { "git": ["commit", "-q", "-m", "topic"], "in": "work" },
+        { "git": ["push", "-q", "-u", "origin", "topic"], "in": "work" },
+        {
+          "host": {
+            "topic": [
+              {
+                "number": 1,
+                "title": "Pull request 1",
+                "url": "https://github.com/acme/shop/pull/1",
+                "baseRefName": "main",
+                "headRefName": "topic",
+                "state": "open",
+                "updatedAt": "2026-01-01T00:00:00.000Z",
+                "headOf": "topic"
+              }
+            ],
+            "again": [
+              {
+                "number": 2,
+                "title": "Pull request 2",
+                "url": "https://github.com/acme/shop/pull/2",
+                "baseRefName": "main",
+                "headRefName": "again",
+                "state": "open",
+                "updatedAt": "2026-01-02T00:00:00.000Z",
+                "headOf": "topic"
+              }
+            ]
+          }
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "git": ["push", "-q", "origin", "topic:again"], "in": "work" },
+        { "git": ["branch", "-q", "--set-upstream-to", "origin/again", "topic"], "in": "work" },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": true,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        }
+      ],
+      "results": [
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "open",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }]
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 2,
+              "title": "Pull request 2",
+              "url": "https://github.com/acme/shop/pull/2",
+              "baseRef": "main",
+              "headRef": "again",
+              "state": "open",
+              "updatedAt": "2026-01-02T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "again", "state": "all", "limit": 20, "repository": null }]
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 2,
+              "title": "Pull request 2",
+              "url": "https://github.com/acme/shop/pull/2",
+              "baseRef": "main",
+              "headRef": "again",
+              "state": "open",
+              "updatedAt": "2026-01-02T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "another upstream is seen at once after a Git action",
+      "steps": [
+        { "git": ["switch", "-q", "-c", "topic", "main"], "in": "work" },
+        { "write": "work/topic.txt", "text": "topic\n" },
+        { "git": ["add", "."], "in": "work" },
+        { "git": ["commit", "-q", "-m", "topic"], "in": "work" },
+        { "git": ["push", "-q", "-u", "origin", "topic"], "in": "work" },
+        {
+          "host": {
+            "topic": [
+              {
+                "number": 1,
+                "title": "Pull request 1",
+                "url": "https://github.com/acme/shop/pull/1",
+                "baseRefName": "main",
+                "headRefName": "topic",
+                "state": "open",
+                "updatedAt": "2026-01-01T00:00:00.000Z",
+                "headOf": "topic"
+              }
+            ],
+            "again": [
+              {
+                "number": 2,
+                "title": "Pull request 2",
+                "url": "https://github.com/acme/shop/pull/2",
+                "baseRefName": "main",
+                "headRefName": "again",
+                "state": "open",
+                "updatedAt": "2026-01-02T00:00:00.000Z",
+                "headOf": "topic"
+              }
+            ]
+          }
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "git": ["push", "-q", "origin", "topic:again"], "in": "work" },
+        { "git": ["branch", "-q", "--set-upstream-to", "origin/again", "topic"], "in": "work" },
+        { "ask": "invalidateStatus", "payload": { "cwd": "$/work" } },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        }
+      ],
+      "results": [
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "open",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }]
+        },
+        { "answer": null },
+        {
+          "answer": {
+            "value": {
+              "number": 2,
+              "title": "Pull request 2",
+              "url": "https://github.com/acme/shop/pull/2",
+              "baseRef": "main",
+              "headRef": "again",
+              "state": "open",
+              "updatedAt": "2026-01-02T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "again", "state": "all", "limit": 20, "repository": null }]
+        }
+      ]
+    },
+    {
+      "name": "a merged one is confirmed by fresh Git state",
+      "steps": [
+        { "git": ["switch", "-q", "-c", "topic", "main"], "in": "work" },
+        { "write": "work/topic.txt", "text": "topic\n" },
+        { "git": ["add", "."], "in": "work" },
+        { "git": ["commit", "-q", "-m", "topic"], "in": "work" },
+        { "git": ["push", "-q", "-u", "origin", "topic"], "in": "work" },
+        {
+          "host": {
+            "topic": [
+              {
+                "number": 1,
+                "title": "Pull request 1",
+                "url": "https://github.com/acme/shop/pull/1",
+                "baseRefName": "main",
+                "headRefName": "topic",
+                "state": "merged",
+                "updatedAt": "2026-01-01T00:00:00.000Z",
+                "headOf": "topic"
+              }
+            ],
+            "again": [
+              {
+                "number": 2,
+                "title": "Pull request 2",
+                "url": "https://github.com/acme/shop/pull/2",
+                "baseRefName": "main",
+                "headRefName": "again",
+                "state": "open",
+                "updatedAt": "2026-01-02T00:00:00.000Z",
+                "headOf": "topic"
+              }
+            ]
+          }
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": true
+          }
+        },
+        { "git": ["push", "-q", "origin", "topic:again"], "in": "work" },
+        { "git": ["branch", "-q", "--set-upstream-to", "origin/again", "topic"], "in": "work" },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": true
+          }
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        }
+      ],
+      "results": [
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "merged",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }],
+          "announced": [{ "host": "github.com", "repository": "acme/shop", "number": 1 }]
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "merged",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          }
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "merged",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          }
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 2,
+              "title": "Pull request 2",
+              "url": "https://github.com/acme/shop/pull/2",
+              "baseRef": "main",
+              "headRef": "again",
+              "state": "open",
+              "updatedAt": "2026-01-02T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "again", "state": "all", "limit": 20, "repository": null }]
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 2,
+              "title": "Pull request 2",
+              "url": "https://github.com/acme/shop/pull/2",
+              "baseRef": "main",
+              "headRef": "again",
+              "state": "open",
+              "updatedAt": "2026-01-02T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a merged one whose branch has no pull request now",
+      "steps": [
+        { "git": ["switch", "-q", "-c", "topic", "main"], "in": "work" },
+        { "write": "work/topic.txt", "text": "topic\n" },
+        { "git": ["add", "."], "in": "work" },
+        { "git": ["commit", "-q", "-m", "topic"], "in": "work" },
+        { "git": ["push", "-q", "-u", "origin", "topic"], "in": "work" },
+        {
+          "host": {
+            "topic": [
+              {
+                "number": 1,
+                "title": "Pull request 1",
+                "url": "https://github.com/acme/shop/pull/1",
+                "baseRefName": "main",
+                "headRefName": "topic",
+                "state": "merged",
+                "updatedAt": "2026-01-01T00:00:00.000Z",
+                "headOf": "topic"
+              }
+            ]
+          }
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": true
+          }
+        },
+        { "git": ["push", "-q", "origin", "topic:again"], "in": "work" },
+        { "git": ["branch", "-q", "--set-upstream-to", "origin/again", "topic"], "in": "work" },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": true
+          }
+        },
+        { "wait": 300000 },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": true
+          }
+        }
+      ],
+      "results": [
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "merged",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }],
+          "announced": [{ "host": "github.com", "repository": "acme/shop", "number": 1 }]
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "merged",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          }
+        },
+        {
+          "answer": { "value": null },
+          "listed": [{ "headSelector": "again", "state": "all", "limit": 20, "repository": null }]
+        },
+        {
+          "answer": { "value": null },
+          "listed": [{ "headSelector": "again", "state": "all", "limit": 20, "repository": null }]
+        }
+      ]
+    },
+    {
+      "name": "a merged one stays while its branch gets commits",
+      "steps": [
+        { "git": ["switch", "-q", "-c", "topic", "main"], "in": "work" },
+        { "write": "work/topic.txt", "text": "topic\n" },
+        { "git": ["add", "."], "in": "work" },
+        { "git": ["commit", "-q", "-m", "topic"], "in": "work" },
+        { "git": ["push", "-q", "-u", "origin", "topic"], "in": "work" },
+        {
+          "host": {
+            "topic": [
+              {
+                "number": 1,
+                "title": "Pull request 1",
+                "url": "https://github.com/acme/shop/pull/1",
+                "baseRefName": "main",
+                "headRefName": "topic",
+                "state": "merged",
+                "updatedAt": "2026-01-01T00:00:00.000Z",
+                "headOf": "main"
+              }
+            ]
+          }
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": true
+          }
+        },
+        { "write": "work/more.txt", "text": "more\n" },
+        { "git": ["add", "."], "in": "work" },
+        { "git": ["commit", "-q", "-m", "more"], "in": "work" },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": true
+          }
+        },
+        { "wait": 300000 },
+        {
+          "host": {
+            "topic": [
+              {
+                "number": 1,
+                "title": "Pull request 1",
+                "url": "https://github.com/acme/shop/pull/1",
+                "baseRefName": "main",
+                "headRefName": "topic",
+                "state": "merged",
+                "updatedAt": "2026-01-01T00:00:00.000Z",
+                "headOf": "main"
+              },
+              {
+                "number": 2,
+                "title": "Pull request 2",
+                "url": "https://github.com/acme/shop/pull/2",
+                "baseRefName": "main",
+                "headRefName": "topic",
+                "state": "open",
+                "updatedAt": "2026-01-02T00:00:00.000Z",
+                "headOf": "topic"
+              }
+            ]
+          }
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": true
+          }
+        }
+      ],
+      "results": [
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "merged",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "a1f6f2692e76ed626a46edd1b01e92089a81b0df",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }],
+          "announced": [{ "host": "github.com", "repository": "acme/shop", "number": 1 }]
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "merged",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "a1f6f2692e76ed626a46edd1b01e92089a81b0df",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          }
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 2,
+              "title": "Pull request 2",
+              "url": "https://github.com/acme/shop/pull/2",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "open",
+              "updatedAt": "2026-01-02T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "28d0c67c665cba4558b192934eb7dee2657ca8dd",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }]
+        }
+      ]
+    },
+    {
+      "name": "a repository that moved",
+      "steps": [
+        { "git": ["switch", "-q", "-c", "topic", "main"], "in": "work" },
+        { "write": "work/topic.txt", "text": "topic\n" },
+        { "git": ["add", "."], "in": "work" },
+        { "git": ["commit", "-q", "-m", "topic"], "in": "work" },
+        { "git": ["push", "-q", "-u", "origin", "topic"], "in": "work" },
+        {
+          "host": {
+            "topic": [
+              {
+                "number": 1,
+                "title": "Pull request 1",
+                "url": "https://github.com/acme/shop/pull/1",
+                "baseRefName": "main",
+                "headRefName": "topic",
+                "state": "open",
+                "updatedAt": "2026-01-01T00:00:00.000Z",
+                "headOf": "topic"
+              }
+            ]
+          }
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        {
+          "git": ["config", "url.$/origin.git.insteadOf", "https://github.com/acme/moved.git"],
+          "in": "work"
+        },
+        {
+          "git": ["remote", "set-url", "origin", "https://github.com/acme/moved.git"],
+          "in": "work"
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "wait": 60000 },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "wait": 60000 },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": true,
+            "confirmTerminal": false
+          }
+        },
+        { "wait": 60000 },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        }
+      ],
+      "results": [
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "open",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }]
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "open",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          }
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "open",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [
+            { "headSelector": "topic", "state": "all", "limit": 20, "repository": null },
+            { "headSelector": "topic", "state": "all", "limit": 20, "repository": null }
+          ]
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "open",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }]
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "open",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          }
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "open",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }]
+        }
+      ]
+    },
+    {
+      "name": "a repository whose remote went away",
+      "steps": [
+        { "git": ["switch", "-q", "-c", "topic", "main"], "in": "work" },
+        { "write": "work/topic.txt", "text": "topic\n" },
+        { "git": ["add", "."], "in": "work" },
+        { "git": ["commit", "-q", "-m", "topic"], "in": "work" },
+        { "git": ["push", "-q", "-u", "origin", "topic"], "in": "work" },
+        {
+          "host": {
+            "topic": [
+              {
+                "number": 1,
+                "title": "Pull request 1",
+                "url": "https://github.com/acme/shop/pull/1",
+                "baseRefName": "main",
+                "headRefName": "topic",
+                "state": "merged",
+                "updatedAt": "2026-01-01T00:00:00.000Z",
+                "headOf": "topic"
+              }
+            ]
+          }
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "git": ["remote", "remove", "origin"], "in": "work" },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": true
+          }
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": true,
+            "confirmTerminal": false
+          }
+        },
+        { "wait": 300000 },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        }
+      ],
+      "results": [
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "merged",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }],
+          "announced": [{ "host": "github.com", "repository": "acme/shop", "number": 1 }]
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "merged",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "133aa8247ad305a54cb75ebd78ac5bea9f031836",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          }
+        },
+        { "answer": { "value": null } },
+        { "answer": { "value": null } },
+        { "answer": { "value": null } }
+      ]
+    },
+    {
+      "name": "a branch that went away",
+      "steps": [
+        { "git": ["switch", "-q", "-c", "topic", "main"], "in": "work" },
+        { "write": "work/topic.txt", "text": "topic\n" },
+        { "git": ["add", "."], "in": "work" },
+        { "git": ["commit", "-q", "-m", "topic"], "in": "work" },
+        { "git": ["push", "-q", "-u", "origin", "topic"], "in": "work" },
+        { "git": ["switch", "-q", "main"], "in": "work" },
+        {
+          "host": {
+            "topic": [
+              {
+                "number": 1,
+                "title": "Pull request 1",
+                "url": "https://github.com/acme/shop/pull/1",
+                "baseRefName": "main",
+                "headRefName": "topic",
+                "state": "merged",
+                "updatedAt": "2026-01-01T00:00:00.000Z",
+                "headOf": "main"
+              }
+            ]
+          }
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        { "git": ["branch", "-q", "-D", "topic"], "in": "work" },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": true
+          }
+        },
+        { "git": ["update-ref", "-d", "refs/remotes/origin/topic"], "in": "work" },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "topic",
+            "refresh": false,
+            "freshGitState": true,
+            "confirmTerminal": false
+          }
+        }
+      ],
+      "results": [
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "merged",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "a1f6f2692e76ed626a46edd1b01e92089a81b0df",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }],
+          "announced": [{ "host": "github.com", "repository": "acme/shop", "number": 1 }]
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "merged",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "a1f6f2692e76ed626a46edd1b01e92089a81b0df",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          }
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "merged",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "a1f6f2692e76ed626a46edd1b01e92089a81b0df",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }]
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "merged",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "a1f6f2692e76ed626a46edd1b01e92089a81b0df",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          }
+        },
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "topic",
+              "state": "merged",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "a1f6f2692e76ed626a46edd1b01e92089a81b0df",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "topic", "state": "all", "limit": 20, "repository": null }]
+        }
+      ]
+    },
+    {
+      "name": "a default branch says nothing of merged ones",
+      "steps": [
+        {
+          "host": {
+            "main": [
+              {
+                "number": 1,
+                "title": "Pull request 1",
+                "url": "https://github.com/acme/shop/pull/1",
+                "baseRefName": "main",
+                "headRefName": "main",
+                "state": "merged",
+                "updatedAt": "2026-01-01T00:00:00.000Z",
+                "headOf": "main"
+              }
+            ]
+          }
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "main",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": true
+          }
+        },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "main",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": false
+          }
+        },
+        {
+          "host": {
+            "main": [
+              {
+                "number": 1,
+                "title": "Pull request 1",
+                "url": "https://github.com/acme/shop/pull/1",
+                "baseRefName": "main",
+                "headRefName": "main",
+                "state": "open",
+                "updatedAt": "2026-01-01T00:00:00.000Z",
+                "headOf": "main"
+              }
+            ]
+          }
+        },
+        { "wait": 300000 },
+        {
+          "ask": "orchestrationBranchPullRequest",
+          "payload": {
+            "cwd": "$/work",
+            "branch": "main",
+            "refresh": false,
+            "freshGitState": false,
+            "confirmTerminal": true
+          }
+        }
+      ],
+      "results": [
+        {
+          "answer": { "value": null },
+          "listed": [{ "headSelector": "main", "state": "all", "limit": 20, "repository": null }],
+          "announced": [{ "host": "github.com", "repository": "acme/shop", "number": 1 }]
+        },
+        { "answer": { "value": null } },
+        {
+          "answer": {
+            "value": {
+              "number": 1,
+              "title": "Pull request 1",
+              "url": "https://github.com/acme/shop/pull/1",
+              "baseRef": "main",
+              "headRef": "main",
+              "state": "open",
+              "updatedAt": "2026-01-01T00:00:00.000Z",
+              "closedAt": null,
+              "mergedAt": null,
+              "headSha": "a1f6f2692e76ed626a46edd1b01e92089a81b0df",
+              "repositoryKey": "github.com/acme/shop"
+            }
+          },
+          "listed": [{ "headSelector": "main", "state": "all", "limit": 20, "repository": null }],
+          "announced": [{ "host": "github.com", "repository": "acme/shop", "number": 1 }]
+        }
+      ]
+    }
+  ]
+}

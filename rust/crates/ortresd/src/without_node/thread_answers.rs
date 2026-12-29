@@ -31,8 +31,10 @@ use crate::usage::usage_limit_sources_host::USAGE_LIMIT_SOURCES;
 
 type Answer = Result<Value, Vec<CauseReason>>;
 
-const NO_CURSOR: &str = "This server cannot run Cursor without Node: its SDK is JavaScript.";
-const NO_MUSE: &str = "This server cannot run Muse Code without Node: its SDK is JavaScript.";
+pub(super) const NO_CURSOR: &str =
+    "This server cannot run Cursor without Node: its SDK is JavaScript.";
+pub(super) const NO_MUSE: &str =
+    "This server cannot run Muse Code without Node: its SDK is JavaScript.";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -131,6 +133,14 @@ pub fn answer_here(providers: Registered, settings: ReadSettings) -> AnswerHere 
 
 fn refuse(detail: &str) -> BoxFuture<'static, Answer> {
     std::future::ready(Ok(json!({ "refused": detail }))).boxed()
+}
+
+/// Asked before each session, whatever its driver.
+async fn missing_node(instance: &SessionInstance) -> Option<String> {
+    let members = &instance.instance.driver_members;
+    let members = members.downcast_ref::<BuiltInDriverMembers>()?;
+    let missing = members.sessions.missing_node.as_ref()?;
+    missing().await
 }
 
 async fn dispatch(payload: &Value) -> Answer {
@@ -243,6 +253,9 @@ impl Threads {
 
     async fn sign_in_changing(&self, payload: &Value) -> Answer {
         let (providers, instance) = self.instance(payload).await?;
+        if let Some(refused) = missing_node(&instance).await {
+            return Ok(json!({ "refused": refused }));
+        }
         let change = providers.sign_in_change(&instance).await;
         Ok(json!({
             "changing": change.changing,

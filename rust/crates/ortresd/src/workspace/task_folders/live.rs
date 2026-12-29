@@ -72,9 +72,10 @@ impl ServerSettingsService for ContextSettings {
     }
 }
 
-/// A request the service says is Node's, or could not tell, goes back to Node.
+/// A request the service says is Node's, or could not tell, goes back to Node, if there is one.
 fn unless_nodes(asked: Result<bool, TaskFolderError>) -> Result<(), Failure> {
     match asked {
+        _ if ortres_fs::collation::alone() => Ok(()),
         Ok(false) => Ok(()),
         Ok(true) | Err(_) => Err(hand_back_because(HandBack::Unsupported)),
     }
@@ -115,17 +116,20 @@ impl LiveTaskFolders {
         context.ok_or_else(|| hand_back_because(HandBack::NodeCall))
     }
 
-    /// The context of a request that checks out: the clone cache has no Rust version.
+    /// The context of a request that checks out: the clone cache has no Rust version, so without
+    /// Node the checkout is a plain one.
     async fn checkout_context(&self) -> Result<Context, Failure> {
         let context = self.context().await?;
-        if self.clones_checkouts && context.settings["fastWorktreeCheckout"] == true {
+        if self.clones_checkouts
+            && !ortres_fs::collation::alone()
+            && context.settings["fastWorktreeCheckout"] == true
+        {
             return Err(hand_back_because(HandBack::Unsupported));
         }
         Ok(context)
     }
 
-    /// One per request is enough: projects with a layout command, whose runs the service holds
-    /// apart, are left to Node.
+    /// One per request is enough: what holds the runs of a layout command apart is the process's.
     fn service(&self, context: Context) -> Result<Arc<TaskFolderService>, Failure> {
         let definitions = built_in_source_control_definitions()
             .map_err(|_| hand_back_because(HandBack::Unsupported))?;

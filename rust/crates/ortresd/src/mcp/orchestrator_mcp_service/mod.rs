@@ -55,7 +55,7 @@ pub use create_threads::{CreateThreadRequest, CreateThreadsInput};
 #[allow(unused_imports)]
 pub use delegated_tasks::{DelegateTaskInput, DelegationWorkspaces, TaskCancelInput};
 pub use list_threads::ThreadListInput;
-pub use node_providers::NodeProviders;
+pub use node_providers::{NodeProviders, scan_workspace};
 #[allow(unused_imports)]
 pub use provider_target::{
     McpTarget, ResolveTarget, ResolvedTarget, require_advertised_model, validate_model_options,

@@ -145,7 +145,8 @@ impl ProviderRegistry for Registry {
     }
 
     fn stream_changes(&self) -> BoxStream<'static, Vec<ServerProvider>> {
-        self.changes.lock().unwrap().take().unwrap()
+        let changes = self.changes.lock().unwrap().take();
+        changes.unwrap_or_else(|| stream::pending().boxed())
     }
 }
 

@@ -13,6 +13,7 @@ use super::*;
 use crate::project::agent_session_importer::inputs::AgentSessionThread;
 use crate::project::project_service::test_fixture::Fixture;
 use crate::source_control::source_control_definitions::source_control_definitions;
+use crate::without_node::work_history_homes::with_plain_homes;
 
 mod limits;
 
@@ -282,6 +283,26 @@ async fn leaves_a_home_that_is_saved_as_a_secret_to_node() {
     assert!(!host.scanner.finds_every_home().await.unwrap());
     assert_eq!(host.scanner.scan().await.unwrap(), None);
     assert!(lock(&host.scanner.0.cached).is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn finds_a_home_that_is_saved_as_a_secret_without_node() {
+    let cases: Value = serde_json::from_str(CASES).unwrap();
+    let host = host(&cases).await;
+    let settings = &host.fixture.settings;
+    let mut instances = settings.get_settings().await.unwrap()["providerInstances"].take();
+    // The recording has one home twice. Only the instance that names it in a variable stays.
+    instances.as_object_mut().unwrap().remove("claudeAgent");
+    let variable = &mut instances["claude_copy"]["environment"][0];
+    variable["sensitive"] = json!(true);
+    variable["valueRedacted"] = json!(true);
+    let settings_in_force = json!({ "providerInstances": instances });
+    settings.update(with_plain_homes(&settings_in_force));
+
+    assert!(host.scanner.finds_every_home().await.unwrap());
+    let answer = host.scanner.scan().await.unwrap().unwrap();
+    let recorded = recorded().find(|case| case["name"] == "scan").unwrap();
+    assert_eq!(redact(answer, &host.root), recorded["answer"]);
 }
 
 /// A transcript that changed after the scan is read as it is now, and one that is gone is skipped.

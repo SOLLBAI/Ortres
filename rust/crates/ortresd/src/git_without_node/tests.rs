@@ -385,7 +385,12 @@ async fn repeat(case: &Value) {
     let mut results = case["results"].as_array().unwrap().iter();
     for (index, step) in case["steps"].as_array().unwrap().iter().enumerate() {
         let place = format!("{name}, step {index}");
-        if let Some(lists) = step.get("host") {
+        if let Some(wait) = step["wait"].as_u64() {
+            // Paused only here: a paused clock runs ahead while Git works.
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_millis(wait)).await;
+            tokio::time::resume();
+        } else if let Some(lists) = step.get("host") {
             *made.github.lists.lock().unwrap() = lists.clone();
         } else if step.get("look").is_some() {
             let seen = made.git(&step["in"], &step["look"]);
@@ -488,6 +493,18 @@ async fn finds_the_pull_request_of_a_branch_to_clean_up_as_node_does() {
 #[tokio::test]
 async fn finds_the_pull_request_of_a_thread_as_node_does() {
     repeat_all(BRANCH_PULL_REQUEST).await;
+}
+
+#[tokio::test]
+async fn asks_git_and_the_host_about_a_branch_as_often_as_node_does() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/golden/git_without_node/branch_memory.json");
+    let recorded: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let cases = recorded["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 14);
+    for case in cases {
+        repeat(case).await;
+    }
 }
 
 #[tokio::test]

@@ -231,7 +231,7 @@ impl Startup {
                 }
                 run_startup_phase(
                     "welcome.autobootstrap",
-                    resolve_auto_bootstrap_welcome_targets(config, inputs),
+                    resolve_auto_bootstrap_welcome_targets(&config.cwd, inputs),
                 )
                 .await
             },

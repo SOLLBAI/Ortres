@@ -38,15 +38,19 @@ use crate::auth_transport_security::{
     RemoteTransportPolicy, RequestTransportKind, TransportRequest, classify_request_transport,
     transport_allowed_by_policy,
 };
+use crate::device_eas_account::DEVICE_EAS_ACCOUNT;
+use crate::device_simlock_identity::DEVICE_SIMLOCK_IDENTITY;
 use crate::environment::server_environment::ORCHESTRATION_PROTOCOL_VERSION;
 use crate::methods;
 use crate::peer::rpc::SessionClient;
 use crate::proxy::{AppState, status};
 use crate::request_url::request_url;
-use crate::rpc_call_scopes::required_scopes;
+use crate::rpc_call_scopes::missing_scope;
 use crate::rpc_log::{self, Outcome};
 use crate::server_get_thread_inference_stop;
+use crate::server_list_text_generator_models::LIST_TEXT_GENERATOR_MODELS;
 use crate::server_settings::SettingsClient;
+use crate::settings_secret_value::is_secret_reference;
 use crate::socket_e2ee::{self, ClientSocket, MAX_FRAME_BYTES, ServerIdentity, text_of};
 use crate::vcs_branch::{self, VcsState};
 use crate::without_node::inference_access::STOPS;
@@ -476,11 +480,21 @@ fn take(
     };
     let mut replies = Vec::new();
     for message in &messages {
-        if is_answered(message, session) {
+        // Before anything is said about what this server can do.
+        if let Some((id, missing)) = lacks_scope(message, scopes) {
+            calls.start(message);
+            let refused = failed(id, missing);
+            // An answer to a notification is only logged.
+            if message["isNotification"] == true {
+                calls.log(&refused);
+            } else {
+                replies.push(refused);
+            }
+        } else if is_answered(message, session) {
             calls.start(message);
             replies.extend(session.handle_value(message));
         } else {
-            replies.extend(refuse_request(message, scopes, calls));
+            replies.extend(refuse_request(message, calls));
         }
     }
     replies
@@ -502,13 +516,43 @@ pub fn is_answered(message: &Value, session: &Session) -> bool {
         request["isNotification"] = json!(false);
         return methods::is_local(&request, session);
     }
-    if methods::is_local(message, session) {
+    if methods::is_local(message, session) || names_a_secret(message, session) {
         return true;
     }
     message.get("id").and_then(RequestId::from_value).is_none()
 }
 
-fn refuse_request(message: &Value, scopes: &[String], calls: &Calls) -> Option<FromServer> {
+/// A key can be in a secret provider, which these find without Node: `is_local` leaves that to
+/// Node, so it is asked about the same request with an empty key.
+fn names_a_secret(message: &Value, session: &Session) -> bool {
+    let key = match message["tag"].as_str() {
+        Some(DEVICE_EAS_ACCOUNT) => "/payload/accessToken",
+        Some(DEVICE_SIMLOCK_IDENTITY) => "/payload/agentToken",
+        Some(LIST_TEXT_GENERATOR_MODELS) => "/payload/config/apiKey",
+        _ => return false,
+    };
+    let mut request = message.clone();
+    let Some(secret) = request.pointer_mut(key) else {
+        return false;
+    };
+    if is_secret_reference(secret).is_none() {
+        return false;
+    }
+    *secret = json!("");
+    methods::is_local(&request, session)
+}
+
+/// A request without an id never runs, so its scopes do not matter.
+fn lacks_scope(message: &Value, scopes: &[String]) -> Option<(RequestId, Failure)> {
+    if message["_tag"] != "Request" {
+        return None;
+    }
+    let id = message.get("id").and_then(RequestId::from_value)?;
+    let missing = missing_scope(message["tag"].as_str()?, &message["payload"], scopes)?;
+    Some((id, missing))
+}
+
+fn refuse_request(message: &Value, calls: &Calls) -> Option<FromServer> {
     let tag = message["tag"].as_str().unwrap_or_default();
     let reason = calls.forward_reason(tag);
     rpc_log::record(tag, Outcome::Failed, Some(reason), 0);
@@ -516,15 +560,11 @@ fn refuse_request(message: &Value, scopes: &[String], calls: &Calls) -> Option<F
     if message["isNotification"] == true {
         return None;
     }
-    let needed = required_scopes(tag, &message["payload"]).unwrap_or_default();
-    let missing = needed
-        .iter()
-        .find_map(|scope| methods::require_scope(scopes, scope).err());
-    let failure = match missing {
-        Some(missing) => missing,
-        None if reason == "gate" => without_node(),
+    let failure = if reason == "gate" {
+        without_node()
+    } else {
         // As an older Node says of a method it does not know, which clients expect.
-        None => Failure::Die(json!(format!("Unknown request tag: {tag}"))),
+        Failure::Die(json!(format!("Unknown request tag: {tag}")))
     };
     Some(failed(id, failure))
 }

@@ -432,10 +432,10 @@ impl ProviderAdapterAuth for NodeSignIn {
 }
 
 /// An instance whose agent this process cannot run, and says so.
-struct NotHere {
-    instance_id: String,
-    driver: String,
-    detail: String,
+pub struct NotHere {
+    pub instance_id: String,
+    pub driver: String,
+    pub detail: String,
 }
 
 impl NotHere {

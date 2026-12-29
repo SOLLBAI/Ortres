@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use super::github_api::{encoded, failed, owned};
 use super::provider_api::ProviderMethod;
+use super::provider_call::{each, with_nulls};
 use crate::forge::source_control_github::server_git_hub_pull_request_provider::{
     GitHubPullRequestProvider, ListChangeRequestsAcrossInput, ListChangeRequestsInput,
 };
@@ -16,20 +17,6 @@ use crate::server_pull_request_provider::provider_diff_file_contents::ProviderRe
 use crate::server_pull_request_provider::{
     ProviderCheckReference, ProviderRepositoryNumber, PullRequestProviderError,
 };
-
-fn with_nulls(value: &mut Value, keys: &[&str]) {
-    if let Some(fields) = value.as_object_mut() {
-        for key in keys {
-            fields.entry(*key).or_insert(Value::Null);
-        }
-    }
-}
-
-fn each(value: &mut Value, key: &str, change: impl Fn(&mut Value)) {
-    if let Some(items) = value.get_mut(key).and_then(Value::as_array_mut) {
-        items.iter_mut().for_each(change);
-    }
-}
 
 fn row_nulls(row: &mut Value) {
     with_nulls(row, &["reviewDecision", "checksState"]);

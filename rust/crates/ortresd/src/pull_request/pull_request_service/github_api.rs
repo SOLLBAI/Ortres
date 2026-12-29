@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
+use futures::stream::BoxStream;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -266,6 +267,12 @@ impl PullRequestProviderApi for GitHubApi {
     fn call(&self, method: ProviderMethod, input: Value) -> ProviderAnswer {
         let provider = Arc::clone(&self.provider);
         Box::pin(answer(provider, request_context(), method, input))
+    }
+
+    fn change_request_events(&self, input: Value) -> Option<BoxStream<'static, ()>> {
+        let number = input["number"].as_i64()?;
+        let provider = &self.provider;
+        Some(provider.change_request_events(&request_context(), &repository(&input), number))
     }
 
     fn verifies_credentials(&self) -> bool {

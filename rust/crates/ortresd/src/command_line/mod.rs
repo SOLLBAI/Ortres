@@ -13,11 +13,16 @@ use crate::server_runtime_state::read_live_server_runtime_state;
 use crate::without_node;
 
 mod auth;
+mod browser_setup;
 mod home;
+mod mtls;
 mod pair;
 mod parse;
 mod project;
 mod running_server;
+mod service;
+mod service_launcher;
+mod service_protection;
 mod sign_in;
 mod spec;
 mod status;
@@ -25,6 +30,9 @@ mod status;
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests;
 mod triage;
+mod uninstall;
+
+pub use service_launcher::run_internal;
 
 /// Why a command stopped, for the person who ran it.
 #[derive(Debug, PartialEq, Eq)]
@@ -116,30 +124,48 @@ fn run(invocation: &Invocation, host: &Host) -> Result<i32, Failure> {
         if invocation.path == ["start"] {
             refuse_second_server(invocation, host)?;
         }
-        return Ok(without_node::main(server_arguments(invocation)));
+        return Ok(without_node::main(server_arguments(invocation, host)));
     }
     let runtime = crate::runtime().map_err(|error| error.to_string())?;
     runtime.block_on(async {
         match invocation.path[..] {
             ["auth", ..] => auth::run(invocation, host).await.map(|()| 0),
+            ["browser", "setup"] => browser_setup::run(invocation, host).await.map(|()| 0),
             ["project", _] => project::run(invocation, host).await.map(|()| 0),
             ["pair"] => pair::run(invocation, host).await.map(|()| 0),
+            ["service", "protect"] => service_protection::run(invocation, host).await.map(|()| 0),
+            ["service", _] => service::run(invocation, host).await.map(|()| 0),
             ["status"] => status::run(invocation, host).await.map(|()| 0),
             ["triage"] => triage::run(invocation, host),
+            ["uninstall"] => uninstall::run(invocation, host).await.map(|()| 0),
             _ => Err(Failure::from("This command is not here.".to_owned())),
         }
     })
 }
 
 /// The same as options of `ortresd --without-node`, each in the form that takes no second word.
-fn server_arguments(invocation: &Invocation) -> Vec<String> {
+fn server_arguments(invocation: &Invocation, host: &Host) -> Vec<String> {
     let mut args = vec![without_node::ARGUMENT.to_owned()];
     for (name, values) in &invocation.flags {
-        // `start` makes no project yet.
-        if *name == spec::AUTO_BOOTSTRAP {
-            continue;
-        }
         args.extend(values.iter().map(|value| format!("--{name}={value}")));
+    }
+    let is_serve = invocation.path == ["serve"];
+    let mode = invocation.flag("mode").or(host.variable("ORTRES_MODE"));
+    for (name, variable, for_start) in [
+        (
+            spec::AUTO_BOOTSTRAP,
+            "ORTRES_AUTO_BOOTSTRAP_PROJECT_FROM_CWD",
+            true,
+        ),
+        (spec::NO_BROWSER_NAME, "ORTRES_NO_BROWSER", false),
+    ] {
+        let is_told = invocation.flag(name).is_some() || host.variable(variable).is_some();
+        if is_serve {
+            args.retain(|arg| !arg.starts_with(&format!("--{name}=")));
+            args.push(format!("--{name}={}", !for_start));
+        } else if !is_told && mode != Some("desktop") {
+            args.push(format!("--{name}={for_start}"));
+        }
     }
     if let Some(cwd) = invocation.arguments.first() {
         args.extend(["--".to_owned(), cwd.clone()]);
@@ -147,7 +173,7 @@ fn server_arguments(invocation: &Invocation) -> Vec<String> {
     args
 }
 
-/// `t3` opens the server that runs; what opens a browser is not here, so this only names it.
+/// `t3` opens the server that runs. This only names it.
 fn refuse_second_server(invocation: &Invocation, host: &Host) -> Result<(), Failure> {
     let mode = invocation
         .flag("mode")

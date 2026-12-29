@@ -60,6 +60,8 @@ pub(super) trait TaskThreads: Clone + Send + Sync + 'static {
         cwd: Option<&'a str>,
     ) -> BoxFuture<'a, Result<ResolvedTarget>>;
     fn project<'a>(&'a self, project_id: &'a str) -> BoxFuture<'a, Result<Project>>;
+    /// What reaches the tasks in linked environments. `None` where Node does.
+    fn remote_delegation(&self) -> Option<Arc<RemoteDelegation>>;
 }
 
 impl TaskThreads for OrchestratorMcpService {
@@ -222,6 +224,10 @@ impl TaskThreads for OrchestratorMcpService {
 
     fn project<'a>(&'a self, project_id: &'a str) -> BoxFuture<'a, Result<Project>> {
         Box::pin(self.require_project(project_id))
+    }
+
+    fn remote_delegation(&self) -> Option<Arc<RemoteDelegation>> {
+        remote_delegation::running()
     }
 }
 

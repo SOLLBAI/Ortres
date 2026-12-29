@@ -57,6 +57,15 @@ fn make_instance(
     }
 }
 
+/// `makeInstance` on a server of the caller's.
+pub fn instance_over(
+    host: Arc<dyn SourceControlHost>,
+    server: &HostServices,
+    temp_dir: PathBuf,
+) -> SourceControlDriverInstance {
+    make_instance(services(Arc::clone(&host), server), host, temp_dir)
+}
+
 /// `driver`. `definition` is Azure DevOps's entry in the definition registry.
 pub fn driver(definition: SourceControlDefinition) -> SourceControlDriver {
     define_source_control_driver(SourceControlDriver {

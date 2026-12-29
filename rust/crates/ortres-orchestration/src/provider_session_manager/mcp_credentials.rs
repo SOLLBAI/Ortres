@@ -323,7 +323,7 @@ impl Manager {
         let app_thread = self.get_thread(thread_id).await.ok();
         CredentialNeeds {
             capabilities: [
-                ("preview", Some(access.browser)),
+                ("preview", Some(access.browser && !self.without_browser)),
                 ("device", Some(access.device)),
                 ("background-wait", has_tool("supportsBackgroundWait")),
                 (

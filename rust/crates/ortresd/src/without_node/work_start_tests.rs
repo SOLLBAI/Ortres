@@ -19,8 +19,9 @@ use tokio::sync::watch;
 use super::super::acp_registry_answers::agent_tests::write_recorded_agent;
 use super::super::acp_registry_catalog::{AgentRuntimes, Catalog};
 use super::super::options::Mode;
+use super::super::provider_services::scan_directory;
 use super::super::threads::{self, Home};
-use super::super::{facts, make_coordinator, own_settings, prepare_home, serve};
+use super::super::{facts, make_coordinator, native_events, own_settings, prepare_home, serve};
 use super::*;
 use crate::acp_registry_host::tests::test_process_host;
 use crate::acp_registry_management::tests::node_program;
@@ -30,6 +31,7 @@ use crate::orchestrator_runtime::takeover_rpc::Alone;
 use crate::project::project_service::ProjectCreateInput;
 use crate::provider::built_in_drivers::tests::{acp_agent_on, no_name, registry};
 use crate::provider::drivers::antigravity_driver::driver_tests::{Fixture, soon};
+use crate::provider::provider_instance_registry::Scope;
 use crate::server_settings_codec::patch::decode_server_patch;
 use crate::server_update_settings::Update;
 use crate::watch_directory_replacements::AbortOnDrop;
@@ -172,6 +174,45 @@ async fn closes_the_sessions_of_an_instance<Asked>(
     }
 }
 
+async fn scans_the_project_of_a_removed_worktree(threads: &RunningThreads, base_dir: &Path) {
+    let worktree = base_dir.join("worktrees").join("plain").join("removed");
+    let worktree = text(&worktree).unwrap();
+    assert_eq!(scan_directory(worktree.to_owned()).await, worktree);
+    let create = json!({
+        "type": "thread.create",
+        "createdBy": "user",
+        "creationSource": "web",
+        "commandId": "create-removed",
+        "threadId": "removed",
+        "projectId": "plain",
+        "title": "Removed",
+        "modelSelection": { "instanceId": "lab", "model": "default" },
+        "runtimeMode": "full-access",
+        "interactionMode": "default",
+        "branch": "ortres/removed",
+        "worktreePath": worktree,
+    });
+    threads.runtime.threads.dispatch(&create).await.unwrap();
+    let project = threads.projects.get_by_id("plain", false).await;
+    let root = project.unwrap().unwrap().workspace_root;
+    assert_eq!(scan_directory(worktree.to_owned()).await, root);
+}
+
+/// What the agent of [`closes_the_sessions_of_an_instance`] was asked.
+async fn logs_what_the_agent_was_asked(state_dir: &Path, providers: Scope) {
+    let path = state_dir.join("logs/provider/events.thread.log");
+    // What an agent tells is on its way to the log for a while.
+    soon(async {
+        while !path.exists() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    providers.close().await;
+    let written = std::fs::read_to_string(path).unwrap();
+    assert!(written.contains(r#""method":"initialize""#), "{written}");
+}
+
 async fn walk(home: &Path) {
     let options = Options {
         mode: Mode::Web,
@@ -183,12 +224,16 @@ async fn walk(home: &Path) {
         static_dir: None,
         mtls: None,
         tailscale_serve_port: None,
+        bootstraps_project: false,
+        opens_browser: false,
         log_level: tracing::level_filters::LevelFilter::OFF,
         desktop_bootstrap: None,
     };
     let mut held = None;
     let listen = prepare_home(&options, &mut held).await.unwrap();
     ortres_fs::collation::sort_alone(&listen.collation_locale);
+    let logging = Scope::default();
+    native_events::start(Path::new(&listen.state_dir), &logging).await;
     let mut prepared = crate::prepare().await.unwrap();
     let (registered, registration) = watch::channel(None);
     let catalog = Arc::new(Catalog::new(&options.base_dir).unwrap());
@@ -263,6 +308,7 @@ async fn walk(home: &Path) {
         cwd: &options.cwd,
         migration_head: LATEST_MIGRATION_ID,
     };
+    assert_eq!(scan_directory("/work".to_owned()).await, "/work");
     let _instances = threads::start(running, &node, &providers, alone)
         .await
         .unwrap();
@@ -294,7 +340,9 @@ async fn walk(home: &Path) {
         threads.projects.create(project).await.unwrap();
     }
     if program.is_some() {
+        scans_the_project_of_a_removed_worktree(&threads, &options.base_dir).await;
         closes_the_sessions_of_an_instance(&threads, &home.join("plain"), &ask).await;
+        logs_what_the_agent_was_asked(Path::new(&listen.state_dir), logging).await;
     } else {
         eprintln!("SKIPPED: an open session needs node");
     }

@@ -301,7 +301,7 @@ async fn closes_the_device_where_it_is_open() {
 }
 
 #[tokio::test]
-async fn screenshots_the_last_opened_device_and_leaves_failures_to_node() {
+async fn screenshots_the_last_opened_device_and_words_its_failures() {
     let mut png = vec![0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13];
     png.extend(b"IHDR");
     png.extend([0, 0, 1, 2, 0, 0, 0, 7, 0xff]);
@@ -336,8 +336,45 @@ async fn screenshots_the_last_opened_device_and_leaves_failures_to_node() {
 
     let failure = json!({ "_tag": "DeviceNotFoundError", "hostId": "cloud", "deviceId": "far" });
     let failing = devices.failing("screenshot", Failure::Fail(failure));
-    let outcome = failing.call_tool(Tool::Screenshot, json!({})).await;
-    assert!(matches!(outcome, ToolOutcome::ToNode));
+    let rejected = json!({ "_tag": "DeviceOperationError", "operation": "screenshot", "reason": "hub_rejected", "hostId": "cloud", "deviceId": "far" });
+    let rejecting = fake([]).failing("screenshot", Failure::Fail(rejected));
+    let mut closed = state();
+    closed["sessions"] = json!([]);
+    for (devices, tag, said) in [
+        (
+            failing,
+            "DeviceNotFoundError",
+            "Device far was not found on host cloud.",
+        ),
+        (
+            rejecting,
+            "DeviceOperationError",
+            "device_open if it needs to be reopened.",
+        ),
+        (
+            fake([("state", closed)]),
+            "DeviceToolUnavailableError",
+            "No device is open in this thread. Call device_open first.",
+        ),
+    ] {
+        let outcome = devices.call_tool(Tool::Screenshot, json!({})).await;
+        let ToolOutcome::ContentError {
+            content,
+            structured,
+        } = outcome
+        else {
+            panic!("no failure: {tag}");
+        };
+        let error = &structured["error"];
+        assert_eq!(error["_tag"], tag);
+        assert_eq!(error["operation"], "screenshot");
+        assert_eq!(error["failureCount"], 1);
+        assert_eq!(error["message"], content[0]["text"]);
+        assert!(
+            error["message"].as_str().unwrap().ends_with(said),
+            "{error}"
+        );
+    }
 }
 
 #[test]

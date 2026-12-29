@@ -151,7 +151,7 @@ impl Server {
             _ => {
                 let keys = checkout.keys_now(&asked, remote).await;
                 git.keys = Some((remote.cloned(), keys.clone()));
-                lookups.keep_git_state(cwd, branch, epoch, git);
+                lookups.keep_git_state(cwd, branch, epoch, git.clone());
                 keys
             }
         };
@@ -161,7 +161,11 @@ impl Server {
         }
         if lookup.head.keys != now {
             lookup = lookups.look_up(&checkout, &asked, Refresh::Found).await?;
-            let now = checkout.keys_now(&asked, remote_of(&asked, &lookup)).await;
+            let remote = remote_of(&asked, &lookup);
+            let now = checkout.keys_now(&asked, remote).await;
+            // Otherwise every lookup until the old keys expire would ask the host twice.
+            git.keys = Some((remote.cloned(), now.clone()));
+            lookups.keep_git_state(cwd, branch, epoch, git);
             if lookup.head.keys != now {
                 let detail =
                     format!("Repository identity for {branch} changed during pull request lookup.");

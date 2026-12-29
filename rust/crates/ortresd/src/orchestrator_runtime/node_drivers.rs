@@ -23,6 +23,9 @@ use ortres_provider::provider_grok::server_adapter::make_grok_acp_adapter_flavor
 use ortres_provider::provider_grok::settings::GrokSettings;
 use ortres_provider::provider_kiro::server_adapter::apply_kiro_agent::create_kiro_adapter_v2;
 use ortres_provider::provider_kiro::settings::KiroSettings;
+use ortres_provider::provider_noname::server_adapter::create_no_name_adapter_v2;
+use ortres_provider::provider_noname::server_status::NONAME_DRIVER_KIND;
+use ortres_provider::provider_noname::settings::NoNameSettings;
 use ortres_provider::provider_omp::server::{OMP_FLAVOR, decode_omp_settings};
 use ortres_provider::provider_opencode::server_adapter::active_open_code_turn::OPENCODE_FLAVOR;
 use ortres_provider::provider_opencode::server_adapter::input_provider_session_id::OpenCodeAdapterV2DriverServices;
@@ -77,7 +80,8 @@ pub struct NodeDriversInput {
     pub id_allocator: Arc<IdAllocatorV2>,
 }
 
-pub fn make_adapters(input: NodeDriversInput) -> [(String, MakeAdapter); 9] {
+pub fn make_adapters(input: NodeDriversInput) -> Vec<(String, MakeAdapter)> {
+    let answers_here = input.node.answers_here();
     let shared = Arc::new(Shared {
         input,
         runtime: OnceCell::new(),
@@ -89,7 +93,7 @@ pub fn make_adapters(input: NodeDriversInput) -> [(String, MakeAdapter); 9] {
         let make = kept(move |input| make(Arc::clone(&shared), input));
         (kind.to_owned(), make)
     };
-    [
+    let mut made = vec![
         driver("opencode", |shared, input| open_code(shared, input).boxed()),
         driver("kiro", |shared, input| make_kiro(shared, input).boxed()),
         driver("grok", |shared, input| make_grok(shared, input).boxed()),
@@ -118,7 +122,14 @@ pub fn make_adapters(input: NodeDriversInput) -> [(String, MakeAdapter); 9] {
         driver("antigravity", |shared, input| {
             async move { make_antigravity(&shared.input, input.instance_id).await }.boxed()
         }),
-    ]
+    ];
+    // Node keeps the threads while a No Name instance is on, and does not send how to start one.
+    if answers_here {
+        made.push(driver(NONAME_DRIVER_KIND, |shared, input| {
+            make_no_name(shared, input).boxed()
+        }));
+    }
+    made
 }
 
 struct Shared {
@@ -196,6 +207,13 @@ async fn make_kiro(shared: Arc<Shared>, input: Input) -> Result<Adapter, String>
     });
     Ok(Arc::new(
         create_kiro_adapter_v2(&input, default_model, services).await,
+    ))
+}
+
+async fn make_no_name(shared: Arc<Shared>, input: Input) -> Result<Adapter, String> {
+    let input = with_config::<NoNameSettings>(input, decode_config)?;
+    Ok(Arc::new(
+        create_no_name_adapter_v2(&input, &shared.input.acp).await,
     ))
 }
 

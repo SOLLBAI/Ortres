@@ -73,6 +73,7 @@ Var Tries
   !insertmacro FailIfInUse "${FOLDER}" "server\t3.exe"
   !insertmacro FailIfInUse "${FOLDER}" "agent-host\m3-agent-host.exe"
   !insertmacro FailIfInUse "${FOLDER}" "acp-mcp-bridge\t3-acp-mcp-bridge.exe"
+  !insertmacro FailIfInUse "${FOLDER}" "resource-monitor\t3-resource-monitor.exe"
 !macroend
 
 Function .onInit

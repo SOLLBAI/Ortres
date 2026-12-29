@@ -11,6 +11,11 @@
 //! and it registers MCP servers with `setMcpServers` after `initialize`, so `--mcp-config` is never
 //! built here either.
 
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::Read as _;
+use std::path::Path;
+
 use ortres_shared::host_process;
 use ortres_shared::shell::resolve_command_path_on;
 use serde::{Deserialize, Deserializer};
@@ -21,6 +26,10 @@ pub const CLAUDE_AGENT_SDK_VERSION: &str = "0.3.321";
 
 /// What runs a Claude Code that is a script.
 const NODE: &str = "node";
+/// As much of a first line as Linux reads.
+const MAX_FIRST_LINE: u64 = 256;
+/// The scripts that npm and pnpm write to start a program are far shorter.
+const MAX_SHIM: u64 = 16 * 1024;
 
 /// The first argv entries of every launch.
 const BASE_ARGS: [&str; 5] = [
@@ -192,16 +201,84 @@ pub enum ClaudeLaunchError {
 }
 
 impl ClaudeLaunch {
-    /// Fails if this starts a script and the environment's PATH has no Node for it.
-    pub fn with_its_node(self) -> Result<Self, ClaudeLaunchError> {
+    /// Fails if `program`, the Claude Code that this starts, is a script and the environment has no
+    /// Node for it.
+    pub fn with_its_node(self, program: &str) -> Result<Self, ClaudeLaunchError> {
         let has_path = |(name, _): &(String, String)| name.eq_ignore_ascii_case("PATH");
-        if self.command == NODE && self.env.iter().any(has_path) {
-            let env = self.env.iter().cloned().collect();
-            resolve_command_path_on(host_process::platform(), NODE, &env)
-                .ok_or(ClaudeLaunchError::NodeMissing)?;
+        if !self.env.iter().any(has_path) {
+            return Ok(self);
         }
-        Ok(self)
+        let env: HashMap<_, _> = self.env.iter().cloned().collect();
+        let find = |command: &str| resolve_command_path_on(host_process::platform(), command, &env);
+        let missing = if self.command == NODE {
+            find(NODE).is_none()
+        } else {
+            is_native_binary(program) && lacks_its_node(program, &env)
+        };
+        if missing {
+            Err(ClaudeLaunchError::NodeMissing)
+        } else {
+            Ok(self)
+        }
     }
+}
+
+/// Whether `program` is a script that runs in Node, and `env` has no Node for it.
+pub fn lacks_its_node(program: &str, env: &HashMap<String, String>) -> bool {
+    let find = |command: &str| resolve_command_path_on(host_process::platform(), command, env);
+    let path = find(program);
+    let node = path.and_then(|path| node_of_script(&path).or_else(|| node_of_shim(&path)));
+    node.is_some_and(|node| find(&node).is_none())
+}
+
+/// The Node on PATH, if the file at `path` is what npm or pnpm writes to start a script and there
+/// is no Node beside it. Any other script may find a Node by itself.
+fn node_of_shim(path: &str) -> Option<String> {
+    let path = Path::new(path);
+    let is_batch =
+        (path.extension()).is_some_and(|extension| extension.eq_ignore_ascii_case("cmd"));
+    let mut start = Vec::new();
+    let file = File::open(path).ok()?;
+    file.take(MAX_SHIM).read_to_end(&mut start).ok()?;
+    let shim = String::from_utf8_lossy(&start);
+    let has_line = |start: &str| {
+        shim.lines()
+            .any(|line| line.trim_start().starts_with(start))
+    };
+    let (runs_node, beside) = if is_batch {
+        let of_pnpm = shim.contains(r#""%~dp0\node.exe""#) && has_line("node ");
+        let of_npm = shim.contains(r#"SET "_prog=node""#);
+        (of_npm || of_pnpm, "node.exe")
+    } else {
+        let looks_beside = shim.contains(r#"[ -x "$basedir/node" ]"#);
+        let runs_node = shim.starts_with("#!/bin/sh") && looks_beside && has_line("exec node ");
+        (runs_node, NODE)
+    };
+    // The folder of the shim itself, not that of a link to it.
+    let shim_path = path.canonicalize().ok()?;
+    let has_own = shim_path.with_file_name(beside).is_file();
+    (runs_node && !has_own).then(|| NODE.to_owned())
+}
+
+/// The Node that the first line of the file at `path` starts it with, as a command or a path.
+fn node_of_script(path: &str) -> Option<String> {
+    let mut start = Vec::new();
+    let file = File::open(path).ok()?;
+    file.take(MAX_FIRST_LINE).read_to_end(&mut start).ok()?;
+    let script = start.strip_prefix(b"#!")?;
+    let line = script.split(|byte| *byte == b'\n').next()?;
+    let line = String::from_utf8_lossy(line);
+    let mut words = line.split_ascii_whitespace();
+    let mut program = words.next()?;
+    if file_name(program) == "env" {
+        // Past its flags and the variables that it sets.
+        program = words.find(|word| !word.starts_with('-') && !word.contains('='))?;
+    }
+    matches!(file_name(program), "node" | "nodejs").then(|| program.to_owned())
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
 }
 
 /// `query()` up to the spawn and the first `initialize` write.

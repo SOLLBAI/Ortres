@@ -504,6 +504,8 @@ node scripts/rust-texts-without-node-golden.ts ../../rust/fixtures/golden/texts_
 `node.json` holds which saves of a team's workflow Node refuses, the origin of the webhook URLs, the
 projects of clones over the real project service, and what the scheduled tasks do over restarts, two
 servers on one database and a changed clock. The recorder makes the threads and the time.
+In `unreadable.next` Node saves a text that is no team document over a team at work; ortresd without
+Node refuses that one on purpose.
 `without_node::work_*::tests` and `scheduled_task_service::tests::without_node` in ortresd repeat
 them. Record it again from `apps/server` with:
 
@@ -558,9 +560,11 @@ node scripts/rust-mcp-oauth-golden.ts ../../rust/fixtures/golden/mcp_oauth/node.
 
 `node.json` holds what the real `t3` commands print, each run in a temporary home: `parsed` the help
 and what Node says of command lines it refuses, `steps` the `auth` and `project` commands one after
-the other without a server, `pair` with a made-up server that only says what it is, and `triage`
-where no agent is installed. `$` stands for the folder, `<id>`, `<time>` and `<token>` for what
-differs from run to run. The status is not recorded, as it shows the service of the machine.
+the other without a server, `connectDevices` the list of made-up Ortres Connect devices, `pair` with
+a made-up server that only says what it is, and `triage` where no agent is installed. `$` stands for
+the folder, `<id>`, `<time>`, `<token>`, `<client>`, `<serial>`, `<sha256>` and `<sans>` for what
+differs from run to run or names the machine. The status is not recorded, as it shows the service of
+the machine.
 `command_line` in ortresd repeats them. Recording takes about two minutes, from `apps/server` with:
 
 ```sh
@@ -597,4 +601,38 @@ it again from `apps/server` with:
 
 ```sh
 node scripts/rust-agent-device-launcher-golden.ts
+```
+
+## `document_text`
+
+`node.json` holds the text that the real worker of `DocumentText.ts` extracts from made-up notebooks,
+null where it rejects one. Notebooks that reach a limit are recorded by their length, start and end.
+`provider::document_text::notebook::tests` in ortresd repeats them. Record it again from
+`apps/server` with:
+
+```sh
+node scripts/rust-document-text-golden.ts ../../rust/fixtures/golden/document_text/node.json
+```
+
+## `pull_request_hosts`
+
+`pull_request_hosts/<kind>.json` holds what a forge's real pull request provider answers over a
+made-up host, with every command it ran. From `apps/server`:
+
+```sh
+node scripts/rust-pull-request-host-golden.ts gitlab ../../rust/fixtures/golden/pull_request_hosts/gitlab.json
+```
+
+A further forge is a file in `apps/server/scripts/rust-pull-request-hosts/`, an adapter registered in
+`forge_adapters.rs`, and its kind in `RECORDED` of `forge_adapters_tests.rs`.
+
+## `cursor_usage`
+
+`node.json` holds what the real reader of Cursor account usage (`accountUsage.ts`) makes of made-up
+accounts that a fake HTTP client answers for: the first and last records, a digest of all of them,
+and the requests of a read that succeeded. `server_account_usage_tests.rs` in ortres-provider
+answers the same over a local server. No request leaves the machine. From `apps/server`:
+
+```sh
+node scripts/rust-cursor-usage-golden.ts
 ```

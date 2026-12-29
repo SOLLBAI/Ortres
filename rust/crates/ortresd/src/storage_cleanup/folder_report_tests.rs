@@ -14,9 +14,12 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
 use super::folder_tests::*;
-use super::service::{CleanupConfig, StartSources};
+#[cfg(unix)]
+use super::service::CleanupConfig;
+use super::service::StartSources;
 use super::testkit::*;
 use super::{Counts, DAY_MS, Kind, Outcome, Report, ReportEntry, Trigger};
+#[cfg(target_os = "linux")]
 use crate::git_execute::{GitRun, execute_git};
 use crate::workspace::workspace_lease::with_workspace_lease;
 
@@ -770,6 +773,7 @@ async fn keeps_tracked_edits_that_git_status_hides() {
     }
 }
 
+#[cfg(target_os = "linux")]
 async fn git_with_input(cwd: &str, args: &[&str], input: &str) -> String {
     let args = args.iter().map(|arg| (*arg).to_owned()).collect();
     let mut run = GitRun::new("cleanup-test", cwd, args);

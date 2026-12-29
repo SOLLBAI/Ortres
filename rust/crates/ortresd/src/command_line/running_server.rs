@@ -34,6 +34,18 @@ impl From<Failure> for Failed {
     }
 }
 
+/// For the server at `origin`, with the certificate that a server with mutual TLS asks for.
+pub fn http_client(home: &Home, origin: &str) -> Result<reqwest::Client, String> {
+    if origin.starts_with("https://") {
+        let folder = home.state_dir.join("mtls");
+        if let Some(client) = create_local_cli_mtls_fetch(&folder.to_string_lossy())? {
+            return Ok(client);
+        }
+    }
+    let client = reqwest::Client::builder().no_proxy().build();
+    client.map_err(|error| error.to_string())
+}
+
 /// Signed in to the server at `origin` for one change. No `Debug`, for its token.
 pub struct ServerClient {
     origin: String,
@@ -49,20 +61,7 @@ impl ServerClient {
         origin: &str,
         scopes: &[&str],
     ) -> Result<Self, Failure> {
-        let failure = |error: String| Failure::from(error);
-        let certified = if origin.starts_with("https://") {
-            let folder = home.state_dir.join("mtls");
-            create_local_cli_mtls_fetch(&folder.to_string_lossy()).map_err(failure)?
-        } else {
-            None
-        };
-        let http = match certified {
-            Some(client) => client,
-            None => reqwest::Client::builder()
-                .no_proxy()
-                .build()
-                .map_err(|error| error.to_string())?,
-        };
+        let http = http_client(home, origin)?;
         let session = sign_in
             .call(CliCall::IssueSession {
                 scopes: scopes.iter().map(|scope| (*scope).to_owned()).collect(),

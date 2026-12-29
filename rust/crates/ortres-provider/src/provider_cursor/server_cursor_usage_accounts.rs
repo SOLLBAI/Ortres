@@ -10,10 +10,12 @@
 //! key uses the `sha2` crate.
 
 use std::collections::HashMap;
+use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use futures::StreamExt;
+use futures::future::{BoxFuture, Shared};
+use futures::{FutureExt, StreamExt};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -81,6 +83,9 @@ struct UsageState {
     fetch_spans: HashMap<String, f64>,
 }
 
+/// Ends when the refresh does, for everyone who waits for it.
+type Refresh = Shared<BoxFuture<'static, ()>>;
+
 type StoredKeyReader = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 /// `CursorUsageAccounts` (`Context.Service`): scan + awaitPersisted.
@@ -91,7 +96,7 @@ pub struct CursorUsageAccounts {
     loaded: Arc<tokio::sync::OnceCell<()>>,
     persist_lock: Arc<tokio::sync::Mutex<()>>,
     refresh_lock: Arc<tokio::sync::Semaphore>,
-    refreshes: Arc<Mutex<HashMap<String, Arc<tokio::sync::OnceCell<()>>>>>,
+    refreshes: Arc<Mutex<HashMap<String, Refresh>>>,
     pending_persists: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>>,
     read_stored_key: StoredKeyReader,
 }
@@ -185,6 +190,7 @@ impl CursorUsageAccounts {
             this.persist().await;
         });
         if let Ok(mut pending) = self.pending_persists.lock() {
+            pending.retain(|write| !write.is_finished());
             pending.push(handle);
         }
     }
@@ -339,36 +345,38 @@ impl CursorUsageAccounts {
         credential_key: String,
         retention_start_ms: f64,
         now_ms: f64,
-    ) -> Arc<tokio::sync::OnceCell<()>> {
-        {
-            let Ok(refreshes) = self.refreshes.lock() else {
-                return Arc::new(tokio::sync::OnceCell::new());
-            };
-            if let Some(current) = refreshes.get(&credential_key) {
-                return Arc::clone(current);
-            }
-        }
-        let done = Arc::new(tokio::sync::OnceCell::new());
-        if let Ok(mut refreshes) = self.refreshes.lock() {
-            if let Some(current) = refreshes.get(&credential_key) {
-                return Arc::clone(current);
-            }
-            refreshes.insert(credential_key.clone(), Arc::clone(&done));
+    ) -> Refresh {
+        let Ok(mut refreshes) = self.refreshes.lock() else {
+            return futures::future::ready(()).boxed().shared();
+        };
+        if let Some(current) = refreshes.get(&credential_key) {
+            return current.clone();
         }
         let this = self.clone_handle();
-        let refreshes = Arc::clone(&self.refreshes);
-        let key_for_task = credential_key.clone();
-        let done_for_task = Arc::clone(&done);
+        let key = credential_key.clone();
         // Detached: a departing client must not cancel a fetch later reads reuse.
-        tokio::spawn(async move {
-            this.refresh_account(credential, &key_for_task, retention_start_ms, now_ms)
-                .await;
-            if let Ok(mut guard) = refreshes.lock() {
-                guard.remove(&key_for_task);
+        let running = tokio::spawn(async move {
+            let refresh = this.refresh_account(credential, &key, retention_start_ms, now_ms);
+            let ended = AssertUnwindSafe(refresh).catch_unwind().await;
+            if ended.is_err()
+                && let Ok(mut state) = this.state.lock()
+            {
+                let error = Some(CURSOR_ACCOUNT_READ_ERROR.to_string());
+                state.failures.insert(
+                    key.clone(),
+                    FailureRecord {
+                        at_ms: now_ms,
+                        error,
+                    },
+                );
             }
-            let _ = done_for_task.get_or_init(|| async {}).await;
+            if let Ok(mut refreshes) = this.refreshes.lock() {
+                refreshes.remove(&key);
+            }
         });
-        done
+        let refresh = running.map(|_| ()).boxed().shared();
+        refreshes.insert(credential_key, refresh.clone());
+        refresh
     }
 
     async fn account_source(
@@ -403,7 +411,7 @@ impl CursorUsageAccounts {
                 now_ms,
             );
             if await_refresh {
-                let _ = refresh.get_or_init(|| async {}).await;
+                refresh.await;
                 let (still_fresh, still_failing) = match self.state.lock() {
                     Ok(state) => (
                         is_cursor_cache_fresh(
@@ -422,7 +430,7 @@ impl CursorUsageAccounts {
                         retention_start_ms,
                         now_ms,
                     );
-                    let _ = retry.get_or_init(|| async {}).await;
+                    retry.await;
                 }
             } else {
                 refreshing = true;
@@ -665,6 +673,54 @@ mod tests {
             )
             .await;
         assert!(scans.is_empty());
+    }
+
+    struct SlowReader(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl CursorAccountReader for SlowReader {
+        fn read<'a>(
+            &'a self,
+            _credential: &'a CursorCredentialSource,
+            _since_ms: f64,
+            _until_ms: f64,
+        ) -> CursorAccountReadFuture<'a> {
+            Box::pin(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                CursorAccountUsageReadResult {
+                    account_key: Some("account".to_string()),
+                    ..CursorAccountUsageReadResult::default()
+                }
+            })
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_awaited_scan_waits_for_the_refresh_already_running() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let accounts = CursorUsageAccounts::make(
+            directory.path().to_string_lossy().into_owned(),
+            Arc::new(SlowReader(Arc::clone(&reads))),
+            Arc::new(|_| Some("stored-key".to_string())),
+        );
+        let input = |await_refresh| ScanInput {
+            instances: vec![UsageInstanceInput {
+                instance_id: "cursor".to_string(),
+                environment: HashMap::new(),
+            }],
+            window_start_ms: 0.0,
+            retention_cutoff_ms: 0.0,
+            await_refresh,
+        };
+        let started = accounts.scan(&input(false), 1_000_000.0).await;
+        assert_eq!(started[0].refreshing, Some(true));
+        assert_eq!(started[0].dir, "cursor-account");
+        let waited = accounts.scan(&input(true), 1_000_000.0).await;
+        assert_eq!(waited[0].status.as_deref(), Some("ok"));
+        assert_eq!(waited[0].dir, "cursor-account:account");
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+        accounts.await_persisted().await;
     }
 
     #[tokio::test]

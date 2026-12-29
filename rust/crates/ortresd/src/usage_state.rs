@@ -8,10 +8,11 @@ use crate::usage_scan_cache::{
     CachedFile, LEGACY_SCAN_CACHE_FILE_NAMES, SCAN_CACHE_FILE_NAME, ScanCacheFormats,
     decode_scan_cache, make_scan_cache_writer,
 };
+use ortres_provider::provider_cursor::server_cursor_usage_accounts::CursorUsageAccounts;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 /// The name must not start like Node's, whose cleanup removes folders by prefix.
 pub const OWN_CACHE_FILE_NAME: &str = "ortresd-usage-scan-cache-v17.json";
@@ -204,6 +205,8 @@ pub struct UsageState {
     /// Held by a scan that reads transcripts, so no source is read twice at once.
     pub scan: Mutex<()>,
     persisting: Mutex<()>,
+    /// What a server without Node has read of Cursor's accounts.
+    pub cursor: OnceLock<CursorUsageAccounts>,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

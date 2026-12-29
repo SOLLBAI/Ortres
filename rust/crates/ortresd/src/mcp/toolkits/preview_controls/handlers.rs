@@ -80,6 +80,7 @@ struct Controls<'a> {
     threads: &'a dyn ThreadAccessReads,
     broker: &'a PreviewAutomationBroker,
     manager: PreviewManager,
+    without_node: bool,
 }
 
 async fn run(call: ToolCall, decode: fn(&Map<String, Value>) -> Option<Input>) -> ToolOutcome {
@@ -96,11 +97,19 @@ async fn run(call: ToolCall, decode: fn(&Map<String, Value>) -> Option<Input>) -
         threads: &*running.runtime.threads,
         broker: &broker,
         manager,
+        without_node: call.host.node.answers_here(),
     };
     controls.answer(input).await
 }
 
 impl Controls<'_> {
+    async fn admit(
+        &self,
+        access: Access<'static>,
+    ) -> Result<McpThreadInvocationScope<'_>, Refused> {
+        admit(access, self.scope, self.threads, self.without_node).await
+    }
+
     async fn answer(&self, input: Input) -> ToolOutcome {
         let answer = match input {
             Input::List { cursor, limit } => self.list(cursor, limit).await,
@@ -113,7 +122,7 @@ impl Controls<'_> {
     }
 
     async fn list(&self, cursor: usize, limit: usize) -> Result<Value, Refused> {
-        let scope = admit(Access::ReadsAsCaller, self.scope, self.threads).await?;
+        let scope = self.admit(Access::ReadsAsCaller).await?;
         let listed = self.manager.list(PreviewListInput {
             thread_id: scope.thread.thread_id.clone(),
         });
@@ -128,7 +137,7 @@ impl Controls<'_> {
     }
 
     async fn close(&self, tab_id: String) -> Result<Value, Refused> {
-        let scope = admit(Access::ActsAsCaller, self.scope, self.threads).await?;
+        let scope = self.admit(Access::ActsAsCaller).await?;
         let thread_id = scope.thread.thread_id.clone();
         let listed = self.manager.list(PreviewListInput {
             thread_id: thread_id.clone(),

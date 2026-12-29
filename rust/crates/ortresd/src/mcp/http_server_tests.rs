@@ -188,6 +188,23 @@ impl Door {
         }
     }
 
+    /// Of a server without Node.
+    fn alone() -> Self {
+        let door = Self::new();
+        door.endpoint
+            .host
+            .node
+            .answer_here(Box::new(|tag, payload| {
+                let answer = match tag {
+                    "mcpCaller" => caller(payload["headers"]["authorization"].as_str()),
+                    "orchestrationSettings" => json!({ "defaultTheme": "scenario-look" }),
+                    other => panic!("{other}"),
+                };
+                Some(Box::pin(std::future::ready(Ok(answer))))
+            }));
+        door
+    }
+
     async fn serve(
         &self,
         method: Method,
@@ -855,6 +872,65 @@ async fn hands_what_only_node_can_answer_to_one_session_there() {
         body: String::new(),
     };
     assert_eq!(*door.got.lock().unwrap(), [ended]);
+}
+
+#[tokio::test]
+async fn without_node_a_call_that_no_tool_took_is_answered_in_words() {
+    let door = Door::alone();
+    let session = door.open("Bearer agent", "initialize").await;
+    let read = |id: u64, arguments: Value| call(json!(id), "t3_theme_read", arguments);
+    for (step, message) in [
+        (
+            "deferred.search.tooLong",
+            search(json!(4), &"x".repeat(501)),
+        ),
+        ("theme.read.badId", read(10, json!({ "themeId": "No!" }))),
+        ("theme.read.badType", read(11, json!({ "themeId": 7 }))),
+        ("theme.read.arrayArguments", read(13, json!([]))),
+        (
+            "tool.noName",
+            request(json!(19), "tools/call", Some(json!({}))),
+        ),
+    ] {
+        session.answers(step, message).await;
+    }
+    let said = async |message: Value| -> Value {
+        let (answer, forwarded) = session.post(&[], &message.to_string(), &unasked()).await;
+        assert!(!forwarded, "{message}");
+        assert_eq!(answer.status, 200, "{message}");
+        serde_json::from_str(&answer.body).unwrap()
+    };
+    let refused = said(call(
+        json!(1),
+        "html_render",
+        json!({ "title": "Report", "html": "<p>Hi</p>" }),
+    ))
+    .await;
+    assert_eq!(refused["error"]["code"], INVALID_PARAMS);
+    assert_eq!(
+        refused["error"]["message"],
+        "Invalid parameters for tool 'html_render': Missing key\n  at [\"height\"]"
+    );
+    // No threads run in this test, so the tool has nothing to work with.
+    let failed = said(call(json!(2), "t3_thread_list", json!({}))).await;
+    assert_eq!(failed["result"]["isError"], true);
+    let text = failed["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("t3_thread_list could not run"), "{text}");
+    // As the caller's `linkedEnvironments` is off.
+    let elsewhere = json!({ "environmentId": "environment-2" });
+    let failed = said(call(json!(3), "t3_thread_list", elsewhere)).await;
+    let text = failed["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("Linked environments is off"), "{text}");
+
+    let (parse, _) = session.post(&[], "{", &unasked()).await;
+    assert!(parse.body.contains("Parse error"), "{parse:?}");
+    let stranger = Client {
+        door: &door,
+        bearer: "Bearer agent",
+        id: "unknown".to_owned(),
+    };
+    let (gone, forwarded) = stranger.post(&[], "{}", &unasked()).await;
+    assert_eq!((gone.status, forwarded), (404, false));
 }
 
 #[tokio::test]

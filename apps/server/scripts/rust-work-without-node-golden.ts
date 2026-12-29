@@ -204,24 +204,74 @@ const refusals: ReadonlyArray<readonly [string, unknown, unknown, Shells]> = [
       ] as const,
   ),
 ];
-const text = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value));
-const recordRefusals = Effect.forEach(refusals, ([name, before, after, shells]) => {
-  // JSON has no negative zero, which a client's own text can hold.
-  const next = name === "negativeZero" ? text(after).replaceAll('"x":0', '"x":-0') : text(after);
-  return workflowWriteRefusal(text(before), next).pipe(
-    Effect.provide(
-      Layer.mock(ThreadManagementService.ThreadManagementService)({
-        getThreadShell: (threadId) => Effect.succeed((shells[threadId] ?? null) as never),
-      }),
-    ),
-    Effect.map((refusal) => ({
-      name,
-      payload: { stored: text(before), next },
-      shells,
-      answer: refusal,
-    })),
-  );
+/** What a document can lack and Node still reads: only the four lists are certain. */
+const sparse = (hand: Json = {}, more: Json = {}): Json => ({
+  agents: [
+    { id: "m", name: "lead", groupId: "team-1" },
+    { id: "w", name: "hand", groupId: "team-1", threadId: "thread-w", ...hand },
+  ],
+  edges: [{ source: "m", target: "w", kind: "delegation", condition: "" }],
+  groups: [{ id: "team-1" }],
+  tasks: [],
+  ...more,
 });
+const oddLink = (kind: string) => ({ edges: [{ source: "m", target: "w", kind }] });
+const sparseRefusals: typeof refusals = [
+  ["sparse.idle", sparse(), sparse({ x: 5 }), {}],
+  ["sparse.running", sparse({ status: "running" }), sparse({ x: 5 }), {}],
+  ["sparse.same", sparse({ status: "running" }), sparse(), {}],
+  ["sparse.live", sparse(), sparse({ x: 5 }), { "thread-w": { ...idle, status: "running" } }],
+  [
+    "sparse.task",
+    sparse({}, { tasks: [{ agentId: "w", status: "queued" }] }),
+    sparse({ x: 5 }),
+    {},
+  ],
+  ["sparse.taskDone", sparse({}, { tasks: [{ agentId: "w" }] }), sparse({ x: 5 }), {}],
+  ["sparse.links", sparse({ status: "running" }), sparse({}, { edges: [] }), {}],
+  ["sparse.linkKind", sparse({ status: "running" }), sparse({}, oddLink("unheard-of")), {}],
+  [
+    "sparse.sameLinkKind",
+    sparse({ status: "running" }, oddLink("odd")),
+    sparse({}, oddLink("odd")),
+    {},
+  ],
+  ["sparse.status", sparse({ status: "unheard-of" }), sparse({ x: 5 }), {}],
+  ["sparse.nullParent", sparse({ status: "running" }), sparse({ parentId: null }), {}],
+  ["sparse.fraction", sparse({ status: "running", x: 1.5 }), sparse({ x: 1.25 }), {}],
+  ["sparse.textPlace", sparse({ status: "running", x: 5 }), sparse({ x: "5" }), {}],
+  ["sparse.cutEmoji", sparse({ status: "running", instructions: "\ud83d" }), sparse(), {}],
+  [
+    "sparse.sameCutEmoji",
+    sparse({ status: "running", instructions: "\ud83d" }),
+    sparse({ instructions: "\ud83d" }),
+    {},
+  ],
+  ["broken.entries", sparse({ status: "running" }, { edges: [1, "x"] }), sparse({ x: 5 }), {}],
+  ["broken.noList", { ...sparse({ status: "running" }), tasks: {} }, sparse({ x: 5 }), {}],
+  ["broken.stored", "not json", sparse({ x: 5 }), {}],
+];
+const text = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value));
+const recordRefusals = Effect.forEach(
+  [...refusals, ...sparseRefusals],
+  ([name, before, after, shells]) => {
+    // JSON has no negative zero, which a client's own text can hold.
+    const next = name === "negativeZero" ? text(after).replaceAll('"x":0', '"x":-0') : text(after);
+    return workflowWriteRefusal(text(before), next).pipe(
+      Effect.provide(
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadShell: (threadId) => Effect.succeed((shells[threadId] ?? null) as never),
+        }),
+      ),
+      Effect.map((refusal) => ({
+        name,
+        payload: { stored: text(before), next },
+        shells,
+        answer: refusal,
+      })),
+    );
+  },
+);
 
 const tunnel = (tunnelName: string) =>
   JSON.stringify({

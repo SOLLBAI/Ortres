@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
+use reqwest::Method;
 use serde_json::{Map, Value, json};
 
 use ortres_orchestration::thread_management_service::{ThreadManagement, ThreadManagementService};
@@ -26,6 +27,8 @@ use ortres_store::active_shell_index::ShellIndexEntry;
 
 use crate::auth_server_secret_store::ServerSecretStore;
 use crate::cloud::environment_keys::EnvironmentSigningKey;
+use crate::cloud::relay_response::read_body;
+use crate::forge::source_control_github::server_git_hub_rest::{HttpClient, HttpRequest};
 use crate::project::project_service::ProjectService;
 
 pub use subagent_request::resolve_agent_awareness_relay_active_thread_ids;
@@ -173,21 +176,23 @@ pub trait RelayFetch: Send + Sync {
     fn post(&self, request: RelayRequest) -> BoxFuture<'static, Result<RelayResponse, String>>;
 }
 
-impl RelayFetch for reqwest::Client {
+impl RelayFetch for HttpClient {
     fn post(&self, request: RelayRequest) -> BoxFuture<'static, Result<RelayResponse, String>> {
-        let pending = reqwest::Client::post(self, request.url)
-            .header("authorization", request.authorization)
-            .header("content-type", "application/json")
-            .body(request.body)
-            .send();
+        let pending = self(HttpRequest {
+            method: Method::POST,
+            url: request.url,
+            headers: vec![
+                ("authorization".to_owned(), request.authorization),
+                ("content-type".to_owned(), "application/json".to_owned()),
+            ],
+            body: Some(request.body.into_bytes()),
+        });
         Box::pin(async move {
-            let response = pending.await.map_err(|error| error.to_string())?;
-            let status = response.status().as_u16();
-            let body = response.bytes().await.map_err(|error| error.to_string())?;
-            Ok(RelayResponse {
-                status,
-                body: body.to_vec(),
-            })
+            let response = pending.await?;
+            let status = response.status;
+            let body = read_body(response).await;
+            let body = body.ok_or_else(|| "The relay's answer broke off".to_owned())?;
+            Ok(RelayResponse { status, body })
         })
     }
 }

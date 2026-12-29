@@ -2,6 +2,7 @@
 //! `proxy.rs` asks [`Route::of`] for what no other module answers; what it does not name goes on to
 //! `without_node/web_app.rs`, which refuses it.
 
+pub mod guest;
 pub mod live;
 mod opening;
 mod projects;
@@ -19,6 +20,7 @@ use regex::Regex;
 use reqwest::Url;
 use serde_json::Value;
 
+use guest::GuestRoute;
 use live::{Live, Rest};
 pub use opening::prove_launch_with;
 
@@ -62,6 +64,7 @@ pub enum Kind {
 /// A request that this module answers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Route {
+    Guest(GuestRoute),
     Live(Live),
     Plain(Kind),
 }
@@ -70,6 +73,9 @@ impl Route {
     pub fn of(method: &Method, path: &str) -> Option<Self> {
         if let Some(live) = Live::of(method, path) {
             return Some(Self::Live(live));
+        }
+        if let Some(guest) = GuestRoute::of(method, path) {
+            return Some(Self::Guest(guest));
         }
         let kind = if *method == Method::POST {
             match path {
@@ -101,6 +107,7 @@ impl Route {
         body: Body,
     ) -> Response<Body> {
         let kind = match self {
+            Self::Guest(guest) => return guest.serve(parts, body).await,
             Self::Live(live) => return live.serve(state, peer, parts, Rest::Body(body)).await,
             Self::Plain(kind) => kind,
         };
@@ -297,7 +304,7 @@ mod tests {
     fn names_only_the_requests_it_answers() {
         let of = |method: Method, path: &str| match Route::of(&method, path) {
             Some(Route::Plain(kind)) => Some(kind),
-            Some(Route::Live(_)) | None => None,
+            Some(Route::Guest(_) | Route::Live(_)) | None => None,
         };
         assert_eq!(
             of(Method::HEAD, "/.well-known/t3/environment"),

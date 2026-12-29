@@ -175,8 +175,13 @@ pub struct DayFormatter {
 impl DayFormatter {
     /// `None` for a name Node may read differently: one the bundled database
     /// lacks (Node may know it, or fall back to UTC), one Node rejects, or one
-    /// whose rules differ from Node's. Names match without ASCII case, as in both.
+    /// whose rules differ from Node's. Names match without ASCII case, as in both. Without Node
+    /// the bundled rules count, and UTC for a name they lack.
     pub fn new(time_zone: &str) -> Option<Self> {
+        if ortres_fs::collation::alone() {
+            let zone = tz::db().get(time_zone).unwrap_or(TimeZone::UTC);
+            return Some(Self { zone });
+        }
         let named = |names: &[&str]| {
             names
                 .iter()

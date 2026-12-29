@@ -19,6 +19,7 @@ use serde_json::Value;
 
 use crate::agent_profiles::agent_profile_service::AgentProfileSnapshot;
 use crate::git_execute::{GitResult, GitRun, execute_git};
+use crate::mcp::orchestrator_mcp_service::scan_workspace;
 use crate::mcp::thread_access::ThreadAccessReads;
 use crate::orchestrator_runtime::node_settings::NodeServerSettings;
 use crate::orchestrator_runtime::run::RunningThreads;
@@ -73,6 +74,13 @@ pub trait ProjectPorts: ThreadAccessReads {
     /// `AgentProfileService.list`; `None` when it could not be read.
     fn agent_profiles(&self) -> Answer<'_, Option<AgentProfileSnapshot>>;
     fn get_providers(&self) -> Answer<'_, Vec<ServerProvider>>;
+    /// `refreshWorkspaceSnapshot` of the folder's `workspaceScanDirectory`; `None` where only Node
+    /// can scan.
+    fn scan_workspace<'a>(
+        &'a self,
+        instance_id: &'a str,
+        cwd: &'a str,
+    ) -> Answer<'a, Option<Vec<ServerProvider>>>;
     /// `GitVcsDriver.listWorktreePaths`; none when Git cannot list them.
     fn list_worktree_paths<'a>(&'a self, cwd: &'a str) -> Answer<'a, Vec<String>>;
     /// `GitVcsDriver.execute`; `None` when it failed.
@@ -236,6 +244,14 @@ impl ProjectPorts for LivePorts {
 
     fn get_providers(&self) -> Answer<'_, Vec<ServerProvider>> {
         self.threads.tools.providers.get_providers()
+    }
+
+    fn scan_workspace<'a>(
+        &'a self,
+        instance_id: &'a str,
+        cwd: &'a str,
+    ) -> Answer<'a, Option<Vec<ServerProvider>>> {
+        scan_workspace(&self.settings.0, instance_id, cwd).boxed()
     }
 
     fn list_worktree_paths<'a>(&'a self, cwd: &'a str) -> Answer<'a, Vec<String>> {

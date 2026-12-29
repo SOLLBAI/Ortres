@@ -274,11 +274,12 @@ impl Scan {
             .and_then(Path::to_str)
             .ok_or_else(unsupported)?
             .to_string();
+        let is_alone = host.node.as_ref().is_some_and(|node| node.answers_here());
         let plain = [host.home.as_str(), &data_directory]
             .into_iter()
             .chain(projects.iter().map(|project| project.path.as_str()))
             .all(is_plain_path);
-        if !plain {
+        if !plain && !is_alone {
             return Err(unsupported());
         }
         let listed = requested
@@ -293,7 +294,7 @@ impl Scan {
             .cloned()
             .collect();
         Ok(Self {
-            is_alone: host.node.as_ref().is_some_and(|node| node.answers_here()),
+            is_alone,
             home: host.home.clone(),
             data_directory,
             projects,

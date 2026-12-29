@@ -63,7 +63,7 @@ impl Listed {
 
 impl PullRequestLive {
     /// Hands back, before any host is asked, what a project on a host only Node serves is part of.
-    async fn only_git_hub(&self, method: &str, input: &Value) -> Result<(), Failure> {
+    async fn only_read_here(&self, method: &str, input: &Value) -> Result<(), Failure> {
         // Without a Node, the service names the hosts that nobody reads.
         if self.node.answers_here() {
             return Ok(());
@@ -84,11 +84,7 @@ impl PullRequestLive {
             .unimplemented
             .iter()
             .any(|(_, kind, _)| kind != "unknown");
-        let elsewhere = workspace
-            .supported
-            .iter()
-            .any(|project| project.kind != "github");
-        if node_serves || elsewhere {
+        if node_serves {
             return Err(hand_back());
         }
         Ok(())
@@ -115,7 +111,7 @@ impl PullRequestLive {
             let references = if method == LIST_STATS {
                 self.listed_references(input).await?
             } else {
-                self.only_git_hub(method, input).await?;
+                self.only_read_here(method, input).await?;
                 Vec::new()
             };
             let now = self.catch_up_listings(&references).await?;

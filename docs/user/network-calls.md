@@ -10,6 +10,8 @@ you or your tools explicitly initiate:
   plan is left, and, if you configure a CLIProxyAPI hub, asks the hub. Your Claude organization
   and ChatGPT account IDs go only to Anthropic, OpenAI or your hub. Your devices see only a
   one-way hash of them, used to tell your accounts apart.
+- **Cursor usage**: while a Cursor provider with an API key or a sign-in is turned on, the usage
+  page asks `api2.cursor.sh` for that account's usage history, also for the teams it belongs to.
 - **GitHub account**: when GitHub is connected (a GitHub CLI login, a token, or a sign-in),
   each GitHub check asks your GitHub host (github.com or your GitHub Enterprise server) which
   account is signed in. Your devices then load that account's profile picture from GitHub to

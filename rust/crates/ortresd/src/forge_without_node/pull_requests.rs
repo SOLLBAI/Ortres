@@ -77,8 +77,9 @@ impl PullRequests {
         Some(match topic {
             "merges" => heard(self.merges.subscribe()),
             "pullRequestStates" => heard(self.states.subscribe()),
-            // Only hosts that Node alone reads tell of these.
-            "pullRequestChanges" => stream::pending().boxed(),
+            // Asked for only where no project reads the pull request, which has no feed. It ends, so
+            // that the next sweep asks again: the project may be read by then.
+            "pullRequestChanges" => stream::empty().boxed(),
             _ => return None,
         })
     }

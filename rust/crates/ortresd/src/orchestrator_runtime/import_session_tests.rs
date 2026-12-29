@@ -105,6 +105,38 @@ fn reads_the_instances_that_node_sent() {
     assert_eq!(json!(SessionInstances::get_providers(&known)), providers);
 }
 
+#[test]
+fn reads_what_the_probe_found_before_the_threads_are_told() {
+    let known = KnownInstances::default();
+    let instance = |id: &str| {
+        json!({
+            "instanceId": id, "driver": "acpRegistry", "enabled": true, "continuationKey": id,
+            "snapshot": {},
+        })
+    };
+    let providers = json!([{ "instanceId": "acp" }, { "instanceId": "other" }]);
+    let instances = [instance("acp"), instance("other")];
+    known
+        .receive(json!({ "revision": 1, "instances": instances, "providers": providers }))
+        .unwrap();
+    let status = json!({
+        "instanceId": "acp", "nativeSessions": { "canLoad": true }, "models": [{ "slug": "m" }],
+    });
+    let checked = Checked {
+        known: Arc::new(known),
+        instance_id: "acp".to_owned(),
+        status: status.clone(),
+    };
+    let snapshot = |id: &str| checked.get_instance(id).map(|found| found.snapshot);
+    assert_eq!(snapshot("acp"), Some(status.clone()));
+    assert_eq!(snapshot("other"), Some(json!({})));
+    assert_eq!(snapshot("gone"), None);
+    assert_eq!(
+        checked.get_providers(),
+        [status, json!({ "instanceId": "other" })]
+    );
+}
+
 #[tokio::test]
 async fn imports_under_nodes_permit_and_gives_it_back() {
     let fixture = fixture();

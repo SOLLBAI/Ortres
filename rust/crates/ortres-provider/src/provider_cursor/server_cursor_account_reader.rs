@@ -29,11 +29,6 @@ pub trait CursorAccountReader: Send + Sync {
     ) -> CursorAccountReadFuture<'a>;
 }
 
-// NOT DONE: `layer` builds the service from `makeCursorAccountUsageReader` (accountUsage.ts)
-// with the effect `Digest` and `HttpClient` services. That reader is not ported: #1211 ported
-// only `cursorRateModel` from accountUsage.ts, and `CursorCredentialSource` comes from
-// accountCache.ts (#1921, open). `layer` is listed under NOT DONE in the report.
-
 #[cfg(test)]
 mod tests {
     use super::*;

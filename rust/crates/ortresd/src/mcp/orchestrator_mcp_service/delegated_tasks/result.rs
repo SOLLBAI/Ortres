@@ -343,8 +343,9 @@ impl<'a> ChildRead<'a> {
     }
 }
 
-/// The result of a task that ran in a linked environment, once its row holds the result.
+/// A task in a linked environment: how far it is there, or its result once its row holds one.
 pub(super) fn remote_result(task: &Value, status: &str, wait_timed_out: bool) -> Value {
+    let is_done = !unset(task, "result");
     let mut result = Map::new();
     let mut set = |key: &str, value: Value| result.insert(key.to_owned(), value);
     set("taskId", task["id"].clone());
@@ -370,10 +371,15 @@ pub(super) fn remote_result(task: &Value, status: &str, wait_timed_out: bool) ->
     set("childRunId", Value::Null);
     set("childNodeId", task["id"].clone());
     set("status", json!(status));
-    set("workState", json!("result_available"));
+    let work_state = if is_done {
+        "result_available"
+    } else {
+        "working"
+    };
+    set("workState", json!(work_state));
     set("hasPendingChildRuns", json!(false));
     set("latestTerminalRunId", Value::Null);
-    set("latestTerminalStatus", json!(status));
+    set("latestTerminalStatus", json!(is_done.then_some(status)));
     set("latestTerminalSummary", task["result"].clone());
     set("latestTerminalResultContextTransferId", Value::Null);
     set("providerInstanceId", task["providerInstanceId"].clone());

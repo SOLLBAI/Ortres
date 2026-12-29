@@ -6,6 +6,7 @@
 use std::borrow::Cow;
 
 use ortres_orchestration::command_policy::{MessageInput, is_provider_sign_out_prompt};
+use ortres_protocol::Failure;
 use ortres_shared::js_text::js_trim;
 use serde_json::Value;
 
@@ -14,6 +15,7 @@ use crate::auth::environment_auth::mcp_client_scopes;
 use crate::auth::pairing_grant_store::AuthMcpClientAccess;
 use crate::git_prepare_pull_request_thread::PreparePullRequestThreadInput;
 use crate::guest_share_rpc;
+use crate::methods::require_scope;
 use crate::rpc_scopes::{PAYLOAD_SCOPED_METHODS, required_scope};
 use crate::secrets::secret_request_rpc;
 use crate::server_settings_codec::patch::{decode_client_patch, decode_instance_mutation};
@@ -142,6 +144,16 @@ pub fn required_scopes(method: &str, payload: &Value) -> Option<Vec<Cow<'static,
         _ => return None,
     };
     Some(scopes.into_iter().map(Cow::Borrowed).collect())
+}
+
+/// The first scope of the call that `scopes` lack. A payload that does not show what it needs is
+/// judged by the scope of its method. `None` too for a method that nobody knows.
+pub fn missing_scope(method: &str, payload: &Value, scopes: &[String]) -> Option<Failure> {
+    let needed = required_scopes(method, payload)
+        .or_else(|| required_scope(method).map(|scope| vec![Cow::Borrowed(scope)]))?;
+    needed
+        .iter()
+        .find_map(|scope| require_scope(scopes, scope).err())
 }
 
 fn with(scope: &'static str, needs_more: bool, more: &'static str) -> Vec<&'static str> {

@@ -9,7 +9,7 @@ pub(crate) mod kilo_serve_host;
 
 use self::kilo_serve_host::{KiloProcess, KiloServeHost, KiloServeHostInput};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures::future::{BoxFuture, join_all};
@@ -56,6 +56,7 @@ use ortres_provider::settings::AcpRegistrySettings;
 use ortres_shared::agent_scope::AgentScope;
 use ortres_shared::host_process;
 use ortres_shared::node_runtime::SelfInvocation;
+use ortres_shared::ortres_env::apply_ortres_env_aliases;
 use serde_json::Value;
 use tokio::sync::oneshot;
 
@@ -89,16 +90,47 @@ pub struct AcpRegistryHostInput {
     pub session_runtimes: Option<MakeSessionRuntimes>,
 }
 
+/// Set without Node, which has both in its own environment and gives them to ortresd: the names
+/// of old for `ORTRES_*`, and the program that keeps an agent under its memory limit.
+static SUPERVISOR: OnceLock<Option<String>> = OnceLock::new();
+
+/// From now on the environment of the agents is made here. `supervisor` is `None` when there is no
+/// such program.
+pub fn own_agent_environment(supervisor: Option<String>) {
+    let _ = SUPERVISOR.set(supervisor);
+}
+
+/// `T3_RESOURCE_MONITOR_PATH`, which a server that runs in another may have been given.
+pub fn supervised(
+    mut environment: HashMap<String, String>,
+    supervisor: Option<&str>,
+) -> HashMap<String, String> {
+    if let Some(supervisor) = supervisor {
+        let named = environment.entry("T3_RESOURCE_MONITOR_PATH".to_owned());
+        named.or_insert_with(|| supervisor.to_owned());
+    }
+    environment
+}
+
+fn agent_environment(
+    mut environment: host_process::Environment,
+    own: Option<&Option<String>>,
+) -> HashMap<String, String> {
+    if own.is_some() {
+        apply_ortres_env_aliases(&mut environment, &mut |_| {});
+    }
+    let environment = environment.into_iter();
+    let environment = environment.filter_map(|(name, value)| Some((name, value?)));
+    supervised(environment.collect(), own.and_then(Option::as_deref))
+}
+
 /// The services with which this process starts agents.
 pub fn agent_process_host() -> AcpProcessHost {
     AcpProcessHost {
         process_watch: Some(watch_agents()),
         platform: host_process::platform().to_owned(),
         home_directory: host_process::home_directory(),
-        environment: host_process::environment()
-            .into_iter()
-            .filter_map(|(name, value)| Some((name, value?)))
-            .collect(),
+        environment: agent_environment(host_process::environment(), SUPERVISOR.get()),
         new_session: AcpNewSessionLauncher {
             program: host_process::executable_path(),
             args: vec![NEW_SESSION_ARGUMENT.to_owned()],

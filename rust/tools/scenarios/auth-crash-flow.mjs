@@ -92,7 +92,10 @@ export const authCrashFlow = {
       const LET_IN = { socket: 101, media: 404, ticket: 200 };
       const before = await tryAll(origin);
       record("before: at the server", before);
-      check(JSON.stringify(before) === JSON.stringify(LET_IN), "The phone did not get in");
+      check(
+        JSON.stringify(before) === JSON.stringify(LET_IN),
+        `The phone did not get in: ${JSON.stringify(before)}`,
+      );
       // Node hands no ticket out while ortresd signs clients in, so that one may differ.
       const direct = await tryAll(inner);
       check(

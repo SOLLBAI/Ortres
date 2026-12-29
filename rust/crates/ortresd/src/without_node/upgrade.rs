@@ -7,6 +7,7 @@
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use anyhow::{Context, bail};
 use ortres_db::backup::copy_pages;
@@ -197,6 +198,12 @@ fn sync_folder(_: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Changes with every write that reached the file.
+fn stamp(path: &Path) -> std::io::Result<(u64, SystemTime)> {
+    let file = std::fs::metadata(path)?;
+    Ok((file.len(), file.modified()?))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
     Copied,
@@ -253,6 +260,7 @@ impl Upgrade<'_> {
         holder.execute_batch("ROLLBACK")?;
         close_whole(holder).context("another program is using the database")?;
         self.refuse_side_files()?;
+        let released = stamp(self.path)?;
         (self.reached)(Step::Released)?;
 
         let kept = self.keep(head)?;
@@ -260,6 +268,12 @@ impl Upgrade<'_> {
         (self.reached)(Step::Kept)?;
 
         self.refuse_side_files()?;
+        // A command of the CLI that came and went since then, such as one that revokes a session.
+        if stamp(self.path)? != released {
+            bail!(
+                "another program wrote to the database meanwhile, so it was left as it is. Start again"
+            );
+        }
         std::fs::rename(&copy, self.path)?;
         sync_folder(self.folder)?;
         (self.reached)(Step::Swapped)?;

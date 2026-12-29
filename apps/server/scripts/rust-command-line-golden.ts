@@ -1,7 +1,18 @@
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalDate:off - Records what the real t3 commands print, for those of ortresd.
-import { goldenHome, requireGoldenPath } from "./rust-golden-home.ts";
+import "./rust-golden-home.ts";
+import {
+  makeDatabase,
+  makeFolder,
+  messageOf,
+  plain,
+  recordParsed,
+  run,
+  writeGolden,
+} from "./rust-command-line-recorder.ts";
 
-import * as NodeChildProcess from "node:child_process";
+import { formatConnectDeviceList } from "../src/cliAuthFormat.ts";
+
+import * as DateTime from "effect/DateTime";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
@@ -9,66 +20,6 @@ import * as NodePath from "node:path";
 const [target] = process.argv.slice(2);
 if (target === undefined) throw new Error("Usage: rust-command-line-golden.ts <output.json>");
 const output = NodePath.resolve(target);
-const entry = NodePath.resolve(import.meta.dirname, "../src/bin.ts");
-const PARALLEL = 8;
-
-interface Result {
-  readonly code: number | null;
-  readonly stdout: string;
-  readonly stderr: string;
-}
-
-const run = (
-  args: ReadonlyArray<string>,
-  folder: string,
-  env: Readonly<Record<string, string>> = {},
-): Promise<Result> =>
-  new Promise((resolve, reject) => {
-    const child = NodeChildProcess.spawn(process.execPath, ["--no-warnings", entry, ...args], {
-      cwd: requireGoldenPath(folder),
-      env: { ...process.env, ORTRES_HOME: NodePath.join(folder, "home"), NO_COLOR: "1", ...env },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    const texts = { stdout: "", stderr: "" };
-    child.stdout.setEncoding("utf8").on("data", (text: string) => (texts.stdout += text));
-    child.stderr.setEncoding("utf8").on("data", (text: string) => (texts.stderr += text));
-    child.once("error", reject);
-    child.once("close", (code) => resolve({ code, ...texts }));
-  });
-
-const makeFolder = (name: string): string => {
-  const folder = requireGoldenPath(NodePath.join(goldenHome, name));
-  for (const made of ["home", "app", "lib", "docs"]) {
-    NodeFS.mkdirSync(NodePath.join(folder, made), { recursive: true });
-  }
-  return folder;
-};
-
-/** Node logs the migrations of a new database, which would be in what a command prints. */
-const makeDatabase = async (folder: string) => {
-  const made = await run(["auth", "session", "list"], folder);
-  if (made.code !== 0) throw new Error(made.stdout);
-};
-
-/** What differs from run to run. The test does the same to what ortresd prints. */
-const plain = (text: string, folder: string): string =>
-  text
-    .replaceAll("\r\n", "\n")
-    .replaceAll(folder, "$")
-    .replace(/\$[\\/][^\s'.)]*/gu, (path) => path.replaceAll("\\", "/"))
-    .replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/gu, "<time>")
-    .replace(/[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}/gu, "<id>")
-    .replace(/(Token: |"token": "|"credential": "|#token=)[^\s"]+/gu, "$1<token>")
-    .replace(/^[\w.-]{60,}$/gmu, "<token>");
-
-/** The message that Node logs before its stack, or the last one that Effect's frame shows. */
-const messageOf = ({ stdout, stderr }: Result): string => {
-  const logged = /^\[[\d:.]+\] ERROR \(#\d+\): \w+: ([\s\S]*?)\n\s+at /mu.exec(stdout);
-  const message = logged?.[1] ?? /ERROR\n {2}([\s\S]*?)\n*$/u.exec(stderr)?.[1];
-  if (message === undefined) throw new Error(`No message in:\n${stdout}\n${stderr}`);
-  return message;
-};
-
 /** None of these gets as far as doing anything. */
 const parsed: ReadonlyArray<ReadonlyArray<string>> = [
   ...[
@@ -84,16 +35,39 @@ const parsed: ReadonlyArray<ReadonlyArray<string>> = [
     ["auth", "session", "issue"],
     ["auth", "session", "list"],
     ["auth", "session", "revoke"],
+    ["auth", "connect-device"],
+    ["auth", "connect-device", "list"],
+    ["auth", "connect-device", "approve"],
+    ["auth", "connect-device", "revoke"],
+    ["auth", "mtls"],
+    ["auth", "mtls", "init"],
+    ["auth", "mtls", "issue"],
+    ["auth", "mtls", "list"],
+    ["auth", "mtls", "revoke"],
+    ["auth", "mtls", "status"],
     ["project"],
     ["project", "add"],
     ["project", "remove"],
     ["project", "rename"],
     ["status"],
     ["triage"],
+    ["browser"],
+    ["browser", "setup"],
+    ["service"],
+    ["service", "install"],
+    ["service", "restart"],
+    ["service", "uninstall"],
+    ["service", "status"],
+    ["service", "protect"],
+    ["uninstall"],
   ].map((path) => [...path, "--help"]),
   ["auth"],
   ["project"],
   ["auth", "pairing"],
+  ["service"],
+  ["service", "status", "--nope"],
+  ["service", "protect", "--ye"],
+  ["uninstall", "--al"],
   ["status", "-h"],
   ["status", "--version"],
   ["status", "-v"],
@@ -132,6 +106,11 @@ const parsed: ReadonlyArray<ReadonlyArray<string>> = [
   ["auth", "pairing", "revoke", "  "],
   ["auth", "session", "revoke", ""],
   ["auth", "session", "revoke", "a", "b", "c"],
+  ["auth", "connect-device", "approve"],
+  ["auth", "connect-device", "revoke", "a", "b"],
+  ["auth", "mtls", "init", "--san", "a.test", "--san=b.test"],
+  ["auth", "mtls", "issue", "--ttl", "soon"],
+  ["auth", "mtls", "revoke"],
   ["project", "add"],
   ["project", "rename", "one"],
   ["project", "remove", "one", "--forse"],
@@ -215,6 +194,45 @@ const steps: Readonly<Record<string, ReadonlyArray<Step>>> = {
     { args: ["auth", "session", "list"] },
     { args: ["auth", "session", "list", "--json"] },
   ],
+  connectDevice: [
+    { args: ["auth", "connect-device", "list"] },
+    { args: ["auth", "connect-device", "list", "--json"] },
+    { args: ["auth", "connect-device", "approve", " K7QM-2XFD"] },
+    { args: ["auth", "connect-device", "revoke", ""] },
+  ],
+  mtls: [
+    { args: ["auth", "mtls", "status"] },
+    { args: ["auth", "mtls", "status", "--json"] },
+    { args: ["auth", "mtls", "list"] },
+    { args: ["auth", "mtls", "list", "--json"] },
+    { args: ["auth", "mtls", "revoke", "nobody"] },
+    { args: ["auth", "mtls", "init"] },
+    { args: ["auth", "mtls", "init", "--json", "--san", "a.test, 10.1.2.3,"] },
+    { args: ["auth", "mtls", "issue"], keep: "first" },
+    {
+      args: [
+        "auth",
+        "mtls",
+        "issue",
+        "--json",
+        "--label",
+        " My laptop ",
+        "--ttl",
+        "30d",
+        "--out-dir",
+        "docs/../bundle",
+      ],
+    },
+    { args: ["auth", "mtls", "list"] },
+    { args: ["auth", "mtls", "revoke", " {first} "] },
+    { args: ["auth", "mtls", "revoke", "{first}"] },
+    { args: ["auth", "mtls", "revoke", ""] },
+    { args: ["auth", "mtls", "list"] },
+    { args: ["auth", "mtls", "list", "--json"] },
+    { args: ["auth", "mtls", "status"] },
+    { args: ["auth", "mtls", "status", "--json"] },
+    { args: ["auth", "mtls", "init", "--force"] },
+  ],
   project: [
     { args: ["project", "remove", "app"] },
     { args: ["project", "add", "missing"] },
@@ -243,7 +261,9 @@ const recordSteps = async (name: string, list: ReadonlyArray<Step>) => {
       arg.replace(/\{(\w+)\}/u, (_, id: string) => kept[id] ?? id).replace("$", folder),
     );
     const result = await run(given, folder);
-    const id = /[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}/u.exec(result.stdout)?.[0];
+    const id = /mtls-[\da-f]{12}|[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}/u.exec(
+      result.stdout,
+    )?.[0];
     if (keep !== undefined && id !== undefined) kept[keep] = id;
     recorded.push({
       args,
@@ -329,33 +349,49 @@ const recordTriage = async () => {
   };
 };
 
-const recordParsed = async () => {
-  const folder = makeFolder("parsed");
-  const recorded: Array<unknown> = [];
-  const left = [...parsed.entries()];
-  const work = async () => {
-    for (let next = left.shift(); next !== undefined; next = left.shift()) {
-      const [index, args] = next;
-      const { code, stdout, stderr } = await run(args, folder);
-      if (code !== 0 && !/ERRORS?\n/u.test(stderr)) throw new Error(`${args.join(" ")} ran`);
-      recorded[index] = { args, code, stdout, stderr };
-    }
+const recordConnectDevices = () => {
+  const client = { label: "My phone", deviceType: "mobile", os: "iOS" } as const;
+  const waiting = [{ verificationCode: "K7QM-2XFD", client }, { verificationCode: "AAAA-BBBB" }];
+  const trusted = [
+    {
+      proofKeyThumbprint: "thumbprint-1",
+      verificationCode: "CCCC-DDDD",
+      client,
+      approvedAt: "2026-01-02T03:04:05.000Z",
+    },
+    {
+      proofKeyThumbprint: "thumbprint-2",
+      verificationCode: "EEEE-FFFF",
+      approvedAt: "2026-01-02T03:04:05.678Z",
+    },
+  ];
+  const devices = {
+    waiting,
+    trusted: trusted.map((device) => ({
+      ...device,
+      approvedAt: DateTime.makeUnsafe(device.approvedAt),
+    })),
   };
-  await Promise.all(Array.from({ length: PARALLEL }, work));
-  return recorded;
+  return {
+    waiting,
+    trusted,
+    text: formatConnectDeviceList(devices),
+    json: formatConnectDeviceList(devices, { json: true }),
+  };
 };
 
 const [recordedParsed, pair, triage, ...recordedSteps] = await Promise.all([
-  recordParsed(),
+  recordParsed(parsed),
   recordPair(),
   recordTriage(),
   ...Object.entries(steps).map(([name, list]) => recordSteps(name, list)),
 ]);
-const golden = { parsed: recordedParsed, steps: Object.fromEntries(recordedSteps), pair, triage };
-const text = JSON.stringify(golden, null, 1);
-if (text.includes(goldenHome) || text.includes(JSON.stringify(goldenHome).slice(1, -1))) {
-  throw new Error("The temporary home is in the recording");
-}
-NodeFS.mkdirSync(NodePath.dirname(output), { recursive: true });
-NodeFS.writeFileSync(output, `${text}\n`);
+const golden = {
+  parsed: recordedParsed,
+  steps: Object.fromEntries(recordedSteps),
+  connectDevices: recordConnectDevices(),
+  pair,
+  triage,
+};
+writeGolden(output, golden);
 console.log(`Recorded ${recordedParsed.length} command lines`);

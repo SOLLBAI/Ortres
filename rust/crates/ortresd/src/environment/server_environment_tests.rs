@@ -75,6 +75,7 @@ impl Server {
                 db_path: state_dir.join("statev2.sqlite").display().to_string(),
                 desktop_app_update: false,
                 desktop_host_control_fd: None,
+                server_browser: true,
             },
             host: ServerEnvironmentHost {
                 process: invocation::HostProcess {
@@ -207,6 +208,16 @@ async fn advertises_desktop_app_updates_only_when_the_desktop_can_install_them()
         }
         assert_eq!(capabilities.get("serverUpdateStaging"), None);
     }
+}
+
+#[tokio::test]
+async fn offers_browser_tabs_only_where_its_browser_can_run() {
+    let mut server = Server::new();
+    let offered = server.capabilities().await;
+    assert_eq!(offered.get("serverBrowser"), Some(&json!(true)));
+    server.config.server_browser = false;
+    let withheld = server.capabilities().await;
+    assert_eq!(withheld.get("serverBrowser"), None);
 }
 
 #[tokio::test]

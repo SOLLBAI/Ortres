@@ -1,6 +1,6 @@
 //! `/api/preview-stream/*`: the picture, the downloads and the uploads of a preview tab whose
-//! browser runs in the server. No browser runs in this one yet, so it has no such tab: whoever may
-//! ask gets the answer that Node gives for a tab that is gone.
+//! browser runs in the server. That needs Node, so there is no such tab here: whoever may ask gets
+//! the code that Node gives for a tab that is gone, with the reason.
 
 use axum::body::Body;
 use axum::http::{Method, StatusCode};
@@ -37,7 +37,8 @@ pub(super) async fn answer(doors: &Doors, request: &Request, rest: Rest) -> Answ
             if !is_taken(body).await {
                 return Ok(text(StatusCode::PAYLOAD_TOO_LARGE, ""));
             }
-            let message = "The page's file picker is no longer open.";
+            let message =
+                "Browser tabs on the server need Node, and this Ortres server runs without it.";
             Ok(text(StatusCode::CONFLICT, message))
         }
         (UPLOAD, _) => Ok(text(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed")),
@@ -48,7 +49,9 @@ pub(super) async fn answer(doors: &Doors, request: &Request, rest: Rest) -> Answ
             }
             // A refused upgrade reads as a failed sign-in to clients, so it is a close code.
             let upgrade = choose_protocol(&request.parts.headers, *upgrade);
-            Ok(upgrade.on_upgrade(|client| close(client, TAB_GONE, "tab closed")))
+            Ok(upgrade.on_upgrade(|client| {
+                close(client, TAB_GONE, "Browser tabs on the server need Node")
+            }))
         }
         _ => not_found(),
     }

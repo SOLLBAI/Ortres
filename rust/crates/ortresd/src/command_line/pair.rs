@@ -106,6 +106,10 @@ async fn probe(http: &reqwest::Client, base_url: &str) -> Probe {
     }
 }
 
+pub async fn is_server(http: &reqwest::Client, base_url: &str) -> bool {
+    matches!(probe(http, base_url).await, Probe::Server(_))
+}
+
 struct Target {
     home: Home,
     is_dev: bool,

@@ -78,6 +78,16 @@ fn make_instance(api: Arc<BitbucketApi>, server: &HostServices) -> SourceControl
     }
 }
 
+/// `makeInstance` on a server of the caller's.
+pub fn instance_over(
+    definition: Arc<dyn SourceControlDefinitionHost>,
+    host: Arc<dyn SourceControlHost>,
+    http_client: HttpClient,
+    server: &HostServices,
+) -> SourceControlDriverInstance {
+    make_instance(services(definition, host, http_client, server), server)
+}
+
 /// `driver`. `definition` is Bitbucket's entry in the definition registry.
 pub fn driver(definition: Arc<dyn SourceControlDefinitionHost>) -> SourceControlDriver {
     define_source_control_driver(SourceControlDriver {

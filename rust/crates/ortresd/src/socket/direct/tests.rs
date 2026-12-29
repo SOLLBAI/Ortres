@@ -18,6 +18,7 @@ use super::*;
 use crate::auth::environment_auth::IssueBearerSessionInput;
 use crate::auth::environment_auth::http_routes::tests::server;
 use crate::project::project_service::test_fixture::{git, temp_directory};
+use crate::rpc_scopes::RPC_REQUIRED_SCOPES;
 use crate::server_git_workflow::testkit::vcs_state;
 
 static GOLDEN: LazyLock<Value> = LazyLock::new(|| {
@@ -529,6 +530,49 @@ async fn fails_at_once_where_node_would_have_answered() {
     socket.text(&request("4", "review.unknown")).await;
     let unknown = json!("Unknown request tag: review.unknown");
     assert_eq!(socket.message().await, died("4", &unknown));
+}
+
+/// Neither a payload that the server cannot take nor a method it does not have hides that the
+/// session may not call it.
+#[tokio::test]
+async fn judges_the_scope_of_every_method_first() {
+    let host = Host::open().await;
+    let reader = host.client(Some(&["orchestration:read"]), None).await;
+    let other = host.client(Some(&["access:write"]), None).await;
+    let mut reader = host.socket(&reader, "").await;
+    let mut other = host.socket(&other, "").await;
+    for (index, (tag, scope)) in RPC_REQUIRED_SCOPES.iter().enumerate() {
+        // It needs two, and this one comes first.
+        let scope = match *tag {
+            "server.retryResourceMonitor" => "environment:maintain",
+            _ => *scope,
+        };
+        let socket = if scope == "orchestration:read" {
+            &mut other
+        } else {
+            &mut reader
+        };
+        for (kind, payload) in [json!({}), Value::Null, json!({ "x": [null] })]
+            .into_iter()
+            .enumerate()
+        {
+            let id = (index * 3 + kind + 1).to_string();
+            let mut asked = request(&id, tag);
+            asked["payload"] = payload;
+            socket.text(&asked).await;
+            let refused = socket.message().await;
+            assert_eq!(refused["requestId"], id, "{tag}");
+            let error = &refused["exit"]["cause"][0]["error"];
+            assert_eq!(error["_tag"], "EnvironmentAuthorizationError", "{tag}");
+            assert_eq!(error["requiredPermission"], scope, "{tag}");
+        }
+    }
+    let mut asked = request("9", "server.updateSettings");
+    asked["payload"] = json!({ "patch": { "aSettingOfANewerBuild": true } });
+    reader.text(&asked).await;
+    let refused = reader.message().await;
+    let error = &refused["exit"]["cause"][0]["error"];
+    assert_eq!(error["requiredPermission"], "settings:write");
 }
 
 #[tokio::test]

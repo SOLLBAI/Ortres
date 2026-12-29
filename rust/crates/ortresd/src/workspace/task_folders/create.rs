@@ -511,7 +511,7 @@ impl Creation {
         };
         // So is whether the layout command started, for whoever removes what stays recorded.
         if !layout_started {
-            service.never_laid_out().insert(root.clone());
+            TaskFolderService::never_laid_out().insert(root.clone());
         }
         if let Err(error) = service.store().put(&current).await {
             tracing::warn!(root, cause = ?error.cause, "{}", error.detail);

@@ -316,6 +316,7 @@ pub fn parse(args: &[String]) -> Parsed {
                     awaits_command = false;
                     if !command.subcommands.is_empty() {
                         let names = command.subcommands.iter();
+                        let names = names.filter(|command| command.is_listed);
                         let names = names.map(|command| command.name.to_owned()).collect();
                         found.push(format!(
                             "Unknown subcommand \"{word}\" for \"{}\"{}",
@@ -354,7 +355,7 @@ pub fn parse(args: &[String]) -> Parsed {
     if !found.is_empty() {
         return refused(found);
     }
-    if !command.subcommands.is_empty() && arguments.is_empty() {
+    if !command.subcommands.is_empty() && !command.runs_alone && arguments.is_empty() {
         return Parsed::Help(help(command, &path));
     }
     let checked =

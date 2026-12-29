@@ -1,5 +1,7 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+use std::collections::HashMap;
+
 use pretty_assertions::assert_eq;
 use tokio::sync::watch;
 
@@ -8,6 +10,8 @@ use crate::provider::built_in_drivers::tests::{antigravity, no_name, registry};
 use crate::provider::drivers::antigravity_driver::driver_tests::{Fixture, soon};
 use crate::provider::provider_instance_registry::AnyProviderDriver;
 use crate::provider_sign_in::antigravity::LaunchPayload;
+use crate::without_node::node_scripts::tests::install_script;
+use crate::without_node::node_scripts::{refusal, saying_what_needs_node};
 use crate::without_node::session_instances::tests::providers;
 
 /// With one instance, `lab`, by default of a provider without a sign-in.
@@ -23,9 +27,13 @@ impl Asked {
     }
 
     async fn with(driver: impl FnOnce(&Fixture) -> Arc<dyn AnyProviderDriver>, kind: &str) -> Self {
+        let entry = json!({ "driver": kind, "enabled": true, "displayName": "Lab" });
+        Self::of(driver, entry).await
+    }
+
+    async fn of(driver: impl FnOnce(&Fixture) -> Arc<dyn AnyProviderDriver>, entry: Value) -> Self {
         let fixture = Fixture::new();
         let driver = driver(&fixture);
-        let entry = json!({ "driver": kind, "enabled": true, "displayName": "Lab" });
         let (services, scope) = registry(driver, entry).await;
         let (_, registered) = watch::channel(Some(Arc::new(providers(services.registry))));
         let settings: ReadSettings = Arc::new(|| std::future::ready(None).boxed());
@@ -90,6 +98,26 @@ async fn refuses_in_words_what_needs_node() {
         ask("orchestrationAntigravity", launch).await,
         Err(defect("Not an Antigravity instance"))
     );
+}
+
+#[tokio::test]
+async fn a_thread_is_refused_where_its_program_lacks_node() {
+    let folder = tempfile::tempdir().unwrap();
+    let program = install_script(folder.path());
+    let path = folder.path().to_string_lossy().into_owned();
+    let environment = HashMap::from([("PATH".to_owned(), path)]);
+    let config = json!({ "binaryPath": program });
+    let driver = |fixture: &Fixture| {
+        let drivers = vec![antigravity(fixture)];
+        saying_what_needs_node(drivers, environment, "/home/someone").remove(0)
+    };
+    let entry = json!({ "driver": "antigravity", "enabled": false, "config": config });
+    let asked = Asked::of(driver, entry).await;
+    let answer = asked.ask(
+        "orchestrationSignInChanging",
+        json!({ "instanceId": "lab" }),
+    );
+    assert_eq!(answer.await, Ok(json!({ "refused": refusal(&program) })));
 }
 
 #[tokio::test]

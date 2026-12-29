@@ -13,9 +13,8 @@ use serde_json::Value;
 use crate::mcp::mcp_invocation_context::{McpInvocationScope, OrchestratorMcpFailure};
 use crate::mcp::mcp_tool_access::{Access, check_here, take_environment_id};
 use crate::mcp::orchestrator_mcp_service::{
-    AcknowledgeTaskRead, CapabilitiesInput, CreateThreadsInput, OrchestratorMcpError,
-    OrchestratorMcpService, Result, ThreadInterruptInput, ThreadListInput, ThreadReadInput,
-    ThreadSendInput, ThreadWaitInput,
+    CapabilitiesInput, CreateThreadsInput, OrchestratorMcpError, OrchestratorMcpService, Result,
+    ThreadInterruptInput, ThreadListInput, ThreadReadInput, ThreadSendInput, ThreadWaitInput,
 };
 use crate::mcp::teammate_send::{TeamWorkspaceState, teammate_send_refusal};
 use crate::mcp::tool_handler::{ToolCall, ToolHandler, ToolOutcome};
@@ -134,19 +133,6 @@ async fn list(call: ToolCall) -> ToolOutcome {
     checked(&call, Access::Reads, run).await
 }
 
-/// Node's task tools count a child's result as read; that call is theirs.
-struct LeftToNode;
-
-impl AcknowledgeTaskRead for LeftToNode {
-    fn acknowledge<'a>(
-        &'a self,
-        _scope: &'a McpInvocationScope,
-        _task_id: &'a str,
-    ) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async { Err(OrchestratorMcpError::ToNode) })
-    }
-}
-
 async fn read(call: ToolCall) -> ToolOutcome {
     let declared = [
         "threadId",
@@ -164,7 +150,7 @@ async fn read(call: ToolCall) -> ToolOutcome {
     };
     let run = call
         .service
-        .read_thread(&call.scope, call.input.clone(), &LeftToNode);
+        .read_thread(&call.scope, call.input.clone(), &call.service);
     checked(&call, Access::Reads, run).await
 }
 

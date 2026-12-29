@@ -203,6 +203,40 @@ fn takes_over_what_is_only_in_an_old_log() {
     assert_eq!(names(&killed).len(), 2);
 }
 
+/// The CLI revokes a session without the ownership lock, and may do so once the copy is made.
+#[test]
+fn keeps_what_a_command_wrote_after_the_copy() {
+    let (home, path) = home(80);
+    let refused = Upgrade {
+        path: &path,
+        folder: home.path(),
+        free: None,
+        log: &mut |_| {},
+        reached: &mut |step| {
+            if step == Step::Kept {
+                // Not within the clock's resolution of what the file system writes down.
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                write(
+                    &path,
+                    "UPDATE orchestration_v2_projection_messages SET thread_id = 'later'",
+                );
+            }
+            Ok(())
+        },
+    }
+    .run()
+    .unwrap_err()
+    .to_string();
+    assert!(refused.contains("another program wrote"), "{refused}");
+    let thread = "SELECT thread_id FROM orchestration_v2_projection_messages";
+    assert_eq!(text(&path, thread), "later");
+    assert_eq!(head(&path), 80);
+
+    ensure(&path).unwrap();
+    assert_eq!(text(&path, thread), "later");
+    assert_eq!(head(&kept(&home)), 80);
+}
+
 #[test]
 fn needs_the_space_for_the_copy() {
     let (home, path) = home(80);

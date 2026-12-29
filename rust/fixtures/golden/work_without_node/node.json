@@ -415,6 +415,174 @@
         }
       },
       "answer": null
+    },
+    {
+      "name": "sparse.idle",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"x\":5}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": null
+    },
+    {
+      "name": "sparse.running",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"status\":\"running\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"x\":5}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": "The team is running (hand is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "sparse.same",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"status\":\"running\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": null
+    },
+    {
+      "name": "sparse.live",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"x\":5}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {
+        "thread-w": {
+          "status": "running",
+          "activeRunId": null,
+          "pendingRuntimeRequest": null
+        }
+      },
+      "answer": "The team is running (hand is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "sparse.task",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[{\"agentId\":\"w\",\"status\":\"queued\"}]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"x\":5}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": "The team is running (hand is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "sparse.taskDone",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[{\"agentId\":\"w\"}]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"x\":5}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": null
+    },
+    {
+      "name": "sparse.links",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"status\":\"running\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\"}],\"edges\":[],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": "The team is running (hand is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "sparse.linkKind",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"status\":\"running\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"unheard-of\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": "The team is running (hand is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "sparse.sameLinkKind",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"status\":\"running\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"odd\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"odd\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": null
+    },
+    {
+      "name": "sparse.status",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"status\":\"unheard-of\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"x\":5}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": null
+    },
+    {
+      "name": "sparse.nullParent",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"status\":\"running\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"parentId\":null}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": null
+    },
+    {
+      "name": "sparse.fraction",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"status\":\"running\",\"x\":1.5}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"x\":1.25}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": "The team is running (hand is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "sparse.textPlace",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"status\":\"running\",\"x\":5}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"x\":\"5\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": null
+    },
+    {
+      "name": "sparse.cutEmoji",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"status\":\"running\",\"instructions\":\"\\ud83d\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": "The team is running (hand is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "sparse.sameCutEmoji",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"status\":\"running\",\"instructions\":\"\\ud83d\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\\ud83d\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": null
+    },
+    {
+      "name": "broken.entries",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"status\":\"running\"}],\"edges\":[1,\"x\"],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"x\":5}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": "The team is running (hand is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "broken.noList",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"status\":\"running\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":{}}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"x\":5}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": null
+    },
+    {
+      "name": "broken.stored",
+      "payload": {
+        "stored": "not json",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"x\":5}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": null
     }
   ],
   "clones": [

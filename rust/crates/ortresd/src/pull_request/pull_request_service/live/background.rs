@@ -1,5 +1,5 @@
-//! `PullRequestService` as the orchestrator's background services use it: the reads of GitHub are
-//! made here, those of every other host by Node (OrtresdBackgroundReads.ts).
+//! `PullRequestService` as the orchestrator's background services use it: the reads of a
+//! host that the registry holds are made here, the others by Node (OrtresdBackgroundReads.ts).
 //!
 //! Node's streams of merges and state changes hold ortresd's own too, as it is told of each one,
 //! so they are the only ones followed here.
@@ -103,9 +103,6 @@ impl BackgroundPullRequests {
         let Ok(project) = self.service().require_project(reference).await else {
             return false;
         };
-        if project.kind != "github" {
-            return false;
-        }
         let reference = reference_in(&project, &reference["number"]);
         self.0.catch_up(&reference).await.is_ok()
     }
@@ -183,7 +180,7 @@ impl SyncPullRequests for BackgroundPullRequests {
     fn batches_reads(&self, reference: Value) -> BoxFuture<'_, bool> {
         async move {
             let project = self.service().require_project(&reference).await;
-            if project.is_ok_and(|project| project.kind == "github") {
+            if project.is_ok() {
                 return self.service().batches_reads(&reference).await;
             }
             let asked = json!({ "read": "batchesReads", "reference": reference });
@@ -272,7 +269,7 @@ impl WatchPullRequests for BackgroundPullRequests {
         stream::once(async move {
             let service = &live.rpc.pull_requests;
             let project = service.require_project(&reference).await;
-            if project.is_ok_and(|project| project.kind == "github") {
+            if project.is_ok() {
                 return service.changes(&reference);
             }
             let feed = json!({ "topic": "pullRequestChanges", "reference": reference });

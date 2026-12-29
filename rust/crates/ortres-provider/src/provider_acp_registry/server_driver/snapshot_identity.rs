@@ -358,6 +358,18 @@ fn unknown_auth() -> Map<String, Value> {
     Map::from_iter([("status".to_owned(), json!("unknown"))])
 }
 
+const CHECKING_READINESS: &str = "Checking ACP Registry agent readiness...";
+pub(crate) const CHECKING_AGENT: &str =
+    "Checking ACP authentication, models, and commands in the background...";
+
+/// Whether the agent was not asked yet, so that what the snapshot leaves out says nothing. A live
+/// session takes the message away while the probe goes on, hence `is_probing`.
+pub fn is_acp_registry_check_running(snapshot: &Value, is_probing: bool) -> bool {
+    let message = snapshot["message"].as_str();
+    let is_announced = matches!(message, Some(CHECKING_READINESS | CHECKING_AGENT));
+    snapshot["nativeSessions"].is_null() && (is_announced || is_probing)
+}
+
 pub(crate) fn build_initial_acp_registry_snapshot(
     identity: &SnapshotIdentity,
     settings: &AcpRegistrySettings,
@@ -373,7 +385,7 @@ pub(crate) fn build_initial_acp_registry_snapshot(
         auth: unknown_auth(),
         documentation_url: None,
         message: Some(if settings.enabled {
-            "Checking ACP Registry agent readiness..."
+            CHECKING_READINESS
         } else {
             "ACP Registry is disabled in Ortres settings."
         }),
