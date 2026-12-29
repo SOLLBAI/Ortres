@@ -137,6 +137,10 @@ export const serviceUpdateFlow = {
       const { client, child, home } = server;
       const launcher = inbox();
       child.on("message", launcher.push);
+      const asked = async () => {
+        const { dbPath, ...request } = await launcher.next();
+        return { ...request, dbPath: NodePath.relative(home, dbPath).replaceAll("\\", "/") };
+      };
       const update = (payload) => client.request(UPDATE, payload).then(releases.mask);
 
       record("not a version", await update({ targetVersion: "latest" }));
@@ -158,13 +162,13 @@ export const serviceUpdateFlow = {
       record("it is installed", NodeFS.readdirSync(versions));
 
       const rejected = progressOf(client, { targetVersion: "99.0.0" });
-      record("the launcher is asked", await launcher.next());
+      record("the launcher is asked", await asked());
       record("a second update", await update({ targetVersion: "99.0.0" }));
       child.send({ type: "update-rejected", reason: "Another server update is already pending." });
       record("the launcher refuses", await rejected);
 
       const accepted = progressOf(client, { targetVersion: "99.0.0" });
-      record("the launcher is asked again", await launcher.next());
+      record("the launcher is asked again", await asked());
       const marker = NodePath.join(home, "runtime", "desktop-update-in-progress");
       record("no marker yet", NodeFS.existsSync(marker));
       child.send({ type: "update-accepted", updateId: "update-1" });
