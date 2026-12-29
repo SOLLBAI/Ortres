@@ -6,6 +6,7 @@ import {
 import { CursorSettings } from "../settings.ts";
 import type { SDKModel } from "@cursor/sdk";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -35,7 +36,8 @@ import {
   type ProviderSnapshotSettings,
 } from "@ortres/provider-core/server/snapshotSettings";
 import { probeCursorSkills } from "./skills.ts";
-import { makeCursorAuth } from "./auth.ts";
+import { makeCursorAuth, type CursorAuthOptions } from "./auth.ts";
+import { CursorAuthHost } from "./CursorAuthHost.ts";
 import * as CursorCredentialStore from "./credentialStore.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
@@ -132,7 +134,7 @@ export const CursorDriver: ProviderDriver<
           }),
       ),
     );
-    const auth = yield* makeCursorAuth({
+    const authOptions: CursorAuthOptions = {
       instanceId,
       displayName: displayName ?? "Cursor",
       enabled,
@@ -153,7 +155,9 @@ export const CursorDriver: ProviderDriver<
                 ),
           ),
         ),
-    });
+    };
+    const authHost = Option.getOrUndefined(yield* Effect.serviceOption(CursorAuthHost));
+    const auth = yield* authHost ? authHost.make(authOptions) : makeCursorAuth(authOptions);
     const stampSnapshot: typeof stampIdentity = (draft) =>
       stampIdentity({
         ...draft,

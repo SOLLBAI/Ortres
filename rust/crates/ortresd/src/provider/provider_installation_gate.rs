@@ -2,7 +2,6 @@
 //! Provider installation gate, ported from
 //! `apps/server/src/provider/ProviderInstallationGate.ts`.
 
-use std::any::Any;
 use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::sync::Arc;
@@ -95,8 +94,22 @@ impl ProviderInstallationGate {
     }
 }
 
-/// Holds updates off until it is dropped.
-pub type ExecutionPass = Box<dyn Any + Send + Sync>;
+const UNCHECKED: &str = "Could not check whether this provider is being updated. Try again";
+
+/// Holds updates off until it is dropped. Its future resolves when that can no longer be told.
+pub struct ExecutionPass(BoxFuture<'static, ()>);
+
+impl ExecutionPass {
+    /// Runs `work` under the pass, and drops it unfinished once the pass is lost: an update may
+    /// start then. The error is like the one of [`ExecutionGate::enter`].
+    pub async fn run<T>(self, work: impl Future<Output = T>) -> Result<T, String> {
+        tokio::select! {
+            biased;
+            done = work => Ok(done),
+            () = self.0 => Err(UNCHECKED.to_owned()),
+        }
+    }
+}
 
 /// Where a program of a provider instance may start only while no update replaces it.
 pub trait ExecutionGate: Send + Sync {
@@ -108,7 +121,13 @@ pub trait ExecutionGate: Send + Sync {
 impl ExecutionGate for ProviderInstallationGate {
     fn enter<'a>(&'a self, instance_id: &'a str) -> BoxFuture<'a, Result<ExecutionPass, String>> {
         self.room(instance_id)
-            .map(|room| Ok(Box::new(room) as ExecutionPass))
+            .map(|room| {
+                let held = async move {
+                    let _room = room;
+                    std::future::pending().await
+                };
+                Ok(ExecutionPass(held.boxed()))
+            })
             .boxed()
     }
 }
@@ -131,10 +150,8 @@ impl ExecutionGate for NodeInstallationGate {
             let payload = json!({ "providerInstanceId": instance_id });
             let node = Arc::clone(&self.0);
             let held = NodeLease::acquire(node, &EXECUTION_HOLD, payload, EXECUTION_TIMEOUT).await;
-            held.map(|(lease, _)| Box::new(lease) as ExecutionPass)
-                .ok_or_else(|| {
-                    "Could not check whether this provider is being updated. Try again".to_owned()
-                })
+            let (mut lease, _) = held.ok_or_else(|| UNCHECKED.to_owned())?;
+            Ok(ExecutionPass(async move { lease.lapsed().await }.boxed()))
         }
         .boxed()
     }
@@ -186,6 +203,49 @@ mod tests {
             released["payload"]["leaseId"],
             acquired["payload"]["leaseId"]
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ends_work_once_node_no_longer_holds_the_gate() {
+        let node = Arc::new(NodeCalls::default());
+        let mut requests = node.subscribe();
+        let answers = Arc::clone(&node);
+        tokio::spawn(async move {
+            let mut renewals = 0;
+            while let Some(Ok(batch)) = requests.next().await {
+                for request in batch {
+                    let renewal = request["tag"] == "providerExecutionHoldRenew";
+                    renewals += usize::from(renewal);
+                    let held = json!(!renewal || renewals < 3);
+                    answers.answer(request["id"].as_u64().unwrap(), Exit::Success(held));
+                }
+            }
+        });
+        let gate = NodeInstallationGate(node);
+        let kept = gate.enter(INSTANCE_ID).await.unwrap();
+        assert_eq!(kept.run(async { "opened" }).await, Ok("opened"));
+
+        let (opening, mut opened) = tokio::sync::oneshot::channel::<()>();
+        let lost = gate.enter(INSTANCE_ID).await.unwrap();
+        let work = async move {
+            let _process = opening;
+            std::future::pending::<()>().await
+        };
+        assert_eq!(lost.run(work).await, Err(UNCHECKED.to_owned()));
+        assert_eq!(
+            opened.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_hold_that_node_does_not_confirm_runs_out() {
+        let held = crate::vcs_write::Held::default();
+        let sent_at = std::time::SystemTime::now() - crate::vcs_write::HELD_FOR;
+        held.set(Some(sent_at + Duration::from_millis(500)));
+        assert!(held.is_held());
+        held.lapsed().await;
+        assert!(!held.is_held());
     }
 
     #[tokio::test]

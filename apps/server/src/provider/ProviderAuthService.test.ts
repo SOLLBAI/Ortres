@@ -930,7 +930,7 @@ it.effect.each(["selection", "drain"] as const)(
 
 type SessionOwner = Parameters<OrtresdProviderAuth.OrtresdProviderAuth["Service"]["attach"]>[0];
 
-it.effect.each(["start", "removeMethod", "logout"] as const)(
+it.effect.each(["start", "removeMethod", "logout", "prompt"] as const)(
   "lets a sign-in that runs elsewhere ask to be admitted during its own %s",
   (action) =>
     Effect.gen(function* () {
@@ -946,7 +946,7 @@ it.effect.each(["start", "removeMethod", "logout"] as const)(
       const owner = yield* Deferred.await(attached);
       const { credentialBinding } = harness.auth;
       const admitted = Effect.gen(function* () {
-        const admitted = action === "logout" ? action : "start";
+        const admitted = action === "logout" || action === "prompt" ? "logout" : "start";
         yield* owner.admit(instanceId, admitted, credentialBinding, Effect.void);
         return idleAuthState;
       });
@@ -957,6 +957,11 @@ it.effect.each(["start", "removeMethod", "logout"] as const)(
         removeMethod: () => admitted,
         logout: () => admitted,
       });
+      if (action === "prompt") {
+        const prompt = { instanceId, text: "/logout", hasAttachments: false, sentByPerson: true };
+        assert.isTrue(yield* harness.service.tryHandlePromptCommand(prompt));
+        return;
+      }
       const change =
         action === "start"
           ? harness.service.start({ instanceId }, "session-1")

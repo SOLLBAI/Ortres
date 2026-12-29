@@ -215,11 +215,21 @@ impl Held {
     }
 
     pub(crate) fn is_held(&self) -> bool {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .and_then(|renewed_at| renewed_at.elapsed().ok())
-            .is_some_and(|age| age < HELD_FOR)
+        self.time_left().is_some()
+    }
+
+    fn time_left(&self) -> Option<Duration> {
+        let renewed_at = *self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        HELD_FOR
+            .checked_sub(renewed_at?.elapsed().ok()?)
+            .filter(|left| !left.is_zero())
+    }
+
+    /// Resolves once [`Self::is_held`] is false.
+    pub(crate) async fn lapsed(&self) {
+        while let Some(left) = self.time_left() {
+            tokio::time::sleep(left).await;
+        }
     }
 }
 

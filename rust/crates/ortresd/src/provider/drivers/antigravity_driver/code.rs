@@ -44,10 +44,10 @@ use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncWriteExt as _, BufReader};
 use tokio::sync::oneshot;
 
 use super::{
-    AntigravityDriverEnv, AntigravityDriverSettings, AntigravityLaunch, DRIVER_KIND, DriverRuntime,
-    OwnedScope, RunAntigravityUsageCommand, RuntimeFactory, RuntimeRequest, close_scope,
-    error_surface, lock, refresh_failure_detail, refused_by_setup, refused_runtime_detail,
-    requires_sign_in,
+    AntigravityDriverEnv, AntigravityDriverSettings, AntigravityLaunch, AntigravityLaunchServices,
+    DRIVER_KIND, DriverRuntime, OwnedScope, RunAntigravityUsageCommand, RuntimeFactory,
+    RuntimeRequest, close_scope, error_surface, installed, lock, refresh_failure_detail,
+    refused_by_setup, refused_runtime_detail, requires_sign_in,
 };
 use crate::antigravity_auth_support::rule_copies_json::OnAuthorizationUrlFn;
 use crate::antigravity_auth_support::{
@@ -226,6 +226,14 @@ impl AntigravityAuthRuntime for DisposableRuntime {
     }
 }
 
+/// A runtime factory with the rest of the instance.
+#[derive(Clone)]
+struct DriverFactory {
+    runtimes: RuntimeFactory,
+    provider: Arc<AntigravityProvider>,
+    env: Arc<AntigravityDriverEnv>,
+}
+
 impl RuntimeFactory {
     /// `makeDisposableRuntime`.
     async fn make_disposable_runtime(
@@ -270,7 +278,7 @@ impl RuntimeFactory {
     }
 
     /// `makeDisposableRuntime` in a scope of its own.
-    async fn make_auth_runtime(
+    pub(crate) async fn make_auth_runtime(
         &self,
         on_authorization_url: Option<OnAuthorizationUrlFn>,
     ) -> Result<Arc<DisposableRuntime>, AntigravityAuthFailure> {
@@ -321,7 +329,7 @@ async fn read_login_output(
 /// `codeLogin`. The agy CLI ignores T3's browser helper during ACP `authenticate`, so Google
 /// sign-in runs its remote-friendly `--login`, which stores the sign-in where the ACP process
 /// reads it.
-async fn code_login(
+pub(crate) async fn code_login(
     launch: Arc<AntigravityLaunch>,
     on_authorization_url: OnAuthorizationUrlFn,
 ) -> Result<Option<AntigravityCodeLogin>, AntigravityAuthFailure> {
@@ -730,15 +738,14 @@ impl AntigravityLaunch {
 
     /// `probe`. It must not spawn: the agent is a PyInstaller one-file bundle that unpacks about
     /// 1 GB per launch, and the health check runs every minute.
-    async fn probe(&self) -> Result<Value, AntigravityProbeError> {
-        (self.env.refresh_model_catalog)();
+    async fn probe(&self, env: &AntigravityDriverEnv) -> Result<Value, AntigravityProbeError> {
+        (env.refresh_model_catalog)();
         if let Some(issue) = self.auth_config_issue {
             return Err(AntigravityProbeError::Setup(
                 self.setup_error("configure", issue),
             ));
         }
-        let executable = self
-            .env
+        let executable = env
             .installation
             .resolve(
                 Some(&self.settings.binary_path),
@@ -766,19 +773,21 @@ impl AntigravityLaunch {
 
     fn provider_options(
         self: &Arc<Self>,
+        env: &Arc<AntigravityDriverEnv>,
         stamp_identity: Arc<dyn Fn(Map<String, Value>) -> ServerProvider + Send + Sync>,
         runtime_modes_path: std::path::PathBuf,
     ) -> AntigravityProviderOptions {
         let auth_method = self.auth.auth_method;
         let (probe, probe_usage) = (Arc::clone(self), Arc::clone(self));
+        let (probe_env, usage_env) = (Arc::clone(env), Arc::clone(env));
         let profile_directory = self.directories.profile.clone();
         AntigravityProviderOptions {
             enabled: self.settings.enabled,
             environment: self.process_environment.clone(),
             stamp_identity,
             probe: Arc::new(move || {
-                let launch = Arc::clone(&probe);
-                async move { launch.probe().await }.boxed()
+                let (launch, env) = (Arc::clone(&probe), Arc::clone(&probe_env));
+                async move { launch.probe(&env).await }.boxed()
             }),
             supports_text_generation: Arc::new(move || {
                 let profile_directory = profile_directory.clone();
@@ -791,17 +800,16 @@ impl AntigravityLaunch {
                 .boxed()
             }),
             probe_usage: Some(Arc::new(move || {
-                let launch = Arc::clone(&probe_usage);
+                let (launch, env) = (Arc::clone(&probe_usage), Arc::clone(&usage_env));
                 async move {
-                    let resolved = launch
-                        .env
+                    let resolved = env
                         .installation
                         .resolve(
                             Some(&launch.settings.binary_path),
                             Some(&launch.process_environment),
                         )
                         .await;
-                    let run = Arc::clone(&launch.env.run_usage_command);
+                    let run = Arc::clone(&env.run_usage_command);
                     let usage = make_antigravity_usage_probe(
                         AntigravityUsageProbeInput {
                             profile_directory: launch.directories.profile.clone(),
@@ -838,14 +846,14 @@ impl AntigravityLaunch {
                 }
                 .boxed()
             })),
-            now_iso: Arc::clone(&self.env.snapshot.now_iso),
-            sleep: Arc::clone(&self.env.snapshot.commands.sleep),
+            now_iso: Arc::clone(&env.snapshot.now_iso),
+            sleep: Arc::clone(&env.snapshot.commands.sleep),
         }
     }
 }
 
 struct Refresh {
-    factory: RuntimeFactory,
+    factory: DriverFactory,
     auth: Auth,
 }
 
@@ -860,7 +868,10 @@ impl Refresh {
         };
         let (factory, auth) = (self.factory.clone(), self.auth.clone());
         let task = async move {
-            let runtime = factory.make_disposable_runtime(&scope, None).await?;
+            let runtime = factory
+                .runtimes
+                .make_disposable_runtime(&scope, None)
+                .await?;
             let started = runtime.open().await.map_err(AntigravityRuntimeError::Acp)?;
             let provider = &factory.provider;
             let (initialized, setup) = (&started.initialize_result, &started.session_setup_result);
@@ -870,7 +881,7 @@ impl Refresh {
             Ok(())
         }
         .boxed();
-        let result = with_process(&self.factory.launch, &self.auth, stop, task).await;
+        let result = with_process(&self.factory.runtimes.launch, &self.auth, stop, task).await;
         owned.close().await;
         match result {
             Ok((refreshed, _lease)) => refreshed,
@@ -880,8 +891,8 @@ impl Refresh {
 
     /// `refreshModels`.
     async fn refresh_models(self: Arc<Self>) -> Result<(), ProviderDriverError> {
-        let launch = &self.factory.launch;
-        let sleep = &launch.env.snapshot.commands.sleep;
+        let launch = &self.factory.runtimes.launch;
+        let sleep = &self.factory.env.snapshot.commands.sleep;
         let Some(refreshed) = timeout_option(sleep, REFRESH_TIMEOUT_MS, self.run()).await else {
             return Err(launch.driver_error(
                 "Antigravity model refresh timed out. Try again or check Google sign-in.",
@@ -914,11 +925,14 @@ impl Refresh {
     }
 }
 
-/// `authFlow`.
-fn make_auth(factory: &RuntimeFactory) -> Auth {
+/// What a sign-in of the instance takes from `makeAntigravityDriver`.
+pub(crate) fn sign_in_options(
+    factory: &RuntimeFactory,
+    on_authenticated: OnAuthenticated,
+    on_signed_out: Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>,
+) -> AntigravityAuthOptions<DisposableRuntime> {
     let launch = &factory.launch;
-    let auth_method = launch.auth.auth_method;
-    make_antigravity_auth(AntigravityAuthOptions {
+    AntigravityAuthOptions {
         instance_id: launch.instance_id.clone(),
         make_runtime: {
             let factory = factory.clone();
@@ -927,32 +941,10 @@ fn make_auth(factory: &RuntimeFactory) -> Auth {
                 async move { factory.make_auth_runtime(on_authorization_url).await }.boxed()
             })
         },
-        on_authenticated: {
-            let provider = Arc::clone(&factory.provider);
-            Arc::new(
-                move |started: AcpSessionRuntimeStartResult, runtime: Arc<DisposableRuntime>| {
-                    let provider = Arc::clone(&provider);
-                    async move {
-                        // A new sign-in may be another account; drop any in-flight quota read first.
-                        provider.on_signed_in().await;
-                        let (initialized, setup) =
-                            (&started.initialize_result, &started.session_setup_result);
-                        provider.on_session_started(initialized, setup, None).await;
-                        publish_catalog(&provider, setup, &runtime.runtime).await;
-                    }
-                    .boxed()
-                },
-            )
-        },
-        on_signed_out: {
-            let provider = Arc::clone(&factory.provider);
-            Arc::new(move || {
-                let provider = Arc::clone(&provider);
-                async move { provider.on_signed_out().await }.boxed()
-            })
-        },
+        on_authenticated,
+        on_signed_out,
         forward_callback: None,
-        uses_browser: antigravity_auth_uses_browser(auth_method),
+        uses_browser: antigravity_auth_uses_browser(launch.auth.auth_method),
         code_login: Some({
             let launch = Arc::clone(launch);
             Arc::new(move |on_authorization_url| {
@@ -960,13 +952,50 @@ fn make_auth(factory: &RuntimeFactory) -> Auth {
             })
         }),
         clock: AntigravityAuthClock::system(),
-    })
+    }
 }
 
-fn adapter_options(factory: &RuntimeFactory, auth: &Auth) -> AntigravityAdapterV2Options {
+pub(crate) type OnAuthenticated = Arc<
+    dyn Fn(AcpSessionRuntimeStartResult, Arc<DisposableRuntime>) -> BoxFuture<'static, ()>
+        + Send
+        + Sync,
+>;
+
+/// `authFlow`.
+fn make_auth(factory: &DriverFactory) -> Auth {
+    let on_authenticated: OnAuthenticated = {
+        let provider = Arc::clone(&factory.provider);
+        Arc::new(
+            move |started: AcpSessionRuntimeStartResult, runtime: Arc<DisposableRuntime>| {
+                let provider = Arc::clone(&provider);
+                async move {
+                    // A new sign-in may be another account; drop any in-flight quota read first.
+                    provider.on_signed_in().await;
+                    let (initialized, setup) =
+                        (&started.initialize_result, &started.session_setup_result);
+                    provider.on_session_started(initialized, setup, None).await;
+                    publish_catalog(&provider, setup, &runtime.runtime).await;
+                }
+                .boxed()
+            },
+        )
+    };
+    let provider = Arc::clone(&factory.provider);
+    make_antigravity_auth(sign_in_options(
+        &factory.runtimes,
+        on_authenticated,
+        Arc::new(move || {
+            let provider = Arc::clone(&provider);
+            async move { provider.on_signed_out().await }.boxed()
+        }),
+    ))
+}
+
+fn adapter_options(driver: &DriverFactory, auth: &Auth) -> AntigravityAdapterV2Options {
+    let factory = &driver.runtimes;
     let launch = &factory.launch;
-    let acp = &launch.env.acp;
-    let provider = &factory.provider;
+    let acp = &driver.env.acp;
+    let provider = &driver.provider;
     AntigravityAdapterV2Options {
         instance_id: launch.instance_id.clone(),
         self_invocation: acp.self_invocation.clone(),
@@ -1025,7 +1054,7 @@ fn adapter_options(factory: &RuntimeFactory, auth: &Auth) -> AntigravityAdapterV
                 .boxed()
             })
         },
-        default_model: default_model(&launch.env),
+        default_model: default_model(&driver.env),
         supports_native_goals: Some({
             let provider = Arc::clone(provider);
             Arc::new(move || {
@@ -1072,7 +1101,7 @@ fn adapter_options(factory: &RuntimeFactory, auth: &Auth) -> AntigravityAdapterV
             })
         }),
         native_logging: Some(acp.native_logging(DRIVER_KIND)),
-        continuation_requests: launch.env.continuation_requests.clone(),
+        continuation_requests: driver.env.continuation_requests.clone(),
         profile_directory: Some(launch.directories.profile.clone()),
         attachments_dir: acp.adapter.paths.attachments_dir.clone(),
     }
@@ -1089,13 +1118,14 @@ fn default_model(
 }
 
 fn text_generation_options(
-    factory: &RuntimeFactory,
+    driver: &DriverFactory,
     auth: &Auth,
 ) -> AntigravityTextGenerationOptions {
+    let factory = &driver.runtimes;
     let launch = &factory.launch;
     AntigravityTextGenerationOptions {
         profile_directory: launch.directories.profile.clone(),
-        default_model: Some(default_model(&launch.env)),
+        default_model: Some(default_model(&driver.env)),
         make_runtime: {
             let factory = factory.clone();
             Arc::new(move |cwd| {
@@ -1141,11 +1171,10 @@ fn text_generation_options(
             })
         },
         read_rows: read_metadata_rows(),
-        sleep: Arc::clone(&launch.env.snapshot.commands.sleep),
+        sleep: Arc::clone(&driver.env.snapshot.commands.sleep),
     }
 }
 
-/// The instance, with the parts of it that `ProviderInstance` erases.
 pub struct AntigravityDriverInstance {
     pub instance: ProviderInstance,
     pub provider: Arc<AntigravityProvider>,
@@ -1180,8 +1209,13 @@ pub async fn create_antigravity_provider_instance(
         auth: auth_config,
         settings,
         process_environment,
-        env,
+        services: AntigravityLaunchServices {
+            installation: installed(Arc::clone(&env.installation)),
+            profile: env.profile.clone(),
+            session_runtime: Arc::clone(&env.acp.session_runtime),
+        },
     });
+    let env = Arc::new(env);
     let profile_directory = Path::new(&launch.directories.profile);
     // Only a session reports whether agy offers Auto, so keep the last answer across restarts.
     let runtime_modes_path = profile_directory.join("t3-runtime-modes.json");
@@ -1215,7 +1249,7 @@ pub async fn create_antigravity_provider_instance(
         )
     };
     let stamp = stamp_identity(
-        &launch.env,
+        &env,
         WithInstanceIdentityInput {
             instance_id: input.instance_id.clone(),
             driver_kind: DRIVER_KIND.to_owned(),
@@ -1226,9 +1260,9 @@ pub async fn create_antigravity_provider_instance(
         input.enabled,
     )
     .map_err(|error| status_error(error.to_string()))?;
-    let services = &launch.env.snapshot;
+    let services = &env.snapshot;
     let provider = make_antigravity_provider(
-        launch.provider_options(stamp, runtime_modes_path),
+        launch.provider_options(&env, stamp, runtime_modes_path),
         ManagedProviderHost {
             get_settings: Arc::clone(&services.get_settings),
             subscribe_settings: Arc::clone(&services.subscribe_settings),
@@ -1239,11 +1273,21 @@ pub async fn create_antigravity_provider_instance(
     )
     .await
     .map_err(|error| status_error(json!(error).to_string()))?;
-    let factory = RuntimeFactory {
-        launch: Arc::clone(&launch),
-        provider: Arc::new(provider),
+    let provider = Arc::new(provider);
+    let factory = DriverFactory {
+        runtimes: RuntimeFactory {
+            launch: Arc::clone(&launch),
+            on_auth_required: {
+                let provider = Arc::clone(&provider);
+                Arc::new(move || {
+                    let provider = Arc::clone(&provider);
+                    async move { provider.on_auth_required().await }.boxed()
+                })
+            },
+        },
+        provider: Arc::clone(&provider),
+        env: Arc::clone(&env),
     };
-    let provider = Arc::clone(&factory.provider);
     let auth = make_auth(&factory);
     scope
         .add_finalizer({
@@ -1252,14 +1296,12 @@ pub async fn create_antigravity_provider_instance(
         })
         .await;
 
-    let orchestration_adapter = make_antigravity_adapter_v2(
-        adapter_options(&factory, &auth),
-        launch.env.acp.adapter.clone(),
-    )
-    .await;
+    let orchestration_adapter =
+        make_antigravity_adapter_v2(adapter_options(&factory, &auth), env.acp.adapter.clone())
+            .await;
     let text_generation = make_antigravity_text_generation(
         text_generation_options(&factory, &auth),
-        Arc::clone(&launch.env.branch_names),
+        Arc::clone(&env.branch_names),
     );
     let refresh = Arc::new(Refresh {
         factory: factory.clone(),
@@ -1269,7 +1311,7 @@ pub async fn create_antigravity_provider_instance(
         let factory = factory.clone();
         let cwd = cwd.to_owned();
         async move {
-            let (launch, provider) = (&factory.launch, &factory.provider);
+            let (launch, provider) = (&factory.runtimes.launch, &factory.provider);
             if !launch.settings.enabled {
                 return Ok(json!(provider.get_snapshot()));
             }

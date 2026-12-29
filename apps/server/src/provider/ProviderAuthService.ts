@@ -222,10 +222,10 @@ export const makeProviderAuthService = Effect.gen(function* () {
     });
   }
 
-  const changeCredentials = Effect.fnUntraced(function* (
+  const changeCredentials = Effect.fnUntraced(function* <A>(
     instanceId: ProviderInstanceId,
     operation: "start" | "removeMethod" | "logout",
-    change: (auth: ProviderAuthController) => Effect.Effect<ProviderAuthState, ProviderSetupError>,
+    change: (auth: ProviderAuthController) => Effect.Effect<A, ProviderSetupError>,
   ) {
     const auth = yield* getController(instanceId, operation);
     // It asks to be admitted itself, which needs the permit, and lets only one change run at once.
@@ -350,14 +350,12 @@ export const makeProviderAuthService = Effect.gen(function* () {
             detail: "Only a person can sign out of a provider from chat. Sign out in Settings.",
           });
         }
-        return yield* credentialChanges.withPermit(
-          Effect.gen(function* () {
-            const auth = yield* getController(input.instanceId, "logout");
-            if (!auth.isLogoutPrompt?.(input.text, input.hasAttachments)) return false;
-            yield* checkSharedBinding(input.instanceId, "logout", auth.credentialBinding);
-            yield* auth.logout(stopSessions(input.instanceId, auth.credentialBinding));
-            return true;
-          }),
+        return yield* changeCredentials(input.instanceId, "logout", (auth) =>
+          auth.isLogoutPrompt?.(input.text, input.hasAttachments)
+            ? auth
+                .logout(stopSessions(input.instanceId, auth.credentialBinding))
+                .pipe(Effect.as(true))
+            : Effect.succeed(false),
         );
       },
     ),

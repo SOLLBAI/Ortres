@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
 import { acpImportFlow } from "./acp-import-flow.mjs";
+import { claudeDailyFlows } from "./claude-daily-flow.mjs";
 import { claudeFlow } from "./claude-flow.mjs";
 import { codexFlow, codexLimitFlow } from "./codex-flow.mjs";
 import { flows as sharedFlows } from "./flows.mjs";
@@ -28,6 +29,7 @@ const flows = [
   ...sharedFlows,
   ...codexFlows,
   claudeFlow,
+  ...claudeDailyFlows,
   acpImportFlow,
   projectDoorsFlow,
   mcpFlow,
