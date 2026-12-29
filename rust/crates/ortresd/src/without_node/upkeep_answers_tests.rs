@@ -20,7 +20,7 @@ const GOLDEN: &str = include_str!("../../../../fixtures/golden/turn_answers/node
 struct NoHttp;
 
 impl RegistryClient for NoHttp {
-    fn get(&self, _: String, _: &'static str) -> BoxFuture<Result<(u16, String), String>> {
+    fn get(&self, _: String, _: &'static str) -> BoxFuture<'static, Result<(u16, String), String>> {
         panic!("not asked for")
     }
 }

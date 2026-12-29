@@ -1,0 +1,541 @@
+{
+  "themes": [
+    {
+      "choice": null,
+      "answer": {
+        "outcome": "unreadable"
+      },
+      "files": {},
+      "settings": {
+        "defaultTheme": "",
+        "themeIsSet": false,
+        "defaultAppearance": "",
+        "appearanceIsSet": false
+      }
+    },
+    {
+      "choice": {},
+      "answer": {
+        "outcome": "unreadable"
+      },
+      "files": {},
+      "settings": {
+        "defaultTheme": "",
+        "themeIsSet": false,
+        "defaultAppearance": "",
+        "appearanceIsSet": false
+      }
+    },
+    {
+      "choice": {
+        "theme": {
+          "name": "Mine",
+          "appearance": "dark",
+          "canvas": "#101010",
+          "accent": "#7aa2f7"
+        }
+      },
+      "answer": {
+        "outcome": "unreadable"
+      },
+      "files": {},
+      "settings": {
+        "defaultTheme": "",
+        "themeIsSet": false,
+        "defaultAppearance": "",
+        "appearanceIsSet": false
+      }
+    },
+    {
+      "choice": {
+        "appearance": "dim"
+      },
+      "answer": {
+        "outcome": "unreadable"
+      },
+      "files": {},
+      "settings": {
+        "defaultTheme": "",
+        "themeIsSet": false,
+        "defaultAppearance": "",
+        "appearanceIsSet": false
+      }
+    },
+    {
+      "choice": {
+        "appearance": null
+      },
+      "answer": {
+        "outcome": "unreadable"
+      },
+      "files": {},
+      "settings": {
+        "defaultTheme": "",
+        "themeIsSet": false,
+        "defaultAppearance": "",
+        "appearanceIsSet": false
+      }
+    },
+    {
+      "choice": {
+        "themeId": "No!"
+      },
+      "answer": {
+        "outcome": "unreadable"
+      },
+      "files": {},
+      "settings": {
+        "defaultTheme": "",
+        "themeIsSet": false,
+        "defaultAppearance": "",
+        "appearanceIsSet": false
+      }
+    },
+    {
+      "choice": {
+        "themeId": "dark"
+      },
+      "answer": {
+        "outcome": "unreadable"
+      },
+      "files": {},
+      "settings": {
+        "defaultTheme": "",
+        "themeIsSet": false,
+        "defaultAppearance": "",
+        "appearanceIsSet": false
+      }
+    },
+    {
+      "choice": {
+        "themeId": "mine",
+        "theme": {
+          "name": "Mine",
+          "appearance": "dark",
+          "canvas": "red",
+          "accent": "#7aa2f7"
+        }
+      },
+      "answer": {
+        "outcome": "unreadable"
+      },
+      "files": {},
+      "settings": {
+        "defaultTheme": "",
+        "themeIsSet": false,
+        "defaultAppearance": "",
+        "appearanceIsSet": false
+      }
+    },
+    {
+      "choice": {
+        "themeId": "mine",
+        "appearance": "dim"
+      },
+      "answer": {
+        "outcome": "unreadable"
+      },
+      "files": {},
+      "settings": {
+        "defaultTheme": "",
+        "themeIsSet": false,
+        "defaultAppearance": "",
+        "appearanceIsSet": false
+      }
+    },
+    {
+      "choice": {
+        "themeId": "mine",
+        "theme": null
+      },
+      "answer": {
+        "outcome": "unreadable"
+      },
+      "files": {},
+      "settings": {
+        "defaultTheme": "",
+        "themeIsSet": false,
+        "defaultAppearance": "",
+        "appearanceIsSet": false
+      }
+    },
+    {
+      "choice": {
+        "themeId": "gone"
+      },
+      "answer": {
+        "outcome": "refused",
+        "message": "Theme \"gone\" is not a built-in or published theme. Available: t3-code, t3-chat, grove, ocean, ember, iris."
+      },
+      "files": {},
+      "settings": {
+        "defaultTheme": "",
+        "themeIsSet": false,
+        "defaultAppearance": "",
+        "appearanceIsSet": false
+      }
+    },
+    {
+      "choice": {
+        "themeId": "mine",
+        "theme": {
+          "name": "Mine",
+          "appearance": "dark",
+          "canvas": "#101010",
+          "accent": "#7aa2f7"
+        },
+        "appearance": "dark"
+      },
+      "answer": {
+        "outcome": "applied"
+      },
+      "files": {
+        "mine.json": "{\n  \"name\": \"Mine\",\n  \"appearance\": \"dark\",\n  \"canvas\": \"#101010\",\n  \"accent\": \"#7aa2f7\"\n}"
+      },
+      "settings": {
+        "defaultTheme": "mine",
+        "themeIsSet": true,
+        "defaultAppearance": "dark",
+        "appearanceIsSet": true
+      }
+    },
+    {
+      "choice": {
+        "themeId": "mine"
+      },
+      "answer": {
+        "outcome": "applied"
+      },
+      "files": {
+        "mine.json": "{\n  \"name\": \"Mine\",\n  \"appearance\": \"dark\",\n  \"canvas\": \"#101010\",\n  \"accent\": \"#7aa2f7\"\n}"
+      },
+      "settings": {
+        "defaultTheme": "mine",
+        "themeIsSet": true,
+        "defaultAppearance": "dark",
+        "appearanceIsSet": true
+      }
+    },
+    {
+      "choice": {
+        "themeId": "mine",
+        "theme": {
+          "name": "No colors",
+          "appearance": "light"
+        }
+      },
+      "answer": {
+        "outcome": "refused",
+        "message": "Theme \"mine\" has no colors. Give canvas and accent, or at least one color role."
+      },
+      "files": {
+        "mine.json": "{\n  \"name\": \"Mine\",\n  \"appearance\": \"dark\",\n  \"canvas\": \"#101010\",\n  \"accent\": \"#7aa2f7\"\n}"
+      },
+      "settings": {
+        "defaultTheme": "mine",
+        "themeIsSet": true,
+        "defaultAppearance": "dark",
+        "appearanceIsSet": true
+      }
+    },
+    {
+      "choice": {
+        "themeId": "mine",
+        "theme": {
+          "name": "Mine",
+          "appearance": "dark",
+          "canvas": "#101010",
+          "accent": "#7aa2f7",
+          "css": "@import \"https://example.com/a.css\";"
+        }
+      },
+      "answer": {
+        "outcome": "refused",
+        "message": "Theme \"mine\" has CSS that loads files. Remove @import, image-set(), and url() that is not data: or #id."
+      },
+      "files": {
+        "mine.json": "{\n  \"name\": \"Mine\",\n  \"appearance\": \"dark\",\n  \"canvas\": \"#101010\",\n  \"accent\": \"#7aa2f7\"\n}"
+      },
+      "settings": {
+        "defaultTheme": "mine",
+        "themeIsSet": true,
+        "defaultAppearance": "dark",
+        "appearanceIsSet": true
+      }
+    },
+    {
+      "choice": {
+        "themeId": "t3-code",
+        "theme": {
+          "name": "Mine",
+          "appearance": "dark",
+          "canvas": "#101010",
+          "accent": "#7aa2f7"
+        }
+      },
+      "answer": {
+        "outcome": "refused",
+        "message": "Theme \"t3-code\" is not a valid theme id. Use lowercase letters, digits, and hyphens, and not a built-in name."
+      },
+      "files": {
+        "mine.json": "{\n  \"name\": \"Mine\",\n  \"appearance\": \"dark\",\n  \"canvas\": \"#101010\",\n  \"accent\": \"#7aa2f7\"\n}"
+      },
+      "settings": {
+        "defaultTheme": "mine",
+        "themeIsSet": true,
+        "defaultAppearance": "dark",
+        "appearanceIsSet": true
+      }
+    },
+    {
+      "choice": {
+        "themeId": "other",
+        "theme": {
+          "css": "a{}",
+          "accent": "#fff",
+          "appearance": "light",
+          "canvas": "#000",
+          "name": " Other ",
+          "x": 1
+        }
+      },
+      "answer": {
+        "outcome": "applied"
+      },
+      "files": {
+        "mine.json": "{\n  \"name\": \"Mine\",\n  \"appearance\": \"dark\",\n  \"canvas\": \"#101010\",\n  \"accent\": \"#7aa2f7\"\n}",
+        "other.json": "{\n  \"name\": \"Other\",\n  \"appearance\": \"light\",\n  \"canvas\": \"#000\",\n  \"accent\": \"#fff\",\n  \"css\": \"a{}\"\n}"
+      },
+      "settings": {
+        "defaultTheme": "other",
+        "themeIsSet": true,
+        "defaultAppearance": "dark",
+        "appearanceIsSet": true
+      }
+    },
+    {
+      "choice": {
+        "themeId": "No!",
+        "appearance": "light"
+      },
+      "answer": {
+        "outcome": "applied"
+      },
+      "files": {
+        "mine.json": "{\n  \"name\": \"Mine\",\n  \"appearance\": \"dark\",\n  \"canvas\": \"#101010\",\n  \"accent\": \"#7aa2f7\"\n}",
+        "other.json": "{\n  \"name\": \"Other\",\n  \"appearance\": \"light\",\n  \"canvas\": \"#000\",\n  \"accent\": \"#fff\",\n  \"css\": \"a{}\"\n}"
+      },
+      "settings": {
+        "defaultTheme": "other",
+        "themeIsSet": true,
+        "defaultAppearance": "light",
+        "appearanceIsSet": true
+      }
+    },
+    {
+      "choice": {
+        "themeId": "mine",
+        "theme": {
+          "name": "Mine",
+          "appearance": "dark",
+          "canvas": "red",
+          "accent": "#7aa2f7"
+        },
+        "appearance": "system"
+      },
+      "answer": {
+        "outcome": "applied"
+      },
+      "files": {
+        "mine.json": "{\n  \"name\": \"Mine\",\n  \"appearance\": \"dark\",\n  \"canvas\": \"#101010\",\n  \"accent\": \"#7aa2f7\"\n}",
+        "other.json": "{\n  \"name\": \"Other\",\n  \"appearance\": \"light\",\n  \"canvas\": \"#000\",\n  \"accent\": \"#fff\",\n  \"css\": \"a{}\"\n}"
+      },
+      "settings": {
+        "defaultTheme": "other",
+        "themeIsSet": true,
+        "defaultAppearance": "system",
+        "appearanceIsSet": true
+      }
+    },
+    {
+      "choice": {
+        "theme": {
+          "name": "Mine",
+          "appearance": "dark",
+          "canvas": "#101010",
+          "accent": "#7aa2f7"
+        },
+        "appearance": "light"
+      },
+      "answer": {
+        "outcome": "applied"
+      },
+      "files": {
+        "mine.json": "{\n  \"name\": \"Mine\",\n  \"appearance\": \"dark\",\n  \"canvas\": \"#101010\",\n  \"accent\": \"#7aa2f7\"\n}",
+        "other.json": "{\n  \"name\": \"Other\",\n  \"appearance\": \"light\",\n  \"canvas\": \"#000\",\n  \"accent\": \"#fff\",\n  \"css\": \"a{}\"\n}"
+      },
+      "settings": {
+        "defaultTheme": "other",
+        "themeIsSet": true,
+        "defaultAppearance": "light",
+        "appearanceIsSet": true
+      }
+    },
+    {
+      "choice": {
+        "themeId": "t3-code"
+      },
+      "answer": {
+        "outcome": "applied"
+      },
+      "files": {
+        "mine.json": "{\n  \"name\": \"Mine\",\n  \"appearance\": \"dark\",\n  \"canvas\": \"#101010\",\n  \"accent\": \"#7aa2f7\"\n}",
+        "other.json": "{\n  \"name\": \"Other\",\n  \"appearance\": \"light\",\n  \"canvas\": \"#000\",\n  \"accent\": \"#fff\",\n  \"css\": \"a{}\"\n}"
+      },
+      "settings": {
+        "defaultTheme": "",
+        "themeIsSet": true,
+        "defaultAppearance": "light",
+        "appearanceIsSet": true
+      }
+    },
+    {
+      "choice": {
+        "themeId": "default"
+      },
+      "answer": {
+        "outcome": "refused",
+        "message": "Theme \"default\" is not a built-in or published theme. Available: t3-code, t3-chat, grove, ocean, ember, iris, mine, other."
+      },
+      "files": {
+        "mine.json": "{\n  \"name\": \"Mine\",\n  \"appearance\": \"dark\",\n  \"canvas\": \"#101010\",\n  \"accent\": \"#7aa2f7\"\n}",
+        "other.json": "{\n  \"name\": \"Other\",\n  \"appearance\": \"light\",\n  \"canvas\": \"#000\",\n  \"accent\": \"#fff\",\n  \"css\": \"a{}\"\n}"
+      },
+      "settings": {
+        "defaultTheme": "",
+        "themeIsSet": true,
+        "defaultAppearance": "light",
+        "appearanceIsSet": true
+      }
+    },
+    {
+      "choice": {
+        "themeId": "mine",
+        "appearance": "system"
+      },
+      "answer": {
+        "outcome": "applied"
+      },
+      "files": {
+        "mine.json": "{\n  \"name\": \"Mine\",\n  \"appearance\": \"dark\",\n  \"canvas\": \"#101010\",\n  \"accent\": \"#7aa2f7\"\n}",
+        "other.json": "{\n  \"name\": \"Other\",\n  \"appearance\": \"light\",\n  \"canvas\": \"#000\",\n  \"accent\": \"#fff\",\n  \"css\": \"a{}\"\n}"
+      },
+      "settings": {
+        "defaultTheme": "mine",
+        "themeIsSet": true,
+        "defaultAppearance": "system",
+        "appearanceIsSet": true
+      }
+    }
+  ],
+  "access": [
+    {
+      "type": "ready",
+      "connectedSessionIds": ["one"]
+    },
+    {
+      "version": 1,
+      "revision": 0,
+      "type": "pairingLinkUpserted",
+      "payload": {
+        "id": "link-1",
+        "scopes": ["orchestration:read"],
+        "permissions": ["orchestration:read", "settings:write"],
+        "subject": "one-time-token",
+        "createdAt": "2027-01-15T07:00:00.000Z",
+        "expiresAt": "2027-01-15T07:05:00.250Z"
+      }
+    },
+    {
+      "version": 1,
+      "revision": 0,
+      "type": "pairingLinkUpserted",
+      "payload": {
+        "id": "link-1",
+        "scopes": ["orchestration:read"],
+        "permissions": ["orchestration:read", "settings:write"],
+        "subject": "one-time-token",
+        "label": "Phone",
+        "createdAt": "2027-01-15T07:00:00.000Z",
+        "expiresAt": "2027-01-15T07:05:00.250Z",
+        "connectDeviceRequest": {
+          "verificationCode": "1234",
+          "client": {
+            "deviceType": "mobile"
+          }
+        }
+      }
+    },
+    {
+      "version": 1,
+      "revision": 0,
+      "type": "pairingLinkRemoved",
+      "payload": {
+        "id": "link-1"
+      }
+    },
+    {
+      "type": "connectDevicesChanged"
+    },
+    {
+      "version": 1,
+      "revision": 0,
+      "type": "clientUpserted",
+      "payload": {
+        "sessionId": "one",
+        "subject": "owner",
+        "scopes": ["orchestration:read"],
+        "permissions": ["orchestration:read", "settings:write"],
+        "method": "bearer-access-token",
+        "client": {
+          "label": "Laptop",
+          "deviceType": "desktop"
+        },
+        "issuedAt": "2027-01-15T07:00:00.000Z",
+        "expiresAt": "2027-01-15T07:05:00.250Z",
+        "lastConnectedAt": "2027-01-15T07:00:00.000Z",
+        "connected": true,
+        "current": false
+      }
+    },
+    {
+      "version": 1,
+      "revision": 0,
+      "type": "clientUpserted",
+      "payload": {
+        "sessionId": "two",
+        "subject": "owner",
+        "scopes": ["orchestration:read"],
+        "permissions": ["orchestration:read", "settings:write"],
+        "method": "bearer-access-token",
+        "client": {
+          "label": "Laptop",
+          "deviceType": "desktop"
+        },
+        "issuedAt": "2027-01-15T07:00:00.000Z",
+        "expiresAt": "2027-01-15T07:05:00.250Z",
+        "lastConnectedAt": null,
+        "connected": false,
+        "current": false
+      }
+    },
+    {
+      "version": 1,
+      "revision": 0,
+      "type": "clientRemoved",
+      "payload": {
+        "sessionId": "two"
+      }
+    }
+  ]
+}

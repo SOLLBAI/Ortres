@@ -10,6 +10,7 @@ use ortres_protocol::CauseReason;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::inference_links::refusal_of_link;
 use super::provider_answers::{Providers, Registered, registered};
 use super::session_instances::SessionInstance;
 use super::thread_dispatch;
@@ -78,6 +79,7 @@ fn read<'de, Request: Deserialize<'de>>(payload: &'de Value) -> Result<Request, 
 
 struct Threads {
     providers: Registered,
+    settings: ReadSettings,
     texts: ThreadTexts,
 }
 
@@ -86,12 +88,17 @@ struct Threads {
 pub fn answer_here(providers: Registered, settings: ReadSettings) -> AnswerHere {
     let threads = Arc::new(Threads {
         providers,
+        settings: Arc::clone(&settings),
         texts: ThreadTexts::new(settings),
     });
     Box::new(move |tag, payload| {
         type Answering = fn(Arc<Threads>, Value) -> BoxFuture<'static, Answer>;
         let answering: Answering = match tag {
-            node_dispatch::TAG if is_ready_for_git(payload) => return None,
+            node_dispatch::TAG
+                if is_ready_for_git(payload) || !thread_dispatch::is_dispatched(payload) =>
+            {
+                return None;
+            }
             node_dispatch::TAG => |_, payload| async move { dispatch(&payload).await }.boxed(),
             "orchestrationCleanup" => |_, payload| async move { clean_up(&payload).await }.boxed(),
             "orchestrationUsageLimitResetAt" => {
@@ -231,17 +238,25 @@ impl Threads {
     }
 
     async fn title(&self, payload: &Value) -> Answer {
-        let written = self.texts.title(&self.providers().await?, payload).await;
+        let providers = self.providers().await?;
+        let written = self.texts.title(&providers, payload).await;
         written.map_err(|message| defect(&message))
     }
 
     async fn branch(&self, payload: &Value) -> Answer {
-        let written = self.texts.branch(&self.providers().await?, payload).await;
+        let providers = self.providers().await?;
+        let written = self.texts.branch(&providers, payload).await;
         written.map_err(|message| defect(&message))
     }
 
     async fn sign_in_changing(&self, payload: &Value) -> Answer {
         let (providers, instance) = self.instance(payload).await?;
+        // Asked before each session, whatever its driver.
+        if let Some(server_id) = &instance.launch.inference_server_id
+            && let Some(refused) = refusal_of_link((self.settings)().await.as_deref(), server_id)
+        {
+            return Ok(json!({ "refused": refused }));
+        }
         let change = providers.sign_in_change(&instance).await;
         Ok(json!({
             "changing": change.changing,

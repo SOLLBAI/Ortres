@@ -1,19 +1,25 @@
-//! Starts what Node asks for once it is up: the scheduled tasks, the linked environments and the
-//! workflows. Nobody else has their tables here.
+//! Starts what Node asks for once it is up: the scheduled tasks with their webhooks, the linked
+//! environments and the workflows. Nobody else has their tables here.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, anyhow};
+use futures::FutureExt as _;
 use ortres_protocol::Failure;
 use serde_json::json;
 
 use super::options::Options;
 use super::settings::SettingsService;
 use super::text;
+use super::work_workflows::NO_ENGINE;
+use crate::auth_server_secret_store::ServerSecretStore;
 use crate::orchestrator_runtime::run;
+use crate::owned_tables::now_millis;
 use crate::peer;
 use crate::scheduled_tasks::host::SCHEDULED_TASKS;
+use crate::scheduled_tasks::scheduled_task_service::ScheduledTaskError;
+use crate::scheduled_tasks::webhook_route::WebhookRoute;
 use crate::workflows::host::{Activation, WORKFLOWS};
 use crate::workflows::workflow_runtime::definitions_override;
 
@@ -55,6 +61,34 @@ pub async fn start(
     };
     let workflows = WORKFLOWS.activate(tables, Arc::clone(node), activation);
     started("the workflows", workflows.await)
+}
+
+/// The webhooks. It answers from the first request on: with 503 until the tasks can run.
+pub fn webhook_route(secrets_dir: &Path) -> anyhow::Result<WebhookRoute> {
+    Ok(WebhookRoute {
+        secrets: Arc::new(ServerSecretStore::open(secrets_dir)?),
+        environment_id: Arc::new(|| {
+            async {
+                let parts = crate::server_get_config::parts().await?;
+                let own = parts.environment().await?;
+                own["environmentId"].as_str().map(str::to_owned)
+            }
+            .boxed()
+        }),
+        trigger: Arc::new(|request| {
+            async move {
+                let hosted = SCHEDULED_TASKS.get()?;
+                let delivered =
+                    hosted.run(async move |service| service.trigger_webhook(request).await);
+                Some(delivered.await.unwrap_or_else(|_| {
+                    Err(ScheduledTaskError::new("The scheduled tasks stopped."))
+                }))
+            }
+            .boxed()
+        }),
+        workflow_refusal: NO_ENGINE,
+        now: Arc::new(now_millis),
+    })
 }
 
 fn workflows_dir(base_dir: &Path) -> PathBuf {

@@ -24,6 +24,9 @@ node rust/tools/scenarios/run.mjs --backend t3 --ortresd rust/target/debug/ortre
 # Started as the desktop app starts them, without the app:
 node rust/tools/scenarios/run.mjs --backend desktop --ortresd rust/target/debug/ortresd
 
+# ortresd with no Node server behind it, compared with Node alone:
+node rust/tools/scenarios/run.mjs --backend both-without-node --ortresd rust/target/debug/ortresd
+
 # One flow and a machine-readable report:
 node rust/tools/scenarios/run.mjs --flows approval-and-diff --out results.json
 ```
@@ -133,6 +136,36 @@ records that do not depend on each other, and how a streamed text was cut. The o
 one record, and which record a row names, still count; `node --test
 rust/tools/scenarios/thread-tables.test.mjs` proves both.
 
+## Without Node
+
+`--backend without-node` runs the flows against `ortresd --without-node`, and
+`--backend both-without-node` also against Node alone, with the usual comparison. It needs a build in
+which sign-in is open (`OPENER` in `crates/ortresd/src/auth/owner.rs`): in any other the run stops at
+its first server with one line that says so.
+
+The run fails when a Node server ran under such an ortresd. Each program of Node there notes its own
+start, so that one that has ended is found too, and the processes under ortresd are looked at when it
+has started and before it stops. The fake agents are programs of Node as well and do not count, nor
+does the `t3 auth` command that the runner itself uses to sign in.
+
+`without-node-states.mjs` has a line for each flow: it runs, it has to fail with an error that a
+pattern matches, or it does not apply. `run.mjs --states` prints them. The run is red when a flow
+that has to fail passes or fails otherwise, and when a flow has no line, so a new flow needs one. A
+flow that fails also prints what ortresd refused for want of Node while it ran.
+
+`smoke` and `smoke-old-database` run first, and only in these backends or when `--flows` names them.
+They go from an empty home to a commit, with a fake Codex and a fake Claude, and find the same threads
+after a restart. The second does it on an older database, which Node's own migrations make up to an
+earlier one and which gets the rows of a first run. `--part` leaves both out, for a run of their own.
+
+`--memory` prints the memory of Ortres at the end of these two, and again after a minute without
+work: private bytes on Windows, private pages and swap on Linux. It leaves out the agents and what
+they started. It fails on no number. Node runs from its sources unless `--node-entry
+apps/server/dist/bin.mjs` names a built server, which takes less memory.
+
+`.github/workflows/rust-branch-check.yml` runs all this by hand with `-f without-node=true`: smoke
+and memory in one job and the other flows in parts beside it, on the system of `-f os`.
+
 ## Sign-in in ortresd
 
 With `--rust-auth`, every ortresd and `t3` server of the run gets `ORTRES_RUST_AUTH=1`, and it is an
@@ -195,6 +228,9 @@ The scenario makes the lock that old instead of waiting.
   leave like `thread-flows.mjs`. `turnsByWord` in `fake-claude.mjs` says which words do what.
 - `thread-flows.mjs` drives the threads and `thread-tables.mjs` reads and evens out what they leave.
   The two restart flows come last, since they also check the threads of the flows before them.
+- `smoke-flow.mjs` has the two smoke flows, and `old-database.mjs` makes the older database.
+- `node-witness.mjs` finds Node servers, with `note-node.mjs` loaded into each program of Node, and
+  `memory.mjs` measures. `without-node.test.mjs` tests both, and the judging of the states.
 - Volatile values (temporary paths, timestamps, PIDs, generated IDs) are masked by
   `createNormalizer`; everything else must match byte-for-byte at the JSON level. Each flow also
   asserts its own expected outcome, so a flow cannot pass by returning the same broken result on

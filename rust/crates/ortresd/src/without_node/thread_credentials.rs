@@ -28,6 +28,7 @@ use crate::node_calls::AnswerHere;
 use crate::orchestrator_runtime::node_credentials::CREDENTIALS;
 use crate::orchestrator_runtime::run::made_services;
 use crate::owned_tables::{OwnedTables, now_millis};
+use crate::provider::codex_adapter_v2::node_host::ORCHESTRATION_CODEX;
 use crate::pull_request::pull_request_service::effect_cache::Cache;
 use crate::request_url::request_url;
 
@@ -65,6 +66,13 @@ enum Request {
     RevokeProviderSession {
         provider_session_id: String,
     },
+}
+
+fn is_gateway_lease(payload: &Value) -> bool {
+    matches!(
+        payload["op"].as_str(),
+        Some("gatewayCredential" | "gatewayRelease")
+    )
 }
 
 fn defect(message: &str) -> Vec<CauseReason> {
@@ -131,9 +139,15 @@ impl ThreadCredentials {
     pub fn answer_here(self: &Arc<Self>) -> AnswerHere {
         let own = Arc::clone(self);
         Box::new(move |tag, payload| {
-            let answering = match tag {
+            type Answering = fn(Arc<ThreadCredentials>, Value) -> BoxFuture<'static, Answer>;
+            let answering: Answering = match tag {
                 CREDENTIALS => Self::credentials,
                 CALLER => Self::caller,
+                // The rest of its ops are about Codex itself. Nothing is held without `/inference`,
+                // so there is nothing to give back.
+                ORCHESTRATION_CODEX if is_gateway_lease(payload) => {
+                    |_, _| std::future::ready(Ok(Value::Null)).boxed()
+                }
                 _ => return None,
             };
             Some(answering(Arc::clone(&own), payload.clone()))

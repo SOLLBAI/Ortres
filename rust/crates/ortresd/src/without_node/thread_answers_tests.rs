@@ -17,12 +17,20 @@ struct Asked {
 
 impl Asked {
     async fn new() -> Self {
+        Self::linked_to(None, None).await
+    }
+
+    async fn linked_to(server: Option<&str>, settings: Option<Value>) -> Self {
         let fixture = Fixture::new();
         let (driver, _up) = no_name(&fixture);
-        let entry = json!({ "driver": "noname", "enabled": true, "displayName": "Lab" });
+        let mut entry = json!({ "driver": "noname", "enabled": true, "displayName": "Lab" });
+        if let Some(server) = server {
+            entry["inferenceServerId"] = json!(server);
+        }
         let (services, scope) = registry(driver, entry).await;
         let (_, registered) = watch::channel(Some(Arc::new(providers(services.registry))));
-        let settings: ReadSettings = Arc::new(|| std::future::ready(None).boxed());
+        let settings = settings.map(Arc::new);
+        let settings: ReadSettings = Arc::new(move || std::future::ready(settings.clone()).boxed());
         Self {
             answer: answer_here(registered, settings),
             _fixture: fixture,
@@ -63,6 +71,26 @@ async fn answers_about_an_instance_as_node_does() {
 }
 
 #[tokio::test]
+async fn starts_no_session_that_needs_the_inference_gateway() {
+    let lab = json!({ "instanceId": "lab" });
+    let ask = async |settings: Option<Value>| {
+        let asked = Asked::linked_to(Some("rtx"), settings).await;
+        let answer = asked.ask("orchestrationSignInChanging", lab.clone()).await;
+        answer.unwrap()["refused"].clone()
+    };
+    let servers = |enabled: bool| {
+        let server = json!({ "displayName": "RTX", "enabled": enabled });
+        Some(json!({ "inferenceServers": { "rtx": server } }))
+    };
+    assert_eq!(
+        ask(servers(true)).await,
+        "Inference server RTX cannot be used on a server without Node yet."
+    );
+    assert_eq!(ask(servers(false)).await, Value::Null);
+    assert!(ask(None).await.is_string());
+}
+
+#[tokio::test]
 async fn refuses_in_words_what_needs_node() {
     let asked = Asked::new().await;
     let refused = |detail: &str| Ok(json!({ "refused": detail }));
@@ -96,6 +124,8 @@ async fn leaves_to_others_what_is_theirs() {
     let asked = Asked::new().await;
     let for_git = json!({ "op": "ready", "for": "git" });
     assert!((asked.answer)(node_dispatch::TAG, &for_git).is_none());
+    let unknown = json!({ "op": "scheduledTaskLaunch" });
+    assert!((asked.answer)(node_dispatch::TAG, &unknown).is_none());
     assert!((asked.answer)("another", &json!({})).is_none());
     let tasks = json!({ "resource": "scheduled-tasks", "threadId": "t" });
     assert_eq!(

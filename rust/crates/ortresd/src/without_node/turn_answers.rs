@@ -14,6 +14,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::sync::Mutex;
 
+use super::inference_links::without_gateway;
 use super::leases::Leases;
 use super::provider_answers::{Providers, Registered, registered};
 use super::settings::SettingsService;
@@ -328,6 +329,7 @@ impl Turns {
                     let snapshots = snapshots.unwrap_or_default();
                     resolve_managed_server(&settings, &snapshots, &provider_instance_id, &protocol)
                 });
+                let resolution = resolution.map(without_gateway);
                 Ok(json!({ "resolution": resolution }))
             }
         }

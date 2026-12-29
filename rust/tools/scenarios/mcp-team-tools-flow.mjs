@@ -180,7 +180,7 @@ export const mcpTeamToolsFlow = {
       const { client } = server;
       // Whether ortresd runs the threads, and with them the tools.
       const takenOver =
-        server.backend !== "node" &&
+        !["node", "without-node"].includes(server.backend) &&
         NodeFS.existsSync(
           NodePath.join(server.home, "userdata", "orchestration-backups", "current.json"),
         );

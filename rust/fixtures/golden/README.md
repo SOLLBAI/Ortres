@@ -393,6 +393,17 @@ ortresd repeats the steps. Record it again from `apps/server` with:
 node scripts/rust-thread-credentials-golden.ts ../../rust/fixtures/golden/thread_credentials/node.json
 ```
 
+## `server_answers`
+
+`node.json` holds what Node answers ortresd about choosing a theme, one choice after another with the
+files and settings each leaves, and what its `authAccess` feed tells of made-up changes.
+`without_node::server_answers` and `without_node::access_feed` in ortresd repeat them. Record it again
+from `apps/server` with:
+
+```sh
+node scripts/rust-server-answers-golden.ts ../../rust/fixtures/golden/server_answers/node.json
+```
+
 ## `git_without_node`
 
 `node.json` holds what Node's Git services answer ortresd in temporary repositories: status fetches
@@ -415,6 +426,17 @@ provider's terminal, where `$` stands for the home folder. `forge_without_node::
 
 ```sh
 node scripts/rust-forge-without-node-golden.ts ../../rust/fixtures/golden/forge_without_node/node.json
+```
+
+## `texts_without_node`
+
+`node.json` holds what Node asks a made-up model for commit messages, pull requests and review
+guides, what it makes of the replies, and how it chooses the model and the rules of the text. `setup`
+lists the files and Git commands that make its repositories, and `$` stands for the folder they are
+in. `texts_without_node::tests` in ortresd repeats them. Record it again from `apps/server` with:
+
+```sh
+node scripts/rust-texts-without-node-golden.ts ../../rust/fixtures/golden/texts_without_node/node.json
 ```
 
 ## `work_without_node`

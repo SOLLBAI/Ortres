@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 
-const NO_ENGINE: &str = "Workflows need Node to run, and this server runs without it.";
+pub const NO_ENGINE: &str = "Workflows need Node to run, and this server runs without it.";
 
 /// `None` for what is not asked about workflows.
 pub fn answer(tag: &str, payload: &Value) -> Option<Value> {

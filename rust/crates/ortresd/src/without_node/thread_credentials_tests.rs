@@ -241,6 +241,20 @@ async fn answers_nothing_before_it_is_open_or_without_settings() {
 }
 
 #[tokio::test]
+async fn holds_nothing_for_the_inference_gateway() {
+    let none: ReadSettings = Arc::new(|| std::future::ready(None).boxed());
+    let node = Arc::<NodeCalls>::default();
+    node.answer_here(ThreadCredentials::new(none, forges()).answer_here());
+    for op in ["gatewayCredential", "gatewayRelease"] {
+        let request = json!({ "op": op, "leaseId": "a" });
+        let answer = node.call(ORCHESTRATION_CODEX, request, LONG).await;
+        assert_eq!(answer, Ok(Value::Null));
+    }
+    let of_codex = json!({ "op": "runtime", "leaseId": "a" });
+    assert!(node.ask_here(ORCHESTRATION_CODEX, &of_codex).is_none());
+}
+
+#[tokio::test]
 async fn looks_for_the_forge_of_a_thread_once_a_minute() {
     let asked = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&asked);

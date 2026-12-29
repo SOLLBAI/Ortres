@@ -239,6 +239,25 @@ async fn stacked_action_finished(threads: &RunningThreads, input: &Value) -> Don
     Ok(Value::Null)
 }
 
+/// The commands of [`run`].
+const OPS: [&str; 10] = [
+    "ready",
+    "projectSetupScript",
+    "projectCreate",
+    "projectBootstrap",
+    "projectUpdate",
+    "adoptFolder",
+    "linkRequestRecord",
+    "guestShareOpen",
+    "connectHostname",
+    "stackedActionFinished",
+];
+
+/// The scheduled tasks are not among them: they reach the threads of this process themselves.
+pub fn is_dispatched(payload: &Value) -> bool {
+    payload["op"].as_str().is_some_and(|op| OPS.contains(&op))
+}
+
 async fn run(threads: &RunningThreads, op: &str, input: &Value) -> Done {
     match op {
         "ready" => Ok(Value::Null),
@@ -291,7 +310,6 @@ async fn run(threads: &RunningThreads, op: &str, input: &Value) -> Done {
             Ok(json!(facts.and_then(|facts| facts.hostname)))
         }
         "stackedActionFinished" => stacked_action_finished(threads, input).await,
-        // The scheduled tasks reach the threads of this process themselves.
         _ => Err(Stopped::Died(format!(
             "This server does not dispatch {op} without Node"
         ))),

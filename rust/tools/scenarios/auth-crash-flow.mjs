@@ -37,7 +37,11 @@ export const authCrashFlow = {
       const { call } = auth;
 
       // Node's own address, where it answers without ortresd in between.
-      const ports = [...new Set(NodeFS.readFileSync(listeners, "utf8").trim().split("\n"))];
+      const isAlone = ["node", "without-node"].includes(backend.backend);
+      const ports =
+        backend.backend === "without-node"
+          ? [new URL(origin).port]
+          : [...new Set(NodeFS.readFileSync(listeners, "utf8").trim().split("\n"))];
       const doors = [];
       for (const port of ports) {
         const door = `http://127.0.0.1:${port}`;
@@ -47,7 +51,7 @@ export const authCrashFlow = {
       }
       const inner = doors.find((door) => door !== origin) ?? origin;
       check(doors.includes(inner), "Node listens nowhere");
-      check((inner === origin) === (backend.backend === "node"), "Node is not behind ortresd");
+      check((inner === origin) === isAlone, "Node is not behind ortresd");
 
       const phone = bearer(await auth.pair("phone"));
       const issued = JSON.parse(await auth.cli("session", "issue", "--json", "--label", "gone"));

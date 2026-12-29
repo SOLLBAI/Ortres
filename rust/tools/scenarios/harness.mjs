@@ -5,6 +5,9 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
+import { nodeServers, witnessNode } from "./node-witness.mjs";
+import { threadRefusals } from "./thread-tables.mjs";
+
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export const TERMINAL_RUN_STATUSES = new Set([
@@ -317,6 +320,27 @@ export async function issueToken(repoRoot, home, env, timeoutMs) {
   throw new Error(`Could not issue a session token: ${last}`);
 }
 
+/** The token for the code in the link that a server prints for its owner, which works once. */
+async function exchangeLink(origin, readLink, timeoutMs) {
+  const started = Date.now();
+  while (readLink() === undefined) {
+    if (Date.now() - started > timeoutMs) throw new Error("The server printed no pairing link");
+    await sleep(25);
+  }
+  const response = await fetch(`${origin}/oauth/token`, {
+    method: "POST",
+    body: new URLSearchParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:token-exchange",
+      subject_token: new URLSearchParams(new URL(readLink()).hash.slice(1)).get("token"),
+      subject_token_type: "urn:t3:params:oauth:token-type:environment-bootstrap",
+      requested_token_type: "urn:ietf:params:oauth:token-type:access_token",
+    }),
+  });
+  const answer = await response.text();
+  if (!response.ok) throw new Error(`The link signs nobody in: ${response.status} ${answer}`);
+  return JSON.parse(answer).access_token;
+}
+
 function decodeWsMessage(data) {
   if (typeof data === "string") return JSON.parse(data);
   if (data instanceof ArrayBuffer) return JSON.parse(Buffer.from(data).toString("utf8"));
@@ -423,6 +447,23 @@ export function createRpcClient(wsUrl) {
   return { ws, ready: open, request, stream, close: () => ws.close() };
 }
 
+/** What an `ortresd --without-node` refused from `since` on: calls, and what its threads needed. */
+function refusals(home, since) {
+  const log = NodePath.join(home, "userdata", "logs", "ortresd-rpc.ndjson");
+  const lines = NodeFS.existsSync(log) ? NodeFS.readFileSync(log, "utf8").split("\n") : [];
+  const calls = lines
+    .filter(Boolean)
+    .map((line) => JSON.parse(line))
+    .filter(({ t, o, r }) => t >= since && o === "failed" && typeof r === "string")
+    .map(({ m, r }) => `${m} (${r})`);
+  try {
+    return [...calls, ...threadRefusals(home, since)];
+  } catch (error) {
+    // This only explains a failure and must not be one, as after a crash.
+    return [...calls, `the database of the threads cannot be read: ${error.message}`];
+  }
+}
+
 /** The server runs, but Node kept the threads. */
 export class NoTakeover extends Error {
   constructor(logs) {
@@ -431,12 +472,23 @@ export class NoTakeover extends Error {
   }
 }
 
+/** `ortresd --without-node` of a build in which nobody can sign in. */
+export class SignInShut extends Error {
+  constructor() {
+    super(
+      "Sign-in is shut in this ortresd (OPENER is None in rust/crates/ortresd/src/auth/owner.rs), so nothing can be tested without Node: pass a build in which it is open.",
+    );
+  }
+}
+
 /**
  * With `options.mtls` the server asks its clients for a certificate, and has no `client` here.
- * `options.tmp` is the folder of an earlier server, for a restart with what that one stored.
+ * With `options.signIn: false` it has none either, nor a token. `options.tmp` and `options.port`
+ * are those of an earlier server, for a restart with what that one stored.
  */
 export async function startBackend(options) {
   const { backend, repoRoot, ortresdPath } = options;
+  const startedAt = Date.now();
   const timeoutMs = options.startupTimeoutMs ?? 60_000;
   // Git answers with the long name of a Windows folder, which is the one to mask.
   const tmp =
@@ -446,15 +498,20 @@ export async function startBackend(options) {
     );
   const home = NodePath.join(tmp, "home");
   const prepared = options.prepare?.(tmp);
-  if (prepared?.settings !== undefined || !NodeFS.existsSync(NodePath.join(home, "userdata"))) {
+  // With `null` the home stays as it is, which is empty at the first start.
+  const isNew = !NodeFS.existsSync(NodePath.join(home, "userdata"));
+  if (prepared?.settings !== null && (prepared?.settings !== undefined || isNew)) {
     writeSettings(home, prepared?.settings ?? replaySettings(repoRoot));
   }
   // A server that was stopped by force leaves its address behind.
   NodeFS.rmSync(NodePath.join(home, "userdata", "server-runtime.json"), { force: true });
-  const port = await reservePort();
+  // The name of a browser's cookie depends on the port.
+  const port = options.port ?? (await reservePort());
   const env = sanitizedEnv({ ...offlineEnv(tmp), ...prepared?.env });
-  if (backend !== "node" && options.rustOrchestrator) env.ORTRES_RUST_ORCHESTRATOR = "1";
-  const rustAuth = backend !== "node" && options.rustAuth === true;
+  const withoutNode = backend === "without-node";
+  const besideNode = backend !== "node" && !withoutNode;
+  if (besideNode && options.rustOrchestrator) env.ORTRES_RUST_ORCHESTRATOR = "1";
+  const rustAuth = besideNode && options.rustAuth === true;
   if (rustAuth) env.ORTRES_RUST_AUTH = "1";
   const flags = ["--base-dir", home, "--port", String(port), "--host", "127.0.0.1", "--no-browser"];
   if (options.mtls) flags.push("--mtls");
@@ -467,7 +524,8 @@ export async function startBackend(options) {
   if (backend === "node" && desktopHost) {
     ({ server: child } = await spawnAsDesktop({ repoRoot, env, home, port, desktopHost }));
   } else if (backend === "node" || backend === "t3") {
-    child = NodeChildProcess.spawn(process.execPath, ["apps/server/src/bin.ts", ...flags], {
+    const entry = options.nodeEntry ?? "apps/server/src/bin.ts";
+    child = NodeChildProcess.spawn(process.execPath, [entry, ...flags], {
       cwd: repoRoot,
       env:
         backend === "t3" ? { ...env, ORTRES_ORTRESD: "1", ORTRES_ORTRESD_PATH: ortresdPath } : env,
@@ -488,6 +546,15 @@ export async function startBackend(options) {
         detached: NodePath.sep !== "\\",
       },
     );
+  } else if (withoutNode) {
+    if (prepared?.staticDir) flags.push("--static-dir", prepared.staticDir);
+    child = NodeChildProcess.spawn(ortresdPath, ["--without-node", ...flags], {
+      cwd: repoRoot,
+      env: { ...env, ...witnessNode(tmp, env) },
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+      detached: NodePath.sep !== "\\",
+    });
   } else if (backend === "desktop") {
     const input = { repoRoot, ortresdPath, env, home, port, desktopHost };
     ({ server: child, ortresd } = await spawnAsDesktop(input));
@@ -497,8 +564,14 @@ export async function startBackend(options) {
 
   let logs = "";
   let startupLink;
+  let refuseSignIn;
+  const signInShut = new Promise((_, reject) => {
+    refuseSignIn = () => reject(new SignInShut());
+  });
+  signInShut.catch(() => {});
   const append = (label, data) => {
     const raw = String(data);
+    if (withoutNode && raw.includes("Nobody can sign in here yet")) refuseSignIn();
     startupLink ??= /pairingUrl: (\S+)/.exec(raw)?.[1];
     const text = raw.replace(/(#token=)[^\s"]+/g, "$1<token>");
     logs = `${logs}${label}: ${text}`.slice(-40_000);
@@ -517,6 +590,15 @@ export async function startBackend(options) {
       ? Promise.resolve(true)
       : new Promise((resolve) => ortresd.once("exit", () => resolve(true)));
 
+  const lookForNode = ({ isStarted = false } = {}) => {
+    if (!withoutNode) return;
+    const running = processesUnder([child.pid]);
+    if (isStarted && !running.some(({ pid }) => pid === child.pid)) {
+      throw new Error("The processes of this system could not be listed");
+    }
+    for (const found of nodeServers(tmp, running)) options.nodeSeen?.add(found);
+  };
+
   const assertPublicPort = (published) => {
     if (new URL(published).port === String(port)) return;
     throw new Error(`${backend} published ${published}, not its public port ${port}\n${logs}`);
@@ -530,21 +612,34 @@ export async function startBackend(options) {
           `${backend} exited before listening (code ${code}, signal ${signal})\n${logs}`,
         );
       }),
+      signInShut,
     ]);
     assertPublicPort(runtime.origin);
+    lookForNode({ isStarted: true });
     // Node keeps the threads when ortresd cannot run them, and every flow would pass all the same.
     const taken = NodePath.join(home, "userdata", "orchestration-backups", "current.json");
-    if (backend !== "node" && options.rustOrchestrator && !NodeFS.existsSync(taken)) {
+    if (besideNode && options.rustOrchestrator && !NodeFS.existsSync(taken)) {
       throw new NoTakeover(logs);
     }
-    if (rustAuth) assertSignInTaken(home, logs);
+    if (rustAuth || withoutNode) assertSignInTaken(home, logs);
     if (backend === "t3") {
       if (logs.includes("Running without Ortres's Rust server")) {
         throw new Error(`t3 runs without ortresd\n${logs}`);
       }
     }
     const { origin } = runtime;
-    const token = options.token ?? (await issueToken(repoRoot, home, env, timeoutMs));
+    const signsIn = options.signIn !== false;
+    const signIn = async () => {
+      if (!withoutNode) return issueToken(repoRoot, home, env, timeoutMs);
+      try {
+        return await issueToken(repoRoot, home, env, 10_000);
+      } catch (error) {
+        // The flows of the commands fail by themselves, and the others can still show something.
+        console.error(`No \`t3 auth\` beside ortresd, so its link signs in: ${error.message}`);
+        return exchangeLink(origin, () => startupLink, timeoutMs);
+      }
+    };
+    const token = options.token ?? (signsIn ? await signIn() : undefined);
     const connect = async () => {
       const started = Date.now();
       let ticket;
@@ -581,7 +676,7 @@ export async function startBackend(options) {
       return opened;
     };
     // With mTLS a flow shows its own certificates.
-    const client = options.mtls ? undefined : await connect();
+    const client = options.mtls || !signsIn ? undefined : await connect();
 
     return {
       backend,
@@ -595,9 +690,14 @@ export async function startBackend(options) {
       logs: () => logs,
       /** The link this server printed for its owner. It holds a pairing code. */
       startupLink: () => startupLink,
+      refusals: (since) => refusals(home, since),
       processes: () => descendants([child.pid, ortresd?.pid]),
+      isRunning: () => child.exitCode === null && child.signalCode === null,
+      /** The server with all that it started, each with the memory that is its own. */
+      memory: () => ({ root: child.pid, processes: processesUnder([child.pid, ortresd?.pid]) }),
       /** `hard` leaves the server no moment to put anything in order, as a crash does. */
       async stop({ keep = options.keep, hard = false } = {}) {
+        if (child.exitCode === null && child.signalCode === null) lookForNode();
         client?.close();
         if (hard) killHard([child.pid, ortresd?.pid]);
         else killTree(child);
@@ -611,6 +711,7 @@ export async function startBackend(options) {
           throw new Error(`${backend} did not stop\n${logs}`);
         }
         if (backend === "t3") await waitForOrtresdExit(home);
+        if (withoutNode) for (const one of refusals(home, startedAt)) options.refused?.add(one);
         if (!keep) {
           try {
             NodeFS.rmSync(tmp, { recursive: true, force: true });
@@ -622,6 +723,7 @@ export async function startBackend(options) {
        * left, and ends that too. The home stays for the next server.
        */
       async crash(meanwhile) {
+        lookForNode();
         const before = processesUnder([child.pid, ortresd?.pid]);
         const front =
           backend === "t3"
@@ -687,18 +789,20 @@ function processesUnder(roots) {
             "-NoProfile",
             "-Command",
             "Get-CimInstance Win32_Process | ForEach-Object { " +
-              "'{0} {1} {2}: {3}' -f $_.ProcessId, $_.ParentProcessId, $_.Name, $_.CommandLine }",
+              "'{0} {1} {2} {3}: {4}' -f " +
+              "$_.ProcessId, $_.ParentProcessId, $_.PrivatePageCount, $_.Name, $_.CommandLine }",
           ],
         ]
-      : ["ps", ["-A", "-o", "pid=,ppid=,args="]];
+      : ["ps", ["-A", "-o", "pid=,ppid=,rss=,args="]];
   const { stdout } = NodeChildProcess.spawnSync(command, args, {
     encoding: "utf8",
     timeout: 30_000,
     windowsHide: true,
   });
   const all = `${stdout ?? ""}`.split(/\r?\n/).flatMap((line) => {
-    const [, pid, parent, name] = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line) ?? [];
-    return pid === undefined ? [] : [{ pid: Number(pid), parent: Number(parent), name }];
+    const [, pid, parent, memory, name] = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(line) ?? [];
+    if (pid === undefined) return [];
+    return [{ pid: Number(pid), parent: Number(parent), memory: Number(memory), name }];
   });
   const found = new Set(roots.filter((pid) => pid !== undefined));
   for (let size = 0; size !== found.size;) {

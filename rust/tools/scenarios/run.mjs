@@ -14,12 +14,15 @@ import { flows as sharedFlows } from "./flows.mjs";
 import { forwardedFlows } from "./forwarded-flows.mjs";
 import { historyImportFlow } from "./history-import-flow.mjs";
 import { mcpHtmlToolsFlow } from "./mcp-html-tools-flow.mjs";
+import { describeMemory, measure } from "./memory.mjs";
 import { previewProfilesFlow } from "./preview-profiles-flow.mjs";
 import {
   createNormalizer,
   createPathMask,
   deepEqual,
   NoTakeover,
+  SignInShut,
+  sleep,
   startBackend,
 } from "./harness.mjs";
 import { hostTokenFlow } from "./host-token-flow.mjs";
@@ -44,15 +47,18 @@ import { projectDoorsFlow } from "./project-doors-flow.mjs";
 import { providerFlows } from "./provider-flows.mjs";
 import { scheduledFlow } from "./scheduled-flow.mjs";
 import { desktopUpdateFlow, serviceUpdateFlow } from "./self-update-flow.mjs";
+import { smokeFlows } from "./smoke-flow.mjs";
 import { socketE2eeFlow } from "./socket-e2ee-flow.mjs";
 import { teamFlow } from "./team-flow.mjs";
 import { threadFlows } from "./thread-flows.mjs";
 import { unfinishedEffects } from "./thread-tables.mjs";
+import { gaps, judge, WITHOUT_NODE_STATES } from "./without-node-states.mjs";
 import { workflowDefinitionsFlow } from "./workflow-definitions-flow.mjs";
 import { workflowFlow } from "./workflow-flow.mjs";
 
 const codexFlows = new Set([codexFlow, codexLimitFlow]);
 const flows = [
+  ...smokeFlows,
   ...sharedFlows,
   ...codexFlows,
   claudeFlow,
@@ -106,6 +112,7 @@ function parseArgs(argv) {
     keep: false,
     rustOrchestrator: false,
     rustAuth: false,
+    memory: false,
     out: undefined,
     startupTimeoutMs: 60_000,
   };
@@ -136,6 +143,12 @@ function parseArgs(argv) {
       options.rustOrchestrator = true;
     } else if (arg === "--rust-auth") {
       options.rustAuth = true;
+    } else if (arg === "--node-entry") {
+      options.nodeEntry = NodePath.resolve(argv[++index]);
+    } else if (arg === "--memory") {
+      options.memory = true;
+    } else if (arg === "--states") {
+      options.states = true;
     } else if (arg === "--keep") {
       options.keep = true;
     } else if (arg === "--help" || arg === "-h") {
@@ -156,8 +169,12 @@ function defaultOrtresdPath() {
   return candidates.find((candidate) => NodeFS.existsSync(candidate)) ?? candidates[0];
 }
 
-function selectedFlows(names) {
-  if (names === undefined) return flows;
+/** The smoke flows belong to the servers without Node, and with `--part` to a run of their own. */
+function selectedFlows({ flows: names, part, backend }) {
+  if (names === undefined) {
+    const withSmoke = part === undefined && BACKENDS[backend]?.includes(WITHOUT_NODE);
+    return flows.filter((flow) => withSmoke || flow.smoke !== true);
+  }
   const selected = flows.filter((flow) => names.includes(flow.name));
   const missing = names.filter((name) => !selected.some((flow) => flow.name === name));
   if (missing.length > 0) throw new Error(`Unknown flow(s): ${missing.join(", ")}`);
@@ -237,8 +254,25 @@ function describeMismatch(left, right, trail = "") {
 
 /** ortresd with `ORTRES_RUST_ORCHESTRATOR`, beside the ortresd that leaves the threads to Node. */
 const THREADS_BACKEND = "ortresd-threads";
+const WITHOUT_NODE = "without-node";
+/** What each `--backend` runs, in this order. Without Node comes first, as what it says is new. */
+const BACKENDS = {
+  both: ["node", "ortresd"],
+  "both-without-node": [WITHOUT_NODE, "node"],
+  node: ["node"],
+  ortresd: ["ortresd"],
+  t3: ["t3"],
+  desktop: ["desktop"],
+  [WITHOUT_NODE]: [WITHOUT_NODE],
+};
+/** Without Node a call may never be answered, and most flows would wait for that. */
+const FLOW_LIMIT_MS = 8 * 60_000;
 
-function runsOn(flow, backendName, { rustAuth }) {
+function runsOn(flow, backendName, { rustAuth, backend }) {
+  const state = WITHOUT_NODE_STATES[flow.name]?.state;
+  if (backendName === WITHOUT_NODE) return state !== "not applicable";
+  // Node has nothing to be compared with there.
+  if (backend === "both-without-node" && state !== undefined && state !== "runs") return false;
   // ortresd serves mTLS only when it signs clients in, and the desktop app runs Node alone for it.
   if (flow.mtls && backendName !== "node" && (!rustAuth || backendName === "desktop")) return false;
   if (backendName === "node") return flow.ortresdOnly !== true;
@@ -252,25 +286,83 @@ async function runBackend(backendName, options, flowList) {
       `ortresd binary not found at ${ortresdPath}. Build it with "cargo build --release -p ortresd" in rust/ or pass --ortresd <path>.`,
     );
   }
-  const start = (extra = {}) =>
-    startBackend({
-      backend: backendName === THREADS_BACKEND ? "ortresd" : backendName,
+  const withoutNode = backendName === WITHOUT_NODE;
+  const nodeSeen = new Set();
+  let nodeRan = false;
+  const takeNodeSeen = () => {
+    nodeRan ||= nodeSeen.size > 0;
+    const seen = [...nodeSeen].join("; ");
+    nodeSeen.clear();
+    return seen;
+  };
+  const refused = new Set();
+  const started = [];
+  const start = async (extra = {}) => {
+    const asked = extra.backend ?? backendName;
+    if (withoutNode && ["t3", "desktop"].includes(asked)) {
+      throw new Error(`A server started as ${asked} is a Node server`);
+    }
+    const isOrtresd = asked === THREADS_BACKEND || asked === "ortresd";
+    const made = await startBackend({
       rustOrchestrator: options.rustOrchestrator || backendName === THREADS_BACKEND,
       rustAuth: options.rustAuth,
       repoRoot,
       ortresdPath,
+      nodeEntry: options.nodeEntry,
       verbose: options.verbose,
       keep: options.keep,
       startupTimeoutMs: options.startupTimeoutMs,
+      nodeSeen,
+      refused,
       ...extra,
+      backend: isOrtresd ? (withoutNode ? WITHOUT_NODE : "ortresd") : asked,
     });
-  let backend = await start();
-  const replacements = replacementList(backend);
-  const maskPaths = createPathMask(replacements);
+    started.push(made);
+    return made;
+  };
+  let backend;
+  let replacements = replacementList({});
+  let maskPaths = createPathMask(replacements);
   const shared = new Map();
   const results = [];
+  const memory = [];
+  const noteMemory = options.memory
+    ? (when, server) => {
+        const measured = measure(server);
+        memory.push({ when, ...measured });
+        console.log(`[${backendName}] MEMORY ${when}: ${describeMemory(measured)}`);
+      }
+    : undefined;
+  /** The server that the flows share. It starts after the flows that show whether one does. */
+  const share = async () => {
+    const isLost = withoutNode && backend !== undefined && !backend.isRunning();
+    if (backend !== undefined && !isLost) return;
+    const { tmp, token } = backend ?? {};
+    backend = await start({ tmp, token });
+    replacements = replacementList(backend);
+    maskPaths = createPathMask(replacements);
+  };
+  let unusable;
   try {
     for (const flow of flowList) {
+      if (flow.smoke !== true && unusable === undefined) {
+        try {
+          await share();
+        } catch (error) {
+          if (!withoutNode || error instanceof SignInShut) throw error;
+          unusable = String(error?.stack ?? error);
+          console.error(
+            `[${backendName}] The server of the other flows does not start: ${unusable}`,
+          );
+        }
+      }
+      if (flow.smoke !== true && unusable !== undefined) {
+        results.push({ name: flow.name, ok: false, steps: [], error: unusable });
+        continue;
+      }
+      const before = started.length;
+      const began = Date.now();
+      refused.clear();
       const steps = [];
       // It numbers the ids, and not every backend runs the same flows before this one.
       const normalize = createNormalizer(replacements);
@@ -280,11 +372,12 @@ async function runBackend(backendName, options, flowList) {
       // `startPeer` is a second server of the same kind, for the flow to stop.
       const context = {
         backend,
-        client: backend.client,
-        home: backend.home,
+        client: backend?.client,
+        home: backend?.home,
         shared,
         repoRoot,
         maskPaths,
+        noteMemory,
         startPeer: start,
         async restart({ nodeAlone }) {
           const { tmp, token } = backend;
@@ -294,14 +387,33 @@ async function runBackend(backendName, options, flowList) {
         },
       };
       try {
-        await flow.run(context, record);
+        if (withoutNode) {
+          await inTime(flow.run(context, record), async () => {
+            const left = started.slice(before).filter((server) => server.isRunning());
+            for (const server of new Set([...left, backend ?? []].flat())) {
+              await server.stop({ keep: server === backend, hard: true });
+            }
+          });
+          const node = takeNodeSeen();
+          if (node !== "") throw new Error(`A Node server ran: ${node}`);
+        } else {
+          await flow.run(context, record);
+        }
         results.push({ name: flow.name, ok: true, steps });
-        console.log(`[${backendName}] PASS ${flow.name} (${steps.length} steps)`);
+        const took = withoutNode ? `, ${Math.round((Date.now() - began) / 1000)} s` : "";
+        console.log(`[${backendName}] PASS ${flow.name} (${steps.length} steps${took})`);
       } catch (error) {
+        if (error instanceof SignInShut) throw error;
         const message = normalize(String(error?.stack ?? error));
-        results.push({ name: flow.name, ok: false, steps, error: message });
+        if (withoutNode) for (const one of backend?.refusals(began) ?? []) refused.add(one);
+        results.push({ name: flow.name, ok: false, steps, error: message, refused: [...refused] });
         console.log(`[${backendName}] FAIL ${flow.name}: ${message.split("\n")[0]}`);
-        if (options.verbose) {
+        if (withoutNode) {
+          const node = takeNodeSeen();
+          if (node !== "") console.log(`  A Node server ran: ${node}`);
+          if (refused.size > 0) console.log(`  Refused without Node: ${[...refused].join("; ")}`);
+        }
+        if (options.verbose && backend !== undefined) {
           console.error(message);
           console.error(`At ${new Date().toISOString()} the server still has:`);
           for (const line of [...unfinishedEffects(backend.home), ...backend.processes()]) {
@@ -311,9 +423,59 @@ async function runBackend(backendName, options, flowList) {
       }
     }
   } finally {
-    await backend.stop();
+    await backend?.stop();
   }
-  return results;
+  // The servers of the flows were looked at when they stopped, the shared one is only now.
+  const node = takeNodeSeen();
+  if (node !== "") console.log(`[${backendName}] A Node server ran: ${node}`);
+  if (withoutNode && !nodeRan) {
+    const count = started.filter((server) => server.backend === WITHOUT_NODE).length;
+    console.log(`[${backendName}] No Node server ran behind any of ${count} ortresd.`);
+  }
+  return { results, memory, nodeRan };
+}
+
+/** Waits for a flow no longer than the limit, after which `giveUp` ends its servers. */
+async function inTime(flow, giveUp) {
+  const late = Symbol("late");
+  let timer;
+  const limit = new Promise((resolve) => {
+    timer = setTimeout(resolve, FLOW_LIMIT_MS, late);
+  });
+  const first = await Promise.race([flow, limit]).finally(() => clearTimeout(timer));
+  if (first !== late) return;
+  flow.catch(() => {});
+  await giveUp();
+  // What the flow still had open ends with its servers.
+  await sleep(1000);
+  throw new Error(`The flow was not over after ${FLOW_LIMIT_MS / 60_000} minutes`);
+}
+
+/** What each flow showed without Node, against its line in `without-node-states.mjs`. */
+function reportWithoutNode({ results, nodeRan }, comparisons, flowList) {
+  console.log("\nWithout Node:");
+  let ok = !nodeRan;
+  if (nodeRan) console.log("  A Node server ran behind ortresd, so what passes proves nothing.");
+  for (const { name } of flowList) {
+    const line = WITHOUT_NODE_STATES[name];
+    if (line?.state === "not applicable") {
+      console.log(`  NOT APPLICABLE ${name}: ${line.why}`);
+      continue;
+    }
+    const { error, refused = [], ...result } = results.find((entry) => entry.name === name);
+    const comparison = comparisons.find((entry) => entry.flow === name);
+    const verdict =
+      result.ok && comparison?.comparable === false
+        ? { ok: false, says: "FAIL on Node alone" }
+        : judge(line, result.ok ? (comparison?.differences ?? []) : [error, ...refused]);
+    if (!verdict.ok) ok = false;
+    console.log(`  ${name}: ${verdict.says}`);
+  }
+  for (const gap of gaps(flows.map((flow) => flow.name))) {
+    ok = false;
+    console.log(`  ${gap}`);
+  }
+  return ok;
 }
 
 async function main() {
@@ -324,44 +486,60 @@ async function main() {
         "Usage: node rust/tools/scenarios/run.mjs [options]",
         "",
         "Options:",
-        "  --backend both|node|ortresd|t3|desktop  Servers to run (default: both, node and ortresd)",
+        `  --backend ${Object.keys(BACKENDS).join("|")}`,
+        "                                Servers to run (default: both, node and ortresd)",
         "  --ortresd <path>              Path to the ortresd binary",
+        "  --node-entry <path>           Run a built Node server, not apps/server/src/bin.ts",
         "  --flows a,b                   Run only the named flows",
         "  --part 1/2                    Run only this part of the flows",
         "  --out <file>                  Write the normalized results as JSON",
         "  --rust-orchestrator           Let ortresd run the threads of all flows, or fail",
         "  --rust-auth                   Let ortresd sign clients in, or fail",
+        "  --memory                      Print the memory of Ortres after the smoke flows, twice",
+        "  --states                      List what each flow does without Node, and run nothing",
         "  --verbose                     Print server logs and stack traces",
         "  --keep                        Keep temporary data directories",
       ].join("\n"),
     );
     return 0;
   }
-  if (!["both", "node", "ortresd", "t3", "desktop"].includes(options.backend)) {
-    throw new Error(
-      `--backend must be both, node, ortresd, t3, or desktop (got ${options.backend})`,
-    );
+  if (options.states) {
+    for (const { name } of flows) {
+      const { state, why } = WITHOUT_NODE_STATES[name] ?? { state: "has no line" };
+      console.log(`${name}: ${state}${why === undefined ? "" : ` (${why})`}`);
+    }
+    return gaps(flows.map((flow) => flow.name)).length === 0 ? 0 : 1;
   }
-  if (options.rustAuth && options.backend === "node") {
+  if (!Object.hasOwn(BACKENDS, options.backend)) {
+    const names = Object.keys(BACKENDS).join(", ");
+    throw new Error(`--backend must be one of ${names} (got ${options.backend})`);
+  }
+  if (options.rustAuth && !BACKENDS[options.backend].some((name) => name !== "node")) {
     throw new Error("--rust-auth needs a backend with ortresd: Node alone would prove nothing");
   }
   // Every nth flow, as slow ones of a kind are listed together.
-  const flowList = selectedFlows(options.flows).filter(
+  const flowList = selectedFlows(options).filter(
     (_, index) => options.part === undefined || index % options.part.count === options.part.index,
   );
-  const backendNames = options.backend === "both" ? ["node", "ortresd"] : [options.backend];
+  const backendNames = BACKENDS[options.backend];
 
   const results = {};
+  const memory = {};
+  let withoutNode;
   for (const backendName of backendNames) {
     const runnable = flowList.filter((flow) => runsOn(flow, backendName, options));
     console.log(`Running ${runnable.length} scenario flow(s) against ${backendName}...`);
-    results[backendName] = await runBackend(backendName, options, runnable);
+    const ran = await runBackend(backendName, options, runnable);
+    results[backendName] = ran.results;
+    memory[backendName] = ran.memory;
+    if (backendName === WITHOUT_NODE) withoutNode = ran;
   }
   const threadFlowList = flowList.filter((flow) => runsOn(flow, THREADS_BACKEND, options));
   if (backendNames.includes("ortresd") && !options.rustOrchestrator && threadFlowList.length > 0) {
     console.log(`Running ${threadFlowList.length} scenario flow(s) against ${THREADS_BACKEND}...`);
     try {
-      results[THREADS_BACKEND] = await runBackend(THREADS_BACKEND, options, threadFlowList);
+      const ran = await runBackend(THREADS_BACKEND, options, threadFlowList);
+      results[THREADS_BACKEND] = ran.results;
     } catch (error) {
       if (!(error instanceof NoTakeover)) throw error;
       const reason = error.reason ?? "this ortresd does not know ORTRES_RUST_ORCHESTRATOR";
@@ -372,7 +550,11 @@ async function main() {
   }
 
   const comparisons = [];
-  let failed = Object.values(results).some((flowResults) => flowResults.some(({ ok }) => !ok));
+  // The flows without Node are judged by their lines, at the end.
+  const isJudged = (backendName) => backendName === WITHOUT_NODE;
+  let failed = Object.entries(results).some(
+    ([backendName, flowResults]) => !isJudged(backendName) && flowResults.some(({ ok }) => !ok),
+  );
   for (const [backendName, flowResults] of Object.entries(results)) {
     if (backendName === "node" || results.node === undefined) continue;
     for (const rust of flowResults) {
@@ -380,7 +562,7 @@ async function main() {
       if (node === undefined) continue;
       const comparable = node.ok && rust.ok;
       const equal = comparable && deepEqual(node.steps, rust.steps);
-      if (!equal) failed = true;
+      if (!equal && !isJudged(backendName)) failed = true;
       const differences = [];
       if (comparable && !equal) {
         const nodeSteps = new Map(node.steps.map((entry) => [entry.step, entry.value]));
@@ -410,11 +592,23 @@ async function main() {
     }
   }
 
+  if (withoutNode !== undefined && !reportWithoutNode(withoutNode, comparisons, flowList)) {
+    failed = true;
+  }
+  if (options.memory) {
+    console.log("\nMemory of Ortres without the agents:");
+    for (const [backendName, measured] of Object.entries(memory)) {
+      for (const one of measured) {
+        console.log(`  ${backendName} ${one.when}: ${describeMemory(one)}`);
+      }
+    }
+  }
+
   if (options.out !== undefined) {
     NodeFS.mkdirSync(NodePath.dirname(options.out), { recursive: true });
     NodeFS.writeFileSync(
       options.out,
-      `${formatJson({ repoRoot, backend: options.backend, results, comparisons })}\n`,
+      `${formatJson({ repoRoot, backend: options.backend, results, comparisons, memory })}\n`,
     );
     console.log(`\nWrote results to ${options.out}`);
   }
@@ -432,6 +626,6 @@ async function main() {
 main()
   .then((code) => process.exit(code))
   .catch((error) => {
-    console.error(error?.stack ?? error);
+    console.error(error instanceof SignInShut ? error.message : (error?.stack ?? error));
     process.exit(1);
   });

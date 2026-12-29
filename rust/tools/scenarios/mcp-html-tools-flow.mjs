@@ -69,7 +69,9 @@ export const mcpHtmlToolsFlow = {
     });
     const { client } = server;
     const userdata = NodePath.join(server.home, "userdata");
+    const hasNode = server.backend !== "without-node";
     const takenOver =
+      hasNode &&
       server.backend !== "node" &&
       NodeFS.existsSync(NodePath.join(userdata, "orchestration-backups", "current.json"));
     const mask = createPathMask([["TMP", server.tmp]]);
@@ -84,7 +86,8 @@ export const mcpHtmlToolsFlow = {
       const reached =
         NodeFS.existsSync(files.inNode) &&
         NodeFS.readFileSync(files.inNode, "utf8").includes(`${who.session.id} ${id} `);
-      if (reached !== (takenOver ? node && !wordedHere(answer.body) : true)) {
+      const goesToNode = takenOver ? node && !wordedHere(answer.body) : hasNode;
+      if (reached !== goesToNode) {
         misplaced.push(`${as} (${who.name}): answered by ${reached ? "Node" : "ortresd"}`);
       }
       const { result, error } = JSON.parse(answer.body);

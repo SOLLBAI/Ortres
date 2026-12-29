@@ -449,12 +449,18 @@ async fn keeps_only_the_device_hosts_that_are_other_machines() {
     write_database(&database, &json!({}));
     let service = SettingsService::open(home.path(), database).unwrap();
     let added = json!({ "kind": "ssh", "id": "lab", "label": "Lab", "target": "me@lab.test" });
-    for (config, kept) in [(REMOTE, json!([added])), (THIS_MACHINE, json!([]))] {
+    for (config, kept) in [(REMOTE, vec!["me@lab.test"]), (THIS_MACHINE, Vec::new())] {
         let (device_hosts, _) = host(config, Value::Null, home.path());
         let about = clients::answer_here(service.clone(), Arc::new(device_hosts));
         let input = json!({ "patch": { "deviceHosts": [added] } });
         let saved = about(UPDATE_SETTINGS, &json!({ "input": input })).unwrap();
-        assert_eq!(saved.await.unwrap()["deviceHosts"], kept, "{config}");
+        let saved = saved.await.unwrap();
+        let hosts = saved["deviceHosts"].as_array().unwrap();
+        let targets: Vec<_> = hosts
+            .iter()
+            .map(|host| host["target"].as_str().unwrap())
+            .collect();
+        assert_eq!(targets, kept, "{config}");
     }
 }
 

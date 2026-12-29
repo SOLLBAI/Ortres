@@ -106,7 +106,8 @@ export const mcpThreadToolsFlow = {
     /** The calls that did not go where they should. */
     const misplaced = [];
     // Node answers everything when it is the server, and when ortresd did not take the threads over.
-    const takenOver = server.backend !== "node" && taken;
+    const hasNode = server.backend !== "without-node";
+    const takenOver = hasNode && server.backend !== "node" && taken;
     let requests = 0;
 
     /**
@@ -120,7 +121,8 @@ export const mcpThreadToolsFlow = {
       const reached =
         NodeFS.existsSync(files.inNode) &&
         NodeFS.readFileSync(files.inNode, "utf8").includes(`${who.session.id} ${id} `);
-      if (node !== "either" && reached !== (takenOver ? node && !wordedHere(answer.body) : true)) {
+      const goesToNode = takenOver ? node && !wordedHere(answer.body) : hasNode;
+      if (node !== "either" && reached !== goesToNode) {
         misplaced.push(`${as ?? name} (${who.name}): answered by ${reached ? "Node" : "ortresd"}`);
       }
       const body = answer.body.startsWith("{") ? JSON.parse(answer.body) : undefined;

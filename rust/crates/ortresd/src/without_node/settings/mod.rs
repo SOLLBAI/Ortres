@@ -253,6 +253,11 @@ impl SettingsService {
         self.run(move |owner| owner.update(&update)).await
     }
 
+    /// For a caller that cannot wait: on its thread, until the settings are saved.
+    pub fn update_now(&self, update: &Update) -> Result<Settings, SettingsError> {
+        self.0.update(update)
+    }
+
     /// Changes from now on. Of several in quick succession only the last is seen.
     pub fn changes(&self) -> watch::Receiver<Option<Settings>> {
         self.0.changes.subscribe()
