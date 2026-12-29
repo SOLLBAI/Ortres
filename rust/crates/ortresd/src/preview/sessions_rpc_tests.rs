@@ -213,7 +213,7 @@ fn leaves_inputs_the_contract_refuses_or_rewrites_to_node() {
             status(json!({ "_tag": "Success", "url": "u", "title": "t".repeat(513) })),
         ),
         ("subscribePreviewEvents", Value::Null),
-        ("preview.clearProfile", json!({ "profileId": "work" })),
+        ("preview.clearProfile", json!({ "profileId": " work " })),
         (
             "preview.prepareOpen",
             json!({ "threadId": "t", "runtime": "server" }),
@@ -221,8 +221,7 @@ fn leaves_inputs_the_contract_refuses_or_rewrites_to_node() {
     ] {
         assert!(!is_valid_input(tag, &payload), "{tag} {payload}");
     }
-    assert!(!handles("preview.clearProfile"));
-    assert!(!handles("preview.reportProfiles"));
+    assert!(!handles("preview.prepareOpen"));
 }
 
 #[tokio::test]

@@ -87,6 +87,7 @@ import { PENDING_ATTACHMENT_THREAD_SEGMENT } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as OrtresdPreviews from "../ortresd/OrtresdPreviews.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
@@ -595,6 +596,8 @@ const make = Effect.gen(function* () {
   ]);
   const agentScope = yield* AgentScope;
   const launchersDir = NodePath.join(config.stateDir, "server-browser", "launchers");
+  // Behind ortresd the reported profiles are held there, and the local catalog below stays unused.
+  const ortresd = yield* Effect.serviceOption(OrtresdPreviews.OrtresdBrowser);
 
   const tabs = new Map<string, ServerTab>();
   const pendingTabs = new Map<
@@ -2021,7 +2024,7 @@ const make = Effect.gen(function* () {
     );
   }, saveProfilesLock.withPermits(1));
 
-  const profileReporter: ServerBrowser["Service"]["profileReporter"] = Effect.acquireRelease(
+  const localProfileReporter: ServerBrowser["Service"]["profileReporter"] = Effect.acquireRelease(
     Effect.sync(() => nextClient++),
     (client) =>
       Effect.sync(() => {
@@ -2048,21 +2051,34 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  const profileStatus = () => {
-    const profiles = reportedProfiles?.profiles ?? BUILT_IN_BROWSER_PROFILES;
+  const profileReporter = Option.match(ortresd, {
+    onNone: () => localProfileReporter,
+    onSome: (browser) => browser.profileReporter,
+  });
+
+  const profileCatalog = () =>
+    Option.match(ortresd, {
+      onNone: () => Promise.resolve({ reported: reportedProfiles, recordingFrameRate }),
+      onSome: (browser) => runPromise(browser.profiles),
+    });
+
+  const profileStatus = async () => {
+    const { reported } = await profileCatalog();
+    const profiles = reported?.profiles ?? BUILT_IN_BROWSER_PROFILES;
     return {
       profiles: profiles.map((profile) => ({
         id: profile.id,
         name: profile.name,
         ...(profile.kind === "incognito" ? { incognito: true } : {}),
       })),
-      ...(reportedProfiles ? { defaultProfileId: reportedProfiles.defaultProfileId } : {}),
+      ...(reported ? { defaultProfileId: reported.defaultProfileId } : {}),
     };
   };
 
-  const resolveOpenProfile = (requested: string | undefined): string | undefined => {
-    if (requested === undefined) return reportedProfiles?.defaultProfileId;
-    const profiles = reportedProfiles?.profiles ?? BUILT_IN_BROWSER_PROFILES;
+  const resolveOpenProfile = async (requested: string | undefined) => {
+    const { reported } = await profileCatalog();
+    if (requested === undefined) return reported?.defaultProfileId;
+    const profiles = reported?.profiles ?? BUILT_IN_BROWSER_PROFILES;
     const wanted = requested.toLowerCase();
     const match =
       findBrowserProfile(profiles, requested) ??
@@ -2126,7 +2142,7 @@ const make = Effect.gen(function* () {
         url: null,
         title: null,
         loading: false,
-        ...profileStatus(),
+        ...(await profileStatus()),
       };
     }
     const url = ServerBrowserPage.withoutDataPayload(tab.page.url());
@@ -2178,7 +2194,7 @@ const make = Effect.gen(function* () {
           visible: isVisible(candidate),
           ...(candidate.profileId === undefined ? {} : { profileId: candidate.profileId }),
         })),
-      ...profileStatus(),
+      ...(await profileStatus()),
       downloads: tab.downloads.map(({ fileName, path, sizeBytes, url, completedAt }) => ({
         fileName,
         path,
@@ -2260,7 +2276,9 @@ const make = Effect.gen(function* () {
       const encoder = await contexts.scratchPage();
       let session: CDPSession | null = null;
       try {
-        await encoder.evaluate(ServerBrowserPage.recordingEncoderScript(recordingFrameRate));
+        await encoder.evaluate(
+          ServerBrowserPage.recordingEncoderScript((await profileCatalog()).recordingFrameRate),
+        );
         // Seed idle pages before returning so an immediate stop has a frame to encode.
         const firstFrame = await ServerBrowserPage.captureViewport(tab.cdp, {
           format: "jpeg",
@@ -2619,7 +2637,7 @@ const make = Effect.gen(function* () {
             ? found
             : undefined;
         const navigationTimeout = Math.min(request.timeoutMs, NAVIGATION_TIMEOUT_MS);
-        const profileId = existing ? undefined : resolveOpenProfile(open.profileId);
+        const profileId = existing ? undefined : await resolveOpenProfile(open.profileId);
         if (!existing) closeIdleAgentTabs();
         const tab =
           existing ??
@@ -3577,6 +3595,8 @@ const make = Effect.gen(function* () {
       try: () => contexts.clearProfile(profileId),
       catch: (cause) => new PreviewClearProfileError({ profileId, cause }),
     });
+  // ortresd takes clients' requests to clear a profile, and this browser carries them out.
+  if (Option.isSome(ortresd)) yield* ortresd.value.registerClearProfile(clearProfile);
 
   return ServerBrowser.of({
     attachViewer,

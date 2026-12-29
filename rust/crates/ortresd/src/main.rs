@@ -314,6 +314,8 @@ mod preview {
     pub mod preview_browser;
     #[path = "preview_browser_host.rs"]
     pub mod preview_browser_host;
+    pub mod profiles_rpc;
+    pub mod reported_profiles;
     #[path = "server_browser/mod.rs"]
     pub mod server_browser;
     #[path = "server_browser_page/mod.rs"]
@@ -996,6 +998,7 @@ async fn serve(
     prepared: &mut Prepared,
 ) -> anyhow::Result<Vec<SocketAddr>> {
     rpc_log::start(std::path::Path::new(&listen.state_dir));
+    preview::profiles_rpc::start(std::path::Path::new(&listen.state_dir)).await;
     let vcs = prepared.vcs.clone();
     vcs.set_git(listen.git_command.clone());
     storage_cleanup::live::set_git(listen.git_command.as_deref());

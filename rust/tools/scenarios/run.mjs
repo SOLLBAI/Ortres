@@ -10,6 +10,8 @@ import { claudeFlow } from "./claude-flow.mjs";
 import { codexFlow, codexLimitFlow } from "./codex-flow.mjs";
 import { flows as sharedFlows } from "./flows.mjs";
 import { forwardedFlows } from "./forwarded-flows.mjs";
+import { historyImportFlow } from "./history-import-flow.mjs";
+import { previewProfilesFlow } from "./preview-profiles-flow.mjs";
 import {
   createNormalizer,
   createPathMask,
@@ -36,6 +38,8 @@ const flows = [
   ...liveFlows,
   scheduledFlow,
   ...forwardedFlows,
+  historyImportFlow,
+  previewProfilesFlow,
   ...threadFlows,
 ];
 const scriptDir = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));

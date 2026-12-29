@@ -14,9 +14,8 @@ A service with live state must be owned by exactly one process. Moving a subset 
 methods to Rust while Node still runs the service creates two independent states:
 
 - `PreviewManager`'s tab registry and `serverEpoch` are shared with MCP preview automation,
-  resource cleanup and `ServerBrowser`; ortresd holds them. `ServerBrowser` owns the Playwright/CDP
-  runtime and the on-disk profile catalog behind `preview.reportProfiles` and
-  `preview.clearProfile`.
+  resource cleanup and `ServerBrowser`; ortresd holds them, and with them the profile catalog
+  clients report. `ServerBrowser` owns the Playwright/CDP runtime and each profile's data.
 - `DeviceService` backs the device MCP toolkit, the authenticated `/api/device-hub` proxy and
   resource cleanup. Its toolchain deliberately runs npm/Node tools (`expo-device-hub`,
   `agent-device`); Rust orchestrates those tools and does not replace them. It exists only in
@@ -155,9 +154,9 @@ does without a desktop host.
 
 `ServerBrowser` is built on `playwright-core` and drives Chromium over CDP for contexts, pages,
 screencast, downloads, dialogs, PDF and PDF navigation. No allowed Rust crate provides this, so it
-stays in Node together with `preview.clearProfile` and `preview.reportProfiles`, which act on its
-profiles. Moving it means implementing the required CDP subset over the existing WebSocket
-dependency.
+stays in Node, which reads the reported profiles from ortresd and deletes a profile's data when
+ortresd asks for `preview.clearProfile`. Moving it means implementing the required CDP subset over
+the existing WebSocket dependency.
 
 ## Porting order constraints
 
