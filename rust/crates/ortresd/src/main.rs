@@ -53,7 +53,9 @@ mod policy {
 }
 mod mcp {
     pub mod advertised_json_schema;
+    pub mod caller;
     pub mod delegated_task_modes;
+    pub mod http_server;
     pub mod link_origin;
     pub mod mcp_invocation_context;
     pub mod mcp_server_instructions;
@@ -63,9 +65,18 @@ mod mcp {
     pub mod preview_automation_broker;
     pub mod teammate_send;
     pub mod thread_access;
+    pub mod tool_handler;
+    pub mod tool_listing;
+    pub mod tool_table;
     pub mod toolkits {
         pub mod project {
             pub mod tools;
+        }
+        pub mod theme {
+            pub mod handlers;
+        }
+        pub mod tool_search {
+            pub mod handlers;
         }
     }
 }
@@ -1188,7 +1199,12 @@ async fn serve(
             refuses_updates: listen.no_self_update && !listen.managed_policy,
         },
     ));
+    let mcp = mcp::http_server::McpEndpoint::new(mcp::tool_handler::McpHost::new(
+        Arc::clone(vcs.node()),
+        listen.state_dir.clone(),
+    ));
     let state = Arc::new(AppState {
+        mcp,
         server_methods,
         assets,
         upstream_port: prepared.internal_port,
@@ -1249,6 +1265,14 @@ async fn serve(
         prepared
             .servers
             .spawn(axum::serve(listener, app.clone()).into_future());
+    }
+    // A listener for private networks takes no IPv6 loopback. Its agents ask Node, as before.
+    if let Some(address) = addresses.first()
+        && !listen.private_network_only
+    {
+        let origin = net::resolve_local_origin(listen.host.as_deref(), address.port());
+        let endpoint = origin + mcp::http_server::PATH;
+        mcp::http_server::LOCAL_ENDPOINT.get_or_init(|| endpoint);
     }
     Ok(addresses)
 }
