@@ -344,18 +344,16 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           if (held?.size === 0) harnessSessions.delete(providerInstanceId);
         }),
     );
-  const harnessSessionThread: McpSessionRegistryShape["harnessSessionThread"] = (
-    providerInstanceId,
-    harnessSessionId,
-  ) =>
-    Effect.gen(function* () {
-      for (const threadOf of [...(harnessSessions.get(providerInstanceId) ?? [])]) {
-        const found = threadOf(harnessSessionId);
-        const threadId = Effect.isEffect(found) ? yield* found : found;
-        if (threadId !== undefined) return threadId;
-      }
-      return undefined;
-    });
+  const harnessSessionThread: McpSessionRegistryShape["harnessSessionThread"] = Effect.fn(
+    "McpSessionRegistry.harnessSessionThread",
+  )(function* (providerInstanceId, harnessSessionId) {
+    for (const threadOf of [...(harnessSessions.get(providerInstanceId) ?? [])]) {
+      const found = threadOf(harnessSessionId);
+      const threadId = Effect.isEffect(found) ? yield* found : found;
+      if (threadId !== undefined) return threadId;
+    }
+    return undefined;
+  });
 
   const touch: McpSessionRegistryShape["touch"] = Effect.fn("McpSessionRegistry.touch")(
     function* (threadId) {
