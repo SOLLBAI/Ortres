@@ -65,6 +65,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
+import * as OrtresdProviderUpdate from "./OrtresdProviderUpdate.ts";
 import * as OrtresdNodeRequests from "./OrtresdNodeRequests.ts";
 
 type Subscription = Queue.Queue<OrtresdInternal.NodeRequest, Cause.Done>;
@@ -458,6 +459,7 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
             OrtresdAcpRegistry.layer,
             Layer.mergeAll(OrtresdClaudeInstances.layer, OrtresdCodexInstances.layer),
             OrtresdInstallation.layer,
+            OrtresdProviderUpdate.layer,
             OrtresdResetCredits.layer,
             OrtresdCheckoutGuard.layer,
             OrtresdUsagePlan.layer,

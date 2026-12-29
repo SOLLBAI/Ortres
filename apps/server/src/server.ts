@@ -163,6 +163,7 @@ import * as OrtresdServerConfig from "./ortresd/OrtresdServerConfig.ts";
 import * as OrtresdClaudeInstances from "./ortresd/OrtresdClaudeInstances.ts";
 import * as OrtresdCodexInstances from "./ortresd/OrtresdCodexInstances.ts";
 import * as OrtresdInstallation from "./ortresd/OrtresdInstallation.ts";
+import * as OrtresdProviderUpdate from "./ortresd/OrtresdProviderUpdate.ts";
 import * as OrtresdResetCredits from "./ortresd/OrtresdResetCredits.ts";
 import * as OrtresdInference from "./ortresd/OrtresdInference.ts";
 import * as OrtresdLocalEngines from "./ortresd/OrtresdLocalEngines.ts";
@@ -673,6 +674,7 @@ const layerVcs = Layer.empty.pipe(
       OrtresdClaudeInstances.layer,
       OrtresdCodexInstances.layer,
       OrtresdInstallation.layer,
+      OrtresdProviderUpdate.layer,
       OrtresdResetCredits.layer,
       OrtresdSecrets.layer,
     ),
@@ -1177,7 +1179,9 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(layerServerSettings),
   Layer.provide(PreviewAutomationBroker.layer),
   Layer.provide(ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate))),
-  Layer.provide(ProviderMaintenanceRunner.layer),
+  Layer.provide(
+    OrtresdProviderUpdate.layerRegister.pipe(Layer.provideMerge(ProviderMaintenanceRunner.layer)),
+  ),
   Layer.provide(layerCommandReadiness),
   Layer.provide(ServerHttp.layerBrowserApiCors),
   Layer.provide(ServerHttp.layerHttpCompression),

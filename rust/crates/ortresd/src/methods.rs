@@ -31,6 +31,7 @@ use crate::scheduled_tasks::host::{Hosted, SCHEDULED_TASKS};
 use crate::scheduled_tasks::scheduled_task_service::rpc as scheduled;
 use crate::secrets::secret_host;
 use crate::server_discover_inference_servers::{self as discovery, DISCOVER_INFERENCE_SERVERS};
+use crate::server_update_provider;
 use crate::source_control::server_source_control_host::git::HostGit;
 use crate::source_control::source_control_rpc::{self, SourceControlRpc, SourceControlState};
 use crate::source_control::source_control_services::SourceControlServices;
@@ -463,6 +464,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         payload.is_some_and(|payload| inference_host::is_valid_input(tag, payload))
                     }
                     Some(secret_host::CHECK) => payload.is_some_and(secret_host::is_valid_check),
+                    Some(server_update_provider::METHOD) => {
+                        payload.is_some_and(server_update_provider::is_valid_input)
+                    }
                     Some(usage_limits::CONSUME_RESET_CREDIT) => payload.is_some_and(|payload| {
                         usage_limits::is_valid_consume(payload)
                             || (payload.get("sourceId").is_none()
@@ -867,6 +871,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | secret_host::CHECK
             | import_session::IMPORT
             | usage_limits::CONSUME_RESET_CREDIT
+            | server_update_provider::METHOD
             | READ_FILE
             | LIST_ENTRIES
             | crate::device_eas_account::DEVICE_EAS_ACCOUNT
@@ -2615,6 +2620,18 @@ fn with_secret_check(
     })
 }
 
+fn with_provider_update(router: Router, scopes: &Arc<Vec<String>>) -> Router {
+    let scopes = scopes.clone();
+    router.unary(server_update_provider::METHOD, move |payload, _| {
+        let scopes = scopes.clone();
+        async move {
+            require_scope(&scopes, server_update_provider::SCOPE)?;
+            server_update_provider::update_here(payload).await
+        }
+        .boxed()
+    })
+}
+
 fn with_reset_credits(router: Router, scopes: &Arc<Vec<String>>) -> Router {
     let scopes = scopes.clone();
     router.unary(usage_limits::CONSUME_RESET_CREDIT, move |payload, _| {
@@ -3159,6 +3176,7 @@ fn with_environment_tools(
     }
     router = with_secret_check(router, scopes, || secret_host::SECRETS.get().cloned());
     router = with_reset_credits(router, scopes);
+    router = with_provider_update(router, scopes);
     let marketplace = state.marketplace_manager.clone();
     for tag in crate::marketplace::manager::rpc::UNARY {
         let (scopes, marketplace) = (scopes.clone(), marketplace.clone());
