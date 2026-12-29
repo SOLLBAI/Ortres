@@ -31,7 +31,9 @@ use super::peer_links::{
     self, ExplainFailure, PeerLinkCreateInput, PeerLinkStatus, PeerLinksDependencies,
     PeerLinksService, SelfEnvironment, StoredPeerLink, peer_http_client,
 };
-use super::peer_mcp_client::{PeerLinkError, PeerLinkErrorReason, PeerLinks, tokio_sleep};
+use super::peer_mcp_client::{
+    self, PeerHttp, PeerLinkError, PeerLinkErrorReason, PeerLinks, PeerMcpClient, tokio_sleep,
+};
 use super::peer_thread_relay::{self, PeerLinkThreadInput, PeerReadFailure, PeerThreadRelay};
 use crate::auth::environment_auth::mcp_client_scopes;
 use crate::auth::pairing_grant_store::AuthMcpClientAccess;
@@ -244,6 +246,7 @@ pub struct PeerRpc {
     requests: Arc<PeerLinkRequests>,
     relay: PeerThreadRelay,
     pairing: PeerClientPairing,
+    http_client: Arc<dyn PeerHttp>,
     node: Arc<NodeCalls>,
 }
 
@@ -276,11 +279,12 @@ impl PeerRpc {
             pairing: PeerClientPairing {
                 links: peer_links,
                 client_of: parts.client_of,
-                http_client,
+                http_client: Arc::clone(&http_client),
                 now,
                 sleep,
             },
             links,
+            http_client,
             node: parts.node,
         }
     }
@@ -576,6 +580,15 @@ fn owner() -> Result<Arc<PeerRpc>, Failure> {
 pub fn owned() -> Option<(Arc<PeerLinksService>, Arc<PeerLinkRequests>)> {
     let owner = OWNER.get()?;
     Some((Arc::clone(&owner.links), Arc::clone(&owner.requests)))
+}
+
+/// The owner's links, and what calls the tools of the environments behind them.
+pub fn peers() -> Option<(Arc<dyn PeerLinks>, PeerMcpClient)> {
+    let owner = OWNER.get()?;
+    let links = Arc::clone(&owner.links) as Arc<dyn PeerLinks>;
+    let http_client = Arc::clone(&owner.http_client);
+    let peers = peer_mcp_client::make(Arc::clone(&links), http_client, tokio_sleep());
+    Some((links, peers))
 }
 
 async fn answer_client(

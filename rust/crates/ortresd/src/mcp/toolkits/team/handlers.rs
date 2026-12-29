@@ -91,6 +91,9 @@ pub trait TeamHost: ThreadAccessReads {
 
     fn promised(&self) -> &PromisedTeamCards;
 
+    /// Whether Node may have promised a card that is unknown here.
+    fn node_promises(&self) -> bool;
+
     /// The time now, as `DateTime.formatIso` writes it.
     fn now(&self) -> String;
 }
@@ -707,7 +710,8 @@ fn with_promised<H: TeamHost, T>(
 /// The team chat of each process promises its own card numbers, so while some calls of this kind
 /// are Node's, all of them are.
 fn node_promises_cards<H: TeamHost>(host: &H) -> Result<(), Stop> {
-    host.reads_issues().then_some(()).ok_or(Stop::ToNode)
+    let here = host.reads_issues() || !host.node_promises();
+    here.then_some(()).ok_or(Stop::ToNode)
 }
 
 /// The manager's team, for calls that check cards; the failure says why the call did nothing.
@@ -745,7 +749,11 @@ async fn issue_mix_up_refusal<H: TeamHost>(
         return Ok(None);
     }
     if !host.reads_issues() {
-        return Err(Stop::ToNode);
+        return if host.node_promises() {
+            Err(Stop::ToNode)
+        } else {
+            Ok(None)
+        };
     }
     let mut titles: HashMap<String, Option<String>> = HashMap::new();
     for (to, found) in references {
@@ -836,7 +844,9 @@ async fn queue_move<H: TeamHost>(host: &H, scope: &McpInvocationScope, input: Qu
     named.extend(input.before);
     // Node may have promised a card that this process does not know.
     let refusal = with_promised(host, &team.promised_key, |promised| {
-        if missing_card_refusal(&team.doc, &team.group, "hand", &named, promised).is_some() {
+        if host.node_promises()
+            && missing_card_refusal(&team.doc, &team.group, "hand", &named, promised).is_some()
+        {
             return Err(Stop::ToNode);
         }
         Ok(move_refusal(&team.doc, &team.group, &named, promised))
@@ -999,8 +1009,11 @@ async fn send<H: TeamHost>(host: &H, scope: &McpInvocationScope, input: Send) ->
             missing_card_refusal(&workspace.doc, &group, "hand", &numbers, promised)
         });
         // Node may have promised it; it refuses one that nobody did.
-        if missing.is_some() {
+        if missing.is_some() && host.node_promises() {
             return Err(Stop::ToNode);
+        }
+        if missing.is_some() {
+            return Ok(missing);
         }
         Ok(input
             .reply
@@ -1170,7 +1183,7 @@ async fn queue_remove<H: TeamHost>(
     let team = manager_team(host, scope).await?;
     let keys: Vec<&str> = input.keys.iter().map(String::as_str).collect();
     let refusal = with_promised(host, &team.promised_key, |promised| {
-        if names_unknown_card(&team.doc, &team.group, &keys, promised) {
+        if host.node_promises() && names_unknown_card(&team.doc, &team.group, &keys, promised) {
             return Err(Stop::ToNode);
         }
         Ok(remove_refusal(&team.doc, &team.group, &keys, promised))

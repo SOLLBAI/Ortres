@@ -79,6 +79,7 @@ impl Fixture {
             teams: Arc::new(Teams(None)),
             state_dir: self.home.path().to_owned(),
             secrets_dir: self.home.path().join("secrets"),
+            node_prepares: true,
         }
     }
 }
@@ -168,8 +169,17 @@ async fn an_upload_is_prepared_and_only_its_caller_discards_it() {
     assert!(!file.exists());
     // Unknown now, so Node answers: it may hold the upload itself.
     let parent = scope(Some("parent"));
-    let again = call(fixture.tools(), parent, tool, discard).await;
+    let again = call(fixture.tools(), parent, tool, discard.clone()).await;
     assert!(matches!(again, ToolOutcome::ToNode));
+    let alone = AttachmentTools {
+        node_prepares: false,
+        ..fixture.tools()
+    };
+    let again = call(alone, scope(Some("parent")), tool, discard).await;
+    assert_eq!(
+        refusal(again).1,
+        "Only the caller that prepared a pending upload can discard it."
+    );
 }
 
 #[tokio::test]

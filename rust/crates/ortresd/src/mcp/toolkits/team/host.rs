@@ -177,6 +177,10 @@ impl TeamHost for ServerTeamHost {
         &PROMISED
     }
 
+    fn node_promises(&self) -> bool {
+        !self.node.answers_here()
+    }
+
     fn now(&self) -> String {
         now_iso()
     }

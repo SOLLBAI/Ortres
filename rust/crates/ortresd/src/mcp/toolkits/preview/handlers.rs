@@ -138,14 +138,20 @@ impl From<Refused> for Stop {
     }
 }
 
-/// The access rule of a tool, and then the capability all of them need.
+/// The access rule of a tool, and then the capability all of them need. Without Node none is given
+/// it, and the refusal of a missing one would send the user to a setting that does not help.
 pub(crate) async fn admit<'a>(
     access: Access<'static>,
     scope: &'a McpInvocationScope,
     threads: &dyn ThreadAccessReads,
+    without_node: bool,
 ) -> Result<McpThreadInvocationScope<'a>, Refused> {
     if let Err(failure) = check_here(&access, scope, threads).await {
         return Err(Refused::new(failure.message.clone(), failure));
+    }
+    if without_node {
+        let error = json!({ "_tag": "PreviewBrowserNeedsNodeError", "message": NEEDS_NODE });
+        return Err(Refused::new(NEEDS_NODE.to_owned(), error));
     }
     require_thread_mcp_capability(scope, McpCapability::Preview)
         .map_err(|error| Refused::new(error.to_string(), error))
@@ -227,13 +233,13 @@ impl Preview<'_> {
     }
 
     async fn call(&self, tool: Tool, arguments: &Map<String, Value>) -> Result<ToolOutcome, Stop> {
-        if self.without_node {
-            admit(tool.access(), self.scope, self.threads).await?;
-            let error = json!({ "_tag": "PreviewBrowserNeedsNodeError", "message": NEEDS_NODE });
-            return Err(Refused::new(NEEDS_NODE.to_owned(), error).into());
+        let decoded = input::decode(tool, arguments);
+        // Node words the refusal of other arguments, unless there is none.
+        if decoded.is_none() && !self.without_node {
+            return Err(Stop::ToNode);
         }
-        let mut request = input::decode(tool, arguments).ok_or(Stop::ToNode)?;
-        let scope = admit(tool.access(), self.scope, self.threads).await?;
+        let scope = admit(tool.access(), self.scope, self.threads, self.without_node).await?;
+        let mut request = decoded.ok_or(Stop::ToNode)?;
         let then_target = request.then_target.take();
         let (result, icon) = self.invoke(scope, request).await?;
         let answer = match tool {

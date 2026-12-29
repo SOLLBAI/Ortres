@@ -158,7 +158,7 @@ pub(super) async fn await_task<T: TaskThreads>(
     }
     let read = Read {
         wait_timed_out: waited.is_none(),
-        acknowledge_terminal: true,
+        ..Read::acknowledging()
     };
     read_task(threads, scope, &task_id, read).await
 }

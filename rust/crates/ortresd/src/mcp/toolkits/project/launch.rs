@@ -20,7 +20,7 @@ use ortres_shared::js_text::js_trim;
 use ortres_shared::project_settings::{
     ProjectFileBackedSettingKey, resolve_project_file_backed_setting, resolve_project_settings,
 };
-use ortres_shared::server_settings::ServerSettings;
+use ortres_shared::server_settings::{ServerProvider, ServerSettings};
 use ortres_shared::t3_project_file::parse_t3_project_file;
 use ortres_shared::usage_limits::{NewThreadModelInput, resolve_new_thread_model_selection};
 use regex::Regex;
@@ -340,11 +340,27 @@ async fn check_agent_profile(ports: &Ports, id: &str) -> Result<(), Stop> {
 /// written yet, so Node can look for a missing model in the folder's own config.
 async fn validate_selection(
     ports: &Ports,
-    mut requested: ModelSelection,
+    requested: ModelSelection,
     cwd: &str,
     may_hand_to_node: bool,
 ) -> Result<ModelSelection, Stop> {
-    let providers = with_workspace_models(ports.get_providers().await, Some(cwd));
+    let refused = match check_selection(ports.get_providers().await, requested.clone(), cwd) {
+        Err(refused) if refused.code == "model_unavailable" => refused,
+        checked => return checked.map_err(Stop::from),
+    };
+    match ports.scan_workspace(&requested.instance_id, cwd).await {
+        Some(scanned) => check_selection(scanned, requested, cwd).map_err(Stop::from),
+        None if may_hand_to_node => Err(Stop::Node),
+        None => Err(refused.into()),
+    }
+}
+
+fn check_selection(
+    providers: Vec<ServerProvider>,
+    mut requested: ModelSelection,
+    cwd: &str,
+) -> Result<ModelSelection, OrchestratorMcpFailure> {
+    let providers = with_workspace_models(providers, Some(cwd));
     let provider = providers
         .iter()
         .find(|provider| provider["instanceId"].as_str() == Some(requested.instance_id.as_str()));
@@ -360,16 +376,10 @@ async fn validate_selection(
             Ok(requested)
         }
         Ok(None) => Ok(requested),
-        Err(OrchestratorMcpError::Failure(failure)) => {
-            Err(if may_hand_to_node && failure.code == "model_unavailable" {
-                Stop::Node
-            } else {
-                failure.into()
-            })
-        }
+        Err(OrchestratorMcpError::Failure(failure)) => Err(failure),
         Err(error) => {
             tracing::error!(?error, "a provider's model options cannot be read");
-            Err(unavailable().into())
+            Err(unavailable())
         }
     }
 }

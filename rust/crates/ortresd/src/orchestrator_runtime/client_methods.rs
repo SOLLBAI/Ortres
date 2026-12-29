@@ -198,6 +198,21 @@ impl ShellProjects for Projects {
     }
 }
 
+/// `orchestration.getThreadProjection` for a thread that `thread_projection_rpcs` leaves to Node.
+pub async fn thread_projection(thread_id: &str) -> Result<Value, Failure> {
+    let threads = running()?;
+    let projection = threads.runtime.thread_projection(thread_id).await;
+    projection.map_err(Failure::Fail)
+}
+
+/// `orchestration.getTurnItem` for any item, which needs the threads to run here: a thread of the
+/// first version is imported by it.
+pub async fn turn_item(thread_id: &str, item_id: &str) -> Result<Value, Failure> {
+    let threads = running()?;
+    let item = threads.runtime.turn_item(thread_id, item_id).await;
+    item.map_err(Failure::Fail)
+}
+
 /// `GET /api/orchestration/shell`.
 pub async fn shell_snapshot(
     threads: &RunningThreads,

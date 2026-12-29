@@ -319,6 +319,12 @@ const FAILURE_CODES: [&str; 16] = [
     "target_required",
 ];
 
+/// The code of a failure a peer answered with, which is one of [`FAILURE_CODES`].
+pub fn failure_code(code: &str) -> &'static str {
+    let known = FAILURE_CODES.into_iter().find(|known| *known == code);
+    known.unwrap_or("orchestration_error")
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrchestratorMcpFailure {
     pub code: String,
@@ -592,6 +598,7 @@ impl PeerMcpClient {
     async fn answer<T: DeserializeOwned>(
         &self,
         input: &PeerCall,
+        accepts: &(dyn Fn(&T) -> bool + Send + Sync),
     ) -> Result<Result<T, OrchestratorMcpFailure>, CallError> {
         let resolved = self
             .links
@@ -706,7 +713,8 @@ impl PeerMcpClient {
                 )
             })));
         }
-        serde_json::from_str(&text).map(Ok).map_err(|_| {
+        let decoded = serde_json::from_str(&text).ok().filter(accepts);
+        decoded.map(Ok).ok_or_else(|| {
             failure(
                 "orchestration_error",
                 "The linked environment's answer did not match this version. Update both environments.",
@@ -720,7 +728,17 @@ impl PeerMcpClient {
         &self,
         input: PeerCall,
     ) -> Result<T, OrchestratorMcpFailure> {
-        let answered = self.answer(&input).await;
+        self.call_accepting(input, &|_| true).await
+    }
+
+    /// [`Self::call`] for a type that takes more than the tool's result: `accepts` says whether an
+    /// answer is one.
+    pub async fn call_accepting<T: DeserializeOwned>(
+        &self,
+        input: PeerCall,
+        accepts: &(dyn Fn(&T) -> bool + Send + Sync),
+    ) -> Result<T, OrchestratorMcpFailure> {
+        let answered = self.answer(&input, accepts).await;
         let outcome = match &answered {
             // A refusal is still an answer: the link works, so only this call fails.
             Ok(_) => None,

@@ -443,6 +443,7 @@ async fn start(granted: Granted) -> Result<(), String> {
     };
     let (launch_ports, launch_providers) = (workspace.launch, instances.clone());
     let launch_node = Arc::clone(&node);
+    let is_alone = node.answers_here();
 
     let ports = HostPorts {
         provider_adapters: from_provider_instance_registry(
@@ -483,7 +484,10 @@ async fn start(granted: Granted) -> Result<(), String> {
         })))),
         session_projects: workspace.session_projects,
         team_workspaces: Arc::new(Teams(sql.clone())),
-        session_options: ProviderSessionManagerV2LayerOptions::default(),
+        session_options: ProviderSessionManagerV2LayerOptions {
+            without_browser: node.answers_here(),
+            ..ProviderSessionManagerV2LayerOptions::default()
+        },
         continuation_requests: continuation_requests.clone(),
         baseline_checkpoints: workspace.baseline_checkpoints,
         checkpoint_capture: workspace.checkpoint_capture,
@@ -528,7 +532,7 @@ async fn start(granted: Granted) -> Result<(), String> {
     let launches = NodeLaunches::new(&runtime, launch_ports, launch_providers, launch_node);
     let threads = runtime.threads.management();
     let launcher = Arc::clone(&launches.launches);
-    let files = client_files::make(Arc::clone(&threads), launcher, uploads);
+    let files = client_files::make(Arc::clone(&threads), launcher, uploads, is_alone);
     let continuations = ProviderContinuationService::new(continuation_requests, threads, clock);
     let worktree_tools = workspace.worktree_tools;
     let worktrees = Arc::new(WorktreeMcpService::new(WorktreeMcpServiceDeps {

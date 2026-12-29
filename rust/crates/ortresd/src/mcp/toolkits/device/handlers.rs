@@ -1,6 +1,5 @@
 //! Port of `apps/server/src/mcp/toolkits/device/handlers.ts`, over the device service of this
-//! process. A failed `device_screenshot` goes to Node, whose answer names the error in
-//! `structuredContent`, which no [`ToolOutcome`] here carries.
+//! process.
 
 use std::sync::Arc;
 
@@ -29,6 +28,9 @@ const ACCESS_OFF: &str = "Agent device access is turned off for this environment
 const SUPPORT_OFF: &str = "Device support is off. Ask the user to enable it in the Device panel before installing or starting device tools.";
 const NOT_READY: &str = "Agent device access requires enabled device support, agent access, and an available simulator platform on this host.";
 const CLOSED_MEANWHILE: &str = "The device was closed while device_open was preparing it. Call device_open again only if you still need it.";
+
+const REJECTED_HINT: &str =
+    " Call device_list to check the device state, and device_open if it needs to be reopened.";
 
 /// What the tools use of the device service: its `internal.devices.*` methods, as Node calls them.
 trait DeviceCalls: Send + Sync {
@@ -154,13 +156,16 @@ async fn start(call: ToolCall, tool: Tool) -> ToolOutcome {
 
 /// Why a call has no result.
 enum Stop {
+    /// `DeviceToolUnavailableError`.
     Refused(String),
+    Denied(OrchestratorMcpFailure),
+    Device(DeviceError),
     Defect,
 }
 
 impl From<OrchestratorMcpFailure> for Stop {
     fn from(failure: OrchestratorMcpFailure) -> Self {
-        Self::Refused(failure.message)
+        Self::Denied(failure)
     }
 }
 
@@ -177,9 +182,41 @@ async fn run<T: ThreadAccessReads + ?Sized>(
 ) -> ToolOutcome {
     match answer(calls, threads, scope, tool, input).await {
         Ok(outcome) => outcome,
-        Err(_) if tool == Tool::Screenshot => ToolOutcome::ToNode,
-        Err(Stop::Refused(message)) => ToolOutcome::ErrorText(message),
         Err(Stop::Defect) => ToolOutcome::Defect,
+        Err(stop) if tool == Tool::Screenshot => image_failure(&stop),
+        Err(Stop::Refused(message)) => ToolOutcome::ErrorText(message),
+        Err(Stop::Denied(failure)) => ToolOutcome::ErrorText(failure.message),
+        Err(Stop::Device(error)) => ToolOutcome::ErrorText(error.message()),
+    }
+}
+
+/// `imageToolFailure` of McpHttpServer.ts, with the text `registerDeviceScreenshot` gives it.
+fn image_failure(stop: &Stop) -> ToolOutcome {
+    let (tag, message) = match stop {
+        Stop::Refused(message) => ("DeviceToolUnavailableError", message.clone()),
+        Stop::Denied(failure) => ("OrchestratorMcpFailure", failure.message.clone()),
+        Stop::Device(error) => {
+            let mut message = error.message();
+            if error.tag() == "DeviceOperationError"
+                && text(&error.0, "reason") == Some("hub_rejected")
+            {
+                message += REJECTED_HINT;
+            }
+            (error.tag(), message)
+        }
+        Stop::Defect => return ToolOutcome::Defect,
+    };
+    tracing::warn!(tag, "device_screenshot failed");
+    ToolOutcome::ContentError {
+        content: json!([{ "type": "text", "text": message }]),
+        structured: json!({
+            "error": {
+                "_tag": tag,
+                "operation": "screenshot",
+                "failureCount": 1,
+                "message": message,
+            },
+        }),
     }
 }
 
@@ -316,7 +353,7 @@ impl Devices<'_> {
                     DeviceError::host_unavailable(host_id, label, UNANSWERED, None)
                 }
             };
-            refused(error.message())
+            Stop::Device(error)
         })
     }
 
@@ -563,7 +600,14 @@ impl Devices<'_> {
                 last.cloned()
             }
         };
-        let target = target.ok_or_else(|| refused("No such device is open in this thread."))?;
+        let target = target.ok_or_else(|| {
+            refused(match &input.device_id {
+                None => "No device is open in this thread. Call device_open first.".to_owned(),
+                Some(id) => {
+                    format!("Device {id} is not open in this thread. Call device_open first.")
+                }
+            })
+        })?;
         let host_id = text(&target, "hostId");
         let wanted = json!({ "hostId": host_id, "deviceId": text(&target, "deviceId") });
         let shot = self.work("screenshot", wanted, host_id).await?;

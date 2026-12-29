@@ -180,7 +180,8 @@ fn icon() -> Value {
 
 #[tokio::test]
 async fn without_node_no_tool_leads_to_a_retry() {
-    let scope = scope();
+    let mut scope = scope();
+    scope.capabilities.remove(&McpCapability::Preview);
     let threads = threads(&scope);
     let broker = make::make();
     let preview = Preview {

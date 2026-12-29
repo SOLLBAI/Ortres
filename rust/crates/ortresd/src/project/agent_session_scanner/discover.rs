@@ -174,7 +174,8 @@ pub fn instance_homes(settings: &Value, home: &str) -> Option<Vec<(Source, Home)
         None => &empty,
         Some(instances) => instances.as_object()?,
     };
-    if instances.keys().any(|id| is_array_index(id)) {
+    let is_alone = ortres_fs::collation::alone();
+    if !is_alone && instances.keys().any(|id| is_array_index(id)) {
         return None;
     }
     let mut homes = Vec::new();
@@ -189,7 +190,13 @@ pub fn instance_homes(settings: &Value, home: &str) -> Option<Vec<(Source, Home)
         }
         enabled.sort_by_key(|(id, _)| *id != driver);
         for (id, instance) in enabled {
-            if let Some(path) = home_of(source, instance, &host).ok()? {
+            let path = match home_of(source, instance, &host) {
+                Ok(path) => path,
+                // Only the sessions of this instance are not found then.
+                Err(()) if is_alone => continue,
+                Err(()) => return None,
+            };
+            if let Some(path) = path {
                 let provider_instance_id = id.clone();
                 homes.push((
                     source,

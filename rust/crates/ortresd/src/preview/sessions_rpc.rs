@@ -13,6 +13,7 @@ use std::time::Duration;
 use futures::{FutureExt as _, StreamExt as _, stream};
 use ortres_protocol::server::ChunkStream;
 use ortres_protocol::{Failure, Router};
+use ortres_shared::js_text::js_trim;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -25,7 +26,7 @@ use super::manager::{
 };
 use super::profiles_rpc;
 use crate::mcp::preview_automation_broker;
-use crate::methods::{HandBack, hand_back_because, is_untrimmed, require_scope};
+use crate::methods::{HandBack, hand_back_because, require_scope};
 use crate::node_calls::NodeCalls;
 
 const CLIENT: &str = "preview.";
@@ -177,10 +178,10 @@ enum Call {
     List(PreviewListInput),
 }
 
-/// A `TrimmedNonEmptyString` that is trimmed already.
+/// A `TrimmedNonEmptyString`.
 fn text(value: &Value, max_length: usize) -> Option<String> {
-    let text = value.as_str()?;
-    let kept = !text.is_empty() && is_untrimmed(text) && text.encode_utf16().count() <= max_length;
+    let text = js_trim(value.as_str()?);
+    let kept = !text.is_empty() && text.encode_utf16().count() <= max_length;
     kept.then(|| text.to_owned())
 }
 
@@ -315,7 +316,7 @@ fn report_status_input(payload: &Value, by_node: bool) -> Option<PreviewReportSt
     })
 }
 
-/// `None` for a method or an input that Node has to refuse or rewrite.
+/// `None` for a method or an input that Node has to refuse.
 fn read(tag: &str, payload: &Value) -> Option<Call> {
     let (method, by_node) = match tag.strip_prefix(NODE) {
         Some(method) => (method, true),

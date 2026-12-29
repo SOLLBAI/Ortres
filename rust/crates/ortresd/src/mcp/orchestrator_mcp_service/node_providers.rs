@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use super::OrchestratorMcpProviders;
 use crate::node_calls::NodeCalls;
 use crate::orchestrator_runtime::node_instances::{KnownInstances, REFRESH, REFRESH_TIMEOUT};
+use crate::server_refresh_providers::RUN;
 
 pub struct NodeProviders {
     known: KnownInstances,
@@ -45,11 +46,24 @@ impl OrchestratorMcpProviders for NodeProviders {
 
     fn refresh_workspace_snapshot<'a>(
         &'a self,
-        _instance_id: &'a str,
-        _cwd: &'a str,
+        instance_id: &'a str,
+        cwd: &'a str,
         _scan_cwd: &'a str,
     ) -> BoxFuture<'a, Option<Vec<Value>>> {
-        // Node has no call for this yet.
-        Box::pin(async { None })
+        Box::pin(scan_workspace(&self.node, instance_id, cwd))
+    }
+}
+
+/// The providers after a scan of `cwd`, whose scan directory the registry looks up itself. `None`
+/// with a Node behind this process, which scans for the tools it answers.
+pub async fn scan_workspace(node: &NodeCalls, instance_id: &str, cwd: &str) -> Option<Vec<Value>> {
+    if !node.answers_here() {
+        return None;
+    }
+    let request = json!({ "instanceId": instance_id, "cwd": cwd });
+    let mut answer = node.call(RUN, request, REFRESH_TIMEOUT).await.ok()?;
+    match answer["providers"].take() {
+        Value::Array(providers) => Some(providers),
+        _ => None,
     }
 }

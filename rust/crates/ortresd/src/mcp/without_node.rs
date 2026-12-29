@@ -1,0 +1,410 @@
+//! What `/mcp` says of a call that no tool here took, on a server without Node. Nothing is written
+//! by then ([`ToolOutcome::ToNode`]), so such a call can also run once more with its arguments as
+//! Node decodes them.
+
+use axum::http::StatusCode;
+use ortres_shared::js_json::stringify;
+use ortres_shared::js_text::js_trim;
+use serde_json::{Map, Value, json};
+
+use super::mcp_invocation_context::{McpInvocationScope, OrchestratorMcpFailure};
+use super::mcp_tool_access::{linked_environments_off, links_unavailable};
+use super::messages::{INVALID_PARAMS, METHOD_NOT_FOUND, PROTOCOL_VERSION};
+use super::tool_handler::ToolOutcome;
+use super::tool_listing::AdvertisedTool;
+use crate::environment_theme::is_environment_theme_id;
+
+/// Optional arguments whose `null` says something: it clears or resets. The listed schema of a tool
+/// does not show it.
+const NULL_SAYS_SOMETHING: [&str; 7] = [
+    "beforeRunId",
+    "defaultModelSelection",
+    "defaultThreadEnvMode",
+    "faviconPath",
+    "maxDeliveryAgeMinutes",
+    "projectIcon",
+    "signature",
+];
+/// Optional arguments that may be left out but not be `null`.
+const NEVER_NULL: [&str; 6] = [
+    "backgroundActivity",
+    "enableProviderUpdateChecks",
+    "newWorktreesStartFromOrigin",
+    "sourceControlWritingStyle",
+    "theme",
+    "themeId",
+];
+const THEME_ID: &str = "^(?!(?:system|light|dark)$)[a-z0-9](?:[a-z0-9-]{0,47})$";
+const INVALID_REQUEST: i32 = -32600;
+const PARSE_ERROR: i32 = -32700;
+const RESOURCE_NOT_FOUND: i32 = -32002;
+const LOG_LEVELS: [&str; 8] = [
+    "debug",
+    "info",
+    "notice",
+    "warning",
+    "error",
+    "critical",
+    "alert",
+    "emergency",
+];
+
+pub fn input_schema(tool: &AdvertisedTool) -> Option<Value> {
+    let mut entry: Value = serde_json::from_str(&tool.entry).ok()?;
+    Some(entry.get_mut("inputSchema")?.take())
+}
+
+/// The arguments as the tool's JSON codec decodes them: an optional one that is `null` is left out,
+/// and an id has no spaces around it. `None` when that changes nothing.
+pub fn as_decoded(schema: &Value, arguments: &Map<String, Value>) -> Option<Map<String, Value>> {
+    let mut decoded = Value::Object(arguments.clone());
+    decode(schema, &mut decoded);
+    match decoded {
+        Value::Object(decoded) if decoded != *arguments => Some(decoded),
+        _ => None,
+    }
+}
+
+fn decode(schema: &Value, value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            let Some(properties) = schema["properties"].as_object() else {
+                return;
+            };
+            fields.retain(|name, value| {
+                !value.is_null()
+                    || !properties.contains_key(name)
+                    || !may_be_null(schema, name)
+                    || NULL_SAYS_SOMETHING.contains(&name.as_str())
+            });
+            for (name, value) in fields {
+                if name == "id" || name.ends_with("Id") || name.ends_with("Ids") {
+                    trim(value);
+                }
+                if let Some(schema) = properties.get(name) {
+                    decode(schema, value);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                decode(&schema["items"], item);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn trim(value: &mut Value) {
+    match value {
+        Value::String(text) => *text = js_trim(text).to_owned(),
+        Value::Array(items) => items.iter_mut().for_each(trim),
+        _ => {}
+    }
+}
+
+fn may_be_null(schema: &Value, name: &str) -> bool {
+    !is_required(schema, name) && !NEVER_NULL.contains(&name)
+}
+
+fn is_required(schema: &Value, name: &str) -> bool {
+    let required = schema["required"].as_array();
+    required.is_some_and(|required| required.iter().any(|known| known == name))
+}
+
+/// The first argument the tool's listed schema refuses, as Node words it: what is wrong, then where.
+pub fn invalid_argument(schema: &Value, arguments: &Map<String, Value>) -> Option<String> {
+    let mut path = Vec::new();
+    let wrong = refusal(schema, &Value::Object(arguments.clone()), &mut path, false)?;
+    let path: Option<Vec<String>> = path
+        .iter()
+        .map(|key| Some(format!("[{}]", stringify(key).ok()?)))
+        .collect();
+    Some(match path?.concat() {
+        at if at.is_empty() => wrong,
+        at => format!("{wrong}\n  at {at}"),
+    })
+}
+
+fn refusal(schema: &Value, value: &Value, path: &mut Vec<Value>, optional: bool) -> Option<String> {
+    if let Some(branches) = schema["anyOf"].as_array() {
+        let takes = |branch: &Value| refusal(branch, value, &mut Vec::new(), false).is_none();
+        if branches.iter().any(takes) {
+            return None;
+        }
+        return match branches.iter().find(|branch| is_kind(branch, value)) {
+            Some(branch) => refusal(branch, value, path, optional),
+            None => {
+                let kinds: Vec<&str> = branches
+                    .iter()
+                    .filter_map(|branch| branch["type"].as_str())
+                    .collect();
+                Some(expected(&kinds.join(" | "), optional))
+            }
+        };
+    }
+    if let Some(names) = schema["enum"].as_array() {
+        let named: Vec<String> = names
+            .iter()
+            .filter_map(|name| stringify(name).ok())
+            .collect();
+        let null = optional && !value.is_string();
+        return (!names.contains(value)).then(|| expected(&named.join(" | "), null));
+    }
+    match schema["type"].as_str() {
+        Some("object") => {
+            let Some(fields) = value.as_object() else {
+                return Some(expected("object", optional));
+            };
+            fields_refusal(schema, fields, path)
+        }
+        Some("array") => {
+            let Some(items) = value.as_array() else {
+                return Some(expected("array", optional));
+            };
+            for (index, item) in items.iter().enumerate() {
+                path.push(json!(index));
+                if let Some(wrong) = refusal(&schema["items"], item, path, false) {
+                    return Some(wrong);
+                }
+                path.pop();
+            }
+            length_refusal(schema, items.len(), "minItems", "maxItems")
+        }
+        Some("string") => {
+            let Some(text) = value.as_str() else {
+                return Some(expected("string", optional));
+            };
+            // Every listed pattern asks for no spaces at either end.
+            if schema["pattern"].is_string() && js_trim(text) != text {
+                return Some("Expected a string with no leading or trailing whitespace".to_owned());
+            }
+            let length = text.encode_utf16().count();
+            length_refusal(schema, length, "minLength", "maxLength")
+        }
+        Some("boolean") => (!value.is_boolean()).then(|| expected("boolean", optional)),
+        Some(kind @ ("number" | "integer")) => {
+            let Some(number) = value.as_f64() else {
+                return Some(expected("number", optional));
+            };
+            if kind == "integer" && number.fract() != 0.0 {
+                return Some("Expected an integer".to_owned());
+            }
+            range_refusal(schema, number)
+        }
+        _ => None,
+    }
+}
+
+fn is_kind(schema: &Value, value: &Value) -> bool {
+    match schema["type"].as_str() {
+        Some("object") => value.is_object(),
+        Some("array") => value.is_array(),
+        Some("string") => value.is_string(),
+        Some("boolean") => value.is_boolean(),
+        Some("number" | "integer") => value.is_number(),
+        _ => false,
+    }
+}
+
+fn expected(what: &str, optional: bool) -> String {
+    let null = if optional { " | null" } else { "" };
+    format!("Expected {what}{null}")
+}
+
+fn fields_refusal(
+    schema: &Value,
+    fields: &Map<String, Value>,
+    path: &mut Vec<Value>,
+) -> Option<String> {
+    let none = Map::new();
+    let properties = schema["properties"].as_object().unwrap_or(&none);
+    let for_kind = schema["allOf"].as_array().into_iter().flatten();
+    let for_kind = for_kind.filter(|rule| {
+        let tests = rule["if"]["properties"].as_object();
+        tests.is_some_and(|tests| {
+            tests
+                .iter()
+                .all(|(name, test)| fields.get(name) == Some(&test["const"]))
+        })
+    });
+    let schemas: Vec<&Value> = std::iter::once(schema).chain(for_kind).collect();
+    let required = |name: &str| schemas.iter().any(|schema| is_required(schema, name));
+    for (name, schema) in properties {
+        path.push(json!(name));
+        let wrong = match fields.get(name) {
+            None if required(name) => Some("Missing key".to_owned()),
+            None => None,
+            Some(value) => {
+                let nullable = !required(name) && !NEVER_NULL.contains(&name.as_str());
+                if nullable && value.is_null() {
+                    None
+                } else {
+                    refusal(schema, value, path, nullable).or_else(|| theme_refusal(name, value))
+                }
+            }
+        };
+        if wrong.is_some() {
+            return wrong;
+        }
+        path.pop();
+    }
+    None
+}
+
+/// The listed schema has no pattern for it.
+fn theme_refusal(name: &str, value: &Value) -> Option<String> {
+    let id = value.as_str().filter(|_| name == "themeId")?;
+    let refusal = || format!("Expected a string matching the RegExp {THEME_ID}");
+    (!is_environment_theme_id(id)).then(refusal)
+}
+
+fn length_refusal(schema: &Value, length: usize, least: &str, most: &str) -> Option<String> {
+    let limit = |key: &str| schema[key].as_u64().and_then(|at| usize::try_from(at).ok());
+    if let Some(least) = limit(least).filter(|least| length < *least) {
+        return Some(format!(
+            "Expected a value with a length of at least {least}"
+        ));
+    }
+    let most = limit(most).filter(|most| length > *most)?;
+    Some(format!("Expected a value with a length of at most {most}"))
+}
+
+fn range_refusal(schema: &Value, number: f64) -> Option<String> {
+    let bound = |key: &str| schema[key].as_f64().map(|at| (at, &schema[key]));
+    let (least, most) = (bound("minimum"), bound("maximum"));
+    let below = least.is_some_and(|(at, _)| number < at);
+    let above = most.is_some_and(|(at, _)| number > at);
+    match (least, most) {
+        (Some((_, least)), Some((_, most))) if below || above => {
+            return Some(format!("Expected a value between {least} and {most}"));
+        }
+        (Some((_, least)), _) if below => {
+            return Some(format!("Expected a value greater than or equal to {least}"));
+        }
+        (_, Some((_, most))) if above => {
+            return Some(format!("Expected a value less than or equal to {most}"));
+        }
+        _ => {}
+    }
+    let (_, over) = bound("exclusiveMinimum").filter(|(at, _)| number <= *at)?;
+    Some(format!("Expected a value greater than {over}"))
+}
+
+/// Whether the call names another environment, at any depth.
+fn names_another(value: &Value, own: &str) -> bool {
+    match value {
+        Value::Object(fields) => fields.iter().any(|(name, value)| {
+            let other = |id: &str| js_trim(id) != own;
+            (name == "environmentId" && value.as_str().is_some_and(other))
+                || names_another(value, own)
+        }),
+        Value::Array(items) => items.iter().any(|item| names_another(item, own)),
+        _ => false,
+    }
+}
+
+/// Which part of the server the call needed, for a call that this build cannot answer.
+pub fn not_here(
+    scope: &McpInvocationScope,
+    tool: &str,
+    arguments: &Map<String, Value>,
+) -> ToolOutcome {
+    let missing = |message: String| -> ToolOutcome {
+        let code = "orchestration_error";
+        OrchestratorMcpFailure { code, message }.into()
+    };
+    // Its own `environmentId` is the machine to link, which this server can do.
+    let forwards = tool != "t3_environment_link" && tool != "t3_environment_unlink";
+    if forwards && names_another(&Value::Object(arguments.clone()), &scope.environment_id) {
+        if scope.linked_environments == Some(false) {
+            return linked_environments_off().into();
+        }
+        return links_unavailable().into();
+    }
+    missing(format!(
+        "{tool} could not run on this server: an argument has a value it cannot use, or a service it needs is not available. Nothing was changed. Check the arguments; a service can still be starting."
+    ))
+}
+
+/// How the tools of `registerImageTool` and `registerPreviewSnapshot` in McpHttpServer.ts report
+/// refused arguments: in a result of their own. `None` for any other tool.
+pub fn image_refusal(tool: &str, refusal: &str) -> Option<ToolOutcome> {
+    let of_toolkit = format!("Toolkit.{tool}.handle: {refusal}");
+    let (operation, message, text) = match tool {
+        "html_preview" => ("preview", of_toolkit.clone(), of_toolkit),
+        "device_screenshot" => ("screenshot", refusal.to_owned(), refusal.to_owned()),
+        "preview_snapshot" => {
+            let text = format!("Preview snapshot failed: {refusal}");
+            ("snapshot", refusal.to_owned(), text)
+        }
+        _ => return None,
+    };
+    Some(ToolOutcome::ContentError {
+        content: json!([{ "type": "text", "text": text }]),
+        structured: json!({
+            "error": {
+                "_tag": "AiError",
+                "operation": operation,
+                "failureCount": 1,
+                "message": message,
+            },
+        }),
+    })
+}
+
+/// The result, as JSON, or the error's code and message for a request that `messages` leaves to
+/// Node. This server lists no prompt and no resource.
+pub fn request_answer(body: &[u8]) -> Result<&'static str, (i32, String)> {
+    let message: Value = serde_json::from_slice(body).unwrap_or_default();
+    let params = &message["params"];
+    let method = message["method"].as_str().unwrap_or_default();
+    let named = |key: &str| params[key].as_str();
+    let not_found = || Err((METHOD_NOT_FOUND, format!("Method not found: {method}")));
+    let refusal = match method {
+        "logging/setLevel" if named("level").is_some_and(|level| LOG_LEVELS.contains(&level)) => {
+            return Ok("{}");
+        }
+        "resources/read" => named("uri").map(|uri| {
+            let message = format!("Resource '{uri}' not found");
+            (RESOURCE_NOT_FOUND, message)
+        }),
+        "resources/subscribe" | "resources/unsubscribe" => {
+            let message = "Resource subscriptions are not supported";
+            Some((METHOD_NOT_FOUND, message.to_owned()))
+        }
+        "prompts/get" => {
+            named("name").map(|name| (INVALID_PARAMS, format!("Prompt '{name}' not found")))
+        }
+        "skills/get" | "skills/list" | "resources/directory/read" => return not_found(),
+        _ => None,
+    };
+    Err(refusal.unwrap_or_else(|| (INVALID_PARAMS, "Invalid method parameters".to_owned())))
+}
+
+/// The status and the message for a body that is no single request or notification of the protocol
+/// version this server takes.
+pub fn body_refusal(body: &[u8]) -> (StatusCode, Value) {
+    let refusal = |id: &Value, error: Value| json!({ "jsonrpc": "2.0", "id": id, "error": error });
+    let Ok(request) = serde_json::from_slice::<Value>(body) else {
+        let error = json!({ "code": PARSE_ERROR, "message": "Parse error", "_tag": "ParseError" });
+        return (StatusCode::OK, refusal(&Value::Null, error));
+    };
+    let id = match &request["id"] {
+        id @ (Value::String(_) | Value::Number(_)) => id,
+        _ => &Value::Null,
+    };
+    if request["method"] == "initialize" {
+        let error = json!({ "code": INVALID_PARAMS, "message": "Invalid method parameters" });
+        return (StatusCode::OK, refusal(id, error));
+    }
+    let message = format!(
+        "This server cannot read this MCP request. Send one uncompressed JSON-RPC message per request, for protocol version {PROTOCOL_VERSION}."
+    );
+    let error = json!({ "code": INVALID_REQUEST, "message": message, "_tag": "InvalidRequest" });
+    (StatusCode::BAD_REQUEST, refusal(id, error))
+}
+
+#[cfg(test)]
+#[path = "without_node_tests.rs"]
+mod tests;

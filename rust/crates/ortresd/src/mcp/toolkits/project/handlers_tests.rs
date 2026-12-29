@@ -50,6 +50,7 @@ struct Fake {
     /// The project's own default model, which a test can clear between launches.
     default_model: Mutex<Option<Value>>,
     providers: Vec<Value>,
+    scanned: Option<Vec<ServerProvider>>,
     profiles: Vec<(&'static str, &'static str, Option<&'static str>)>,
     check_base: Option<BaseCheck>,
     refused_by_ceiling: bool,
@@ -86,6 +87,7 @@ impl Default for Fake {
             settings: settings(),
             workspace_root: "/projects/client-target".to_owned(),
             default_model: Mutex::new(Some(model())),
+            scanned: None,
             providers: Vec::new(),
             profiles: Vec::new(),
             check_base: None,
@@ -307,6 +309,14 @@ impl ProjectPorts for Fake {
 
     fn get_providers(&self) -> BoxFuture<'_, Vec<ServerProvider>> {
         ready(self.providers.clone())
+    }
+
+    fn scan_workspace<'a>(
+        &'a self,
+        _instance_id: &'a str,
+        _cwd: &'a str,
+    ) -> BoxFuture<'a, Option<Vec<ServerProvider>>> {
+        ready(self.scanned.clone())
     }
 
     fn list_worktree_paths<'a>(&'a self, cwd: &'a str) -> BoxFuture<'a, Vec<String>> {
@@ -651,6 +661,22 @@ async fn a_launch_names_an_advertised_model_and_leaves_an_unknown_one_to_nodes_s
         assert_eq!(result["modelSelection"], named["modelSelection"]);
     }
     assert_eq!(fake.launched().len(), 3);
+}
+
+#[tokio::test]
+async fn a_launch_scans_the_folder_for_an_unknown_model_where_it_can() {
+    let mut providers = advertised();
+    providers[1]["workspaceSnapshots"] = json!([]);
+    let fake = Arc::new(Fake {
+        providers,
+        scanned: Some(advertised()),
+        ..Fake::default()
+    });
+    let named = naming("codex", "folder-local");
+    launch(&fake, AuthMcpClientAccess::Auto, named).await;
+    assert_eq!(fake.launched().len(), 1);
+    let refused = launch(&fake, AuthMcpClientAccess::Auto, naming("codex", "opus")).await;
+    assert_eq!(refused["code"], "model_unavailable");
 }
 
 #[tokio::test]

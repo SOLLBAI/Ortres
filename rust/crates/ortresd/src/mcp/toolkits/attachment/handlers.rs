@@ -89,6 +89,8 @@ pub struct AttachmentTools {
     /// `ServerConfig.attachmentsDir` is `attachments` under it.
     pub state_dir: PathBuf,
     pub secrets_dir: PathBuf,
+    /// Whether Node may have prepared an upload that is unknown here.
+    pub node_prepares: bool,
 }
 
 /// The caller that prepared a pending upload, and when.
@@ -134,6 +136,7 @@ fn answer(call: ToolCall, tool: &'static str) -> BoxFuture<'static, ToolOutcome>
             teams: Arc::new(StoredTeams(store)),
             state_dir: PathBuf::from(&call.host.state_dir),
             secrets_dir,
+            node_prepares: !call.host.node.answers_here(),
         };
         run(services, tool, call.scope, call.arguments).await
     }
@@ -343,8 +346,11 @@ async fn discard(
 ) -> Answer {
     {
         let uploads = UPLOADS.lock().unwrap_or_else(PoisonError::into_inner);
-        let upload = uploads.get(attachment_id).ok_or(Stop::ToNode)?;
-        if upload.owner != upload_owner(scope) {
+        let upload = uploads.get(attachment_id);
+        if upload.is_none() && services.node_prepares {
+            return Err(Stop::ToNode);
+        }
+        if upload.is_none_or(|upload| upload.owner != upload_owner(scope)) {
             return Err(refused(
                 "invalid_request",
                 "Only the caller that prepared a pending upload can discard it.",
