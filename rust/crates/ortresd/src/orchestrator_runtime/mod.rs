@@ -3,12 +3,15 @@
 pub mod card_methods;
 pub mod client_files;
 pub mod client_methods;
+pub mod harness_sessions;
 pub mod host_ports;
 pub mod import_session;
 pub mod node_agents;
 pub mod node_cleanup;
 pub mod node_codex;
 pub mod node_credentials;
+pub mod node_cursor;
+pub mod node_drivers;
 pub mod node_instances;
 pub mod node_launches;
 pub mod node_limit;

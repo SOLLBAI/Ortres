@@ -66,6 +66,7 @@ import {
   WorkflowRunNotFoundError,
   Workflows,
 } from "./Workflows.ts";
+import { layerTaken } from "./ortresdJournal.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 
 const SWEEP_EVERY = Duration.seconds(15);
@@ -1152,6 +1153,7 @@ export const layer = (
         : ClusterWorkflowEngine.layer.pipe(
             // Merged so the sweep can prune ended runs' journals from the same storage.
             Layer.provideMerge(SingleRunner.layer({ runnerStorage: "sql" })),
+            Layer.provide(layerTaken),
           ),
     ),
     Layer.provide(Layer.succeed(SqlClient.SafeIntegers, true)),

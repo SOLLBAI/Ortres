@@ -358,6 +358,14 @@ impl OpenCode2Server {
         self.verified.connections.subscribe()
     }
 
+    /// The pool of the servers T3 starts. `None` for a configured server.
+    pub fn owner(&self) -> Option<&Arc<OpenCodeServerOwner>> {
+        match &self.kind {
+            Kind::Owned { owner, .. } => Some(owner),
+            Kind::External { .. } => None,
+        }
+    }
+
     /// The layer scope's finalizer.
     pub async fn close(&self) {
         if let Kind::Owned { owner, .. } = &self.kind {

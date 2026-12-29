@@ -2525,6 +2525,53 @@ mod tests {
         assert_eq!(open.agents.count(), 3);
     }
 
+    /// Force stop kills the agent and then interrupts the turn. As in Node, whichever comes first
+    /// names the end of the turn.
+    #[tokio::test]
+    async fn ends_a_killed_turn_once_by_what_comes_first() {
+        for (exit_first, expected) in [(true, "failed"), (false, "interrupted")] {
+            let exit = AcpDeferred::new();
+            let gate = exit.clone();
+            let harness = adapter(
+                |flavor| flavor.terminate_runtime_process_group_on_interrupt = true,
+                move |native, _| {
+                    play(
+                        native,
+                        ScriptedPrompt {
+                            gate: Some(gate.clone()),
+                            outlives_exit: true,
+                            answer: Err(exited()),
+                            ..usage_answer()
+                        },
+                    );
+                },
+            )
+            .await;
+            let mut open = harness.open(None).await;
+            open.start(1).await;
+            settle().await;
+            let interrupt = open.interrupt(FIRST_TURN, true);
+            let mut ends = Vec::new();
+            if exit_first {
+                exit.succeed(());
+                ends.push(open.terminal().await);
+                soon(open.runtime.interrupt_turn(interrupt)).await.unwrap();
+            } else {
+                soon(open.runtime.interrupt_turn(interrupt)).await.unwrap();
+                ends.push(open.terminal().await);
+                exit.succeed(());
+            }
+            settle().await;
+            ends.extend(
+                std::iter::from_fn(|| open.events.next().now_or_never())
+                    .map(|event| serde_json::to_value(event.unwrap().unwrap()).unwrap())
+                    .filter(|event| event["type"] == "turn.terminal"),
+            );
+            let statuses: Vec<_> = ends.iter().map(|end| &end["status"]).collect();
+            assert_eq!(statuses, [expected]);
+        }
+    }
+
     // 6388
     #[tokio::test]
     async fn ends_an_open_tool_call_when_its_prompt_fails_or_its_agent_exits() {

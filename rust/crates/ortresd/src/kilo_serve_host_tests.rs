@@ -318,6 +318,7 @@ async fn harness() -> Harness {
                 watched.agents.send_modify(|agents| agents.push(pid));
                 Box::new(Watched(watched.agents.clone(), pid))
             })),
+            agent_scope: Arc::new(ortres_shared::agent_scope::AgentScope),
             platform: host_process::platform().to_owned(),
             home_directory: directory.clone(),
             environment: HashMap::from([("PATH".to_owned(), "/at-start".to_owned())]),

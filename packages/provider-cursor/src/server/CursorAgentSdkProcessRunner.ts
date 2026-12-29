@@ -209,7 +209,9 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
           Effect.mapError((cause) => toRunnerError("worker.spawn", cause)),
         );
 
-        if (launch.registerProcess !== undefined) {
+        // A systemd scope owns the worker and is reaped by AgentScope; its wrapper breaks the
+        // direct parent check ProviderProcesses.register needs.
+        if (launch.registerProcess !== undefined && wrapped.unit === undefined) {
           const unregister = yield* Effect.try({
             try: () => launch.registerProcess!(handle.pid),
             catch: (cause) => toRunnerError("worker.register", cause),

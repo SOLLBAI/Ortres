@@ -26,20 +26,26 @@ export const layerIdAllocator = Layer.unwrap(
   ),
 );
 
-const resolveCursorWorkerLaunch = Effect.gen(function* () {
+/** How this server starts itself as the worker that hosts a provider's JavaScript SDK. */
+export const sdkWorkerLaunch = Effect.fn("sdkWorkerLaunch")(function* (
+  argument: "__cursor-sdk-worker" | "__muse-sdk-worker",
+) {
   const path = yield* Path.Path;
   const command = yield* HostProcess.ExecutablePath;
   const isExecutable = yield* HostProcess.IsExecutable;
-  const providerProcesses = yield* ProviderProcesses.ProviderProcesses;
   // In a bundle import.meta.url is bin.mjs; development and tests use this source module.
   const entry = yield* path
     .fromFileUrl(
       new URL(import.meta.url.endsWith(".ts") ? "../bin.ts" : "./bin.mjs", import.meta.url),
     )
     .pipe(Effect.orDie);
+  return { command, args: [...(isExecutable ? [] : [entry]), argument] };
+});
+
+const resolveCursorWorkerLaunch = Effect.gen(function* () {
+  const providerProcesses = yield* ProviderProcesses.ProviderProcesses;
   return {
-    command,
-    args: [...(isExecutable ? [] : [entry]), "__cursor-sdk-worker"],
+    ...(yield* sdkWorkerLaunch("__cursor-sdk-worker")),
     ...(providerProcesses.register === undefined
       ? {}
       : { registerProcess: providerProcesses.register }),

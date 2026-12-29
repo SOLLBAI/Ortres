@@ -591,7 +591,7 @@ fn antigravity_driver(
 }
 
 /// `OpenCodeSettings` would trim the password that a secret provider gave.
-fn open_code_settings_from_decoded(config: &Value) -> Result<OpenCodeSettings, String> {
+pub(crate) fn open_code_settings_from_decoded(config: &Value) -> Result<OpenCodeSettings, String> {
     let mut settings: OpenCodeSettings = decode_config(config)?;
     if let Some(password) = config.get("serverPassword") {
         settings.server_password = password.clone();

@@ -1,8 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Reads recorded fixtures.
-// ortresd moves unfinished runs between its own journal and the rows of Effect's engine when the
-// owner of the threads changes (rust/crates/ortresd/src/workflows/workflow_engine/cluster_rows.rs).
-// These two pin the format both sides rely on: `node.json` is what the engine wrote, `exported.json`
-// is what ortresd makes of the same runs. Delete `node.json` to record it again.
+// The two engines take unfinished runs from each other: ortresdJournal.ts here, `cluster_rows.rs` in
+// rust/crates/ortresd/src/workflows/workflow_engine. Both sides test against the same rows:
+// `node.json` is what this engine wrote, `journal.json` the same runs as ortresd keeps them, and
+// `moved.json` what this engine has after it took those and ended two. Delete the first or the last
+// to record it again.
 import * as NodeFS from "node:fs";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -37,6 +38,8 @@ type Row = Record<string, unknown>;
 type Recorded = Readonly<Record<string, ReadonlyArray<Row>>>;
 const STORE = ["workflow_runs", "workflow_steps", "workflow_waits"];
 const ENGINE = ["cluster_messages", "cluster_replies"];
+const MODES = ["wait", "fail", "sleep", "slept", "twice"] as const;
+type Mode = (typeof MODES)[number];
 const once = { retry: { times: 0 } } as const;
 
 const moverOf = (counts: Ref.Ref<Record<string, number>>, failures: Ref.Ref<number>) => {
@@ -49,7 +52,7 @@ const moverOf = (counts: Ref.Ref<Record<string, number>>, failures: Ref.Ref<numb
     {
       version: 1,
       payload: Schema.Struct({
-        mode: Schema.Literals(["wait", "fail", "sleep", "slept", "twice"]),
+        mode: Schema.Literals(MODES),
       }),
       returns: Schema.Number,
     },
@@ -199,70 +202,117 @@ it.effect("the engine's rows are the ones ortresd reads", () =>
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("the engine goes on with runs as ortresd writes them, and no step runs twice", () =>
+/** A server that ortresd left with the runs of `journal.json`, and whose steps count on from there. */
+const leftByOrtresd = Effect.fnUntraced(function* () {
+  const rig = yield* server();
+  yield* Ref.set(rig.counts, Object.fromEntries(MODES.map((mode) => [`${mode} first`, 1])));
+  const left = readFixture("journal.json");
+  yield* Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      CREATE TABLE workflow_engine_journal (
+        run_id TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, value_json TEXT NOT NULL,
+        PRIMARY KEY (run_id, kind, name)
+      )
+    `;
+    for (const [table, rows] of Object.entries(left)) {
+      for (const row of rows) yield* sql`INSERT INTO ${sql(table)} ${sql.insert(row)}`;
+    }
+  }).pipe(Effect.provide(rig.database));
+  const runs = new Map(
+    (left.workflow_runs ?? []).map((row) => [row.idempotency_key, String(row.run_id)]),
+  );
+  const journal = Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    return yield* sql`SELECT run_id FROM workflow_engine_journal`;
+  }).pipe(Effect.provide(rig.database));
+  return { ...rig, journal, runOf: (mode: Mode) => runs.get(mode)! };
+});
+
+/** Lets a run that waits at `go` go on, to its end. */
+const finish = Effect.fnUntraced(function* (mode: Mode, runId: string) {
+  const workflows = yield* Workflows.Workflows;
+  yield* workflows.signal({ runId, wait: "go" }, "on", { id: mode });
+  const done = yield* workflows.waitFor(runId, (run) => run.status === "completed");
+  assert.equal(done.result, 2, mode);
+});
+
+it.effect("the engine goes on with the runs of ortresd's journal, and no step runs twice", () =>
   Effect.gen(function* () {
-    const { database, counts, boot } = yield* server();
-    // What the steps returned before the move: a step that ran again would count up from here.
-    yield* Ref.set(counts, {
-      "wait first": 1,
-      "slept first": 1,
-      "twice first": 1,
-      "sleep first": 1,
-      "fail first": 1,
-    });
-    // The engine makes its tables when it is first built.
-    yield* boot(Effect.void);
-    const exported = readFixture("exported.json");
-    yield* Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      for (const table of [...STORE, ...ENGINE]) {
-        for (const row of exported[table] ?? [])
-          yield* sql`INSERT INTO ${sql(table)} ${sql.insert(row)}`;
-      }
-    }).pipe(Effect.provide(database));
+    const { database, counts, boot, journal, runOf } = yield* leftByOrtresd();
     yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
-        const runs = new Map(
-          (exported.workflow_runs ?? []).map((row) => [row.idempotency_key, String(row.run_id)]),
-        );
-        const completed = Effect.fnUntraced(function* (mode: string) {
-          const done = yield* workflows.waitFor(
-            runs.get(mode)!,
-            (run) => run.status === "completed",
-          );
-          assert.equal(done.result, 2, mode);
-        });
-        for (const mode of ["wait", "slept", "twice"]) {
-          yield* workflows.signal({ runId: runs.get(mode)!, wait: "go" }, "on", { id: mode });
-          yield* completed(mode);
-        }
-        const failed = runs.get("fail")!;
+        yield* finish("wait", runOf("wait"));
+        yield* finish("twice", runOf("twice"));
+        yield* workflows.waitFor(runOf("slept"), at("go"));
+        yield* Effect.sleep("5 seconds");
+      }),
+    );
+    assert.deepStrictEqual(yield* journal, []);
+    const moved = yield* Effect.provide(dump, database);
+    if (!NodeFS.existsSync(fixture("moved.json"))) {
+      NodeFS.writeFileSync(fixture("moved.json"), `${JSON.stringify(moved, null, 2)}\n`);
+    }
+    assert.deepStrictEqual(comparable(moved), comparable(readFixture("moved.json")));
+
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* finish("slept", runOf("slept"));
+        const failed = runOf("fail");
         yield* workflows.sweep;
         assert.equal((yield* workflows.get(failed)).run.status, "paused");
         assert.isUndefined((yield* Ref.get(counts))["fail breaks"]);
         yield* workflows.resume(failed);
         yield* workflows.waitFor(failed, at("go"));
-        yield* workflows.signal({ runId: failed, wait: "go" }, "on", { id: "fail" });
-        yield* completed("fail");
-        const asleep = runs.get("sleep")!;
+        yield* finish("fail", failed);
+        const asleep = runOf("sleep");
         assert.equal((yield* workflows.get(asleep)).run.status, "waiting");
         yield* TestClock.adjust("1 hour");
-        yield* completed("sleep");
+        const woke = yield* workflows.waitFor(asleep, (run) => run.status === "completed");
+        assert.equal(woke.result, 2);
       }),
     );
     assert.deepStrictEqual(yield* Ref.get(counts), {
-      "wait first": 1,
-      "slept first": 1,
-      "slept last": 1,
-      "twice first": 1,
-      "sleep first": 1,
-      "fail first": 1,
+      ...Object.fromEntries(
+        MODES.flatMap((mode) => [
+          [`${mode} first`, 1],
+          [`${mode} last`, 1],
+        ]),
+      ),
       "fail breaks": 1,
-      "wait last": 1,
-      "twice last": 1,
-      "fail last": 1,
-      "sleep last": 1,
     });
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect.each(["activity", "run"])("a damaged %s row of the journal pauses its run", (kind) =>
+  Effect.gen(function* () {
+    const { database, counts, boot, runOf } = yield* leftByOrtresd();
+    const run = runOf("wait");
+    const name = kind === "run" ? "" : "step/first";
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        UPDATE workflow_engine_journal SET value_json = '{'
+        WHERE run_id = ${run} AND kind = ${kind} AND name = ${name}
+      `;
+    }).pipe(Effect.provide(database));
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* workflows.sweep;
+        const paused = yield* workflows.waitFor(run, (found) => found.status === "paused");
+        assert.include(paused.detail ?? "", "cannot be read");
+        assert.equal((yield* Ref.get(counts))["wait first"], 1);
+        // Another run is not held by it.
+        yield* finish("twice", runOf("twice"));
+        yield* workflows.resume(run);
+        // Its wait is open since before, so the run waits on without saying so again.
+        yield* workflows.signal({ runId: run, wait: "go" }, "on", { id: "wait" });
+        yield* workflows.waitFor(run, (found) => found.status === "completed");
+      }),
+    );
+    assert.equal((yield* Ref.get(counts))["wait first"], kind === "run" ? 1 : 2);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

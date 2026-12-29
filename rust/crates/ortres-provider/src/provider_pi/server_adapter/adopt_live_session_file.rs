@@ -651,6 +651,10 @@ impl PiSession {
     ) {
         let interrupted = turn.fields().interrupted;
         if interrupted {
+            let stop_requested = self.state().stop_requested;
+            if stop_requested {
+                return;
+            }
             let Some(state) = state else {
                 return;
             };

@@ -6,6 +6,7 @@
 #![allow(clippy::result_large_err)]
 
 mod list_open_code2_workspace;
+mod sessions;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -50,10 +51,14 @@ use crate::provider_opencode::server_version_probe::{
 use crate::provider_opencode::settings::OpenCodeSettings;
 
 pub use list_open_code2_workspace::create_open_code_provider_instance;
+pub use sessions::{OpenCodeSessions, OpenCodeSessionsEnv, make_open_code_sessions};
 
 /// Stands in for `makeOpenCode2AdapterV2`, so a host can watch the sessions OpenCode 2 gets.
 pub type OpenCode2AdapterFactory =
     Arc<dyn Fn(&str, Arc<OpenCode2Server>) -> Arc<dyn ProviderAdapterV2> + Send + Sync>;
+
+/// What a status check in another process found last. `None` before its first check.
+pub type KnownRuntimeFn = Arc<dyn Fn() -> Option<ProbedOpenCode> + Send + Sync>;
 
 /// The services `create` reads (`OpenCodeDriverEnv`).
 #[derive(Clone)]
@@ -178,6 +183,8 @@ pub fn open_code_update_for(generation: &str) -> PackageManagedProviderMaintenan
 #[derive(Clone)]
 pub(super) struct RuntimeProbe {
     state: OpenCodeRuntimeProbeState,
+    /// Read first: only the process that checks the status notices an update.
+    known: Option<KnownRuntimeFn>,
     run_command: RunCommandFn,
     http_get: HttpGetFn,
     binary_path: String,
@@ -225,10 +232,12 @@ impl RuntimeProbe {
     /// TypeScript's `lastSuccess` reads the cache, and only a 2.x result stays in it: a 1.x
     /// binary can be upgraded in place at any time.
     pub(super) async fn last_success(&self) -> Option<ProbedOpenCode> {
-        self.state
-            .last_success()
-            .await
-            .filter(|probed| probed.generation == "v2")
+        let known = self.known.as_ref().and_then(|known| known());
+        let probed = match known {
+            Some(known) => Some(known),
+            None => self.state.last_success().await,
+        };
+        probed.filter(|probed| probed.generation == "v2")
     }
 
     /// A mise shim cannot install OpenCode offline; a session or text generation the user started
