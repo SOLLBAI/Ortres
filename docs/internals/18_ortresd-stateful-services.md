@@ -77,10 +77,12 @@ clones is never split. A clone from a host whose secrets only Node can read is p
 then run in ortresd. A missing answer never counts as "no clone", since a thread would start in half
 a checkout, and Node keeps asking until a deleted project's clone has stopped.
 
-Preview sessions moved without the browser that draws the server's tabs. ortresd holds the sessions,
-and Node's `PreviewManager` is a proxy
+Preview sessions moved without the browser that draws the server's tabs. ortresd holds the sessions
+and the broker that hands an agent's request to a browser, and Node's `PreviewManager` and
+`PreviewAutomationBroker` are proxies
 ([OrtresdPreviews.ts](../../apps/server/src/ortresd/OrtresdPreviews.ts)), so `ServerBrowser`, the MCP
-tools and cleanup use the same ones. Three things that held inside one process now cross the
+tools of both processes and cleanup use the same ones. The broker remembers each agent's current tab,
+so two brokers would send one agent's calls to different tabs. Three things that held inside one process now cross the
 channel: `ServerBrowser` reserves a tab before clients hear of it, so Node opens in two steps;
 statuses must arrive in the order they were made, so Node sends one change at a time; and ortresd
 asks Node to unload a page before it removes the session.
@@ -154,8 +156,8 @@ does without a desktop host.
 
 `ServerBrowser` is built on `playwright-core` and drives Chromium over CDP for contexts, pages,
 screencast, downloads, dialogs, PDF and PDF navigation. No allowed Rust crate provides this, so it
-stays in Node, which reads the reported profiles from ortresd and deletes a profile's data when
-ortresd asks for `preview.clearProfile`. Moving it means implementing the required CDP subset over
+stays in Node. There it is the host of ortresd's automation broker, reads the reported profiles from
+ortresd, and deletes a profile's data when ortresd asks for `preview.clearProfile`. Moving it means implementing the required CDP subset over
 the existing WebSocket dependency.
 
 ## Porting order constraints

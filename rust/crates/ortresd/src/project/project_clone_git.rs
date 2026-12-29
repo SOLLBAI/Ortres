@@ -432,11 +432,15 @@ mod tests {
         let mut clone = command(temp.path(), &args);
         // An ssh that never answers, so the clone waits with its folder already made.
         clone.env = vec![
-            ("GIT_SSH_COMMAND".to_owned(), "sleep 30 #".to_owned()),
+            (
+                "GIT_SSH_COMMAND".to_owned(),
+                "echo asked the host >&2; sleep 30 #".to_owned(),
+            ),
             ("GIT_SSH_VARIANT".to_owned(), "simple".to_owned()),
         ];
         clone.on_stderr_line = Some(Arc::new(move |line| {
-            if line.starts_with("Cloning into")
+            // Until then git is still writing the folder, and a stop can leave some of it.
+            if line == "asked the host"
                 && let Some(started) = started.lock().unwrap().take()
             {
                 let _ = started.send(());

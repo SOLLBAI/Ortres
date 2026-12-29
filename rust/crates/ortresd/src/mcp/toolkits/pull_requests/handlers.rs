@@ -1,7 +1,6 @@
 //! Port of `apps/server/src/mcp/toolkits/pullRequests/handlers.ts`. These tools do not return
 //! their failures, so a client reads the message of one. Arguments Node would trim or refuse, a
-//! linked environment, and a host this process does not read are Node's, as is
-//! `pull_request_create`: `GitManager.createPullRequest` has no port.
+//! linked environment, and a host this process does not read are Node's.
 
 use std::sync::Arc;
 
@@ -13,11 +12,15 @@ use ortres_orchestration::thread_issue_service::ThreadIssueOrchestrator;
 use ortres_shared::js_text::js_trim;
 use serde_json::{Map, Value, json};
 
+use super::create::{NewPullRequest, OPERATION, OpensPullRequests, ServerPullRequests};
 use super::read::{
     ReadCursor, checks_shown, decode_list_cursors, list_thread_pull_requests, read_sections,
 };
 use crate::forge::source_control_core::shared_definition::RepositorySelectorIdentity;
 use crate::forge::source_control_core::shared_definition::http_url::SourceControlDefinitionRegistry;
+use crate::git_run_stacked_action::StepError;
+use crate::git_stacked_pull_request::OpenedPullRequest;
+use crate::link_created_pull_request::created_pull_request_key;
 use crate::mcp::mcp_invocation_context::{
     McpCapability, McpInvocationScope, require_mcp_capability,
 };
@@ -25,6 +28,7 @@ use crate::mcp::mcp_tool_access::{Access, Checked, check_here};
 use crate::mcp::thread_access::{ThreadAccessReads, thread_not_found};
 use crate::mcp::tool_handler::{ToolCall, ToolHandler, ToolOutcome};
 use crate::mcp::toolkits::thread::handlers::detached;
+use crate::orchestrator_runtime::run::made_services;
 use crate::pull_request::pull_request_review_position::{ReviewLineSide, review_position_in_patch};
 use crate::pull_request::pull_request_service::filter_options_limit::is_head_sha;
 use crate::pull_request::pull_request_service::pull_request_rpc::decode_payload;
@@ -50,6 +54,9 @@ const THREAD_REQUIRED: &str =
 const LINK_FAILED: &str = "Could not link the pull request.";
 const UNLINK_FAILED: &str = "Could not unlink the pull request.";
 const LIST_FAILED: &str = "Could not list the pull request.";
+const PROJECT_UNREADABLE: &str = "Could not read this thread's project.";
+const NOT_LISTED_YET: &str =
+    "The host accepted the PR but does not list it yet. Find it with pull_request_list.";
 const BRANCH_HAS_NONE: &str =
     "This thread's branch has no known PR. Pass number, or open one with pull_request_create.";
 const PARTLY_DONE: &str = "Part of the change was made, then the rest could not be. Check the pull request before retrying.";
@@ -145,6 +152,13 @@ pub(super) enum Input {
         query: Option<String>,
         limit: u64,
         cursor: Option<String>,
+    },
+    Create {
+        title: String,
+        body: String,
+        base: Option<String>,
+        draft: bool,
+        private: bool,
     },
     Update(Named, Box<Update>),
     Respond {
@@ -314,6 +328,7 @@ fn declared(tool: &str) -> Option<&'static [&'static str]> {
             "cursor",
         ],
         "pull_request_list" => &["state", "involvement", "query", "limit", "cursor"],
+        "pull_request_create" => &["title", "body", "base", "draft", "private"],
         "pull_request_update" => &[
             "number",
             "repository",
@@ -427,6 +442,13 @@ pub(super) fn decode(
                 cursor: fields.optional("cursor", name)?,
             }
         }
+        "pull_request_create" => Input::Create {
+            title: fields.required("title", name)?,
+            body: fields.required("body", text)?,
+            base: fields.optional("base", name)?,
+            draft: fields.optional("draft", flag)?.unwrap_or(false),
+            private: fields.optional("private", flag)?.unwrap_or(false),
+        },
         "pull_request_update" => {
             let state = fields.optional("state", |state| literal(state, &["open", "closed"]))?;
             let update = Update {
@@ -504,6 +526,7 @@ pub fn handler(tool: &str) -> Option<ToolHandler> {
         "read_pull_request_guide",
         "pull_request_read",
         "pull_request_list",
+        "pull_request_create",
         "pull_request_update",
         "pull_request_respond",
         "pull_request_review",
@@ -531,6 +554,9 @@ async fn run(tool: &'static str, call: ToolCall) -> ToolOutcome {
         pull_requests: Arc::new(pull_requests),
         links: ThreadPullRequests::over(Arc::clone(&source_control.definitions)),
         definitions: Arc::clone(&source_control.definitions),
+        opens: made_services().map(|services| {
+            Arc::new(ServerPullRequests::from(services)) as Arc<dyn OpensPullRequests>
+        }),
     };
     toolkit.answer(tool, &call.arguments).await
 }
@@ -543,6 +569,8 @@ pub(super) struct PullRequestToolkit<O> {
     pub pull_requests: Arc<dyn PullRequestTools>,
     pub definitions: Arc<SourceControlDefinitionRegistry>,
     pub links: ThreadPullRequests,
+    /// `None` without the Git this process runs threads with.
+    pub opens: Option<Arc<dyn OpensPullRequests>>,
 }
 
 /// The thread's checkout, its project, and the PR the input names (default: the branch's).
@@ -702,6 +730,23 @@ where
                     "state": state, "involvement": involvement, "limit": limit, "query": query,
                 });
                 self.list(fields, cursor).await
+            }
+            Input::Create {
+                title,
+                body,
+                base,
+                draft,
+                private,
+            } => {
+                let input = NewPullRequest {
+                    cwd: String::new(),
+                    title,
+                    body,
+                    base,
+                    draft,
+                    private,
+                };
+                self.create(input).await
             }
             Input::Update(named, update) => self.update(named, *update).await,
             Input::Respond {
@@ -871,6 +916,87 @@ where
             result.insert("next".into(), json!(CHILD_PULL_REQUEST_REPORT_NEXT));
         }
         Ok(Value::Object(result))
+    }
+
+    async fn create(&self, mut input: NewPullRequest) -> Result<Value, Stop> {
+        let checked = self.check(Access::WritesWithCapability).await?;
+        let thread = self.require_thread(None).await?;
+        let project = self.project_of(&thread, PROJECT_UNREADABLE).await?;
+        let project = project.ok_or_else(|| refused(project_not_found("")))?;
+        let own_checkout = thread["worktreePath"].as_str();
+        input.cwd = own_checkout
+            .or(project["workspaceRoot"].as_str())
+            .ok_or(Stop::ToNode)?
+            .to_owned();
+        let opens = self.opens.as_ref().ok_or(Stop::ToNode)?;
+        let opened = opens.open(&input).await?;
+        let pull_request = opened.pull_request;
+        if input.draft && !(pull_request.created && opened.creates_drafts) {
+            self.draft(&input.cwd, &project, &pull_request).await?;
+        }
+        let url = pull_request.url.ok_or_else(|| refused(NOT_LISTED_YET))?;
+        let named = PullRequestTarget {
+            url: Some(url),
+            ..PullRequestTarget::default()
+        };
+        let target = self.resolve(&named, Some(&project));
+        let target = target.map_err(|error| after_write(target_stop(error)))?;
+        if !self.is_linked(&self.links.thread_pull_requests_of(&thread), &target) {
+            let command = Self::link_command("mcp-pr-create", &thread, &target, "created");
+            self.dispatch(&checked, command, LINK_FAILED).await?;
+        }
+        let mut result = identity(&target);
+        result.insert("created".into(), json!(pull_request.created));
+        if thread["lineage"]["relationshipToParent"] == "subagent" {
+            result.insert("next".into(), json!(CHILD_PULL_REQUEST_REPORT_NEXT));
+        }
+        Ok(Value::Object(result))
+    }
+
+    /// `draftOpened`: a retry after a failed draft finds the PR it opened, so an open one is
+    /// checked too.
+    async fn draft(
+        &self,
+        cwd: &str,
+        project: &Value,
+        pull_request: &OpenedPullRequest,
+    ) -> Result<(), Stop> {
+        let fail = |detail: &str| refused(StepError::manager(OPERATION, cwd, detail).message);
+        let identity = identity_of(Some(project)).unwrap_or(None);
+        let encoded = pull_request.encode();
+        let key = created_pull_request_key(&self.definitions, &encoded, identity.as_ref());
+        let key = key.ok_or_else(|| {
+            fail("Opened the pull request, but the host does not list it yet to make it a draft.")
+        })?;
+        let reference = json!({
+            "projectId": project["id"],
+            "host": key.host,
+            "repository": key.repository,
+            "number": key.number,
+        });
+        let ask = |method, fields| self.pull_requests.call(method, with(&reference, fields));
+        let drafted = async {
+            if !pull_request.created {
+                let summary = ask("pullRequests.summary", json!({ "allowStale": false })).await?;
+                if summary["isDraft"] == true {
+                    return Ok(());
+                }
+            }
+            ask("pullRequests.runAction", json!({ "action": "draft" }))
+                .await
+                .map(|_| ())
+        };
+        drafted.await.map_err(|refusal| {
+            let message = match refusal {
+                Refusal::Defect => return Stop::Defect,
+                Refusal::Failed(error) => error_message(&error),
+                // The pull request is open, so Node must not be asked to open it again.
+                Refusal::Node => PARTLY_DONE.to_owned(),
+            };
+            fail(&format!(
+                "Opened the pull request, but could not make it a draft: {message}"
+            ))
+        })
     }
 
     async fn link_many(&self, thread_id: Option<String>, urls: Vec<String>) -> Result<Value, Stop> {

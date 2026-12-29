@@ -12,7 +12,7 @@
 //! first compares with this machine.
 
 mod plan;
-mod scopes;
+pub mod scopes;
 mod secrets;
 
 use std::path::{Path, PathBuf};

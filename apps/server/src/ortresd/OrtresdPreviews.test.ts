@@ -1,9 +1,15 @@
 import { assert, it } from "@effect/vitest";
 import {
+  EnvironmentId,
+  PreviewAutomationNoAvailableHostError,
+  type PreviewAutomationRequest,
+  PreviewAutomationTimeoutError,
   PreviewClearProfileError,
   type PreviewEvent,
   PreviewSessionLookupError,
   type PreviewSessionSnapshot,
+  PreviewTabId,
+  ProviderInstanceId,
   ThreadId,
 } from "@ortres/contracts";
 import * as Deferred from "effect/Deferred";
@@ -18,6 +24,7 @@ import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { type Rpc, type RpcGroup, RpcTest } from "effect/rpc";
 
+import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdInternalTestkit from "./OrtresdInternalTestkit.ts";
@@ -256,5 +263,160 @@ it.effect("clears a profile in this server's browser when ortresd asks", () =>
     assert.deepStrictEqual(yield* handlers.previewClearProfile(payload), {
       error: { _tag: "PreviewClearProfileError", profileId: "profile-work", cause: "busy" },
     });
+  }).pipe(Effect.scoped),
+);
+
+const environmentId = EnvironmentId.make("environment");
+const automationScope = {
+  environmentId,
+  thread: {
+    threadId,
+    providerSessionId: "session",
+    providerInstanceId: ProviderInstanceId.make("codex"),
+  },
+} as PreviewAutomationBroker.PreviewAutomationInvokeInput["scope"];
+
+const automationWith = Effect.fn("test.automationWith")(function* (ortresd: Ortresd) {
+  const client = yield* RpcTest.makeClient(OrtresdInternal.OrtresdInternalRpcs, {
+    disableFatalDefects: true,
+  }).pipe(Effect.provide(ortresd));
+  const context = yield* Layer.build(
+    OrtresdPreviews.layerAutomationProxy.pipe(
+      Layer.provide(Layer.succeed(OrtresdInternal.OrtresdInternal, client)),
+    ),
+  );
+  return yield* PreviewAutomationBroker.PreviewAutomationBroker.pipe(Effect.provide(context));
+});
+
+it.effect("carries out in this server's browser what agents ask of ortresd's broker", () =>
+  Effect.gen(function* () {
+    const sent: Array<unknown> = [];
+    const answered = yield* Deferred.make<unknown>();
+    const request: PreviewAutomationRequest = {
+      requestId: "preview-0",
+      threadId,
+      operation: "evaluate",
+      input: { expression: "1" },
+      timeoutMs: 15_000,
+    };
+    const broker = yield* automationWith(
+      ortresdWith({
+        ...deferrals,
+        "internal.previewAutomation.connect": (host) => {
+          sent.push(host);
+          return Stream.concat(
+            Stream.make(
+              { type: "connected" as const, connectionId: "connection" },
+              { type: "request" as const, connectionId: "connection", request },
+            ),
+            Stream.never,
+          );
+        },
+        "internal.previewAutomation.focusHost": (focus) =>
+          Effect.sync(() => sent.push(focus)).pipe(Effect.as(null)),
+        "internal.previewAutomation.respond": (response) =>
+          Deferred.succeed(answered, response).pipe(Effect.as(null)),
+      }),
+    );
+    const host = { clientId: "server-browser", environmentId };
+    const events = yield* broker.connect(host, { preferred: true });
+    yield* events.pipe(
+      Stream.runForEach((event) =>
+        event.type === "connected"
+          ? broker.focusHost({ ...host, connectionId: event.connectionId, focused: true })
+          : broker.respond({
+              clientId: host.clientId,
+              connectionId: event.connectionId,
+              requestId: event.request.requestId,
+              ok: true,
+              // Half an emoji, which ortresd's JSON parser refuses.
+              result: { asked: event.request.input, text: "a\ud83d", none: undefined },
+            }),
+      ),
+      Effect.forkScoped,
+    );
+    assert.deepStrictEqual(yield* Deferred.await(answered), {
+      clientId: "server-browser",
+      connectionId: "connection",
+      requestId: "preview-0",
+      ok: true,
+      result: { asked: { expression: "1" }, text: "a\ufffd" },
+    });
+    assert.deepStrictEqual(sent, [
+      { ...host, preferred: true },
+      { ...host, connectionId: "connection", focused: true },
+    ]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("asks ortresd's broker for the tools that still run here", () =>
+  Effect.gen(function* () {
+    const failure = {
+      operation: "click" as const,
+      environmentId,
+      threadId,
+      providerSessionId: "session",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+    };
+    const asked: Array<unknown> = [];
+    const broker = yield* automationWith(
+      ortresdWith({
+        ...deferrals,
+        "internal.previewAutomation.invoke": (input) => {
+          asked.push(input);
+          if (input.operation === "click") {
+            return Effect.fail(new PreviewAutomationNoAvailableHostError(failure));
+          }
+          if (input.operation === "waitFor") {
+            return Effect.fail(
+              new PreviewAutomationTimeoutError({
+                ...failure,
+                operation: "waitFor",
+                clientId: "server-browser",
+                connectionId: "connection",
+                requestId: "preview-1",
+                timeoutMs: 500,
+                reason: "Nothing matched.",
+              }),
+            );
+          }
+          return Effect.succeed({ result: { value: 1 }, targetTabId: PreviewTabId.make("tab_1") });
+        },
+      }),
+    );
+    const targets: Array<unknown> = [];
+    const result = yield* broker.invoke({
+      scope: automationScope,
+      operation: "status",
+      input: {},
+      timeoutMs: 500,
+      updateCurrentTab: false,
+      onTargetTab: (tabId) => targets.push(tabId),
+    });
+    assert.deepStrictEqual(result, { value: 1 });
+    assert.deepStrictEqual(targets, ["tab_1"]);
+    assert.deepStrictEqual(asked, [
+      {
+        environmentId,
+        threadId,
+        providerSessionId: "session",
+        providerInstanceId: "codex",
+        operation: "status",
+        input: {},
+        timeoutMs: 500,
+        updateCurrentTab: false,
+      },
+    ]);
+    const refused = yield* Effect.flip(
+      broker.invoke<null>({ scope: automationScope, operation: "click", input: {} }),
+    );
+    assert.strictEqual(refused._tag, "PreviewAutomationNoAvailableHostError");
+    const late = yield* Effect.flip(
+      broker.invoke<null>({ scope: automationScope, operation: "waitFor", input: {} }),
+    );
+    assert.strictEqual(
+      late.message,
+      "Preview automation waitFor timed out after 500ms. Nothing matched.",
+    );
   }).pipe(Effect.scoped),
 );

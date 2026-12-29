@@ -8,6 +8,7 @@
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::{Value, json};
 
+use crate::auth_sessions::AUTH_ENVIRONMENT_SCOPES;
 use crate::errors::{
     AuthPairingLinkRepositoryError, PersistenceDecodeError, PersistenceErrorCorrelation,
     PersistenceSqlError,
@@ -189,6 +190,19 @@ fn flag_field(value: &Value) -> Result<SqliteFlag, Value> {
     }
 }
 
+/// `AuthEnvironmentScope`: one scope this build does not know refuses the whole row, as in Node.
+fn scope_field(value: &Value) -> Result<String, Value> {
+    let scope = string_field(value)?;
+    if AUTH_ENVIRONMENT_SCOPES.contains(&scope.as_str()) {
+        return Ok(scope);
+    }
+    let expected: Vec<String> = AUTH_ENVIRONMENT_SCOPES
+        .iter()
+        .map(|known| format!("\"{known}\""))
+        .collect();
+    Err(schema_error(&expected.join(" | ")))
+}
+
 /// `decodeAuthPairingLinkDbRow`.
 pub fn decode_auth_pairing_link_db_row(
     row: AuthPairingLinkRawDbRow,
@@ -205,7 +219,7 @@ pub fn decode_auth_pairing_link_db_row(
         .ok_or_else(|| schema_error("array"))?;
     let mut scopes = Vec::with_capacity(scope_items.len());
     for item in scope_items {
-        scopes.push(string_field(item)?);
+        scopes.push(scope_field(item)?);
     }
     let subject = string_field(&row.subject)?;
     let label = optional_string_field(&row.label)?;
@@ -774,6 +788,40 @@ mod tests {
         let mut bad_scopes = valid.clone();
         bad_scopes.scopes = json!("not json");
         assert!(decode_auth_pairing_link_db_row(bad_scopes).is_err());
+
+        for refused in [
+            r#"["orchestration:read","admin"]"#,
+            r#"["Orchestration:read"]"#,
+            r#"["orchestration:read "]"#,
+            r#"[""]"#,
+            r#"["orchestration:read",7]"#,
+            r#"[null]"#,
+            r#""orchestration:read""#,
+        ] {
+            let mut row = valid.clone();
+            row.scopes = json!(refused);
+            let cause = decode_auth_pairing_link_db_row(row).unwrap_err();
+            assert!(cause.get("issue").is_some(), "{refused}");
+        }
+
+        // Older credentials still carry it.
+        let mut retired_scope = valid.clone();
+        retired_scope.scopes = json!(r#"["review:write"]"#);
+        assert_eq!(
+            decode_auth_pairing_link_db_row(retired_scope)
+                .unwrap()
+                .scopes,
+            vec!["review:write"]
+        );
+
+        let mut no_scopes = valid.clone();
+        no_scopes.scopes = json!("[]");
+        assert!(
+            decode_auth_pairing_link_db_row(no_scopes)
+                .unwrap()
+                .scopes
+                .is_empty()
+        );
 
         let mut bad_flag = valid.clone();
         bad_flag.requires_connect_approval = json!(2);

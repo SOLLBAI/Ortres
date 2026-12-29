@@ -587,7 +587,7 @@ pub enum UpsertSchedule {
     },
 }
 
-fn decode_upsert_schedule(value: &Value) -> Option<UpsertSchedule> {
+pub fn decode_upsert_schedule(value: &Value) -> Option<UpsertSchedule> {
     let object = value.as_object()?;
     if object.get("type")?.as_str()? != "webhook" {
         let schedule = decode_schedule(value)?;

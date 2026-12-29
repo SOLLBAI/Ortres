@@ -22,11 +22,18 @@ import {
 } from "./harness.mjs";
 import { hostTokenFlow } from "./host-token-flow.mjs";
 import { liveFlows } from "./live-flows.mjs";
+import { authDpopFlow } from "./auth-dpop-flow.mjs";
+import { authPairingFlow } from "./auth-pairing-flow.mjs";
+import { authRevocationFlow } from "./auth-revocation-flow.mjs";
 import { mcpEndpointFlow } from "./mcp-endpoint-flow.mjs";
+import { mcpEnvironmentToolsFlow } from "./mcp-environment-tools-flow.mjs";
 import { mcpHtmlToolsFlow } from "./mcp-html-tools-flow.mjs";
 import { mcpFlow } from "./mcp-flow.mjs";
+import { mcpPreviewToolsFlow } from "./mcp-preview-tools-flow.mjs";
+import { mcpScheduleToolsFlow } from "./mcp-schedule-tools-flow.mjs";
 import { mcpThreadToolsFlow } from "./mcp-thread-tools-flow.mjs";
 import { mcpTeamToolsFlow } from "./mcp-team-tools-flow.mjs";
+import { mcpWorkflowToolsFlow } from "./mcp-workflow-tools-flow.mjs";
 import { projectDoorsFlow } from "./project-doors-flow.mjs";
 import { providerFlows } from "./provider-flows.mjs";
 import { scheduledFlow } from "./scheduled-flow.mjs";
@@ -50,9 +57,16 @@ const flows = [
   mcpFlow,
   mcpEndpointFlow,
   mcpHtmlToolsFlow,
+  mcpScheduleToolsFlow,
   mcpThreadToolsFlow,
   mcpTeamToolsFlow,
+  mcpEnvironmentToolsFlow,
+  mcpWorkflowToolsFlow,
+  mcpPreviewToolsFlow,
   ...liveFlows,
+  authPairingFlow,
+  authRevocationFlow,
+  authDpopFlow,
   scheduledFlow,
   serviceUpdateFlow,
   desktopUpdateFlow,
@@ -73,6 +87,7 @@ function parseArgs(argv) {
     backend: "both",
     ortresd: undefined,
     flows: undefined,
+    part: undefined,
     verbose: false,
     keep: false,
     rustOrchestrator: false,
@@ -90,6 +105,12 @@ function parseArgs(argv) {
         .split(",")
         .map((name) => name.trim())
         .filter((name) => name.length > 0);
+    } else if (arg === "--part") {
+      const [, part, parts] = /^([1-9]\d*)\/([1-9]\d*)$/.exec(argv[++index]) ?? [];
+      if (part === undefined || Number(part) > Number(parts)) {
+        throw new Error(`--part must be like 1/2 (got ${argv[index]})`);
+      }
+      options.part = { index: Number(part) - 1, count: Number(parts) };
     } else if (arg === "--out") {
       options.out = NodePath.resolve(argv[++index]);
     } else if (arg === "--startup-timeout-ms") {
@@ -286,6 +307,7 @@ async function main() {
         "  --backend both|node|ortresd|t3|desktop  Servers to run (default: both, node and ortresd)",
         "  --ortresd <path>              Path to the ortresd binary",
         "  --flows a,b                   Run only the named flows",
+        "  --part 1/2                    Run only this part of the flows",
         "  --out <file>                  Write the normalized results as JSON",
         "  --rust-orchestrator           Let ortresd run the threads of all flows, or fail",
         "  --verbose                     Print server logs and stack traces",
@@ -299,7 +321,10 @@ async function main() {
       `--backend must be both, node, ortresd, t3, or desktop (got ${options.backend})`,
     );
   }
-  const flowList = selectedFlows(options.flows);
+  // Every nth flow, as slow ones of a kind are listed together.
+  const flowList = selectedFlows(options.flows).filter(
+    (_, index) => options.part === undefined || index % options.part.count === options.part.index,
+  );
   const backendNames = options.backend === "both" ? ["node", "ortresd"] : [options.backend];
 
   const results = {};

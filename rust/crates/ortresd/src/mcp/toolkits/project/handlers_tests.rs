@@ -1,6 +1,5 @@
 //! The cases of `apps/server/src/mcp/toolkits/project/handlers.test.ts`, over fakes of the
-//! services. Not here: the two cases that check a named model against its provider, as such a
-//! launch goes to Node.
+//! services.
 
 use std::collections::HashSet;
 use std::process::Command;
@@ -54,6 +53,7 @@ struct Fake {
     profiles: Vec<(&'static str, &'static str, Option<&'static str>)>,
     check_base: Option<BaseCheck>,
     refused_by_ceiling: bool,
+    unreadable: bool,
     refused_update: Option<&'static str>,
     scratch: bool,
     launched: Mutex<Vec<Value>>,
@@ -90,6 +90,7 @@ impl Default for Fake {
             profiles: Vec::new(),
             check_base: None,
             refused_by_ceiling: false,
+            unreadable: false,
             refused_update: None,
             scratch: false,
             launched: Mutex::default(),
@@ -105,6 +106,16 @@ impl Fake {
     fn with(mut self, key: &str, value: Value) -> Self {
         self.settings[key] = value;
         self
+    }
+
+    fn read<T>(&self, value: T) -> Result<T, ProjectServiceError> {
+        if self.unreadable {
+            return Err(ProjectServiceError::Invalid(ProjectInvalidError {
+                project_id: PROJECT.to_owned(),
+                detail: "The database cannot be read.".to_owned(),
+            }));
+        }
+        Ok(value)
     }
 
     fn project(&self, id: &str) -> Project {
@@ -182,7 +193,7 @@ impl ProjectPorts for Fake {
         _cursor: usize,
         _limit: usize,
     ) -> BoxFuture<'_, Result<ProjectPage, ProjectServiceError>> {
-        ready(Ok(ProjectPage {
+        ready(self.read(ProjectPage {
             projects: vec![self.project(PROJECT)],
             next_cursor: None,
         }))
@@ -192,7 +203,7 @@ impl ProjectPorts for Fake {
         &'a self,
         project_id: &'a str,
     ) -> BoxFuture<'a, Result<Option<Project>, ProjectServiceError>> {
-        ready(Ok((project_id == PROJECT).then(|| self.project(project_id))))
+        ready(self.read((project_id == PROJECT).then(|| self.project(project_id))))
     }
 
     fn create(
@@ -287,10 +298,11 @@ impl ProjectPorts for Fake {
                 },
             })
             .collect();
-        ready(Some(AgentProfileSnapshot {
+        let snapshot = AgentProfileSnapshot {
             profiles,
             ..AgentProfileSnapshot::default()
-        }))
+        };
+        ready(self.read(snapshot).ok())
     }
 
     fn get_providers(&self) -> BoxFuture<'_, Vec<ServerProvider>> {
@@ -565,21 +577,119 @@ async fn a_launch_steps_an_inherited_mode_down_to_the_providers_and_refuses_one_
     assert_eq!(offered.launched()[0]["runtimeMode"], "approval-required");
 }
 
+/// Two providers of one model each; the project's folder adds a second one to Codex.
+fn advertised() -> Vec<ServerProvider> {
+    let gpt = json!({ "slug": "gpt-5.4", "name": "GPT" });
+    vec![
+        json!({
+            "instanceId": "claudeAgent",
+            "models": [{
+                "slug": "claude-opus",
+                "name": "Opus",
+                "aliases": ["opus"],
+                "capabilities": { "optionDescriptors": [
+                    {
+                        "id": "effort",
+                        "role": "reasoning",
+                        "label": "Effort",
+                        "type": "select",
+                        "options": [
+                            { "id": "high", "label": "High" },
+                            { "id": "xhigh", "label": "Extra High" },
+                        ],
+                    },
+                    { "id": "ultracode", "label": "Ultracode", "type": "boolean" },
+                ] },
+            }],
+        }),
+        json!({
+            "instanceId": "codex",
+            "models": [gpt],
+            "workspaceSnapshots": [{
+                "cwd": "/projects/client-target",
+                "models": [gpt, { "slug": "folder-local", "name": "Local" }],
+            }],
+        }),
+    ]
+}
+
+fn naming(instance_id: &str, model: &str) -> Value {
+    json!({
+        "title": "Fix",
+        "projectId": PROJECT,
+        "modelSelection": { "instanceId": instance_id, "model": model },
+    })
+}
+
 #[tokio::test]
-async fn a_new_launch_that_names_a_model_goes_to_node_and_a_replay_does_not() {
-    let fake = Arc::new(Fake::default());
+async fn a_launch_names_an_advertised_model_and_leaves_an_unknown_one_to_nodes_scan() {
+    let fake = Arc::new(Fake {
+        providers: advertised(),
+        ..Fake::default()
+    });
     let scope = scope(AuthMcpClientAccess::Auto, None);
-    let named = json!({ "title": "Fix", "projectId": PROJECT, "modelSelection": model() });
-    let outcome = call_as(&fake, &scope, Tool::ThreadLaunch, named.clone()).await;
-    assert!(matches!(outcome, ToolOutcome::ToNode));
+    for (instance_id, model) in [("claudeAgent", "claude-unadvertised"), ("codex", "opus")] {
+        let named = naming(instance_id, model);
+        let outcome = call_as(&fake, &scope, Tool::ThreadLaunch, named).await;
+        assert!(matches!(outcome, ToolOutcome::ToNode));
+    }
+    // The scratch project is made by then, so Node cannot take over.
+    let mut scratch = naming("codex", "opus");
+    scratch.as_object_mut().unwrap().shift_remove("projectId");
+    scratch["scratch"] = json!(true);
+    let refused = launch(&fake, AuthMcpClientAccess::Auto, scratch).await;
+    assert_eq!(refused["code"], "model_unavailable");
     assert!(fake.launched().is_empty());
 
-    let keyed = json!({ "title": "Fix", "projectId": PROJECT, "clientRequestId": "k" });
-    call_as(&fake, &scope, Tool::ThreadLaunch, keyed).await;
-    let mut retried = named;
+    for (instance_id, model) in [
+        ("claudeAgent", "Opus"),
+        ("codex", "folder-local"),
+        ("unlisted", "any"),
+    ] {
+        let named = naming(instance_id, model);
+        let result = launch(&fake, AuthMcpClientAccess::Auto, named.clone()).await;
+        assert_eq!(result["modelSelection"], named["modelSelection"]);
+    }
+    assert_eq!(fake.launched().len(), 3);
+}
+
+#[tokio::test]
+async fn a_launch_rejects_undeclared_options_and_normalizes_legacy_ultracode_effort() {
+    let fake = Arc::new(Fake {
+        providers: advertised(),
+        ..Fake::default()
+    });
+    let launch_with = async |options: Value| {
+        let mut named = naming("claudeAgent", "claude-opus");
+        named["modelSelection"]["options"] = options;
+        launch(&fake, AuthMcpClientAccess::Auto, named).await
+    };
+    let refused = launch_with(json!([{ "id": "thought_level", "value": "high" }])).await;
+    assert_eq!(refused["code"], "invalid_request");
+    let message = refused["message"].as_str().unwrap();
+    assert!(message.contains("Unknown option thought_level"));
+    assert!(fake.launched().is_empty());
+
+    launch_with(json!([{ "id": "effort", "value": "ultracode" }])).await;
+    assert_eq!(
+        fake.launched()[0]["modelSelection"]["options"],
+        json!([{ "id": "effort", "value": "xhigh" }, { "id": "ultracode", "value": true }])
+    );
+}
+
+#[tokio::test]
+async fn a_replayed_launch_does_not_check_the_model_it_names() {
+    let fake = Arc::new(Fake {
+        providers: advertised(),
+        ..Fake::default()
+    });
+    let mut keyed = naming("claudeAgent", "claude-opus");
+    keyed["clientRequestId"] = json!("k");
+    launch(&fake, AuthMcpClientAccess::Auto, keyed).await;
+    let mut retried = naming("codex", "opus");
     retried["clientRequestId"] = json!("k");
-    let outcome = call_as(&fake, &scope, Tool::ThreadLaunch, retried).await;
-    assert!(matches!(outcome, ToolOutcome::Success(_)));
+    let result = launch(&fake, AuthMcpClientAccess::Auto, retried).await;
+    assert_eq!(result["projectId"], PROJECT);
     assert_eq!(fake.launched().len(), 2);
 }
 
@@ -1159,4 +1269,20 @@ async fn lists_launchable_agent_profiles_by_id_and_name_only() {
         result,
         json!({ "profiles": [{ "id": "reviewer", "name": "Reviewer", "archived": false }] })
     );
+}
+
+#[tokio::test]
+async fn a_failed_read_is_an_unavailable_operation() {
+    let fake = Arc::new(Fake {
+        unreadable: true,
+        ..Fake::default()
+    });
+    for (tool, arguments) in [
+        (Tool::AgentProfiles, json!({})),
+        (Tool::List, json!({})),
+        (Tool::Read, json!({ "projectId": PROJECT })),
+    ] {
+        let failure = call(&fake, tool, arguments).await;
+        assert_eq!(failure["message"], "The operation could not be completed.");
+    }
 }

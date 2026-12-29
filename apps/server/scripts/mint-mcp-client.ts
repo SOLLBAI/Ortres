@@ -28,8 +28,9 @@ const decodeAccess = Schema.decodeUnknownEffect(AuthMcpClientAccess);
 
 const program = Effect.gen(function* () {
   const [baseDir = "", access, kind] = process.argv.slice(2);
-  const temporary = NodeFS.realpathSync(NodeOS.tmpdir()) + NodePath.sep;
-  if (!NodeFS.realpathSync(baseDir).startsWith(temporary)) {
+  // The native one also spells out a short Windows name such as RUNNER~1.
+  const temporary = NodeFS.realpathSync.native(NodeOS.tmpdir()) + NodePath.sep;
+  if (!NodeFS.realpathSync.native(baseDir).startsWith(temporary)) {
     return yield* Effect.die("Only for a server whose base directory is temporary.");
   }
   const config = yield* resolveCliAuthConfig(

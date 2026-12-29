@@ -241,3 +241,14 @@ async fn lists_linked_issues_from_the_thread_shell_as_they_were_named_when_linke
         .unwrap();
     assert_eq!(unlinked["wasLinked"], true);
 }
+
+#[tokio::test]
+async fn a_thread_that_cannot_be_read_is_a_failed_link() {
+    let mut world = world(github(), Vec::new());
+    world.threads.unreadable = Some("other".to_owned());
+    let refused = world.call(Tool::ListThread, json!({ "threadId": "other" }));
+    assert_eq!(
+        refused.await.unwrap_err(),
+        "Could not change the issue link."
+    );
+}
