@@ -89,7 +89,7 @@ fn hosted_path(path: &str) -> Option<(&str, &str)> {
 }
 
 /// `decodeURIComponent`: `None` where JavaScript throws (malformed escape or invalid UTF-8).
-fn decode_uri_component(text: &str) -> Option<String> {
+pub fn decode_uri_component(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut index = 0;

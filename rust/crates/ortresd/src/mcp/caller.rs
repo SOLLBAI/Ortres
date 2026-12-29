@@ -1,18 +1,101 @@
-//! Whose an `/mcp` request is. Node holds the credentials, so it decides
+//! Whose an `/mcp` request is. Node holds the credentials of the threads' agents, and unless
+//! ortresd owns sign-in those of every client, so it decides
 //! (apps/server/src/ortresd/OrtresdMcpCallers.ts).
 
 use std::net::IpAddr;
 use std::time::Duration;
 
-use axum::http::{HeaderMap, Method};
+use axum::body::Body;
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, HeaderValue, Method, Response, StatusCode, header};
 use serde_json::{Map, Value, json};
 
+use super::http_server::write;
 use super::mcp_invocation_context::McpInvocationScope;
+use crate::auth::environment_auth::bootstrap_exchange_result::parse_bearer_token;
+use crate::auth::environment_auth::http_routes::McpRefusal;
+use crate::auth::node_request::node_request;
+use crate::auth::owner::Answering;
 use crate::net::{SIDECAR_HEADER, upstream_headers};
 use crate::node_calls::NodeCalls;
+use crate::proxy::status;
 
 const CALLER: &str = "mcpCaller";
 const TIMEOUT: Duration = Duration::from_secs(10);
+
+pub enum Caller {
+    /// Node says, for each request from this address.
+    Asked(IpAddr),
+    Known(Box<McpInvocationScope>),
+}
+
+impl Caller {
+    /// `None` leaves the request to Node, which also words the refusal.
+    pub async fn scope(&self, node: &NodeCalls, parts: &Parts) -> Option<McpInvocationScope> {
+        match self {
+            Self::Asked(peer) => ask(node, &parts.method, &parts.headers, *peer).await,
+            Self::Known(scope) => Some((**scope).clone()),
+        }
+    }
+}
+
+/// Checks a client's credential here when ortresd owns sign-in. The error is the refusal.
+pub async fn identify(
+    sign_in: &Answering,
+    peer: IpAddr,
+    parts: &Parts,
+) -> Result<Caller, Box<Response<Body>>> {
+    if matches!(sign_in, Answering::Node) {
+        return Ok(Caller::Asked(peer));
+    }
+    let request =
+        node_request(parts, peer, false).map_err(|_| Box::new(status(StatusCode::BAD_REQUEST)))?;
+    // A session's token is `<payload>.<signature>`, and a thread's has no dot.
+    if parse_bearer_token(&request).is_some_and(|token| !token.contains('.')) {
+        return Ok(Caller::Asked(peer));
+    }
+    let Answering::Ortresd(routes) = sign_in else {
+        return Err(Box::new(status(StatusCode::SERVICE_UNAVAILABLE)));
+    };
+    match routes.admit_mcp_client(&request).await {
+        Ok(scope) => Ok(Caller::Known(Box::new(scope))),
+        Err(refusal) => Err(Box::new(refused(refusal, &parts.headers).await)),
+    }
+}
+
+/// As McpHttpServer.ts words it.
+async fn refused(refusal: McpRefusal, asked: &HeaderMap) -> Response<Body> {
+    let (code, error, message) = match &refusal {
+        McpRefusal::Credential(_) => (
+            StatusCode::UNAUTHORIZED,
+            "invalid_mcp_credential",
+            "A valid Ortres MCP credential is required.",
+        ),
+        McpRefusal::ModeLimit => (
+            StatusCode::BAD_REQUEST,
+            "invalid_mode_limit",
+            "T3-Mode-Limit must be <runtimeMode>/<interactionMode>, e.g. auto/default.",
+        ),
+        McpRefusal::LinkedEnvironmentsOff => (
+            StatusCode::FORBIDDEN,
+            "linked_environments_off",
+            "Linked environments is off on this machine. Turn it on in its Settings → Labs.",
+        ),
+    };
+    let body = json!({ "error": error, "message": message }).to_string();
+    let encoding = asked
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|value| value.to_str().ok());
+    let mut response = write(code, body.into_bytes(), false, encoding).await;
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if let McpRefusal::Credential(challenge) = refusal
+        && let Ok(challenge) = HeaderValue::from_str(&challenge)
+    {
+        headers.insert(header::WWW_AUTHENTICATE, challenge);
+    }
+    response
+}
 
 /// The headers as Node reads them from a forwarded request: repeats are joined.
 fn forwarded(headers: &HeaderMap, peer: IpAddr) -> Option<Map<String, Value>> {
@@ -29,7 +112,7 @@ fn forwarded(headers: &HeaderMap, peer: IpAddr) -> Option<Map<String, Value>> {
 }
 
 /// `None` leaves the request to Node, which also words every refusal.
-pub async fn ask(
+async fn ask(
     node: &NodeCalls,
     method: &Method,
     headers: &HeaderMap,

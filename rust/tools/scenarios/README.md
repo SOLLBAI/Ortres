@@ -68,6 +68,8 @@ does on two machines.
 | `auth-pairing`               | Pairing codes from the CLI and HTTP: exchanged, reused, raced, revoked, expired, narrowed; cookie and bearer sessions.                                                                                                                                                                                                                                                                                                                                        |
 | `auth-revocation`            | End sessions over HTTP and with the CLI while sockets are open, follow `subscribeAuthAccess`, then restart.                                                                                                                                                                                                                                                                                                                                                   |
 | `auth-dpop`                  | Good and bad DPoP proofs, renewal, WebSocket tickets, and calls outside a session's scopes.                                                                                                                                                                                                                                                                                                                                                                   |
+| `auth-server`                | With two servers: the startup link, the `t3` commands beside the running server, media tickets, a preview tunnel and sockets that close when their session is revoked, an app that signs in to `/mcp`, a linked environment that hands out codes, then the same home on Node without ortresd and back again.                                                                                                                                                  |
+| `auth-crash`                 | Kill ortresd while clients are connected: their sockets close, nobody gets in at the server or, with `--rust-auth`, at Node's own address, and the next start knows the same sessions.                                                                                                                                                                                                                                                                        |
 | `mcp-environment-tools`      | Read the environment and change its preferences and theme over `/mcp`, as callers with and without the right, and refuse device tools while access is off.                                                                                                                                                                                                                                                                                                    |
 | `mcp-protocol`               | Open, use and end sessions of `/mcp`, and get what each method, header and kind of message gets.                                                                                                                                                                                                                                                                                                                                                              |
 | `mcp-schedule-tools`         | Create, change and refuse scheduled tasks over `/mcp`.                                                                                                                                                                                                                                                                                                                                                                                                        |
@@ -126,6 +128,20 @@ orchestration tables. `thread-tables.mjs` evens out times, counters, generated i
 records that do not depend on each other, and how a streamed text was cut. The order of the events of
 one record, and which record a row names, still count; `node --test
 rust/tools/scenarios/thread-tables.test.mjs` proves both.
+
+## Sign-in in ortresd
+
+With `--rust-auth`, every ortresd and `t3` server of the run gets `ORTRES_RUST_AUTH=1`, and it is an
+error when ortresd does not take sign-in over:
+
+```sh
+node rust/tools/scenarios/run.mjs --backend both --rust-auth --ortresd rust/target/debug/ortresd \
+  --flows auth-pairing,auth-revocation,auth-dpop,auth-server,auth-crash,mcp-endpoint
+```
+
+The proof is the lock that only an ortresd that owns sign-in holds, not a line in the log. A server
+that a flow starts with Node alone is not asked for it. Whatever a flow needs signed in must come
+from the server or a `t3` command: a script that opened the database itself would be a second writer.
 
 ## ChatGPT sign-in
 

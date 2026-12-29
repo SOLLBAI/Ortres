@@ -23,7 +23,9 @@ use tokio::sync::Mutex;
 
 use super::cli_channel;
 use super::environment_auth;
-use super::environment_auth::http_routes::{AuthRoutes, covers, transport_policy_in};
+use super::environment_auth::http_routes::{
+    AuthRoutes, McpSignIn, covers, switches_in, transport_policy_in,
+};
 use super::environment_auth::renew_peer_link_session::EnvironmentAuthLayerConfig;
 use super::node_calls;
 use super::upgrade_shadow::is_enabled;
@@ -276,7 +278,10 @@ pub fn open(granted: Granted) -> BoxFuture<'static, Result<AuthRoutes, String>> 
             desktop_bootstrap_secret: text("desktopBootstrapSecret").map(Redacted::make),
             ..EnvironmentAuthLayerConfig::default()
         };
-        let transport_policy = transport_policy_in(needed("settingsPath")?.into());
+        let settings_path = PathBuf::from(needed("settingsPath")?);
+        let transport_policy = transport_policy_in(settings_path.clone());
+        let environment_id = config.environment_id.clone();
+        let hosted_app_url = needed("hostedAppUrl")?;
         let secrets_dir = needed("secretsDir")?;
         let markers_dir = PathBuf::from(&secrets_dir);
         let secrets = tokio::task::spawn_blocking(move || ServerSecretStore::open(secrets_dir))
@@ -292,6 +297,18 @@ pub fn open(granted: Granted) -> BoxFuture<'static, Result<AuthRoutes, String>> 
         )
         .await
         .map_err(|error| error.to_string())?;
+        // Now, so that Node finds the key that signs client ids and never makes one.
+        let kept = Arc::clone(&secrets);
+        let mcp = tokio::task::spawn_blocking(move || {
+            McpSignIn::open(
+                &kept,
+                switches_in(settings_path),
+                environment_id,
+                hosted_app_url,
+            )
+        })
+        .await
+        .map_err(|error| error.to_string())??;
         auth_replay_markers::prune_hourly(markers_dir);
         // Without the channel the `t3` commands refuse to change sign-in, and clients still sign in.
         let served = auth.clone();
@@ -299,9 +316,14 @@ pub fn open(granted: Granted) -> BoxFuture<'static, Result<AuthRoutes, String>> 
         if let Err(error) = opened.unwrap_or_else(|error| Err(error.to_string())) {
             tracing::warn!(error, "the t3 commands cannot reach sign-in");
         }
-        Ok(AuthRoutes::new(auth, transport_policy))
+        Ok(AuthRoutes::new(auth, transport_policy, mcp))
     }
     .boxed()
+}
+
+/// Who checks a client's credential on `/mcp`.
+pub fn sign_in() -> Answering {
+    OWNER.answering()
 }
 
 pub fn routes(router: Router) -> Router {

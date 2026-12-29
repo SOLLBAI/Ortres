@@ -55,6 +55,7 @@ impl Home {
             "stateDir": self.path(""),
             "secretsDir": self.path("secrets"),
             "settingsPath": self.path("settings.json"),
+            "hostedAppUrl": "https://app.t3.codes",
         })
     }
 
@@ -339,7 +340,13 @@ async fn node_and_ortresd_go_on_from_each_other() {
 
 #[test]
 fn leaves_every_other_path_to_node() {
-    for path in ["/", "/ws", "/oauth/mcp/token", "/api/projects"] {
+    for path in [
+        "/",
+        "/ws",
+        "/mcp",
+        "/api/links/thread/item",
+        "/api/projects",
+    ] {
         assert!(matches!(answering(path), Answering::Node), "{path}");
     }
 }

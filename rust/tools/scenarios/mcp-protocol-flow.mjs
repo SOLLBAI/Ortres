@@ -77,7 +77,7 @@ export const mcpProtocolFlow = {
       const mask = createPathMask([["TMP", server.tmp]]);
       const agent = door({ url, mask }, authorization);
       const nobody = door({ url, mask }, "Bearer not-a-token");
-      const token = mintClient(repoRoot, server.home, "read-only");
+      const token = await mintClient(repoRoot, server, "read-only");
       const outside = door({ url: new URL("/mcp", server.origin).href, mask }, token);
 
       // Opening.

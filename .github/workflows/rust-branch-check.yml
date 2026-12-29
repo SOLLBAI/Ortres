@@ -42,6 +42,10 @@ on:
         description: In the scenario suite, run the threads of all flows in ortresd.
         type: boolean
         default: true
+      rust-auth:
+        description: In the scenario suite, let ortresd sign clients in, or fail.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -187,7 +191,7 @@ jobs:
         shell: bash
         env:
           FLOWS: ${{ inputs.flows }}
-          SWITCH: ${{ inputs.rust-orchestrator && '--rust-orchestrator' || '' }}
+          SWITCH: ${{ inputs.rust-orchestrator && '--rust-orchestrator' || '' }} ${{ inputs.rust-auth && '--rust-auth' || '' }}
         run: |
           status=0
           for backend in both t3 desktop; do

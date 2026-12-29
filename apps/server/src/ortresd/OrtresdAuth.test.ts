@@ -182,6 +182,7 @@ describe("ORTRES_RUST_AUTH", () => {
         stateDir: config.stateDir,
         secretsDir: config.secretsDir,
         settingsPath: config.settingsPath,
+        hostedAppUrl: "https://app.t3.codes",
         desktopBootstrapToken: "desktop-token",
         desktopBootstrapSecret: null,
       });

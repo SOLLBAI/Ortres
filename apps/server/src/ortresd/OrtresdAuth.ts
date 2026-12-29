@@ -1,3 +1,4 @@
+import { DEFAULT_HOSTED_APP_URL } from "@ortres/shared/connectAuth";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -8,6 +9,7 @@ import { AuthOwner } from "../auth/AuthOwner.ts";
 import { DPOP_REPLAY_MARKER_PREFIX } from "../auth/dpop.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { SIGNING_SECRET_NAME } from "../auth/SessionStore.ts";
+import { hostedAppUrlConfig } from "../cloud/publicConfig.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { BUILD_MIGRATION_HEAD } from "../persistence/databaseMigrationHead.ts";
@@ -90,6 +92,9 @@ const askOrtresd = Effect.gen(function* () {
     stateDir: config.stateDir,
     secretsDir: config.secretsDir,
     settingsPath: config.settingsPath,
+    hostedAppUrl: yield* hostedAppUrlConfig.pipe(
+      Effect.orElseSucceed(() => DEFAULT_HOSTED_APP_URL),
+    ),
     desktopBootstrapToken: config.desktopBootstrapToken ?? null,
     desktopBootstrapSecret: config.desktopBootstrapSecret ?? null,
   }).pipe(Effect.timeout("30 seconds"), Effect.orDie);

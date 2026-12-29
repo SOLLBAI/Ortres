@@ -59,15 +59,18 @@ model.
   picks its own modes, so only a caller at the broadest mode a thread may run in here (full access,
   or an administrator's ceiling below it) can start or change runs, change what workflows store, or
   read webhook paths. Narrower callers can still read runs.
-- **While ortresd runs the threads, it answers part of `/mcp`, and Node still checks every
-  credential.** ortresd holds no copy of one: it asks Node whose each request is, and hands over any
-  request it does not know how to read, so there is one place that refuses. A tool that moves to
+- **While ortresd runs the threads, it answers part of `/mcp`, and the owner of a credential checks
+  it.** An agent's thread credential lives in Node, so ortresd asks Node whose the request is. A
+  client's belongs to whichever process owns sign-in: when that is ortresd, it checks and refuses
+  the client itself, and Node asks it about the requests ortresd hands over. A tool that moves to
   ortresd must bring its access rule along.
 - **One process owns sign-in for a whole run.** That process alone writes the auth tables, the
   signing key, and the DPoP replay markers. When it is ortresd, Node keeps no copy of a session or a
   key: it asks for every check and change, never asks twice, and refuses the client when no usable
   answer comes. Each live Node socket waits on ortresd for its session to end, so losing that
   connection closes them all; a revocation could no longer reach them.
+  Node still reads the key of MCP client ids: only it knows the Ortres Connect tunnel's name, so it
+  answers a sign-in that the hosted app may approve.
 - **A project's worktree layout commands run only as a person approved them.** The commands come
   from the project folder's `t3.json` and run as the server's OS user, so each runs only after a
   client session holding `terminal:operate` approved its exact text for that project.

@@ -24,8 +24,10 @@ import {
 import { hostTokenFlow } from "./host-token-flow.mjs";
 import { liveFlows } from "./live-flows.mjs";
 import { authDpopFlow } from "./auth-dpop-flow.mjs";
+import { authCrashFlow } from "./auth-crash-flow.mjs";
 import { authPairingFlow } from "./auth-pairing-flow.mjs";
 import { authRevocationFlow } from "./auth-revocation-flow.mjs";
+import { authServerFlow } from "./auth-server-flow.mjs";
 import { mcpEndpointFlow } from "./mcp-endpoint-flow.mjs";
 import { mcpEnvironmentToolsFlow } from "./mcp-environment-tools-flow.mjs";
 import { mcpFlow } from "./mcp-flow.mjs";
@@ -68,6 +70,8 @@ const flows = [
   authPairingFlow,
   authRevocationFlow,
   authDpopFlow,
+  authServerFlow,
+  authCrashFlow,
   scheduledFlow,
   serviceUpdateFlow,
   desktopUpdateFlow,
@@ -93,6 +97,7 @@ function parseArgs(argv) {
     verbose: false,
     keep: false,
     rustOrchestrator: false,
+    rustAuth: false,
     out: undefined,
     startupTimeoutMs: 60_000,
   };
@@ -121,6 +126,8 @@ function parseArgs(argv) {
       options.verbose = true;
     } else if (arg === "--rust-orchestrator") {
       options.rustOrchestrator = true;
+    } else if (arg === "--rust-auth") {
+      options.rustAuth = true;
     } else if (arg === "--keep") {
       options.keep = true;
     } else if (arg === "--help" || arg === "-h") {
@@ -239,6 +246,7 @@ async function runBackend(backendName, options, flowList) {
     startBackend({
       backend: backendName === THREADS_BACKEND ? "ortresd" : backendName,
       rustOrchestrator: options.rustOrchestrator || backendName === THREADS_BACKEND,
+      rustAuth: options.rustAuth,
       repoRoot,
       ortresdPath,
       verbose: options.verbose,
@@ -312,6 +320,7 @@ async function main() {
         "  --part 1/2                    Run only this part of the flows",
         "  --out <file>                  Write the normalized results as JSON",
         "  --rust-orchestrator           Let ortresd run the threads of all flows, or fail",
+        "  --rust-auth                   Let ortresd sign clients in, or fail",
         "  --verbose                     Print server logs and stack traces",
         "  --keep                        Keep temporary data directories",
       ].join("\n"),
@@ -322,6 +331,9 @@ async function main() {
     throw new Error(
       `--backend must be both, node, ortresd, t3, or desktop (got ${options.backend})`,
     );
+  }
+  if (options.rustAuth && options.backend === "node") {
+    throw new Error("--rust-auth needs a backend with ortresd: Node alone would prove nothing");
   }
   // Every nth flow, as slow ones of a kind are listed together.
   const flowList = selectedFlows(options.flows).filter(

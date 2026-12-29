@@ -615,7 +615,7 @@ export const mcpTeamToolsFlow = {
       });
 
       for (const access of ["full-access", "read-only"]) {
-        const authorization = mintClient(repoRoot, server.home, access);
+        const authorization = await mintClient(repoRoot, server, access);
         const outside = await sessionOf(new URL("/mcp", server.origin).href, authorization);
         const at = `outside.${access}`;
         await outside.names(`${at}.tools`);

@@ -88,6 +88,7 @@ pub async fn handle(
     match owner::answering(parts.uri.path()) {
         Answering::Node => {}
         Answering::Nobody => return status(StatusCode::SERVICE_UNAVAILABLE),
+        Answering::Ortresd(routes) if routes.leaves_to_node(&parts, peer.ip()) => {}
         Answering::Ortresd(routes) => return routes.serve(parts, body, peer.ip()).await,
     }
     if let Some(assets) = &state.assets
@@ -107,7 +108,9 @@ pub async fn handle(
             let state = Arc::clone(&to_node);
             Box::pin(async move { forward(&state, peer.ip(), parts, body).await })
         };
-        return state.mcp.serve(peer.ip(), parts, body, &forward).await;
+        let sign_in = owner::sign_in();
+        let served = state.mcp.serve(&sign_in, peer.ip(), parts, body, &forward);
+        return served.await;
     }
     forward(&state, peer.ip(), parts, body).await
 }

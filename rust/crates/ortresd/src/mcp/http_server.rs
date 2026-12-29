@@ -1,7 +1,8 @@
 //! `/mcp` while this process runs the threads. Who opened a session owns it (`sessions`): one that
 //! was opened here is refused, cancelled and ended here, and what this process cannot answer goes
 //! on in a session of its own in Node. A session it does not know is Node's, or nobody's. Node
-//! checks the credential of every request and words that refusal.
+//! checks the credential of every request and words that refusal, except of a client's while
+//! ortresd owns sign-in (`caller`).
 
 use std::borrow::Cow;
 use std::net::IpAddr;
@@ -22,7 +23,7 @@ use ortres_store::tool_output_attachments::HTML_RENDER_TOOL_NAME;
 use serde_json::{Map, Value, json};
 use tokio::time::timeout;
 
-use super::caller;
+use super::caller::{Caller, identify};
 use super::mcp_invocation_context::{LINK_EXPIRES_AT_HEADER, McpInvocationScope};
 use super::mcp_server_instructions::{server_instructions_for, with_server_instructions};
 use super::messages::{
@@ -34,6 +35,7 @@ use super::tool_handler::{McpHost, ToolCall, ToolHandler, ToolOutcome};
 use super::tool_listing::{self, AdvertisedTool};
 use super::tool_table;
 use crate::assets::asset_route::encoded_body;
+use crate::auth::owner::Answering;
 use crate::mcp_tools::TOOL_SEARCH;
 use crate::proxy::status;
 
@@ -322,6 +324,7 @@ impl McpEndpoint {
     /// Answers a request to [`PATH`].
     pub async fn serve(
         &self,
+        sign_in: &Answering,
         peer: IpAddr,
         parts: Parts,
         body: Body,
@@ -342,8 +345,13 @@ impl McpEndpoint {
         if parts.headers.contains_key("origin") {
             return status(StatusCode::FORBIDDEN);
         }
+        let caller = match identify(sign_in, peer, &parts).await {
+            Ok(caller) => caller,
+            Err(refusal) => return *refusal,
+        };
+        let caller = &caller;
         if parts.method != Method::POST && parts.method != Method::DELETE {
-            let Some(scope) = self.caller(peer, &parts).await else {
+            let Some(scope) = self.scope(caller, &parts).await else {
                 return forward(parts, body).await;
             };
             let mut response = refuse(StatusCode::METHOD_NOT_ALLOWED, &scope);
@@ -355,11 +363,11 @@ impl McpEndpoint {
             return forward(parts, body).await;
         }
         if parts.method == Method::DELETE {
-            return self.end(peer, session, parts, body, forward).await;
+            return self.end(caller, session, parts, body, forward).await;
         }
         match judge(&parts.headers) {
             Judged::Unusual => to_node(session.as_deref(), parts, body, forward).await,
-            Judged::Refused(code) => match self.caller(peer, &parts).await {
+            Judged::Refused(code) => match self.scope(caller, &parts).await {
                 Some(scope) => refuse(code, &scope),
                 None => to_node(session.as_deref(), parts, body, forward).await,
             },
@@ -369,24 +377,24 @@ impl McpEndpoint {
                     Ok(Err(_)) => return status(StatusCode::BAD_REQUEST),
                     Err(_) => return status(StatusCode::REQUEST_TIMEOUT),
                 };
-                self.message(peer, session, parts, body, forward).await
+                self.message(caller, session, parts, body, forward).await
             }
         }
     }
 
-    async fn caller(&self, peer: IpAddr, parts: &Parts) -> Option<McpInvocationScope> {
-        caller::ask(&self.host.node, &parts.method, &parts.headers, peer).await
+    async fn scope(&self, caller: &Caller, parts: &Parts) -> Option<McpInvocationScope> {
+        caller.scope(&self.host.node, parts).await
     }
 
     async fn end(
         &self,
-        peer: IpAddr,
+        caller: &Caller,
         session: Option<Arc<Session>>,
         mut parts: Parts,
         body: Body,
         forward: &Forward,
     ) -> Response<Body> {
-        let Some(scope) = self.caller(peer, &parts).await else {
+        let Some(scope) = self.scope(caller, &parts).await else {
             return forward(parts, body).await;
         };
         let agreed = !parts.headers.contains_key(VERSION_HEADER)
@@ -406,7 +414,7 @@ impl McpEndpoint {
 
     async fn message(
         &self,
-        peer: IpAddr,
+        caller: &Caller,
         session: Option<Arc<Session>>,
         parts: Parts,
         body: Bytes,
@@ -422,7 +430,7 @@ impl McpEndpoint {
             Admission::Accepted => {}
             Admission::Node => return to_node(own, parts, Body::from(body), forward).await,
             Admission::Refused(refusal) => {
-                let Some(scope) = self.caller(peer, &parts).await else {
+                let Some(scope) = self.scope(caller, &parts).await else {
                     return to_node(own, parts, Body::from(body), forward).await;
                 };
                 let Some(text) = refusal.body else {
@@ -441,17 +449,17 @@ impl McpEndpoint {
                 },
                 None,
             ) if body.len() <= MAX_INITIALIZE_BYTES => {
-                self.open(peer, &id, parts, body, forward).await
+                self.open(caller, &id, parts, body, forward).await
             }
             (Message::Request { id, asked }, Some(own)) => {
-                self.request(peer, own, (id, asked), parts, body, forward)
+                self.request(caller, own, (id, asked), parts, body, forward)
                     .await
             }
             (
                 message @ (Message::Cancelled(_) | Message::Notification | Message::Response),
                 Some(own),
             ) => {
-                self.notified(peer, own, message, parts, body, forward)
+                self.notified(caller, own, message, parts, body, forward)
                     .await
             }
             _ => to_node(own, parts, Body::from(body), forward).await,
@@ -460,13 +468,13 @@ impl McpEndpoint {
 
     async fn open(
         &self,
-        peer: IpAddr,
+        caller: &Caller,
         id: &str,
         parts: Parts,
         body: Bytes,
         forward: &Forward,
     ) -> Response<Body> {
-        let Some(scope) = self.caller(peer, &parts).await else {
+        let Some(scope) = self.scope(caller, &parts).await else {
             return forward(parts, Body::from(body)).await;
         };
         let result = json!({
@@ -489,14 +497,14 @@ impl McpEndpoint {
     /// Takes a message that asks for no answer.
     async fn notified(
         &self,
-        peer: IpAddr,
+        caller: &Caller,
         session: &Session,
         message: Message,
         parts: Parts,
         body: Bytes,
         forward: &Forward,
     ) -> Response<Body> {
-        let Some(scope) = self.caller(peer, &parts).await else {
+        let Some(scope) = self.scope(caller, &parts).await else {
             return to_node(Some(session), parts, Body::from(body), forward).await;
         };
         // One that is not running here can be a long one, which Node got unread.
@@ -515,7 +523,7 @@ impl McpEndpoint {
 
     async fn request(
         &self,
-        peer: IpAddr,
+        caller: &Caller,
         session: &Session,
         (id, asked): (String, Option<Asked>),
         parts: Parts,
@@ -531,7 +539,7 @@ impl McpEndpoint {
         let expires_at = OnceLock::new();
         let work = async {
             let said = match asked {
-                Some(asked) => self.answer(peer, &parts, asked, &expires_at).await,
+                Some(asked) => self.answer(caller, &parts, asked, &expires_at).await,
                 None => None,
             };
             match said {
@@ -563,12 +571,12 @@ impl McpEndpoint {
     /// `None` leaves the request to Node.
     async fn answer(
         &self,
-        peer: IpAddr,
+        caller: &Caller,
         parts: &Parts,
         asked: Asked,
         expires_at: &OnceLock<i64>,
     ) -> Option<Said> {
-        let scope = Arc::new(self.caller(peer, parts).await?);
+        let scope = Arc::new(self.scope(caller, parts).await?);
         if let Some(at) = link_expires_at(&scope) {
             let _ = expires_at.set(at);
         }
@@ -715,7 +723,7 @@ async fn respond(answer: Answer, accept_encoding: Option<&str>) -> Response<Body
 }
 
 /// `streamed`: an event stream, else JSON.
-async fn write(
+pub(super) async fn write(
     code: StatusCode,
     text: Vec<u8>,
     streamed: bool,

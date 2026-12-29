@@ -1,14 +1,14 @@
 #![allow(dead_code)]
 
-//! The routes of `apps/server/src/auth/http.ts` on the ported services, for when ortresd owns
-//! sign-in (`auth/owner.rs`). A request that Node would judge in a way this cannot copy is
+//! The routes of `apps/server/src/auth/http.ts`, and those of [`mcp`], on the ported services,
+//! for when ortresd owns sign-in (`auth/owner.rs`). A request that Node would judge in a way this cannot copy is
 //! refused here, never forwarded: two processes must not both read one credential.
 //!
 //! Requests, forms and replies hold credentials, so nothing here has a `Debug` and only fixed
 //! names are logged.
 
 use std::net::IpAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::body::{Body, to_bytes};
@@ -57,30 +57,62 @@ const DEVICE_TYPES: [&str; 5] = ["desktop", "mobile", "tablet", "bot", "unknown"
 const RETIRED_SCOPE: &str = "review:write";
 const TRANSPORT_REFUSAL: &str = "This host only accepts remote connections over private end-to-end-encrypted transports (Tailscale or SSH). Connect over one of those, or change the policy on the host.";
 
+mod mcp;
+mod mcp_oauth;
+
+pub use mcp::{McpRefusal, McpSignIn};
+
 /// The host's `remoteTransportPolicy`, read for each request. `None` when only Node could say.
 pub type TransportPolicySource = Arc<dyn Fn() -> Option<RemoteTransportPolicy> + Send + Sync>;
 
 /// Text that strict JSON rejects is `None`, as Node also reads JSON with comments.
 pub fn transport_policy_in(settings_path: PathBuf) -> TransportPolicySource {
-    Arc::new(move || {
-        let raw = match std::fs::read(&settings_path) {
-            Ok(raw) => raw,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Some(RemoteTransportPolicy::Any);
-            }
-            Err(_) => return None,
-        };
-        let settings: Value = serde_json::from_slice(&raw).ok()?;
-        match settings.as_object()?.get("remoteTransportPolicy") {
+    Arc::new(
+        move || match read_settings(&settings_path)?.get("remoteTransportPolicy") {
             None => Some(RemoteTransportPolicy::Any),
             Some(policy) => RemoteTransportPolicy::parse(policy.as_str()?),
+        },
+    )
+}
+
+/// Settings that are off by default.
+#[derive(Clone, Copy, Default)]
+pub struct Switches {
+    pub linked_environments: bool,
+    pub workflows: bool,
+}
+
+/// Read for each request.
+pub type SwitchSource = Arc<dyn Fn() -> Switches + Send + Sync>;
+
+/// A file that cannot be read has everything off.
+pub fn switches_in(settings_path: PathBuf) -> SwitchSource {
+    Arc::new(move || {
+        let settings = read_settings(&settings_path).unwrap_or_default();
+        let is_on = |name: &str| settings.get(name) == Some(&Value::Bool(true));
+        Switches {
+            linked_environments: is_on("linkedEnvironmentsEnabled"),
+            workflows: is_on("workflowsEnabled"),
         }
     })
+}
+
+/// A missing file holds no settings.
+fn read_settings(path: &Path) -> Option<Map<String, Value>> {
+    match std::fs::read(path) {
+        Ok(raw) => serde_json::from_slice(&raw).ok(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(Map::new()),
+        Err(_) => None,
+    }
 }
 
 /// Whether Node could route `path` to one of these routes once a proxy or router has decoded and
 /// normalized it. Wider than [`Route::of`] on purpose: what only this accepts is refused.
 pub fn covers(path: &str) -> bool {
+    // Other spellings of these stay with Node, whose answer holds nothing of its own.
+    if mcp::DOCUMENTS.contains(&path) {
+        return true;
+    }
     let decoded = percent_decode(path, false)
         .to_ascii_lowercase()
         .replace('\\', "/");
@@ -96,7 +128,9 @@ pub fn covers(path: &str) -> bool {
     }
     matches!(
         segments.as_slice(),
-        ["api", "auth", ..] | ["oauth", "token", ..]
+        ["api", "auth", ..]
+            | ["api", "peer-link", "client-pairing", ..]
+            | ["oauth", "token" | "mcp", ..]
     )
 }
 
@@ -147,11 +181,15 @@ enum Route {
     RevokeOtherClients,
     ApproveConnectDevice,
     RevokeConnectDevice,
+    Mcp(mcp::McpRoute),
 }
 
 impl Route {
     /// Only the exact spelling of a route.
     fn of(method: &Method, path: &str) -> Option<Self> {
+        if let Some(route) = mcp::McpRoute::of(method, path) {
+            return Some(Self::Mcp(route));
+        }
         if path == "/api/auth/session" {
             // Effect answers HEAD with the GET route, and hyper leaves out the body.
             return (method == Method::GET || method == Method::HEAD).then_some(Self::Session);
@@ -186,6 +224,7 @@ enum Content {
     Empty,
     Json(Vec<u8>),
     Text(String),
+    Html(String),
 }
 
 #[derive(Default)]
@@ -195,6 +234,7 @@ struct Reply {
     no_store: bool,
     dpop_challenge: bool,
     cookies: Vec<HeaderValue>,
+    more: Vec<(HeaderName, HeaderValue)>,
 }
 
 /// Both sides are sent to the client; the error side only ends the handler early.
@@ -224,6 +264,7 @@ impl Reply {
             Content::Empty => (None, Body::empty()),
             Content::Json(body) => (Some(JSON_TYPE), Body::from(body)),
             Content::Text(body) => (Some("text/plain"), Body::from(body)),
+            Content::Html(body) => (Some("text/html; charset=utf-8"), Body::from(body)),
         };
         let mut response = Response::new(body);
         *response.status_mut() = self.status;
@@ -245,6 +286,9 @@ impl Reply {
         }
         for cookie in self.cookies {
             headers.append(header::SET_COOKIE, cookie);
+        }
+        for (name, value) in self.more {
+            headers.insert(name, value);
         }
         response
     }
@@ -420,6 +464,11 @@ impl Call {
                 ..Reply::default()
             }));
         }
+        Self::unlabelled_text(body).await
+    }
+
+    /// A body whose content type does not matter.
+    async fn unlabelled_text(body: Body) -> Result<String, Box<Reply>> {
         let body = to_bytes(body, MAX_BODY_BYTES)
             .await
             .map_err(|_| Reply::empty(StatusCode::PAYLOAD_TOO_LARGE))?;
@@ -630,13 +679,19 @@ fn cookie_failed() -> Box<Reply> {
 pub struct AuthRoutes {
     auth: EnvironmentAuth,
     transport_policy: TransportPolicySource,
+    mcp: McpSignIn,
 }
 
 impl AuthRoutes {
-    pub fn new(auth: EnvironmentAuth, transport_policy: TransportPolicySource) -> Self {
+    pub fn new(
+        auth: EnvironmentAuth,
+        transport_policy: TransportPolicySource,
+        mcp: McpSignIn,
+    ) -> Self {
         Self {
             auth,
             transport_policy,
+            mcp,
         }
     }
 
@@ -670,6 +725,7 @@ impl AuthRoutes {
             Route::Session => self.session(&call).await,
             Route::BrowserSession => self.browser_session(&call, body).await,
             Route::Token => self.token(&call, body).await,
+            Route::Mcp(route) => self.mcp_route(route, &call, body).await,
             _ => {
                 let session = self.authenticate(&call).await?;
                 self.authenticated(route, &call, body, &session).await
@@ -868,7 +924,7 @@ impl AuthRoutes {
         let auth = &self.auth;
         let id = &session.session_id;
         let answer = match route {
-            Route::Session | Route::BrowserSession | Route::Token => {
+            Route::Session | Route::BrowserSession | Route::Token | Route::Mcp(_) => {
                 return Err(Reply::empty(StatusCode::NOT_FOUND));
             }
             Route::Ticket => return self.ticket(session, None),
@@ -1001,4 +1057,4 @@ fn refused_session(request: &Value, error: &ServerAuthCredentialError) -> Box<Re
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #[path = "http_routes_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -138,6 +138,7 @@ struct Got {
 
 struct Door {
     endpoint: McpEndpoint,
+    sign_in: Answering,
     folder: TempDir,
     /// Node answers who a caller is once per permit, while there is one of these.
     held: Arc<Mutex<Option<Arc<Notify>>>>,
@@ -180,6 +181,7 @@ impl Door {
         let state_dir = folder.path().to_str().unwrap().to_owned();
         Self {
             endpoint: McpEndpoint::new(McpHost::new(&node, state_dir)),
+            sign_in: Answering::Node,
             folder,
             held,
             got: Arc::default(),
@@ -204,7 +206,10 @@ impl Door {
         let request = request.body(Body::from(body.to_owned())).unwrap();
         let (parts, body) = request.into_parts();
         let peer = IpAddr::V4(Ipv4Addr::LOCALHOST);
-        self.endpoint.serve(peer, parts, body, forward).await
+        let served = self
+            .endpoint
+            .serve(&self.sign_in, peer, parts, body, forward);
+        served.await
     }
 
     /// What a client gets, and whether Node answered it with `node`.
@@ -396,6 +401,46 @@ fn call(id: Value, tool: &str, arguments: Value) -> Value {
 
 fn search(id: Value, query: &str) -> Value {
     call(id, TOOL_SEARCH, json!({ "query": query }))
+}
+
+#[tokio::test]
+async fn serves_a_client_that_signed_in_here_without_asking_node() {
+    use crate::auth::environment_auth::IssueMcpClientSessionInput;
+    use crate::auth::environment_auth::http_routes::tests::server;
+    use crate::auth::pairing_grant_store::AuthMcpClientAccess;
+
+    let routes = server().await.routes;
+    let session = IssueMcpClientSessionInput {
+        label: "Scenario".to_owned(),
+        access: AuthMcpClientAccess::FullAccess,
+        peer_link: false,
+        client: json!({}),
+        approved_at_revocation_count: None,
+    };
+    let session = routes.auth().issue_mcp_client_session(session).await;
+    let session = session.unwrap();
+    let mut door = Door::new();
+    let routes = Arc::new(routes);
+    door.sign_in = Answering::Ortresd(Arc::clone(&routes));
+    let bearer = format!("Bearer {}", session.token.value());
+    let headers = [
+        &PLAIN[..],
+        &[("host", "localhost"), ("authorization", bearer.as_str())],
+    ]
+    .concat();
+    let (opened, forwarded) = door.send(Method::POST, &headers, OPEN, &unasked()).await;
+    assert_eq!((opened.status, forwarded), (200, false));
+
+    assert!(
+        routes
+            .auth()
+            .revoke_mcp_client_token(session.token.value())
+            .await
+            .unwrap()
+    );
+    let (refused, forwarded) = door.send(Method::POST, &headers, OPEN, &unasked()).await;
+    assert_eq!((refused.status, forwarded), (401, false));
+    assert!(refused.headers["www-authenticate"].contains("invalid_token"));
 }
 
 #[tokio::test]
