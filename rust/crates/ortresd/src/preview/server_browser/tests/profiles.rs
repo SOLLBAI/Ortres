@@ -98,7 +98,7 @@ async fn an_agent_opens_a_reported_profile_after_a_restart_before_any_client_rep
             let reporter_b = harness.browser.profile_reporter();
             let reporter_c = harness.browser.profile_reporter();
             reporter_a.report(report(&from_a, "profile-work")).await;
-            let saving = harness.inner().save_profiles_lock.lock().await;
+            let saving = harness.inner().profiles.save_lock.lock().await;
             let saving_b = tokio::spawn(reporter_b.report(report(&from_b, "profile-shared")));
             // C's save waits behind B's while the client that reported Work disconnects, as at
             // shutdown.
@@ -171,7 +171,7 @@ async fn a_report_interrupted_while_an_earlier_save_holds_the_lock_is_still_save
         {
             let harness = Harness::start(dir.path(), true).await;
             let reporter = harness.browser.profile_reporter();
-            let saving = harness.inner().save_profiles_lock.lock().await;
+            let saving = harness.inner().profiles.save_lock.lock().await;
             let earlier =
                 tokio::spawn(reporter.report(report(std::slice::from_ref(&work), &work.id)));
             // The client disconnects while its report waits for the save in progress.
@@ -182,7 +182,7 @@ async fn a_report_interrupted_while_an_earlier_save_holds_the_lock_is_still_save
             drop(saving);
             earlier.await.expect("the earlier report is saved");
             // The interrupted report asked for the lock before this does.
-            drop(harness.inner().save_profiles_lock.lock().await);
+            drop(harness.inner().profiles.save_lock.lock().await);
         }
 
         let harness = Harness::start(dir.path(), true).await;

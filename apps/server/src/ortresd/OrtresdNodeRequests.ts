@@ -137,6 +137,7 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "previewCommandStop",
   // It ends by itself, and a user is waiting for the tab to close.
   "previewBeforeClose",
+  "previewClearProfile",
   // ortresd asks these while it holds a workspace lease.
   "storageCleanupSettings",
   "storageCleanupIsLive",

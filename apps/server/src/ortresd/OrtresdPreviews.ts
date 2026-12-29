@@ -1,4 +1,10 @@
-import { type PreviewEvent, PreviewSessionSnapshot } from "@ortres/contracts";
+import {
+  BrowserProfileId,
+  PreviewClearProfileError,
+  type PreviewEvent,
+  type PreviewReportProfilesInput,
+  PreviewSessionSnapshot,
+} from "@ortres/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -8,21 +14,24 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import type * as RpcClientError from "effect/rpc/RpcClientError";
 
 import * as PreviewManager from "../preview/Manager.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
+import type { BrowserProfileCatalog } from "./OrtresdPreviewsRpcs.ts";
 import { wireInput } from "./OrtresdTables.ts";
 
 /**
- * ortresd holds the preview sessions when it started this server. The browser that draws the
- * server's tabs still runs here (ServerBrowser.ts): it follows ortresd's events, reports its pages'
- * status there, and unloads a page before ortresd removes its session.
+ * ortresd holds the preview sessions and the reported profiles when it started this server. The
+ * browser still runs here (ServerBrowser.ts): it follows ortresd's events, reports its pages there,
+ * unloads a page before its session goes, and deletes a cleared profile's data.
  */
 
 type BeforeClose = (snapshots: ReadonlyArray<PreviewSessionSnapshot>) => Effect.Effect<void>;
+type ClearProfile = (profileId: string) => Effect.Effect<void, PreviewClearProfileError>;
 
 /**
  * The preview manager is built above `layerVcs`, where ortresd's requests are served. `layerVcs`
@@ -33,12 +42,16 @@ export class OrtresdPreviews extends Context.Service<
   {
     readonly register: (beforeClose: BeforeClose) => Effect.Effect<void>;
     readonly beforeClose: BeforeClose;
+    readonly registerClearProfile: (clearProfile: ClearProfile) => Effect.Effect<void>;
+    readonly clearProfile: ClearProfile;
   }
 >()("ortres/ortresd/OrtresdPreviews") {}
 
 export const layer = Layer.sync(OrtresdPreviews, () => {
   // Without a manager there is no page to unload.
   let registered: BeforeClose = () => Effect.void;
+  // Until the browser is built ortresd's request fails, and ortresd forwards the client's.
+  let registeredClear: ClearProfile = () => Effect.die(new Error("No server browser yet."));
   return {
     register: Effect.fn("OrtresdPreviews.register")(function* (beforeClose: BeforeClose) {
       yield* Effect.sync(() => {
@@ -48,12 +61,27 @@ export const layer = Layer.sync(OrtresdPreviews, () => {
     beforeClose: Effect.fn("OrtresdPreviews.beforeClose")(function* (snapshots) {
       yield* registered(snapshots);
     }),
+    registerClearProfile: Effect.fn("OrtresdPreviews.registerClearProfile")(function* (
+      clearProfile: ClearProfile,
+    ) {
+      yield* Effect.sync(() => {
+        registeredClear = clearProfile;
+      });
+    }),
+    clearProfile: Effect.fn("OrtresdPreviews.clearProfile")(function* (profileId) {
+      yield* registeredClear(profileId);
+    }),
   };
 });
 
 const decodeBeforeClose = Schema.decodeUnknownEffect(
   Schema.Struct({ snapshots: Schema.Array(PreviewSessionSnapshot) }),
 );
+
+const decodeClearProfile = Schema.decodeUnknownEffect(
+  Schema.Struct({ profileId: BrowserProfileId }),
+);
+const encodeClearError = Schema.encodeEffect(Schema.toCodecJson(PreviewClearProfileError));
 
 export const makeHandlers = Effect.gen(function* () {
   const previews = yield* OrtresdPreviews;
@@ -64,6 +92,20 @@ export const makeHandlers = Effect.gen(function* () {
       const { snapshots } = yield* decodeBeforeClose(payload).pipe(Effect.orDie);
       yield* previews.beforeClose(snapshots);
       return null;
+    }),
+    previewClearProfile: Effect.fn("OrtresdPreviews.previewClearProfile")(function* (
+      payload: unknown,
+    ) {
+      const { profileId } = yield* decodeClearProfile(payload).pipe(Effect.orDie);
+      return yield* previews.clearProfile(profileId).pipe(
+        Effect.as({}),
+        Effect.catch((error) =>
+          encodeClearError(error).pipe(
+            Effect.orDie,
+            Effect.map((encoded) => ({ error: encoded })),
+          ),
+        ),
+      );
     }),
   };
 });
@@ -170,6 +212,76 @@ export const layerManager = Layer.unwrap(
       onNone: () => PreviewManager.layer,
       onSome: () =>
         layerManagerProxy.pipe(
+          Layer.provide(layer),
+          Layer.provide(OrtresdInternal.layerFromConfig),
+        ),
+    }),
+  ),
+);
+
+/** The server browser's link to ortresd, when ortresd started this server. */
+export class OrtresdBrowser extends Context.Service<
+  OrtresdBrowser,
+  {
+    /** One client's reports, which end with its scope. */
+    readonly profileReporter: Effect.Effect<
+      (input: PreviewReportProfilesInput) => Effect.Effect<void>,
+      never,
+      Scope.Scope
+    >;
+    readonly profiles: Effect.Effect<BrowserProfileCatalog>;
+    readonly registerClearProfile: (clearProfile: ClearProfile) => Effect.Effect<void>;
+  }
+>()("ortres/ortresd/OrtresdPreviews/OrtresdBrowser") {}
+
+export const layerBrowserProxy = Layer.effect(
+  OrtresdBrowser,
+  Effect.gen(function* () {
+    const ortresd = yield* OrtresdInternal.OrtresdInternal;
+    const previews = yield* OrtresdPreviews;
+    // A withdrawal must not pass the report before it.
+    const inOrder = yield* Semaphore.make(1);
+    let nextClient = 0;
+    return OrtresdBrowser.of({
+      profileReporter: Effect.acquireRelease(
+        Effect.sync(() => ({ id: nextClient++, reported: false })),
+        (client) =>
+          client.reported
+            ? inOrder
+                .withPermits(1)(ortresd["internal.preview.withdrawProfiles"]({ client: client.id }))
+                .pipe(Effect.ignore({ log: "Warn" }))
+            : Effect.void,
+      ).pipe(
+        Effect.map((client) =>
+          Effect.fn("OrtresdBrowser.reportProfiles")(function* (input) {
+            client.reported = true;
+            yield* inOrder
+              .withPermits(1)(
+                orDie(
+                  ortresd["internal.preview.reportProfiles"]({
+                    client: client.id,
+                    ...wireInput(input),
+                  }),
+                ),
+              )
+              .pipe(Effect.uninterruptible);
+          }),
+        ),
+      ),
+      profiles: Effect.suspend(() => orDie(ortresd["internal.preview.profiles"]())),
+      registerClearProfile: previews.registerClearProfile,
+    });
+  }),
+);
+
+/** `OrtresdBrowser` when ortresd started this server; nothing otherwise. */
+export const layerBrowser = Layer.unwrap(
+  Effect.map(
+    OrtresdInternal.OrtresdInternalConfig,
+    Option.match({
+      onNone: () => Layer.empty,
+      onSome: () =>
+        layerBrowserProxy.pipe(
           Layer.provide(layer),
           Layer.provide(OrtresdInternal.layerFromConfig),
         ),

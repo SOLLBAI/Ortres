@@ -1415,7 +1415,7 @@ pub fn router(
         &scopes,
         state.vcs.node(),
     );
-    let router = preview_sessions::client_routes(router, &scopes);
+    let router = preview_sessions::client_routes(router, &scopes, state.vcs.node());
     let router = client_methods::routes(router, &scopes);
     let router = project_methods::routes(router, &scopes);
     let router = import_session::routes(router, &scopes, state.vcs.node());

@@ -63,6 +63,9 @@ const previewsUnknown = {
   "internal.preview.close": () => Effect.die("Unknown request tag"),
   "internal.preview.list": () => Effect.die("Unknown request tag"),
   "internal.preview.events": () => Stream.die("Unknown request tag"),
+  "internal.preview.reportProfiles": () => Effect.die("Unknown request tag"),
+  "internal.preview.withdrawProfiles": () => Effect.die("Unknown request tag"),
+  "internal.preview.profiles": () => Effect.die("Unknown request tag"),
 };
 
 /** The writes of a fake ortresd that leaves the tables it would own to this server. */
