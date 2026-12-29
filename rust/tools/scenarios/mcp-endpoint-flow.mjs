@@ -275,10 +275,13 @@ export const mcpEndpointFlow = {
         const client = door(outside, mint(access));
         const own = await client.open();
         record(`outside.${access}.initialize`, own.opened);
+        const asked = Date.now();
         record(
           `outside.${access}.list`,
           namesIn(await own.post(request(1, "tools/list"), { "t3-tool-exposure": "deferred" })),
         );
+        // ortresd hands a request over after 10 s without word of its caller: right, but useless.
+        if (Date.now() - asked > 8_000) throw new Error("ortresd was not told who the caller is");
         record(
           `outside.${access}.theme`,
           await own.post(call(2, "t3_theme_read", { themeId: "not-there" })),
