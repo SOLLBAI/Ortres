@@ -2,6 +2,7 @@
 //! opens the same upgrade to it and pipes frames. On the RPC socket (`/ws`),
 //! requests for methods ported to Rust are answered here instead.
 
+use crate::auth::upgrade_shadow::WatchedUpgrade;
 use crate::methods;
 use crate::net::upstream_headers;
 use crate::peer::rpc::SessionClient;
@@ -54,12 +55,16 @@ pub async fn handle(
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_MESSAGE_BYTES))
         .max_frame_size(None);
+    let watched = crate::auth::upgrade_shadow::begin(&parts, peer.ip());
     let (upstream, handshake) =
         match tokio_tungstenite::connect_async_with_config(request, Some(config), false).await {
             Ok(connected) => connected,
             // Node refused the upgrade (auth, protocol version): give the client its answer.
             Err(tokio_tungstenite::tungstenite::Error::Http(refusal)) => {
                 let (head, body) = refusal.into_parts();
+                if let Some(watched) = watched {
+                    watched.refused(head.status.as_u16(), body.as_deref());
+                }
                 let mut response = Response::new(Body::from(body.unwrap_or_default()));
                 *response.status_mut() = head.status;
                 *response.headers_mut() = head.headers;
@@ -90,7 +95,7 @@ pub async fn handle(
     upgrade
         .max_message_size(MAX_MESSAGE_BYTES)
         .max_frame_size(MAX_MESSAGE_BYTES)
-        .on_upgrade(move |client| pipe(client, upstream, mode, state))
+        .on_upgrade(move |client| pipe(client, upstream, mode, state, watched))
 }
 
 fn has_query_param(query: &str, name: &str) -> bool {
@@ -109,7 +114,13 @@ enum Mode {
     },
 }
 
-async fn pipe(mut client: WebSocket, mut upstream: Upstream, mode: Mode, state: Arc<AppState>) {
+async fn pipe(
+    mut client: WebSocket,
+    mut upstream: Upstream,
+    mode: Mode,
+    state: Arc<AppState>,
+    watched: Option<WatchedUpgrade>,
+) {
     let mut local = None;
     let mut calls = Calls::default();
     let mut split_frames = false;
@@ -120,7 +131,7 @@ async fn pipe(mut client: WebSocket, mut upstream: Upstream, mode: Mode, state: 
     } = mode
     {
         // Node writes the session's scopes first on every socket it gets from us.
-        let Some(session) = read_session_frame(&mut upstream).await else {
+        let Some(session) = read_session_frame(&mut upstream, watched).await else {
             let _ = upstream.close(None).await;
             let _ = client.send(AxumMessage::Close(None)).await;
             return;
@@ -217,7 +228,10 @@ async fn pipe(mut client: WebSocket, mut upstream: Upstream, mode: Mode, state: 
     let _ = client.send(AxumMessage::Close(None)).await;
 }
 
-async fn read_session_frame(upstream: &mut Upstream) -> Option<SessionClient> {
+async fn read_session_frame(
+    upstream: &mut Upstream,
+    watched: Option<WatchedUpgrade>,
+) -> Option<SessionClient> {
     let first = tokio::time::timeout(SESSION_FRAME_TIMEOUT, upstream.next()).await;
     let Ok(Some(Ok(UpMessage::Text(text)))) = first else {
         return None;
@@ -230,6 +244,9 @@ async fn read_session_frame(upstream: &mut Upstream) -> Option<SessionClient> {
     let scopes: Option<Vec<String>> = scopes
         .map(|scope| scope.as_str().map(str::to_string))
         .collect();
+    if let Some(watched) = watched {
+        watched.accepted(&value);
+    }
     Some(SessionClient {
         scopes: Arc::new(scopes?),
         id: value["sessionId"].as_str().map(str::to_string),

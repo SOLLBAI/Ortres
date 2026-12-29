@@ -286,7 +286,7 @@ async fn agent_profiles(ports: &Ports, scope: &McpInvocationScope, arguments: &V
     let params = agent_profiles_params(arguments).map_err(|_| Stop::Node)?;
     let environment = params.environment_id.as_deref();
     checked(ports, scope, environment, Access::Reads).await?;
-    let snapshot = ports.agent_profiles().await.ok_or(Stop::Node)?;
+    let snapshot = ports.agent_profiles().await.ok_or_else(unavailable)?;
     let profiles: Vec<Value> = snapshot
         .profiles
         .iter()
@@ -312,7 +312,7 @@ async fn project_list(ports: &Ports, scope: &McpInvocationScope, arguments: &Val
     let page = ports
         .list_page(params.cursor.unwrap_or(0), params.limit.unwrap_or(20))
         .await
-        .map_err(|_| Stop::Node)?;
+        .map_err(|_| unavailable())?;
     let settings = saved_settings(ports).await?;
     let projects = page
         .projects
@@ -329,7 +329,7 @@ async fn project_read(ports: &Ports, scope: &McpInvocationScope, arguments: &Val
     read_caller(scope, ports.as_ref()).await?;
     let project = ports.get_by_id(&params.project_id).await;
     let project = project
-        .map_err(|_| Stop::Node)?
+        .map_err(|_| unavailable())?
         .ok_or_else(|| invalid_request("The project was not found."))?;
     with_saved_project_settings(&saved_settings(ports).await?, &project)
 }

@@ -52,7 +52,7 @@ impl ScheduledTasks for Hosted {
 }
 
 /// `scheduledTaskSummary` for a caller that gets no webhook URL.
-fn summary(task: &Value) -> Value {
+pub fn summary(task: &Value) -> Value {
     let mut summary = json!({
         "scheduledTaskId": task["id"],
         "title": task["title"],
@@ -108,7 +108,7 @@ impl OrchestratorMcpService {
     }
 
     /// `requireScheduledTaskWithinLimits`, over `scheduledTaskRunModes`.
-    async fn require_scheduled_task_within_limits(
+    pub async fn require_scheduled_task_within_limits(
         &self,
         task: &Value,
         limits: ClientModes,

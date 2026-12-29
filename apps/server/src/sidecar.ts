@@ -2,6 +2,7 @@ import type { ServerSelfUpdateCapability } from "@ortres/contracts";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
+import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -112,6 +113,8 @@ export const isSidecarRequest = (
 interface SidecarSession {
   readonly scopes: ReadonlyArray<string>;
   readonly sessionId: string;
+  readonly subject: string;
+  readonly expiresAt?: DateTime.DateTime;
 }
 
 /**
@@ -119,8 +122,8 @@ interface SidecarSession {
  * ortresd reads it to authorize the methods it answers itself and never
  * passes it to the client.
  */
-const sidecarSessionFrame = ({ scopes, sessionId }: SidecarSession): string =>
-  JSON.stringify({ _tag: "OrtresdSession", scopes, sessionId });
+const sidecarSessionFrame = ({ scopes, sessionId, subject, expiresAt }: SidecarSession): string =>
+  JSON.stringify({ _tag: "OrtresdSession", scopes, sessionId, subject, expiresAt });
 
 /**
  * Writes the session frame once the socket opens. A write waits for the open,

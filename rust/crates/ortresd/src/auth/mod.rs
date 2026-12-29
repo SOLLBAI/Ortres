@@ -9,3 +9,4 @@ pub mod node_request;
 pub mod pairing_grant_store;
 pub mod reusable_dev_auth;
 pub mod session_store;
+pub mod upgrade_shadow;

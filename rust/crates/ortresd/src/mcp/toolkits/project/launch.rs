@@ -1,7 +1,7 @@
 //! `t3_thread_launch` of `apps/server/src/mcp/toolkits/project/handlers.ts`.
 //!
-//! A new launch that names a model goes to Node: the checks of that model against its provider
-//! (`OrchestratorMcpService`) are not ported. A replay of an accepted launch needs none.
+//! A model that its provider does not advertise goes to Node, which scans the thread's folder for
+//! more models before it refuses.
 
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
@@ -15,6 +15,7 @@ use ortres_orchestration::thread_launch_service::{
 };
 use ortres_orchestration::thread_management_service::ThreadManagementFailure;
 use ortres_orchestration::thread_message_intake::{ThreadLaunchFailure, ThreadMessageIntakeError};
+use ortres_provider::provider_options::ModelSelection;
 use ortres_shared::js_text::js_trim;
 use ortres_shared::project_settings::{
     ProjectFileBackedSettingKey, resolve_project_file_backed_setting, resolve_project_settings,
@@ -36,6 +37,9 @@ use crate::mcp::mcp_invocation_context::{
     McpInvocationScope, OrchestratorMcpFailure, thread_link_for,
 };
 use crate::mcp::mcp_tool_access::{Access, LinkedStart, RequestedModes};
+use crate::mcp::orchestrator_mcp_service::{
+    OrchestratorMcpError, require_advertised_model, validate_model_options, with_workspace_models,
+};
 use crate::mcp::thread_access::{new_command_id, read_caller, resolve_project_id, unavailable};
 use crate::mcp_attachment_input::McpAttachmentInput;
 use crate::project::project_service::Project;
@@ -332,6 +336,44 @@ async fn check_agent_profile(ports: &Ports, id: &str) -> Result<(), Stop> {
         .map_or(Ok(()), |problem| Err(invalid_request(problem)))
 }
 
+/// `validateSelection`: the model with its options normalized. `may_hand_to_node`: nothing is
+/// written yet, so Node can look for a missing model in the folder's own config.
+async fn validate_selection(
+    ports: &Ports,
+    mut requested: ModelSelection,
+    cwd: &str,
+    may_hand_to_node: bool,
+) -> Result<ModelSelection, Stop> {
+    let providers = with_workspace_models(ports.get_providers().await, Some(cwd));
+    let provider = providers
+        .iter()
+        .find(|provider| provider["instanceId"].as_str() == Some(requested.instance_id.as_str()));
+    let Some(provider) = provider else {
+        return Ok(requested);
+    };
+    let checked = require_advertised_model(provider, &requested.model).and_then(|()| {
+        validate_model_options(provider, &requested.model, requested.options.as_deref())
+    });
+    match checked {
+        Ok(Some(options)) => {
+            requested.options = Some(options);
+            Ok(requested)
+        }
+        Ok(None) => Ok(requested),
+        Err(OrchestratorMcpError::Failure(failure)) => {
+            Err(if may_hand_to_node && failure.code == "model_unavailable" {
+                Stop::Node
+            } else {
+                failure.into()
+            })
+        }
+        Err(error) => {
+            tracing::error!(?error, "a provider's model options cannot be read");
+            Err(unavailable().into())
+        }
+    }
+}
+
 fn launch_failure(error: &ThreadMessageIntakeError) -> Stop {
     let ceiling = |cause: &(dyn std::error::Error + 'static)| {
         let orchestrator = cause
@@ -434,10 +476,7 @@ pub(super) async fn thread_launch(
         .as_ref()
         .map(|shell| shell["modelSelection"].clone());
     let replaying = launched_model.is_some();
-    // Both before the scratch project is made: Node cannot take over after a write.
-    if !replaying && input.model_selection.is_some() {
-        return Err(Stop::Node);
-    }
+    // Before the scratch project is made: Node cannot take over after a write.
     if !ports.has_texts(&json!({ "initialMessage": { "attachments": attachments } })) {
         return Err(Stop::Node);
     }
@@ -487,6 +526,17 @@ pub(super) async fn thread_launch(
         (_, strategy) => strategy,
     };
     let new_project = project.as_ref().filter(|_| !replaying);
+    let validated_model = match (input.model_selection, new_project) {
+        (Some(requested), Some(project)) => {
+            // The thread runs in this folder, whose own provider config can add models.
+            let cwd = match &workspace_strategy {
+                Some(WorkspaceStrategy::ExistingWorktree { worktree_path, .. }) => worktree_path,
+                _ => &project.workspace_root,
+            };
+            Some(validate_selection(ports, requested, cwd, !scratch).await?)
+        }
+        (requested, _) => requested,
+    };
     let project_settings: Option<ServerSettings> = match new_project {
         None => None,
         Some(project) => {
@@ -562,8 +612,7 @@ pub(super) async fn thread_launch(
     // A caller outside a thread has nothing to inherit, so it starts with the project's effective
     // defaults, as the composer does. Its mode stays within the ceiling it was approved with.
     let project_defaults = project_settings.as_ref().filter(|_| caller.is_none());
-    let model_selection = match input.model_selection.as_ref() {
-        // Only a replay gets here with one.
+    let model_selection = match &validated_model {
         Some(model) => Some(encoded(model)?),
         None => match launched_model.or_else(|| {
             caller

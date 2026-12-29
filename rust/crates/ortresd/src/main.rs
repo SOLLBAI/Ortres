@@ -1083,6 +1083,7 @@ async fn serve(
     prepared: &mut Prepared,
 ) -> anyhow::Result<Vec<SocketAddr>> {
     rpc_log::start(std::path::Path::new(&listen.state_dir));
+    auth::upgrade_shadow::start(listen);
     preview::profiles_rpc::start(std::path::Path::new(&listen.state_dir)).await;
     let vcs = prepared.vcs.clone();
     vcs.set_git(listen.git_command.clone());
