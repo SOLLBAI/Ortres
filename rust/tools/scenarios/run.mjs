@@ -29,6 +29,7 @@ import { mcpEndpointFlow } from "./mcp-endpoint-flow.mjs";
 import { mcpEnvironmentToolsFlow } from "./mcp-environment-tools-flow.mjs";
 import { mcpFlow } from "./mcp-flow.mjs";
 import { mcpPreviewToolsFlow } from "./mcp-preview-tools-flow.mjs";
+import { mcpProtocolFlow } from "./mcp-protocol-flow.mjs";
 import { mcpScheduleToolsFlow } from "./mcp-schedule-tools-flow.mjs";
 import { mcpThreadToolsFlow } from "./mcp-thread-tools-flow.mjs";
 import { mcpTeamToolsFlow } from "./mcp-team-tools-flow.mjs";
@@ -55,6 +56,7 @@ const flows = [
   projectDoorsFlow,
   mcpFlow,
   mcpEndpointFlow,
+  mcpProtocolFlow,
   mcpScheduleToolsFlow,
   mcpThreadToolsFlow,
   mcpTeamToolsFlow,

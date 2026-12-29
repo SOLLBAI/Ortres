@@ -69,7 +69,7 @@ pub fn begin(parts: &Parts, peer: IpAddr) -> Option<WatchedUpgrade> {
 }
 
 /// As Effect's `Config.Boolean` reads `ORTRES_RUST_ORCHESTRATOR`.
-fn is_enabled(value: Option<&str>) -> bool {
+pub(super) fn is_enabled(value: Option<&str>) -> bool {
     matches!(value, Some("true" | "yes" | "on" | "1" | "y"))
 }
 

@@ -13,6 +13,7 @@ import {
   noteNodeCalls,
   request,
 } from "./mcp-endpoint-flow.mjs";
+import { wordedHere } from "./mcp-protocol-flow.mjs";
 
 /** Each thread has an agent of its own, so that each says how to reach `/mcp` as itself. */
 const AGENTS = ["manager", "member", "solo", "inbox"];
@@ -242,7 +243,7 @@ export const mcpTeamToolsFlow = {
             record(step, answer);
             const reached = NodeFS.readFileSync(noted, "utf8").includes(`${session.id} ${id} `);
             if (reached) reachedNode += 1;
-            if (takenOver && reached !== node) {
+            if (takenOver && reached !== (node && !wordedHere(raw))) {
               misplaced.push(`${step}: answered by ${reached ? "Node" : "ortresd"}`);
             }
             const message = raw.startsWith("{") ? raw : /^data: (\{.*)$/mu.exec(raw)?.[1];

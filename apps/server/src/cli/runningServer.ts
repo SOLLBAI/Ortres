@@ -11,7 +11,6 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
-import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { createLocalCliMtlsFetch } from "../auth/MtlsServer.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -20,6 +19,7 @@ import {
   clearPersistedServerRuntimeState,
   readLiveServerRuntimeState,
 } from "../serverRuntimeState.ts";
+import * as CliAuth from "./cliAuth.ts";
 
 export class RunningServerUnreachableError extends Schema.TaggedError<RunningServerUnreachableError>()(
   "RunningServerUnreachableError",
@@ -50,7 +50,7 @@ export const serverClient = Effect.fn("RunningServer.serverClient")(function* (
   origin: string,
   scopes: ReadonlyArray<AuthEnvironmentScope>,
 ) {
-  const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
+  const environmentAuth = yield* CliAuth.CliAuth;
   const { mtlsDir } = yield* ServerConfig.ServerConfig;
   const session = yield* Effect.acquireRelease(
     environmentAuth.issueSession({ scopes, subject: "cli", label: "t3 cli", ttl: SESSION_TTL }),

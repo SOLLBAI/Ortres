@@ -116,6 +116,7 @@ import {
 } from "@ortres/contracts";
 
 import { environmentRefreshes, readRepairedEnvironment } from "../os-jank.ts";
+import { OrtresdAuthCalls, OrtresdAuthRpcs } from "./OrtresdAuthRpcs.ts";
 import { OrtresdResourceRpcs } from "./OrtresdResourceRpcs.ts";
 import { OrtresdDatabaseStorageRpcs } from "./OrtresdDatabaseStorageRpcs.ts";
 import { OrtresdDevicesRpcs } from "./OrtresdDevicesRpcs.ts";
@@ -865,7 +866,11 @@ export const OrtresdInternalConfig = Config.all({
   secret: Config.Redacted("ORTRES_SIDECAR_SECRET"),
 }).pipe(Config.option);
 
-const everyGroup: unknown = OrtresdInternalRpcs.merge(OrtresdThreadsRpcs, OrtresdDevicesRpcs);
+const everyGroup: unknown = OrtresdInternalRpcs.merge(
+  OrtresdThreadsRpcs,
+  OrtresdDevicesRpcs,
+  OrtresdAuthRpcs,
+);
 /** All that ortresd serves here, typed as its first group: all in one are too much for TypeScript. */
 export const OrtresdServedRpcs = everyGroup as typeof OrtresdInternalRpcs;
 
@@ -974,6 +979,7 @@ export const layer = (options: {
       return Context.make(OrtresdInternal, client).pipe(
         Context.add(OrtresdThreadCalls, parts as OrtresdThreadCalls["Service"]),
         Context.add(OrtresdDeviceCalls, parts as OrtresdDeviceCalls["Service"]),
+        Context.add(OrtresdAuthCalls, parts as OrtresdAuthCalls["Service"]),
       );
     }),
   ).pipe(
@@ -999,7 +1005,9 @@ export const layerFromConfig = Layer.unwrap(
       onNone: () =>
         Layer.effectContext(
           Effect.die("ortresd did not start this server") as Effect.Effect<
-            Context.Context<OrtresdInternal | OrtresdThreadCalls | OrtresdDeviceCalls>
+            Context.Context<
+              OrtresdInternal | OrtresdThreadCalls | OrtresdDeviceCalls | OrtresdAuthCalls
+            >
           >,
         ),
       onSome: layer,

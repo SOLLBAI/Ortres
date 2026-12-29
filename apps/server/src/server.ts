@@ -153,6 +153,7 @@ import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as OrtresdAcpManagement from "./ortresd/OrtresdAcpManagement.ts";
 import * as OrtresdAcpRegistry from "./ortresd/OrtresdAcpRegistry.ts";
+import * as OrtresdAuth from "./ortresd/OrtresdAuth.ts";
 import * as OrtresdBackgroundPolicy from "./ortresd/OrtresdBackgroundPolicy.ts";
 import * as OrtresdCheckoutGuard from "./ortresd/OrtresdCheckoutGuard.ts";
 import * as OrtresdDatabaseStorage from "./ortresd/OrtresdDatabaseStorage.ts";
@@ -167,6 +168,7 @@ import * as OrtresdResetCredits from "./ortresd/OrtresdResetCredits.ts";
 import * as OrtresdInference from "./ortresd/OrtresdInference.ts";
 import * as OrtresdLocalEngines from "./ortresd/OrtresdLocalEngines.ts";
 import * as OrtresdMcpSessions from "./ortresd/OrtresdMcpSessions.ts";
+import * as OrtresdInternal from "./ortresd/OrtresdInternal.ts";
 import * as OrtresdInstallOwner from "./ortresd/OrtresdInstallOwner.ts";
 import * as OrtresdMcpCallers from "./ortresd/OrtresdMcpCallers.ts";
 import * as OrtresdOrchestration from "./ortresd/OrtresdOrchestration.ts";
@@ -188,6 +190,7 @@ import * as OrtresdProviderRefresh from "./ortresd/OrtresdProviderRefresh.ts";
 import * as OrtresdTerminals from "./ortresd/OrtresdTerminals.ts";
 import * as OrtresdThreadCleanup from "./ortresd/OrtresdThreadCleanup.ts";
 import * as OrtresdThreadCredentials from "./ortresd/OrtresdThreadCredentials.ts";
+import * as OrtresdSignIn from "./ortresd/OrtresdSignIn.ts";
 import * as OrtresdThreadAgents from "./ortresd/OrtresdThreadAgents.ts";
 import * as OrtresdThreadTitles from "./ortresd/OrtresdThreadTitles.ts";
 import * as OrtresdTriage from "./ortresd/OrtresdTriage.ts";
@@ -224,6 +227,7 @@ import {
   decodeRuntimeConfig,
   RELAY_URL_SECRET,
 } from "./cloud/config.ts";
+import * as AuthOwner from "./auth/AuthOwner.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as EnvironmentAuthPolicy from "./auth/EnvironmentAuthPolicy.ts";
 import {
@@ -517,8 +521,13 @@ const layerPlatformServices = DocumentText.layer.pipe(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerSpawner)),
 );
 
-// Settles who owns the threads after the migrations and before anything else can use the database.
-const layerPersistence = OrtresdOrchestration.layerOwner(layerServerSettings).pipe(
+// Settles who owns the threads and sign-in after the migrations and before anything else can use
+// the database.
+const layerPersistence = OrtresdAuth.layerOwner(
+  layerServerSettings,
+  OrtresdInternal.layerFromConfig,
+).pipe(
+  Layer.provideMerge(OrtresdOrchestration.layerOwner(layerServerSettings)),
   Layer.provideMerge(SqlitePersistence.layerConfig),
 );
 
@@ -758,7 +767,7 @@ const layerProjectFaviconResolver = ProjectFaviconResolver.layer.pipe(
 
 const layerServerEnvironment = ServerEnvironment.layer.pipe(Layer.provide(ServerSecretStore.layer));
 
-const layerAuth = EnvironmentAuth.layer.pipe(
+const layerAuth = AuthOwner.layerByOwner(EnvironmentAuth.layer, OrtresdSignIn.layer).pipe(
   Layer.provideMerge(layerPersistence),
   Layer.provide(layerServerEnvironment),
   Layer.provide(ServerSecretStore.layer),
@@ -936,7 +945,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ),
   // Gives ortresd the checks, holds and refreshes around its runtime installs.
   OrtresdInstallation.layerRegister.pipe(Layer.provide(ProviderInstallation.layer)),
-  ReplayMarkers.layer,
+  // ortresd prunes them while it owns sign-in.
+  AuthOwner.layerByOwner(ReplayMarkers.layer, Layer.empty),
 )
   .pipe(
     Layer.provideMerge(layerOrchestrationApplication),

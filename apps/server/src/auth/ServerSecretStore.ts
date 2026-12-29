@@ -165,6 +165,18 @@ export class ServerSecretStore extends Context.Service<
   }
 >()("ortres/auth/ServerSecretStore") {}
 
+const refusedWrites = new Map<string, (name: string) => boolean>();
+
+/**
+ * Every store of `secretsDir` in this process refuses from now on to write or remove the secrets
+ * `isOwnedElsewhere` names, as another process owns them. Not a layer, so that a store built
+ * before that was settled refuses too.
+ */
+export const refuseWrites = (secretsDir: string, isOwnedElsewhere: (name: string) => boolean) =>
+  Effect.sync(() => {
+    refusedWrites.set(secretsDir, isOwnedElsewhere);
+  });
+
 /** Windows does not replace a file while another process, such as another server, reads it. */
 const isHeldOpen = (error: PlatformError.PlatformError) =>
   ["EPERM", "EACCES", "EBUSY"].includes(
@@ -195,6 +207,14 @@ export const make = Effect.gen(function* () {
     /[/\\\0]/.test(name)
       ? Effect.fail(new SecretStoreNameError({ resource: `secret ${JSON.stringify(name)}` }))
       : Effect.succeed(path.join(serverConfig.secretsDir, `${name}.bin`));
+  const resolveWritablePath = <E>(name: string, refused: (cause: Error) => E) =>
+    Effect.suspend((): Effect.Effect<string, SecretStoreNameError | E> =>
+      refusedWrites.get(serverConfig.secretsDir)?.(name) === true
+        ? Effect.fail(refused(new Error("Another process owns this secret.")))
+        : resolveSecretPath(name),
+    );
+  const persistRefused = (name: string) => (cause: Error) =>
+    new SecretStorePersistError({ resource: `secret ${name}`, cause });
   const emptySecretRepair = yield* Semaphore.make(1);
   const isMissingOrNonEmpty = (secret: Option.Option<Uint8Array>) =>
     Option.isNone(secret) || secret.value.byteLength > 0;
@@ -220,7 +240,7 @@ export const make = Effect.gen(function* () {
     );
 
   const set: ServerSecretStore["Service"]["set"] = (name, value) =>
-    resolveSecretPath(name).pipe(
+    resolveWritablePath(name, persistRefused(name)).pipe(
       Effect.flatMap((secretPath) => setAt(name, secretPath, value)),
       Effect.withSpan("ServerSecretStore.set"),
     );
@@ -269,7 +289,9 @@ export const make = Effect.gen(function* () {
   // `link` publishes the fully written temp file under the final name, or fails with
   // AlreadyExists, so a concurrent reader never observes a partially written secret.
   const create: ServerSecretStore["Service"]["create"] = (name, value) =>
-    resolveSecretPath(name).pipe(Effect.flatMap((secretPath) => createAt(name, secretPath, value)));
+    resolveWritablePath(name, persistRefused(name)).pipe(
+      Effect.flatMap((secretPath) => createAt(name, secretPath, value)),
+    );
 
   const createAt = (name: string, secretPath: string, value: Uint8Array) =>
     crypto.uuidV4().pipe(
@@ -361,7 +383,10 @@ export const make = Effect.gen(function* () {
     );
 
   const remove: ServerSecretStore["Service"]["remove"] = (name) =>
-    resolveSecretPath(name).pipe(
+    resolveWritablePath(
+      name,
+      (cause) => new SecretStoreRemoveError({ resource: `secret ${name}`, cause }),
+    ).pipe(
       Effect.flatMap((secretPath) =>
         fileSystem.remove(secretPath).pipe(
           Effect.catch((cause) =>

@@ -19,7 +19,7 @@ NodeHttp.Server.prototype.emit = function (event, request, ...rest) {
         if (method === "tools/call") {
           NodeFS.appendFileSync(
             file,
-            `${request.headers["mcp-session-id"]} ${id} ${params?.name}\n`,
+            `${request.headers["x-ortresd-mcp-session"] ?? request.headers["mcp-session-id"]} ${id} ${params?.name}\n`,
           );
         }
       }

@@ -62,8 +62,10 @@ mod mcp {
     pub mod mcp_session_registry;
     pub mod mcp_tool_access;
     pub mod mcp_webhook_transport;
+    pub mod messages;
     pub mod orchestrator_mcp_service;
     pub mod preview_automation_broker;
+    pub mod sessions;
     pub mod teammate_send;
     pub mod thread_access;
     pub mod thread_metadata_mcp_service;
@@ -999,6 +1001,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
         ended = Box::pin(beside_node(&mut node, &mut prepared)) => ended.map(Some),
         () = stop.next() => Ok(None),
     };
+    auth::cli_channel::close();
     if let Ok(Some(status)) = &ended {
         stop.exit_when_asked_again(terminal_rpc::TERMINALS.stop_now());
         close_agents().await;
@@ -1039,6 +1042,7 @@ async fn run_attach() -> anyhow::Result<()> {
         ended = Box::pin(attach_to_node()) => ended,
         () = stop.next() => Ok(()),
     };
+    auth::cli_channel::close();
     stop.exit_when_asked_again(terminal_rpc::TERMINALS.stop_now());
     ended
 }

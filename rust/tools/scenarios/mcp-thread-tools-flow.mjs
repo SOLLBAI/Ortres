@@ -19,6 +19,7 @@ import {
   noteNodeCalls,
   request,
 } from "./mcp-endpoint-flow.mjs";
+import { wordedHere } from "./mcp-protocol-flow.mjs";
 
 const ANSWERS = { instanceId: "devReplay", model: "multi-turn" };
 const QUESTION = { instanceId: "devReplay", model: "question" };
@@ -119,7 +120,7 @@ export const mcpThreadToolsFlow = {
       const reached =
         NodeFS.existsSync(files.inNode) &&
         NodeFS.readFileSync(files.inNode, "utf8").includes(`${who.session.id} ${id} `);
-      if (node !== "either" && reached !== (takenOver ? node : true)) {
+      if (node !== "either" && reached !== (takenOver ? node && !wordedHere(answer.body) : true)) {
         misplaced.push(`${as ?? name} (${who.name}): answered by ${reached ? "Node" : "ortresd"}`);
       }
       const body = answer.body.startsWith("{") ? JSON.parse(answer.body) : undefined;

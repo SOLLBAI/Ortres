@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
+use futures::stream::BoxStream;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -17,8 +18,8 @@ use super::{AuthScopeResponse, iso, optional_iso, redacted};
 use crate::auth::environment_auth_policy::EnvironmentAuthPolicy;
 use crate::auth::pairing_grant_store::stored_bootstrap_grant::Clock;
 use crate::auth::pairing_grant_store::{
-    AuthMcpClientAccess, BootstrapCredentialError, BootstrapCredentialInternalError,
-    PairingGrantStore,
+    AuthMcpClientAccess, BootstrapCredentialChange, BootstrapCredentialError,
+    BootstrapCredentialInternalError, PairingGrantStore,
 };
 use crate::auth::reusable_dev_auth::ResolvedReusableDevAuth;
 use crate::auth::session_store::{
@@ -663,6 +664,15 @@ pub struct EnvironmentAuth {
 impl EnvironmentAuth {
     pub fn get_descriptor(&self) -> &Value {
         &self.inner.descriptor
+    }
+
+    pub fn sessions(&self) -> &SessionStore {
+        &self.inner.sessions
+    }
+
+    /// Every change of a pairing link or a trusted device from now on.
+    pub fn pairing_link_changes(&self) -> BoxStream<'static, BootstrapCredentialChange> {
+        self.inner.pairing_links.stream_changes()
     }
 
     /// `otherSessionRevocationCount`: how many times "revoke all others" has run since this

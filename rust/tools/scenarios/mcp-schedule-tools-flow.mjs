@@ -11,6 +11,7 @@ import {
   mintClient,
   noteNodeCalls,
 } from "./mcp-endpoint-flow.mjs";
+import { wordedHere } from "./mcp-protocol-flow.mjs";
 
 const ANSWERS = { instanceId: "devReplay", model: "multi-turn" };
 const WAIT_MS = 60_000;
@@ -99,7 +100,7 @@ export const mcpScheduleToolsFlow = {
       const reached =
         NodeFS.existsSync(files.inNode) &&
         NodeFS.readFileSync(files.inNode, "utf8").includes(`${who.session.id} ${id} `);
-      if (reached !== (takenOver ? node : true)) {
+      if (reached !== (takenOver ? node && !wordedHere(answer.body) : true)) {
         misplaced.push(`${as} (${who.name}): answered by ${reached ? "Node" : "ortresd"}`);
       }
       const body = answer.body.startsWith("{") ? JSON.parse(answer.body) : undefined;
