@@ -47,8 +47,8 @@ pub struct ServerParts {
     environment: ServerEnvironment,
     pub auth: Value,
     secrets: Arc<ServerSecretStore>,
-    direct: DirectEndpoints,
-    remote: RemoteOpenTargets,
+    pub direct: DirectEndpoints,
+    pub remote: RemoteOpenTargets,
     /// `os.networkInterfaces()`, as Node last told it.
     interfaces: Arc<Mutex<NetworkInterfacesMap>>,
 }

@@ -45,6 +45,7 @@ import * as OrtresdTerminals from "./OrtresdTerminals.ts";
 import * as OrtresdThreadCleanup from "./OrtresdThreadCleanup.ts";
 import * as OrtresdThreadCredentials from "./OrtresdThreadCredentials.ts";
 import * as OrtresdProviderInstances from "./OrtresdProviderInstances.ts";
+import * as OrtresdProviderRefresh from "./OrtresdProviderRefresh.ts";
 import * as OrtresdThreadAgents from "./OrtresdThreadAgents.ts";
 import * as OrtresdThreadTitles from "./OrtresdThreadTitles.ts";
 import * as OrtresdUsagePlan from "./OrtresdUsagePlan.ts";
@@ -54,7 +55,11 @@ import * as SourceControlBuiltInDrivers from "../sourceControl/builtInDrivers.ts
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerConfig from "../config.ts";
+import * as ServiceLauncherClient from "../cloud/serviceLauncherClient.ts";
+import * as EnvironmentTheme from "../environmentTheme.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as DesktopHostChannel from "../resourceMonitor/DesktopHostChannel.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
@@ -469,10 +474,17 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
               OrtresdThreadAgents.layer,
               OrtresdThreadTitles.layer,
               OrtresdProviderInstances.layer,
+              OrtresdProviderRefresh.layer,
             ),
             Layer.succeed(SourceControlBuiltInDrivers.SourceControlDrivers, []),
             Layer.mock(UsageLimitSources.UsageLimitSources)({}),
-            Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+            Layer.mergeAll(
+              Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+              Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({}),
+              Layer.mock(EnvironmentTheme.EnvironmentThemeService)({}),
+              Layer.mock(ServiceLauncherClient.ServiceLauncherClient)({}),
+              DesktopHostChannel.layerTest(),
+            ),
             Layer.mergeAll(
               Layer.mock(PairingGrantStore.PairingGrantStore)({}),
               Layer.mock(SessionStore.SessionStore)({

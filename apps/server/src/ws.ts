@@ -1,6 +1,4 @@
 import { GitCommandError, OrchestrationDispatchCommandError } from "@ortres/contracts";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
-import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@ortres/shared/FeatureFlags";
 import * as HostProcess from "@ortres/shared/HostProcess";
 import * as Context from "effect/Context";
@@ -185,6 +183,11 @@ import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
+import {
+  machineCatalogDigest,
+  prepareProviderRefresh,
+  runProviderRefresh,
+} from "./provider/providerRefresh.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
@@ -200,7 +203,6 @@ import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as SecretResolver from "@ortres/secret-provider-core/server/SecretResolver";
 import * as ManagedProviders from "./policy/managedProviders.ts";
 import * as ServerSettings from "./serverSettings.ts";
-import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
@@ -499,14 +501,6 @@ function machineCatalogNames(provider: Pick<ServerProvider, "slashCommands" | "s
     skills: provider.skills.map(({ description: _d, shortDescription: _s, ...skill }) => skill),
   };
 }
-
-// Stable across restarts, so a client's cached lists stay current until the catalog changes.
-// It covers the full entries: a changed description or input hint must reach the client too.
-const machineCatalogDigest = (provider: Pick<ServerProvider, "slashCommands" | "skills">) =>
-  NodeCrypto.createHash("sha256")
-    .update(JSON.stringify([provider.slashCommands, provider.skills]))
-    .digest("hex")
-    .slice(0, 16);
 
 // Names, or the digest that stands for them, still change the config when the machine catalog
 // does, so the client refetches its cwd snapshot.
@@ -2634,63 +2628,20 @@ export const layerWsRpc = (
         [WS_METHODS.serverRefreshProviders]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (input) {
-            if (input.modelCatalogOnly === true) {
-              yield* providerRegistry.refreshModelCatalog;
-              return { providers: [] };
-            }
-            if (input.refreshModels) {
-              yield* providerRegistry.invalidateModelCaches({
-                instanceId: input.instanceId,
-                cwd: input.cwd,
-                fresh: input.fresh,
-              });
-            }
-            if (input.reloadSecrets === true && input.instanceId === undefined) {
-              yield* invalidateSettingsSecrets(secretResolver, serverSettings.getSettings);
-            }
+            const refreshServices = {
+              registry: providerRegistry,
+              instances: providerInstances,
+              secrets: secretResolver,
+              settings: serverSettings.getSettings,
+              workspaceScanDirectory: projectService.workspaceScanDirectory,
+            };
+            yield* prepareProviderRefresh(refreshServices, input);
+            if (input.modelCatalogOnly === true) return { providers: [] };
             // Await refresh; RPC scope closure would interrupt a fork before the hub answered.
             if (input.instanceId === undefined) {
               yield* usageLimitSources.refresh;
             }
-            let providers = yield* input.cwd !== undefined && input.instanceId !== undefined
-              ? providerRegistry.refreshWorkspaceSnapshot({
-                  instanceId: input.instanceId,
-                  cwd: input.cwd,
-                  scanCwd: yield* projectService.workspaceScanDirectory(input.cwd),
-                  fresh: input.fresh === true,
-                })
-              : input.reloadSecrets === true
-                ? providerRegistry.reloadSecretsAndRefresh(input.instanceId)
-                : input.instanceId !== undefined
-                  ? providerRegistry.refreshInstance(input.instanceId)
-                  : providerRegistry.refresh();
-            if (input.refreshModels) {
-              const instances = yield* providerInstances.listInstances;
-              for (const instance of instances) {
-                if (
-                  !instance.refreshModels ||
-                  (input.instanceId !== undefined && input.instanceId !== instance.instanceId) ||
-                  !providers.some(
-                    (provider) =>
-                      provider.instanceId === instance.instanceId &&
-                      provider.enabled &&
-                      provider.installed,
-                  )
-                )
-                  continue;
-                yield* instance.refreshModels().pipe(
-                  Effect.mapError(
-                    (error) =>
-                      new ProviderSetupError({
-                        instanceId: instance.instanceId,
-                        operation: "refresh-models",
-                        detail: error.detail,
-                      }),
-                  ),
-                );
-                providers = yield* providerRegistry.refreshInstance(instance.instanceId);
-              }
-            }
+            const providers = yield* runProviderRefresh(refreshServices, input);
             const { instanceId, cwd } = input;
             if (input.omitProviders === true && (instanceId === undefined || cwd === undefined)) {
               return { providers: [] };

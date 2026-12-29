@@ -747,6 +747,140 @@ export const flows = [
     },
   },
   {
+    name: "server-config-stream",
+    async run({ client, backend }, record) {
+      const userdata = NodePath.join(backend.home, "userdata");
+      const call = async (method, payload) =>
+        unwrapExit(await client.request(method, payload), method);
+      // Node makes its identity on the first question, and the first probes end here.
+      await call("server.getConfig", {});
+      const refreshed = await call("server.refreshProviders", {});
+      record(
+        "server.refreshProviders",
+        refreshed.providers.map(({ instanceId, enabled }) => ({ instanceId, enabled })),
+      );
+      record(
+        "server.refreshProviders.omitted",
+        await call("server.refreshProviders", { instanceId: "codex", omitProviders: true }),
+      );
+      const [forCwd] = (
+        await call("server.refreshProviders", {
+          instanceId: "codex",
+          cwd: backend.home,
+          workspaceSnapshotsOnDemand: true,
+          providerCatalogsOnDemand: true,
+          machineCatalog: true,
+          usageLimitsCommand: true,
+        })
+      ).providers;
+      record("server.refreshProviders.cwd", {
+        instanceId: forCwd.instanceId,
+        lists: [forCwd.models, forCwd.slashCommands, forCwd.skills],
+        digest: forCwd.catalogDigest,
+        snapshots: forCwd.workspaceSnapshots.map(({ slashCommands, skills }) => ({
+          slashCommands,
+          skills,
+        })),
+      });
+
+      const seen = [];
+      let wake = () => {};
+      const options = {
+        environmentThemes: true,
+        usageLimitSources: true,
+        usageLimitsCommand: true,
+        workspaceSnapshotsOnDemand: true,
+        providerCatalogsOnDemand: true,
+        providerCatalogDigests: true,
+        providerStatusDeltas: true,
+      };
+      const subscription = client.stream("subscribeServerConfig", options, (event) => {
+        seen.push(event);
+        wake();
+      });
+      const heard = async (what, type, holds = () => true) => {
+        const deadline = Date.now() + 30_000;
+        const matches = (event) => event.type === type && holds(event.payload ?? event.config);
+        while (!seen.some(matches)) {
+          if (Date.now() > deadline) throw new Error(`No subscriber heard of ${what}`);
+          await Promise.race([new Promise((resolve) => (wake = resolve)), sleep(500)]);
+        }
+        return seen.find(matches).payload;
+      };
+      try {
+        await heard("the first themes", "environmentThemesUpdated");
+        const [{ type, config }] = seen;
+        const { providers, serverTime: _t, lastEventLoopStall: _s, ...rest } = config;
+        const { directEndpoints: _d, remoteOpenTargets: _r, auth: _a, ...stable } = rest;
+        const { identityPublicKey: _k, identityPublicKeyFingerprint: _f, ...security } =
+          stable.transportSecurity;
+        record("subscribeServerConfig.first", {
+          type,
+          config: { ...stable, transportSecurity: security },
+          providers: providers.map((provider) => ({
+            instanceId: provider.instanceId,
+            enabled: provider.enabled,
+            digest: provider.catalogDigest,
+            hasSnapshots: "workspaceSnapshots" in provider,
+          })),
+        });
+        record(
+          "subscribeServerConfig.sources",
+          await heard("the usage limit sources", "usageLimitSourcesUpdated"),
+        );
+        await call("server.upsertKeybinding", { key: "mod+shift+y", command: "terminal.toggle" });
+        const isBound = ({ keybindings }) => JSON.stringify(keybindings).includes('"key":"y"');
+        record(
+          "subscribeServerConfig.keybindings",
+          await heard("the keybinding", "keybindingsUpdated", isBound),
+        );
+        NodeFS.mkdirSync(NodePath.join(userdata, "themes"), { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(userdata, "themes", "scenario.json"),
+          JSON.stringify({
+            name: "Scenario",
+            appearance: "dark",
+            canvas: "#101010",
+            accent: "#ff0000",
+          }),
+        );
+        record(
+          "subscribeServerConfig.themes",
+          await heard("the theme", "environmentThemesUpdated", ({ themes }) => themes.length > 0),
+        );
+        await call("server.updateSettings", { patch: { providers: { codex: { enabled: false } } } });
+        const off = ({ providers }) =>
+          providers.some(({ instanceId, enabled }) => instanceId === "codex" && !enabled);
+        const { settings } = await heard(
+          "the setting",
+          "settingsUpdated",
+          (payload) => !payload.settings.providers.codex.enabled,
+        );
+        record("subscribeServerConfig.settings", settings.providers.codex);
+        const delta = await heard("the provider", "providerStatusDeltas", off);
+        record("subscribeServerConfig.delta", {
+          providers: delta.providers.map(({ instanceId, enabled }) => ({ instanceId, enabled })),
+          // Nothing of the others changed.
+          lists: delta.providers
+            .filter(({ instanceId }) => instanceId !== "codex")
+            .some((provider) => provider.models ?? provider.slashCommands ?? provider.skills),
+          keys: Object.keys(delta),
+        });
+      } finally {
+        subscription.interrupt();
+        await call("server.updateSettings", { patch: { providers: { codex: { enabled: true } } } });
+      }
+      if (backend.backend !== "ortresd") return;
+      const log = NodePath.join(userdata, "logs", "ortresd-rpc.ndjson");
+      const left = NodeFS.readFileSync(log, "utf8")
+        .split("\n")
+        .filter((line) => /"m":"(server.refreshProviders|subscribeServerConfig)"/.test(line))
+        .map((line) => JSON.parse(line))
+        .filter(({ o }) => o === "handed_back" || o === "forwarded");
+      if (left.length > 0) throw new Error(`ortresd left work to Node: ${JSON.stringify(left)}`);
+    },
+  },
+  {
     name: "linked-environments",
     async run({ client, repoRoot, startPeer }, record) {
       const call = (method, payload) => client.request(`peerLinks.${method}`, payload);

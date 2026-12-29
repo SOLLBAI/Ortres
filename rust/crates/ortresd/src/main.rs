@@ -548,11 +548,14 @@ mod direct_endpoints;
 #[path = "vcs/remove_empty_directory.rs"]
 mod remove_empty_directory;
 mod server_config_parts;
+mod server_config_stream;
 #[path = "environment/server_environment_label.rs"]
 mod server_environment_label;
 #[path = "environment/server_environment_machine.rs"]
 mod server_environment_machine;
 mod server_get_config;
+mod server_providers;
+mod server_refresh_providers;
 #[path = "environment/stale_while_revalidate.rs"]
 mod stale_while_revalidate;
 mod agent_assets {

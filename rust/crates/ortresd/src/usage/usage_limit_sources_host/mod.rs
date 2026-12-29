@@ -8,7 +8,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use futures::FutureExt as _;
-use futures::stream::{self, StreamExt as _};
+use futures::stream::{self, BoxStream, StreamExt as _};
 use ortres_protocol::server::ChunkStream;
 use ortres_protocol::{Failure, Router};
 use ortres_shared::js_text::js_trim;
@@ -41,6 +41,9 @@ const CHANGES: &str = "internal.usageLimits.changes";
 const READ_SETTINGS: &str = "usageLimitSettings";
 /// How long a call waits for the settings that start the service.
 const START_WAIT: Duration = Duration::from_secs(30);
+
+/// Node waits as long for a refresh (`REFRESH_TIMEOUT` of OrtresdUsageLimits.ts).
+const REFRESH_WAIT: Duration = Duration::from_secs(2 * 60);
 
 pub static USAGE_LIMIT_SOURCES: OnceLock<Arc<UsageLimitSourcesHost>> = OnceLock::new();
 
@@ -138,6 +141,45 @@ impl UsageLimitSourcesHost {
         let started = tokio::time::timeout(START_WAIT, self.when_started()).await;
         let started = started.ok().flatten();
         started.ok_or_else(|| Failure::Die(json!("The usage limit sources have not started")))
+    }
+}
+
+/// The snapshots now, for the other services of this process. Nothing has been read before the
+/// first settings, as in a service that has just started.
+pub fn current_sources() -> Vec<Value> {
+    let service = USAGE_LIMIT_SOURCES.get().and_then(|host| host.current());
+    service.map(|service| service.current()).unwrap_or_default()
+}
+
+/// The snapshots now, then after each change. It never ends.
+pub fn source_changes() -> BoxStream<'static, Vec<Value>> {
+    let changes = match USAGE_LIMIT_SOURCES.get().cloned() {
+        Some(host) => changes(host),
+        None => stream::empty().boxed(),
+    };
+    changes
+        .filter_map(|snapshots| async move {
+            match snapshots.ok()?.into_iter().next()? {
+                Value::Array(snapshots) => Some(snapshots),
+                _ => None,
+            }
+        })
+        .chain(stream::pending())
+        .boxed()
+}
+
+/// Reads every source again. One that does not start or answer in time keeps what it said last.
+pub async fn refresh_sources() {
+    let Some(host) = USAGE_LIMIT_SOURCES.get() else {
+        return;
+    };
+    let refresh = async {
+        if let Ok(service) = host.started().await {
+            service.refresh().await;
+        }
+    };
+    if tokio::time::timeout(REFRESH_WAIT, refresh).await.is_err() {
+        tracing::warn!("the usage limit sources were not read in time");
     }
 }
 

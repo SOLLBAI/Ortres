@@ -902,6 +902,25 @@ export function sameUsageLimitCommandCoverage(
 }
 
 /** Advertise on workspace catalogs too, which replace the global command list. */
+export function withUsageLimitsCommand(provider: ServerProvider): ServerProvider {
+  const commands = (items: readonly ServerProviderSlashCommand[]) => [
+    ...items.filter((command) => command.name !== USAGE_LIMITS_COMMAND.name),
+    USAGE_LIMITS_COMMAND,
+  ];
+  return {
+    ...provider,
+    slashCommands: commands(provider.slashCommands),
+    ...(provider.workspaceSnapshots
+      ? {
+          workspaceSnapshots: provider.workspaceSnapshots.map((snapshot) => ({
+            ...snapshot,
+            slashCommands: commands(snapshot.slashCommands),
+          })),
+        }
+      : {}),
+  };
+}
+
 export function withUsageLimitsCommands(
   providers: readonly ServerProvider[],
   sources: UsageLimitSourceSnapshots,
@@ -913,25 +932,11 @@ export function withUsageLimitsCommands(
   const unreadableSource = sources.some(
     (source) => source.error !== undefined && source.accounts.length === 0,
   );
-  return providers.map((provider) => {
-    if (!unreadableSource && !supportedDrivers.has(provider.driver)) return provider;
-    const commands = (items: readonly ServerProviderSlashCommand[]) => [
-      ...items.filter((command) => command.name !== USAGE_LIMITS_COMMAND.name),
-      USAGE_LIMITS_COMMAND,
-    ];
-    return {
-      ...provider,
-      slashCommands: commands(provider.slashCommands),
-      ...(provider.workspaceSnapshots
-        ? {
-            workspaceSnapshots: provider.workspaceSnapshots.map((snapshot) => ({
-              ...snapshot,
-              slashCommands: commands(snapshot.slashCommands),
-            })),
-          }
-        : {}),
-    };
-  });
+  return providers.map((provider) =>
+    unreadableSource || supportedDrivers.has(provider.driver)
+      ? withUsageLimitsCommand(provider)
+      : provider,
+  );
 }
 
 /** The hubs an instance sends its requests through: those whose address is its endpoint. */
