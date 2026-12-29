@@ -14,7 +14,7 @@ mod provider_target;
 mod read_thread;
 mod task_state;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod thread_control;
 mod timeline;
 mod views;
