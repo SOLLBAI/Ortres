@@ -6,6 +6,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { RpcTest } from "effect/rpc";
 import * as TestClock from "effect/testing/TestClock";
@@ -69,6 +70,8 @@ interface Answer {
   readonly exit: OrtresdInternal.NodeAnswerExit;
 }
 
+const encodeAnswer = Schema.encodeEffect(Schema.toCodecJson(OrtresdInternal.NodeAnswerExit));
+
 /** A stand-in for ortresd: each subscription is a queue the test feeds, and answers queue up. */
 const makeFakeOrtresd = Effect.gen(function* () {
   const subscriptions = yield* Queue.unbounded<Subscription>();
@@ -107,7 +110,13 @@ const makeFakeOrtresd = Effect.gen(function* () {
               return Stream.fromQueue(requests);
             }),
           ),
-        "internal.vcs.answer": (answer) => Queue.offer(answers, answer).pipe(Effect.as(null)),
+        // The test client passes values as they are, where the real one encodes them first.
+        "internal.vcs.answer": (answer) =>
+          encodeAnswer(answer.exit).pipe(
+            Effect.orDie,
+            Effect.andThen(Queue.offer(answers, answer)),
+            Effect.as(null),
+          ),
       }),
     ),
   );
@@ -147,6 +156,19 @@ it.effect("answers each request by id and fails unknown ones", () =>
       assert.strictEqual(answer.exit._tag, "Failure");
       if (answer.exit._tag === "Failure") assert.include(answer.exit.cause[0]?.defect, text);
     }
+  }).pipe(Effect.scoped),
+);
+
+it.effect("fails a request at once whose answer cannot be sent", () =>
+  Effect.gen(function* () {
+    const fake = yield* serving({ gap: () => Effect.succeed({ known: 1, gap: undefined }) });
+    const requests = yield* Queue.take(fake.subscriptions);
+    yield* Queue.offer(requests, { id: 1, tag: "gap", payload: null });
+    const answer = yield* Queue.take(fake.answers);
+    assert.deepStrictEqual(answer, {
+      id: 1,
+      exit: { _tag: "Failure", cause: [{ _tag: "Die", defect: "Error: The answer is not JSON" }] },
+    });
   }).pipe(Effect.scoped),
 );
 
