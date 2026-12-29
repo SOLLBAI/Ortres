@@ -1,7 +1,7 @@
 //! What the task tools ask of the service, and the service as that.
 
-use super::super::access::is_live_caller_shell;
 use super::*;
+use crate::mcp::mcp_tool_access::{Access, check_here};
 
 /// What the task tools ask of the service, so that a test can answer in its place.
 pub(super) trait TaskThreads: Clone + Send + Sync + 'static {
@@ -250,42 +250,9 @@ pub(super) fn outlive<T: Send + 'static>(
 }
 
 impl OrchestratorMcpService {
-    /// `McpToolAccess.actsAsCaller`. Stand-in until Rust has `McpToolAccess`.
+    /// `McpToolAccess.actsAsCaller`.
     pub async fn acts_as_caller(&self, scope: &McpInvocationScope) -> Result<()> {
-        let caller = require_thread_scope(scope, "This tool")?;
-        if scope
-            .client
-            .as_ref()
-            .is_some_and(|client| client.access.as_str() == "read-only")
-        {
-            return Err(failure(
-                "capability_denied",
-                "This tool changes the environment, and this MCP client was approved for read-only access.",
-            ));
-        }
-        let shell = self
-            .threads
-            .get_thread_shell(&caller.thread.thread_id)
-            .await;
-        let shell = shell.map_err(|_| {
-            failure(
-                "orchestration_error",
-                "The operation could not be completed.",
-            )
-        })?;
-        let Some(shell) = shell.filter(|shell| unset(shell, "deletedAt")) else {
-            return Err(failure(
-                "thread_not_found",
-                "The calling thread was not found.",
-            ));
-        };
-        let instance = caller.thread.provider_instance_id.as_str();
-        if !is_live_caller_shell(Some(&shell), Some(instance)) {
-            return Err(failure(
-                "parent_not_active",
-                "The calling provider no longer owns an active thread run.",
-            ));
-        }
+        check_here(&Access::ActsAsCaller, scope, self.threads.as_ref()).await?;
         Ok(())
     }
 }

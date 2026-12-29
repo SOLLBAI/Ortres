@@ -60,9 +60,9 @@ mod mcp {
     pub mod mcp_invocation_context;
     pub mod mcp_server_instructions;
     pub mod mcp_session_registry;
-    pub mod orchestrator_mcp_service;
     pub mod mcp_tool_access;
     pub mod mcp_webhook_transport;
+    pub mod orchestrator_mcp_service;
     pub mod preview_automation_broker;
     pub mod teammate_send;
     pub mod thread_access;

@@ -46,6 +46,7 @@ use super::{
     unset,
 };
 use crate::managed_settings::RuntimeMode;
+use crate::mcp::delegated_task_modes::task_prompt;
 use crate::mcp::mcp_invocation_context::{
     McpInvocationScope, McpThreadInvocationScope, ProviderInteractionMode, require_thread_scope,
 };
@@ -361,17 +362,6 @@ async fn read_remote_task<T: TaskThreads>(
     Ok(result::remote_result(task, status, read.wait_timed_out))
 }
 
-/// `taskPrompt`. Stand-in for `delegated_task_modes`.
-fn task_prompt(input: &DelegateTaskInput) -> String {
-    match input.role.as_deref() {
-        None | Some("general") => input.task.clone(),
-        Some(role) => format!(
-            "Act as the {role} sub-agent for this task.\n\n{}",
-            input.task
-        ),
-    }
-}
-
 /// `userFacingDispatchErrorMessage(error) ?? errorMessage(error)`.
 fn dispatch_message(error: &ThreadManagementFailure) -> String {
     let message = match error {
@@ -474,7 +464,10 @@ async fn plan_delegation<T: TaskThreads>(
     set("parentThreadId", json!(scope.thread.thread_id));
     set("parentRunId", parent_run["id"].clone());
     set("parentNodeId", parent_run["rootNodeId"].clone());
-    set("task", json!(task_prompt(input)));
+    set(
+        "task",
+        json!(task_prompt(&input.task, input.role.as_deref())),
+    );
     if let Some(title) = &input.title {
         set("title", json!(title));
     }
