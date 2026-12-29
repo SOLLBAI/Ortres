@@ -38,15 +38,16 @@ use ortres_store::thread_records::{
 use serde_json::{Map, Value, json};
 
 use self::result::ChildRead;
-use super::access::{modes_of, resolve_interaction_mode, resolve_runtime_mode};
 use super::task_state::{ends_task_wait, is_terminal_task_status};
 use super::{
     McpTarget, OrchestratorMcpError, OrchestratorMcpService, ResolveTarget, ResolvedTarget, Result,
-    failure, field, owned, request_key, stable_command_id, text_of, thread_management_failure,
-    unset,
+    failure, field, modes_of, owned, request_key, stable_command_id, text_of,
+    thread_management_failure, unset,
 };
 use crate::managed_settings::RuntimeMode;
-use crate::mcp::delegated_task_modes::task_prompt;
+use crate::mcp::delegated_task_modes::{
+    TargetModes, resolve_interaction_mode, resolve_runtime_mode, task_prompt,
+};
 use crate::mcp::mcp_invocation_context::{
     McpInvocationScope, McpThreadInvocationScope, ProviderInteractionMode, require_thread_scope,
 };
@@ -441,7 +442,7 @@ async fn plan_delegation<T: TaskThreads>(
         let id = &scope.thread.thread_id;
         OrchestratorMcpError::Defect(format!("Thread {id} has modes this server cannot read."))
     })?;
-    let target_modes = super::access::TargetModes {
+    let target_modes = TargetModes {
         instance_id: text_of(&resolved.model_selection, "instanceId"),
         supported_runtime_modes: resolved.supported_runtime_modes.as_deref(),
     };

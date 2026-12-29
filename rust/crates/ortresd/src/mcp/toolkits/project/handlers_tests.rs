@@ -393,7 +393,9 @@ fn answered(outcome: ToolOutcome) -> Value {
     match outcome {
         ToolOutcome::Success(value) | ToolOutcome::Failure(value) => value,
         ToolOutcome::ToNode => panic!("the call went to Node"),
-        ToolOutcome::Content { .. } | ToolOutcome::Defect => panic!("the call died"),
+        ToolOutcome::Content { .. } | ToolOutcome::ErrorText(_) | ToolOutcome::Defect => {
+            panic!("the call died")
+        }
     }
 }
 
