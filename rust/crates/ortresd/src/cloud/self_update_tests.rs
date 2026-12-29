@@ -16,12 +16,12 @@ use tokio::sync::{Notify, watch};
 use super::*;
 use crate::cloud::pinned_runtime::PinnedRuntimeHttpResponse;
 use crate::cloud::service_launcher_client::{
-    self, HostProcess, SendFuture, ServiceLauncherProcess, ServiceLauncherProcessEvent,
+    self, HostProcess, RequestUpdateError, SendFuture, ServiceLauncherClient,
+    ServiceLauncherProcess, ServiceLauncherProcessEvent,
 };
 use crate::cloud::service_protocol::{SERVICE_LAUNCHER_CONTEXT_ENV, ServiceLauncherChildMessage};
 use crate::desktop_update::desktop_app_update::{self, DesktopUpdateReceiver, DesktopUpdates};
 use crate::process_runner::{ProcessRunError, ProcessRunOutput as RunOutput};
-use crate::resource_monitor::desktop_host_channel::DesktopHostControlError;
 use crate::resource_monitor::desktop_host_channel::record_desktop_host_sample_health::{
     DesktopRuntimeArch, DesktopUpdateRemoteOutcome, DesktopUpdateState, DesktopUpdateStatus,
     DesktopUpdateStatusReport,
@@ -80,6 +80,30 @@ impl ServiceLauncherProcess for FakeLauncher {
     }
 }
 
+impl UpdateLauncher for ServiceLauncherClient {
+    fn protocol(&self) -> Option<u32> {
+        self.protocol.map(|protocol| protocol as u32)
+    }
+
+    fn request_update<'a>(
+        &'a self,
+        target_version: &'a str,
+        db_path: &'a str,
+    ) -> BoxFuture<'a, Result<String, LauncherRefusal>> {
+        async move {
+            let updated = ServiceLauncherClient::request_update(self, target_version, db_path);
+            updated.await.map_err(|error| LauncherRefusal {
+                reason: match &error {
+                    RequestUpdateError::Rejected(rejected) => Some(rejected.reason.clone()),
+                    RequestUpdateError::Client(_) => None,
+                },
+                cause: json!(error.to_string()),
+            })
+        }
+        .boxed()
+    }
+}
+
 /// A desktop app that answers every request with `ready` reports.
 struct FakeDesktop {
     requested: watch::Sender<Option<String>>,
@@ -111,7 +135,7 @@ fn desktop_state(status: DesktopUpdateStatus) -> DesktopUpdateState {
 }
 
 impl DesktopUpdateReceiver for FakeDesktop {
-    fn desktop_updates(&self) -> DesktopUpdates {
+    fn desktop_updates(&self) -> BoxFuture<'_, Result<DesktopUpdates, Value>> {
         assert!(self.ready, "unexpected desktop app update run");
         let mut requested = self.requested.subscribe();
         let changes = stream::once(async move {
@@ -139,17 +163,18 @@ impl DesktopUpdateReceiver for FakeDesktop {
         })
         .flatten()
         .boxed();
-        DesktopUpdates {
+        let updates = DesktopUpdates {
             latest: None,
             changes,
-        }
+        };
+        async { Ok(updates) }.boxed()
     }
 
     fn request_desktop_update<'a>(
         &'a self,
         request_id: &'a str,
         _track_switch: Option<&'a DesktopTrackSwitch>,
-    ) -> BoxFuture<'a, Result<(), DesktopHostControlError>> {
+    ) -> BoxFuture<'a, Result<(), Value>> {
         self.requested.send_replace(Some(request_id.to_owned()));
         async { Ok(()) }.boxed()
     }
@@ -157,14 +182,14 @@ impl DesktopUpdateReceiver for FakeDesktop {
     fn commit_desktop_update<'a>(
         &'a self,
         _request_id: &'a str,
-    ) -> BoxFuture<'a, Result<(), DesktopHostControlError>> {
+    ) -> BoxFuture<'a, Result<(), Value>> {
         async { Ok(()) }.boxed()
     }
 
     fn cancel_desktop_update<'a>(
         &'a self,
         _request_id: &'a str,
-    ) -> BoxFuture<'a, Result<(), DesktopHostControlError>> {
+    ) -> BoxFuture<'a, Result<(), Value>> {
         async { Ok(()) }.boxed()
     }
 }
@@ -361,7 +386,8 @@ fn harness(options: Options) -> Harness {
         policy: options
             .policy
             .map(|policy| serde_json::from_value(policy).expect("policy")),
-        launcher: client,
+        launcher: Box::new(client),
+        install_hold: Arc::new(|| async { Box::new(()) as Box<dyn Any + Send> }.boxed()),
         runner,
         http_client: http_client(
             Arc::clone(&urls),

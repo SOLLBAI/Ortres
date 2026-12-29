@@ -880,6 +880,52 @@ export const flows = [
     },
   },
   {
+    name: "refresh-providers",
+    async run({ client, backend }, record) {
+      const call = async (method, payload) =>
+        unwrapExit(await client.request(method, payload), method);
+      // Node makes its identity on the first question, and the first probes end here.
+      await call("server.getConfig", {});
+      const refreshed = await call("server.refreshProviders", {});
+      record(
+        "server.refreshProviders",
+        refreshed.providers.map(({ instanceId, enabled }) => ({ instanceId, enabled })),
+      );
+      record(
+        "server.refreshProviders.omitted",
+        await call("server.refreshProviders", { instanceId: "codex", omitProviders: true }),
+      );
+      const [forCwd] = (
+        await call("server.refreshProviders", {
+          instanceId: "codex",
+          cwd: backend.home,
+          workspaceSnapshotsOnDemand: true,
+          providerCatalogsOnDemand: true,
+          machineCatalog: true,
+          usageLimitsCommand: true,
+        })
+      ).providers;
+      record("server.refreshProviders.cwd", {
+        instanceId: forCwd.instanceId,
+        lists: [forCwd.models, forCwd.slashCommands, forCwd.skills],
+        digest: forCwd.catalogDigest,
+        snapshots: forCwd.workspaceSnapshots.map(({ slashCommands, skills }) => ({
+          slashCommands,
+          skills,
+        })),
+      });
+
+      if (backend.backend !== "ortresd") return;
+      const log = NodePath.join(backend.home, "userdata", "logs", "ortresd-rpc.ndjson");
+      const left = NodeFS.readFileSync(log, "utf8")
+        .split("\n")
+        .filter((line) => line.includes('"m":"server.refreshProviders"'))
+        .map((line) => JSON.parse(line))
+        .filter(({ o }) => o === "handed_back" || o === "forwarded");
+      if (left.length > 0) throw new Error(`ortresd left work to Node: ${JSON.stringify(left)}`);
+    },
+  },
+  {
     name: "model-servers",
     async run({ client, backend }, record) {
       const port = await reservePort();

@@ -35,6 +35,9 @@ const PINNED_RUNTIME_ARCHIVE_FILE = "t3-runtime-archive";
 // Separate layers share one install lock across this process.
 const pinnedRuntimeInstallLock = Semaphore.makeUnsafe(1);
 
+/** Keeps installs and prunes away while ortresd installs a runtime. */
+export const withPinnedRuntimeInstallLock = pinnedRuntimeInstallLock.withPermit;
+
 export interface PinnedRuntimePaths {
   readonly versionDir: string;
   readonly entryPath: string;

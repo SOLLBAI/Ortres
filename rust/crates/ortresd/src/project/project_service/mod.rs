@@ -102,7 +102,7 @@ pub struct ProjectDeleteInput {
     pub force: Option<bool>,
 }
 
-/// `Project` of `packages/contracts/src/project.ts`.
+/// `Project` of `packages/contracts/src/project.ts`, in its order: agents read it as text.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Project {

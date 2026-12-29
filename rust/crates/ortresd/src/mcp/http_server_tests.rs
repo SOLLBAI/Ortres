@@ -199,14 +199,24 @@ impl Door {
         } else {
             text = String::from_utf8(bytes.to_vec()).unwrap();
         }
-        let folder = self.folder.path().to_str().unwrap();
+        let folder = self.folder.path();
         let headers = parts.headers.iter();
+        // A path stands in JSON, and in JSON inside JSON, where a Windows separator is escaped.
+        for (path, name) in [
+            (folder.join("themes"), "<TMP>/home/userdata/themes"),
+            (folder.to_owned(), "<TMP>/home/userdata"),
+        ] {
+            let path = path.to_str().unwrap();
+            for separator in [r"\\\\", r"\\", r"\"] {
+                text = text.replace(&path.replace('\\', separator), name);
+            }
+        }
         Answered {
             status: parts.status.as_u16(),
             headers: headers
                 .map(|(name, value)| (name.to_string(), value.to_str().unwrap().to_owned()))
                 .collect(),
-            body: text.replace(folder, "<TMP>/home/userdata"),
+            body: text,
         }
     }
 

@@ -166,6 +166,7 @@ mod cloud {
     pub mod environment_keys;
     #[path = "managed_endpoint_runtime/mod.rs"]
     pub mod managed_endpoint_runtime;
+    pub mod node_self_update;
     pub mod npm_release;
     pub mod pinned_runtime;
     #[path = "pinned_runtime/published_archive.rs"]
@@ -612,6 +613,8 @@ mod server_environment_label;
 #[path = "environment/server_environment_machine.rs"]
 mod server_environment_machine;
 mod server_get_config;
+mod server_providers;
+mod server_refresh_providers;
 #[path = "environment/stale_while_revalidate.rs"]
 mod stale_while_revalidate;
 mod agent_assets {

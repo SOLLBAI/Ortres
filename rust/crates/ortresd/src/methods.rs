@@ -280,6 +280,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(crate::server_get_config::SERVER_GET_CONFIG) => {
                         payload.is_some_and(Value::is_object)
                     }
+                    Some(crate::server_refresh_providers::REFRESH_PROVIDERS) => {
+                        payload.is_some_and(crate::server_refresh_providers::is_valid_input)
+                    }
                     Some(crate::subscribe_server_config::SUBSCRIBE_SERVER_CONFIG) => payload
                         .is_some_and(|payload| {
                             crate::subscribe_server_config::Options::read(payload).is_some()
@@ -838,6 +841,7 @@ fn is_device_service_method(tag: &str) -> bool {
 pub fn may_hand_back(tag: &str) -> bool {
     if tag == crate::auth::access_stream::SUBSCRIBE_AUTH_ACCESS
         || tag == crate::server_get_config::SERVER_GET_CONFIG
+        || tag == crate::server_refresh_providers::REFRESH_PROVIDERS
         || tag == crate::subscribe_server_config::SUBSCRIBE_SERVER_CONFIG
         || crate::resource_monitor::resource_monitor::methods::handles(tag)
         || crate::acp_registry_management::handles(tag)
@@ -1459,6 +1463,7 @@ pub fn router(
     });
     let router = crate::server_get_config::routes(router, &scopes, Arc::clone(&caller));
     let router = crate::subscribe_server_config::routes(router, &scopes, caller);
+    let router = crate::server_refresh_providers::routes(router, &scopes, state.vcs.node());
     with_environment_tools(router, &scopes, state)
         .stream(SUBSCRIBE_SERVER_LIFECYCLE, move |_, _| {
             if let Err(failure) = require_scope(&lifecycle_scopes, "orchestration:read") {
