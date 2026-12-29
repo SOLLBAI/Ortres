@@ -35,6 +35,7 @@ use crate::project::project_service::{
     Project, ProjectCreateInput, ProjectDeleteInput, ProjectInvalidError, ProjectPage,
     ProjectServiceError, ProjectUpdateInput,
 };
+use crate::server_settings_codec::default_server_settings;
 use crate::source_control::source_control_repository_service::{
     CloneInput, CloneOptions, CloneRepositoryResult,
 };
@@ -66,14 +67,18 @@ fn model() -> Value {
     json!({ "instanceId": "claudeAgent", "model": "claude-opus" })
 }
 
+fn settings() -> Value {
+    let mut settings = default_server_settings().clone();
+    settings["fallbackModelSelection"] = Value::Null;
+    settings["newWorktreesStartFromOrigin"] = json!(false);
+    settings["defaultThreadEnvMode"] = Value::Null;
+    settings
+}
+
 impl Default for Fake {
     fn default() -> Self {
         Self {
-            settings: json!({
-                "fallbackModelSelection": null,
-                "newWorktreesStartFromOrigin": false,
-                "defaultThreadEnvMode": null,
-            }),
+            settings: settings(),
             workspace_root: "/projects/client-target".to_owned(),
             default_model: Mutex::new(Some(model())),
             providers: Vec::new(),

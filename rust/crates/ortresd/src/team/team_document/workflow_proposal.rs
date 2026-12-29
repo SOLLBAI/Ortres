@@ -868,12 +868,14 @@ mod tests {
 
     #[test]
     fn lets_only_the_manager_return_a_card_a_member_holds() {
-        let mut returned = on_card("t2", "o", 4, "completed");
+        let mut returned = on_card("t2", "o", 4, "failed");
         returned.returned = Some(true);
+        let mut done = on_card("t3", "o", 6, "completed");
+        done.returned = Some(true);
         let mut queued = on_card("q1", "m", 5, "queued");
         queued.queue = serde_json::from_value(json!({ "groupId": "team-1", "key": "later" })).ok();
         let mut doc = base_doc();
-        doc.tasks = vec![on_card("t1", "w", 3, "running"), returned, queued];
+        doc.tasks = vec![on_card("t1", "w", 3, "running"), returned, done, queued];
         let refusal = |member: &str, card: u64| return_refusal(&doc, &group(), member, &[card]);
         assert_eq!(refusal("m", 3), None);
         assert_eq!(
@@ -882,6 +884,7 @@ mod tests {
         );
         assert!(refusal("m", 4).expect("4").contains("already in To do"));
         assert!(refusal("m", 5).expect("5").contains("already in To do"));
+        assert!(refusal("m", 6).expect("6").contains("card #6 is Done"));
         assert!(refusal("m", 8).expect("8").contains("card #8 is not on"));
     }
 
