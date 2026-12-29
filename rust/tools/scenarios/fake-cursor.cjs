@@ -1,8 +1,6 @@
-// Stands in for `@cursor/sdk`. The server and its Cursor worker load this file first
-// (`NODE_OPTIONS`), and it answers their `require` of the SDK. The updates have the shapes of the
-// transcripts recorded for the replay tests. What a turn does follows from the words of the
-// message: "run" runs a command, "wait" stays open until it is stopped, "fail" ends in an error and
-// "crash" ends the worker. Cursor's SDK asks for no approval and puts no question.
+// Stands in for `@cursor/sdk`: the server and its Cursor worker load this file first
+// (`NODE_OPTIONS`), and it answers their `require` of the SDK. The message says what a turn does:
+// "run" a command, "wait" until it is stopped, "fail" in an error or "crash" the worker.
 const NodeCrypto = require("node:crypto");
 const NodeFS = require("node:fs");
 const NodeModule = require("node:module");

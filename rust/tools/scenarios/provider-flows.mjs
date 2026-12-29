@@ -152,12 +152,9 @@ function expectKnown(log) {
 }
 
 /**
- * The same conversation with every agent: a message, a command that is approved, one that is
- * refused, one that is approved for the session and then runs unasked, a question where the agent
- * has one, a stop, a restart, a turn that fails, one in which the agent's process dies, and a
- * restart in the middle of a turn. An agent without `decisions` asks for no approval, so its
- * commands run at once. One that `asksAgain` does so after an approval for the session, and one that
- * is `lostByCrash` starts no turn after the agent's death until the server restarts.
+ * The same conversation with every agent. One without `decisions` asks for no approval, one that
+ * `asksAgain` does so after an approval for the session, and one that is `lostByCrash` starts no
+ * turn after the agent's death until the server restarts.
  */
 function turnsFlow({
   name,

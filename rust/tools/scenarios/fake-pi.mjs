@@ -1,8 +1,6 @@
-// Stands in for `pi --mode rpc` and `omp --mode rpc`. It answers from this file alone, in the
-// shapes of the transcripts recorded for the replay tests, and what a turn does follows from the
-// words of the message: "run" asks for approval the way Ortres's Pi extension does, "ask" puts an
-// extension's question, "wait" stays open until it is stopped, "fail" ends in an error of the
-// model's provider and "crash" ends the process.
+// Stands in for `pi --mode rpc` and `omp --mode rpc`. The message says what a turn does: "run" asks
+// for approval as Ortres's Pi extension does, "ask" puts an extension's question, "wait" stays open
+// until it is stopped, "fail" ends in an error of the provider and "crash" ends the process.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
