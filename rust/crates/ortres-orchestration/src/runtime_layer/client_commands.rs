@@ -118,6 +118,7 @@ const LAUNCH: &[Known] = &[
     required("interactionMode", INTERACTION_MODES),
     required("workspaceStrategy", Field::WorkspaceStrategy),
     optional("initialMessage", Field::FirstMessage),
+    optional("agentProfileId", Field::Is(is_agent_profile_id)),
 ];
 const FIRST_MESSAGE: &[Known] = &[
     optional("messageId", Field::Name),
@@ -183,7 +184,21 @@ fn known_fields(command_type: &str) -> Option<&'static [Known]> {
             }
         }
         "thread.archive" | "thread.unarchive" | "thread.unpin" | "thread.mark-unread"
-        | "queue.resume" => const { &[THREAD] },
+        | "queue.resume" | "thread.guest-share.close" | "thread.pull-request-watch.checks-reopen" => {
+            const { &[THREAD] }
+        }
+        "thread.guest-message.dismiss" => {
+            const { &[THREAD, required("guestMessageId", Field::Name)] }
+        }
+        "thread.auto-settle" => {
+            const {
+                &[
+                    THREAD,
+                    required("snapshotAt", Field::Time),
+                    optional("settledAt", Field::Time),
+                ]
+            }
+        }
         "thread.delete" => {
             const {
                 &[
@@ -239,12 +254,13 @@ fn known_fields(command_type: &str) -> Option<&'static [Known]> {
             const {
                 &[
                     THREAD,
-                    optional("title", Field::Name),
+                    optional("title", Field::Is(is_trimmed_name)),
                     optional("regenerateTitle", Field::Flag),
                     optional("branch", NAME_OR_NULL),
                     optional("worktreePath", NAME_OR_NULL),
                     optional("expectedWorktreePath", NAME_OR_NULL),
                     optional("expectedBranch", NAME_OR_NULL),
+                    optional("continuation", Field::Is(is_continuation)),
                     optional("expectedEmpty", Field::Flag),
                     optional(
                         "limitRecovery",
@@ -254,7 +270,106 @@ fn known_fields(command_type: &str) -> Option<&'static [Known]> {
                         "linkedPullRequest",
                         Field::OrNull(&Field::Is(is_linked_pull_request)),
                     ),
-                    optional("agentProfileId", Field::Is(Value::is_null)),
+                    optional(
+                        "agentProfileId",
+                        Field::OrNull(&Field::Is(is_agent_profile_id)),
+                    ),
+                ]
+            }
+        }
+        "thread.pull-request-link.sync" => {
+            const {
+                &[
+                    THREAD,
+                    HOST,
+                    REPOSITORY,
+                    NUMBER,
+                    required("snapshot", Field::Record),
+                    required("stack", Field::Is(is_stack_or_null)),
+                ]
+            }
+        }
+        "thread.pull-request.sync" => {
+            const {
+                &[
+                    THREAD,
+                    required("projectId", Field::Name),
+                    required("snapshotSequence", Field::Is(is_non_negative)),
+                    required("expected", Field::Record),
+                    required("branchPullRequest", Field::OrNull(&Field::Record)),
+                    optional("linkedPullRequest", Field::Record),
+                ]
+            }
+        }
+        "thread.title.regeneration.complete" => {
+            const {
+                &[
+                    THREAD,
+                    required("requestId", Field::Name),
+                    optional("title", Field::Name),
+                    optional("outcome", Field::Is(is_title_outcome)),
+                ]
+            }
+        }
+        "thread.created.record" => {
+            const {
+                &[
+                    required("parentThreadId", Field::Name),
+                    required("parentRunId", Field::Name),
+                    required("parentNodeId", Field::Name),
+                    required("targetThreadId", Field::Name),
+                    required("targetRunId", NAME_OR_NULL),
+                ]
+            }
+        }
+        "delegated_task.request" => {
+            const {
+                &[
+                    CREATED_BY,
+                    CREATION_SOURCE,
+                    required("parentThreadId", Field::Name),
+                    required("parentRunId", Field::Name),
+                    required("parentNodeId", Field::Name),
+                    required("task", Field::Name),
+                    optional("title", Field::Name),
+                    required("modelSelection", Field::ModelSelection),
+                    required("runtimeMode", RUNTIME_MODES),
+                    required("interactionMode", INTERACTION_MODES),
+                    optional("workspaceStrategy", Field::WorkspaceStrategy),
+                    optional(
+                        "completionWake",
+                        Field::OneOf(&["always", "settled_only"]),
+                    ),
+                    optional("createdAt", Field::Time),
+                ]
+            }
+        }
+        "delegated_task.wake-policy" => {
+            const {
+                &[
+                    required("parentThreadId", Field::Name),
+                    required("taskId", Field::Name),
+                    required(
+                        "completionWake",
+                        Field::OneOf(&["always", "settled_only"]),
+                    ),
+                ]
+            }
+        }
+        "delegated_task.completion-delivery.acknowledge" => {
+            const {
+                &[
+                    required("parentThreadId", Field::Name),
+                    required("taskId", Field::Name),
+                    required("observedByRunId", NAME_OR_NULL),
+                ]
+            }
+        }
+        "delegated_task.completion-delivery.dispose" => {
+            const {
+                &[
+                    required("parentThreadId", Field::Name),
+                    required("taskId", Field::Name),
                 ]
             }
         }
@@ -333,6 +448,13 @@ fn known_fields(command_type: &str) -> Option<&'static [Known]> {
                     optional("modelSelection", Field::ModelSelection),
                     optional("sourcePlanRef", Field::PlanRef),
                     optional("freshContext", Field::Flag),
+                    optional("outputSchema", Field::Record),
+                    optional("notification", Field::Record),
+                    optional("guestMessageId", Field::Name),
+                    optional(
+                        "idleCompaction",
+                        Field::OneOf(&["beforeCacheExpires", "onReturn"]),
+                    ),
                     optional("manualContinuationOfRunId", Field::Name),
                     optional(
                         "deliveryIntent",
@@ -342,6 +464,28 @@ fn known_fields(command_type: &str) -> Option<&'static [Known]> {
             }
         }
         PREPARED_RUN_RETRY => const { &[THREAD, RUN] },
+        "prepared-run.progress" => {
+            const {
+                &[
+                    THREAD,
+                    RUN,
+                    required("phase", Field::OneOf(&["worktree", "setup"])),
+                ]
+            }
+        }
+        "prepared-run.fail" => {
+            const {
+                &[
+                    THREAD,
+                    RUN,
+                    required("failure", Field::Record),
+                ]
+            }
+        }
+        "prepared-run.release" => const { &[THREAD, RUN] },
+        "notification.delivery.accept" => {
+            const { &[THREAD, required("messageId", Field::Name)] }
+        }
         "subagent.stop" => const { &[THREAD, RUN, required("subagentId", Field::Name)] },
         "run.interrupt" => {
             const {
@@ -558,6 +702,74 @@ fn is_tagged(value: &Value, types: &[(&str, Option<&str>)]) -> bool {
     })
 }
 
+fn is_dispatch_mode(value: &Value) -> bool {
+    if value["type"] == "defer_start" {
+        let Some(mode) = value.as_object() else {
+            return false;
+        };
+        return mode
+            .keys()
+            .all(|key| matches!(key.as_str(), "type" | "workspaceStrategy"))
+            && mode.get("workspaceStrategy").is_none_or(is_workspace_strategy);
+    }
+    is_tagged(
+        value,
+        &[
+            ("start_immediately", None),
+            ("queue_after_active", None),
+            ("steer_active", Some("targetRunId")),
+            ("restart_active", Some("targetRunId")),
+        ],
+    )
+}
+
+fn is_agent_profile_id(value: &Value) -> bool {
+    value.as_str().is_some_and(|id| {
+        id.len() <= 48
+            && id
+                .as_bytes()
+                .first()
+                .is_some_and(|first| first.is_ascii_lowercase() || first.is_ascii_digit())
+            && id
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+            && !matches!(
+                id,
+                "con" | "prn" | "aux" | "nul"
+            ) && !(id.len() == 4
+                && (id.starts_with("com") || id.starts_with("lpt"))
+                && id.as_bytes()[3].is_ascii_digit())
+    })
+}
+
+fn is_trimmed_name(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| !js_trim(text).is_empty())
+}
+
+fn is_continuation(value: &Value) -> bool {
+    is_struct(value, &[("messageId", is_name), ("text", Value::is_string)])
+}
+
+fn is_non_negative(value: &Value) -> bool {
+    value
+        .as_u64()
+        .is_some_and(|number| number <= MAX_SAFE_INTEGER)
+}
+
+fn is_stack_or_null(value: &Value) -> bool {
+    value.is_null() || value.is_object()
+}
+
+fn is_title_outcome(value: &Value) -> bool {
+    let required: &[(&str, Holds)] = &[("status", |status| {
+        matches!(status.as_str(), Some("renamed" | "unchanged" | "failed"))
+    })];
+    let optional: &[(&str, Holds)] = &[("message", Value::is_string)];
+    is_record(value, &[required], optional)
+}
+
 impl Field {
     fn takes(&self, value: &Value) -> bool {
         match self {
@@ -579,15 +791,7 @@ impl Field {
             Self::OneOf(texts) => value.as_str().is_some_and(|text| texts.contains(&text)),
             Self::OrNull(field) => value.is_null() || field.takes(value),
             Self::ModelSelection => is_model_selection(value),
-            Self::DispatchMode => is_tagged(
-                value,
-                &[
-                    ("start_immediately", None),
-                    ("queue_after_active", None),
-                    ("steer_active", Some("targetRunId")),
-                    ("restart_active", Some("targetRunId")),
-                ],
-            ),
+            Self::DispatchMode => is_dispatch_mode(value),
             Self::ForkSourcePoint => is_tagged(
                 value,
                 &[
@@ -725,6 +929,13 @@ fn refused_for(command: &Value, cause: Value, detail: Option<String>) -> ClientC
     ClientCommandError::Refused(error)
 }
 
+/// An `AgentProfileNotLaunchableError` found before dispatch, as Node answers it.
+pub fn refused_agent_profile(command: &Value, error: &str) -> ClientCommandError {
+    let cause = json!({ "name": "AgentProfileNotLaunchableError", "message": error });
+    let detail = user_facing_dispatch_error_message(&cause);
+    refused_for(command, cause, detail)
+}
+
 /// Whether [`retry_for_client`] takes this command that [`is_client_command`] takes.
 pub fn is_preparation_retry(command: &Value) -> bool {
     command["type"] == PREPARED_RUN_RETRY
@@ -748,9 +959,14 @@ pub async fn retry_for_client(
 /// has begun.
 pub async fn dispatch_for_client(
     intake: &ThreadMessageIntake,
-    command: Value,
+    mut command: Value,
     manages_providers: bool,
 ) -> Result<Value, ClientCommandError> {
+    if command["type"] == "thread.metadata.update"
+        && let Some(title) = command["title"].as_str()
+    {
+        command["title"] = json!(js_trim(title));
+    }
     let source = command["creationSource"].as_str().unwrap_or("web");
     let provenance = ThreadManagementProvenance {
         created_by: "user".to_owned(),
@@ -885,6 +1101,119 @@ mod tests {
                 "thread.pull-request.watch",
                 json!({ "host": "h", "repository": "r", "number": 7, "watching": true }),
             ),
+            on(
+                "a",
+                "thread.metadata.update",
+                json!({ "title": "  Spaces  ", "agentProfileId": "reviewer" }),
+            ),
+            on(
+                "a",
+                "thread.metadata.update",
+                json!({ "continuation": { "messageId": "m", "text": "Go on" } }),
+            ),
+            on("a", "thread.guest-share.close", json!({})),
+            on(
+                "a",
+                "thread.guest-message.dismiss",
+                json!({ "guestMessageId": "nobody" }),
+            ),
+            on(
+                "a",
+                "thread.title.regeneration.complete",
+                json!({ "requestId": "r", "title": "Wrong" }),
+            ),
+            on(
+                "a",
+                "thread.pull-request-link.sync",
+                json!({
+                    "host": "h", "repository": "r", "number": 7,
+                    "snapshot": {
+                        "state": "open", "title": "A change", "headBranch": "change",
+                        "baseBranch": "main", "isDraft": false, "updatedAt": null,
+                        "syncedAt": "2026-01-01T00:00:00.000Z",
+                    },
+                    "stack": null,
+                }),
+            ),
+            on(
+                "a",
+                "thread.pull-request.sync",
+                json!({
+                    "projectId": "p", "snapshotSequence": 0,
+                    "expected": {
+                        "workspaceRoot": "/w", "branch": null, "worktreePath": null,
+                        "linkedPullRequest": null, "branchPullRequest": null,
+                    },
+                    "branchPullRequest": null,
+                }),
+            ),
+            on(
+                "a",
+                "thread.auto-settle",
+                json!({ "snapshotAt": "2026-05-01T00:00:00.000Z" }),
+            ),
+            message("a", "1", json!({ "outputSchema": { "type": "object" } })),
+            message(
+                "a",
+                "1",
+                json!({ "notification": {
+                    "source": { "kind": "background_command" },
+                    "outcome": "completed",
+                    "summary": "A command ended",
+                } }),
+            ),
+            message("a", "1", json!({ "guestMessageId": "nobody" })),
+            message("a", "1", json!({ "idleCompaction": "onReturn" })),
+            message(
+                "a",
+                "1",
+                json!({ "dispatchMode": { "type": "defer_start", "workspaceStrategy": { "type": "root" } } }),
+            ),
+            on("a", "prepared-run.progress", json!({ "runId": "run", "phase": "setup" })),
+            on(
+                "a",
+                "prepared-run.fail",
+                json!({ "runId": "run", "failure": {
+                    "class": "validation_error", "message": "No folder",
+                    "code": "workspace_preparation_failed", "retryable": true,
+                } }),
+            ),
+            on("a", "prepared-run.release", json!({ "runId": "run" })),
+            on("a", "notification.delivery.accept", json!({ "messageId": "m" })),
+            on(
+                "a",
+                "delegated_task.request",
+                json!({
+                    "createdBy": "agent", "creationSource": "mcp",
+                    "parentThreadId": "p", "parentRunId": "r", "parentNodeId": "n",
+                    "task": "Look at it",
+                    "modelSelection": { "instanceId": "codex", "model": "gpt-5.4" },
+                    "runtimeMode": "full-access", "interactionMode": "default",
+                }),
+            ),
+            on(
+                "a",
+                "delegated_task.wake-policy",
+                json!({ "parentThreadId": "p", "taskId": "t", "completionWake": "always" }),
+            ),
+            on(
+                "a",
+                "delegated_task.completion-delivery.acknowledge",
+                json!({ "parentThreadId": "p", "taskId": "t", "observedByRunId": "r" }),
+            ),
+            on(
+                "a",
+                "delegated_task.completion-delivery.dispose",
+                json!({ "parentThreadId": "p", "taskId": "t" }),
+            ),
+            on(
+                "a",
+                "thread.created.record",
+                json!({
+                    "parentThreadId": "p", "parentRunId": "r", "parentNodeId": "n",
+                    "targetThreadId": "t", "targetRunId": null,
+                }),
+            ),
         ] {
             assert!(is_client_command(&command), "{command}");
         }
@@ -921,11 +1250,12 @@ mod tests {
                 "type": "worktree", "baseRef": "main", "startFromOrigin": true,
             } }),
             json!({ "workspaceStrategy": { "type": "existing_worktree", "worktreePath": "/w" } }),
+            json!({ "agentProfileId": "reviewer" }),
         ] {
             assert!(is_client_launch(&launch(fields.clone())), "{fields}");
         }
         for fields in [
-            json!({ "agentProfileId": "reviewer" }),
+            json!({ "agentProfileId": " Reviewer" }),
             json!({ "initialMessage": { "text": "Hi", "attachments": [], "context": {} } }),
             json!({ "workspaceStrategy": { "type": "root", "branch": " main" } }),
             json!({ "workspaceStrategy": { "type": "worktree" } }),
@@ -953,18 +1283,7 @@ mod tests {
     #[test]
     fn leaves_to_node_what_only_node_can_do() {
         for command in [
-            message("a", "1", json!({ "guestMessageId": "guest" })),
-            message(
-                "a",
-                "1",
-                json!({ "dispatchMode": { "type": "defer_start", "workspaceStrategy": { "type": "root" } } }),
-            ),
             create("a", json!({ "agentProfileId": "reviewer" })),
-            on(
-                "a",
-                "thread.metadata.update",
-                json!({ "agentProfileId": "reviewer" }),
-            ),
             on(
                 "a",
                 "thread.tag.set",
@@ -1007,6 +1326,31 @@ mod tests {
                 "1",
                 json!({ "dispatchMode": { "type": "queue_after_active", "x": 1 } }),
             ),
+            message("a", "1", json!({ "outputSchema": null })),
+            message("a", "1", json!({ "guestMessageId": 1 })),
+            message("a", "1", json!({ "idleCompaction": "later" })),
+            message(
+                "a",
+                "1",
+                json!({ "dispatchMode": { "type": "defer_start", "workspaceStrategy": { "type": "elsewhere" } } }),
+            ),
+            on("a", "thread.guest-message.dismiss", json!({ "guestMessageId": "" })),
+            on(
+                "a",
+                "thread.pull-request-link.sync",
+                json!({ "host": "h", "repository": "r", "number": 7, "snapshot": null, "stack": null }),
+            ),
+            on("a", "prepared-run.progress", json!({ "runId": "run", "phase": "later" })),
+            on(
+                "a",
+                "thread.metadata.update",
+                json!({ "continuation": { "messageId": "m", "text": "Go on", "extra": 1 } }),
+            ),
+            on(
+                "a",
+                "thread.metadata.update",
+                json!({ "agentProfileId": " Reviewer" }),
+            ),
         ] {
             assert!(!is_client_command(&command), "{command}");
         }
@@ -1022,7 +1366,7 @@ mod tests {
             on("a", "link_request.record", json!({})),
             create("a", json!({ "linkOrigin": {} })),
             create("a", json!({ "initialMessage": {} })),
-            message("a", "1", json!({ "notification": {} })),
+            message("a", "1", json!({ "scheduledTaskId": "s" })),
         ] {
             assert!(!is_client_command(&command), "{command}");
         }
