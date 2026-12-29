@@ -11,6 +11,8 @@ use ortres_store::errors::PersistenceSqlError;
 use ortres_store::project_store::ProjectStoreV2Error;
 use serde_json::{Value, json};
 
+use super::agent_session_importer::inputs::AgentSessionScanError;
+use super::agent_session_importer::recent_threads::check_project;
 use super::agent_session_importer::{
     AgentSessionImportError, AgentSessionImportInput, AgentSessionImportResult,
     AgentSessionImporter, BoxError,
@@ -66,6 +68,14 @@ fn with_cause(name: &str, message: &str, cause: Option<Value>) -> Value {
     }
 }
 
+pub fn scan_failure(error: &AgentSessionScanError) -> Failure {
+    Failure::Fail(json!({
+        "_tag": "AgentSessionScanError",
+        "operation": error.operation.as_str(),
+        "cause": scan_cause(&error.cause),
+    }))
+}
+
 fn answer(
     imported: Result<AgentSessionImportResult, AgentSessionImportError>,
 ) -> Result<Value, Failure> {
@@ -84,11 +94,7 @@ fn answer(
             "_tag": "AgentSessionImportProjectChangedError",
             "projectId": project_id,
         }),
-        Err(AgentSessionImportError::Scan(error)) => json!({
-            "_tag": "AgentSessionScanError",
-            "operation": error.operation.as_str(),
-            "cause": scan_cause(&error.cause),
-        }),
+        Err(AgentSessionImportError::Scan(error)) => return Err(scan_failure(&error)),
     };
     Err(Failure::Fail(failed))
 }
@@ -100,13 +106,22 @@ pub async fn import_agent_sessions(
     answer(importer.import_recent_agent_threads(input).await)
 }
 
+/// The answer for this project, or none, while history import is off.
+pub fn import_nothing(
+    project: Option<&Value>,
+    input: &AgentSessionImportInput,
+) -> Result<Value, Failure> {
+    let checked = check_project(project, input);
+    answer(checked.map(|_| AgentSessionImportResult::default()))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use ortres_store::errors::{sqlite_error_cause, to_persistence_sql_error};
     use pretty_assertions::assert_eq;
 
-    use super::super::agent_session_importer::inputs::{AgentSessionScanError, ScanOperation};
+    use super::super::agent_session_importer::inputs::ScanOperation;
     use super::*;
 
     #[test]

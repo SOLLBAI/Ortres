@@ -34,3 +34,16 @@ export function fleetBudgetFailures(input: FleetBudgetInput): ReadonlyArray<stri
   }
   return failures;
 }
+
+/** One line per budget of `budget.json`'s `ui` entry that a `--ui` run broke. */
+export function uiBudgetFailures(
+  budget: { readonly rendererMB: number; readonly backendMB: number },
+  measured: { readonly rendererMB: number; readonly backendMB: number },
+): ReadonlyArray<string> {
+  return (["renderer", "backend"] as const).flatMap((name) => {
+    const [used, allowed] = [measured[`${name}MB`], budget[`${name}MB`]];
+    return used <= allowed
+      ? []
+      : [`${name} memory budget exceeded: ${used} MB > budget ${allowed} MB`];
+  });
+}

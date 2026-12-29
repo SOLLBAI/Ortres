@@ -371,7 +371,7 @@ export function TeamTasksPanel({
               data-column={column}
               className="flex min-h-0 min-w-68 flex-1 basis-0 flex-col rounded-xl bg-muted/40"
             >
-              <h3 className="flex shrink-0 items-center gap-1.5 px-2.5 pt-2 pb-1.5 text-4xs font-semibold uppercase tracking-widest text-muted-foreground">
+              <h3 className="flex shrink-0 items-center gap-1.5 px-2.5 pt-2 pb-1.5 text-4xs font-semibold text-muted-foreground">
                 {label}
                 <span className="tabular-nums">{cards.length}</span>
               </h3>
@@ -797,9 +797,7 @@ function Folded({
   return (
     <div className="mt-2 ps-4">
       {heading === undefined ? null : (
-        <p className="text-4xs font-medium uppercase tracking-widest text-muted-foreground">
-          {heading}
-        </p>
+        <p className="text-4xs font-medium text-muted-foreground">{heading}</p>
       )}
       <p
         className={cn(

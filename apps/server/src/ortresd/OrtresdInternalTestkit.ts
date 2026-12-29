@@ -247,6 +247,10 @@ export const vcsDeferrals = {
 };
 
 const threadsDeferrals = {
+  "internal.mcpSessions.recordHtmlRender": () => Effect.die("Unknown request tag"),
+  "internal.mcpSessions.takeHtmlRender": () => Effect.die("Unknown request tag"),
+  "internal.mcpSessions.toolResultEpoch": () => Effect.die("Unknown request tag"),
+  "internal.mcpSessions.recordToolResult": () => Effect.die("Unknown request tag"),
   "internal.orchestration.hostEvent": () => Effect.die(deferral),
   "internal.orchestration.begin": () => Effect.die(deferral),
   "internal.orchestration.instances": () => Effect.die(deferral),

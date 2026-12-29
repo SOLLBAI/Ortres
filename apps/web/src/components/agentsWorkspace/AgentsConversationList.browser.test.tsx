@@ -103,7 +103,7 @@ it("lets a long team name win over the status pill, which shrinks to a dot (#962
 
   const name = screen.getByText("Github Issue Team").element();
   expect(name.scrollWidth).toBeLessThanOrEqual(name.clientWidth + 1);
-  expect(screen.getByText("Needs attention").query()).toBeNull();
+  expect(screen.getByText("Stuck").query()).toBeNull();
 });
 
 it("keeps recently deleted teams folded at the bottom, with a countdown and undo", async () => {
@@ -593,7 +593,7 @@ it("marks a team whose member waits on the user, and filters to it", async () =>
     ]),
   );
   try {
-    await expect.element(screen.getByText("Needs you", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("Waiting for you", { exact: true })).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Needs you (1)" }));
     expect(screen.container.textContent).toContain("Dev Team");
     expect(screen.container.textContent).not.toContain("Ops Team");

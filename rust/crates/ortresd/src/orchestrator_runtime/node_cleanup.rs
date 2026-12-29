@@ -1,8 +1,7 @@
 #![allow(dead_code)]
 
-//! `ResourceOwners` of the orchestrator. Which process holds a terminal, a tab, a device or a
-//! scheduled task is Node's to know, so Node's own services close them
-//! (apps/server/src/ortresd/OrtresdThreadCleanup.ts).
+//! `ResourceOwners` of the orchestrator. Which process holds a terminal, a tab or a device is
+//! Node's to know, so Node's own services close them (apps/server/src/ortresd/OrtresdThreadCleanup.ts).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,6 +14,7 @@ use ortres_protocol::message::error_defect;
 use serde_json::{Value, json};
 
 use crate::node_calls::NodeCalls;
+use crate::scheduled_tasks::host::SCHEDULED_TASKS;
 
 const CLEANUP: &str = "orchestrationCleanup";
 /// Longer than Node gives the request itself.
@@ -40,7 +40,20 @@ impl ResourceOwners for NodeCleanup {
         &self,
         thread_id: String,
     ) -> BoxFuture<'_, Result<(), Value>> {
-        Box::pin(self.close("scheduled-tasks", thread_id))
+        Box::pin(async move {
+            // Until they are active here, Node knows whose they are.
+            let Some(hosted) = SCHEDULED_TASKS.get() else {
+                return self.close("scheduled-tasks", thread_id).await;
+            };
+            let deleted = hosted
+                .run(async move |service| service.delete_for_thread(&thread_id).await)
+                .await;
+            match deleted {
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(error)) => Err(error_defect("Error", &error.message)),
+                Err(_) => Err(error_defect("Error", "The scheduled tasks were stopped.")),
+            }
+        })
     }
 
     fn close_terminals(&self, input: TerminalCloseInput) -> BoxFuture<'_, Result<(), Value>> {

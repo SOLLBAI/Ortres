@@ -89,7 +89,7 @@ fn object(value: &Value) -> Decoded<&Map<String, Value>> {
 }
 
 /// `Schema.optional`: the key may be left out; a `null` only passes if `decode` takes it.
-fn optional<T>(
+pub(crate) fn optional<T>(
     map: &Map<String, Value>,
     field: &'static str,
     decode: impl FnOnce(&Value) -> Option<T>,
@@ -149,7 +149,7 @@ fn page_limit(value: &Value) -> Option<usize> {
     usize::try_from(limit.min(PAGE_LIMIT_MAX)).ok()
 }
 
-fn array<T>(
+pub(crate) fn array<T>(
     max: usize,
     decode: impl Fn(&Value) -> Option<T>,
 ) -> impl FnOnce(&Value) -> Option<Vec<T>> {
@@ -168,7 +168,7 @@ fn script(value: &Value) -> Option<ProjectScript> {
 }
 
 /// One of `ProjectAddedFolders`, which has no `discovered`.
-fn added_folder(value: &Value) -> Option<ProjectTrackedFolder> {
+pub(crate) fn added_folder(value: &Value) -> Option<ProjectTrackedFolder> {
     let folder = value.as_object()?;
     Some(ProjectTrackedFolder {
         path: trimmed_non_empty(folder.get("path")?)?,

@@ -1,6 +1,7 @@
 // Fleet load test: starts a throwaway server, launches N threads on a fake multi-session
 // ACP agent and samples private memory and CPU per process bucket. Run from apps/server:
 //   node scripts/fleet-metrics.ts --threads 1000 --launch-concurrency 32 --turn-seconds 180
+// --ui is the app's RAM budget test: build web and ortres (build:bundle) first.
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodeUtil from "node:util";
@@ -29,8 +30,9 @@ import { HttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { withThreadTools } from "../src/cli/thread.ts";
-import { fleetBudgetFailures } from "./fleetBudget.ts";
+import { fleetBudgetFailures, uiBudgetFailures } from "./fleetBudget.ts";
 import { FLEET_DEFAULTS, fleetWaitPlan, idleTimeoutMsEnv } from "./fleetTiming.ts";
+import { measureUi } from "./fleetUi.ts";
 
 const { values: flags } = NodeUtil.parseArgs({
   options: {
@@ -46,6 +48,8 @@ const { values: flags } = NodeUtil.parseArgs({
     "sample-ms": { type: "string", default: `${FLEET_DEFAULTS.sampleMs}` },
     out: { type: "string" },
     harness: { type: "string", default: "fake-acp" },
+    ui: { type: "boolean", default: false },
+    running: { type: "string", default: "10" },
   },
 });
 const threads = Number(flags.threads);
@@ -60,6 +64,8 @@ const timing = {
 };
 const cores = NodeOS.cpus().length;
 const harness = flags.harness;
+const ui = flags.ui;
+const runningThreads = ui ? Math.min(Number(flags.running), threads) : threads;
 
 class FleetError extends Schema.TaggedError<FleetError>()("FleetError", {
   message: Schema.String,
@@ -69,10 +75,13 @@ const Budget = Schema.Struct({
   baseMB: Schema.Number,
   perRunningThreadMB: Schema.Number,
   cpuPercent: Schema.Number,
+  ui: Schema.Struct({ rendererMB: Schema.Number, backendMB: Schema.Number }),
 });
 const ProjectList = Schema.Struct({
   projects: Schema.Array(Schema.Struct({ id: Schema.String })),
 });
+const PairingLink = Schema.Struct({ pairUrl: Schema.String });
+const Descriptor = Schema.Struct({ environmentId: Schema.String });
 const Launched = Schema.Struct({ threadId: Schema.String, runId: Schema.NullOr(Schema.String) });
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -358,8 +367,18 @@ const program = Effect.gen(function* () {
     encodeJson({ providerInstances: { fleet: { driver: "acpRegistry", config: instance } } }),
   );
 
+  // The UI budget is about what ships, so it runs the bundled server and web client.
+  const bin = path.join(serverDir, ui ? "dist/bin.mjs" : "src/bin.ts");
+  if (ui) {
+    for (const file of [bin, path.join(repoRoot, "apps/web/dist/index.html")]) {
+      if (!(yield* fs.exists(file))) {
+        return yield* new FleetError({
+          message: `${file} is missing. Run: vp run --filter @ortres/web build && vp run --filter ortres build:bundle`,
+        });
+      }
+    }
+  }
   // Run from the temp dir: the server's PowerShell children can drop caches into their cwd.
-  const bin = path.join(serverDir, "src/bin.ts");
   const port = yield* freePort;
   const server = yield* spawner.spawn(
     ChildProcess.make(
@@ -411,46 +430,77 @@ const program = Effect.gen(function* () {
     Effect.repeat(Schedule.spaced(Duration.millis(Number(flags["sample-ms"])))),
     Effect.forkScoped,
   );
-  yield* Effect.sleep(Duration.seconds(Number(flags["idle-seconds"])));
+  yield* Effect.sleep(Duration.seconds(ui ? 0 : Number(flags["idle-seconds"])));
 
-  const fleet = yield* withThreadTools({ baseDir: Option.some(baseDir), json: true }, (tools) =>
-    Effect.gen(function* () {
-      const listed = yield* tools.call("t3_project_list", { cursor: 0, limit: 100 }, ProjectList);
-      const projectId = listed.projects[0]?.id;
-      if (projectId === undefined) return yield* new FleetError({ message: "no project" });
-      yield* Ref.set(sampler.phase, "launch");
-      const started = yield* Clock.currentTimeMillis;
-      const results = yield* Effect.forEach(
-        Array.from({ length: threads }, (_, index) => index + 1),
-        (index) =>
-          tools
-            .call(
-              "t3_thread_launch",
-              {
-                projectId,
-                title: `fleet ${index}`,
-                message: `fleet turn ${index}`,
-                modelSelection: { instanceId: "fleet", model: "fleet-fake" },
-              },
-              Launched,
-            )
-            .pipe(
-              Effect.as(true),
-              Effect.catch((error) =>
-                Console.error(`launch ${index} failed: ${error.message}`).pipe(Effect.as(false)),
+  const { firstThreadId, ...fleet } = yield* withThreadTools(
+    { baseDir: Option.some(baseDir), json: true },
+    (tools) =>
+      Effect.gen(function* () {
+        const listed = yield* tools.call("t3_project_list", { cursor: 0, limit: 100 }, ProjectList);
+        const projectId = listed.projects[0]?.id;
+        if (projectId === undefined) return yield* new FleetError({ message: "no project" });
+        yield* Ref.set(sampler.phase, "launch");
+        const started = yield* Clock.currentTimeMillis;
+        const results = yield* Effect.forEach(
+          Array.from({ length: threads }, (_, index) => index + 1),
+          (index) =>
+            tools
+              .call(
+                "t3_thread_launch",
+                {
+                  projectId,
+                  title: `fleet ${index}`,
+                  // With --ui the threads that must not run end their turn at once.
+                  message: `fleet turn ${index}${index > runningThreads ? " fleet-chunks=1" : ""}`,
+                  modelSelection: { instanceId: "fleet", model: "fleet-fake" },
+                },
+                Launched,
+              )
+              .pipe(
+                Effect.map((thread) => thread.threadId),
+                Effect.catch((error) =>
+                  Console.error(`launch ${index} failed: ${error.message}`).pipe(Effect.as(null)),
+                ),
               ),
-            ),
-        { concurrency: launchConcurrency },
-      );
-      const finished = yield* Clock.currentTimeMillis;
-      return {
-        launched: results.filter(Boolean).length,
-        launchSeconds: Math.round((finished - started) / 100) / 10,
-      };
-    }),
+          { concurrency: launchConcurrency },
+        );
+        const finished = yield* Clock.currentTimeMillis;
+        return {
+          launched: results.filter((id) => id !== null).length,
+          // The first threads are the running ones; --ui opens this one.
+          firstThreadId: results[0],
+          launchSeconds: Math.round((finished - started) / 100) / 10,
+        };
+      }),
   ).pipe(Effect.provideService(GlobalFlag.LogLevel, Option.none()));
 
   yield* Ref.set(sampler.phase, "running");
+  if (ui) {
+    const origin = `http://127.0.0.1:${port}`;
+    const pairing = yield* exec(
+      node,
+      [bin, "auth", "pairing", "create", "--base-dir", baseDir, "--base-url", origin, "--json"],
+      { cwd: root, env },
+    ).pipe(Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(PairingLink))));
+    const { environmentId } = yield* HttpClient.HttpClient.pipe(
+      Effect.flatMap((http) => http.get(`${origin}/.well-known/t3/environment`)),
+      Effect.flatMap((response) => response.text),
+      Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(Descriptor))),
+    );
+    const measured = yield* measureUi({
+      pairingUrl: pairing.pairUrl,
+      threadUrl: `${origin}/${environmentId}/${firstThreadId}`,
+      serverPid,
+    });
+    const result = { threads, running: runningThreads, ...measured };
+    const report = yield* encodePretty({ ...result, budget: budget.ui });
+    yield* Console.log(report);
+    if (flags.out !== undefined) yield* fs.writeFileString(flags.out, `${report}\n`);
+    const failures = uiBudgetFailures(budget.ui, result);
+    for (const failure of failures) yield* Console.error(`fleet-metrics: ${failure}`);
+    if (failures.length > 0) return yield* new FleetError({ message: "RAM budget exceeded" });
+    return;
+  }
   if (llmStatsUrl === undefined) {
     yield* Effect.sleep(Duration.seconds(Math.max(0, turnSeconds - fleet.launchSeconds - 5)));
   } else {

@@ -7,11 +7,11 @@ import { SegmentedTabs, StatusPill } from "./WorkspaceChrome";
 
 it("shows a separator between the attention label and the failed count (#866)", async () => {
   await using withCount = await render(<StatusPill status="attention" failedCount={2} />);
-  expect(withCount.container.textContent).toBe("Needs attention · 2 failed");
+  expect(withCount.container.textContent).toBe("Stuck · 2 failed");
 
   // The sidebar and Team Overview render the pill without a count: label only, no separator.
   await using withoutCount = await render(<StatusPill status="attention" />);
-  expect(withoutCount.container.textContent).toBe("Needs attention");
+  expect(withoutCount.container.textContent).toBe("Stuck");
 });
 
 it("is a button when given onClick so the team chip can take you to the failed members (#956)", async () => {
@@ -26,7 +26,7 @@ it("is a button when given onClick so the team chip can take you to the failed m
   );
 
   const button = screen.getByRole("button", { name: "Show failed members" });
-  expect(button.element().textContent).toBe("Needs attention · 3 failed");
+  expect(button.element().textContent).toBe("Stuck · 3 failed");
   await userEvent.click(button);
   expect(onClick).toHaveBeenCalledTimes(1);
 });
@@ -109,4 +109,9 @@ it("keeps content-sized header tabs visible (#722)", async () => {
   expect(list.clientWidth).toBeLessThan(600);
   expect(list.scrollWidth).toBeLessThanOrEqual(list.clientWidth + 1);
   await expect.element(page.getByRole("tab", { name: "Workflow" })).toBeVisible();
+});
+
+it("says the user is awaited, whatever else the team is doing", async () => {
+  await using screen = await render(<StatusPill status="running" waitingForYou failedCount={1} />);
+  expect(screen.container.textContent).toBe("Waiting for you · 1 failed");
 });

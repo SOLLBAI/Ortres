@@ -37,7 +37,7 @@ use ortres_provider::provider_core::server_provider_host::ProviderHostPaths;
 use ortres_provider::provider_options::ModelSelection;
 use ortres_provider::server_acp_session_runtime::spawn::AcpProcessHost;
 use ortres_provider::server_mcp_provider_sessions::{
-    HtmlRenderReference, McpProviderSessions, PageInput, make as make_mcp_sessions,
+    McpProviderSessions, make as make_mcp_sessions,
 };
 use ortres_provider::server_mcp_session::{InferenceGatewayCredential, McpProviderSessionConfig};
 use ortres_provider::settings::AcpRegistrySettings;
@@ -51,6 +51,7 @@ use tokio::task::JoinSet;
 use crate::acp_registry_host::{
     AcpRegistryHost, AcpRegistryHostInput, AcpRegistryInstance, AcpRegistrySession,
 };
+use crate::orchestrator_runtime::node_mcp_sessions;
 
 #[path = "acp_registry_sign_in.rs"]
 pub(crate) mod sign_in;
@@ -133,7 +134,7 @@ type Requests = mpsc::UnboundedSender<Value>;
 pub(crate) struct ConnectPaths {
     pub(crate) cwd: String,
     pub(crate) base_dir: String,
-    state_dir: String,
+    pub(crate) state_dir: String,
     pub(crate) provider_status_cache_dir: String,
     pub(crate) attachments_dir: String,
 }
@@ -279,48 +280,6 @@ struct McpSessionPayload {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct HtmlReferencePayload {
-    attachment_id: String,
-    title: String,
-    height: f64,
-    #[serde(default)]
-    heights: Option<Vec<(f64, f64)>>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct HtmlRenderPayload {
-    thread_id: String,
-    html: String,
-    #[serde(default)]
-    path: Option<String>,
-    title: String,
-    height: f64,
-    reference: HtmlReferencePayload,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct TakeHtmlRenderPayload {
-    thread_id: String,
-    reference: HtmlReferencePayload,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ToolResultPayload {
-    thread_id: String,
-    tool_name: String,
-    input: Value,
-    output: Value,
-    #[serde(default)]
-    provider_session_id: Option<String>,
-    #[serde(default)]
-    epoch: Option<u64>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct ThreadWorkInput {
     provider_thread: Value,
     #[serde(default)]
@@ -344,17 +303,6 @@ struct ContextWindowInput {
 struct ContextUsageInput {
     previous: ModelSelection,
     next: ModelSelection,
-}
-
-impl From<HtmlReferencePayload> for HtmlRenderReference {
-    fn from(reference: HtmlReferencePayload) -> Self {
-        Self {
-            attachment_id: reference.attachment_id,
-            title: reference.title,
-            height: reference.height,
-            heights: reference.heights,
-        }
-    }
 }
 
 struct Continuation {
@@ -703,44 +651,12 @@ impl Connection {
                 self.mcp_sessions.clear(&thread_id);
                 Ok(Value::Null)
             }
-            "recordHtmlRender" => {
-                let render: HtmlRenderPayload = decode(method, payload)?;
-                self.mcp_sessions.record_html_render(
-                    &render.thread_id,
-                    &render.html,
-                    render.path.as_deref(),
-                    &render.title,
-                    render.height,
-                    render.reference.into(),
-                );
-                Ok(Value::Null)
-            }
-            // Node takes back the page of a publish that was interrupted.
             "takeHtmlRender" => {
-                let taken: TakeHtmlRenderPayload = decode(method, payload)?;
-                let reference = taken.reference.into();
-                self.mcp_sessions.take_html_render(
-                    &taken.thread_id,
-                    &PageInput::default(),
-                    Some(&reference),
-                );
+                node_mcp_sessions::tell(&self.mcp_sessions, PREFIX, method, payload)?;
                 Ok(Value::Null)
             }
-            "toolResultEpoch" => {
-                let ThreadPayload { thread_id } = decode(method, payload)?;
-                Ok(json!(self.mcp_sessions.tool_result_epoch(&thread_id)))
-            }
-            "recordToolResult" => {
-                let result: ToolResultPayload = decode(method, payload)?;
-                self.mcp_sessions.record_tool_result(
-                    &result.thread_id,
-                    &result.tool_name,
-                    &result.input,
-                    &result.output,
-                    result.provider_session_id.as_deref(),
-                    result.epoch,
-                );
-                Ok(Value::Null)
+            "recordHtmlRender" | "toolResultEpoch" | "recordToolResult" => {
+                node_mcp_sessions::tell(&self.mcp_sessions, PREFIX, method, payload)
             }
             "acceptUrlAuthentication" => Ok(json!(
                 self.coordinator.accept_url_authentication(&payload).await

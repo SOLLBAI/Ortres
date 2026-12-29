@@ -642,12 +642,41 @@ async fn run_process_core(
         &output_mode,
         &truncated_marker,
     );
-    let (stdout, stderr, ()) = tokio::try_join!(stdout_future, stderr_future, write_stdin)?;
+    let (stdout, stderr, stdin_error) = {
+        let mut io = async { tokio::try_join!(stdout_future, stderr_future) }.boxed();
+        let mut stdin = write_stdin.boxed();
+        enum First {
+            Io(Result<(CollectedUint8StreamText, CollectedUint8StreamText), ProcessRunError>),
+            Stdin(Result<(), ProcessRunError>),
+        }
+        let first = tokio::select! {
+            result = io.as_mut() => First::Io(result),
+            result = stdin.as_mut() => First::Stdin(result),
+        };
+        match first {
+            First::Io(result) => {
+                let (stdout, stderr) = result?;
+                let stdin_error = stdin.as_mut().await.err();
+                (stdout, stderr, stdin_error)
+            }
+            First::Stdin(result) => {
+                let stdin_error = result.err();
+                let (stdout, stderr) = io.as_mut().await?;
+                (stdout, stderr, stdin_error)
+            }
+        }
+    };
 
     let exit_code = child
         .exit_code()
         .await
         .map_err(|cause| read_error(&invocation, "exitCode", cause))?;
+
+    if exit_code == 0
+        && let Some(error) = stdin_error
+    {
+        return Err(error);
+    }
 
     Ok(ProcessRunOutput {
         stdout: stdout.text,

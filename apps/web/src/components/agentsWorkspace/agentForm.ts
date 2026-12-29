@@ -26,6 +26,18 @@ export interface ProviderOption {
   readonly acpRegistryIconUrl?: string | undefined;
 }
 
+/** Whether the chosen provider or model is gone. Says no while the providers or models still load. */
+export function isModelMissing(
+  providerOptions: ReadonlyArray<ProviderOption>,
+  providerInstanceId: string,
+  model: string,
+): boolean {
+  if (providerOptions.length === 0) return false;
+  const provider = providerOptions.find((option) => option.id === providerInstanceId);
+  if (provider === undefined) return true;
+  return provider.models.length > 0 && !provider.models.some((option) => option.slug === model);
+}
+
 function defaultModelSlug(provider: ProviderOption | undefined): string {
   return provider?.models[0]?.slug ?? "";
 }

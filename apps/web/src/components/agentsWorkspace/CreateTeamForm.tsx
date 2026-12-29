@@ -1,4 +1,4 @@
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { CheckIcon, ChevronDownIcon, CrownIcon, PencilIcon, ShieldIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -6,6 +6,7 @@ import { cn } from "~/lib/utils";
 import { AppRouteModalClose } from "../AppRouteModal";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Toggle } from "../ui/toggle";
 import { Textarea } from "../ui/textarea";
 import type { MarketplaceItem } from "@ortres/contracts";
 import type { ProviderOption } from "./agentForm";
@@ -13,6 +14,7 @@ import { ManagerSettingsPanel } from "./ManagerSettingsPanel";
 import { MANAGER_DEFAULTS, type ManagerSettings } from "./managerPackage";
 import { MemberConfigDialog } from "./MemberConfigDialog";
 import { TeamMemberPicker } from "./TeamMemberPicker";
+import { TEAM_TEMPLATES, type TeamTemplate } from "./teamTemplates";
 import { ProviderModelLabel } from "./ProviderModelLabel";
 import { AgentAvatar } from "./WorkspaceChrome";
 import { agentHarnessLabel, modelLabelForSlug, modelTriggerLabelForSlug } from "./agentModelLabels";
@@ -22,27 +24,13 @@ import {
   normalizeDeputy,
   TEAM_NAME_MAX_LENGTH,
   teamDraftProblems,
+  uniqueMemberName,
   type TeamMemberEntry,
   type TeamMemberSettings,
 } from "./teamDraft";
 import { ROLE_COLORS, type WorkspaceAgent, type WorkspaceGroup } from "./types";
 
 const LABEL_CLASS = "text-xs font-medium text-foreground";
-
-/** The defaults paragraph under Advanced settings, in the form's voice. */
-function managerSummary(manager: ManagerSettings, gt: ReturnType<typeof useGT>) {
-  const policy =
-    manager.decidePolicy === "decide"
-      ? gt("works independently")
-      : manager.decidePolicy === "ask"
-        ? gt("asks first")
-        : gt("asks when unsure");
-  return gt("{policy} · up to {count} rounds · {worktrees}", {
-    policy,
-    count: manager.handoffLimit,
-    worktrees: manager.memberWorktrees ? gt("own git worktrees") : gt("worktrees when needed"),
-  });
-}
 
 /**
  * Create a team the way a chat app does: you are the leader, you pick members from the agents
@@ -80,6 +68,7 @@ export function CreateTeamForm({
   onCreate: (team: { group: WorkspaceGroup; agents: ReadonlyArray<WorkspaceAgent> }) => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const defaultProvider = providerOptions[0];
   const [name, setName] = useState(initialName);
   const [description, setDescription] = useState(initialDescription);
@@ -96,6 +85,15 @@ export function CreateTeamForm({
     ),
   );
   const [deputyKey, setDeputyKey] = useState<string | null>(() => members[0]?.key ?? null);
+  // Members still as a template made them; picking another template replaces only these.
+  const [templateKeys, setTemplateKeys] = useState<ReadonlyArray<string>>(() =>
+    members.map((member) => member.key),
+  );
+  const [template, setTemplate] = useState<{
+    id: string;
+    name: string;
+    description: string;
+  } | null>(null);
   // The manager comes packaged with defaults; the form lets the user change the editable part.
   const [manager, setManager] = useState<ManagerSettings>(MANAGER_DEFAULTS);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -170,7 +168,49 @@ export function CreateTeamForm({
     };
   };
 
+  const applyTemplate = (next: TeamTemplate | null) => {
+    const own = members.filter((member) => !templateKeys.includes(member.key));
+    const taken = own.map((member) => describe(member).name);
+    const added = (next?.members ?? []).map((entry, index) => {
+      const memberName = uniqueMemberName(messages(entry.name), taken);
+      taken.push(memberName);
+      return newHarnessMember({
+        name: memberName,
+        providerInstanceId: defaultProvider?.id ?? "",
+        providerLabel: defaultProvider?.label ?? "",
+        model: defaultProvider?.models[0]?.slug ?? "",
+        index: own.length + index,
+        settings: {
+          instructions: entry.instructions,
+          ...(entry.job === undefined ? {} : { role: messages(entry.job) }),
+        },
+      });
+    });
+    setMemberList([...added, ...own]);
+    if (added[0] !== undefined) setDeputyKey(added[0].key);
+    setTemplateKeys(added.map((member) => member.key));
+
+    // A name or description the user typed stays; an empty or template-given one follows.
+    const teamName =
+      next === null
+        ? ""
+        : uniqueMemberName(
+            messages(next.name),
+            teams.map((team) => team.name),
+          );
+    const teamDescription = next === null ? "" : messages(next.description);
+    if (name.trim() === "" || name === template?.name) setName(teamName);
+    if (description.trim() === "" || description === template?.description) {
+      setDescription(teamDescription);
+    }
+    setTemplate(
+      next === null ? null : { id: next.id, name: teamName, description: teamDescription },
+    );
+  };
+
   const updateMemberSettings = (key: string, settings: TeamMemberSettings) => {
+    // An edited member is the user's own now.
+    setTemplateKeys((current) => current.filter((entry) => entry !== key));
     setMembers((current) =>
       current.map((member) => {
         if (member.key !== key) return member;
@@ -213,7 +253,7 @@ export function CreateTeamForm({
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-semibold">{gt("Create a team")}</p>
           <p className="truncate text-3xs text-muted-foreground">
-            {gt("You lead the team. Pick members and choose one AI manager.")}
+            {gt("You lead the team. The manager gets your messages and hands out the work.")}
           </p>
         </div>
         <AppRouteModalClose />
@@ -221,6 +261,41 @@ export function CreateTeamForm({
 
       <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
         <div className="mx-auto grid max-w-2xl gap-5">
+          {defaultProvider === undefined ? null : (
+            <section className="grid gap-2">
+              <span className={LABEL_CLASS}>
+                <T>Start from a template</T>
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {[null, ...TEAM_TEMPLATES].map((entry) => {
+                  const selected = (entry?.id ?? null) === (template?.id ?? null);
+                  return (
+                    <Toggle
+                      key={entry?.id ?? "empty"}
+                      size="sm"
+                      variant="outline"
+                      pressed={selected}
+                      onPressedChange={() => {
+                        if (!selected) applyTemplate(entry);
+                      }}
+                    >
+                      {entry === null ? gt("Empty team") : messages(entry.name)}
+                    </Toggle>
+                  );
+                })}
+              </div>
+              <p className="text-3xs text-muted-foreground">
+                {template === null
+                  ? gt("Or pick your own members below.")
+                  : gt("{summary} You can change everything before creating the team.", {
+                      summary: messages(
+                        TEAM_TEMPLATES.find((entry) => entry.id === template.id)!.description,
+                      ),
+                    })}
+              </p>
+            </section>
+          )}
+
           <section className="grid gap-3 sm:grid-cols-[auto_1fr] sm:items-start">
             <AgentAvatar name={name || gt("Team")} color={color} size="lg" square />
             <div className="grid gap-2">
@@ -281,7 +356,7 @@ export function CreateTeamForm({
                 <T>Members</T>
               </span>
               <span className="text-3xs text-muted-foreground">
-                <T>Name the team and add one AI member to start</T>
+                <T>Pick one as the manager</T>
               </span>
             </div>
             <div className="rounded-xl border border-border bg-card/50">
@@ -352,7 +427,9 @@ export function CreateTeamForm({
                           {info.skills > 0
                             ? ` · ${gt("{count, plural, one {{count} skill} other {{count} skills}}", { count: info.skills })}`
                             : ""}
-                          {info.mcp > 0 ? ` · ${gt("{count} MCP", { count: info.mcp })}` : ""}
+                          {info.mcp > 0
+                            ? ` · ${gt("{count, plural, one {{count} extra tool} other {{count} extra tools}}", { count: info.mcp })}`
+                            : ""}
                         </span>
                       </span>
                       <Button
@@ -386,10 +463,7 @@ export function CreateTeamForm({
               embedded
             />
             <p className="text-3xs text-muted-foreground">
-              <T>
-                The manager is required: it receives team messages and hands work to the other
-                members for you. Use Edit to set a member's role, skills and MCP servers now.
-              </T>
+              <T>The manager gets your messages and hands the work to the others.</T>
             </p>
           </section>
 
@@ -405,7 +479,9 @@ export function CreateTeamForm({
                   <T>Advanced settings</T>
                 </span>
                 <span className="block truncate text-3xs text-muted-foreground">
-                  {managerSummary(manager, gt)}
+                  {JSON.stringify(manager) === JSON.stringify(MANAGER_DEFAULTS)
+                    ? gt("The recommended settings work for most teams.")
+                    : gt("Changed from the recommended settings.")}
                 </span>
               </span>
               <ChevronDownIcon

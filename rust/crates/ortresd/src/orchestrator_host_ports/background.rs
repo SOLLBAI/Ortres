@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! What the background services of the orchestrator ask of the server besides pull requests: the
 //! settings as they change, checkouts, terminals and settle scripts.
 
