@@ -20,8 +20,12 @@ const SECRETS = new Set([
   "redirectTo",
 ]);
 
-/** Whole minutes left, rounded up, so that a run may take most of a minute. */
-const minutesUntil = (time) => `<${Math.ceil((Date.parse(time) - Date.now()) / 60_000)} minutes>`;
+/**
+ * Whole minutes left, rounded up, so that a run may take most of a minute. A second is left out: on
+ * Windows the clock here can be a little behind the one ortresd reads, which would add a minute.
+ */
+const minutesUntil = (time) =>
+  `<${Math.ceil((Date.parse(time) - Date.now() - 1_000) / 60_000)} minutes>`;
 
 const maskCookieName = (text) => text.replace(/t3_session_\d+_[0-9a-f]{12}/g, "<COOKIE>");
 
