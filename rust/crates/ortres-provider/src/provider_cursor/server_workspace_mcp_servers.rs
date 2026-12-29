@@ -460,6 +460,8 @@ async fn git_show_toplevel(cwd: &Path) -> Option<String> {
     let output = tokio::process::Command::new("git")
         .args(["rev-parse", "--show-toplevel"])
         .current_dir(cwd)
+        // `ortresd --attach` always reads its own stdin, and on Windows a child that inherits it hangs.
+        .stdin(std::process::Stdio::null())
         .output()
         .await
         .ok()?;
@@ -614,6 +616,35 @@ mod tests {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect()
+    }
+
+    /// Runs itself again as a process that reads its stdin, a pipe that nothing is written to.
+    #[test]
+    fn finds_the_repository_while_this_process_reads_its_stdin() {
+        const READS_STDIN: &str = "ORTRES_TEST_READS_STDIN";
+        const GIT_ENDED: i32 = 42;
+        if std::env::var_os(READS_STDIN).is_some() {
+            std::thread::spawn(|| std::io::Read::read(&mut std::io::stdin(), &mut [0]));
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let ended = runtime.block_on(async {
+                let limit = std::time::Duration::from_secs(20);
+                tokio::time::timeout(limit, git_show_toplevel(Path::new("."))).await
+            });
+            std::process::exit(if ended.is_ok() { GIT_ENDED } else { 1 });
+        }
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let name = format!("{module}::finds_the_repository_while_this_process_reads_its_stdin");
+        let mut second = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name])
+            .env(READS_STDIN, "1")
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        // `wait` would close it.
+        let stdin = second.stdin.take();
+        assert_eq!(second.wait().unwrap().code(), Some(GIT_ENDED));
+        drop(stdin);
     }
 
     #[test]
