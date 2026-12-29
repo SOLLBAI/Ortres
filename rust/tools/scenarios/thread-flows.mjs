@@ -402,7 +402,12 @@ export class Flow {
     const read = [];
     for (const { id } of this.threads) {
       const exit = await this.client.request("orchestration.getThreadProjection", { threadId: id });
-      read.push({ kind: "projection", value: { id, exit } });
+      // Nodes that began in one millisecond follow their generated ids, so each is a row of its own.
+      const { nodes = [], ...shown } = exit.value ?? {};
+      const began = nodes.map((node) => `${node.startedAt ?? ""} ${node.id}`);
+      expectEqual(began, began.toSorted(), "The order of the nodes");
+      read.push({ kind: "projection", value: { id, exit: { ...exit, value: shown } } });
+      read.push(...nodes.map((value) => ({ kind: "projection nodes", value })));
     }
     record("client", evenOut([...this.heard(owners), ...read], this.context.maskPaths));
   }
