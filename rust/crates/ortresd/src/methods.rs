@@ -4068,6 +4068,17 @@ mod tests {
     }
 
     #[test]
+    fn takes_the_server_config_and_forwards_a_payload_node_rejects() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let tag = crate::server_get_config::SERVER_GET_CONFIG;
+        let request = |payload: Value| json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [] });
+        assert!(is_local(&request(json!({})), &session));
+        assert!(!is_local(&request(json!([])), &session));
+        assert!(!is_local(&request(Value::Null), &session));
+        assert!(may_hand_back(tag));
+    }
+
+    #[test]
     fn settings_and_turn_diffs_forward_inputs_node_rejects() {
         let session = Session::new(Arc::new(Router::new()), Vec::new());
         let taken = |tag: &str, payload: Value| {
