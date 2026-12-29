@@ -54,6 +54,7 @@ mod policy {
 mod mcp {
     pub mod mcp_invocation_context;
     pub mod mcp_session_registry;
+    pub mod orchestrator_mcp_service;
     pub mod preview_automation_broker;
     pub mod toolkits {
         pub mod project {
