@@ -7,6 +7,7 @@ import { HttpRouter, HttpServer, HttpServerRequest } from "effect/http";
 import { type Rpc, type RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 
 import * as OrtresdInternal from "./OrtresdInternal.ts";
+import { OrtresdAuthRpcs } from "./OrtresdAuthRpcs.ts";
 import { OrtresdDevicesRpcs } from "./OrtresdDevicesRpcs.ts";
 import { OrtresdThreadsRpcs } from "./OrtresdThreadsRpcs.ts";
 
@@ -308,6 +309,10 @@ export const serveFake = Effect.fn("OrtresdInternalTestkit.serveFake")(function*
   });
   const layerThreads = OrtresdThreadsRpcs.toLayer({ ...threadsDeferrals, ...threads });
   const layerDevices = OrtresdDevicesRpcs.toLayer(devicesDeferrals);
+  const layerAuth = OrtresdAuthRpcs.toLayer({
+    "internal.auth.takeOver": () => Effect.die(deferral),
+    "internal.auth.begin": () => Effect.die(deferral),
+  });
   const services = yield* Layer.build(
     HttpRouter.serve(
       HttpRouter.add(
@@ -322,7 +327,13 @@ export const serveFake = Effect.fn("OrtresdInternalTestkit.serveFake")(function*
           return yield* yield* RpcServer.toHttpEffectWebsocket(OrtresdInternal.OrtresdServedRpcs);
         }).pipe(
           Effect.provide(
-            Layer.mergeAll(layerHandlers, layerThreads, layerDevices, RpcSerialization.layerJson),
+            Layer.mergeAll(
+              layerHandlers,
+              layerThreads,
+              layerDevices,
+              layerAuth,
+              RpcSerialization.layerJson,
+            ),
           ),
         ),
       ),

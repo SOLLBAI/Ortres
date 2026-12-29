@@ -1,0 +1,1476 @@
+[
+  {
+    "step": "open",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"open\",\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"logging\":{},\"tools\":{\"listChanged\":true},\"completions\":{}},\"serverInfo\":{\"name\":\"Ortres\",\"version\":\"1.1.0\"}}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "mcp-session-id": "<ID:1>",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "open.outside",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"open\",\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"logging\":{},\"tools\":{\"listChanged\":true},\"completions\":{}},\"serverInfo\":{\"name\":\"Ortres\",\"version\":\"1.1.0\"}}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "mcp-session-id": "<ID:2>",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "open.rich",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"open\",\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"logging\":{},\"tools\":{\"listChanged\":true},\"completions\":{}},\"serverInfo\":{\"name\":\"Ortres\",\"version\":\"1.1.0\"}}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "mcp-session-id": "<ID:3>",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "open.versionHeader",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"open\",\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"logging\":{},\"tools\":{\"listChanged\":true},\"completions\":{}},\"serverInfo\":{\"name\":\"Ortres\",\"version\":\"1.1.0\"}}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "mcp-session-id": "<ID:4>",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "open.odd.protocolVersion",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"open\",\"error\":{\"code\":-32602,\"message\":\"Invalid method parameters\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "open.odd.capabilities",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"open\",\"error\":{\"code\":-32602,\"message\":\"Invalid method parameters\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "open.odd.roots",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"open\",\"error\":{\"code\":-32602,\"message\":\"Invalid method parameters\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "open.odd.experimental",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"open\",\"error\":{\"code\":-32602,\"message\":\"Invalid method parameters\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "open.odd.extensions",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"open\",\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"logging\":{},\"tools\":{\"listChanged\":true},\"completions\":{}},\"serverInfo\":{\"name\":\"Ortres\",\"version\":\"1.1.0\"}}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "mcp-session-id": "<ID:5>",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "open.odd.clientInfo",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"open\",\"error\":{\"code\":-32602,\"message\":\"Invalid method parameters\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "open.odd.title",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"open\",\"error\":{\"code\":-32602,\"message\":\"Invalid method parameters\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "open.notification",
+    "value": {
+      "body": "",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 202
+    }
+  },
+  {
+    "step": "open.again",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"open\",\"error\":{\"code\":-32600,\"message\":\"initialize must not include an MCP-Session-Id header\",\"_tag\":\"InvalidRequest\"}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 400
+    }
+  },
+  {
+    "step": "open.again.version",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"open\",\"error\":{\"code\":-32600,\"message\":\"initialize must not include an MCP-Session-Id header\",\"_tag\":\"InvalidRequest\"}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 400
+    }
+  },
+  {
+    "step": "bare.ping",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32600,\"message\":\"MCP-Session-Id header is required; send initialize to start a session\",\"_tag\":\"InvalidRequest\"}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 400
+    }
+  },
+  {
+    "step": "bare.initialized",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"MCP-Session-Id header is required; send initialize to start a session\",\"_tag\":\"InvalidRequest\"}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 400
+    }
+  },
+  {
+    "step": "bare.response",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32600,\"message\":\"MCP-Session-Id header is required; send initialize to start a session\",\"_tag\":\"InvalidRequest\"}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 400
+    }
+  },
+  {
+    "step": "bare.invalid",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\",\"_tag\":\"InvalidRequest\"}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "bare.scalar",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\",\"_tag\":\"InvalidRequest\"}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "bare.null",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\",\"_tag\":\"InvalidRequest\"}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "bare.notJson",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\",\"_tag\":\"ParseError\"}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "bare.empty",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\",\"_tag\":\"ParseError\"}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "bare.batch",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 400
+    }
+  },
+  {
+    "step": "bare.batch.empty",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\",\"_tag\":\"InvalidRequest\"}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 400
+    }
+  },
+  {
+    "step": "bare.version",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32022,\"message\":\"Unsupported protocol version '2020-01-01'\",\"data\":{\"supported\":[\"2025-06-18\",\"2026-07-28\"],\"requested\":\"2020-01-01\"}}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 400
+    }
+  },
+  {
+    "step": "ping",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "ping.params",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"two\",\"result\":{}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "resources/list",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"resources\":[]}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "resources/list.cursor",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32602,\"message\":\"Unknown cursor\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "resources/list.cursor.empty",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32602,\"message\":\"Unknown cursor\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "resources/list.cursor.number",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32602,\"message\":\"Invalid method parameters\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "resources/templates/list",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"resourceTemplates\":[]}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "resources/templates/list.cursor",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32602,\"message\":\"Unknown cursor\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "resources/templates/list.cursor.empty",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32602,\"message\":\"Unknown cursor\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "resources/templates/list.cursor.number",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32602,\"message\":\"Invalid method parameters\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "prompts/list",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"prompts\":[]}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "prompts/list.cursor",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32602,\"message\":\"Unknown cursor\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "prompts/list.cursor.empty",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32602,\"message\":\"Unknown cursor\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "prompts/list.cursor.number",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32602,\"message\":\"Invalid method parameters\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "tools/list.cursor",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32602,\"message\":\"Unknown cursor\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "tools/list.cursor.empty",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32602,\"message\":\"Unknown cursor\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "tools/list.cursor.number",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32602,\"message\":\"Invalid method parameters\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "resources/read",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":4,\"error\":{\"code\":-32002,\"message\":\"Resource 'a://b' not found\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "resources/subscribe",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"code\":-32601,\"message\":\"Resource subscriptions are not supported\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "prompts/get",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":6,\"error\":{\"code\":-32602,\"message\":\"Prompt 'none' not found\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "logging/setLevel",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "logging/setLevel.unknown",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":8,\"error\":{\"code\":-32602,\"message\":\"Invalid method parameters\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "skills/list",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":9,\"error\":{\"code\":-32601,\"message\":\"Method not found: skills/list\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "server/discover",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":10,\"error\":{\"code\":-32601,\"message\":\"Method not found: server/discover\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "unknown",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":11,\"error\":{\"code\":-32601,\"message\":\"Method not found: no/such\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "unknown.quoted",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":12,\"error\":{\"code\":-32601,\"message\":\"Method not found: no \\\"such\\\"\\n\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "unknown.empty",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":13,\"error\":{\"code\":-32601,\"message\":\"Method not found: \"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "notification.asRequest",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":14,\"error\":{\"code\":-32601,\"message\":\"Method not found: notifications/initialized\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "message.initialized",
+    "value": {
+      "body": "",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 202
+    }
+  },
+  {
+    "step": "message.roots",
+    "value": {
+      "body": "",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 202
+    }
+  },
+  {
+    "step": "message.progress",
+    "value": {
+      "body": "",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 202
+    }
+  },
+  {
+    "step": "message.progress.invalid",
+    "value": {
+      "body": "",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 202
+    }
+  },
+  {
+    "step": "message.cancelled.unknown",
+    "value": {
+      "body": "",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 202
+    }
+  },
+  {
+    "step": "message.cancelled.invalid",
+    "value": {
+      "body": "",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 202
+    }
+  },
+  {
+    "step": "message.unknown",
+    "value": {
+      "body": "",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 202
+    }
+  },
+  {
+    "step": "message.ping",
+    "value": {
+      "body": "",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 202
+    }
+  },
+  {
+    "step": "message.result",
+    "value": {
+      "body": "",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 202
+    }
+  },
+  {
+    "step": "message.error",
+    "value": {
+      "body": "",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 202
+    }
+  },
+  {
+    "step": "message.both",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\",\"_tag\":\"InvalidRequest\"}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "message.version",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\",\"_tag\":\"InvalidRequest\"}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "message.idObject",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\",\"_tag\":\"InvalidRequest\"}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "message.methodNumber",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"text\",\"error\":{\"code\":-32600,\"message\":\"Invalid Request\",\"_tag\":\"InvalidRequest\"}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "message.scalar",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\",\"_tag\":\"InvalidRequest\"}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "message.batch.empty",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\",\"_tag\":\"InvalidRequest\"}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 400
+    }
+  },
+  {
+    "step": "message.batch.notifications",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 400
+    }
+  },
+  {
+    "step": "version.none",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"text\",\"result\":{}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "version.2020-01-01",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"text\",\"error\":{\"code\":-32022,\"message\":\"Unsupported protocol version '2020-01-01'\",\"data\":{\"supported\":[\"2025-06-18\",\"2026-07-28\"],\"requested\":\"2020-01-01\"}}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 400
+    }
+  },
+  {
+    "step": "version.2020-01-01.notification",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32022,\"message\":\"Unsupported protocol version '2020-01-01'\",\"data\":{\"supported\":[\"2025-06-18\",\"2026-07-28\"],\"requested\":\"2020-01-01\"}}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 400
+    }
+  },
+  {
+    "step": "version.2020-01-01.batch",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 400
+    }
+  },
+  {
+    "step": "version.2020-01-01.notJson",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32022,\"message\":\"Unsupported protocol version '2020-01-01'\",\"data\":{\"supported\":[\"2025-06-18\",\"2026-07-28\"],\"requested\":\"2020-01-01\"}}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 400
+    }
+  },
+  {
+    "step": "version.2025-03-26",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"text\",\"error\":{\"code\":-32022,\"message\":\"Unsupported protocol version '2025-03-26'\",\"data\":{\"supported\":[\"2025-06-18\",\"2026-07-28\"],\"requested\":\"2025-03-26\"}}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 400
+    }
+  },
+  {
+    "step": "version.2025-03-26.notification",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32022,\"message\":\"Unsupported protocol version '2025-03-26'\",\"data\":{\"supported\":[\"2025-06-18\",\"2026-07-28\"],\"requested\":\"2025-03-26\"}}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 400
+    }
+  },
+  {
+    "step": "version.2025-03-26.batch",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 400
+    }
+  },
+  {
+    "step": "version.2025-03-26.notJson",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32022,\"message\":\"Unsupported protocol version '2025-03-26'\",\"data\":{\"supported\":[\"2025-06-18\",\"2026-07-28\"],\"requested\":\"2025-03-26\"}}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 400
+    }
+  },
+  {
+    "step": "version.2026-07-28",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"text\",\"error\":{\"code\":-32602,\"message\":\"Required request metadata is missing\"}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 400
+    }
+  },
+  {
+    "step": "version.2026-07-28.notification",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32602,\"message\":\"Required request metadata is missing\"}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 400
+    }
+  },
+  {
+    "step": "version.2026-07-28.batch",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 400
+    }
+  },
+  {
+    "step": "version.2026-07-28.notJson",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\",\"_tag\":\"ParseError\"}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "contentType.charset",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"text\",\"result\":{}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "contentType.upper",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"text\",\"result\":{}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "contentType.jsonRpc",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 415
+    }
+  },
+  {
+    "step": "contentType.form",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 415
+    }
+  },
+  {
+    "step": "accept.any",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 406
+    }
+  },
+  {
+    "step": "accept.json",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 406
+    }
+  },
+  {
+    "step": "accept.events",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 406
+    }
+  },
+  {
+    "step": "accept.upper",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"text\",\"result\":{}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "accept.quality",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 406
+    }
+  },
+  {
+    "step": "accept.parameters",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"text\",\"result\":{}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "query",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"open\",\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"logging\":{},\"tools\":{\"listChanged\":true},\"completions\":{}},\"serverInfo\":{\"name\":\"Ortres\",\"version\":\"1.1.0\"}}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "mcp-session-id": "<ID:6>",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "get",
+    "value": {
+      "body": "",
+      "headers": {
+        "allow": "POST, DELETE"
+      },
+      "status": 405
+    }
+  },
+  {
+    "step": "get.resume",
+    "value": {
+      "body": "",
+      "headers": {
+        "allow": "POST, DELETE"
+      },
+      "status": 405
+    }
+  },
+  {
+    "step": "get.nobody",
+    "value": {
+      "body": "{\"error\":\"invalid_mcp_credential\",\"message\":\"A valid Ortres MCP credential is required.\"}",
+      "headers": {
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding",
+        "www-authenticate": "Bearer error=\"invalid_token\""
+      },
+      "status": 401
+    }
+  },
+  {
+    "step": "get.origin",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 403
+    }
+  },
+  {
+    "step": "put",
+    "value": {
+      "body": "",
+      "headers": {
+        "allow": "POST, DELETE"
+      },
+      "status": 405
+    }
+  },
+  {
+    "step": "options",
+    "value": {
+      "body": "",
+      "headers": {
+        "allow": "POST, DELETE"
+      },
+      "status": 405
+    }
+  },
+  {
+    "step": "options.origin",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 403
+    }
+  },
+  {
+    "step": "call.schema",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Toolkit.html_preview.handle: Invalid parameters for tool 'html_preview': Expected string | null\\n  at [\\\"html\\\"]\"}],\"structuredContent\":{\"error\":{\"_tag\":\"AiError\",\"operation\":\"preview\",\"failureCount\":1,\"message\":\"Toolkit.html_preview.handle: Invalid parameters for tool 'html_preview': Expected string | null\\n  at [\\\"html\\\"]\"}},\"isError\":true}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "call.extra",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Toolkit.html_preview.handle: Invalid parameters for tool 'html_preview': Unknown argument \\\"extra\\\". Accepted arguments: path, html, width, appearance.\"}],\"structuredContent\":{\"error\":{\"_tag\":\"AiError\",\"operation\":\"preview\",\"failureCount\":1,\"message\":\"Toolkit.html_preview.handle: Invalid parameters for tool 'html_preview': Unknown argument \\\"extra\\\". Accepted arguments: path, html, width, appearance.\"}},\"isError\":true}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "call.unknownArgument",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32602,\"message\":\"Invalid parameters for tool 'send_to_user': Unknown argument \\\"extra\\\". Accepted arguments: message.\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "call.unknownArguments",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":4,\"error\":{\"code\":-32602,\"message\":\"Invalid parameters for tool 't3_theme_read': Unknown arguments \\\"b\\\", \\\"a\\\", \\\"quo\\\\\\\"te\\\", \\\"ý\\\", \\\"e\\\" and 2 more. Accepted arguments: themeId.\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "call.unknownArguments.numbers",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":5,\"error\":{\"code\":-32602,\"message\":\"Invalid parameters for tool 't3_theme_read': Unknown arguments \\\"1\\\", \\\"2\\\", \\\"b\\\". Accepted arguments: themeId.\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "call.unknownArgument.long",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":6,\"error\":{\"code\":-32602,\"message\":\"Invalid parameters for tool 't3_theme_read': Unknown argument \\\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\\\". Accepted arguments: themeId.\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "call.message",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"sentMessage\\\":\\\"Hi\\\",\\\"message\\\":\\\"Shown to the user. Don't repeat it.\\\"}\"}],\"structuredContent\":{\"sentMessage\":\"Hi\",\"message\":\"Shown to the user. Don't repeat it.\"},\"isError\":false}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "call.missing",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":8,\"error\":{\"code\":-32602,\"message\":\"Invalid parameters for tool 'send_to_user': Missing key\\n  at [\\\"message\\\"]\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "call.unknownTool",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":9,\"error\":{\"code\":-32602,\"message\":\"Tool 'no \\\"tool\\\"' not found\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "call.hiddenTool",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":10,\"error\":{\"code\":-32602,\"message\":\"Tool 'team_read' not found\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "call.badMode",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":17,\"error\":{\"code\":-32602,\"message\":\"Tool 'team_read' not found\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "level",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":18,\"result\":{}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "call.together",
+    "value": [
+      {
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":11,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Toolkit.html_preview.handle: Invalid parameters for tool 'html_preview': Expected string | null\\n  at [\\\"html\\\"]\"}],\"structuredContent\":{\"error\":{\"_tag\":\"AiError\",\"operation\":\"preview\",\"failureCount\":1,\"message\":\"Toolkit.html_preview.handle: Invalid parameters for tool 'html_preview': Expected string | null\\n  at [\\\"html\\\"]\"}},\"isError\":true}}\n",
+        "headers": {
+          "content-type": "application/json",
+          "mcp-protocol-version": "2025-06-18",
+          "vary": "Accept-Encoding"
+        },
+        "status": 200
+      },
+      {
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":12,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Toolkit.html_preview.handle: Invalid parameters for tool 'html_preview': Expected string | null\\n  at [\\\"html\\\"]\"}],\"structuredContent\":{\"error\":{\"_tag\":\"AiError\",\"operation\":\"preview\",\"failureCount\":1,\"message\":\"Toolkit.html_preview.handle: Invalid parameters for tool 'html_preview': Expected string | null\\n  at [\\\"html\\\"]\"}},\"isError\":true}}\n",
+        "headers": {
+          "content-type": "application/json",
+          "mcp-protocol-version": "2025-06-18",
+          "vary": "Accept-Encoding"
+        },
+        "status": 200
+      },
+      {
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":13,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Toolkit.html_preview.handle: Invalid parameters for tool 'html_preview': Expected string | null\\n  at [\\\"html\\\"]\"}],\"structuredContent\":{\"error\":{\"_tag\":\"AiError\",\"operation\":\"preview\",\"failureCount\":1,\"message\":\"Toolkit.html_preview.handle: Invalid parameters for tool 'html_preview': Expected string | null\\n  at [\\\"html\\\"]\"}},\"isError\":true}}\n",
+        "headers": {
+          "content-type": "application/json",
+          "mcp-protocol-version": "2025-06-18",
+          "vary": "Accept-Encoding"
+        },
+        "status": 200
+      },
+      {
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":14,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Toolkit.html_preview.handle: Invalid parameters for tool 'html_preview': Expected string | null\\n  at [\\\"html\\\"]\"}],\"structuredContent\":{\"error\":{\"_tag\":\"AiError\",\"operation\":\"preview\",\"failureCount\":1,\"message\":\"Toolkit.html_preview.handle: Invalid parameters for tool 'html_preview': Expected string | null\\n  at [\\\"html\\\"]\"}},\"isError\":true}}\n",
+        "headers": {
+          "content-type": "application/json",
+          "mcp-protocol-version": "2025-06-18",
+          "vary": "Accept-Encoding"
+        },
+        "status": 200
+      }
+    ]
+  },
+  {
+    "step": "call.nobody",
+    "value": {
+      "body": "{\"error\":\"invalid_mcp_credential\",\"message\":\"A valid Ortres MCP credential is required.\"}",
+      "headers": {
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding",
+        "www-authenticate": "Bearer error=\"invalid_token\""
+      },
+      "status": 401
+    }
+  },
+  {
+    "step": "shared.ping",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"text\",\"result\":{}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "shared.call",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":15,\"error\":{\"code\":-32602,\"message\":\"Tool 'no_such_tool' not found\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "end.none",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 400
+    }
+  },
+  {
+    "step": "end.unknown",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 404
+    }
+  },
+  {
+    "step": "end.version",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 400
+    }
+  },
+  {
+    "step": "end.newest",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 400
+    }
+  },
+  {
+    "step": "end.nobody",
+    "value": {
+      "body": "{\"error\":\"invalid_mcp_credential\",\"message\":\"A valid Ortres MCP credential is required.\"}",
+      "headers": {
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding",
+        "www-authenticate": "Bearer error=\"invalid_token\""
+      },
+      "status": 401
+    }
+  },
+  {
+    "step": "end.kept",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"text\",\"result\":{}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "end",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 204
+    }
+  },
+  {
+    "step": "end.ping",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 404
+    }
+  },
+  {
+    "step": "end.batch",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 400
+    }
+  },
+  {
+    "step": "end.notJson",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 404
+    }
+  },
+  {
+    "step": "end.initialize",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 404
+    }
+  },
+  {
+    "step": "end.version.unsupported",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 404
+    }
+  },
+  {
+    "step": "end.call",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 404
+    }
+  },
+  {
+    "step": "end.other",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"text\",\"result\":{}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "turn",
+    "value": "completed"
+  }
+]

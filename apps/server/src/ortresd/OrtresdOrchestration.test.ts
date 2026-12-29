@@ -282,27 +282,27 @@ describe("ORTRES_RUST_ORCHESTRATOR", () => {
     }).pipe(Effect.scoped),
   );
 
-  const antigravity = ProviderInstanceId.make("antigravity");
-  const antigravityKind = ProviderDriverKind.make("antigravity");
+  const unknown = ProviderInstanceId.make("other_build");
+  const unknownKind = ProviderDriverKind.make("driverOfAnotherBuild");
   it.live.each([
     [
       "a provider it cannot run is on",
-      "provider antigravity is on",
+      "provider other_build is on",
       {
         settings: {
           providerInstances: {
             ...replayInstance,
-            [antigravity]: { driver: antigravityKind, enabled: true },
+            [unknown]: { driver: unknownKind, enabled: true },
           },
         },
       },
     ],
     [
       "one would be turned on at startup",
-      "provider antigravity is on",
+      "provider other_build is on",
       {
         settings: {
-          providerInstances: { ...replayInstance, [antigravity]: { driver: antigravityKind } },
+          providerInstances: { ...replayInstance, [unknown]: { driver: unknownKind } },
         },
       },
     ],

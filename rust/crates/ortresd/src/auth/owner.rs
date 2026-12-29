@@ -1,0 +1,323 @@
+#![allow(dead_code)]
+
+//! Which process signs clients in and writes the auth tables, the signing key and the DPoP replay
+//! markers (`ORTRES_RUST_AUTH`, off by default).
+//!
+//! Settled once per run, before either process serves a request: Node asks `takeOver` before it
+//! builds its own sign-in, stops its own writes, and confirms with `begin`; only then does ortresd
+//! write. Until the answer is known nobody signs in. Both sides use the same rows, files and token
+//! formats, so without the variable Node simply goes on from what ortresd left.
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, PoisonError, RwLock};
+use std::time::Duration;
+
+use futures::FutureExt as _;
+use futures::future::BoxFuture;
+use ortres_db::{OpenError, WritableDatabase};
+use ortres_protocol::{Failure, Router};
+use rusqlite::{Connection, ErrorCode};
+use serde_json::{Value, json};
+use tokio::sync::Mutex;
+
+use super::cli_channel;
+use super::environment_auth;
+use super::environment_auth::http_routes::{AuthRoutes, covers, transport_policy_in};
+use super::environment_auth::renew_peer_link_session::EnvironmentAuthLayerConfig;
+use super::upgrade_shadow::is_enabled;
+use crate::auth_server_secret_store::ServerSecretStore;
+use crate::forge::source_control_github::server_git_hub_credentials::Redacted;
+use crate::policy::managed_limits::PolicyDocument;
+
+const OWNER_ENV: &str = "ORTRES_RUST_AUTH";
+const TAKE_OVER: &str = "internal.auth.takeOver";
+const BEGIN: &str = "internal.auth.begin";
+/// `AUTH_LOCK_FILE` in serviceProtocol.ts. Holds no data and is never deleted.
+const LOCK_FILE: &str = "auth-owner.sqlite";
+/// A server that starts looks at the lock for a moment.
+const LOCK_WAIT: Duration = Duration::from_millis(250);
+
+/// `None` until Node's other routes and its `/ws` can ask ortresd, as the `t3` commands do
+/// (`cli_channel.rs`). With an opener before that, they would be locked out.
+const OPENER: Option<OpenAuth> = None;
+
+static OWNER: LazyLock<Arc<AuthOwner>> = LazyLock::new(|| {
+    let asked_for = is_enabled(std::env::var(OWNER_ENV).ok().as_deref());
+    Arc::new(AuthOwner::new(asked_for, OPENER))
+});
+
+/// Why Node keeps sign-in.
+#[derive(Debug)]
+enum Refusal {
+    Owned,
+    Lock(rusqlite::Error),
+    Open(OpenError),
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Owned => f.write_str("another ortresd still owns sign-in"),
+            Self::Lock(error) => write!(f, "could not take the sign-in lock: {error}"),
+            Self::Open(error) => write!(f, "could not open the database: {error}"),
+        }
+    }
+}
+
+/// The exclusive transaction that is the lock. The OS releases it even when the process is killed.
+struct AuthLock(Connection);
+
+impl AuthLock {
+    fn take(state_dir: &Path) -> Result<Self, Refusal> {
+        let take = || {
+            let connection = Connection::open(state_dir.join(LOCK_FILE))?;
+            connection.busy_timeout(LOCK_WAIT)?;
+            connection.execute_batch("BEGIN EXCLUSIVE")?;
+            Ok(connection)
+        };
+        take().map(Self).map_err(|error: rusqlite::Error| {
+            if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy) {
+                Refusal::Owned
+            } else {
+                Refusal::Lock(error)
+            }
+        })
+    }
+}
+
+/// ortresd may take over and has written nothing.
+struct Prepared {
+    lock: AuthLock,
+    database: WritableDatabase,
+}
+
+fn prepare(database_path: &Path, migration_head: i64) -> Result<Prepared, Refusal> {
+    let state_dir = database_path.parent().unwrap_or(Path::new("."));
+    let lock = AuthLock::take(state_dir)?;
+    let database = WritableDatabase::open(database_path, migration_head).map_err(Refusal::Open)?;
+    Ok(Prepared { lock, database })
+}
+
+/// What sign-in is opened with. No `Debug`: `server` can hold the desktop app's bootstrap secrets.
+pub struct Granted {
+    pub database: WritableDatabase,
+    /// What `begin` says of Node's server.
+    pub server: Value,
+}
+
+/// Starts to write. After an error nobody signs in, since something may have been written.
+pub type OpenAuth = fn(Granted) -> BoxFuture<'static, Result<AuthRoutes, String>>;
+
+enum State {
+    Undecided,
+    /// Node writes, and may have started to: this holds until both processes restart.
+    Node(String),
+    Prepared(Box<Prepared>),
+    /// Kept after a failed start too, so that no other process writes beside what is left of it.
+    Ortresd(Option<AuthLock>),
+}
+
+/// Who answers the auth routes now.
+#[derive(Clone)]
+pub enum Answering {
+    Node,
+    /// Not settled yet, or lost. The request is refused with 503.
+    Nobody,
+    Ortresd(Arc<AuthRoutes>),
+}
+
+/// Belongs to the process, as Node's socket may reconnect.
+pub struct AuthOwner {
+    asked_for: bool,
+    open: Option<OpenAuth>,
+    state: Mutex<State>,
+    answering: RwLock<Answering>,
+}
+
+fn invalid(tag: &str) -> Failure {
+    Failure::Die(json!(format!("Invalid payload for {tag}")))
+}
+
+fn defect(message: impl Into<String>) -> Failure {
+    Failure::Die(json!(message.into()))
+}
+
+impl AuthOwner {
+    pub fn new(asked_for: bool, open: Option<OpenAuth>) -> Self {
+        // Without an opener Node is the only possible writer, asked or not.
+        let answering = if asked_for && open.is_some() {
+            Answering::Nobody
+        } else {
+            Answering::Node
+        };
+        Self {
+            asked_for,
+            open,
+            state: Mutex::new(State::Undecided),
+            answering: RwLock::new(answering),
+        }
+    }
+
+    pub fn answering(&self) -> Answering {
+        match self.answering.read() {
+            Ok(answering) => answering.clone(),
+            Err(_) => Answering::Nobody,
+        }
+    }
+
+    fn set_answering(&self, answering: Answering) {
+        *self
+            .answering
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = answering;
+    }
+
+    async fn take_over(&self, payload: &Value) -> Result<Value, Failure> {
+        let path = payload["databasePath"].as_str().map(PathBuf::from);
+        let path = path.ok_or_else(|| invalid(TAKE_OVER))?;
+        let head = payload["migrationHead"].as_i64();
+        let head = head.ok_or_else(|| invalid(TAKE_OVER))?;
+        let mut state = self.state.lock().await;
+        if matches!(*state, State::Undecided) {
+            // Node says so when it keeps sign-in, as otherwise nobody would answer here.
+            *state = match payload["keepReason"].as_str() {
+                Some(reason) => State::Node(reason.to_owned()),
+                None => self.decide(path, head).await?,
+            };
+        }
+        match &*state {
+            State::Node(reason) => {
+                self.set_answering(Answering::Node);
+                Ok(json!({ "owner": "node", "reason": reason }))
+            }
+            State::Prepared(_) => Ok(json!({ "owner": "ortresd" })),
+            State::Undecided | State::Ortresd(_) => Err(defect("ortresd already owns sign-in")),
+        }
+    }
+
+    async fn decide(&self, path: PathBuf, head: i64) -> Result<State, Failure> {
+        if !self.asked_for {
+            let reason = format!("{OWNER_ENV} is not set for ortresd");
+            return Ok(State::Node(reason));
+        }
+        if self.open.is_none() {
+            let reason = "this version of ortresd cannot sign clients in for the whole server yet";
+            return Ok(State::Node(reason.to_owned()));
+        }
+        let prepared = tokio::task::spawn_blocking(move || prepare(&path, head))
+            .await
+            .map_err(|error| defect(error.to_string()))?;
+        Ok(match prepared {
+            Ok(prepared) => State::Prepared(Box::new(prepared)),
+            Err(refusal) => {
+                tracing::warn!(%refusal, "ortresd leaves sign-in to Node");
+                State::Node(refusal.to_string())
+            }
+        })
+    }
+
+    async fn begin(&self, server: Value) -> Result<Value, Failure> {
+        let mut state = self.state.lock().await;
+        let Some(open) = self.open else {
+            return Err(defect("ortresd does not own sign-in"));
+        };
+        // Settled before the first write, so that no failure or lost caller can lead to a second
+        // writer.
+        let prepared = match std::mem::replace(&mut *state, State::Ortresd(None)) {
+            State::Prepared(prepared) => *prepared,
+            other => {
+                *state = other;
+                return Err(defect(
+                    "ortresd was not asked to own sign-in, or already does",
+                ));
+            }
+        };
+        *state = State::Ortresd(Some(prepared.lock));
+        let database = prepared.database;
+        // Its own task, so that a caller who is gone cannot stop it halfway.
+        let routes = tokio::spawn(open(Granted { database, server }))
+            .await
+            .map_err(|error| defect(error.to_string()))?
+            .map_err(defect)?;
+        self.set_answering(Answering::Ortresd(Arc::new(routes)));
+        Ok(Value::Null)
+    }
+}
+
+/// Who answers a request for `path`. Paths that are no auth route are Node's.
+pub fn answering(path: &str) -> Answering {
+    if covers(path) {
+        OWNER.answering()
+    } else {
+        Answering::Node
+    }
+}
+
+/// The real opener, for [`OPENER`]. Node keeps sign-in while a managed policy applies or for a
+/// development server (OrtresdAuth.ts), so neither is read here.
+pub fn open(granted: Granted) -> BoxFuture<'static, Result<AuthRoutes, String>> {
+    async move {
+        let Granted { database, server } = granted;
+        let text = |name: &str| server.get(name).and_then(Value::as_str).map(str::to_owned);
+        let needed = |name: &str| text(name).ok_or_else(|| format!("{BEGIN} has no {name}"));
+        let port = server.get("port").and_then(Value::as_u64);
+        let config = EnvironmentAuthLayerConfig {
+            mode: needed("mode")?,
+            host: text("host"),
+            port: port
+                .and_then(|port| u16::try_from(port).ok())
+                .ok_or_else(|| format!("{BEGIN} has no port"))?,
+            state_dir: needed("stateDir")?,
+            environment_id: needed("environmentId")?,
+            desktop_bootstrap_token: text("desktopBootstrapToken").map(Redacted::make),
+            desktop_bootstrap_secret: text("desktopBootstrapSecret").map(Redacted::make),
+            ..EnvironmentAuthLayerConfig::default()
+        };
+        let transport_policy = transport_policy_in(needed("settingsPath")?.into());
+        let secrets_dir = needed("secretsDir")?;
+        let secrets = tokio::task::spawn_blocking(move || ServerSecretStore::open(secrets_dir))
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())?;
+        let secrets = Arc::new(secrets);
+        let auth = environment_auth::layer(
+            Arc::new(std::sync::Mutex::new(database.into_connection())),
+            config,
+            Arc::clone(&secrets),
+            PolicyDocument::default(),
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+        // Without the channel the `t3` commands refuse to change sign-in, and clients still sign in.
+        let served = auth.clone();
+        let opened = tokio::task::spawn_blocking(move || cli_channel::open(served, secrets)).await;
+        if let Err(error) = opened.unwrap_or_else(|error| Err(error.to_string())) {
+            tracing::warn!(error, "the t3 commands cannot reach sign-in");
+        }
+        Ok(AuthRoutes::new(auth, transport_policy))
+    }
+    .boxed()
+}
+
+pub fn routes(router: Router) -> Router {
+    routes_of(router, &OWNER)
+}
+
+fn routes_of(router: Router, owner: &Arc<AuthOwner>) -> Router {
+    let (asked, confirmed) = (Arc::clone(owner), Arc::clone(owner));
+    router
+        .unary(TAKE_OVER, move |payload, _| {
+            let owner = Arc::clone(&asked);
+            async move { owner.take_over(&payload).await }.boxed()
+        })
+        .unary(BEGIN, move |payload, _| {
+            let owner = Arc::clone(&confirmed);
+            async move { owner.begin(payload).await }.boxed()
+        })
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#[path = "owner_tests.rs"]
+mod tests;

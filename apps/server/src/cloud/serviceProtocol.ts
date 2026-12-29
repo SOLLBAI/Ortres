@@ -18,6 +18,8 @@ export const SERVICE_STATE_FILE = "service-state.json";
 export const ORTRESD_LOCK_FILE = "ortresd-owner.sqlite";
 /** Beside the database, locked by any ortresd that writes the threads until its process ends (takeover.rs). */
 export const ORCHESTRATION_LOCK_FILE = "orchestration-owner.sqlite";
+/** Beside the database, locked by any ortresd that signs clients in until its process ends (owner.rs). */
+export const AUTH_LOCK_FILE = "auth-owner.sqlite";
 /** Set by the unit or launch agent to its own file name, so the launcher can
     find the definition that started it. */
 export const SERVICE_UNIT_ENV = "T3_BOOT_SERVICE_UNIT";

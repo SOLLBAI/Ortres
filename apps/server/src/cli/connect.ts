@@ -25,7 +25,6 @@ import * as Schema from "effect/Schema";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
-import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -53,6 +52,7 @@ import {
   readPersistedServerRuntimeState,
 } from "../serverRuntimeState.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import * as CliAuth from "./cliAuth.ts";
 import * as RunningServer from "./runningServer.ts";
 import { resolveHostCliHint } from "./invocation.ts";
 import * as CliService from "./service.ts";
@@ -520,7 +520,7 @@ export const runCloudCommand = Effect.fn("cloud.cli.run_cloud_command")(function
     | ServerSecretStore.ServerSecretStore
     | CliTokenManager.CloudCliTokenManager
     | RelayClient.RelayClient
-    | EnvironmentAuth.EnvironmentAuth
+    | CliAuth.CliAuth
     | BootService.BootService
     | SecureRandom.SecureRandom
     | FileSystem.FileSystem
@@ -545,7 +545,9 @@ export const runCloudCommand = Effect.fn("cloud.cli.run_cloud_command")(function
       Layer.provide(ExternalLauncher.layer),
     ),
     RelayClient.layerCloudflared({ baseDir: config.baseDir }),
-    EnvironmentAuth.layerRuntime,
+    CliAuth.layerRuntime,
+    ManagedPolicy.layer,
+    ServerEnvironment.layerIdentity,
     CliService.layer(config),
   ).pipe(
     Layer.provideMerge(FetchHttpClient.layer),

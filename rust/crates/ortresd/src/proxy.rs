@@ -1,6 +1,7 @@
 //! Forwards every HTTP request that ortresd does not answer to the Node server
 //! unchanged, and hands WebSocket upgrades to `socket`.
 
+use crate::auth::owner::{self, Answering};
 use crate::mcp::http_server::{self, McpEndpoint};
 use crate::net::{is_hop_by_hop, upstream_headers};
 use crate::orchestrator_runtime::run;
@@ -10,6 +11,7 @@ use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{ConnectInfo, FromRequestParts, State};
 use axum::http::request::Parts;
 use axum::http::{Request, Response, StatusCode};
+use futures::future::BoxFuture;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
@@ -83,6 +85,11 @@ pub async fn handle(
             Err(rejection) => axum::response::IntoResponse::into_response(rejection),
         };
     }
+    match owner::answering(parts.uri.path()) {
+        Answering::Node => {}
+        Answering::Nobody => return status(StatusCode::SERVICE_UNAVAILABLE),
+        Answering::Ortresd(routes) => return routes.serve(parts, body, peer.ip()).await,
+    }
     if let Some(assets) = &state.assets
         && let Some(response) = crate::assets::asset_route::serve(
             assets,
@@ -96,8 +103,11 @@ pub async fn handle(
     }
     if parts.uri.path() == http_server::PATH && run::running().is_ok() {
         let to_node = Arc::clone(&state);
-        let forward = async move |parts, body| forward(&to_node, peer.ip(), parts, body).await;
-        return state.mcp.serve(peer.ip(), parts, body, forward).await;
+        let forward = move |parts: Parts, body: Body| -> BoxFuture<'static, Response<Body>> {
+            let state = Arc::clone(&to_node);
+            Box::pin(async move { forward(&state, peer.ip(), parts, body).await })
+        };
+        return state.mcp.serve(peer.ip(), parts, body, &forward).await;
     }
     forward(&state, peer.ip(), parts, body).await
 }
