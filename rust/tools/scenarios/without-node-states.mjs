@@ -74,7 +74,7 @@ export const WITHOUT_NODE_STATES = {
   "auth-dpop": runs,
   "auth-server": runs,
   "auth-crash": runs,
-  "auth-mtls": fails("--without-node refuses --mtls", /--without-node does not know --mtls/),
+  "auth-mtls": runs,
   "link-threads": runs,
   "connect-link": runs,
   "socket-e2ee": runs,
