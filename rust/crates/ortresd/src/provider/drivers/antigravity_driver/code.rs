@@ -64,7 +64,8 @@ use crate::provider::acp::antigravity_acp_support::{
     AntigravityModelRuntime, antigravity_model_options, antigravity_thinking_config,
 };
 use crate::provider::antigravity_adapter_v2::{
-    AntigravityAdapterV2Options, AntigravityRuntimeError, make_antigravity_adapter_v2,
+    AntigravityAdapterV2Options, AntigravityRuntimeError, MakeAntigravityRuntime,
+    make_antigravity_adapter_v2,
 };
 use crate::provider::antigravity_auth::{
     AcpSessionRuntimeStartResult, AntigravityAuth, AntigravityAuthClock, AntigravityAuthFailure,
@@ -991,6 +992,37 @@ fn make_auth(factory: &DriverFactory) -> Auth {
     ))
 }
 
+/// The runtimes of threads. Each closes with its own `dispose`.
+pub(crate) fn session_runtimes(factory: &RuntimeFactory) -> MakeAntigravityRuntime {
+    let factory = factory.clone();
+    Arc::new(move |input| {
+        let factory = factory.clone();
+        async move {
+            let owned = OwnedScope::make();
+            let scope = owned.scope();
+            let request = RuntimeRequest::Session(Box::new(input));
+            match factory.make_runtime(&scope, request).await {
+                Ok(runtime) => {
+                    owned.release();
+                    Ok(runtime as AcpRuntimeRef)
+                }
+                Err(error) => {
+                    owned.close().await;
+                    Err(match error {
+                        // The adapter would drop what kind of error this is, which the turn's
+                        // failure message is read from.
+                        AntigravityRuntimeError::Setup(error) => AntigravityRuntimeError::Acp(
+                            refused_by_setup(&error.operation, &error.detail),
+                        ),
+                        error => error,
+                    })
+                }
+            }
+        }
+        .boxed()
+    })
+}
+
 fn adapter_options(driver: &DriverFactory, auth: &Auth) -> AntigravityAdapterV2Options {
     let factory = &driver.runtimes;
     let launch = &factory.launch;
@@ -999,38 +1031,7 @@ fn adapter_options(driver: &DriverFactory, auth: &Auth) -> AntigravityAdapterV2O
     AntigravityAdapterV2Options {
         instance_id: launch.instance_id.clone(),
         self_invocation: acp.self_invocation.clone(),
-        make_runtime: {
-            let factory = factory.clone();
-            Arc::new(move |input| {
-                let factory = factory.clone();
-                async move {
-                    let owned = OwnedScope::make();
-                    let scope = owned.scope();
-                    let request = RuntimeRequest::Session(Box::new(input));
-                    match factory.make_runtime(&scope, request).await {
-                        Ok(runtime) => {
-                            owned.release();
-                            Ok(runtime as AcpRuntimeRef)
-                        }
-                        Err(error) => {
-                            owned.close().await;
-                            Err(match error {
-                                // The adapter would drop what kind of error this is, which the
-                                // turn's failure message is read from.
-                                AntigravityRuntimeError::Setup(error) => {
-                                    AntigravityRuntimeError::Acp(refused_by_setup(
-                                        &error.operation,
-                                        &error.detail,
-                                    ))
-                                }
-                                error => error,
-                            })
-                        }
-                    }
-                }
-                .boxed()
-            })
-        },
+        make_runtime: session_runtimes(factory),
         with_process: {
             let (launch, auth) = (Arc::clone(launch), auth.clone());
             Arc::new(move |stop, task| {

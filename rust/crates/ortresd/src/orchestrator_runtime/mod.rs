@@ -6,6 +6,7 @@ pub mod client_methods;
 pub mod host_ports;
 pub mod import_session;
 pub mod node_agents;
+pub mod node_antigravity;
 pub mod node_cleanup;
 pub mod node_codex;
 pub mod node_credentials;

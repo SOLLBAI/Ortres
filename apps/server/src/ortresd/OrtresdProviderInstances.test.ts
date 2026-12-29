@@ -78,7 +78,16 @@ const setup = Effect.gen(function* () {
     {
       ...instance(replay, "acpRegistry"),
       antigravitySessions: {
+        launch: {
+          instanceId: replay,
+          apiKey: "scenario-key",
+          environment: { HOME: "/user", UNSET: undefined },
+        },
+        processRefusal: Effect.sync(() =>
+          changing ? { operation: "startProcess", detail: "Sign-in is in progress." } : null,
+        ),
         defaultChatModel: Effect.succeed("gemini-3-pro"),
+        supportsNativeGoals: Effect.succeed(true),
         started: (_started: unknown, cwd: string) =>
           Effect.sync(() => {
             antigravityLog.push(`started:${cwd}`);
@@ -94,42 +103,6 @@ const setup = Effect.gen(function* () {
         authRequired: Effect.sync(() => {
           antigravityLog.push("auth");
         }),
-        installation: (binaryPath?: string) =>
-          Effect.succeed({
-            state: { phase: "idle" },
-            resolved: {
-              _tag: "executable",
-              executable: {
-                executablePath: "/opt/antigravity",
-                source: "managed",
-                version: "1.2.3",
-                managedVersionDirectory: "/opt/versions/1.2.3",
-              },
-            },
-            compatibility: undefined,
-            binaryPath,
-          }),
-        authState: Effect.succeed({ phase: "idle" }),
-        waitForAuthIdle: Effect.sync(() => {
-          antigravityLog.push("idle");
-        }),
-        modelCatalog: Effect.succeed({
-          models: [
-            {
-              slug: "gemini-3-pro",
-              name: "Gemini 3 Pro",
-              status: "current",
-              capabilities: null,
-              adapter: null,
-              profileAdapter: null,
-            },
-          ],
-          defaultChatModel: "gemini-3-pro",
-        }),
-        refreshModelCatalog: Effect.sync(() => {
-          antigravityLog.push("refresh");
-        }),
-        snapshot: Effect.succeed({ slashCommands: [{ name: "goal" }] }),
       },
     },
     instance(codex, "codex"),
@@ -267,14 +240,22 @@ describe("OrtresdProviderInstances", () => {
         Effect.provide(Path.layer),
       );
       const signIn = handlers.orchestrationSignInChanging({ instanceId: replay });
-      assert.deepStrictEqual(yield* signIn, { changing: false, stops: 3 });
+      assert.deepStrictEqual(yield* signIn, {
+        changing: false,
+        refusesProcesses: false,
+        stops: 3,
+      });
       const key = handlers.orchestrationCursorKey({ instanceId: cursor });
       assert.deepStrictEqual(yield* key, { apiKey: "scenario-key" });
       yield* startSignIn;
       assert.deepStrictEqual(yield* key, { refused: "Sign in with Cursor." });
       const worker = yield* handlers.orchestrationSdkWorker({ worker: "cursor" });
       assert.strictEqual(worker.args.at(-1), "__cursor-sdk-worker");
-      assert.deepStrictEqual(yield* signIn, { changing: true, stops: 3 });
+      assert.deepStrictEqual(yield* signIn, {
+        changing: true,
+        refusesProcesses: true,
+        stops: 3,
+      });
       const gone = yield* Effect.exit(
         handlers.orchestrationSignInChanging({ instanceId: "removed" }),
       );
@@ -337,71 +318,26 @@ describe("OrtresdProviderInstances", () => {
         yield* handlers.orchestrationAntigravity({ instanceId: replay, op: "authRequired" }),
         null,
       );
-      assert.deepStrictEqual(
-        yield* handlers.orchestrationAntigravity({
-          instanceId: replay,
-          op: "installation",
-          binaryPath: "/custom/antigravity",
-        }),
-        {
-          state: { phase: "idle" },
-          resolved: {
-            _tag: "executable",
-            executable: {
-              executablePath: "/opt/antigravity",
-              source: "managed",
-              version: "1.2.3",
-              managedVersionDirectory: "/opt/versions/1.2.3",
-            },
-          },
-          compatibility: undefined,
-          binaryPath: "/custom/antigravity",
-        },
-      );
-      assert.deepStrictEqual(
-        yield* handlers.orchestrationAntigravity({ instanceId: replay, op: "authState" }),
-        { phase: "idle" },
-      );
-      assert.deepStrictEqual(
-        yield* handlers.orchestrationAntigravity({ instanceId: replay, op: "waitForAuthIdle" }),
-        null,
-      );
-      assert.deepStrictEqual(
-        yield* handlers.orchestrationAntigravity({ instanceId: replay, op: "modelCatalog" }),
-        {
-          models: [
-            {
-              slug: "gemini-3-pro",
-              name: "Gemini 3 Pro",
-              status: "current",
-              capabilities: null,
-              adapter: null,
-              profileAdapter: null,
-            },
-          ],
-          defaultChatModel: "gemini-3-pro",
-        },
-      );
-      assert.deepStrictEqual(
-        yield* handlers.orchestrationAntigravity({
-          instanceId: replay,
-          op: "refreshModelCatalog",
-        }),
-        null,
-      );
-      assert.deepStrictEqual(
-        yield* handlers.orchestrationAntigravity({ instanceId: replay, op: "snapshot" }),
-        { slashCommands: [{ name: "goal" }] },
-      );
+      const ask = (op: string) =>
+        handlers.orchestrationAntigravity({ instanceId: replay, op }) as Effect.Effect<unknown>;
+      assert.deepStrictEqual(yield* ask("launch"), {
+        instanceId: replay,
+        apiKey: "scenario-key",
+        environment: { HOME: "/user" },
+      });
+      assert.strictEqual(yield* ask("supportsNativeGoals"), true);
+      assert.strictEqual(yield* ask("processRefusal"), null);
       assert.deepStrictEqual(antigravityLog, [
         "started:/work",
         "config:1",
         "commands:/work:2",
         "auth",
-        "idle",
-        "refresh",
       ]);
       yield* startSignIn;
+      assert.deepStrictEqual(yield* ask("processRefusal"), {
+        operation: "startProcess",
+        detail: "Sign-in is in progress.",
+      });
       const gone = yield* Effect.exit(
         handlers.orchestrationAntigravity({ instanceId: "removed", op: "authRequired" }),
       );

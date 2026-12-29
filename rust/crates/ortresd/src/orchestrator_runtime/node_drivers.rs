@@ -1,5 +1,6 @@
-//! OpenCode, Kiro, Grok, fx, Pi, OMP and Cursor for the threads ortresd runs. Node keeps their instances,
-//! statuses and text generation, so only their sessions start here (`OrtresdProviderInstances.ts`).
+//! OpenCode, Kiro, Grok, fx, Pi, OMP, Cursor and Antigravity for the threads ortresd runs. Node
+//! keeps their instances, statuses and text generation, so only their sessions start here
+//! (`OrtresdProviderInstances.ts`).
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -49,6 +50,7 @@ use ortres_shared::shell::resolve_command_path::{SpawnCommandOptions, resolve_sp
 use serde_json::Value;
 use tokio::sync::{Mutex, OnceCell};
 
+use super::node_antigravity::make_antigravity;
 use super::node_cursor::{CursorRunner, make_cursor, make_runner};
 use super::node_instances::{KnownInstances, MakeAdapter};
 use crate::acp_registry_host::kilo_serve_host::{KiloProcess, close_at_exit, open_code_logger};
@@ -74,7 +76,7 @@ pub struct NodeDriversInput {
     pub id_allocator: Arc<IdAllocatorV2>,
 }
 
-pub fn make_adapters(input: NodeDriversInput) -> [(String, MakeAdapter); 7] {
+pub fn make_adapters(input: NodeDriversInput) -> [(String, MakeAdapter); 8] {
     let shared = Arc::new(Shared {
         input,
         runtime: OnceCell::new(),
@@ -105,6 +107,9 @@ pub fn make_adapters(input: NodeDriversInput) -> [(String, MakeAdapter); 7] {
         driver("cursor", |shared, input| {
             let runner = shared.cursor.get_or_init(|| make_runner(&shared.input));
             ready(Ok(make_cursor(&shared.input, Arc::clone(runner), input))).boxed()
+        }),
+        driver("antigravity", |shared, input| {
+            async move { make_antigravity(&shared.input, input.instance_id).await }.boxed()
         }),
     ]
 }
