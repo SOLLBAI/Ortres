@@ -45,6 +45,7 @@ import * as OrtresdPortDiscovery from "./OrtresdPortDiscovery.ts";
 import * as OrtresdPreviews from "./OrtresdPreviews.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
 import * as OrtresdProviderInstances from "./OrtresdProviderInstances.ts";
+import * as OrtresdProviderUpdate from "./OrtresdProviderUpdate.ts";
 import * as OrtresdPullRequests from "./OrtresdPullRequests.ts";
 import * as OrtresdResetCredits from "./OrtresdResetCredits.ts";
 import * as OrtresdReviewGuides from "./OrtresdReviewGuides.ts";
@@ -98,6 +99,9 @@ const UNBOUNDED_TAGS: ReadonlySet<string> = new Set([
   "orchestrationProviderRefresh",
   // It waits for a running update.
   "providerExecutionHold",
+  // An update waits for others and for running provider work.
+  "providerUpdateStart",
+  "providerUpdateFinish",
   // It waits up to two minutes for the first probe.
   "orchestrationClaudeModels",
   // It may first install the agent.
@@ -133,6 +137,10 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "providerExecutionHold",
   "providerExecutionHoldRenew",
   "providerExecutionHoldRelease",
+  // Updates wait long, and each must still be able to renew.
+  "providerUpdateStart",
+  "providerUpdateRenew",
+  "providerUpdateFinish",
   // They wait for nothing, and a user is waiting for them to stop a server.
   "previewServerState",
   "previewCommandStop",
@@ -414,6 +422,7 @@ export const layer = Layer.effectDiscard(
     OrtresdClaudeInstances.makeHandlers,
     OrtresdCodexInstances.makeHandlers,
     OrtresdInstallation.makeHandlers,
+    OrtresdProviderUpdate.makeHandlers,
     OrtresdResetCredits.makeHandlers,
     OrtresdGitHubAppTokens.makeHandlers,
     OrtresdProjectClones.makeHandlers,
