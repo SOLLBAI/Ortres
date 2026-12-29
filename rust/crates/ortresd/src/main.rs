@@ -274,6 +274,7 @@ mod git_stacked_pull_request;
 mod git_stacked_push;
 mod git_switch_ref;
 mod git_switch_ref_run;
+mod git_without_node;
 #[path = "git/git_workflow_service.rs"]
 mod git_workflow_service;
 mod git_worktree_add;

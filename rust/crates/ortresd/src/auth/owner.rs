@@ -7,6 +7,8 @@
 //! builds its own sign-in, stops its own writes, and confirms with `begin`; only then does ortresd
 //! write. Until the answer is known nobody signs in. Both sides use the same rows, files and token
 //! formats, so without the variable Node simply goes on from what ortresd left.
+//!
+//! A server without Node opens sign-in by the same lock and the same [`OPENER`], but asks nobody.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -20,6 +22,7 @@ use ortres_protocol::{Failure, Router};
 use rusqlite::{Connection, ErrorCode};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
+use tokio::time::Instant;
 
 use super::cli_channel;
 use super::connect_calls;
@@ -46,9 +49,15 @@ const LOCK_FILE: &str = "auth-owner.sqlite";
 /// A server that starts looks at the lock for a moment.
 const LOCK_WAIT: Duration = Duration::from_millis(250);
 
+/// How long a server without Node waits for `t3` commands, which hold the lock for a moment and
+/// wait as long for a server (`SETTLE_ATTEMPTS` of cliAuth.ts).
+const ALONE_WAIT: Duration = Duration::from_secs(10);
+
 /// `None` until sign-in here has run as a whole beside a real Node, which asks through
 /// `node_calls.rs`, and the `t3` commands through `cli_channel.rs`.
 const OPENER: Option<OpenAuth> = None;
+
+const NO_ENVIRONMENT: &str = "ortresd cannot rebuild the environment that cloudflared needs";
 
 static OWNER: LazyLock<Arc<AuthOwner>> = LazyLock::new(|| {
     let asked_for = is_enabled(std::env::var(OWNER_ENV).ok().as_deref());
@@ -105,6 +114,22 @@ fn prepare(database_path: &Path, migration_head: i64) -> Result<Prepared, Refusa
     let lock = AuthLock::take(state_dir)?;
     let database = WritableDatabase::open(database_path, migration_head).map_err(Refusal::Open)?;
     Ok(Prepared { lock, database })
+}
+
+/// Without Node nobody else could sign clients in, so this does not give up at once.
+async fn prepare_alone(database_path: &Path, migration_head: i64) -> Result<Prepared, String> {
+    let deadline = Instant::now() + ALONE_WAIT;
+    loop {
+        let path = database_path.to_owned();
+        // Each attempt waits for `LOCK_WAIT` itself.
+        let prepared = tokio::task::spawn_blocking(move || prepare(&path, migration_head))
+            .await
+            .map_err(|error| error.to_string())?;
+        match prepared {
+            Err(Refusal::Owned) if Instant::now() < deadline => {}
+            prepared => return prepared.map_err(|refusal| refusal.to_string()),
+        }
+    }
 }
 
 /// What sign-in is opened with. No `Debug`: `server` can hold the desktop app's bootstrap secrets.
@@ -218,8 +243,7 @@ impl AuthOwner {
         }
         // An AppImage. Settled here, as nothing may be written once Connect cannot run in ortresd.
         if crate::usage_instances::node_environment().is_none() {
-            let reason = "ortresd cannot rebuild the environment that cloudflared needs";
-            return Ok(State::Node(reason.to_owned()));
+            return Ok(State::Node(NO_ENVIRONMENT.to_owned()));
         }
         let prepared = tokio::task::spawn_blocking(move || prepare(&path, head))
             .await
@@ -234,19 +258,46 @@ impl AuthOwner {
     }
 
     async fn begin(&self, server: Value) -> Result<Value, Failure> {
+        let begun = self.start_writing(server).await;
+        begun.map(|_| Value::Null).map_err(defect)
+    }
+
+    /// `None`, with nothing written, while this version has no opener. After an error nobody signs
+    /// in for the rest of the run.
+    async fn own_alone(
+        &self,
+        database_path: &Path,
+        migration_head: i64,
+        server: Value,
+    ) -> Result<Option<Arc<AuthRoutes>>, String> {
+        if self.open.is_none() {
+            return Ok(None);
+        }
+        {
+            let mut state = self.state.lock().await;
+            if !matches!(*state, State::Undecided) {
+                return Err("who signs clients in is already settled".to_owned());
+            }
+            self.set_answering(Answering::Nobody);
+            if crate::usage_instances::node_environment().is_none() {
+                return Err(NO_ENVIRONMENT.to_owned());
+            }
+            let prepared = prepare_alone(database_path, migration_head).await?;
+            *state = State::Prepared(Box::new(prepared));
+        }
+        self.start_writing(server).await.map(Some)
+    }
+
+    async fn start_writing(&self, server: Value) -> Result<Arc<AuthRoutes>, String> {
         let mut state = self.state.lock().await;
-        let Some(open) = self.open else {
-            return Err(defect("ortresd does not own sign-in"));
-        };
+        let open = self.open.ok_or("ortresd does not own sign-in")?;
         // Settled before the first write, so that no failure or lost caller can lead to a second
         // writer.
         let prepared = match std::mem::replace(&mut *state, State::Ortresd(None)) {
             State::Prepared(prepared) => *prepared,
             other => {
                 *state = other;
-                return Err(defect(
-                    "ortresd was not asked to own sign-in, or already does",
-                ));
+                return Err("ortresd was not asked to own sign-in, or already does".to_owned());
             }
         };
         *state = State::Ortresd(Some(prepared.lock));
@@ -254,10 +305,10 @@ impl AuthOwner {
         // Its own task, so that a caller who is gone cannot stop it halfway.
         let routes = tokio::spawn(open(Granted { database, server }))
             .await
-            .map_err(|error| defect(error.to_string()))?
-            .map_err(defect)?;
-        self.set_answering(Answering::Ortresd(Arc::new(routes)));
-        Ok(Value::Null)
+            .map_err(|error| error.to_string())??;
+        let routes = Arc::new(routes);
+        self.set_answering(Answering::Ortresd(Arc::clone(&routes)));
+        Ok(routes)
     }
 }
 
@@ -370,6 +421,16 @@ pub fn may_own() -> bool {
     OWNER.may_own()
 }
 
+/// Opens sign-in for a server that has no Node to ask, with what [`BEGIN`] says of a server.
+/// `None` while this version cannot sign anybody in.
+pub async fn own_alone(
+    database_path: &Path,
+    migration_head: i64,
+    server: Value,
+) -> Result<Option<Arc<AuthRoutes>>, String> {
+    OWNER.own_alone(database_path, migration_head, server).await
+}
+
 /// Who checks a client's credential on `/mcp` and the routes of linked threads.
 pub fn sign_in() -> Answering {
     OWNER.answering()
@@ -394,6 +455,13 @@ pub fn begin_stop() {
 pub async fn close_connect() {
     if let Some(connect) = connect() {
         connect.close(false).await;
+    }
+}
+
+/// The end of a server without Node: also gives the tunnel back, as Node asks for when it ends.
+pub async fn stop_alone() {
+    if let Some(connect) = connect() {
+        connect.close(true).await;
     }
 }
 

@@ -216,6 +216,36 @@ impl Drop for SessionEnd {
     }
 }
 
+/// What every ACP driver makes its adapters from.
+pub(crate) fn acp_driver_services(
+    paths: ProviderHostPaths,
+    id_allocator: IdAllocatorV2,
+    mcp_sessions: McpProviderSessions,
+    native_events: Option<NativeEventWrite>,
+    self_invocation: SelfInvocation,
+    process: AcpProcessHost,
+) -> AcpDriverServices {
+    let host = SessionHost {
+        attachments_dir: paths.attachments_dir.clone(),
+    };
+    AcpDriverServices {
+        adapter: AcpAdapterV2Services {
+            host: Arc::new(host),
+            paths,
+            id_allocator: Arc::new(id_allocator),
+            mcp_sessions,
+            client_terminals: AcpClientTerminalsServices::live(),
+            make_shared_process_pool: acp_shared_process_pools(),
+        },
+        session_runtime: acp_session_runtime_layer(process.clone()),
+        native_events,
+        self_invocation,
+        host_environment: process.environment,
+        home: process.home_directory,
+        platform: process.platform,
+    }
+}
+
 /// The ACP Registry adapters of this process and their open sessions.
 pub struct AcpRegistryHost {
     driver: AcpDriverServices,
@@ -244,16 +274,12 @@ fn stopped() -> ProviderAdapterV2Error {
 
 impl AcpRegistryHost {
     pub fn new(input: AcpRegistryHostInput) -> Self {
-        let session_runtime = acp_session_runtime_layer(input.process.clone());
         let sessions = Arc::<Mutex<Sessions>>::default();
         {
             let mut tables = lock(&TABLES);
             tables.retain(|table| table.strong_count() > 0);
             tables.push(Arc::downgrade(&sessions));
         }
-        let host = SessionHost {
-            attachments_dir: input.paths.attachments_dir.clone(),
-        };
         let kilo = KiloServeHost::new(KiloServeHostInput {
             paths: input.paths.clone(),
             id_allocator: input.id_allocator.clone(),
@@ -263,30 +289,23 @@ impl AcpRegistryHost {
             host: open_code_host(&input.paths),
             process: KiloProcess::live(&input.process),
         });
+        let driver = acp_driver_services(
+            input.paths,
+            input.id_allocator,
+            input.mcp_sessions,
+            input.native_events,
+            input.self_invocation,
+            input.process,
+        );
         Self {
             kilo,
-            driver: AcpDriverServices {
-                adapter: AcpAdapterV2Services {
-                    host: Arc::new(host),
-                    paths: input.paths,
-                    id_allocator: Arc::new(input.id_allocator),
-                    mcp_sessions: input.mcp_sessions,
-                    client_terminals: AcpClientTerminalsServices::live(),
-                    make_shared_process_pool: acp_shared_process_pools(),
-                },
-                session_runtime: Arc::clone(&session_runtime),
-                native_events: input.native_events,
-                self_invocation: input.self_invocation,
-                host_environment: input.process.environment,
-                home: input.process.home_directory,
-                platform: input.process.platform,
-            },
             services: AcpRegistryAdapterServices {
                 catalog: input.catalog,
                 runtime_coordinator: Some(input.runtime_coordinator),
-                session_runtime,
+                session_runtime: Arc::clone(&driver.session_runtime),
                 kilo: KiloAcp::default(),
             },
+            driver,
             continuation_requests: input.continuation_requests,
             adapters: tokio::sync::Mutex::default(),
             sessions,

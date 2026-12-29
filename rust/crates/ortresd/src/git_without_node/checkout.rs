@@ -1,7 +1,6 @@
 //! `OrtresdCheckoutGuard.ts`: whether a checkout may move, and the build caches a new branch leaves
 //! behind.
 
-use std::collections::HashSet;
 use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -83,16 +82,35 @@ impl Server {
     /// `assertCheckoutIdle`: `true`, or its error for the client. Node answers `false` for that and
     /// says so itself.
     pub(super) async fn checkout_idle(&self, input: &Value) -> Answer {
-        let (operation, cwd) = (text(input, "operation")?, text(input, "cwd")?);
         let sql = self.inputs.tables.reader().await;
         let sql = sql.ok_or("The database is not ready")?;
+        let projects = sql.read(|connection| list_shells(connection, None)).await;
+        let read = |options: ShellRowOptions| {
+            let sql = sql.clone();
+            async move {
+                sql.read(|connection| get_shell_snapshot(connection, &options))
+                    .await
+            }
+        };
+        self.idle_among(input, &projects.unwrap_or_default(), read)
+            .await
+    }
+
+    pub(super) async fn idle_among<R>(
+        &self,
+        input: &Value,
+        projects: &[Value],
+        read: impl Fn(ShellRowOptions) -> R,
+    ) -> Answer
+    where
+        R: Future<Output = Option<Value>>,
+    {
+        let (operation, cwd) = (text(input, "operation")?, text(input, "cwd")?);
         let root = self.repository_root(cwd).await;
         let mut paths = vec![cwd.to_owned()];
         paths.extend(root.clone().filter(|root| root != cwd));
-
-        let projects = sql.read(|connection| list_shells(connection, None)).await;
         let mut project_ids = Vec::new();
-        for project in projects.unwrap_or_default() {
+        for project in projects {
             let (Some(id), Some(folder)) =
                 (project["id"].as_str(), project["workspaceRoot"].as_str())
             else {
@@ -119,27 +137,22 @@ impl Server {
             project_id: Some(id.clone()),
             ..ShellRowOptions::default()
         });
-        let shared: HashSet<&str> = project_ids.iter().map(String::as_str).collect();
+        let is_here = |thread: &Value| match thread["worktreePath"].as_str() {
+            Some(path) => paths.iter().any(|other| other == path),
+            None => project_ids.iter().any(|id| thread["projectId"] == *id),
+        };
         let mut busy = IndexMap::new();
         for options in in_paths.chain(in_projects) {
-            let snapshot = sql.read(|connection| get_shell_snapshot(connection, &options));
             // A lookup that fails keeps what the others found.
-            let Some(snapshot) = snapshot.await else {
+            let Some(snapshot) = read(options).await else {
                 continue;
             };
             // Archiving does not stop a run.
-            for list in ["threads", "archivedThreads"] {
-                for thread in snapshot[list].as_array().into_iter().flatten() {
-                    let is_here = match thread["worktreePath"].as_str() {
-                        Some(path) => paths.iter().any(|other| other == path),
-                        None => thread["projectId"]
-                            .as_str()
-                            .is_some_and(|id| shared.contains(id)),
-                    };
-                    if is_here && !thread["activityRunStatus"].is_null() {
-                        let title = thread["title"].as_str().unwrap_or_default();
-                        busy.insert(thread["id"].to_string(), title.to_owned());
-                    }
+            let lists = ["threads", "archivedThreads"].map(|list| snapshot[list].as_array());
+            for thread in lists.into_iter().flatten().flatten() {
+                if is_here(thread) && !thread["activityRunStatus"].is_null() {
+                    let title = thread["title"].as_str().unwrap_or_default();
+                    busy.insert(thread["id"].to_string(), title.to_owned());
                 }
             }
         }

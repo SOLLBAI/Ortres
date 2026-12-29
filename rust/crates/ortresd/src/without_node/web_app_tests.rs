@@ -83,6 +83,10 @@ async fn answers_as_node_does() {
     }
     let mut differences = Vec::new();
     for case in node["cases"].as_array().unwrap() {
+        // Recorded on Windows, where a file is found whatever the case of its name.
+        if case["name"] == "lower-case escape" && !cfg!(windows) {
+            continue;
+        }
         let method: Method = case["method"].as_str().unwrap().parse().unwrap();
         let app = &apps[case["tree"].as_str().unwrap()];
         let path = case["path"].as_str().unwrap();

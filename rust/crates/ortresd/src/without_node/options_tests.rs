@@ -123,6 +123,29 @@ fn reads_the_old_names_of_variables() {
 }
 
 #[test]
+fn keeps_the_desktop_secrets_and_never_prints_them() {
+    let args = ["--base-dir", "home"];
+    assert_eq!(resolve(&args, &[], None).unwrap().desktop_bootstrap, None);
+    let mut envelope = json!({
+        "mode": "desktop",
+        "noBrowser": true,
+        "port": 3773,
+        "host": "127.0.0.1",
+        "desktopBootstrapToken": "sesame-token",
+        "tailscaleServeEnabled": false,
+        "tailscaleServePort": 443,
+    });
+    let without = resolve(&args, &[], Some(&envelope.to_string())).unwrap();
+    assert_eq!(without.desktop_bootstrap.unwrap().secret, None);
+    envelope["desktopBootstrapSecret"] = json!("sesame-secret");
+    let options = resolve(&args, &[], Some(&envelope.to_string())).unwrap();
+    assert!(!format!("{options:?}").contains("sesame"));
+    let kept = options.desktop_bootstrap.unwrap();
+    assert_eq!(kept.token.value(), "sesame-token");
+    assert_eq!(kept.secret.unwrap().value(), "sesame-secret");
+}
+
+#[test]
 fn never_repeats_what_an_envelope_holds() {
     for envelope in [
         r#"{"mode":"desktop","noBrowser":true,"port":1,"host":"h","desktopBootstrapToken":["sesame"]}"#,

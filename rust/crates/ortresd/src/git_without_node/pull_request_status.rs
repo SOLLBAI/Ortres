@@ -100,7 +100,9 @@ fn put<K: std::hash::Hash + Eq, V>(entries: &mut IndexMap<K, V>, key: K, value: 
 
 fn failure_ttl(failures: u32) -> Duration {
     let doubled = 2u32.saturating_pow(failures.saturating_sub(1));
-    FIRST_FAILURE_TTL.saturating_mul(doubled).min(MAX_FAILURE_TTL)
+    FIRST_FAILURE_TTL
+        .saturating_mul(doubled)
+        .min(MAX_FAILURE_TTL)
 }
 
 /// `normalizeStatusCacheKey`.
@@ -295,7 +297,9 @@ impl Server {
             let checkout = self.pull_requests_at(cwd)?;
             let is_default = details["isDefaultBranch"] == true;
             let refresh_missing = input["refreshMissingPullRequest"] == true;
-            let found = self.pull_requests.of_branch(&checkout, &asked, is_default, refresh_missing);
+            let found =
+                self.pull_requests
+                    .of_branch(&checkout, &asked, is_default, refresh_missing);
             let (found, head_sha) = found.await;
             is_shipped = self
                 .is_shipped(&checkout, details, found.as_ref(), head_sha.as_deref())
@@ -318,13 +322,5 @@ impl Server {
             "aheadOfDefaultCount": zero_if(is_shipped, "aheadOfDefaultCount"),
             "pr": pr,
         }))
-    }
-}
-
-#[cfg(test)]
-impl PullRequestStatuses {
-    /// Forgets what was found, but not the last known answers, as time does.
-    pub fn expire(&self) {
-        self.state().kept.clear();
     }
 }

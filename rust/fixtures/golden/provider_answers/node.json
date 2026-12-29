@@ -1,0 +1,5394 @@
+{
+  "providers": [
+    {
+      "instanceId": "codex",
+      "driver": "codex",
+      "enabled": true,
+      "installed": true,
+      "version": "1.0.0",
+      "status": "ready",
+      "auth": {
+        "status": "authenticated"
+      },
+      "checkedAt": "2026-01-01T00:00:00.000Z",
+      "models": [],
+      "slashCommands": [
+        {
+          "description": "Review the change",
+          "name": "review"
+        }
+      ],
+      "skills": [
+        {
+          "description": "Ships it",
+          "enabled": true,
+          "name": "ship",
+          "path": "/skills/ship",
+          "scope": "user"
+        }
+      ],
+      "workspaceSnapshots": [
+        {
+          "cwd": "/w",
+          "checkedAt": "2026-01-01T00:00:00.000Z",
+          "slashCommands": [
+            {
+              "description": "Review the change",
+              "name": "review"
+            }
+          ],
+          "skills": [
+            {
+              "description": "Ships it",
+              "enabled": true,
+              "name": "ship",
+              "path": "/skills/ship",
+              "scope": "user"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "instanceId": "grok",
+      "driver": "grok",
+      "enabled": true,
+      "installed": true,
+      "version": "1.0.0",
+      "status": "ready",
+      "auth": {
+        "status": "authenticated"
+      },
+      "checkedAt": "2026-01-01T00:00:00.000Z",
+      "models": [],
+      "slashCommands": [
+        {
+          "description": "Review the change",
+          "name": "review"
+        }
+      ],
+      "skills": [
+        {
+          "description": "Ships it",
+          "enabled": true,
+          "name": "ship",
+          "path": "/skills/ship",
+          "scope": "user"
+        }
+      ],
+      "workspaceSnapshots": [
+        {
+          "cwd": "/w",
+          "checkedAt": "2026-01-01T00:00:00.000Z",
+          "slashCommands": [
+            {
+              "description": "Review the change",
+              "name": "review"
+            }
+          ],
+          "skills": [
+            {
+              "description": "Ships it",
+              "enabled": true,
+              "name": "ship",
+              "path": "/skills/ship",
+              "scope": "user"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "instanceId": "off",
+      "driver": "off",
+      "enabled": false,
+      "installed": true,
+      "version": "1.0.0",
+      "status": "ready",
+      "auth": {
+        "status": "authenticated"
+      },
+      "checkedAt": "2026-01-01T00:00:00.000Z",
+      "models": [],
+      "slashCommands": [
+        {
+          "description": "Review the change",
+          "name": "review"
+        }
+      ],
+      "skills": [
+        {
+          "description": "Ships it",
+          "enabled": true,
+          "name": "ship",
+          "path": "/skills/ship",
+          "scope": "user"
+        }
+      ],
+      "workspaceSnapshots": [
+        {
+          "cwd": "/w",
+          "checkedAt": "2026-01-01T00:00:00.000Z",
+          "slashCommands": [
+            {
+              "description": "Review the change",
+              "name": "review"
+            }
+          ],
+          "skills": [
+            {
+              "description": "Ships it",
+              "enabled": true,
+              "name": "ship",
+              "path": "/skills/ship",
+              "scope": "user"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "scanning": ["codex", "off"],
+  "steps": [
+    {
+      "providers": [
+        {
+          "instanceId": "codex",
+          "driver": "codex",
+          "enabled": true,
+          "installed": true,
+          "version": "1.1.0",
+          "status": "ready",
+          "auth": {
+            "status": "authenticated"
+          },
+          "checkedAt": "2026-01-01T00:00:00.000Z",
+          "models": [],
+          "slashCommands": [
+            {
+              "description": "Review the change",
+              "name": "review"
+            }
+          ],
+          "skills": [
+            {
+              "description": "Ships it",
+              "enabled": true,
+              "name": "ship",
+              "path": "/skills/ship",
+              "scope": "user"
+            }
+          ],
+          "workspaceSnapshots": [
+            {
+              "cwd": "/w",
+              "checkedAt": "2026-01-01T00:00:00.000Z",
+              "slashCommands": [
+                {
+                  "description": "Review the change",
+                  "name": "review"
+                }
+              ],
+              "skills": [
+                {
+                  "description": "Ships it",
+                  "enabled": true,
+                  "name": "ship",
+                  "path": "/skills/ship",
+                  "scope": "user"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "sources": [
+        {
+          "accounts": [
+            {
+              "driver": "codex"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "sources": [
+        {
+          "accounts": [
+            {
+              "driver": "codex"
+            }
+          ]
+        },
+        {
+          "accounts": [
+            {
+              "driver": "codex"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "sources": [
+        {
+          "accounts": [
+            {
+              "driver": "grok"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "providers": [
+        {
+          "instanceId": "codex",
+          "driver": "codex",
+          "enabled": true,
+          "installed": true,
+          "version": "1.0.0",
+          "status": "ready",
+          "auth": {
+            "status": "authenticated"
+          },
+          "checkedAt": "2026-01-01T00:00:00.000Z",
+          "models": [],
+          "slashCommands": [
+            {
+              "description": "Review the change",
+              "name": "review"
+            }
+          ],
+          "skills": [
+            {
+              "description": "Ships it",
+              "enabled": true,
+              "name": "ship",
+              "path": "/skills/ship",
+              "scope": "user"
+            }
+          ],
+          "workspaceSnapshots": [
+            {
+              "cwd": "/w",
+              "checkedAt": "2026-01-01T00:00:00.000Z",
+              "slashCommands": [
+                {
+                  "description": "Review the change",
+                  "name": "review"
+                }
+              ],
+              "skills": [
+                {
+                  "description": "Ships it",
+                  "enabled": true,
+                  "name": "ship",
+                  "path": "/skills/ship",
+                  "scope": "user"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "instanceId": "grok",
+          "driver": "grok",
+          "enabled": true,
+          "installed": true,
+          "version": "1.0.0",
+          "status": "ready",
+          "auth": {
+            "status": "authenticated"
+          },
+          "checkedAt": "2026-01-01T00:00:00.000Z",
+          "models": [],
+          "slashCommands": [
+            {
+              "description": "Review the change",
+              "name": "review"
+            }
+          ],
+          "skills": [
+            {
+              "description": "Ships it",
+              "enabled": true,
+              "name": "ship",
+              "path": "/skills/ship",
+              "scope": "user"
+            }
+          ],
+          "workspaceSnapshots": [
+            {
+              "cwd": "/w",
+              "checkedAt": "2026-01-01T00:00:00.000Z",
+              "slashCommands": [
+                {
+                  "description": "Review the change",
+                  "name": "review"
+                }
+              ],
+              "skills": [
+                {
+                  "description": "Ships it",
+                  "enabled": true,
+                  "name": "ship",
+                  "path": "/skills/ship",
+                  "scope": "user"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "instanceId": "off",
+          "driver": "off",
+          "enabled": false,
+          "installed": true,
+          "version": "1.0.0",
+          "status": "ready",
+          "auth": {
+            "status": "authenticated"
+          },
+          "checkedAt": "2026-01-01T00:00:00.000Z",
+          "models": [],
+          "slashCommands": [
+            {
+              "description": "Review the change",
+              "name": "review"
+            }
+          ],
+          "skills": [
+            {
+              "description": "Ships it",
+              "enabled": true,
+              "name": "ship",
+              "path": "/skills/ship",
+              "scope": "user"
+            }
+          ],
+          "workspaceSnapshots": [
+            {
+              "cwd": "/w",
+              "checkedAt": "2026-01-01T00:00:00.000Z",
+              "slashCommands": [
+                {
+                  "description": "Review the change",
+                  "name": "review"
+                }
+              ],
+              "skills": [
+                {
+                  "description": "Ships it",
+                  "enabled": true,
+                  "name": "ship",
+                  "path": "/skills/ship",
+                  "scope": "user"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "sources": []
+    }
+  ],
+  "refreshes": [
+    {
+      "tag": "providerRefreshPrepare",
+      "input": {},
+      "answer": null,
+      "calls": []
+    },
+    {
+      "tag": "providerRefreshPrepare",
+      "input": {
+        "modelCatalogOnly": true,
+        "refreshModels": true,
+        "reloadSecrets": true
+      },
+      "answer": null,
+      "calls": [["refreshModelCatalog"]]
+    },
+    {
+      "tag": "providerRefreshPrepare",
+      "input": {
+        "refreshModels": true
+      },
+      "answer": null,
+      "calls": [
+        [
+          "invalidateModelCaches",
+          {
+            "instanceId": null,
+            "cwd": null,
+            "fresh": null
+          }
+        ]
+      ]
+    },
+    {
+      "tag": "providerRefreshPrepare",
+      "input": {
+        "refreshModels": true,
+        "instanceId": "codex",
+        "cwd": "/w",
+        "fresh": true
+      },
+      "answer": null,
+      "calls": [
+        [
+          "invalidateModelCaches",
+          {
+            "instanceId": "codex",
+            "cwd": "/w",
+            "fresh": true
+          }
+        ]
+      ]
+    },
+    {
+      "tag": "providerRefreshPrepare",
+      "input": {
+        "refreshModels": true,
+        "reloadSecrets": true,
+        "fresh": false
+      },
+      "answer": null,
+      "calls": [
+        [
+          "invalidateModelCaches",
+          {
+            "instanceId": null,
+            "cwd": null,
+            "fresh": false
+          }
+        ],
+        ["forgetSecrets"]
+      ]
+    },
+    {
+      "tag": "providerRefreshPrepare",
+      "input": {
+        "reloadSecrets": true
+      },
+      "answer": null,
+      "calls": [["forgetSecrets"]]
+    },
+    {
+      "tag": "providerRefreshPrepare",
+      "input": {
+        "reloadSecrets": true,
+        "instanceId": "codex"
+      },
+      "answer": null,
+      "calls": []
+    },
+    {
+      "tag": "providerRefreshRun",
+      "input": {},
+      "answer": {
+        "providers": [
+          {
+            "instanceId": "codex",
+            "driver": "codex",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "instanceId": "grok",
+            "driver": "grok",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "instanceId": "off",
+            "driver": "off",
+            "enabled": false,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "catalogs": {}
+      },
+      "calls": [["refresh"]]
+    },
+    {
+      "tag": "providerRefreshRun",
+      "input": {
+        "cwd": "/w"
+      },
+      "answer": {
+        "providers": [
+          {
+            "instanceId": "codex",
+            "driver": "codex",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "instanceId": "grok",
+            "driver": "grok",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "instanceId": "off",
+            "driver": "off",
+            "enabled": false,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "catalogs": {}
+      },
+      "calls": [["refresh"]]
+    },
+    {
+      "tag": "providerRefreshRun",
+      "input": {
+        "instanceId": "codex"
+      },
+      "answer": {
+        "providers": [
+          {
+            "instanceId": "codex",
+            "driver": "codex",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "instanceId": "grok",
+            "driver": "grok",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "instanceId": "off",
+            "driver": "off",
+            "enabled": false,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "catalogs": {}
+      },
+      "calls": [["refreshInstance", "codex"]]
+    },
+    {
+      "tag": "providerRefreshRun",
+      "input": {
+        "instanceId": "codex",
+        "cwd": "/w"
+      },
+      "answer": {
+        "providers": [
+          {
+            "instanceId": "codex",
+            "driver": "codex",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "instanceId": "grok",
+            "driver": "grok",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "instanceId": "off",
+            "driver": "off",
+            "enabled": false,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "catalogs": {}
+      },
+      "calls": [
+        [
+          "refreshWorkspaceSnapshot",
+          {
+            "instanceId": "codex",
+            "cwd": "/w",
+            "scanCwd": "/w/main",
+            "fresh": false
+          }
+        ]
+      ]
+    },
+    {
+      "tag": "providerRefreshRun",
+      "input": {
+        "instanceId": "codex",
+        "cwd": "/w",
+        "fresh": true,
+        "reloadSecrets": true
+      },
+      "answer": {
+        "providers": [
+          {
+            "instanceId": "codex",
+            "driver": "codex",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "instanceId": "grok",
+            "driver": "grok",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "instanceId": "off",
+            "driver": "off",
+            "enabled": false,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "catalogs": {}
+      },
+      "calls": [
+        [
+          "refreshWorkspaceSnapshot",
+          {
+            "instanceId": "codex",
+            "cwd": "/w",
+            "scanCwd": "/w/main",
+            "fresh": true
+          }
+        ]
+      ]
+    },
+    {
+      "tag": "providerRefreshRun",
+      "input": {
+        "reloadSecrets": true
+      },
+      "answer": {
+        "providers": [
+          {
+            "instanceId": "codex",
+            "driver": "codex",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "instanceId": "grok",
+            "driver": "grok",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "instanceId": "off",
+            "driver": "off",
+            "enabled": false,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "catalogs": {}
+      },
+      "calls": [["reloadSecretsAndRefresh", null]]
+    },
+    {
+      "tag": "providerRefreshRun",
+      "input": {
+        "reloadSecrets": true,
+        "instanceId": "grok"
+      },
+      "answer": {
+        "providers": [
+          {
+            "instanceId": "codex",
+            "driver": "codex",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "instanceId": "grok",
+            "driver": "grok",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "instanceId": "off",
+            "driver": "off",
+            "enabled": false,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "catalogs": {}
+      },
+      "calls": [["reloadSecretsAndRefresh", "grok"]]
+    },
+    {
+      "tag": "providerRefreshRun",
+      "input": {
+        "refreshModels": true
+      },
+      "answer": {
+        "providers": [
+          {
+            "instanceId": "codex",
+            "driver": "codex",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "instanceId": "grok",
+            "driver": "grok",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "instanceId": "off",
+            "driver": "off",
+            "enabled": false,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "catalogs": {}
+      },
+      "calls": [["refresh"], ["models", "codex"], ["refreshInstance", "codex"]]
+    },
+    {
+      "tag": "providerRefreshRun",
+      "input": {
+        "refreshModels": true,
+        "instanceId": "codex"
+      },
+      "answer": {
+        "providers": [
+          {
+            "instanceId": "codex",
+            "driver": "codex",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "instanceId": "grok",
+            "driver": "grok",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "instanceId": "off",
+            "driver": "off",
+            "enabled": false,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "catalogs": {}
+      },
+      "calls": [
+        ["refreshInstance", "codex"],
+        ["models", "codex"],
+        ["refreshInstance", "codex"]
+      ]
+    },
+    {
+      "tag": "providerRefreshRun",
+      "input": {
+        "refreshModels": true,
+        "instanceId": "grok"
+      },
+      "answer": {
+        "providers": [
+          {
+            "instanceId": "codex",
+            "driver": "codex",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "instanceId": "grok",
+            "driver": "grok",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "instanceId": "off",
+            "driver": "off",
+            "enabled": false,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "catalogs": {}
+      },
+      "calls": [["refreshInstance", "grok"]]
+    },
+    {
+      "tag": "providerRefreshRun",
+      "input": {
+        "refreshModels": true,
+        "instanceId": "off"
+      },
+      "answer": {
+        "providers": [
+          {
+            "instanceId": "codex",
+            "driver": "codex",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "instanceId": "grok",
+            "driver": "grok",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "instanceId": "off",
+            "driver": "off",
+            "enabled": false,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "catalogs": {}
+      },
+      "calls": [["refreshInstance", "off"]]
+    },
+    {
+      "tag": "providerRefreshRun",
+      "input": {
+        "refreshModels": true
+      },
+      "signedOut": true,
+      "answer": {
+        "failed": {
+          "_tag": "ProviderSetupError",
+          "instanceId": "codex",
+          "operation": "refresh-models",
+          "detail": "codex is signed out."
+        }
+      },
+      "calls": [["refresh"]]
+    },
+    {
+      "tag": "providerRefreshRun",
+      "input": {
+        "refreshModels": true,
+        "instanceId": "grok"
+      },
+      "signedOut": true,
+      "answer": {
+        "providers": [
+          {
+            "instanceId": "codex",
+            "driver": "codex",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "instanceId": "grok",
+            "driver": "grok",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "instanceId": "off",
+            "driver": "off",
+            "enabled": false,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "catalogs": {}
+      },
+      "calls": [["refreshInstance", "grok"]]
+    },
+    {
+      "tag": "providerRefreshRun",
+      "input": {
+        "omitProviders": true
+      },
+      "answer": {
+        "providers": []
+      },
+      "calls": [["refresh"]]
+    },
+    {
+      "tag": "providerRefreshRun",
+      "input": {
+        "omitProviders": true,
+        "instanceId": "codex"
+      },
+      "answer": {
+        "providers": []
+      },
+      "calls": [["refreshInstance", "codex"]]
+    },
+    {
+      "tag": "providerRefreshRun",
+      "input": {
+        "omitProviders": true,
+        "instanceId": "codex",
+        "cwd": "/w"
+      },
+      "answer": {
+        "providers": [
+          {
+            "instanceId": "codex",
+            "driver": "codex",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "instanceId": "grok",
+            "driver": "grok",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "instanceId": "off",
+            "driver": "off",
+            "enabled": false,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "catalogs": {}
+      },
+      "calls": [
+        [
+          "refreshWorkspaceSnapshot",
+          {
+            "instanceId": "codex",
+            "cwd": "/w",
+            "scanCwd": "/w/main",
+            "fresh": false
+          }
+        ]
+      ]
+    },
+    {
+      "tag": "providerRefreshRun",
+      "input": {
+        "workspaceSnapshotsOnDemand": true
+      },
+      "answer": {
+        "providers": [
+          {
+            "instanceId": "codex",
+            "driver": "codex",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ]
+          },
+          {
+            "instanceId": "grok",
+            "driver": "grok",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ]
+          },
+          {
+            "instanceId": "off",
+            "driver": "off",
+            "enabled": false,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ]
+          }
+        ],
+        "catalogs": {}
+      },
+      "calls": [["refresh"]]
+    },
+    {
+      "tag": "providerRefreshRun",
+      "input": {
+        "workspaceSnapshotsOnDemand": true,
+        "instanceId": "codex",
+        "cwd": "/w"
+      },
+      "answer": {
+        "providers": [
+          {
+            "instanceId": "codex",
+            "driver": "codex",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "instanceId": "grok",
+            "driver": "grok",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "instanceId": "off",
+            "driver": "off",
+            "enabled": false,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "catalogs": {}
+      },
+      "calls": [
+        [
+          "refreshWorkspaceSnapshot",
+          {
+            "instanceId": "codex",
+            "cwd": "/w",
+            "scanCwd": "/w/main",
+            "fresh": false
+          }
+        ]
+      ]
+    },
+    {
+      "tag": "providerRefreshRun",
+      "input": {
+        "workspaceSnapshotsOnDemand": true,
+        "providerCatalogsOnDemand": true
+      },
+      "answer": {
+        "providers": [
+          {
+            "instanceId": "codex",
+            "driver": "codex",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ]
+          },
+          {
+            "instanceId": "grok",
+            "driver": "grok",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ]
+          },
+          {
+            "instanceId": "off",
+            "driver": "off",
+            "enabled": false,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ]
+          }
+        ],
+        "catalogs": {}
+      },
+      "calls": [["refresh"]]
+    },
+    {
+      "tag": "providerRefreshRun",
+      "input": {
+        "workspaceSnapshotsOnDemand": true,
+        "providerCatalogsOnDemand": true,
+        "instanceId": "codex",
+        "cwd": "/w"
+      },
+      "answer": {
+        "providers": [
+          {
+            "instanceId": "codex",
+            "driver": "codex",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "instanceId": "grok",
+            "driver": "grok",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "instanceId": "off",
+            "driver": "off",
+            "enabled": false,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated"
+            },
+            "checkedAt": "2026-01-01T00:00:00.000Z",
+            "models": [],
+            "slashCommands": [
+              {
+                "name": "review",
+                "description": "Review the change"
+              }
+            ],
+            "skills": [
+              {
+                "name": "ship",
+                "description": "Ships it",
+                "path": "/skills/ship",
+                "scope": "user",
+                "enabled": true
+              }
+            ],
+            "workspaceSnapshots": [
+              {
+                "cwd": "/w",
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "catalogs": {
+          "codex": ["e9deb33da04e772f", "786dc65f2efe7589"],
+          "off": ["e9deb33da04e772f", "786dc65f2efe7589"]
+        }
+      },
+      "calls": [
+        [
+          "refreshWorkspaceSnapshot",
+          {
+            "instanceId": "codex",
+            "cwd": "/w",
+            "scanCwd": "/w/main",
+            "fresh": false
+          }
+        ]
+      ]
+    }
+  ],
+  "feeds": [
+    {
+      "options": {
+        "usageLimitsCommand": false,
+        "workspaceSnapshotsOnDemand": false,
+        "providerCatalogsOnDemand": false,
+        "providerCatalogDigests": false
+      },
+      "first": [
+        {
+          "providers": [
+            {
+              "instanceId": "codex",
+              "driver": "codex",
+              "enabled": true,
+              "installed": true,
+              "version": "1.0.0",
+              "status": "ready",
+              "auth": {
+                "status": "authenticated"
+              },
+              "checkedAt": "2026-01-01T00:00:00.000Z",
+              "models": [],
+              "slashCommands": [
+                {
+                  "name": "review",
+                  "description": "Review the change"
+                }
+              ],
+              "skills": [
+                {
+                  "name": "ship",
+                  "description": "Ships it",
+                  "path": "/skills/ship",
+                  "scope": "user",
+                  "enabled": true
+                }
+              ],
+              "workspaceSnapshots": [
+                {
+                  "cwd": "/w",
+                  "checkedAt": "2026-01-01T00:00:00.000Z",
+                  "slashCommands": [
+                    {
+                      "name": "review",
+                      "description": "Review the change"
+                    }
+                  ],
+                  "skills": [
+                    {
+                      "name": "ship",
+                      "description": "Ships it",
+                      "path": "/skills/ship",
+                      "scope": "user",
+                      "enabled": true
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "instanceId": "grok",
+              "driver": "grok",
+              "enabled": true,
+              "installed": true,
+              "version": "1.0.0",
+              "status": "ready",
+              "auth": {
+                "status": "authenticated"
+              },
+              "checkedAt": "2026-01-01T00:00:00.000Z",
+              "models": [],
+              "slashCommands": [
+                {
+                  "name": "review",
+                  "description": "Review the change"
+                }
+              ],
+              "skills": [
+                {
+                  "name": "ship",
+                  "description": "Ships it",
+                  "path": "/skills/ship",
+                  "scope": "user",
+                  "enabled": true
+                }
+              ],
+              "workspaceSnapshots": [
+                {
+                  "cwd": "/w",
+                  "checkedAt": "2026-01-01T00:00:00.000Z",
+                  "slashCommands": [
+                    {
+                      "name": "review",
+                      "description": "Review the change"
+                    }
+                  ],
+                  "skills": [
+                    {
+                      "name": "ship",
+                      "description": "Ships it",
+                      "path": "/skills/ship",
+                      "scope": "user",
+                      "enabled": true
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "instanceId": "off",
+              "driver": "off",
+              "enabled": false,
+              "installed": true,
+              "version": "1.0.0",
+              "status": "ready",
+              "auth": {
+                "status": "authenticated"
+              },
+              "checkedAt": "2026-01-01T00:00:00.000Z",
+              "models": [],
+              "slashCommands": [
+                {
+                  "name": "review",
+                  "description": "Review the change"
+                }
+              ],
+              "skills": [
+                {
+                  "name": "ship",
+                  "description": "Ships it",
+                  "path": "/skills/ship",
+                  "scope": "user",
+                  "enabled": true
+                }
+              ],
+              "workspaceSnapshots": [
+                {
+                  "cwd": "/w",
+                  "checkedAt": "2026-01-01T00:00:00.000Z",
+                  "slashCommands": [
+                    {
+                      "name": "review",
+                      "description": "Review the change"
+                    }
+                  ],
+                  "skills": [
+                    {
+                      "name": "ship",
+                      "description": "Ships it",
+                      "path": "/skills/ship",
+                      "scope": "user",
+                      "enabled": true
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "later": [
+        [
+          {
+            "providers": [
+              {
+                "instanceId": "codex",
+                "driver": "codex",
+                "enabled": true,
+                "installed": true,
+                "version": "1.1.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ],
+                "workspaceSnapshots": [
+                  {
+                    "cwd": "/w",
+                    "checkedAt": "2026-01-01T00:00:00.000Z",
+                    "slashCommands": [
+                      {
+                        "name": "review",
+                        "description": "Review the change"
+                      }
+                    ],
+                    "skills": [
+                      {
+                        "name": "ship",
+                        "description": "Ships it",
+                        "path": "/skills/ship",
+                        "scope": "user",
+                        "enabled": true
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        [],
+        [],
+        [],
+        [
+          {
+            "providers": [
+              {
+                "instanceId": "codex",
+                "driver": "codex",
+                "enabled": true,
+                "installed": true,
+                "version": "1.0.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ],
+                "workspaceSnapshots": [
+                  {
+                    "cwd": "/w",
+                    "checkedAt": "2026-01-01T00:00:00.000Z",
+                    "slashCommands": [
+                      {
+                        "name": "review",
+                        "description": "Review the change"
+                      }
+                    ],
+                    "skills": [
+                      {
+                        "name": "ship",
+                        "description": "Ships it",
+                        "path": "/skills/ship",
+                        "scope": "user",
+                        "enabled": true
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "instanceId": "grok",
+                "driver": "grok",
+                "enabled": true,
+                "installed": true,
+                "version": "1.0.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ],
+                "workspaceSnapshots": [
+                  {
+                    "cwd": "/w",
+                    "checkedAt": "2026-01-01T00:00:00.000Z",
+                    "slashCommands": [
+                      {
+                        "name": "review",
+                        "description": "Review the change"
+                      }
+                    ],
+                    "skills": [
+                      {
+                        "name": "ship",
+                        "description": "Ships it",
+                        "path": "/skills/ship",
+                        "scope": "user",
+                        "enabled": true
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "instanceId": "off",
+                "driver": "off",
+                "enabled": false,
+                "installed": true,
+                "version": "1.0.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ],
+                "workspaceSnapshots": [
+                  {
+                    "cwd": "/w",
+                    "checkedAt": "2026-01-01T00:00:00.000Z",
+                    "slashCommands": [
+                      {
+                        "name": "review",
+                        "description": "Review the change"
+                      }
+                    ],
+                    "skills": [
+                      {
+                        "name": "ship",
+                        "description": "Ships it",
+                        "path": "/skills/ship",
+                        "scope": "user",
+                        "enabled": true
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        []
+      ]
+    },
+    {
+      "options": {
+        "usageLimitsCommand": true,
+        "workspaceSnapshotsOnDemand": false,
+        "providerCatalogsOnDemand": false,
+        "providerCatalogDigests": false
+      },
+      "first": [
+        {
+          "providers": [
+            {
+              "instanceId": "codex",
+              "driver": "codex",
+              "enabled": true,
+              "installed": true,
+              "version": "1.0.0",
+              "status": "ready",
+              "auth": {
+                "status": "authenticated"
+              },
+              "checkedAt": "2026-01-01T00:00:00.000Z",
+              "models": [],
+              "slashCommands": [
+                {
+                  "name": "review",
+                  "description": "Review the change"
+                }
+              ],
+              "skills": [
+                {
+                  "name": "ship",
+                  "description": "Ships it",
+                  "path": "/skills/ship",
+                  "scope": "user",
+                  "enabled": true
+                }
+              ],
+              "workspaceSnapshots": [
+                {
+                  "cwd": "/w",
+                  "checkedAt": "2026-01-01T00:00:00.000Z",
+                  "slashCommands": [
+                    {
+                      "name": "review",
+                      "description": "Review the change"
+                    }
+                  ],
+                  "skills": [
+                    {
+                      "name": "ship",
+                      "description": "Ships it",
+                      "path": "/skills/ship",
+                      "scope": "user",
+                      "enabled": true
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "instanceId": "grok",
+              "driver": "grok",
+              "enabled": true,
+              "installed": true,
+              "version": "1.0.0",
+              "status": "ready",
+              "auth": {
+                "status": "authenticated"
+              },
+              "checkedAt": "2026-01-01T00:00:00.000Z",
+              "models": [],
+              "slashCommands": [
+                {
+                  "name": "review",
+                  "description": "Review the change"
+                }
+              ],
+              "skills": [
+                {
+                  "name": "ship",
+                  "description": "Ships it",
+                  "path": "/skills/ship",
+                  "scope": "user",
+                  "enabled": true
+                }
+              ],
+              "workspaceSnapshots": [
+                {
+                  "cwd": "/w",
+                  "checkedAt": "2026-01-01T00:00:00.000Z",
+                  "slashCommands": [
+                    {
+                      "name": "review",
+                      "description": "Review the change"
+                    }
+                  ],
+                  "skills": [
+                    {
+                      "name": "ship",
+                      "description": "Ships it",
+                      "path": "/skills/ship",
+                      "scope": "user",
+                      "enabled": true
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "instanceId": "off",
+              "driver": "off",
+              "enabled": false,
+              "installed": true,
+              "version": "1.0.0",
+              "status": "ready",
+              "auth": {
+                "status": "authenticated"
+              },
+              "checkedAt": "2026-01-01T00:00:00.000Z",
+              "models": [],
+              "slashCommands": [
+                {
+                  "name": "review",
+                  "description": "Review the change"
+                }
+              ],
+              "skills": [
+                {
+                  "name": "ship",
+                  "description": "Ships it",
+                  "path": "/skills/ship",
+                  "scope": "user",
+                  "enabled": true
+                }
+              ],
+              "workspaceSnapshots": [
+                {
+                  "cwd": "/w",
+                  "checkedAt": "2026-01-01T00:00:00.000Z",
+                  "slashCommands": [
+                    {
+                      "name": "review",
+                      "description": "Review the change"
+                    }
+                  ],
+                  "skills": [
+                    {
+                      "name": "ship",
+                      "description": "Ships it",
+                      "path": "/skills/ship",
+                      "scope": "user",
+                      "enabled": true
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "later": [
+        [
+          {
+            "providers": [
+              {
+                "instanceId": "codex",
+                "driver": "codex",
+                "enabled": true,
+                "installed": true,
+                "version": "1.1.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ],
+                "workspaceSnapshots": [
+                  {
+                    "cwd": "/w",
+                    "checkedAt": "2026-01-01T00:00:00.000Z",
+                    "slashCommands": [
+                      {
+                        "name": "review",
+                        "description": "Review the change"
+                      }
+                    ],
+                    "skills": [
+                      {
+                        "name": "ship",
+                        "description": "Ships it",
+                        "path": "/skills/ship",
+                        "scope": "user",
+                        "enabled": true
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "providers": [
+              {
+                "instanceId": "codex",
+                "driver": "codex",
+                "enabled": true,
+                "installed": true,
+                "version": "1.1.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  },
+                  {
+                    "name": "usage-limits",
+                    "description": "Show this provider's usage limits"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ],
+                "workspaceSnapshots": [
+                  {
+                    "cwd": "/w",
+                    "checkedAt": "2026-01-01T00:00:00.000Z",
+                    "slashCommands": [
+                      {
+                        "name": "review",
+                        "description": "Review the change"
+                      },
+                      {
+                        "name": "usage-limits",
+                        "description": "Show this provider's usage limits"
+                      }
+                    ],
+                    "skills": [
+                      {
+                        "name": "ship",
+                        "description": "Ships it",
+                        "path": "/skills/ship",
+                        "scope": "user",
+                        "enabled": true
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        [],
+        [
+          {
+            "providers": [
+              {
+                "instanceId": "codex",
+                "driver": "codex",
+                "enabled": true,
+                "installed": true,
+                "version": "1.1.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ],
+                "workspaceSnapshots": [
+                  {
+                    "cwd": "/w",
+                    "checkedAt": "2026-01-01T00:00:00.000Z",
+                    "slashCommands": [
+                      {
+                        "name": "review",
+                        "description": "Review the change"
+                      }
+                    ],
+                    "skills": [
+                      {
+                        "name": "ship",
+                        "description": "Ships it",
+                        "path": "/skills/ship",
+                        "scope": "user",
+                        "enabled": true
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "providers": [
+              {
+                "instanceId": "codex",
+                "driver": "codex",
+                "enabled": true,
+                "installed": true,
+                "version": "1.0.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ],
+                "workspaceSnapshots": [
+                  {
+                    "cwd": "/w",
+                    "checkedAt": "2026-01-01T00:00:00.000Z",
+                    "slashCommands": [
+                      {
+                        "name": "review",
+                        "description": "Review the change"
+                      }
+                    ],
+                    "skills": [
+                      {
+                        "name": "ship",
+                        "description": "Ships it",
+                        "path": "/skills/ship",
+                        "scope": "user",
+                        "enabled": true
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "instanceId": "grok",
+                "driver": "grok",
+                "enabled": true,
+                "installed": true,
+                "version": "1.0.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  },
+                  {
+                    "name": "usage-limits",
+                    "description": "Show this provider's usage limits"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ],
+                "workspaceSnapshots": [
+                  {
+                    "cwd": "/w",
+                    "checkedAt": "2026-01-01T00:00:00.000Z",
+                    "slashCommands": [
+                      {
+                        "name": "review",
+                        "description": "Review the change"
+                      },
+                      {
+                        "name": "usage-limits",
+                        "description": "Show this provider's usage limits"
+                      }
+                    ],
+                    "skills": [
+                      {
+                        "name": "ship",
+                        "description": "Ships it",
+                        "path": "/skills/ship",
+                        "scope": "user",
+                        "enabled": true
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "instanceId": "off",
+                "driver": "off",
+                "enabled": false,
+                "installed": true,
+                "version": "1.0.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ],
+                "workspaceSnapshots": [
+                  {
+                    "cwd": "/w",
+                    "checkedAt": "2026-01-01T00:00:00.000Z",
+                    "slashCommands": [
+                      {
+                        "name": "review",
+                        "description": "Review the change"
+                      }
+                    ],
+                    "skills": [
+                      {
+                        "name": "ship",
+                        "description": "Ships it",
+                        "path": "/skills/ship",
+                        "scope": "user",
+                        "enabled": true
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "providers": [
+              {
+                "instanceId": "codex",
+                "driver": "codex",
+                "enabled": true,
+                "installed": true,
+                "version": "1.0.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ],
+                "workspaceSnapshots": [
+                  {
+                    "cwd": "/w",
+                    "checkedAt": "2026-01-01T00:00:00.000Z",
+                    "slashCommands": [
+                      {
+                        "name": "review",
+                        "description": "Review the change"
+                      }
+                    ],
+                    "skills": [
+                      {
+                        "name": "ship",
+                        "description": "Ships it",
+                        "path": "/skills/ship",
+                        "scope": "user",
+                        "enabled": true
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "instanceId": "grok",
+                "driver": "grok",
+                "enabled": true,
+                "installed": true,
+                "version": "1.0.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ],
+                "workspaceSnapshots": [
+                  {
+                    "cwd": "/w",
+                    "checkedAt": "2026-01-01T00:00:00.000Z",
+                    "slashCommands": [
+                      {
+                        "name": "review",
+                        "description": "Review the change"
+                      }
+                    ],
+                    "skills": [
+                      {
+                        "name": "ship",
+                        "description": "Ships it",
+                        "path": "/skills/ship",
+                        "scope": "user",
+                        "enabled": true
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "instanceId": "off",
+                "driver": "off",
+                "enabled": false,
+                "installed": true,
+                "version": "1.0.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ],
+                "workspaceSnapshots": [
+                  {
+                    "cwd": "/w",
+                    "checkedAt": "2026-01-01T00:00:00.000Z",
+                    "slashCommands": [
+                      {
+                        "name": "review",
+                        "description": "Review the change"
+                      }
+                    ],
+                    "skills": [
+                      {
+                        "name": "ship",
+                        "description": "Ships it",
+                        "path": "/skills/ship",
+                        "scope": "user",
+                        "enabled": true
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "options": {
+        "usageLimitsCommand": false,
+        "workspaceSnapshotsOnDemand": true,
+        "providerCatalogsOnDemand": false,
+        "providerCatalogDigests": false
+      },
+      "first": [
+        {
+          "providers": [
+            {
+              "instanceId": "codex",
+              "driver": "codex",
+              "enabled": true,
+              "installed": true,
+              "version": "1.0.0",
+              "status": "ready",
+              "auth": {
+                "status": "authenticated"
+              },
+              "checkedAt": "2026-01-01T00:00:00.000Z",
+              "models": [],
+              "slashCommands": [
+                {
+                  "name": "review",
+                  "description": "Review the change"
+                }
+              ],
+              "skills": [
+                {
+                  "name": "ship",
+                  "description": "Ships it",
+                  "path": "/skills/ship",
+                  "scope": "user",
+                  "enabled": true
+                }
+              ]
+            },
+            {
+              "instanceId": "grok",
+              "driver": "grok",
+              "enabled": true,
+              "installed": true,
+              "version": "1.0.0",
+              "status": "ready",
+              "auth": {
+                "status": "authenticated"
+              },
+              "checkedAt": "2026-01-01T00:00:00.000Z",
+              "models": [],
+              "slashCommands": [
+                {
+                  "name": "review",
+                  "description": "Review the change"
+                }
+              ],
+              "skills": [
+                {
+                  "name": "ship",
+                  "description": "Ships it",
+                  "path": "/skills/ship",
+                  "scope": "user",
+                  "enabled": true
+                }
+              ]
+            },
+            {
+              "instanceId": "off",
+              "driver": "off",
+              "enabled": false,
+              "installed": true,
+              "version": "1.0.0",
+              "status": "ready",
+              "auth": {
+                "status": "authenticated"
+              },
+              "checkedAt": "2026-01-01T00:00:00.000Z",
+              "models": [],
+              "slashCommands": [
+                {
+                  "name": "review",
+                  "description": "Review the change"
+                }
+              ],
+              "skills": [
+                {
+                  "name": "ship",
+                  "description": "Ships it",
+                  "path": "/skills/ship",
+                  "scope": "user",
+                  "enabled": true
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "later": [
+        [
+          {
+            "providers": [
+              {
+                "instanceId": "codex",
+                "driver": "codex",
+                "enabled": true,
+                "installed": true,
+                "version": "1.1.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        [],
+        [],
+        [],
+        [
+          {
+            "providers": [
+              {
+                "instanceId": "codex",
+                "driver": "codex",
+                "enabled": true,
+                "installed": true,
+                "version": "1.0.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              },
+              {
+                "instanceId": "grok",
+                "driver": "grok",
+                "enabled": true,
+                "installed": true,
+                "version": "1.0.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              },
+              {
+                "instanceId": "off",
+                "driver": "off",
+                "enabled": false,
+                "installed": true,
+                "version": "1.0.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        []
+      ]
+    },
+    {
+      "options": {
+        "usageLimitsCommand": false,
+        "workspaceSnapshotsOnDemand": true,
+        "providerCatalogsOnDemand": true,
+        "providerCatalogDigests": false
+      },
+      "first": [
+        {
+          "providers": [
+            {
+              "instanceId": "codex",
+              "driver": "codex",
+              "enabled": true,
+              "installed": true,
+              "version": "1.0.0",
+              "status": "ready",
+              "auth": {
+                "status": "authenticated"
+              },
+              "checkedAt": "2026-01-01T00:00:00.000Z",
+              "models": [],
+              "slashCommands": [
+                {
+                  "name": "review"
+                }
+              ],
+              "skills": [
+                {
+                  "name": "ship",
+                  "path": "/skills/ship",
+                  "scope": "user",
+                  "enabled": true
+                }
+              ]
+            },
+            {
+              "instanceId": "grok",
+              "driver": "grok",
+              "enabled": true,
+              "installed": true,
+              "version": "1.0.0",
+              "status": "ready",
+              "auth": {
+                "status": "authenticated"
+              },
+              "checkedAt": "2026-01-01T00:00:00.000Z",
+              "models": [],
+              "slashCommands": [
+                {
+                  "name": "review",
+                  "description": "Review the change"
+                }
+              ],
+              "skills": [
+                {
+                  "name": "ship",
+                  "description": "Ships it",
+                  "path": "/skills/ship",
+                  "scope": "user",
+                  "enabled": true
+                }
+              ]
+            },
+            {
+              "instanceId": "off",
+              "driver": "off",
+              "enabled": false,
+              "installed": true,
+              "version": "1.0.0",
+              "status": "ready",
+              "auth": {
+                "status": "authenticated"
+              },
+              "checkedAt": "2026-01-01T00:00:00.000Z",
+              "models": [],
+              "slashCommands": [
+                {
+                  "name": "review"
+                }
+              ],
+              "skills": [
+                {
+                  "name": "ship",
+                  "path": "/skills/ship",
+                  "scope": "user",
+                  "enabled": true
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "later": [
+        [
+          {
+            "providers": [
+              {
+                "instanceId": "codex",
+                "driver": "codex",
+                "enabled": true,
+                "installed": true,
+                "version": "1.1.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [
+                  {
+                    "name": "review"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        [],
+        [],
+        [],
+        [
+          {
+            "providers": [
+              {
+                "instanceId": "codex",
+                "driver": "codex",
+                "enabled": true,
+                "installed": true,
+                "version": "1.0.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [
+                  {
+                    "name": "review"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              },
+              {
+                "instanceId": "grok",
+                "driver": "grok",
+                "enabled": true,
+                "installed": true,
+                "version": "1.0.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              },
+              {
+                "instanceId": "off",
+                "driver": "off",
+                "enabled": false,
+                "installed": true,
+                "version": "1.0.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [
+                  {
+                    "name": "review"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        []
+      ]
+    },
+    {
+      "options": {
+        "usageLimitsCommand": true,
+        "workspaceSnapshotsOnDemand": true,
+        "providerCatalogsOnDemand": true,
+        "providerCatalogDigests": true
+      },
+      "first": [
+        {
+          "providers": [
+            {
+              "instanceId": "codex",
+              "driver": "codex",
+              "enabled": true,
+              "installed": true,
+              "version": "1.0.0",
+              "status": "ready",
+              "auth": {
+                "status": "authenticated"
+              },
+              "checkedAt": "2026-01-01T00:00:00.000Z",
+              "models": [],
+              "slashCommands": [],
+              "skills": [],
+              "catalogDigest": "e9deb33da04e772f"
+            },
+            {
+              "instanceId": "grok",
+              "driver": "grok",
+              "enabled": true,
+              "installed": true,
+              "version": "1.0.0",
+              "status": "ready",
+              "auth": {
+                "status": "authenticated"
+              },
+              "checkedAt": "2026-01-01T00:00:00.000Z",
+              "models": [],
+              "slashCommands": [
+                {
+                  "name": "review",
+                  "description": "Review the change"
+                }
+              ],
+              "skills": [
+                {
+                  "name": "ship",
+                  "description": "Ships it",
+                  "path": "/skills/ship",
+                  "scope": "user",
+                  "enabled": true
+                }
+              ]
+            },
+            {
+              "instanceId": "off",
+              "driver": "off",
+              "enabled": false,
+              "installed": true,
+              "version": "1.0.0",
+              "status": "ready",
+              "auth": {
+                "status": "authenticated"
+              },
+              "checkedAt": "2026-01-01T00:00:00.000Z",
+              "models": [],
+              "slashCommands": [],
+              "skills": [],
+              "catalogDigest": "e9deb33da04e772f"
+            }
+          ]
+        }
+      ],
+      "later": [
+        [
+          {
+            "providers": [
+              {
+                "instanceId": "codex",
+                "driver": "codex",
+                "enabled": true,
+                "installed": true,
+                "version": "1.1.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [],
+                "skills": [],
+                "catalogDigest": "e9deb33da04e772f"
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "providers": [
+              {
+                "instanceId": "codex",
+                "driver": "codex",
+                "enabled": true,
+                "installed": true,
+                "version": "1.1.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [],
+                "skills": [],
+                "catalogDigest": "786dc65f2efe7589"
+              }
+            ]
+          }
+        ],
+        [],
+        [
+          {
+            "providers": [
+              {
+                "instanceId": "codex",
+                "driver": "codex",
+                "enabled": true,
+                "installed": true,
+                "version": "1.1.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [],
+                "skills": [],
+                "catalogDigest": "e9deb33da04e772f"
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "providers": [
+              {
+                "instanceId": "codex",
+                "driver": "codex",
+                "enabled": true,
+                "installed": true,
+                "version": "1.0.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [],
+                "skills": [],
+                "catalogDigest": "e9deb33da04e772f"
+              },
+              {
+                "instanceId": "grok",
+                "driver": "grok",
+                "enabled": true,
+                "installed": true,
+                "version": "1.0.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  },
+                  {
+                    "name": "usage-limits",
+                    "description": "Show this provider's usage limits"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              },
+              {
+                "instanceId": "off",
+                "driver": "off",
+                "enabled": false,
+                "installed": true,
+                "version": "1.0.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [],
+                "skills": [],
+                "catalogDigest": "e9deb33da04e772f"
+              }
+            ]
+          }
+        ],
+        [
+          {
+            "providers": [
+              {
+                "instanceId": "codex",
+                "driver": "codex",
+                "enabled": true,
+                "installed": true,
+                "version": "1.0.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [],
+                "skills": [],
+                "catalogDigest": "e9deb33da04e772f"
+              },
+              {
+                "instanceId": "grok",
+                "driver": "grok",
+                "enabled": true,
+                "installed": true,
+                "version": "1.0.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ]
+              },
+              {
+                "instanceId": "off",
+                "driver": "off",
+                "enabled": false,
+                "installed": true,
+                "version": "1.0.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [],
+                "skills": [],
+                "catalogDigest": "e9deb33da04e772f"
+              }
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "options": {
+        "usageLimitsCommand": false,
+        "workspaceSnapshotsOnDemand": false,
+        "providerCatalogsOnDemand": true,
+        "providerCatalogDigests": true
+      },
+      "first": [
+        {
+          "providers": [
+            {
+              "instanceId": "codex",
+              "driver": "codex",
+              "enabled": true,
+              "installed": true,
+              "version": "1.0.0",
+              "status": "ready",
+              "auth": {
+                "status": "authenticated"
+              },
+              "checkedAt": "2026-01-01T00:00:00.000Z",
+              "models": [],
+              "slashCommands": [
+                {
+                  "name": "review",
+                  "description": "Review the change"
+                }
+              ],
+              "skills": [
+                {
+                  "name": "ship",
+                  "description": "Ships it",
+                  "path": "/skills/ship",
+                  "scope": "user",
+                  "enabled": true
+                }
+              ],
+              "workspaceSnapshots": [
+                {
+                  "cwd": "/w",
+                  "checkedAt": "2026-01-01T00:00:00.000Z",
+                  "slashCommands": [
+                    {
+                      "name": "review",
+                      "description": "Review the change"
+                    }
+                  ],
+                  "skills": [
+                    {
+                      "name": "ship",
+                      "description": "Ships it",
+                      "path": "/skills/ship",
+                      "scope": "user",
+                      "enabled": true
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "instanceId": "grok",
+              "driver": "grok",
+              "enabled": true,
+              "installed": true,
+              "version": "1.0.0",
+              "status": "ready",
+              "auth": {
+                "status": "authenticated"
+              },
+              "checkedAt": "2026-01-01T00:00:00.000Z",
+              "models": [],
+              "slashCommands": [
+                {
+                  "name": "review",
+                  "description": "Review the change"
+                }
+              ],
+              "skills": [
+                {
+                  "name": "ship",
+                  "description": "Ships it",
+                  "path": "/skills/ship",
+                  "scope": "user",
+                  "enabled": true
+                }
+              ],
+              "workspaceSnapshots": [
+                {
+                  "cwd": "/w",
+                  "checkedAt": "2026-01-01T00:00:00.000Z",
+                  "slashCommands": [
+                    {
+                      "name": "review",
+                      "description": "Review the change"
+                    }
+                  ],
+                  "skills": [
+                    {
+                      "name": "ship",
+                      "description": "Ships it",
+                      "path": "/skills/ship",
+                      "scope": "user",
+                      "enabled": true
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "instanceId": "off",
+              "driver": "off",
+              "enabled": false,
+              "installed": true,
+              "version": "1.0.0",
+              "status": "ready",
+              "auth": {
+                "status": "authenticated"
+              },
+              "checkedAt": "2026-01-01T00:00:00.000Z",
+              "models": [],
+              "slashCommands": [
+                {
+                  "name": "review",
+                  "description": "Review the change"
+                }
+              ],
+              "skills": [
+                {
+                  "name": "ship",
+                  "description": "Ships it",
+                  "path": "/skills/ship",
+                  "scope": "user",
+                  "enabled": true
+                }
+              ],
+              "workspaceSnapshots": [
+                {
+                  "cwd": "/w",
+                  "checkedAt": "2026-01-01T00:00:00.000Z",
+                  "slashCommands": [
+                    {
+                      "name": "review",
+                      "description": "Review the change"
+                    }
+                  ],
+                  "skills": [
+                    {
+                      "name": "ship",
+                      "description": "Ships it",
+                      "path": "/skills/ship",
+                      "scope": "user",
+                      "enabled": true
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "later": [
+        [
+          {
+            "providers": [
+              {
+                "instanceId": "codex",
+                "driver": "codex",
+                "enabled": true,
+                "installed": true,
+                "version": "1.1.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ],
+                "workspaceSnapshots": [
+                  {
+                    "cwd": "/w",
+                    "checkedAt": "2026-01-01T00:00:00.000Z",
+                    "slashCommands": [
+                      {
+                        "name": "review",
+                        "description": "Review the change"
+                      }
+                    ],
+                    "skills": [
+                      {
+                        "name": "ship",
+                        "description": "Ships it",
+                        "path": "/skills/ship",
+                        "scope": "user",
+                        "enabled": true
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        [],
+        [],
+        [],
+        [
+          {
+            "providers": [
+              {
+                "instanceId": "codex",
+                "driver": "codex",
+                "enabled": true,
+                "installed": true,
+                "version": "1.0.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ],
+                "workspaceSnapshots": [
+                  {
+                    "cwd": "/w",
+                    "checkedAt": "2026-01-01T00:00:00.000Z",
+                    "slashCommands": [
+                      {
+                        "name": "review",
+                        "description": "Review the change"
+                      }
+                    ],
+                    "skills": [
+                      {
+                        "name": "ship",
+                        "description": "Ships it",
+                        "path": "/skills/ship",
+                        "scope": "user",
+                        "enabled": true
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "instanceId": "grok",
+                "driver": "grok",
+                "enabled": true,
+                "installed": true,
+                "version": "1.0.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ],
+                "workspaceSnapshots": [
+                  {
+                    "cwd": "/w",
+                    "checkedAt": "2026-01-01T00:00:00.000Z",
+                    "slashCommands": [
+                      {
+                        "name": "review",
+                        "description": "Review the change"
+                      }
+                    ],
+                    "skills": [
+                      {
+                        "name": "ship",
+                        "description": "Ships it",
+                        "path": "/skills/ship",
+                        "scope": "user",
+                        "enabled": true
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "instanceId": "off",
+                "driver": "off",
+                "enabled": false,
+                "installed": true,
+                "version": "1.0.0",
+                "status": "ready",
+                "auth": {
+                  "status": "authenticated"
+                },
+                "checkedAt": "2026-01-01T00:00:00.000Z",
+                "models": [],
+                "slashCommands": [
+                  {
+                    "name": "review",
+                    "description": "Review the change"
+                  }
+                ],
+                "skills": [
+                  {
+                    "name": "ship",
+                    "description": "Ships it",
+                    "path": "/skills/ship",
+                    "scope": "user",
+                    "enabled": true
+                  }
+                ],
+                "workspaceSnapshots": [
+                  {
+                    "cwd": "/w",
+                    "checkedAt": "2026-01-01T00:00:00.000Z",
+                    "slashCommands": [
+                      {
+                        "name": "review",
+                        "description": "Review the change"
+                      }
+                    ],
+                    "skills": [
+                      {
+                        "name": "ship",
+                        "description": "Ships it",
+                        "path": "/skills/ship",
+                        "scope": "user",
+                        "enabled": true
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        []
+      ]
+    }
+  ],
+  "probes": [
+    {
+      "name": "prints on both streams and fails",
+      "sh": "echo \"1.2.3 $1 $MADE_UP\"; echo warned >&2; exit 3",
+      "cmd": "echo 1.2.3 %1 %MADE_UP%\r\necho warned>&2\r\nexit /b 3",
+      "args": ["--version"],
+      "result": {
+        "stdout": "1.2.3 \"--version\" given\n",
+        "stderr": "warned\n",
+        "code": 3
+      },
+      "finished": false
+    },
+    {
+      "name": "is not there",
+      "args": ["--version"],
+      "result": {
+        "missing": true
+      },
+      "finished": false
+    },
+    {
+      "name": "prints as much as is read",
+      "sh": "/bin/cat big.txt",
+      "cmd": "type big.txt",
+      "big": 8388608,
+      "result": {
+        "stdoutLength": 8388608,
+        "stderr": "",
+        "code": 0
+      },
+      "finished": false
+    },
+    {
+      "name": "prints too much",
+      "sh": "/bin/cat big.txt",
+      "cmd": "type big.txt",
+      "big": 8388609,
+      "result": {
+        "failed": "Provider status check produced too much stdout (limit 8388608 bytes). Check the configured executable or wrapper in this environment's terminal."
+      },
+      "finished": false
+    },
+    {
+      "name": "warns too much",
+      "sh": "/bin/cat big.txt >&2",
+      "cmd": "type big.txt>&2",
+      "big": 8388609,
+      "result": {
+        "failed": "Provider status check produced too much stderr (limit 8388608 bytes). Check the configured executable or wrapper in this environment's terminal."
+      },
+      "finished": false
+    },
+    {
+      "name": "prints and warns too much",
+      "sh": "/bin/cat big.txt; /bin/cat big.txt >&2",
+      "cmd": "type big.txt\r\ntype big.txt>&2",
+      "big": 8388609,
+      "result": {
+        "failed": "Provider status check produced too much stdout (limit 8388608 bytes). Check the configured executable or wrapper in this environment's terminal."
+      },
+      "finished": false
+    },
+    {
+      "name": "ends in time",
+      "sh": "echo done > late.txt",
+      "cmd": "echo done> late.txt",
+      "timeoutMs": 20000,
+      "result": {
+        "stdout": "",
+        "stderr": "",
+        "code": 0
+      },
+      "finished": true
+    },
+    {
+      "name": "takes too long",
+      "sh": "/bin/sleep 2\necho done > late.txt",
+      "cmd": "%SystemRoot%\\System32\\ping.exe -n 3 127.0.0.1 >nul\r\necho done> late.txt",
+      "timeoutMs": 300,
+      "result": {
+        "timedOut": true
+      },
+      "finished": false
+    }
+  ]
+}

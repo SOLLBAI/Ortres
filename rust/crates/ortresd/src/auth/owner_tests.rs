@@ -341,6 +341,80 @@ async fn node_and_ortresd_go_on_from_each_other() {
     assert!(sign_in(&owner, codes[1].credential.value()).await.is_some());
 }
 
+async fn alone(owner: &AuthOwner, home: &Home) -> Result<Option<Arc<AuthRoutes>>, String> {
+    let database = home.folder.path().join("statev2.sqlite");
+    owner.own_alone(&database, home.head, home.server()).await
+}
+
+#[tokio::test]
+async fn a_server_without_node_signs_its_first_administrator_in() {
+    let home = home();
+    // Whether Node may hand sign-in over says nothing about a server that has none.
+    let owner = AuthOwner::new(false, Some(open));
+    let routes = alone(&owner, &home).await.unwrap().unwrap();
+    assert_eq!(who(&owner), "ortresd");
+    let link = routes
+        .auth()
+        .issue_startup_pairing_url("http://127.0.0.1:3773");
+    let link = link.await.unwrap();
+    let code = link.strip_prefix("http://127.0.0.1:3773/pair#token=");
+    assert!(sign_in(&owner, code.unwrap()).await.is_some());
+    assert_eq!(sign_in(&owner, code.unwrap()).await, None);
+    assert!(matches!(
+        AuthLock::take(home.folder.path()),
+        Err(Refusal::Owned)
+    ));
+    // Neither again, nor for a Node that asks after all.
+    assert!(alone(&owner, &home).await.is_err());
+    assert!(owner.take_over(&home.request()).await.is_err());
+    assert!(owner.begin(home.server()).await.is_err());
+    assert_eq!(who(&owner), "ortresd");
+}
+
+#[tokio::test]
+async fn a_server_without_node_opens_nothing_without_an_opener() {
+    let home = home();
+    for asked_for in [false, true] {
+        let owner = AuthOwner::new(asked_for, OPENER);
+        assert!(alone(&owner, &home).await.unwrap().is_none());
+        assert_eq!(home.files(), ["statev2.sqlite"]);
+    }
+}
+
+#[tokio::test]
+async fn a_server_without_node_waits_for_a_command() {
+    let home = home();
+    let command = Connection::open(home.path(LOCK_FILE)).unwrap();
+    command
+        .execute_batch("BEGIN; SELECT * FROM sqlite_schema;")
+        .unwrap();
+    let owner = AuthOwner::new(false, Some(open));
+    let (opened, ()) = tokio::join!(alone(&owner, &home), async {
+        tokio::time::sleep(LOCK_WAIT * 2).await;
+        assert_eq!(who(&owner), "nobody");
+        drop(command);
+    });
+    assert!(opened.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn a_server_without_node_has_nobody_after_a_failure() {
+    let home = home();
+    let mut incomplete = home.server();
+    incomplete["environmentId"] = Value::Null;
+    let owner = AuthOwner::new(false, Some(open));
+    let database = home.folder.path().join("statev2.sqlite");
+    let opened = owner.own_alone(&database, home.head, incomplete).await;
+    assert!(opened.is_err());
+    assert_eq!(who(&owner), "nobody");
+    assert!(alone(&owner, &home).await.is_err());
+
+    let other = AuthOwner::new(false, Some(failing));
+    drop(owner);
+    assert_eq!(alone(&other, &home).await.err().unwrap(), "no key");
+    assert_eq!(who(&other), "nobody");
+}
+
 #[test]
 fn leaves_every_other_path_to_node() {
     for path in [

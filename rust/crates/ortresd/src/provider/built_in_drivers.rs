@@ -205,6 +205,41 @@ pub fn built_in_drivers(env: &BuiltInDriversEnv) -> Vec<Arc<dyn AnyProviderDrive
         .collect()
 }
 
+/// The environments of the drivers that need nothing of Node. The others are not registered then,
+/// so their instances are listed as unavailable.
+#[derive(Clone)]
+pub struct DriversWithoutNodeEnv {
+    pub codex: CodexDriverEnv,
+    pub claude: ClaudeDriverEnv,
+    pub grok: GrokDriverEnv,
+    pub fx: FxDriverEnv,
+    pub kiro: KiroDriverEnv,
+    pub pi: PiDriverEnv,
+    pub omp: OmpDriverEnv,
+}
+
+pub fn drivers_without_node(env: &DriversWithoutNodeEnv) -> Vec<Arc<dyn AnyProviderDriver>> {
+    vec![
+        Arc::new(codex_driver(&env.codex)),
+        Arc::new(claude_driver(&env.claude)),
+        Arc::new(driver(
+            GROK_DRIVER_KIND,
+            &env.grok,
+            create_grok_provider_instance,
+        )),
+        Arc::new(driver(FX_DRIVER_KIND, &env.fx, create_fx_provider_instance)),
+        Arc::new(driver(
+            KIRO_PROVIDER,
+            &env.kiro,
+            create_kiro_provider_instance,
+        )),
+        Arc::new(driver(PI_PROVIDER, &env.pi, |input, env| {
+            create_pi_provider_instance(PI_FLAVOR, input, env)
+        })),
+        Arc::new(omp_driver(&env.omp)),
+    ]
+}
+
 pub type RefreshUsage =
     Arc<dyn Fn() -> BoxFuture<'static, Option<Result<(), ServerSettingsError>>> + Send + Sync>;
 pub type ConsumeResetCredit = Arc<

@@ -177,7 +177,7 @@ fn leaves_clients_node_would_refuse_or_change_to_node() {
 
 #[tokio::test]
 async fn hands_back_without_git_or_an_answer_from_node() {
-    let node = NodeCalls::default();
+    let node = Arc::<NodeCalls>::default();
     let payload = json!({ "client": {} });
     let deferred = |reason: &str| {
         Err(Failure::Die(

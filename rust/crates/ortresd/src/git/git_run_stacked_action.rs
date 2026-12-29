@@ -356,7 +356,7 @@ impl Published {
     ) -> Result<Self, Failure> {
         let unsupported = || hand_back_because(HandBack::Unsupported);
         services.require_settings()?;
-        crate::node_dispatch::ready(vcs.node()).await?;
+        crate::node_dispatch::ready_for_git(vcs.node()).await?;
         let handle = services.providers.resolve_handle(cwd, None).await;
         let handle = handle.map_err(|_| unsupported())?;
         // A rescan of the hosts may still name it, and Node answers those.

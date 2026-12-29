@@ -243,6 +243,12 @@ impl SettingsService {
         self.run(Owner::get).await
     }
 
+    /// For a caller that cannot wait. Once the settings were read this only waits for a write.
+    pub fn now(&self) -> Result<Settings, SettingsError> {
+        let told = self.0.changes.borrow().clone();
+        told.map_or_else(|| self.0.get(), Ok)
+    }
+
     pub async fn update(&self, update: Update) -> Result<Settings, SettingsError> {
         self.run(move |owner| owner.update(&update)).await
     }

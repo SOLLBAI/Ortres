@@ -15,9 +15,10 @@ use crate::auth_server_secret_store::SecretStoreError;
 use crate::provider::built_in_drivers::tests::no_name;
 use crate::provider::drivers::antigravity_driver::driver_tests::{Fixture, soon};
 use crate::provider::provider_instance_registry_hydration::tests::hydrate_from;
-use crate::server_settings::SettingsClient;
+use crate::server_settings::{GET_SETTINGS, SettingsClient};
 use crate::server_settings_codec::patch::{decode_instance_mutation, decode_server_patch};
 use crate::server_settings_codec::{default_server_settings, encode_server_settings};
+use crate::server_update_settings::UPDATE_SETTINGS;
 use crate::server_update_settings::secrets::SecretFiles;
 
 const GOLDEN: &str = include_str!("../../../../../fixtures/golden/settings_owner/node.json");
@@ -429,24 +430,40 @@ async fn builds_and_follows_the_provider_instances() {
     scope.close().await;
 }
 
-#[tokio::test]
-async fn has_no_provider_instances_to_give_a_secret_to() {
+#[test]
+fn leaves_what_is_not_about_the_settings_to_others() {
     let running = Case::new(&json!({}), &json!({}));
-    let ask = |payload: Value| {
-        answer(running.service.clone(), "applySecret", &payload, made_up).expect("an answer")
+    for tag in ["applySecret", "vcsWriteLease"] {
+        let answered = answer(running.service.clone(), tag, &json!({}), made_up);
+        assert!(answered.is_none(), "{tag}");
+    }
+}
+
+/// What a client is shown of each kind of setting is among the golden cases.
+#[tokio::test]
+async fn answers_a_client_that_reads_after_a_write() {
+    let home = tempfile::tempdir().unwrap();
+    write_home(home.path(), &json!({}));
+    let database = home.path().join("statev2.sqlite");
+    write_database(&database, &json!({}));
+    let service = SettingsService::open(home.path(), database).unwrap();
+    let mut changes = service.changes();
+    let about = clients::answer_here(service);
+    let ask = |tag: &str, input: Value| {
+        let client = json!({
+            "secretReferences": true,
+            "httpUsageLimitSources": true,
+            "input": input,
+        });
+        about(tag, &client).unwrap()
     };
-    let reference = json!({ "provider": "vault", "reference": "op://made/up/field" });
-    let answered = ask(json!({ "reference": reference, "value": "made-up" })).await;
-    assert_eq!(answered, Err("No provider instances are registered yet"));
-    let answered = ask(json!({ "reference": reference })).await;
-    assert_eq!(answered, Err("Invalid applySecret payload"));
-    assert!(
-        answer(
-            running.service.clone(),
-            "vcsWriteLease",
-            &json!({}),
-            made_up
-        )
-        .is_none()
-    );
+    let before = ask(GET_SETTINGS, Value::Null).await.unwrap();
+    assert_eq!(before["enableProviderUpdateChecks"], true);
+
+    let patch = json!({ "patch": { "enableProviderUpdateChecks": false } });
+    let saved = ask(UPDATE_SETTINGS, patch).await.unwrap();
+    assert_eq!(saved["enableProviderUpdateChecks"], false);
+    assert!(soon(changes.changed()).await.is_ok());
+    assert_eq!(ask(GET_SETTINGS, Value::Null).await, Ok(saved));
+    assert!(about("server.getConfig", &json!({})).is_none());
 }

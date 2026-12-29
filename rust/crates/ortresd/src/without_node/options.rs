@@ -15,6 +15,7 @@ use serde_json::{Map, Value};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, BufReader};
 
 use super::ARGUMENT;
+use crate::forge::source_control_github::server_git_hub_credentials::Redacted;
 use crate::resource_monitor::desktop_host_channel::host_descriptor::open_desktop_host;
 
 /// `DEFAULT_PORT` of config.ts.
@@ -44,6 +45,14 @@ impl Mode {
     }
 }
 
+/// What the desktop app signs its windows in with.
+#[derive(Debug, PartialEq, Eq)]
+#[allow(dead_code)] // Until sign_in.rs starts for the desktop app.
+pub struct DesktopBootstrap {
+    pub token: Redacted,
+    pub secret: Option<Redacted>,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Options {
     pub mode: Mode,
@@ -55,6 +64,9 @@ pub struct Options {
     /// `None` takes [`DEFAULT_PORT`], or another one when that is in use.
     pub port: Option<u16>,
     pub static_dir: Option<PathBuf>,
+    /// Only from a bootstrap envelope.
+    #[allow(dead_code)]
+    pub desktop_bootstrap: Option<DesktopBootstrap>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -257,6 +269,7 @@ impl Given {
             private_network_only,
             port,
             static_dir: static_dir.or_else(installed_web_app),
+            desktop_bootstrap: envelope.bootstrap,
         })
     }
 }
@@ -271,14 +284,14 @@ pub async fn read(given: &Given) -> anyhow::Result<Options> {
     )
 }
 
-/// `DesktopBackendBootstrap`. Its secrets are for signing in, which is not here, so they are
-/// checked and let go.
+/// `DesktopBackendBootstrap`.
 #[derive(Default)]
 struct Envelope {
     mode: Option<Mode>,
     port: Option<u16>,
     host: Option<String>,
     home: Option<String>,
+    bootstrap: Option<DesktopBootstrap>,
 }
 
 impl Envelope {
@@ -325,6 +338,10 @@ impl Envelope {
             port: fields.get("port").and_then(port_of),
             host: text("host"),
             home: text("t3Home"),
+            bootstrap: text("desktopBootstrapToken").map(|token| DesktopBootstrap {
+                token: Redacted::make(token),
+                secret: text("desktopBootstrapSecret").map(Redacted::make),
+            }),
         })
     }
 }

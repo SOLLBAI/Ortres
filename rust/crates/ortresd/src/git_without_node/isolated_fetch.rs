@@ -102,8 +102,7 @@ impl Fetching<'_> {
         if !env.is_empty() {
             run.env = env;
             run.timeout = Some(TIMEOUT);
-            run.fallback_error_detail =
-                Some("Background Git fetch exited with a non-zero status.");
+            run.fallback_error_detail = Some("Background Git fetch exited with a non-zero status.");
         }
         (execute_git(self.git, &run).await).map_err(|failure| match failure {
             GitFailure::Error(error) => message_of(&error),

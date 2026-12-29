@@ -98,6 +98,10 @@ mod tests {
         assert_eq!(events.next().await, None);
 
         let unknown = json!({ "id": "a", "feed": { "topic": "merges" } });
-        assert!(node.call(FOLLOW, unknown, Duration::from_secs(30)).await.is_err());
+        assert!(
+            node.call(FOLLOW, unknown, Duration::from_secs(30))
+                .await
+                .is_err()
+        );
     }
 }

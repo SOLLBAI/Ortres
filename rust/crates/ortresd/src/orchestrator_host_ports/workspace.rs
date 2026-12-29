@@ -238,14 +238,13 @@ pub fn workspace_ports(inputs: WorkspaceInputs) -> WorkspacePorts {
     let now: Clock = Arc::new(move || clock.now());
 
     let node = Arc::clone(vcs.node());
+    let host = HostGit::new(git.clone(), Arc::clone(&source_control.definitions))
+        .locked_by(Arc::clone(&node));
     let server_git = Arc::new(ServerGitWorkflow {
         vcs,
         registry: Arc::clone(&source_control.vcs),
         git: git.clone(),
-        host: Arc::new(HostGit::new(
-            git.clone(),
-            Arc::clone(&source_control.definitions),
-        )),
+        host: Arc::new(host),
         sql: sql.clone(),
         server_settings: Arc::clone(&settings),
         worktrees_dir: worktrees_dir.clone(),

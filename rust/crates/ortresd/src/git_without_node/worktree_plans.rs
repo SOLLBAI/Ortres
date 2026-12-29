@@ -143,7 +143,10 @@ impl Server {
         };
         let recorded = provider.record_branch_base(cwd.to_owned(), branch.to_owned(), base);
         if let Err(error) = recorded.await {
-            tracing::warn!(error = error.tag(), "the host did not take the base of a branch");
+            tracing::warn!(
+                error = error.tag(),
+                "the host did not take the base of a branch"
+            );
         }
     }
 }

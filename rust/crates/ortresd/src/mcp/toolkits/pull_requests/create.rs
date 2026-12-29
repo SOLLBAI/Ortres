@@ -95,7 +95,9 @@ impl ServerPullRequests {
     /// answer.
     async fn prepare<'a>(&self, input: &'a NewPullRequest) -> Option<(Opening<'a>, Details)> {
         let services = &self.source_control;
-        crate::node_dispatch::ready(self.vcs.node()).await.ok()?;
+        crate::node_dispatch::ready_for_git(self.vcs.node())
+            .await
+            .ok()?;
         let handle = services.providers.resolve_handle(&input.cwd, None).await;
         let handle = handle.ok()?;
         // A rescan of the hosts may still name it, and Node answers those.

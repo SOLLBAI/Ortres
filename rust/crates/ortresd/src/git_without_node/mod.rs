@@ -196,13 +196,9 @@ impl Server {
                 Ok(Value::Null)
             }
             .boxed(),
-            PULL_REQUEST_STATUS => {
-                async move { server.pull_request_status(&input).await }.boxed()
-            }
+            PULL_REQUEST_STATUS => async move { server.pull_request_status(&input).await }.boxed(),
             CHECKOUT_IDLE => async move { server.checkout_idle(&input).await }.boxed(),
-            CLEAR_CACHES => {
-                async move { server.clear_caches(text(&input, "cwd")?).await }.boxed()
-            }
+            CLEAR_CACHES => async move { server.clear_caches(text(&input, "cwd")?).await }.boxed(),
             "taskFolderContext" => async move { server.task_folder_context().await }.boxed(),
             CREATE_WORKTREE_PLAN => {
                 async move { server.create_worktree_plan(&input).await }.boxed()
@@ -227,7 +223,9 @@ impl Server {
             .boxed(),
             "storageCleanupReconcileBranch" => async move {
                 let cwd = text(&input, "cwd")?;
-                server.reconcile_branch(cwd, input["refName"].as_str()).await
+                server
+                    .reconcile_branch(cwd, input["refName"].as_str())
+                    .await
             }
             .boxed(),
             node_dispatch::TAG if node_dispatch::is_ready_for_git(payload) => {
@@ -252,7 +250,10 @@ fn text<'a>(input: &'a Value, key: &str) -> Result<&'a str, String> {
 
 /// For [`crate::node_calls::NodeCalls::answer_here`] of the same `vcs`.
 pub fn answer_here(inputs: Inputs) -> AnswerHere {
-    let server = Server::new(inputs);
+    answers_of(Server::new(inputs))
+}
+
+fn answers_of(server: Arc<Server>) -> AnswerHere {
     Box::new(move |tag, payload| {
         let answer = server.answer(tag, payload)?;
         let answer =

@@ -4,7 +4,9 @@
 
 use std::collections::{HashMap, HashSet};
 
+use ortres_shared::js_json;
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 
 const USAGE_LIMITS: &str = "usage-limits";
 
@@ -35,7 +37,8 @@ impl ProviderList {
 }
 
 /// Whether `/usage-limits` is offered for a provider (`withUsageLimitsCommands`).
-struct UsageLimits {
+#[derive(PartialEq)]
+pub struct UsageLimits {
     drivers: HashSet<String>,
     unreadable_source: bool,
 }
@@ -56,7 +59,7 @@ fn has_limits(provider: &Value) -> bool {
 }
 
 impl UsageLimits {
-    fn new(providers: &[Value], sources: &[Value]) -> Self {
+    pub fn new(providers: &[Value], sources: &[Value]) -> Self {
         let own = providers.iter().filter(|provider| has_limits(provider));
         let drivers = own
             .chain(sources.iter().flat_map(accounts))
@@ -67,7 +70,12 @@ impl UsageLimits {
         }
     }
 
-    fn covers(&self, provider: &Value) -> bool {
+    /// What the sources alone cover, which `sameUsageLimitCommandCoverage` compares.
+    pub fn of_sources(sources: &[Value]) -> Self {
+        Self::new(&[], sources)
+    }
+
+    pub fn covers(&self, provider: &Value) -> bool {
         self.unreadable_source
             || provider["driver"]
                 .as_str()
@@ -86,7 +94,7 @@ fn add_command(holder: &mut Value) {
 }
 
 /// `withUsageLimitsCommand`.
-fn with_usage_limits_command(mut provider: Value) -> Value {
+pub fn with_usage_limits_command(mut provider: Value) -> Value {
     add_command(&mut provider);
     if let Some(Value::Array(snapshots)) = provider.get_mut("workspaceSnapshots") {
         snapshots.iter_mut().for_each(add_command);
@@ -94,8 +102,20 @@ fn with_usage_limits_command(mut provider: Value) -> Value {
     provider
 }
 
+/// `machineCatalogDigest`.
+pub fn catalog_digest(provider: &Value) -> String {
+    let catalog = json!([provider["slashCommands"], provider["skills"]]);
+    // Only a number that JSON cannot hold does not print, and a catalog has none.
+    let text = js_json::stringify(&catalog).unwrap_or_default();
+    let digest = Sha256::digest(text.as_bytes());
+    digest[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 /// `machineCatalogNames`.
-fn catalog_names(provider: &Value) -> (Value, Value) {
+pub fn catalog_names(provider: &Value) -> (Value, Value) {
     let entries = |key: &str| provider[key].as_array().cloned().unwrap_or_default();
     let commands = entries("slashCommands")
         .iter()

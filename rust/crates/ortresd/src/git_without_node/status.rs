@@ -11,7 +11,9 @@ use crate::background::background_policy::BackgroundScope;
 use crate::git_execute::{GitFailure, GitRun};
 use crate::git_pull_run::{StatusFetchClaim, pull_current_branch_claimed};
 use crate::list_refs::trim_ascii;
-use crate::vcs_status::local::{is_non_repository_stderr, is_unborn_head_stderr, read_local_status};
+use crate::vcs_status::local::{
+    is_non_repository_stderr, is_unborn_head_stderr, read_local_status,
+};
 
 const BRANCH: &str = "GitVcsDriver.statusDetailsRemote.branch";
 
@@ -98,9 +100,7 @@ impl Server {
             return Some(remote.to_owned());
         }
         let common_dir = self.repositories.common_dir(cwd).await?;
-        (self.fetches)
-            .refresh(common_dir, remote.to_owned())
-            .await;
+        (self.fetches).refresh(common_dir, remote.to_owned()).await;
         None
     }
 
@@ -113,7 +113,10 @@ impl Server {
             return false;
         };
         let settings = self.settings().await;
-        let whole = settings.as_ref().ok().and_then(|settings| settings.as_object());
+        let whole = settings
+            .as_ref()
+            .ok()
+            .and_then(|settings| settings.as_object());
         whole.is_some_and(|settings: &Map<String, Value>| {
             let id = Some(project.project_id.as_str());
             let resolved = resolve_project_settings(settings, id, None, None).settings;
@@ -122,7 +125,7 @@ impl Server {
     }
 
     pub(super) async fn auto_pull(&self, input: &Value) -> Answer {
-        let (cwd, branch) = (text(input, "cwd")?, text(input, "branch")?);
+        let cwd = text(input, "cwd")?;
         let not_attempted = json!({ "attempted": false, "pulled": false });
         let mut enabled = false;
         for policy_cwd in cwds(input, "policyCwds")? {
@@ -135,13 +138,14 @@ impl Server {
         let Some(git) = self.inputs.vcs.status_git() else {
             return Ok(not_attempted);
         };
+        caches.forget_refs(cwd);
         let Some(local) = read_local_status(caches, &git, cwd, false).await else {
             return Ok(not_attempted);
         };
         if local["isRepo"] != true
             || local["isDefaultRef"] != true
             || local["hasWorkingTreeChanges"] != false
-            || local["refName"] != branch
+            || local["refName"] != input["branch"]
         {
             return Ok(not_attempted);
         }

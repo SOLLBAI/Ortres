@@ -181,13 +181,13 @@ impl Runner<'_> {
     }
 }
 
-pub(super) fn is_non_repository_stderr(stderr: &str) -> bool {
+pub(crate) fn is_non_repository_stderr(stderr: &str) -> bool {
     let lower = stderr.to_lowercase();
     lower.contains("not a git repository")
         || lower.contains("gitfile does not point to a valid repository")
 }
 
-pub(super) fn is_unborn_head_stderr(stderr: &str) -> bool {
+pub(crate) fn is_unborn_head_stderr(stderr: &str) -> bool {
     let lower = stderr.to_lowercase();
     lower.contains("bad revision 'head'")
         || (lower.contains("unknown revision") && lower.contains("path not in the working tree"))
