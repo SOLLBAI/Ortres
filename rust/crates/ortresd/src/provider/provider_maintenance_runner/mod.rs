@@ -155,8 +155,8 @@ pub fn host_resolve_spawn_command() -> ResolveSpawnCommand {
 
 /// `ProviderMaintenanceCommandError`.
 #[derive(Debug, Clone, PartialEq)]
-struct ProviderMaintenanceCommandError {
-    message: String,
+pub(crate) struct ProviderMaintenanceCommandError {
+    pub(crate) message: String,
     cause: Value,
 }
 
@@ -313,9 +313,28 @@ async fn run_provider_maintenance_command_with_spawner(
             bypass_npm_shim: None,
         },
     );
+    run_resolved_command(
+        services.spawner.as_ref(),
+        &update.executable,
+        resolved,
+        env,
+        extend_env,
+        on_progress,
+    )
+    .await
+}
+
+/// The command once it is resolved. `executable` is what a failure to start it names.
+pub(crate) async fn run_resolved_command(
+    spawner: &dyn ChildProcessSpawner,
+    executable: &str,
+    resolved: ResolvedSpawnCommand,
+    env: Option<HashMap<String, String>>,
+    extend_env: bool,
+    on_progress: &(dyn Fn(String) -> BoxFuture<'static, ()> + Send + Sync),
+) -> Result<ProviderMaintenanceCommandResult, ProviderMaintenanceCommandError> {
     // Dropping the child ends it.
-    let child = services
-        .spawner
+    let child = spawner
         .spawn(
             resolved.command,
             resolved.args,
@@ -329,7 +348,7 @@ async fn run_provider_maintenance_command_with_spawner(
         .map_err(|cause| ProviderMaintenanceCommandError {
             message: format!(
                 "Failed to run update command {}: {}",
-                update.executable,
+                executable,
                 error_message(&cause).unwrap_or_default()
             ),
             cause,

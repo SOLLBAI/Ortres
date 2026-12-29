@@ -31,6 +31,7 @@ use crate::scheduled_tasks::host::{Hosted, SCHEDULED_TASKS};
 use crate::scheduled_tasks::scheduled_task_service::rpc as scheduled;
 use crate::secrets::secret_host;
 use crate::server_discover_inference_servers::{self as discovery, DISCOVER_INFERENCE_SERVERS};
+use crate::server_update_provider;
 use crate::source_control::server_source_control_host::git::HostGit;
 use crate::source_control::source_control_rpc::{self, SourceControlRpc, SourceControlState};
 use crate::source_control::source_control_services::SourceControlServices;
@@ -273,6 +274,13 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(tag) if crate::peer::rpc::handles(tag) => payload
                         .is_some_and(|payload| crate::peer::rpc::is_valid_input(tag, payload)),
                     Some(SERVER_PROBE) => payload.is_some_and(crate::server_probe::is_valid_input),
+                    Some(crate::server_get_config::SERVER_GET_CONFIG) => {
+                        payload.is_some_and(Value::is_object)
+                    }
+                    Some(crate::subscribe_server_config::SUBSCRIBE_SERVER_CONFIG) => payload
+                        .is_some_and(|payload| {
+                            crate::subscribe_server_config::Options::read(payload).is_some()
+                        }),
                     Some(SUBSCRIBE_SERVER_LIFECYCLE) => payload.is_some_and(Value::is_object),
                     Some(crate::auth::access_stream::SUBSCRIBE_AUTH_ACCESS) => {
                         payload.is_some_and(Value::is_object)
@@ -454,6 +462,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         payload.is_some_and(|payload| inference_host::is_valid_input(tag, payload))
                     }
                     Some(secret_host::CHECK) => payload.is_some_and(secret_host::is_valid_check),
+                    Some(server_update_provider::METHOD) => {
+                        payload.is_some_and(server_update_provider::is_valid_input)
+                    }
                     Some(usage_limits::CONSUME_RESET_CREDIT) => payload.is_some_and(|payload| {
                         usage_limits::is_valid_consume(payload)
                             || (payload.get("sourceId").is_none()
@@ -823,6 +834,8 @@ fn is_device_service_method(tag: &str) -> bool {
 /// Methods whose handler may hand its request back to Node.
 pub fn may_hand_back(tag: &str) -> bool {
     if tag == crate::auth::access_stream::SUBSCRIBE_AUTH_ACCESS
+        || tag == crate::server_get_config::SERVER_GET_CONFIG
+        || tag == crate::subscribe_server_config::SUBSCRIBE_SERVER_CONFIG
         || crate::resource_monitor::resource_monitor::methods::handles(tag)
         || crate::acp_registry_management::handles(tag)
         || crate::provider_sign_in::handles(tag)
@@ -855,6 +868,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | secret_host::CHECK
             | import_session::IMPORT
             | usage_limits::CONSUME_RESET_CREDIT
+            | server_update_provider::METHOD
             | READ_FILE
             | LIST_ENTRIES
             | crate::device_eas_account::DEVICE_EAS_ACCOUNT
@@ -1427,6 +1441,15 @@ pub fn router(
         &state.db,
         state.vcs.node(),
     );
+    let caller = Arc::new(crate::server_get_config::Caller {
+        node: Arc::clone(state.vcs.node()),
+        settings: Arc::clone(&state.settings),
+        settings_client,
+        folders: Arc::clone(&state.project_folders),
+        sources: Box::new(project_sources(state)),
+    });
+    let router = crate::server_get_config::routes(router, &scopes, Arc::clone(&caller));
+    let router = crate::subscribe_server_config::routes(router, &scopes, caller);
     with_environment_tools(router, &scopes, state)
         .stream(SUBSCRIBE_SERVER_LIFECYCLE, move |_, _| {
             if let Err(failure) = require_scope(&lifecycle_scopes, "orchestration:read") {
@@ -2593,6 +2616,18 @@ fn with_secret_check(
     })
 }
 
+fn with_provider_update(router: Router, scopes: &Arc<Vec<String>>) -> Router {
+    let scopes = scopes.clone();
+    router.unary(server_update_provider::METHOD, move |payload, _| {
+        let scopes = scopes.clone();
+        async move {
+            require_scope(&scopes, server_update_provider::SCOPE)?;
+            server_update_provider::update_here(payload).await
+        }
+        .boxed()
+    })
+}
+
 fn with_reset_credits(router: Router, scopes: &Arc<Vec<String>>) -> Router {
     let scopes = scopes.clone();
     router.unary(usage_limits::CONSUME_RESET_CREDIT, move |payload, _| {
@@ -3137,6 +3172,7 @@ fn with_environment_tools(
     }
     router = with_secret_check(router, scopes, || secret_host::SECRETS.get().cloned());
     router = with_reset_credits(router, scopes);
+    router = with_provider_update(router, scopes);
     let marketplace = state.marketplace_manager.clone();
     for tag in crate::marketplace::manager::rpc::UNARY {
         let (scopes, marketplace) = (scopes.clone(), marketplace.clone());
@@ -4047,6 +4083,17 @@ mod tests {
             .map(|payload| payload.remove("headRef"));
         assert!(!is_local(&request(missing), &session));
         assert!(may_hand_back(GET_DIFF_FILE_CONTENTS));
+    }
+
+    #[test]
+    fn takes_the_server_config_and_forwards_a_payload_node_rejects() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let tag = crate::server_get_config::SERVER_GET_CONFIG;
+        let request = |payload: Value| json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [] });
+        assert!(is_local(&request(json!({})), &session));
+        assert!(!is_local(&request(json!([])), &session));
+        assert!(!is_local(&request(Value::Null), &session));
+        assert!(may_hand_back(tag));
     }
 
     #[test]
