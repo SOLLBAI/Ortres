@@ -25,8 +25,10 @@ import { projectDoorsFlow } from "./project-doors-flow.mjs";
 import { providerFlows } from "./provider-flows.mjs";
 import { scheduledFlow } from "./scheduled-flow.mjs";
 import { desktopUpdateFlow, serviceUpdateFlow } from "./self-update-flow.mjs";
+import { teamFlow } from "./team-flow.mjs";
 import { threadFlows } from "./thread-flows.mjs";
 import { unfinishedEffects } from "./thread-tables.mjs";
+import { workflowDefinitionsFlow } from "./workflow-definitions-flow.mjs";
 import { workflowFlow } from "./workflow-flow.mjs";
 
 const codexFlows = new Set([codexFlow, codexLimitFlow]);
@@ -48,6 +50,8 @@ const flows = [
   previewProfilesFlow,
   ...threadFlows,
   workflowFlow,
+  workflowDefinitionsFlow,
+  teamFlow,
 ];
 const scriptDir = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const repoRoot = NodePath.resolve(scriptDir, "../../..");

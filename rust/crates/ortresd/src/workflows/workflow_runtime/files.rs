@@ -9,6 +9,17 @@ use futures::stream::{self, BoxStream};
 use notify::{RecursiveMode, Watcher};
 use tokio::sync::mpsc;
 
+use crate::nested_defect::file_system_text;
+
+/// A save or a removal shows its error as Node words it.
+fn worded(method: &str, syscall: &str, path: &Path, error: &io::Error) -> io::Error {
+    let path = path.to_string_lossy();
+    io::Error::new(
+        error.kind(),
+        file_system_text(method, syscall, &path, error),
+    )
+}
+
 pub trait WorkflowFiles: Send + Sync {
     fn exists<'a>(&'a self, path: &'a Path) -> BoxFuture<'a, io::Result<bool>>;
     /// Every name in the folder, in no order.
@@ -57,11 +68,25 @@ impl WorkflowFiles for DiskFiles {
         path: &'a Path,
         content: &'a str,
     ) -> BoxFuture<'a, io::Result<()>> {
-        tokio::fs::write(path, content).boxed()
+        async move {
+            let written = tokio::fs::write(path, content).await;
+            written.map_err(|error| worded("writeFileString", "open", path, &error))
+        }
+        .boxed()
     }
 
     fn remove<'a>(&'a self, path: &'a Path) -> BoxFuture<'a, io::Result<()>> {
-        tokio::fs::remove_file(path).boxed()
+        async move {
+            tokio::fs::remove_file(path).await.map_err(|error| {
+                // Node looks at the file before it takes it away, so that call is what misses it.
+                let syscall = match error.kind() {
+                    io::ErrorKind::NotFound => "lstat",
+                    _ => "unlink",
+                };
+                worded("remove", syscall, path, &error)
+            })
+        }
+        .boxed()
     }
 
     fn make_directory<'a>(&'a self, path: &'a Path) -> BoxFuture<'a, io::Result<()>> {
