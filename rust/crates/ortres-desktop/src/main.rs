@@ -21,8 +21,12 @@ fn error_file() -> Option<PathBuf> {
 
 fn report(error: &dyn std::fmt::Display) {
     eprintln!("{error}");
-    if let Some(file) = error_file() {
-        let _ = std::fs::write(file, format!("{error}\n"));
+    let Some(file) = error_file() else { return };
+    let written = std::fs::write(&file, format!("{error}\n"));
+    // Shortcuts give no arguments. A version on trial is taken back, which needs no message.
+    let is_clicked = std::env::args_os().len() == 1;
+    if written.is_ok() && is_clicked && std::env::var_os(update::STARTED_FILE_ENV).is_none() {
+        update::show_text(&file);
     }
 }
 

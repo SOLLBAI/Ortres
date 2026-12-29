@@ -72,6 +72,7 @@ pub(super) struct LayerTest {
     pub(super) idle_timeout_ms: Option<i64>,
     pub(super) max_idle_pin_ms: Option<i64>,
     pub(super) max_live_sessions: Option<i64>,
+    pub(super) without_browser: bool,
     pub(super) fail_event_stream: bool,
     pub(super) normalize_thread_load_model_selection: Option<fn(ModelSelection) -> ModelSelection>,
     /// `CodexCapabilities` without one.
@@ -154,6 +155,7 @@ impl LayerTest {
             max_idle_pin_ms: self.max_idle_pin_ms,
             max_live_sessions: self.max_live_sessions,
             configure_mcp: None,
+            without_browser: self.without_browser,
         };
         let (settings, projects) = (self.server_settings.clone(), self.project_service.clone());
         let (gate, host) = (self.installation_gate.clone(), self.host_memory.clone());

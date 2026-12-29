@@ -131,6 +131,26 @@ async fn withholds_the_preview_capability_when_agent_browser_access_is_off() {
 }
 
 #[tokio::test]
+async fn withholds_the_preview_capability_on_a_server_without_a_browser() {
+    let settings = json!({ "enableAgentBrowserAccess": true });
+    let world = LayerTest {
+        idle_timeout_ms: Some(1_000),
+        server_settings: Some(FakeServerSettings::new(&settings)),
+        without_browser: true,
+        ..LayerTest::default()
+    }
+    .build();
+    let thread_id = "thread-provider-session-manager-server-without-browser";
+    let session = world.create_thread(thread_id).await;
+    world.open(thread_id, &session).await;
+    let captured = world.provider.mcp_configs()[0].clone().unwrap();
+    assert!(!captured.browser_tools_available);
+    let resolved = world.resolve(token(&captured)).await.unwrap();
+    assert_eq!(resolved.capabilities, names(BASE));
+    world.close(&session).await.unwrap();
+}
+
+#[tokio::test]
 async fn issues_a_gateway_credential_only_for_instances_linked_to_an_enabled_inference_server() {
     let open_with = |enabled: bool| async move {
         let settings = json!({

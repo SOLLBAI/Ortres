@@ -19,7 +19,7 @@ const PROGRAM: &str = if cfg!(windows) {
 const PACKAGED_LAUNCHER: &str = "ortres-launcher.exe";
 const LAUNCHER: &str = "Ortres Native.exe";
 /// What runs from a version's folder while that version is in use.
-const PROGRAMS: [&str; 6] = [
+const PROGRAMS: [&str; 7] = [
     PROGRAM,
     // It keeps the server, and may end a little after the app.
     PACKAGED_LAUNCHER,
@@ -27,6 +27,7 @@ const PROGRAMS: [&str; 6] = [
     "server/t3.exe",
     "agent-host/m3-agent-host.exe",
     "acp-mcp-bridge/t3-acp-mcp-bridge.exe",
+    "resource-monitor/t3-resource-monitor.exe",
 ];
 /// The installer writes it first, and touches no folder that holds files but not this one.
 const MARKER: &str = "ortres-native.marker";

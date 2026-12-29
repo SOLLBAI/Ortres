@@ -192,7 +192,8 @@ jobs:
       - name: Scenario suite (Node vs ortresd)
         if: ${{ matrix.scenarios == 'both' }}
         run: >-
-          node --test rust/tools/scenarios/thread-tables.test.mjs rust/tools/scenarios/auth-takeover.test.mjs &&
+          node --test rust/tools/scenarios/thread-tables.test.mjs rust/tools/scenarios/auth-takeover.test.mjs
+          rust/tools/trial/trial.test.mjs &&
           node rust/tools/scenarios/run.mjs --backend both --part ${{ matrix.half }}
           --ortresd rust/target/release/ortresd
           --out "${{ runner.temp }}/scenario-results.json"

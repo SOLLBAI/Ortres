@@ -14,7 +14,7 @@ use crate::forge::source_control_core::server_driver::{
 };
 use crate::forge::source_control_core::shared_definition::SourceControlDefinition;
 use crate::forge::source_control_cursor_origin::server_origin_cli::{
-    OriginCli, reqwest_http_client,
+    OriginCli, OriginHttpClient, reqwest_http_client,
 };
 use crate::forge::source_control_cursor_origin::server_origin_pull_request_provider as pull_request_provider;
 use crate::forge::source_control_cursor_origin::server_origin_source_control_provider as source_control_provider;
@@ -47,12 +47,8 @@ fn direct_client() -> reqwest::Client {
 }
 
 /// `OriginCli.layer`: the one signed-in session behind everything in an instance.
-fn services(host: &Arc<dyn SourceControlHost>) -> Arc<OriginCli> {
-    OriginCli::make(
-        process_run(host),
-        reqwest_http_client(direct_client()),
-        Arc::new(now_ms),
-    )
+fn services(host: &Arc<dyn SourceControlHost>, http: OriginHttpClient) -> Arc<OriginCli> {
+    OriginCli::make(process_run(host), http, Arc::new(now_ms))
 }
 
 fn make_instance(
@@ -79,6 +75,15 @@ fn make_instance(
     }
 }
 
+/// `makeInstance` on a server of the caller's.
+pub fn instance_over(
+    host: Arc<dyn SourceControlHost>,
+    http: OriginHttpClient,
+    server: Arc<HostServices>,
+) -> SourceControlDriverInstance {
+    make_instance(services(&host, http), host, server)
+}
+
 /// `driver`. `definition` is Cursor Origin's entry in the definition registry.
 pub fn driver(definition: SourceControlDefinition) -> SourceControlDriver {
     define_source_control_driver(SourceControlDriver {
@@ -90,7 +95,7 @@ pub fn driver(definition: SourceControlDefinition) -> SourceControlDriver {
                 move |cli| async move {
                     make_instance(cli, given.host, Arc::new(HostServices::process()))
                 },
-                move || async move { services(&host) },
+                move || async move { services(&host, reqwest_http_client(direct_client())) },
             ))
         }),
     })

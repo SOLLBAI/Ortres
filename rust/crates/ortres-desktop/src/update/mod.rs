@@ -19,7 +19,7 @@ pub use launch::{STARTED_FILE_ENV, Started, confirm_start, install, launch};
 pub use offer::{Phase, Updates};
 pub use root::Root;
 pub(crate) use system::quiet;
-pub use system::start;
+pub use system::{show_text, start};
 
 #[derive(Debug, thiserror::Error)]
 pub enum UpdateError {

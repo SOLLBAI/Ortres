@@ -26,11 +26,20 @@ use crate::forge::source_control_core::server_discovery::{
 use crate::server_source_control_host::SourceControlHost;
 
 /// `services`: the one CLI, with its one authentication lock, behind everything in an instance.
-fn services(host: Arc<dyn SourceControlHost>, keys_config: ForgejoKeysConfig) -> LiveForgejoCli {
+fn services(cli: ForgejoCli) -> LiveForgejoCli {
     LiveForgejoCli {
-        cli: Arc::new(ForgejoCli::make(host, keys_config)),
+        cli: Arc::new(cli),
         auth_lock: Arc::default(),
     }
+}
+
+/// `makeInstance` over a CLI of the caller's.
+pub fn instance_over(
+    cli: ForgejoCli,
+    host: Arc<dyn SourceControlHost>,
+    discovery_host: Arc<HostServices>,
+) -> SourceControlDriverInstance {
+    make_instance(services(cli), host, discovery_host)
 }
 
 fn make_instance(
@@ -87,7 +96,7 @@ pub fn driver(definition: SourceControlDefinition) -> SourceControlDriver {
                 move |own| async move {
                     make_instance(own, given.host, Arc::new(HostServices::process()))
                 },
-                move || async move { services(host, ForgejoKeysConfig::from_env()) },
+                move || async move { services(ForgejoCli::make(host, ForgejoKeysConfig::from_env())) },
             ))
         }),
     })

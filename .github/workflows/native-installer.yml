@@ -119,6 +119,14 @@ jobs:
           mkdir -p "$RUNNER_TEMP/helpers"
           cp native/agent-host/target/release/m3-agent-host.exe native/acp-mcp-bridge/target/release/t3-acp-mcp-bridge.exe "$RUNNER_TEMP/helpers/"
 
+      - name: Build the resource monitor for ortresd
+        if: ${{ inputs.without_node }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml
+          cp native/resource-monitor/target/release/t3-resource-monitor.exe "$RUNNER_TEMP/helpers/"
+
       - name: Build the server's native helpers
         if: ${{ !inputs.without_node }}
         shell: bash

@@ -81,7 +81,12 @@ fn main() -> ExitCode {
         // Both only help to find a fault; neither may hide it.
         let _ = match &result {
             Ok(()) => std::fs::remove_file(errors),
-            Err(error) => std::fs::write(errors, format!("{error}\n")),
+            Err(error) => std::fs::write(&errors, format!("{error}\n")).map(|()| {
+                // As from a shortcut.
+                if arguments.is_empty() {
+                    update::show_text(&errors);
+                }
+            }),
         };
         result
     });

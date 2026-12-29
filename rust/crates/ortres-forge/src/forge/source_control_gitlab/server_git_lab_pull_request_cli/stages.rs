@@ -514,7 +514,7 @@ impl GitLabPullRequestCli {
             .map(|entry| PullRequestLabelCandidate {
                 name: entry.label.name.clone(),
                 color: entry.label.color.clone(),
-                description: entry.label.description.clone(),
+                description: entry.label.description.clone().flatten(),
                 is_applied: applied.contains(entry.label.name.as_str()),
             });
         Ok(PullRequestLabelCandidateList {
