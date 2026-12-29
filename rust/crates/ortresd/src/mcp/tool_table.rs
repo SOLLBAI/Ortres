@@ -2,13 +2,14 @@
 
 use super::tool_handler::ToolHandler;
 use super::toolkits::{
-    attachment, issues, message, orchestrator, project, pull_requests, tasks, team, theme, thread,
-    tool_search, worktree,
+    attachment, html, issues, message, orchestrator, project, pull_requests, tasks, team, theme,
+    thread, tool_search, worktree,
 };
 
 pub fn handler(tool: &str) -> Option<ToolHandler> {
     [
         attachment::handlers::handler,
+        html::handlers::handler,
         issues::handlers::handler,
         message::handlers::handler,
         orchestrator::handlers::handler,

@@ -10,6 +10,7 @@ use serde_json::{Map, Value};
 use super::mcp_invocation_context::{McpInvocationScope, OrchestratorMcpFailure};
 use super::tool_listing::AdvertisedTool;
 use crate::db::Store;
+use crate::html_render::HtmlRender;
 use crate::mcp_tools::{ListedTool, ToolExposure};
 use crate::node_calls::NodeCalls;
 use crate::orchestrator_runtime::run::{self, RunningThreads};
@@ -25,6 +26,7 @@ pub struct McpServices {
     pub source_control: Option<Arc<SourceControlServices>>,
     pub secrets_dir: Option<PathBuf>,
     pub pull_requests: Option<Arc<PullRequestLive>>,
+    pub html: Option<Arc<HtmlRender>>,
 }
 
 /// How many calls to Node all requests to `/mcp` share. A client decides how many it sends, and
