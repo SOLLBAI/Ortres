@@ -64,6 +64,11 @@ impl ProjectClones {
         }
     }
 
+    /// The source control of this process, `None` when Node has it.
+    pub fn source_control(&self) -> Option<Arc<SourceControlState>> {
+        self.settled.get()?.clone()
+    }
+
     /// Whether a deleted project's clone can be stopped here.
     pub fn are_here(&self) -> bool {
         !matches!(self.settled.get(), Some(None))

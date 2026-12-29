@@ -78,6 +78,9 @@ mod mcp {
             pub mod handlers;
         }
         pub mod project {
+            pub mod handlers;
+            mod launch;
+            mod ports;
             pub mod tools;
         }
         pub mod team {

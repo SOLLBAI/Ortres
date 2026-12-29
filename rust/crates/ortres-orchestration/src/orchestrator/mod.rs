@@ -92,8 +92,8 @@ pub use closure::Unported;
 pub use delegated_child::task_runs::{awaits_work, delegated_task_runs};
 pub use errors::{CeilingRefusal, OrchestratorError};
 pub use helpers::{
-    OrchestratorV2DispatchResult, parse_goal_command, subagent_result_for_run,
-    thread_has_unfinished_work,
+    OrchestratorV2DispatchResult, output_request_problem, parse_goal_command,
+    subagent_result_for_run, thread_has_unfinished_work,
 };
 pub use ids::OrchestratorIds;
 pub use inputs::{DispatchDescendant, StopDescendants};
