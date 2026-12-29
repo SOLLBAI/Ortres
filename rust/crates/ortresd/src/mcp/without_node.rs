@@ -393,7 +393,7 @@ pub struct BodyRefusal {
     pub protocol_version: bool,
 }
 
-fn refusal(status: StatusCode, id: Value, error: Value) -> BodyRefusal {
+fn error_response(status: StatusCode, id: Value, error: Value) -> BodyRefusal {
     BodyRefusal {
         status,
         body: json!({ "jsonrpc": "2.0", "id": id, "error": error }).to_string(),
@@ -402,7 +402,7 @@ fn refusal(status: StatusCode, id: Value, error: Value) -> BodyRefusal {
 }
 
 fn parse_refusal() -> BodyRefusal {
-    refusal(
+    error_response(
         StatusCode::OK,
         Value::Null,
         json!({ "code": PARSE_ERROR, "message": "Parse error", "_tag": "ParseError" }),
@@ -410,7 +410,7 @@ fn parse_refusal() -> BodyRefusal {
 }
 
 fn unsupported_version(version: &str, id: Value) -> BodyRefusal {
-    refusal(
+    error_response(
         StatusCode::BAD_REQUEST,
         id,
         json!({
@@ -425,7 +425,7 @@ fn unsupported_version(version: &str, id: Value) -> BodyRefusal {
 }
 
 fn missing_metadata(id: Value) -> BodyRefusal {
-    refusal(
+    error_response(
         StatusCode::BAD_REQUEST,
         id,
         json!({ "code": INVALID_PARAMS, "message": "Required request metadata is missing" }),
@@ -433,7 +433,7 @@ fn missing_metadata(id: Value) -> BodyRefusal {
 }
 
 fn invalid_initialize(id: Value) -> BodyRefusal {
-    let mut refusal = refusal(
+    let mut refusal = error_response(
         StatusCode::OK,
         id,
         json!({ "code": INVALID_PARAMS, "message": "Invalid method parameters" }),
@@ -517,7 +517,7 @@ pub fn body_refusal(version: Option<&str>, body: &[u8]) -> BodyRefusal {
     let message = format!(
         "This server cannot read this MCP request. Send one uncompressed JSON-RPC message per request, for protocol version {PROTOCOL_VERSION}."
     );
-    refusal(
+    error_response(
         StatusCode::BAD_REQUEST,
         echo,
         json!({ "code": INVALID_REQUEST, "message": message, "_tag": "InvalidRequest" }),
