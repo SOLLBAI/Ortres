@@ -115,6 +115,11 @@ fn stack_layers(links: &[Value], members: &[usize]) -> Vec<u64> {
 }
 
 impl ThreadPullRequests {
+    /// `makeThreadPullRequests` over a registry something else holds too.
+    pub fn over(registry: Arc<SourceControlDefinitionRegistry>) -> Self {
+        Self(Hosts(registry))
+    }
+
     /// `normalizeThreadPullRequestKey`.
     pub fn normalize_thread_pull_request_key(
         &self,

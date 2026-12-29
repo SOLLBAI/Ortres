@@ -57,9 +57,11 @@ use super::takeover_rpc::{Granted, RunThreads};
 use crate::acp_registry_host::agent_process_host;
 use crate::acp_registry_host::kilo_serve_host::KiloProcess;
 use crate::acp_registry_routes::ConnectPayload;
+use crate::agent_profiles::agent_profile_service::AgentProfileService;
 use crate::agent_profiles::agent_profile_service::rpc::AgentProfilesHost;
 use crate::device::local_device_host::scope::SystemClock;
 use crate::forge::source_control_definitions::registry::canonicalize_git_cafe_pull_request_url;
+use crate::mcp::worktree_mcp_service::{WorktreeMcpService, WorktreeMcpServiceDeps};
 use crate::orchestrator_host_ports::reactors::{self, ReactorInputs, RunningReactors};
 use crate::orchestrator_host_ports::reads::{
     read_timeline_index, resolve_branch_name, usage_limit_reset_at,
@@ -70,6 +72,7 @@ use crate::owned_tables::{OwnedTables, now_millis};
 use crate::preview::port_scanner::discovery::PortDiscovery;
 use crate::preview_agent_activity;
 use crate::process::agent_scope;
+use crate::project::managed_project_folders::ManagedProjectFolders;
 use crate::project::project_enrichment_service::ProjectEnrichmentService;
 use crate::project::project_service::ProjectService;
 use crate::provider::claude_adapter_v2::node_host::{NodeClaudeHost, make_node_claude_adapter};
@@ -106,6 +109,11 @@ pub fn set_services(services: Option<ServerServices>) {
     SERVICES.send_replace(Some(services));
 }
 
+/// The services, once made. `None` where ortresd has none.
+pub fn made_services() -> Option<ServerServices> {
+    SERVICES.borrow().clone().flatten()
+}
+
 async fn services() -> Result<ServerServices, String> {
     let mut made = SERVICES.subscribe();
     let made = tokio::time::timeout(SERVICES_TIMEOUT, made.wait_for(Option::is_some)).await;
@@ -132,6 +140,14 @@ struct Work {
     _continuations: ProviderContinuationService,
 }
 
+/// What the MCP tools need of what the threads were built with.
+pub struct ToolServices {
+    pub agent_profiles: Arc<AgentProfileService>,
+    pub managed_folders: Arc<ManagedProjectFolders>,
+    pub providers: NodeInstances,
+    pub git: String,
+}
+
 /// The threads that run in this process.
 pub struct RunningThreads {
     pub runtime: OrchestrationRuntime,
@@ -141,8 +157,11 @@ pub struct RunningThreads {
     reactor_inputs: ReactorInputs,
     pub mcp_sessions: McpProviderSessions,
     pub projects: Arc<ProjectService>,
+    /// One per process: it holds which threads have a worktree handoff in flight.
+    pub worktrees: Arc<WorktreeMcpService>,
     pub provider_adapters: Arc<dyn ProviderAdapterRegistryV2>,
     pub files: ClientFiles,
+    pub tools: ToolServices,
     /// Empty once the threads were stopped.
     work: Mutex<Option<Work>>,
     /// Held for the life of the process, as `runtime` can write that long. Its connection is not
@@ -162,6 +181,11 @@ impl RunningThreads {
             tracing::info!("ortresd acts on its threads by itself");
         }
         Ok(())
+    }
+
+    /// The Git and forge services that the threads run over.
+    pub fn source_control(&self) -> &Arc<SourceControlServices> {
+        &self.reactor_inputs.source_control
     }
 
     /// Has a pull request read soon. Before the start nobody has to: the first sweep reads it.
@@ -355,6 +379,12 @@ async fn start(granted: Granted) -> Result<(), String> {
     let profiles = profiles.map_err(|error| format!("The agent profiles: {error}"))?;
     let credentials = Arc::new(NodeCredentials(Arc::clone(&node)));
     let auth = Arc::new(instances.clone());
+    let tools = ToolServices {
+        agent_profiles: Arc::clone(&profiles),
+        managed_folders: Arc::clone(&workspace.managed_folders),
+        providers: instances.clone(),
+        git: services.git.clone(),
+    };
     let (launch_ports, launch_providers) = (workspace.launch, instances.clone());
     let launch_node = Arc::clone(&node);
 
@@ -440,6 +470,17 @@ async fn start(granted: Granted) -> Result<(), String> {
     let launcher = Arc::clone(&launches.launches);
     let files = client_files::make(Arc::clone(&threads), launcher, uploads);
     let continuations = ProviderContinuationService::new(continuation_requests, threads, clock);
+    let worktree_tools = workspace.worktree_tools;
+    let worktrees = Arc::new(WorktreeMcpService::new(WorktreeMcpServiceDeps {
+        threads: runtime.threads.management(),
+        projects: workspace.projects.clone(),
+        settings: worktree_tools.settings,
+        git: worktree_tools.git,
+        setup_scripts: workspace.setup_script_runner.clone(),
+        task_folders: worktree_tools.task_folders,
+        // Under a policy Node runs the threads.
+        max_runtime_mode: None,
+    }));
     let running = Arc::new(RunningThreads {
         runtime,
         agents,
@@ -448,8 +489,10 @@ async fn start(granted: Granted) -> Result<(), String> {
         reactor_inputs,
         mcp_sessions,
         projects: workspace.projects,
+        worktrees,
         provider_adapters,
         files,
+        tools,
         work: Mutex::new(Some(Work {
             reactors: None,
             workers,

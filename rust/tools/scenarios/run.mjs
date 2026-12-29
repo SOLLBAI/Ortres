@@ -21,7 +21,10 @@ import {
   startBackend,
 } from "./harness.mjs";
 import { liveFlows } from "./live-flows.mjs";
+import { mcpEndpointFlow } from "./mcp-endpoint-flow.mjs";
 import { mcpFlow } from "./mcp-flow.mjs";
+import { mcpThreadToolsFlow } from "./mcp-thread-tools-flow.mjs";
+import { mcpTeamToolsFlow } from "./mcp-team-tools-flow.mjs";
 import { projectDoorsFlow } from "./project-doors-flow.mjs";
 import { providerFlows } from "./provider-flows.mjs";
 import { scheduledFlow } from "./scheduled-flow.mjs";
@@ -43,6 +46,9 @@ const flows = [
   acpImportFlow,
   projectDoorsFlow,
   mcpFlow,
+  mcpEndpointFlow,
+  mcpThreadToolsFlow,
+  mcpTeamToolsFlow,
   ...liveFlows,
   scheduledFlow,
   serviceUpdateFlow,

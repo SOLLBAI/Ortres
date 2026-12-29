@@ -1,0 +1,482 @@
+//! Port of `apps/server/src/mcp/toolkits/attachment/handlers.ts`.
+//!
+//! Who prepared a pending upload is remembered in this process. An upload prepared by Node, which
+//! answers the arguments this port does not read, is unknown here, so its discard goes to Node.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+
+use futures::FutureExt as _;
+use futures::future::BoxFuture;
+use ortres_orchestration::attachment_claims::{ChatAttachment, attachment_is_pending_upload};
+use ortres_orchestration::thread_management_service::{
+    ThreadManagementFailure, ThreadManagementSendInput, ThreadManagementSendMode,
+    ThreadManagementSendResult, ThreadManagementService,
+};
+use ortres_orchestration::thread_message_intake::ThreadMessageIntakeError;
+use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
+use serde::Deserialize as _;
+use serde_json::{Map, Value, json};
+
+use crate::assets::attachment_upload::{ATTACHMENT_UPLOAD_URL_TTL_MS, delete_pending_attachment};
+use crate::db::Store;
+use crate::mcp::mcp_invocation_context::McpInvocationScope;
+use crate::mcp::mcp_tool_access::{Access, check_here};
+use crate::mcp::orchestrator_mcp_service::{OrchestratorMcpError, thread_management_error};
+use crate::mcp::teammate_send::{TeamWorkspaceState, teammate_send_refusal};
+use crate::mcp::thread_access::{new_command_id, read_thread, unavailable};
+use crate::mcp::tool_handler::{ToolCall, ToolHandler, ToolOutcome};
+use crate::mcp::toolkits::thread::handlers::{
+    Arguments, Stop, detached, failed, id, refused, text,
+};
+use crate::mcp_attachment_input::McpAttachmentInput;
+use crate::orchestrator_runtime::run::RunningThreads;
+
+/// `ThreadMessageIntake.sendToThread`.
+pub trait AttachmentSends: Send + Sync {
+    fn send_to_thread<'a>(
+        &'a self,
+        input: &'a ThreadManagementSendInput,
+    ) -> BoxFuture<'a, Result<ThreadManagementSendResult, ThreadMessageIntakeError>>;
+
+    /// Whether every document of the send has its text, which only Node extracts.
+    fn has_texts(&self, send: &Value) -> bool;
+}
+
+impl AttachmentSends for RunningThreads {
+    fn send_to_thread<'a>(
+        &'a self,
+        input: &'a ThreadManagementSendInput,
+    ) -> BoxFuture<'a, Result<ThreadManagementSendResult, ThreadMessageIntakeError>> {
+        self.files.intake.send_to_thread(input).boxed()
+    }
+
+    fn has_texts(&self, send: &Value) -> bool {
+        self.files.has_texts(send)
+    }
+}
+
+/// `TeamWorkspaceService.get` from the database.
+struct StoredTeams(Arc<Store>);
+
+impl TeamWorkspaceState for StoredTeams {
+    fn get<'a>(
+        &'a self,
+        project_id: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, Box<dyn std::error::Error + Send + Sync>>> {
+        let store = Arc::clone(&self.0);
+        let input = json!({ "projectId": project_id });
+        async move {
+            let read = tokio::task::spawn_blocking(move || {
+                let database = store.open_separate()?;
+                crate::team_workspace::answer(&database.into_connection(), &input)
+            })
+            .await?;
+            let workspace = read.ok_or("the team workspace could not be read")?;
+            Ok(workspace["state"].as_str().map(str::to_owned))
+        }
+        .boxed()
+    }
+}
+
+/// The services the tools of this toolkit use.
+#[derive(Clone)]
+pub struct AttachmentTools {
+    pub threads: Arc<ThreadManagementService>,
+    pub intake: Arc<dyn AttachmentSends>,
+    pub teams: Arc<dyn TeamWorkspaceState>,
+    /// `ServerConfig.attachmentsDir` is `attachments` under it.
+    pub state_dir: PathBuf,
+    pub secrets_dir: PathBuf,
+}
+
+/// The caller that prepared a pending upload, and when.
+struct Upload {
+    owner: String,
+    issued_at: i64,
+}
+
+static UPLOADS: LazyLock<Mutex<HashMap<String, Upload>>> = LazyLock::new(Mutex::default);
+
+/// The 24-hour sweep starts at upload completion, possibly one upload-URL lifetime after issue.
+const UPLOAD_OWNER_TTL_MS: i64 = 24 * 60 * 60 * 1000 + ATTACHMENT_UPLOAD_URL_TTL_MS as i64;
+
+pub fn handler(tool: &str) -> Option<ToolHandler> {
+    const TOOLS: [(&str, ToolHandler); 3] = [
+        ("t3_attachment_prepare_upload", |call| {
+            answer(call, "t3_attachment_prepare_upload")
+        }),
+        ("t3_attachment_discard", |call| {
+            answer(call, "t3_attachment_discard")
+        }),
+        ("t3_thread_send_attachments", |call| {
+            answer(call, "t3_thread_send_attachments")
+        }),
+    ];
+    TOOLS
+        .into_iter()
+        .find_map(|(name, handler)| (name == tool).then_some(handler))
+}
+
+fn answer(call: ToolCall, tool: &'static str) -> BoxFuture<'static, ToolOutcome> {
+    async move {
+        let (Some(running), Some(store), Some(secrets_dir)) = (
+            call.host.threads(),
+            call.host.services.store.clone(),
+            call.host.services.secrets_dir.clone(),
+        ) else {
+            return ToolOutcome::ToNode;
+        };
+        let services = AttachmentTools {
+            threads: Arc::clone(&running.runtime.threads),
+            intake: running,
+            teams: Arc::new(StoredTeams(store)),
+            state_dir: PathBuf::from(&call.host.state_dir),
+            secrets_dir,
+        };
+        run(services, tool, call.scope, call.arguments).await
+    }
+    .boxed()
+}
+
+enum Input {
+    Prepare {
+        upload: Value,
+    },
+    Discard {
+        attachment_id: String,
+    },
+    Send {
+        thread_id: Option<String>,
+        message: Option<String>,
+        attachments: Vec<Value>,
+    },
+}
+
+/// `McpAttachmentInput`, as the decoded value.
+fn attachment(value: &Value) -> Option<Value> {
+    Some(match McpAttachmentInput::try_from(value).ok()? {
+        McpAttachmentInput::Image {
+            id,
+            name,
+            mime_type,
+            size_bytes,
+        } => json!({
+            "type": "image",
+            "id": id,
+            "name": name,
+            "mimeType": mime_type,
+            "sizeBytes": size_bytes,
+        }),
+        McpAttachmentInput::File {
+            id,
+            name,
+            mime_type,
+            size_bytes,
+            source,
+        } => {
+            let mut file = json!({
+                "type": "file",
+                "id": id,
+                "name": name,
+                "mimeType": mime_type,
+                "sizeBytes": size_bytes,
+            });
+            if let Some(source) = source {
+                file["source"] = json!({ "_tag": source._tag });
+            }
+            file
+        }
+    })
+}
+
+/// `ChatAttachmentId`.
+fn attachment_id(value: &Value) -> Option<String> {
+    id(value).filter(|id| {
+        id.len() <= 128
+            && id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    })
+}
+
+fn decode(tool: &str, arguments: &Arguments<'_>) -> Option<Input> {
+    let declared: &[&str] = match tool {
+        "t3_attachment_prepare_upload" => &["upload"],
+        "t3_attachment_discard" => &["attachmentId"],
+        "t3_thread_send_attachments" => &["threadId", "message", "attachments"],
+        _ => return None,
+    };
+    if arguments
+        .0
+        .keys()
+        .any(|key| !declared.contains(&key.as_str()))
+    {
+        return None;
+    }
+    Some(match tool {
+        "t3_attachment_prepare_upload" => Input::Prepare {
+            upload: arguments.required("upload", |upload| {
+                upload.is_object().then(|| upload.clone())
+            })?,
+        },
+        "t3_attachment_discard" => Input::Discard {
+            attachment_id: arguments.required("attachmentId", attachment_id)?,
+        },
+        _ => Input::Send {
+            thread_id: arguments.optional("threadId", id)?,
+            message: arguments.optional("message", text(120_000))?,
+            attachments: arguments.required("attachments", |value| {
+                let items = value.as_array()?;
+                if !(1..=8).contains(&items.len()) {
+                    return None;
+                }
+                items.iter().map(attachment).collect::<Option<Vec<_>>>()
+            })?,
+        },
+    })
+}
+
+/// One call of one tool.
+pub(crate) async fn run(
+    services: AttachmentTools,
+    tool: &'static str,
+    scope: Arc<McpInvocationScope>,
+    arguments: Map<String, Value>,
+) -> ToolOutcome {
+    let Some(input) = decode(tool, &Arguments(&arguments)) else {
+        return ToolOutcome::ToNode;
+    };
+    // Every tool here writes, so it ends even when its caller goes away.
+    detached(async move {
+        let outcome = handle(&services, &scope, input).await;
+        outcome.map_or_else(Into::into, ToolOutcome::Success)
+    })
+    .await
+}
+
+type Answer = Result<Value, Stop>;
+
+/// `uploadOwner`.
+fn upload_owner(scope: &McpInvocationScope) -> &str {
+    scope
+        .thread
+        .as_ref()
+        .map_or(&scope.request_namespace, |thread| &thread.thread_id)
+}
+
+async fn handle(services: &AttachmentTools, scope: &McpInvocationScope, input: Input) -> Answer {
+    let threads = services.threads.as_ref();
+    let named = match &input {
+        Input::Send { thread_id, .. } => [thread_id.as_deref()],
+        _ => [None],
+    };
+    let access = match &input {
+        Input::Send { .. } => Access::WritesThreads { threads: &named },
+        _ => Access::Writes {
+            linked_callers_allowed: true,
+        },
+    };
+    let checked = check_here(&access, scope, threads).await?;
+    match input {
+        Input::Prepare { upload } => prepare(services, scope, upload).await,
+        Input::Discard { attachment_id } => discard(services, scope, &attachment_id).await,
+        Input::Send {
+            thread_id,
+            message,
+            attachments,
+        } => {
+            let sent = checked
+                .limited(send(
+                    services,
+                    scope,
+                    thread_id.as_deref(),
+                    message,
+                    attachments,
+                ))
+                .await;
+            sent.map_err(|error| match error {
+                Stop::ToNode => Stop::ToNode,
+                error => checked.escalation_denied().map_or(error, Into::into),
+            })
+        }
+    }
+}
+
+async fn prepare(services: &AttachmentTools, scope: &McpInvocationScope, upload: Value) -> Answer {
+    // Nothing is written yet: the URL carries signed claims.
+    let issued = crate::attachments_create_upload_url::answer(
+        upload,
+        services.state_dir.clone(),
+        services.secrets_dir.clone(),
+    )
+    .await;
+    let mut result = issued.map_err(|_| Stop::ToNode)?;
+    let id = result["attachmentId"]
+        .as_str()
+        .ok_or(Stop::ToNode)?
+        .to_owned();
+    let now = crate::owned_tables::now_millis();
+    {
+        let mut uploads = UPLOADS.lock().unwrap_or_else(PoisonError::into_inner);
+        uploads.retain(|_, upload| now - upload.issued_at <= UPLOAD_OWNER_TTL_MS);
+        let owner = upload_owner(scope).to_owned();
+        uploads.insert(
+            id,
+            Upload {
+                owner,
+                issued_at: now,
+            },
+        );
+    }
+    if let (Some(origin), Some(relative)) = (&scope.origin, result["relativeUrl"].as_str()) {
+        result["uploadUrl"] = json!(format!("{origin}{relative}"));
+    }
+    Ok(result)
+}
+
+async fn discard(
+    services: &AttachmentTools,
+    scope: &McpInvocationScope,
+    attachment_id: &str,
+) -> Answer {
+    {
+        let uploads = UPLOADS.lock().unwrap_or_else(PoisonError::into_inner);
+        let upload = uploads.get(attachment_id).ok_or(Stop::ToNode)?;
+        if upload.owner != upload_owner(scope) {
+            return Err(refused(
+                "invalid_request",
+                "Only the caller that prepared a pending upload can discard it.",
+            ));
+        }
+    }
+    let attachments_dir = attachments_dir(&services.state_dir);
+    delete_pending_attachment(attachment_id, &attachments_dir).await;
+    let mut uploads = UPLOADS.lock().unwrap_or_else(PoisonError::into_inner);
+    uploads.remove(attachment_id);
+    Ok(json!({}))
+}
+
+fn attachments_dir(state_dir: &Path) -> String {
+    state_dir.join("attachments").to_string_lossy().into_owned()
+}
+
+/// `resolveAttachmentReferences`: a pending upload is taken as named, anything else only as the
+/// thread already holds it.
+fn resolve_references(requested: Vec<Value>, stored: &[Value]) -> Result<Vec<Value>, Stop> {
+    let owned: HashMap<&str, &Value> = stored
+        .iter()
+        .filter_map(|message| message["attachments"].as_array())
+        .flatten()
+        .filter_map(|attachment| Some((attachment["id"].as_str()?, attachment)))
+        .collect();
+    requested
+        .into_iter()
+        .map(|attachment| {
+            let pending = ChatAttachment::deserialize(&attachment)
+                .is_ok_and(|attachment| attachment_is_pending_upload(&attachment));
+            if pending {
+                return Ok(attachment);
+            }
+            let stored = attachment["id"].as_str().and_then(|id| owned.get(id));
+            stored.map(|&stored| stored.clone()).ok_or_else(|| {
+                refused(
+                    "invalid_request",
+                    "Attachments must be pending uploads or already belong to the target thread.",
+                )
+            })
+        })
+        .collect()
+}
+
+async fn send(
+    services: &AttachmentTools,
+    scope: &McpInvocationScope,
+    thread_id: Option<&str>,
+    message: Option<String>,
+    attachments: Vec<Value>,
+) -> Answer {
+    let threads = services.threads.as_ref();
+    let fields = [ProjectionRecordField::Messages];
+    let filter = ProjectionRecordFilter::default();
+    let (caller, records) = read_thread(scope, threads, thread_id, &fields, filter).await?;
+    let thread = &records.thread;
+    let target = thread["id"].as_str().ok_or_else(unavailable)?;
+    let teams = Some(services.teams.as_ref());
+    let refusal = teammate_send_refusal(scope, threads, teams, target).await;
+    if let Some(refusal) = refusal.map_err(|_| Stop::ToNode)? {
+        return Err(refused("invalid_request", refusal));
+    }
+    if !thread["archivedAt"].is_null() {
+        return Err(refused(
+            "invalid_request",
+            "Unarchive the target thread before sending attachments.",
+        ));
+    }
+    let attachments = resolve_references(attachments, &records.messages)?;
+    if !services
+        .intake
+        .has_texts(&json!({ "attachments": attachments }))
+    {
+        return Err(Stop::ToNode);
+    }
+    let command_id = new_command_id();
+    let input = ThreadManagementSendInput {
+        project_id: thread["projectId"]
+            .as_str()
+            .ok_or_else(unavailable)?
+            .to_owned(),
+        thread_id: target.to_owned(),
+        message_id: command_id.clone(),
+        command_id,
+        scheduled_task_id: None,
+        sender_thread_id: caller
+            .shell
+            .as_ref()
+            .and_then(|shell| shell["id"].as_str().map(str::to_owned)),
+        linked_sender: None,
+        text: message.unwrap_or_default(),
+        attachments,
+        model_selection: None,
+        mode: ThreadManagementSendMode::Auto,
+        fresh_context: false,
+        output_schema: None,
+        created_by: "agent".to_owned(),
+        creation_source: "mcp".to_owned(),
+    };
+    let sent = services.intake.send_to_thread(&input).await;
+    let sent = sent.map_err(|error| send_failure(&error))?;
+    Ok(json!({
+        "threadId": target,
+        "messageId": input.message_id,
+        "runId": sent.run["id"],
+        "status": sent.run["status"],
+    }))
+}
+
+fn send_failure(error: &ThreadMessageIntakeError) -> Stop {
+    match error {
+        ThreadMessageIntakeError::Claim(claim) => refused("orchestration_error", claim.to_string()),
+        ThreadMessageIntakeError::Dispatch(ThreadManagementFailure::Management(error)) => {
+            match thread_management_error(error) {
+                OrchestratorMcpError::Failure(failure) => failure.into(),
+                OrchestratorMcpError::Defect(cause) => {
+                    tracing::error!(%cause, "an MCP tool could not send to a thread");
+                    Stop::Defect
+                }
+                OrchestratorMcpError::ToNode => unavailable().into(),
+            }
+        }
+        ThreadMessageIntakeError::Dispatch(error) => failed(error),
+        ThreadMessageIntakeError::MissingScope(_) | ThreadMessageIntakeError::Launch(_) => {
+            tracing::error!(%error, "an MCP tool could not send to a thread");
+            unavailable().into()
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "handlers_tests.rs"]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod tests;

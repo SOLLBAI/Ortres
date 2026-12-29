@@ -44,16 +44,23 @@ export function offlineEnv(tmp) {
   };
 }
 
-export async function reservePort() {
-  return await new Promise((resolve, reject) => {
+const canListen = (port) =>
+  new Promise((resolve) => {
     const server = NodeNet.createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      const port = typeof address === "object" && address !== null ? address.port : 0;
-      server.close(() => resolve(port));
-    });
+    server.once("error", () => resolve(false));
+    server.listen(port, "127.0.0.1", () => server.close(() => resolve(true)));
   });
+
+/**
+ * A port no system hands out by itself: Linux starts at 32768, macOS and Windows at 49152. One of
+ * those could go to a connection or to another server's port 0 before the server under test listens.
+ */
+export async function reservePort() {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const port = 20_000 + Math.floor(Math.random() * 12_000);
+    if (await canListen(port)) return port;
+  }
+  throw new Error("No free port between 20000 and 32000");
 }
 
 export function makeGitRepository(root, files = {}) {
@@ -598,7 +605,7 @@ const descendants = (roots) =>
 
 function processesUnder(roots) {
   const [command, args] =
-    process.platform === "win32"
+    NodePath.sep === "\\"
       ? [
           "powershell.exe",
           [

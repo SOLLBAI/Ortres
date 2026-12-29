@@ -1,83 +1,104 @@
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import * as NodeURL from "node:url";
 
 import * as Context from "effect/Context";
-import * as Option from "effect/Option";
-import { Tool } from "effect/ai";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
+// oxlint-disable-next-line t3code/no-raw-mcp-registration -- reads the tools McpHttpServer registered and registers none.
+import { McpSchema, McpServer } from "effect/ai";
 import { t3McpServerInstructions } from "@ortres/provider-core/server/orchestrationInstructions";
+import { TEAM_AUTO_HANDOUT } from "@ortres/shared/teamWork";
 
-import { advertisedJsonSchema } from "../src/mcp/advertisedJsonSchema.ts";
+import * as McpHttpServer from "../src/mcp/McpHttpServer.ts";
+import { layerToolHandlerServices } from "../src/mcp/McpHttpServer.testkit.ts";
+import * as McpInvocationContext from "../src/mcp/McpInvocationContext.ts";
 
 const repoRoot = NodePath.resolve(import.meta.dirname, "../../..");
 const toolkitsDir = NodePath.resolve(import.meta.dirname, "../src/mcp/toolkits");
 const schemaPath = NodePath.join(repoRoot, "rust/schema/mcp-tools.json");
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+/** The order of `McpHttpServer.layerTools`. The layers build side by side, so a server that starts
+ * can mix it up, and this file must not change by chance. */
+const TOOLKITS = [
+  "preview",
+  "orchestrator",
+  "thread",
+  "workflow",
+  "attachment",
+  "project",
+  "environment",
+  "theme",
+  "previewControls",
+  "worktree",
+  "pullRequests",
+  "issues",
+  "tasks",
+  "device",
+  "html",
+  "message",
+  "team",
+  "toolSearch",
+];
 
-const isTool = (value: unknown): value is Tool.Any =>
-  isRecord(value) && typeof value.name === "string" && isRecord(value.annotations);
-
-const toolkitTools = (value: unknown): Record<string, unknown> | undefined => {
-  if (value === null || (typeof value !== "object" && typeof value !== "function"))
-    return undefined;
-  const tools: unknown = (value as { readonly tools?: unknown }).tools;
-  return isRecord(tools) ? tools : undefined;
-};
-
-const toolEntry = (tool: Tool.Any) => {
-  const title = Option.getOrUndefined(Context.getOption(tool.annotations, Tool.Title));
-  const readOnlyHint = Context.get(tool.annotations, Tool.Readonly);
-  return {
-    name: tool.name,
-    description: Tool.getDescription(tool) ?? "",
-    inputSchema: advertisedJsonSchema(tool),
-    annotations: {
-      ...(title !== undefined ? { title } : {}),
-      readOnlyHint,
-      destructiveHint: Context.getOrUndefined(tool.annotations, Tool.Destructive) ?? !readOnlyHint,
-      idempotentHint: Context.get(tool.annotations, Tool.Idempotent),
-      openWorldHint: Context.get(tool.annotations, Tool.OpenWorld),
-    },
-  };
-};
-
-const generate = async (): Promise<Map<string, string>> => {
-  const toolkitDirectories = NodeFS.readdirSync(toolkitsDir, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name)
-    .sort();
-
-  const toolsByName = new Map<string, ReturnType<typeof toolEntry>>();
-  for (const directory of toolkitDirectories) {
-    const toolsPath = NodePath.join(toolkitsDir, directory, "tools.ts");
-    const module: unknown = await import(NodeURL.pathToFileURL(toolsPath).href);
-    if (!isRecord(module)) continue;
-    for (const exportName of Object.keys(module).sort()) {
-      if (!exportName.endsWith("Toolkit")) continue;
-      const toolkit = module[exportName];
-      const toolkitRecord = toolkitTools(toolkit);
-      if (toolkitRecord === undefined) continue;
-      for (const tool of Object.values(toolkitRecord)) {
-        if (!isTool(tool)) continue;
-        const entry = toolEntry(tool);
-        const seen = toolsByName.get(entry.name);
-        if (seen !== undefined) {
-          if (JSON.stringify(seen) !== JSON.stringify(entry)) {
-            throw new Error(`MCP tool ${entry.name} differs between toolkits`);
-          }
-          continue;
-        }
-        toolsByName.set(entry.name, entry);
-      }
+/** The place of each tool's toolkit in that order. */
+const toolkitPlaces = async (): Promise<ReadonlyMap<string, number>> => {
+  const places = new Map<string, number>();
+  for (const [place, folder] of TOOLKITS.entries()) {
+    const module: object = await import(`${toolkitsDir}/${folder}/tools.ts`);
+    for (const exported of Object.values(module)) {
+      if (!Predicate.hasProperty(exported, "tools")) continue;
+      for (const name of Object.keys(Object(exported.tools))) places.set(name, place);
     }
   }
+  return places;
+};
 
-  const tools = [...toolsByName.values()].sort((left, right) =>
-    left.name < right.name ? -1 : left.name > right.name ? 1 : 0,
-  );
+/** The rule that hides a tool, by which ortresd knows it. */
+const enabledWhenName = (annotations: Context.Context<never>) => {
+  const enabledWhen = Context.getOrUndefined(annotations, McpSchema.EnabledWhen);
+  if (enabledWhen === undefined) return undefined;
+  if (enabledWhen === McpInvocationContext.hiddenWithoutAutoHandout) {
+    return TEAM_AUTO_HANDOUT ? "hiddenOutsideTeams" : "never";
+  }
+  const found = Object.entries(McpInvocationContext).find(([, value]) => value === enabledWhen);
+  if (found === undefined) throw new Error("A tool is hidden by a rule ortresd does not know");
+  return found[0];
+};
+
+const layerRegistered = Layer.merge(McpHttpServer.layerTools, McpHttpServer.layerToolSearch).pipe(
+  Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+  Layer.provide(layerToolHandlerServices),
+);
+
+/** What `tools/list` says of each tool, in its order. */
+const registeredTools = Effect.gen(function* () {
+  const { tools } = yield* McpServer.McpServer;
+  return tools.map(({ tool, annotations }) => {
+    const enabledWhen = enabledWhenName(annotations);
+    return {
+      name: tool.name,
+      ...(enabledWhen === undefined ? {} : { enabledWhen }),
+      description: tool.description ?? "",
+      inputSchema: tool.inputSchema,
+      // The protocol version ortresd answers has only object schemas.
+      ...(tool.outputSchema?.type === "object" ? { outputSchema: tool.outputSchema } : {}),
+      annotations: tool.annotations,
+      ...(tool._meta === undefined ? {} : { _meta: tool._meta }),
+    };
+  });
+}).pipe(Effect.provide(layerRegistered), Effect.scoped);
+
+const generate = async (): Promise<Map<string, string>> => {
+  const places = await toolkitPlaces();
+  const placeOf = ({ name }: { readonly name: string }) => {
+    const place = places.get(name);
+    if (place === undefined) throw new Error(`Add the toolkit of ${name} to TOOLKITS`);
+    return place;
+  };
+  const registered = await Effect.runPromise(registeredTools);
+  const tools = registered.toSorted((a, b) => placeOf(a) - placeOf(b));
   const document = {
     tools,
     instructions: {

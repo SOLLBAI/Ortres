@@ -37,9 +37,13 @@ use super::launch_git::LaunchedGit;
 use super::launch_task_folders::LaunchedTaskFolders;
 use crate::checkpoint_rollback::{RollbackGitWorkflow, WorkspaceLeases};
 use crate::checkpoint_service::{CheckpointService, CheckpointServiceDeps};
+use crate::mcp::worktree_mcp_service::host::ServerWorktreeGit;
+use crate::mcp::worktree_mcp_service::{WorktreeGit, WorktreeTaskFolders};
 use crate::orchestrator_runtime::host_ports::{Projects, SetupScripts, TurnStartLeases, Worktrees};
 use crate::owned_tables::{Caller, OwnedTables, now_iso};
-use crate::project::managed_project_folders::{self, ManagedProjectFoldersDeps};
+use crate::project::managed_project_folders::{
+    self, ManagedProjectFolders, ManagedProjectFoldersDeps,
+};
 use crate::project::node_projects::ServerGit;
 use crate::project::project_clone_host::PROJECT_CLONES;
 use crate::project::project_enrichment_service::{self, ProjectEnrichmentService};
@@ -109,6 +113,16 @@ pub struct WorkspacePorts {
     pub setup_script_runner: Arc<ProjectSetupScriptRunner>,
     pub task_folders: Arc<dyn TaskFolders>,
     pub launch: LaunchPorts,
+    pub worktree_tools: WorktreeToolParts,
+    /// The one the launches use.
+    pub managed_folders: Arc<ManagedProjectFolders>,
+}
+
+/// What the worktree MCP tools need besides the thread service.
+pub struct WorktreeToolParts {
+    pub git: Arc<dyn WorktreeGit>,
+    pub task_folders: Arc<dyn WorktreeTaskFolders>,
+    pub settings: Arc<dyn ServerSettingsService>,
 }
 
 /// The terminals of this process, which Node starts after the orchestrator is built.
@@ -287,13 +301,13 @@ pub fn workspace_ports(inputs: WorkspaceInputs) -> WorkspacePorts {
         workspace_folders: folders.clone(),
         now: Arc::clone(&now),
     }));
-    let managed_folders = managed_project_folders::make(ManagedProjectFoldersDeps {
+    let managed_folders = Arc::new(managed_project_folders::make(ManagedProjectFoldersDeps {
         base_dir: base_dir.clone(),
         git_workflow: server_git.clone(),
         git: Arc::new(ServerGit(git.clone())),
         projects: projects.clone(),
         now: Arc::clone(&now),
-    });
+    }));
     let capture = checkpoint_capture_service::layer(CaptureServices {
         sql: sql.clone(),
         events: stores.event_sink,
@@ -327,19 +341,29 @@ pub fn workspace_ports(inputs: WorkspaceInputs) -> WorkspacePorts {
         },
     ));
     let project_reads = Arc::new(Projects(Arc::clone(&projects)));
+    let launch_git = Arc::new(LaunchedGit::new(Arc::clone(&server_git)));
+    let worktree_tools = WorktreeToolParts {
+        git: Arc::new(ServerWorktreeGit {
+            git: Arc::clone(&server_git),
+            creations: launch_git.clone(),
+        }),
+        task_folders: Arc::new(Arc::clone(&task_folders)),
+        settings: Arc::clone(&settings),
+    };
     let launch = LaunchPorts {
         projects: Arc::new(LaunchedProjects(Arc::clone(&projects))),
         clones: Arc::new(ClonesHere(&PROJECT_CLONES)),
         terminals: Arc::new(SetupTerminals),
-        git: Arc::new(LaunchedGit::new(Arc::clone(&server_git))),
+        git: launch_git,
         checkpoint_store: Arc::new(LaunchedCheckpoints(checkpoint_store)),
         setup_scripts: Arc::new(LaunchedScripts(Arc::clone(&setup_script_runner))),
         text_generation: Arc::new(NodeBranchNames(node)),
-        managed_folders: Arc::new(ManagedFolders(managed_folders)),
+        managed_folders: Arc::new(ManagedFolders(Arc::clone(&managed_folders))),
         task_folders: Arc::new(LaunchedTaskFolders::new(Arc::clone(&task_folders))),
     };
 
     WorkspacePorts {
+        managed_folders,
         folders,
         session_projects: project_reads.clone(),
         turn_start_projects: project_reads,
@@ -378,6 +402,7 @@ pub fn workspace_ports(inputs: WorkspaceInputs) -> WorkspacePorts {
         setup_script_runner,
         task_folders,
         launch,
+        worktree_tools,
     }
 }
 

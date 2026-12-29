@@ -53,6 +53,7 @@ use ortres_forge::server_git_hub_pull_request_api::{
 pub mod background;
 pub mod guides;
 pub mod refreshes;
+pub mod tools;
 
 use refreshes::{REFRESHES, Refreshes};
 

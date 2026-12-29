@@ -147,7 +147,7 @@ fn sign_ins(threads: &RunningThreads) -> McpSignIn {
 /// Made at the first answer, and kept: only one answer may be stored at a time.
 static SECRET_REQUESTS: Mutex<Option<Arc<SecretRequests>>> = Mutex::new(None);
 
-fn secret_requests(
+pub(crate) fn secret_requests(
     threads: &RunningThreads,
     host: &SecretHost,
     secrets_dir: &Path,

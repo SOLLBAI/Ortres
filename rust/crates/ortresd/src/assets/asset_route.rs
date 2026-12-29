@@ -291,6 +291,22 @@ fn compressed_chunks(
     )
 }
 
+/// `bytes` as the same middleware sends a compressible body, with its `content-encoding`. `None`
+/// sends them as they are. Node does not know the length of a `streamed` body.
+pub fn encoded_body(
+    bytes: &[u8],
+    streamed: bool,
+    accept_encoding: Option<&str>,
+) -> Option<(Vec<u8>, &'static str)> {
+    let small = u64::try_from(bytes.len()).is_ok_and(|length| length < COMPRESSION_MIN_BYTES);
+    if small && !streamed {
+        return None;
+    }
+    let algorithm = negotiate(accept_encoding?)?;
+    let bytes = compressed_bytes(bytes, algorithm).ok()?;
+    Some((bytes, algorithm.name()))
+}
+
 fn compressed_bytes(bytes: &[u8], algorithm: Algorithm) -> io::Result<Vec<u8>> {
     let mut encoder = Encoder::new(algorithm);
     let mut out = encoder.write(bytes)?;

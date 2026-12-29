@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Semaphore, mpsc, oneshot};
 
 /// Values in the pieces an RPC subscription sends them in.
 pub type ChunkStream = BoxStream<'static, Result<Vec<Value>, Failure>>;
@@ -74,7 +74,8 @@ impl Inner {
 
 #[derive(Default)]
 pub struct NodeCalls {
-    inner: Mutex<Inner>,
+    inner: Arc<Mutex<Inner>>,
+    turns: Option<Semaphore>,
 }
 
 impl NodeCalls {
@@ -113,6 +114,15 @@ impl NodeCalls {
         .boxed()
     }
 
+    /// The same calls for a part whose clients decide how many it makes. Past `limit` they wait for
+    /// their turn, so that part never takes the places of the others.
+    pub fn limited(&self, limit: usize) -> Arc<Self> {
+        Arc::new(Self {
+            inner: Arc::clone(&self.inner),
+            turns: Some(Semaphore::new(limit)),
+        })
+    }
+
     /// Whether Node takes calls now.
     pub fn is_connected(&self) -> bool {
         self.inner().link.is_some()
@@ -120,6 +130,16 @@ impl NodeCalls {
 
     /// Asks Node to run `tag` and waits up to `timeout` for its answer.
     pub async fn call(&self, tag: &str, payload: Value, timeout: Duration) -> Answer {
+        tokio::time::timeout(timeout, self.ask(tag, payload))
+            .await
+            .unwrap_or(Err(NodeCallError::TimedOut))
+    }
+
+    async fn ask(&self, tag: &str, payload: Value) -> Answer {
+        let _turn = match &self.turns {
+            None => None,
+            Some(turns) => turns.acquire().await.ok(),
+        };
         let (id, answer) = {
             let mut inner = self.inner();
             let Some((generation, requests)) = inner
@@ -150,11 +170,7 @@ impl NodeCalls {
             (id, answer)
         };
         let _forget = Forget { calls: self, id };
-        match tokio::time::timeout(timeout, answer).await {
-            Ok(Ok(answer)) => answer,
-            Ok(Err(_)) => Err(NodeCallError::Disconnected),
-            Err(_) => Err(NodeCallError::TimedOut),
-        }
+        answer.await.unwrap_or(Err(NodeCallError::Disconnected))
     }
 
     /// `internal.vcs.answer`. An answer nobody waits for any more is dropped.
@@ -343,6 +359,41 @@ mod tests {
         );
         for call in waiting {
             call.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_limited_part_leaves_places_to_the_others() {
+        let calls = Arc::new(NodeCalls::default());
+        let mut requests = calls.subscribe();
+        let part = calls.limited(2);
+        let flood: Vec<_> = (0..2 * MAX_PENDING)
+            .map(|_| {
+                let part = part.clone();
+                tokio::spawn(async move { part.call("part", Value::Null, LONG).await })
+            })
+            .collect();
+        let held = [next(&mut requests).await, next(&mut requests).await];
+        assert_eq!(calls.pending(), 2);
+
+        let other = {
+            let calls = calls.clone();
+            tokio::spawn(async move { calls.call("other", Value::Null, LONG).await })
+        };
+        let request = next(&mut requests).await;
+        assert_eq!(request.get("tag"), Some(&json!("other")));
+        calls.answer(id_of(&request), Exit::Success(Value::Null));
+        assert_eq!(other.await.ok(), Some(Ok(Value::Null)));
+
+        for request in &held {
+            calls.answer(id_of(request), Exit::Success(Value::Null));
+        }
+        for _ in held.len()..flood.len() {
+            let request = next(&mut requests).await;
+            calls.answer(id_of(&request), Exit::Success(Value::Null));
+        }
+        for call in flood {
+            assert_eq!(call.await.ok(), Some(Ok(Value::Null)));
         }
     }
 }
