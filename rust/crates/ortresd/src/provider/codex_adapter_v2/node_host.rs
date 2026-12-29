@@ -29,6 +29,7 @@ use tokio::sync::Mutex;
 
 use super::create::{CodexAdapterV2DriverEnv, create_codex_adapter_v2};
 use crate::node_calls::NodeCalls;
+use crate::orchestrator_runtime::harness_sessions::HARNESS_SESSIONS;
 use crate::orchestrator_runtime::node_instances::MakeAdapter;
 use crate::provider::codex_gateway::{CredentialLease, InferenceGatewayAccess};
 use crate::provider::codex_provider::{CodexSettings, CodexSetupMode};
@@ -389,11 +390,7 @@ pub fn node_gateway_access(
                     "providerInstanceId": instance_id,
                     "protocol": protocol.as_str(),
                 });
-                let answer = node
-                    .call(ORCHESTRATION_CODEX, payload, CALL_TIMEOUT)
-                    .await
-                    .ok()?;
-                let held: GatewayCredentialAnswer = serde_json::from_value(answer).ok()?;
+                // Before the call, so that a credential whose answer never arrives is given back.
                 let release_node = Arc::clone(&node);
                 let lease = server_inference_gateway::CredentialLease::new(move || {
                     let node = Arc::clone(&release_node);
@@ -403,6 +400,11 @@ pub fn node_gateway_access(
                         let _ = node.call(ORCHESTRATION_CODEX, release, CALL_TIMEOUT).await;
                     })
                 });
+                let answer = node
+                    .call(ORCHESTRATION_CODEX, payload, CALL_TIMEOUT)
+                    .await
+                    .ok()?;
+                let held: GatewayCredentialAnswer = serde_json::from_value(answer).ok()?;
                 Some((
                     ManagedServerCredential {
                         server: held.server.into(),
@@ -417,9 +419,8 @@ pub fn node_gateway_access(
             }
             .boxed()
         }),
-        attribute_sessions: Arc::new(|_, _| {
-            let nothing = || ready(()).boxed();
-            ready(server_inference_gateway::CredentialLease::new(nothing)).boxed()
+        attribute_sessions: Arc::new(|instance_id, thread_of| {
+            ready(HARNESS_SESSIONS.attribute(instance_id, thread_of)).boxed()
         }),
     }
 }

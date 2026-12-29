@@ -3,6 +3,7 @@ import {
   ProviderInstanceId,
   ProviderSetupError,
   ProviderUsageLimitsUpdate,
+  ThreadId,
   type ServerProviderCompatibilityAdvisory,
 } from "@ortres/contracts";
 import type { ProviderInstance } from "@ortres/provider-core/server/driver";
@@ -17,6 +18,7 @@ import * as Scope from "effect/Scope";
 
 import * as CodexInstallation from "../provider/CodexInstallation.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdTables from "./OrtresdTables.ts";
 import * as OrtresdWriteLeases from "./OrtresdWriteLeases.ts";
 
@@ -41,6 +43,7 @@ interface CodexInstancesHost {
     instanceId: ProviderInstanceId,
     protocol: InferenceApiProtocol,
   ) => Effect.Effect<InferenceGateway.ManagedServerCredential | undefined, never, Scope.Scope>;
+  readonly attributeSessions: InferenceGateway.InferenceGatewayAccess["Service"]["attributeSessions"];
 }
 
 /**
@@ -101,9 +104,12 @@ export const layerRegister = Layer.effectDiscard(
         ),
       gateway: gateway.resolve,
       credential: gateway.instanceCredential,
+      attributeSessions: gateway.attributeSessions,
     });
   }),
 );
+
+const decodeThread = Schema.decodeUnknownEffect(Schema.NullOr(ThreadId));
 
 const decodeRequest = Schema.decodeUnknownEffect(
   Schema.Union([
@@ -142,6 +148,24 @@ const decodeRequest = Schema.decodeUnknownEffect(
 
 export const makeHandlers = Effect.gen(function* () {
   const registry = yield* OrtresdCodexInstances;
+  const ortresd = yield* OrtresdInternal.OrtresdThreadCalls;
+  /** The thread behind a session of a process that ortresd runs. Unknown without an answer. */
+  const threadOf = (instanceId: ProviderInstanceId) =>
+    Effect.fn("OrtresdCodexInstances.threadOf")((sessionId: string) =>
+      ortresd["internal.orchestration.call"]({
+        method: "sessions.harnessThread",
+        input: { instanceId, sessionId },
+      }).pipe(
+        Effect.flatMap(decodeThread),
+        Effect.map((threadId) => threadId ?? undefined),
+        Effect.catchCause((cause) =>
+          Effect.as(
+            Effect.logWarning("ortresd did not name the thread of a session", { cause }),
+            undefined,
+          ),
+        ),
+      ),
+    );
   /** The runtime requests being answered, by lease. */
   const asked = new Map<
     string,
@@ -227,6 +251,9 @@ export const makeHandlers = Effect.gen(function* () {
             yield* Scope.close(scope, Exit.void);
             return null;
           }
+          yield* host
+            .attributeSessions(request.providerInstanceId, threadOf(request.providerInstanceId))
+            .pipe(Effect.provideService(Scope.Scope, scope));
           const previous = credentials.get(request.leaseId);
           if (previous !== undefined) yield* Scope.close(previous, Exit.void);
           credentials.set(request.leaseId, scope);

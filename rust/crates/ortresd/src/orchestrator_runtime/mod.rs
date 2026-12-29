@@ -3,6 +3,7 @@
 pub mod card_methods;
 pub mod client_files;
 pub mod client_methods;
+pub mod harness_sessions;
 pub mod host_ports;
 pub mod import_session;
 pub mod node_agents;
