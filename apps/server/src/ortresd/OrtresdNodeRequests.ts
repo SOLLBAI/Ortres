@@ -38,6 +38,7 @@ import * as OrtresdInstallation from "./OrtresdInstallation.ts";
 import * as OrtresdInference from "./OrtresdInference.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdLocalEngines from "./OrtresdLocalEngines.ts";
+import * as OrtresdMcpCallers from "./OrtresdMcpCallers.ts";
 import * as OrtresdOrchestration from "./OrtresdOrchestration.ts";
 import * as OrtresdOrchestrationHost from "./OrtresdOrchestrationHost.ts";
 import * as OrtresdPeerLinks from "./OrtresdPeerLinks.ts";
@@ -146,6 +147,8 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "orchestrationDispatch",
   // ortresd asks it before every tick.
   "scheduledTaskReady",
+  // Every tool call ortresd answers waits for it, and it only reads.
+  "mcpCaller",
   // A save asks these in turn while its caller counts.
   "scheduledTaskProjectFolder",
   "scheduledTaskConsumeSecret",
@@ -438,6 +441,7 @@ export const layer = Layer.effectDiscard(
     OrtresdThreadAgents.makeHandlers,
     OrtresdThreadCleanup.makeHandlers,
     OrtresdThreadCredentials.makeHandlers,
+    OrtresdMcpCallers.makeHandlers,
     OrtresdStackedActions.makeHandlers,
     OrtresdThreadTitles.makeHandlers,
     OrtresdProviderInstances.makeHandlers,

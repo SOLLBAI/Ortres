@@ -87,6 +87,7 @@
         "src/process-launcher.ts!",
         "scripts/cli.ts",
         "scripts/export-rust-mcp-tools.ts",
+        "scripts/mint-mcp-client.ts",
         "scripts/probe-claude-fork-local-rollback-replay.ts",
         "scripts/rust-agent-sessions-golden.ts",
         "scripts/update-test-shard-weights.ts",
