@@ -11,7 +11,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc;
-use futures::future::ready;
 use ortres_provider::acp_session_config::AcpSessionMode;
 use ortres_provider::acp_session_update::parse_session_update_event;
 use ortres_provider::provider_acp::server_adapter::acp_mcp_call_launcher::AcpMcpContext;

@@ -14,7 +14,6 @@ use super::super::tests::{SharedAsks, World, session_asks, until};
 use super::super::{CANCEL, LOGOUT, RESPOND, START, lock};
 use super::*;
 use crate::provider::drivers::antigravity_driver::driver_tests::Fixture;
-use crate::provider::drivers::antigravity_driver::installed;
 
 const INSTANCE: &str = "antigravity";
 const LINK: &str = "https://accounts.google.com/o/oauth2/auth?access_type=offline&code_challenge_method=S256&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&state=login-state";
@@ -30,7 +29,12 @@ impl Host {
     async fn new() -> Self {
         let fixture = Fixture::new();
         let env = fixture.env();
-        let lease = env.installation.acquire(None, None).await.unwrap();
+        let lease = (env.installation)()
+            .await
+            .unwrap()
+            .acquire(None, None)
+            .await
+            .unwrap();
         let program = PathBuf::from(&lease.executable.executable_path);
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
         let script = format!(
@@ -62,7 +66,7 @@ impl Host {
             "isExecutable": false,
         });
         let services = Services {
-            installation: installed(env.installation),
+            installation: env.installation,
             profile: env.profile,
             session_runtime: env.acp.session_runtime,
         };

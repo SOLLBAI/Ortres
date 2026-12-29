@@ -126,6 +126,9 @@ async fn walk(home: &Path) {
         private_network_only: false,
         port: Some(0),
         static_dir: None,
+        mtls: None,
+        tailscale_serve_port: None,
+        log_level: tracing::level_filters::LevelFilter::OFF,
         desktop_bootstrap: None,
     };
     let mut held = None;

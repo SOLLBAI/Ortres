@@ -1,5 +1,8 @@
 //! `makeNoNameClient` (`packages/provider-noname/src/server/api.ts`).
 
+// The error is the one that the traits of `ortres-provider` take.
+#![allow(clippy::result_large_err)]
+
 use std::sync::Arc;
 
 use futures::future::BoxFuture;

@@ -1,4 +1,4 @@
-use futures::future::{BoxFuture, FutureExt as _, ready};
+use futures::future::{BoxFuture, ready};
 use ortres_orchestration::provider_session_manager::{
     ProviderSessionManagerV2Result, ReleaseProviderSessionInput,
 };

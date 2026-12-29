@@ -887,6 +887,7 @@ impl AgentRuntimes {
         Ok(host)
     }
 
+    #[allow(clippy::result_large_err)]
     fn runtimes(
         &self,
         options: &mut AcpSessionRuntimeOptions,
