@@ -52,6 +52,7 @@ mod policy {
     pub mod managed_providers;
 }
 mod mcp {
+    pub mod advertised_json_schema;
     pub mod delegated_task_modes;
     pub mod link_origin;
     pub mod mcp_invocation_context;
