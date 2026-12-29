@@ -41,6 +41,7 @@ import {
   isExactServiceVersion,
   decodeServiceUnit,
   disabledServiceTask,
+  AUTH_LOCK_FILE,
   ORCHESTRATION_LOCK_FILE,
   ORTRESD_LOCK_FILE,
   SERVICE_ENV_FILE,
@@ -1656,7 +1657,7 @@ if (context.update?.status === "pending") {
       yield* Effect.promise(() => waitForOrtresdExit(databasePath));
       assert.deepEqual(yield* fs.readDirectory(root), []);
 
-      const held = [ORTRESD_LOCK_FILE, ORCHESTRATION_LOCK_FILE].map((file) => {
+      const held = [ORTRESD_LOCK_FILE, ORCHESTRATION_LOCK_FILE, AUTH_LOCK_FILE].map((file) => {
         const lock = new NodeSqlite.DatabaseSync(path.join(root, file));
         lock.exec("BEGIN EXCLUSIVE;");
         return lock;

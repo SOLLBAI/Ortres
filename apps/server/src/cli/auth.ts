@@ -12,7 +12,7 @@ import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
 
-import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import { INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT } from "../auth/EnvironmentAuth.ts";
 
 import {
   formatConnectDeviceList,
@@ -23,6 +23,7 @@ import {
 } from "../cliAuthFormat.ts";
 import * as ServerConfig from "../config.ts";
 import { authScopesFlag } from "./authScopes.ts";
+import * as CliAuth from "./cliAuth.ts";
 import {
   authLocationFlags,
   type CliAuthLocationFlags,
@@ -34,7 +35,7 @@ import * as RunningServer from "./runningServer.ts";
 
 const runWithEnvironmentAuth = Effect.fn("auth.runWithEnvironmentAuth")(function* <A, E, R>(
   flags: CliAuthLocationFlags,
-  run: (environmentAuth: EnvironmentAuth.EnvironmentAuth["Service"]) => Effect.Effect<A, E, R>,
+  run: (environmentAuth: CliAuth.CliAuth["Service"]) => Effect.Effect<A, E, R>,
   options?: {
     readonly quietLogs?: boolean;
   },
@@ -43,11 +44,11 @@ const runWithEnvironmentAuth = Effect.fn("auth.runWithEnvironmentAuth")(function
   const config = yield* resolveCliAuthConfig(flags, logLevel, options);
   const minimumLogLevel = options?.quietLogs ? "Error" : config.logLevel;
   return yield* Effect.gen(function* () {
-    const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
+    const environmentAuth = yield* CliAuth.CliAuth;
     return yield* run(environmentAuth);
   }).pipe(
     Effect.provide(
-      EnvironmentAuth.layerRuntime.pipe(
+      CliAuth.layerRuntime.pipe(
         Layer.provideMerge(ServerConfig.layer(config)),
         Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
       ),
@@ -117,7 +118,6 @@ const pairingCreateCommand = Command.make("create", {
         Effect.gen(function* () {
           const issued = yield* environmentAuth.createPairingLink({
             scopes: flags.scopes,
-            subject: "one-time-token",
             ...(Option.isSome(flags.ttl) ? { ttl: flags.ttl.value } : {}),
             ...(Option.isSome(flags.label) ? { label: flags.label.value } : {}),
           });
@@ -145,7 +145,7 @@ const pairingListCommand = Command.make("list", {
       (environmentAuth) =>
         Effect.gen(function* () {
           const pairingLinks = yield* environmentAuth.listPairingLinks({
-            excludeSubjects: [EnvironmentAuth.INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT],
+            excludeSubjects: [INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT],
           });
           yield* Console.log(formatPairingCredentialList(pairingLinks, { json: flags.json }));
         }),

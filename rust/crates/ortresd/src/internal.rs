@@ -150,6 +150,7 @@ pub async fn serve(
             effect_schedule: Arc::default(),
             background,
         }));
+    let app = app.merge(crate::auth::cli_channel::router(listener.local_addr()?));
     axum::serve(listener, app).await
 }
 
@@ -394,6 +395,7 @@ fn router(
     let router = crate::database_storage_host::routes(router, &tables, vcs.node());
     let router = crate::peer::rpc::internal_routes(router, &tables, vcs.node());
     let router = crate::orchestrator_runtime::takeover_rpc::routes(router);
+    let router = crate::auth::owner::routes(router);
     let router = crate::orchestrator_host_ports::host_events::routes(router);
     router
         .stream(SCHEDULE_EFFECT_WORK, move |_, _| attempts.start())

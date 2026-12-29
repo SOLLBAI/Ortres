@@ -12,6 +12,7 @@ import { codexFlow, codexLimitFlow } from "./codex-flow.mjs";
 import { flows as sharedFlows } from "./flows.mjs";
 import { forwardedFlows } from "./forwarded-flows.mjs";
 import { historyImportFlow } from "./history-import-flow.mjs";
+import { mcpHtmlToolsFlow } from "./mcp-html-tools-flow.mjs";
 import { previewProfilesFlow } from "./preview-profiles-flow.mjs";
 import {
   createNormalizer,
@@ -27,9 +28,9 @@ import { authPairingFlow } from "./auth-pairing-flow.mjs";
 import { authRevocationFlow } from "./auth-revocation-flow.mjs";
 import { mcpEndpointFlow } from "./mcp-endpoint-flow.mjs";
 import { mcpEnvironmentToolsFlow } from "./mcp-environment-tools-flow.mjs";
-import { mcpHtmlToolsFlow } from "./mcp-html-tools-flow.mjs";
 import { mcpFlow } from "./mcp-flow.mjs";
 import { mcpPreviewToolsFlow } from "./mcp-preview-tools-flow.mjs";
+import { mcpProtocolFlow } from "./mcp-protocol-flow.mjs";
 import { mcpScheduleToolsFlow } from "./mcp-schedule-tools-flow.mjs";
 import { mcpThreadToolsFlow } from "./mcp-thread-tools-flow.mjs";
 import { mcpTeamToolsFlow } from "./mcp-team-tools-flow.mjs";
@@ -56,7 +57,7 @@ const flows = [
   projectDoorsFlow,
   mcpFlow,
   mcpEndpointFlow,
-  mcpHtmlToolsFlow,
+  mcpProtocolFlow,
   mcpScheduleToolsFlow,
   mcpThreadToolsFlow,
   mcpTeamToolsFlow,
@@ -72,6 +73,7 @@ const flows = [
   desktopUpdateFlow,
   ...forwardedFlows,
   historyImportFlow,
+  mcpHtmlToolsFlow,
   previewProfilesFlow,
   hostTokenFlow,
   ...threadFlows,

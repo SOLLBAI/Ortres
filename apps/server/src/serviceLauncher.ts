@@ -32,6 +32,7 @@ import {
   serviceTaskIsDisabled,
   serviceUnitBaseDirOf,
   serviceUnitLogPathOf,
+  AUTH_LOCK_FILE,
   ORCHESTRATION_LOCK_FILE,
   ORTRESD_LOCK_FILE,
   SERVICE_ENV_FILE,
@@ -329,7 +330,7 @@ export async function waitForOrtresdExit(
   dbPath: string,
   limitMs = ORTRESD_STOP_LIMIT_MS,
 ): Promise<void> {
-  const lockPaths = [ORTRESD_LOCK_FILE, ORCHESTRATION_LOCK_FILE].map((file) =>
+  const lockPaths = [ORTRESD_LOCK_FILE, ORCHESTRATION_LOCK_FILE, AUTH_LOCK_FILE].map((file) =>
     NodePath.join(NodePath.dirname(dbPath), file),
   );
   const isHeld = async () =>

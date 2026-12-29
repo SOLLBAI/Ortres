@@ -7,11 +7,13 @@
 //! for DPoP, 7 for cloud proofs), so markers older than a day are removed. Only
 //! `<marker prefix>*.bin` names are touched: other secrets and temporary `*.tmp` files stay.
 //!
-//! Node runs this hourly; nothing calls it from Rust yet.
+//! Node runs this hourly while it owns sign-in, and ortresd while that does (`owner.rs`).
 
 use std::io::ErrorKind;
-use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use tokio::time::MissedTickBehavior;
 
 use crate::auth_dpop::DPOP_REPLAY_MARKER_PREFIX;
 
@@ -107,11 +109,37 @@ pub fn prune_expired_replay_markers(
     Ok(summary)
 }
 
+/// Prunes now and each hour, for as long as this process runs.
+pub fn prune_hourly(secrets_dir: PathBuf) {
+    tokio::spawn(async move {
+        let mut hourly = tokio::time::interval(Duration::from_secs(60 * 60));
+        hourly.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            hourly.tick().await;
+            let dir = secrets_dir.clone();
+            let pruned = tokio::task::spawn_blocking(move || {
+                prune_expired_replay_markers(&dir, epoch_millis(SystemTime::now()))
+            });
+            match pruned.await {
+                Ok(Ok(summary)) if summary.failed == 0 => {}
+                Ok(Ok(summary)) => tracing::warn!(
+                    failed = summary.failed,
+                    cause = summary.first_failure,
+                    "Failed to prune some replay markers"
+                ),
+                Ok(Err(cause)) => {
+                    tracing::warn!(%cause, "Failed to prune expired replay markers");
+                }
+                Err(cause) => tracing::warn!(%cause, "Failed to prune expired replay markers"),
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 #[allow(clippy::panic)]
 mod tests {
     use std::fs::{File, FileTimes};
-    use std::time::Duration;
 
     use super::*;
 

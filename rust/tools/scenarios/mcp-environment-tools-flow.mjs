@@ -11,6 +11,7 @@ import {
   mintClient,
   noteNodeCalls,
 } from "./mcp-endpoint-flow.mjs";
+import { wordedHere } from "./mcp-protocol-flow.mjs";
 
 const THEME = { name: "Scenario Set", appearance: "dark", canvas: "#101010", accent: "#7aa2f7" };
 
@@ -85,7 +86,7 @@ export const mcpEnvironmentToolsFlow = {
           const { status, headers, body } = await session.post(call(++id, name, args));
           record(step, { status, type: headers["content-type"], body });
           const reached = NodeFS.readFileSync(noted, "utf8").includes(`${session.id} ${id} `);
-          if (takenOver && reached !== node) {
+          if (takenOver && reached !== (node && !wordedHere(body))) {
             misplaced.push(`${step}: answered by ${reached ? "Node" : "ortresd"}`);
           }
         };

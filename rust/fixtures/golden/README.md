@@ -243,3 +243,9 @@ node rust/tools/scenarios/run.mjs --backend node --flows mcp-endpoint --out "$tm
 jq '[.results.node[0].steps[] | select(.step != "tools.list.agent")]' "$tmp/out.json" \
   > rust/fixtures/golden/mcp_endpoint/node.json
 ```
+
+## `mcp_protocol`
+
+`node.json` holds what Node's `/mcp` answered in the scenario flow `mcp-protocol`, masked as above.
+`mcp::http_server::tests` sends the same requests. Record it as `mcp_endpoint`, with the flow
+`mcp-protocol` and without the `jq` filter for `tools.list.agent`.

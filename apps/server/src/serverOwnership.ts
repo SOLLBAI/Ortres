@@ -22,6 +22,7 @@ import {
 } from "./cloud/bootService.ts";
 import { ServiceLauncherHostProcess } from "./cloud/serviceLauncherClient.ts";
 import {
+  AUTH_LOCK_FILE,
   ORCHESTRATION_LOCK_FILE,
   ORTRESD_LOCK_FILE,
   SERVICE_LAUNCHER_CONTEXT_ENV,
@@ -268,9 +269,10 @@ export const holdServerOwnershipLock = Effect.fn("holdServerOwnershipLock")(func
   yield* Effect.acquireRelease(openOwnershipLock(stateDir), ({ db }) =>
     Effect.sync(() => db.close()),
   );
-  // No server runs in this process, so neither lock is one of an ortresd of its own.
+  // No server runs in this process, so no lock is one of an ortresd of its own.
   yield* awaitOrtresdRelease(stateDir, ORTRESD_LOCK_FILE);
   yield* awaitOrtresdRelease(stateDir, ORCHESTRATION_LOCK_FILE);
+  yield* awaitOrtresdRelease(stateDir, AUTH_LOCK_FILE);
 });
 
 /** Hold an exclusive lock on the state directory until the scope closes. */
@@ -296,8 +298,9 @@ export const acquireServerOwnership = Effect.fn("acquireServerOwnership")(functi
   );
 
   // Not ORTRESD_LOCK_FILE: this server's own ortresd holds that by now, and OrtresdProcess waited
-  // for the last one. Its own takes this lock only once it gets the threads.
+  // for the last one. Its own takes these locks only once it gets the threads or sign-in.
   yield* awaitOrtresdRelease(stateDir, ORCHESTRATION_LOCK_FILE);
+  yield* awaitOrtresdRelease(stateDir, AUTH_LOCK_FILE);
   const previous = yield* readPersistedServerRuntimeState(statePath).pipe(
     Effect.orElseSucceed(() => Option.none<PersistedServerRuntimeState>()),
   );
