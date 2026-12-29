@@ -111,8 +111,10 @@ export const mcpThreadToolsFlow = {
     /**
      * One `tools/call`. `node`: ortresd leaves it to Node, or `"either"`. `eitherTransfer`: the
      * record leaves out `resultContextTransferId`, which the answer may or may not have yet.
+     * `launching`: the run may be past `preparing` when the answer is made.
      */
-    const ask = async (who, name, args, { node = false, as, eitherTransfer = false } = {}) => {
+    const ask = async (who, name, args, options = {}) => {
+      const { node = false, as, eitherTransfer = false, launching = false } = options;
       const id = ++requests;
       const answer = await who.session.post(call(id, name, args));
       const reached =
@@ -131,6 +133,9 @@ export const mcpThreadToolsFlow = {
             /(\\?"resultContextTransferId\\?":)\\?"context-transfer:[^"\\]*\\?"/gu,
             "$1null",
           );
+        }
+        if (launching) {
+          recorded = recorded.replace(/(\\?"status\\?":\\?")preparing/gu, "$1starting");
         }
         record(`${as} (${who.name})`, even(JSON.parse(recorded)));
       }
@@ -762,7 +767,11 @@ export const mcpThreadToolsFlow = {
       };
       await ask(readOnly, "t3_thread_launch", launch, { as: "launch" });
       // A new launch that names a model is Node's: ortresd does not check the model.
-      const launched = await ask(agent, "t3_thread_launch", launch, { node: true, as: "launch" });
+      const launched = await ask(agent, "t3_thread_launch", launch, {
+        node: true,
+        as: "launch",
+        launching: true,
+      });
       await waitForRun(client, launched.threadId, 1);
       record("launch.stored", await stored(launched.threadId));
       const idleLaunch = await ask(
@@ -817,7 +826,7 @@ export const mcpThreadToolsFlow = {
             required: ["done"],
           },
         },
-        { node: true, as: "launch.narrow" },
+        { node: true, as: "launch.narrow", launching: true },
       );
       const narrow = await arrived("narrow");
       await ask(
