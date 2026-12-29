@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
-//! `McpSessionRegistry` of the orchestrator. Node keeps the credentials, because it answers `/mcp`
-//! and the inference gateway (apps/server/src/ortresd/OrtresdThreadCredentials.ts).
+//! `McpSessionRegistry` of the orchestrator. Node keeps the credentials: it checks them for `/mcp`
+//! and answers the inference gateway (apps/server/src/ortresd/OrtresdThreadCredentials.ts).
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -17,6 +17,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use crate::mcp::http_server::LOCAL_ENDPOINT;
 use crate::node_calls::NodeCalls;
 
 const CREDENTIALS: &str = "orchestrationCredentials";
@@ -124,7 +125,8 @@ impl ProviderSessionMcpRegistry for NodeCredentials {
                 provider_instance_id: issued.provider_instance_id,
                 project_id: None,
                 agent_profile_id: None,
-                endpoint: issued.endpoint,
+                // `/mcp` passes on to Node what this process does not answer.
+                endpoint: LOCAL_ENDPOINT.get().cloned().unwrap_or(issued.endpoint),
                 authorization_header: issued.authorization_header,
                 browser_tools_available: issued.browser_tools_available,
                 capabilities: Some(issued.capabilities),
