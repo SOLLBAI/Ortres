@@ -1,6 +1,6 @@
 //! The provider registry with the drivers that need nothing of Node, over the settings and the
-//! secrets of this process. Cursor and Muse run in JavaScript SDKs. Their instances are listed as
-//! unavailable, as those of any driver a build does not have.
+//! secrets of this process. Cursor and Muse, which run in JavaScript SDKs, are in
+//! [`super::switched_off_drivers`].
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -53,9 +53,11 @@ use ortres_shared::shell::resolve_command_path::{SpawnCommandOptions, resolve_sp
 
 use super::acp_registry_catalog::{AgentPty, AgentRuntimes, Catalog};
 use super::inference_access::{CodexGateway, gateway_access};
+use super::node_scripts::saying_what_needs_node;
 use super::open_code_service::LiveOpenCodeService;
 use super::provider_answers::Providers;
 use super::settings::SettingsService;
+use super::switched_off_drivers::switched_off_drivers;
 use super::thread_credentials::ThreadCredentials;
 use super::upkeep_answers::Upkeep;
 use super::{no_name_client, probe_commands};
@@ -68,6 +70,7 @@ use crate::background::background_policy::BackgroundScope;
 use crate::environment::server_environment::make_identity;
 use crate::node_calls::NodeCalls;
 use crate::orchestrator_runtime::node_drivers::http_get;
+use crate::orchestrator_runtime::run;
 use crate::os_jank::{FixPathServices, fix_path};
 use crate::owned_tables::{now_iso, now_millis};
 use crate::preview::port_scanner::discovery::PortDiscovery;
@@ -217,7 +220,13 @@ pub async fn start(inputs: Inputs, scope: &Scope) -> anyhow::Result<Arc<Provider
     .await?;
     let instances = layer_with_drivers(
         hydration,
-        |environment| drivers_without_node(&shared.drivers(environment.variables())),
+        |environment| {
+            let environment = environment.variables();
+            let drivers = drivers_without_node(&shared.drivers(environment.clone()));
+            let mut drivers = saying_what_needs_node(drivers, environment, &home);
+            drivers.extend(switched_off_drivers(&shared.snapshot));
+            drivers
+        },
         scope,
     )
     .await;
@@ -261,10 +270,17 @@ pub async fn start(inputs: Inputs, scope: &Scope) -> anyhow::Result<Arc<Provider
             }
             .boxed()
         }),
-        // No thread runs here yet whose removed worktree would have to stand for its project.
-        workspace_scan_directory: Arc::new(|cwd| ready(cwd).boxed()),
+        workspace_scan_directory: Arc::new(|cwd| scan_directory(cwd).boxed()),
         usage_limit_sources: Arc::new(usage_limit_sources),
     }))
+}
+
+/// No thread runs, and so no removed worktree stands for its project, where nobody can sign in.
+pub(super) async fn scan_directory(cwd: String) -> String {
+    match run::running() {
+        Ok(threads) => threads.projects.workspace_scan_directory(&cwd).await,
+        Err(_) => cwd,
+    }
 }
 
 fn usage_limit_sources() -> BoxStream<'static, Vec<serde_json::Value>> {
@@ -771,6 +787,8 @@ mod tests {
             "noname": off("noname"),
             "cursor": on("cursor"),
             "muse": on("muse"),
+            "cursor_off": off("cursor"),
+            "muse_off": off("muse"),
             "agent": { "driver": "acpRegistry", "enabled": false, "config": { "agentId": "agent" } },
         } });
         std::fs::write(state_dir.join("settings.json"), file.to_string()).unwrap();
@@ -814,10 +832,12 @@ mod tests {
         let scope = Scope::default();
         let providers = start(inputs, &scope).await.unwrap();
         let mut listed: Vec<(String, bool, String)> = Vec::new();
+        let mut names: HashMap<String, String> = HashMap::new();
         for provider in providers.registry.get_providers().await {
             let provider = json!(provider);
             let text = |name: &str| provider[name].as_str().unwrap_or_default().to_owned();
             let enabled = provider["enabled"] == true;
+            names.insert(text("instanceId"), text("displayName"));
             listed.push((text("instanceId"), enabled, text("unavailableReason")));
         }
         scope.close().await;
@@ -836,17 +856,21 @@ mod tests {
                 of(
                     "cursor",
                     false,
-                    "Driver 'cursor' is not registered in this build."
+                    "Driver 'cursor' failed to create instance: This server cannot run Cursor without Node: its SDK is JavaScript."
                 ),
+                of("cursor_off", false, ""),
                 of("grok", false, ""),
                 of(
                     "muse",
                     false,
-                    "Driver 'muse' is not registered in this build."
+                    "Driver 'muse' failed to create instance: This server cannot run Muse Code without Node: its SDK is JavaScript."
                 ),
+                of("muse_off", false, ""),
                 of("noname", false, ""),
                 of("opencode", false, ""),
             ]
         );
+        assert_eq!(names["cursor_off"], "Cursor");
+        assert_eq!(names["muse_off"], "Muse Code");
     }
 }

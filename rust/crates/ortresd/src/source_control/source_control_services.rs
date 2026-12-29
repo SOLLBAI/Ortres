@@ -179,7 +179,7 @@ fn definition_host(
         .ok_or_else(|| format!("No source control definition for {kind}."))
 }
 
-async fn built_in_drivers_for(
+pub(crate) async fn built_in_drivers_for(
     definitions: &SourceControlDefinitionRegistry,
     tanstack: bool,
     host: &Arc<dyn SourceControlHost>,

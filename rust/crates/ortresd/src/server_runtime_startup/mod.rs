@@ -1,5 +1,6 @@
 //! `apps/server/src/serverRuntimeStartup.ts`: what starts after the server is built, what is held
-//! back until it is ready, and what stops with it. Node still starts the server: nothing calls this.
+//! back until it is ready, and what stops with it. Node still starts the server: only the project of
+//! the working folder is made with this.
 #![allow(dead_code)]
 
 use std::error::Error;
@@ -75,14 +76,30 @@ pub struct StartupConfig {
     pub auto_bootstrap_project_from_cwd: bool,
 }
 
+/// What the project and the thread of the working folder are made with.
+pub trait AutoBootstrapInputs: Send + Sync {
+    /// `serverSettings.getSettings`.
+    fn get_settings(&self) -> BoxFuture<'_, Result<ServerSettings, StartupCause>>;
+    /// `ProjectService.bootstrap`.
+    fn bootstrap(
+        &self,
+        input: ProjectBootstrapInput,
+    ) -> BoxFuture<'_, Result<ProjectBootstrapResult, ProjectServiceError>>;
+    /// `ThreadManagementService.listActiveShellIndex`.
+    fn list_active_shell_index(&self) -> BoxFuture<'_, Result<Vec<ShellIndexEntry>, StartupCause>>;
+    /// `ThreadLaunchService.launch`, answering the thread id.
+    fn launch(
+        &self,
+        input: ThreadLaunchInput,
+    ) -> BoxFuture<'_, Result<String, ThreadLaunchFailure>>;
+}
+
 /// Everything startup starts or asks, each named after the TypeScript method it stands for.
-pub trait StartupInputs: Send + Sync {
+pub trait StartupInputs: AutoBootstrapInputs {
     /// `keybindings.start`.
     fn start_keybindings(&self) -> BoxFuture<'_, Result<(), StartupCause>>;
     /// `serverSettings.start`.
     fn start_server_settings(&self) -> BoxFuture<'_, Result<(), StartupCause>>;
-    /// `serverSettings.getSettings`.
-    fn get_settings(&self) -> BoxFuture<'_, Result<ServerSettings, StartupCause>>;
     /// `serverEnvironment.getDescriptor`.
     fn get_descriptor(&self) -> BoxFuture<'_, Value>;
     /// `lifecycleEvents.publish`.
@@ -118,18 +135,6 @@ pub trait StartupInputs: Send + Sync {
         &'a self,
         cwd: &'a str,
     ) -> BoxFuture<'a, Result<Value, StartupCause>>;
-    /// `ProjectService.bootstrap`.
-    fn bootstrap(
-        &self,
-        input: ProjectBootstrapInput,
-    ) -> BoxFuture<'_, Result<ProjectBootstrapResult, ProjectServiceError>>;
-    /// `ThreadManagementService.listActiveShellIndex`.
-    fn list_active_shell_index(&self) -> BoxFuture<'_, Result<Vec<ShellIndexEntry>, StartupCause>>;
-    /// `ThreadLaunchService.launch`, answering the thread id.
-    fn launch(
-        &self,
-        input: ThreadLaunchInput,
-    ) -> BoxFuture<'_, Result<String, ThreadLaunchFailure>>;
     /// `formatHeadlessServeOutput(issueHeadlessServeAccessInfo())`.
     fn headless_serve_output(&self) -> BoxFuture<'_, Result<String, StartupCause>>;
     /// `serverAuth.issueStartupPairingUrl`.
@@ -352,9 +357,9 @@ fn get_auto_bootstrap_thread_model_selection() -> ModelSelection {
 
 /// `AutoBootstrapWelcomeTargets`.
 #[derive(Debug, Default)]
-struct AutoBootstrapWelcomeTargets {
-    bootstrap_project_id: Option<String>,
-    bootstrap_thread_id: Option<String>,
+pub struct AutoBootstrapWelcomeTargets {
+    pub bootstrap_project_id: Option<String>,
+    pub bootstrap_thread_id: Option<String>,
 }
 
 /// `autoPullProjects`, over project shells (`id`, `workspaceRoot`).
@@ -443,16 +448,13 @@ fn legacy_project_settings_fields(project: &Project) -> LegacyProjectSettingsFie
 }
 
 /// `resolveAutoBootstrapWelcomeTargets`.
-async fn resolve_auto_bootstrap_welcome_targets(
-    config: &StartupConfig,
-    inputs: &dyn StartupInputs,
+pub async fn resolve_auto_bootstrap_welcome_targets(
+    cwd: &str,
+    inputs: &(impl AutoBootstrapInputs + ?Sized),
 ) -> Result<AutoBootstrapWelcomeTargets, StartupCause> {
     let random_uuid = || uuid::Uuid::new_v4().to_string();
-    if !config.auto_bootstrap_project_from_cwd {
-        return Ok(AutoBootstrapWelcomeTargets::default());
-    }
     let thread_model_selection = get_auto_bootstrap_thread_model_selection();
-    let title = Path::new(&config.cwd)
+    let title = Path::new(cwd)
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "project".to_owned());
@@ -461,7 +463,7 @@ async fn resolve_auto_bootstrap_welcome_targets(
             command_id: random_uuid(),
             project_id: random_uuid(),
             title,
-            workspace_root: config.cwd.clone(),
+            workspace_root: cwd.to_owned(),
             create_workspace_root_if_missing: None,
             scripts: None,
             tracked_folders: None,

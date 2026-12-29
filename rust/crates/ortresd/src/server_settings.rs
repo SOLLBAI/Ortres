@@ -74,7 +74,8 @@ use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use ortres_protocol::{CauseReason, Failure};
 use serde_json::{Map, Value, json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 pub const GET_SETTINGS: &str = "server.getSettings";
 
@@ -481,11 +482,27 @@ impl SettingsClient {
     }
 }
 
+type ReadOwned = Box<dyn Fn(SettingsClient) -> Option<Value> + Send + Sync>;
+
+/// The settings file that this process owns, which it does only without Node, and how to read it.
+static OWNED: OnceLock<(PathBuf, ReadOwned)> = OnceLock::new();
+
+/// From now on [`get_settings`] of `path` asks `read`, which knows more than the file does: the
+/// defaults of a missing one, and what stands in for a broken one.
+pub fn own(path: PathBuf, read: ReadOwned) {
+    let _ = OWNED.set((path, read));
+}
+
 /// Node's `server.getSettings` answer for the settings file at `path`, or `None` for Node to
 /// answer. `managed_policy` says an administrator's policy applies.
 pub fn get_settings(path: &Path, managed_policy: bool, client: SettingsClient) -> Option<Value> {
     if managed_policy {
         return None;
+    }
+    if let Some((owned, read)) = OWNED.get()
+        && owned == path
+    {
+        return read(client);
     }
     // A missing file reads as the defaults, which are not folded: Node may fold and write.
     let raw = std::fs::read(path).ok()?;

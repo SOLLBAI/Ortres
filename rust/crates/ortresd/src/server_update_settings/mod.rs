@@ -43,11 +43,11 @@ pub(crate) struct Update {
 impl Update {
     pub(crate) fn read(payload: &Value) -> Option<Self> {
         let payload = payload.as_object()?;
-        if payload
-            .keys()
-            .any(|key| !matches!(key.as_str(), "patch" | "providerInstanceMutation"))
-            || payload.values().any(holds_reordered_key)
-        {
+        let is_nodes = |(key, value): (&String, &Value)| {
+            !matches!(key.as_str(), "patch" | "providerInstanceMutation")
+                || holds_reordered_key(value)
+        };
+        if !ortres_fs::collation::alone() && payload.iter().any(is_nodes) {
             return None;
         }
         let patch = decode_client_patch(payload.get("patch")?)?;

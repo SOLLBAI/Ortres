@@ -152,7 +152,7 @@ fn member_name_list(names: &[&str]) -> String {
 
 /// The one refusal every workflow write returns while a team works, naming who still has to
 /// finish so the model stops retrying and the user knows what to wait for.
-fn team_workflow_running_message(names: &[&str]) -> String {
+pub fn team_workflow_running_message(names: &[&str]) -> String {
     let unique = unique_names(names);
     let list = member_name_list(&unique);
     if list.is_empty() {

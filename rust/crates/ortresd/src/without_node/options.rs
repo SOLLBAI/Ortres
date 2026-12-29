@@ -58,6 +58,8 @@ pub struct DesktopBootstrap {
     pub readiness: Option<Redacted>,
     pub host_fd: Option<i64>,
     pub host_control_fd: Option<i64>,
+    /// The program that samples the processes.
+    pub resource_monitor: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -75,6 +77,10 @@ pub struct Options {
     pub mtls: Option<TlsFiles>,
     /// The port of Tailscale Serve, `None` while that is not asked for.
     pub tailscale_serve_port: Option<u16>,
+    /// Makes a project and a thread for `cwd` where it has none.
+    pub bootstraps_project: bool,
+    /// Shows the pairing link in the browser of this machine.
+    pub opens_browser: bool,
     /// Of the server log.
     pub log_level: LevelFilter,
     /// Only from a bootstrap envelope.
@@ -99,7 +105,8 @@ enum Takes {
     Boolean,
 }
 
-const FLAGS: [(&str, Takes); 16] = [
+const FLAGS: [(&str, Takes); 17] = [
+    ("auto-bootstrap-project-from-cwd", Takes::Boolean),
     ("base-dir", Takes::Text),
     ("bootstrap-fd", Takes::Text),
     ("host", Takes::Text),
@@ -109,7 +116,6 @@ const FLAGS: [(&str, Takes); 16] = [
     ("log-websocket-events", Takes::Boolean),
     ("mode", Takes::Text),
     ("mtls", Takes::Boolean),
-    // Nothing here opens a browser.
     ("no-browser", Takes::Boolean),
     ("port", Takes::Text),
     ("static-dir", Takes::Text),
@@ -332,6 +338,12 @@ impl Given {
             )?
             .or(envelope.tailscale_serve_port)
             .unwrap_or(DEFAULT_TAILSCALE_SERVE_PORT);
+        let bootstraps_project = self.read(
+            "auto-bootstrap-project-from-cwd",
+            "ORTRES_AUTO_BOOTSTRAP_PROJECT_FROM_CWD",
+            boolean,
+        )?;
+        let no_browser = self.read("no-browser", "ORTRES_NO_BROWSER", boolean)?;
         Ok(Options {
             mode,
             base_dir: folder(base_dir),
@@ -342,6 +354,8 @@ impl Given {
             static_dir: static_dir.or_else(installed_web_app),
             mtls: mtls.then_some(files),
             tailscale_serve_port: tailscale_serve.then_some(serve_port),
+            bootstraps_project: bootstraps_project.unwrap_or(false),
+            opens_browser: no_browser == Some(false),
             log_level,
             desktop_bootstrap: envelope.bootstrap,
         })
@@ -419,6 +433,7 @@ impl Envelope {
                 readiness: text("desktopReadinessSecret").map(Redacted::make),
                 host_fd: fields.get("desktopHostFd").and_then(whole),
                 host_control_fd: fields.get("desktopHostControlFd").and_then(whole),
+                resource_monitor: text("resourceMonitorPath"),
             }),
         })
     }

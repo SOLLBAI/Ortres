@@ -72,13 +72,19 @@ fn runtime_state(options: &Options, listen: &Listen, port: u16) -> PersistedServ
     })
 }
 
-/// Call it once the public listener is open on `port`. `false` while nobody can sign in here.
+/// Whether anybody can sign in now, and how the first one does.
+pub enum SignIn {
+    Closed,
+    Open { pairing_link: Option<String> },
+}
+
+/// Call it once the public listener is open on `port`.
 pub async fn start(
     options: &Options,
     listen: &Listen,
     held: Option<&ServerOwnership>,
     port: u16,
-) -> anyhow::Result<bool> {
+) -> anyhow::Result<SignIn> {
     let database = Path::new(&listen.db_path);
     let server = server(options, listen, port)?;
     let opened = owner::own_alone(database, listen.migration_head, server).await;
@@ -86,7 +92,7 @@ pub async fn start(
         .map_err(|error| anyhow!(error))
         .context("sign-in did not open")?
     else {
-        return Ok(false);
+        return Ok(SignIn::Closed);
     };
     let state = runtime_state(options, listen, port);
     if let Some(Err(error)) = held.map(|held| held.publish(&state)) {
@@ -95,7 +101,7 @@ pub async fn start(
     routes.connect().start(state.origin);
     // The app signs its own windows in, with what its envelope said.
     if options.mode == Mode::Desktop {
-        return Ok(true);
+        return Ok(SignIn::Open { pairing_link: None });
     }
     let origin = options.local_origin(port);
     let link = routes.auth().issue_startup_pairing_url(&origin).await;
@@ -109,7 +115,9 @@ pub async fn start(
              `t3 auth mtls issue`."
         );
     }
-    Ok(true)
+    Ok(SignIn::Open {
+        pairing_link: Some(link),
+    })
 }
 
 #[cfg(test)]
@@ -137,6 +145,8 @@ mod tests {
             static_dir: None,
             mtls: None,
             tailscale_serve_port: None,
+            bootstraps_project: false,
+            opens_browser: false,
             log_level: tracing::level_filters::LevelFilter::WARN,
             desktop_bootstrap: None,
         }
@@ -229,6 +239,7 @@ mod tests {
             readiness: None,
             host_fd: None,
             host_control_fd: None,
+            resource_monitor: None,
         });
         let said = server(&options, &listen(home.path()), 3774).unwrap();
         assert_eq!(said["mode"], "desktop");
@@ -241,7 +252,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let listen = listen(home.path());
         let started = start(&options(None, false), &listen, None, 3773).await;
-        assert!(!started.unwrap());
+        assert!(matches!(started.unwrap(), SignIn::Closed));
         assert!(!home.path().join("auth-owner.sqlite").exists());
         assert!(!home.path().join("secrets").exists());
     }

@@ -17,7 +17,7 @@ use crate::usage::usage_limit_sources_host;
 
 pub const REFRESH_PROVIDERS: &str = "server.refreshProviders";
 const PREPARE: &str = "providerRefreshPrepare";
-const RUN: &str = "providerRefreshRun";
+pub(crate) const RUN: &str = "providerRefreshRun";
 /// A probe may first install the agent, and Node sets no limit either.
 const NODE_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
 const FLAGS: [&str; 9] = [

@@ -203,7 +203,8 @@ pub fn decode_server_patch(encoded: &Value) -> Option<Map<String, Value>> {
 }
 
 /// `Schema.decode(ClientServerSettingsPatch)`, and `None` too for a patch that holds a key this
-/// build does not know: Node may know it, and would save it.
+/// build does not know: Node may know it, and would save it. Without Node such a key is dropped,
+/// as Node drops one that it does not know.
 pub fn decode_client_patch(encoded: &Value) -> Option<Map<String, Value>> {
     match decode_whole(&PATCH, encoded)? {
         Value::Object(patch) => Some(patch),
@@ -223,6 +224,9 @@ pub fn patch_fields() -> impl Iterator<Item = &'static str> {
 
 fn decode_whole(schema: &Schema, encoded: &Value) -> Option<Value> {
     let decoded = schema.decode(encoded)?;
+    if ortres_fs::collation::alone() {
+        return Some(decoded);
+    }
     keeps_every_key(encoded, &schema.encode(&decoded)?).then_some(decoded)
 }
 

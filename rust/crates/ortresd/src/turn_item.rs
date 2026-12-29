@@ -4,7 +4,8 @@
 //! Node decodes the stored payload with `OrchestrationV2TurnItemJson`, applies
 //! `projectTurnItemForDetail` and encodes it with `OrchestrationV2TurnItem`. Rust
 //! answers only `command_execution` items whose every field it can check and
-//! rebuild in the schema's key order; any other item goes to Node.
+//! rebuild in the schema's key order; any other item goes to Node. Without a Node the
+//! thread service answers every item, and none of this is used.
 
 use crate::iso;
 use crate::methods::is_untrimmed;

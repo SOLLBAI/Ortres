@@ -168,7 +168,8 @@ pub fn retained_state(state: String) -> Result<String, &'static str> {
 }
 
 /// Whether `workflowWriteRefusal` (apps/server/src/team/teamLiveWork.ts) can refuse a save. It
-/// judges two team documents whose members' places, parents and prompts, or links, differ.
+/// judges two team documents whose members' places, parents and prompts, or links, differ. A team
+/// document that would be lost is judged too, which ortresd without Node may refuse.
 /// They are compared in order here, so `false` is certain, while `true` means Node has to look.
 pub fn workflow_may_differ(stored: &str, merged: &str) -> bool {
     type Fields = Vec<Vec<Option<String>>>;
@@ -192,8 +193,9 @@ pub fn workflow_may_differ(stored: &str, merged: &str) -> bool {
         list("tasks")?;
         Some((list("agents")?, list("edges")?))
     });
-    let [Some(stored), Some(merged)] = &documents else {
-        return false;
+    let (stored, merged) = match &documents {
+        [Some(stored), Some(merged)] => (stored, merged),
+        [stored, _] => return stored.is_some(),
     };
     let workflow = |(agents, edges): &(Vec<&RawValue>, Vec<&RawValue>)| {
         let members = ["id", "groupId", "parentId", "x", "y", "instructions"];
@@ -340,8 +342,8 @@ mod tests {
         assert!(workflow_may_differ(&base, &doc(0, "idle", edge)));
         let odd = base.replace(r#"[{"#, r#"[1,{"#);
         assert!(workflow_may_differ(&base, &odd));
-        // Not team documents, which Node never refuses.
-        assert!(!workflow_may_differ(&base, "{}"));
+        assert!(workflow_may_differ(&base, "{}"));
+        // Not a team document, which has no work to protect.
         assert!(!workflow_may_differ("not json", &base));
     }
 }

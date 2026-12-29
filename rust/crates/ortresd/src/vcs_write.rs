@@ -505,7 +505,11 @@ pub async fn init(vcs: &Arc<VcsState>, payload: &Value) -> Result<Value, Failure
     let result = init_repository(cwd).await;
     lease.release().await;
     result.map_err(|error| match error {
-        VcsError::ProcessSpawn { .. } | VcsError::ProcessOutputRead { .. } => unsupported(),
+        VcsError::ProcessSpawn { .. } | VcsError::ProcessOutputRead { .. }
+            if !vcs.node().answers_here() =>
+        {
+            unsupported()
+        }
         error => Failure::Fail(error.encode()),
     })?;
     refresh_status_after(vcs, cwd);

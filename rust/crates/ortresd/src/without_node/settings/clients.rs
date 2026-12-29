@@ -45,6 +45,13 @@ pub fn answer_here(service: SettingsService, device_hosts: Arc<DeviceTestHost>) 
     })
 }
 
+/// Lets [`crate::server_settings::get_settings`] read these settings.
+pub fn own(service: &SettingsService) {
+    let (path, service) = (service.path().to_path_buf(), service.clone());
+    let read = move |client| encode_server_settings(&for_client(&service.now().ok()?, client));
+    crate::server_settings::own(path, Box::new(read));
+}
+
 /// `remoteSshDeviceHosts` over `deviceHosts`: this machine is there without a host of its own.
 async fn keep_remote_hosts(patch: &mut Map<String, Value>, device_hosts: Arc<DeviceTestHost>) {
     let Some(Value::Array(hosts)) = patch.get_mut("deviceHosts") else {

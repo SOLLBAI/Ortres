@@ -20,6 +20,7 @@ pub mod inference_access;
 mod keybindings;
 mod leases;
 mod linked_thread_changes;
+mod native_events;
 mod needed;
 #[cfg(all(test, windows))]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
@@ -27,6 +28,7 @@ mod network_roots_tests;
 pub(crate) mod new_database;
 pub mod no_name_agent;
 mod no_name_client;
+mod node_scripts;
 mod open_code_service;
 pub(crate) mod options;
 mod probe_commands;
@@ -37,6 +39,7 @@ pub mod server_log;
 mod session_instances;
 pub(crate) mod settings;
 mod sign_in;
+mod switched_off_drivers;
 mod tailscale_serve;
 mod thread_answers;
 mod thread_credentials;
@@ -45,13 +48,19 @@ mod thread_pull_requests;
 mod thread_texts;
 mod threads;
 mod turn_answers;
+mod update_commands;
 mod upgrade;
 mod upkeep_answers;
-mod web_app;
+pub(crate) mod web_app;
+mod work_agent_activity;
 mod work_answers;
 mod work_clones;
+mod work_held_webhooks;
+pub(crate) mod work_history_homes;
+mod work_keep_awake;
 mod work_start;
 mod work_team;
+mod work_welcome;
 mod work_workflows;
 
 use std::collections::HashMap;
@@ -73,6 +82,7 @@ use ortres_provider::provider_core::server_provider_continuation_requests::{
     self, ProviderContinuationRequests,
 };
 use ortres_provider::provider_core::server_provider_host::ProviderHostPaths;
+use ortres_provider::server_harness_memory_limit::harness_memory_limit_bytes;
 use ortres_provider::server_mcp_provider_sessions::{self, McpProviderSessions};
 use ortres_shared::host_process;
 #[cfg(not(windows))]
@@ -94,11 +104,13 @@ use self::settings::SettingsService;
 use self::tailscale_serve::TailscaleServe;
 use self::thread_credentials::ThreadCredentials;
 use self::thread_texts::ThreadTexts;
+use crate::acp_registry_host::{own_agent_environment, supervised};
 use crate::auth::mtls_server::{MtlsServerOptionsInput, resolve_mtls_server_config};
 use crate::auth_mtls_pki::ensure_local_mtls_pki::{EnsureLocalMtlsPkiHost, ensure_for_server};
 use crate::auth_server_secret_store::{ServerSecretStore, chmod};
 use crate::database_storage_host::{Activation, DATABASE_STORAGE};
 use crate::device_test_host::DeviceTestHost;
+use crate::marketplace::catalog::product_template_instructions::MARKETPLACE_CATALOG;
 use crate::no_copy_on_write::mark_no_copy_on_write;
 use crate::orchestrator_runtime::takeover_rpc::Alone;
 use crate::owned_tables::OwnedTables;
@@ -106,6 +118,8 @@ use crate::policy::managed_policy;
 use crate::process::node_child_process_spawner::NodeChildProcessSpawner;
 use crate::provider::provider_instance_registry::Scope;
 use crate::resource_monitor::desktop_host_channel::record_desktop_host_sample_health::DesktopHostChannel;
+use crate::resource_monitor::resource_monitor::bridge::{RESOURCES, own_binary, own_sampler};
+use crate::resource_monitor::resource_monitor_binary::ResourceMonitorBinary;
 use crate::scheduled_tasks::webhook_route;
 use crate::server_ownership::{
     AcquireServerOwnershipError, OwnershipHostProcess, ServerOwnership, acquire_server_ownership,
@@ -225,6 +239,8 @@ async fn serve_home(
     let options = options::read(given).await?;
     let listen = prepare_home(&options, held).await?;
     server_log::start(Path::new(&listen.state_dir), options.log_level);
+    // Before the providers, so that it closes after them.
+    native_events::start(Path::new(&listen.state_dir), agents).await;
     ortres_fs::collation::sort_alone(&listen.collation_locale);
     let desktop = options.desktop_bootstrap.as_ref();
     if let Some(secret) = desktop.and_then(|desktop| desktop.readiness.as_ref()) {
@@ -239,6 +255,7 @@ async fn serve_home(
     );
     agents_of_registry.0.sweep_temp_folders().await;
     acp_registry_answers::own_sign_in_pages(&agents_of_registry.1);
+    acp_registry_answers::own_statuses(&registration);
     let owned = own_settings(
         &options,
         &prepared,
@@ -247,6 +264,11 @@ async fn serve_home(
     )
     .await?;
     let (settings, credentials, devices, (desktop, _watches)) = owned;
+    let resource_monitor = resource_monitor(&options);
+    own_agent_environment(resource_monitor.resolve().ok());
+    let monitor = RESOURCES.run_alone(own_sampler(resource_monitor), Arc::clone(&desktop) as _);
+    let _monitor = (monitor.await)
+        .map_err(|error| anyhow::anyhow!("the resource monitor did not start: {error:?}"))?;
     terminal_without_node::start_terminals(prepared.vcs.node(), &options.base_dir)
         .map_err(anyhow::Error::msg)?;
     let address = serve(&listen, options.static_dir.clone(), &mut prepared).await?;
@@ -286,6 +308,7 @@ async fn serve_home(
         );
         let started = started.await.context("the providers did not start")?;
         registered.send_replace(Some(Arc::clone(&started)));
+        let started_at = crate::owned_tables::now_millis();
         // Before anybody can sign in, and only where somebody can.
         let _following = if crate::auth::owner::opens_alone() {
             let home = threads::Home {
@@ -319,11 +342,39 @@ async fn serve_home(
         } else {
             None
         };
-        if !sign_in::start(&options, &listen, held.as_ref(), port).await? {
-            println!("Nobody can sign in here yet, so only the web page itself loads.");
-        } else if let Some(serve_port) = options.tailscale_serve_port {
-            let host = options.host.as_deref();
-            tailscale.keep(host, port, serve_port).await;
+        let signed_in = sign_in::start(&options, &listen, held.as_ref(), port).await?;
+        let pairing_link = match signed_in {
+            sign_in::SignIn::Closed => {
+                println!("Nobody can sign in here yet, so only the web page itself loads.");
+                None
+            }
+            sign_in::SignIn::Open { pairing_link } => {
+                if let Some(serve_port) = options.tailscale_serve_port {
+                    let host = options.host.as_deref();
+                    tailscale.keep(host, port, serve_port).await;
+                }
+                pairing_link
+            }
+        };
+        let secrets_dir = Path::new(&listen.secrets_dir);
+        let _waking = work_held_webhooks::start(secrets_dir).await?;
+        let _publishing = work_agent_activity::start(secrets_dir, started_at).await?;
+        let _after_the_start = crate::orchestrator_runtime::run::running()
+            .ok()
+            .map(|threads| {
+                (
+                    work_welcome::tell_of_older_threads(&threads, &prepared.lifecycle),
+                    work_welcome::pull_projects(
+                        settings.clone(),
+                        Arc::clone(&prepared.tables),
+                        Arc::clone(&prepared.vcs),
+                    ),
+                    work_keep_awake::start(&threads, &settings, &prepared.tables),
+                )
+            });
+        work_welcome::tell(&options, &settings, &prepared.lifecycle).await?;
+        if let Some(link) = pairing_link.filter(|_| options.opens_browser) {
+            work_welcome::open_browser(&link).await;
         }
         std::future::pending::<anyhow::Result<()>>().await
     };
@@ -380,6 +431,11 @@ type SharedWithThreads = (
     Arc<ThreadCredentials>,
 );
 
+fn resource_monitor(options: &Options) -> ResourceMonitorBinary {
+    let given = options.desktop_bootstrap.as_ref();
+    own_binary(given.and_then(|given| given.resource_monitor.as_deref()))
+}
+
 /// After [`crate::serve`], which makes the services that this takes from it.
 async fn start_providers(
     options: &Options,
@@ -395,6 +451,14 @@ async fn start_providers(
     let ports = crate::preview::port_scanner::rpc::PORT_DISCOVERY.get();
     let chat_gpt = provider_services::own_chat_gpt(&state_dir, &options.local_origin(port))?;
     provider_sign_in::settle_at_end(chat_gpt.clone());
+    let supervisor = resource_monitor(options).resolve();
+    let environment = provider_services::repaired().await?;
+    let environment = supervised(environment, supervisor.as_deref().ok());
+    if let Err(error) = &supervisor
+        && harness_memory_limit_bytes(&environment) > 0
+    {
+        tracing::warn!(%error, "the memory limit of the agents cannot be kept");
+    }
     let inputs = provider_services::Inputs {
         node: Arc::clone(prepared.vcs.node()),
         settings,
@@ -414,7 +478,7 @@ async fn start_providers(
             attachments_dir: text(&state_dir.join("attachments"))?.to_owned(),
             state_dir: text(&state_dir)?.to_owned(),
         },
-        environment: provider_services::repaired().await?,
+        environment,
         home: host_process::home_directory(),
     };
     let started = provider_services::start(inputs, agents).await?;
@@ -429,6 +493,20 @@ fn told<T: Clone + Send + Sync + 'static>(changes: watch::Receiver<T>) -> feeds:
         Some((Value::Null, changes))
     });
     stream::iter([Value::Null]).chain(later).boxed()
+}
+
+/// The encoded `ServerProvider`s.
+fn snapshots_of(providers: Registered) -> crate::guest_share_service::GetProviders {
+    Arc::new(move || {
+        let providers = providers.clone();
+        Box::pin(async move {
+            let Some(providers) = provider_answers::registered(providers).await else {
+                return Vec::new();
+            };
+            let snapshots = providers.registry.get_providers().await;
+            snapshots.iter().map(|snapshot| json!(snapshot)).collect()
+        })
+    })
 }
 
 /// The models of the providers of this server, for its texts.
@@ -464,6 +542,7 @@ async fn own_settings(
     let settings = SettingsService::open(&state_dir, state_dir.join("statev2.sqlite"))?;
     let keybindings = Keybindings::of(state_dir.join("keybindings.json"));
     let (watch, keybindings_watch) = (settings.start().await?, keybindings.start().await?);
+    settings::clients::own(&settings);
     let policy = Arc::clone(&prepared.background);
     let (desktop, following) = desktop::start(options, &settings, policy).await?;
     let watches = [watch, keybindings_watch, following];
@@ -484,6 +563,7 @@ async fn own_settings(
     );
     let of_threads = providers.clone();
     let registered = providers.clone();
+    let of_guests = snapshots_of(providers.clone());
     let told_settings = settings.clone();
     let about_feeds = feeds::answer_here(Box::new(move |feed| match feed["topic"].as_str()? {
         "settings" => Some(settings::answers::changes(&told_settings)),
@@ -543,6 +623,12 @@ async fn own_settings(
         }),
     );
     let secrets_dir = state_dir.join("secrets");
+    crate::http_without_node::guest::open(crate::http_without_node::guest::Sources {
+        settings: Arc::clone(&read_settings),
+        providers: of_guests,
+        secrets: Arc::new(ServerSecretStore::open(&secrets_dir)?),
+        attachments_dir: text(&state_dir.join("attachments"))?.to_owned(),
+    });
     let about_work = work_answers::answer_here(work_answers::Inputs {
         tables: Arc::clone(&prepared.tables),
         secrets: Arc::new(ServerSecretStore::open(&secrets_dir)?),
@@ -712,7 +798,7 @@ async fn prepare_home(
         "collationLocale": facts::collation_locale(),
         "managedPolicy": false,
         "marketplaceLibraryDir": text(&base_dir.join("library"))?,
-        "marketplaceCatalog": null,
+        "marketplaceCatalog": MARKETPLACE_CATALOG.as_slice(),
         "cwd": text(&options.cwd)?,
         "serverSelfUpdate": null,
         "serverFacts": facts::server_facts(options),
@@ -857,6 +943,8 @@ mod tests {
             static_dir,
             mtls: None,
             tailscale_serve_port: None,
+            bootstraps_project: false,
+            opens_browser: false,
             log_level: LevelFilter::WARN,
             desktop_bootstrap: None,
         }

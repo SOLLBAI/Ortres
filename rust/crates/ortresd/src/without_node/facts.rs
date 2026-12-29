@@ -29,6 +29,8 @@ pub fn server_facts(options: &Options) -> Value {
         "tailscaleServePort": options.tailscale_serve_port.unwrap_or(DEFAULT_TAILSCALE_SERVE_PORT),
         // The channel to the desktop app that an update needs is not here.
         "desktopAppUpdate": false,
+        // That browser runs in Node. A desktop app then uses its own.
+        "serverBrowser": false,
         "version": app_version(),
         "architecture": host_process::architecture(),
         "process": {

@@ -148,6 +148,8 @@ mod tests {
             static_dir: None,
             mtls: None,
             tailscale_serve_port: None,
+            bootstraps_project: false,
+            opens_browser: false,
             log_level: tracing::level_filters::LevelFilter::WARN,
             desktop_bootstrap: None,
         };

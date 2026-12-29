@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
-use anyhow::{anyhow, bail};
+use anyhow::{Context as _, anyhow, bail};
 use futures::stream::{self, BoxStream};
 use futures::{FutureExt as _, StreamExt as _};
 use ortres_db::Database;
@@ -16,11 +16,12 @@ use tokio::sync::broadcast::error::RecvError;
 
 use super::provider_answers::Providers;
 use super::session_instances::SessionInstance;
-use super::{linked_thread_changes, needed, text};
+use super::{linked_thread_changes, native_events, needed, text};
 use crate::node_calls::NodeCalls;
 use crate::orchestrator_runtime::node_instances::KnownInstances;
 use crate::orchestrator_runtime::run;
 use crate::orchestrator_runtime::takeover_rpc::{self, Alone};
+use crate::peer::remote_delegation;
 use crate::provider::provider_orchestration_adapter_infrastructure::legacy_subagent_thread_ids;
 use crate::watch_directory_replacements::AbortOnDrop;
 
@@ -37,7 +38,7 @@ pub async fn start(
     node: &NodeCalls,
     providers: &Arc<Providers>,
     alone: Alone,
-) -> anyhow::Result<[AbortOnDrop; 2]> {
+) -> anyhow::Result<Vec<AbortOnDrop>> {
     let missing = needed::missing(node);
     if !missing.is_empty() {
         bail!(
@@ -54,7 +55,15 @@ pub async fn start(
     let linked = linked_thread_changes::follow(&threads);
     let acting = threads.start_reactors().await;
     acting.map_err(|error| anyhow!("the threads run, but nothing acts on them: {error}"))?;
-    Ok([following, linked])
+    let parts = crate::server_get_config::parts().await;
+    let parts = parts.context("the server does not know itself")?;
+    let own = parts.environment().await.context("no environment")?;
+    let id = own["environmentId"].as_str().context("no environment id")?;
+    let delegating = remote_delegation::start(&threads, id.to_owned());
+    if delegating.is_none() {
+        tracing::warn!("no tool can act on a linked environment: its links did not start");
+    }
+    Ok([following, linked].into_iter().chain(delegating).collect())
 }
 
 /// What Node says of its server in `internal.orchestration.begin`.
@@ -81,7 +90,7 @@ async fn server(home: &Home<'_>, database: &Path) -> anyhow::Result<Value> {
             },
             "selfInvocation": { "command": host_process::executable_path() },
             "legacySubagentThreadIds": legacy,
-            "nativeEvents": false,
+            "nativeEvents": native_events::are_logged(),
         },
         "worktreesDir": text(&home.base_dir.join("worktrees"))?,
         "homeDirectory": host_process::home_directory(),

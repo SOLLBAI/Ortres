@@ -1,5 +1,7 @@
 //! The refusals are those of `rust-acp-without-node-golden.ts`.
 
+use futures::future::ready;
+use futures::stream;
 use ortres_provider::provider_acp_registry::server_acp_registry_runtime_coordinator::make;
 use pretty_assertions::assert_eq;
 
@@ -285,4 +287,62 @@ async fn takes_what_the_agents_of_threads_tell() {
         }
     })
     .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn waits_until_the_agent_was_asked_what_it_can_do() {
+    let checking = json!({
+        "message": "Checking ACP authentication, models, and commands in the background...",
+    });
+    let first = json!({ "message": "Checking ACP Registry agent readiness..." });
+    let asked = json!({ "nativeSessions": { "canList": true } });
+    let failed = json!({ "message": "The agent failed" });
+    let now = |snapshot: &Value| ready(snapshot.clone()).boxed();
+    let idle = watch::Sender::new(0);
+    for end in [&asked, &failed] {
+        let changes = stream::iter([checking.clone(), end.clone()]).chain(stream::pending());
+        let known = checked(changes.boxed(), now(&first), idle.subscribe()).await;
+        assert_eq!(known.as_ref(), Some(end));
+        let known = checked(stream::pending().boxed(), now(end), idle.subscribe()).await;
+        assert_eq!(known.as_ref(), Some(end));
+    }
+    let closed = checked(stream::empty().boxed(), now(&checking), idle.subscribe()).await;
+    assert_eq!(closed.as_ref(), Some(&checking));
+    let slow = checked(stream::pending().boxed(), now(&checking), idle.subscribe()).await;
+    assert_eq!(slow, None);
+}
+
+/// A live session that reports its models takes the message away.
+#[tokio::test(start_paused = true)]
+async fn follows_the_probe_and_not_its_message() {
+    let live = json!({ "status": "ready" });
+    let asked = json!({ "nativeSessions": { "canList": true } });
+    let probes = watch::Sender::new(1);
+    let (publish, published) = tokio::sync::mpsc::unbounded_channel();
+    let changes = stream::unfold(published, |mut published| async move {
+        published.recv().await.map(|status| (status, published))
+    });
+    let now = ready(live.clone()).boxed();
+    let known = checked(changes.boxed(), now, probes.subscribe());
+    let ending = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        publish.send(asked.clone()).unwrap();
+        probes.send_replace(0);
+    };
+    let (known, ()) = tokio::join!(known, ending);
+    assert_eq!(known, Some(asked.clone()));
+
+    // More models are still looked for, and what the agent can do is known.
+    let running = watch::Sender::new(1);
+    let now = ready(asked.clone()).boxed();
+    let known = checked(stream::pending().boxed(), now, running.subscribe()).await;
+    assert_eq!(known, Some(asked));
+
+    // The probe found nothing.
+    let ends = watch::Sender::new(1);
+    let now = ready(live.clone()).boxed();
+    let known = checked(stream::pending().boxed(), now, ends.subscribe());
+    let ending = async { ends.send_replace(0) };
+    let (known, _) = tokio::join!(known, ending);
+    assert_eq!(known, Some(live));
 }

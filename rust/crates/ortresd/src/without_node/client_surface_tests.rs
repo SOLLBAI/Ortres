@@ -13,6 +13,7 @@ use super::tests::options;
 use super::*;
 use crate::auth::environment_auth::http_routes;
 use crate::http_without_node::Route;
+use crate::marketplace::catalog::product_template_instructions::MARKETPLACE_CATALOG;
 use crate::peer::rpc::SessionClient;
 use crate::proxy::AppState;
 use crate::rpc_scopes::RPC_REQUIRED_SCOPES;
@@ -23,13 +24,10 @@ use crate::socket::direct::{client_router, is_answered};
 const UNANSWERED_METHODS: &[(&str, &str)] = &[];
 
 const NO_SPEECH: &str = "speech runs in Node's native addon, and its cloud keys are kept with it";
-const NO_GUEST_PAGE: &str =
-    "the pages of a shared thread are not ported, only the making of a link";
 /// Routes that `without_node/web_app.rs` refuses. A `*` stands for the rest of a path.
 const UNANSWERED_ROUTES: &[(&str, &str)] = &[
     ("/api/voice/*", NO_SPEECH),
     ("/ws/voice", NO_SPEECH),
-    ("/api/guest/*", NO_GUEST_PAGE),
     (
         "/api/m3-plugins*",
         "the plugin host runs plugins written for Node",
@@ -301,6 +299,25 @@ async fn ask_everything() {
     let listed: Vec<&str> = UNANSWERED_METHODS.iter().map(|(tag, _)| *tag).collect();
     assert_eq!(unanswered, listed);
 
+    let secret = json!({ "provider": "vault", "reference": "a/b" });
+    let generator = json!({ "kind": "openaiCompatible", "baseUrl": "http://127.0.0.1:1/v1",
+        "apiKey": secret });
+    for (tag, payload) in [
+        ("device.easAccount", json!({ "accessToken": secret })),
+        ("device.simlockIdentity", json!({ "agentToken": secret })),
+        (
+            "server.listTextGeneratorModels",
+            json!({ "id": "draft", "config": generator }),
+        ),
+    ] {
+        let asks = |payload: &Value| json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload });
+        assert!(is_answered(&asks(&payload), &session), "{tag}");
+        assert!(
+            !is_answered(&asks(&json!({ "a": secret })), &session),
+            "{tag}"
+        );
+    }
+
     let opened = crate::open_listeners(&listen, &mut prepared, Arc::clone(&state));
     let port = opened.await.unwrap()[0].port();
     let url = |path: &str| format!("http://127.0.0.1:{port}{path}");
@@ -342,6 +359,13 @@ async fn ask_everything() {
     ] {
         ask(&state, tag, payload).await;
     }
+    let listed = ask(&state, "marketplace.list", json!({})).await;
+    let items = listed["value"]["items"].as_array().map(Vec::len);
+    assert_eq!(items, Some(MARKETPLACE_CATALOG.len()), "{listed}");
+    // One that this build does not know is dropped, as in Node.
+    let unknown = json!({ "patch": { "aSettingOfANewerBuild": true }, "x": 1 });
+    let updated = ask(&state, "server.updateSettings", unknown).await;
+    assert_eq!(updated["_tag"], "Success", "{updated}");
     let stop = ask(
         &state,
         "server.getThreadInferenceStop",
