@@ -5,7 +5,7 @@
 //! A thread of its own redacts and writes, so the server never waits for the disk: lines that do
 //! not fit in the queue are dropped and counted.
 
-mod redaction;
+pub(crate) mod redaction;
 
 use std::fmt;
 use std::fs::{File, OpenOptions};

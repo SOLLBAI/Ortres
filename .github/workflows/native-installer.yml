@@ -12,12 +12,16 @@ on:
         description: Version in the installer, for example 0.0.1-test.1
         type: string
         default: 0.0.1-test.1
+      without_node:
+        description: Leave the Node server out, so that ortresd runs alone
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: native-installer-${{ github.ref }}
+  group: native-installer-${{ github.ref }}-${{ inputs.without_node }}
   cancel-in-progress: true
 
 jobs:
@@ -103,22 +107,31 @@ jobs:
         run: vp run --filter ortres build
 
       - name: Build the server's executable
+        if: ${{ !inputs.without_node }}
         run: node apps/server/scripts/cli.ts build-exe --verbose
 
+      - name: Build the native helpers
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --manifest-path native/agent-host/Cargo.toml
+          cargo build --locked --release --manifest-path native/acp-mcp-bridge/Cargo.toml
+          mkdir -p "$RUNNER_TEMP/helpers"
+          cp native/agent-host/target/release/m3-agent-host.exe native/acp-mcp-bridge/target/release/t3-acp-mcp-bridge.exe "$RUNNER_TEMP/helpers/"
+
       - name: Build the server's native helpers
+        if: ${{ !inputs.without_node }}
         shell: bash
         run: |
           set -euo pipefail
           cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml
           cargo build --locked --release --manifest-path native/sqlite-worker/Cargo.toml
-          cargo build --locked --release --manifest-path native/agent-host/Cargo.toml
-          cargo build --locked --release --manifest-path native/acp-mcp-bridge/Cargo.toml
-          mkdir -p "$RUNNER_TEMP/resource-monitor/win32-x64" "$RUNNER_TEMP/sqlite-worker/win32-x64" "$RUNNER_TEMP/helpers"
-          cp native/agent-host/target/release/m3-agent-host.exe native/acp-mcp-bridge/target/release/t3-acp-mcp-bridge.exe "$RUNNER_TEMP/helpers/"
+          mkdir -p "$RUNNER_TEMP/resource-monitor/win32-x64" "$RUNNER_TEMP/sqlite-worker/win32-x64"
           cp native/resource-monitor/target/release/t3-resource-monitor.exe "$RUNNER_TEMP/resource-monitor/win32-x64/"
           cp native/sqlite-worker/target/release/ortres_sqlite_worker.dll "$RUNNER_TEMP/sqlite-worker/win32-x64/ortres_sqlite_worker.node"
 
       - name: Pack the server
+        if: ${{ !inputs.without_node }}
         shell: pwsh
         run: |
           node scripts/build-cli-archive.ts --platform win --arch x64 --version $env:VERSION `
@@ -136,17 +149,20 @@ jobs:
           path: ${{ runner.temp }}/rust
 
       - name: Build the installer
+        env:
+          SERVER: >-
+            ${{ inputs.without_node && '--web-app-dir=apps/server/dist/client' ||
+            format('--server-dir={0}/server/t3-{1}-win32-x64', runner.temp, inputs.version) }}
         shell: pwsh
         run: >-
           node scripts/build-native-installer.ts --build-version $env:VERSION --arch x64
           --desktop-dir "$env:RUNNER_TEMP/rust" --ortresd "$env:RUNNER_TEMP/rust/ortresd.exe"
-          --server-dir "$env:RUNNER_TEMP/server/t3-$env:VERSION-win32-x64"
-          --helpers-dir "$env:RUNNER_TEMP/helpers"
+          "$env:SERVER" --helpers-dir "$env:RUNNER_TEMP/helpers"
 
       - name: Upload the installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: native-installer-${{ inputs.version }}
+          name: native-installer-${{ inputs.version }}${{ inputs.without_node && '-without-node' || '' }}
           path: release/native/*.exe
           if-no-files-found: error
           compression-level: 0

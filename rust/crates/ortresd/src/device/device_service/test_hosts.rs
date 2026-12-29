@@ -234,6 +234,7 @@ pub fn settings_input(
         launchers: None,
         eas_account: None,
         simlock_identity: None,
+        is_without_node: false,
     }
 }
 
@@ -264,6 +265,7 @@ pub struct Options {
     pub install_tool: Option<InstallTool>,
     pub ends_devices: bool,
     pub routes_streams: bool,
+    pub is_without_node: bool,
     /// What agent-device answers a close with.
     pub on_close: Option<Arc<dyn Fn() -> BoxFuture<'static, &'static str> + Send + Sync>>,
     pub on_platform_availability: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -296,6 +298,8 @@ pub struct Fake {
     pub android_available: AtomicBool,
     pub ios_available: AtomicBool,
     pub encoder_result: Mutex<Command>,
+    /// Each command that `encoder_result` answered, with its first argument.
+    pub encoder_commands: Mutex<Vec<(String, String)>>,
     pub screenshot_body: Mutex<Vec<u8>>,
     /// The hub does not answer listings: they end as after its 40 seconds, without the wait.
     pub listing_hangs: AtomicBool,
@@ -339,7 +343,12 @@ impl Fake {
                         output(0, &format!("List of devices attached\n{listed}"), "")
                     })
                 }
-                _ => fake.encoder_result.lock().unwrap().clone(),
+                _ => {
+                    let first = args.first().cloned().unwrap_or_default();
+                    let mut asked = fake.encoder_commands.lock().unwrap();
+                    asked.push((command.to_owned(), first));
+                    fake.encoder_result.lock().unwrap().clone()
+                }
             },
         )
     }
@@ -608,6 +617,7 @@ pub async fn fixture(mut options: Options) -> (DeviceServiceWithHosts, Arc<Fake>
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let agent_url = format!("http://{}", listener.local_addr().unwrap());
     let install_tool = options.install_tool.take();
+    let is_without_node = options.is_without_node;
     let settings = json!({
         "enableDeviceSupport": false,
         "enableAgentDeviceAccess": false,
@@ -625,6 +635,7 @@ pub async fn fixture(mut options: Options) -> (DeviceServiceWithHosts, Arc<Fake>
         android_available: AtomicBool::new(true),
         ios_available: AtomicBool::new(true),
         encoder_result: Mutex::new(output(0, " V....D libx264", "")),
+        encoder_commands: Mutex::default(),
         screenshot_body: Mutex::new(minimal_png()),
         listing_hangs: AtomicBool::new(false),
         booted: AtomicBool::new(false),
@@ -646,6 +657,7 @@ pub async fn fixture(mut options: Options) -> (DeviceServiceWithHosts, Arc<Fake>
     let input = MakeWithHostsInput {
         configure_agent: Some(configure_agent),
         install_tool,
+        is_without_node,
         ..settings_input(&fake.settings, [fake.host()])
     };
     (DeviceServiceWithHosts::make(input).await.unwrap(), fake)

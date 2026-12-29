@@ -1,0 +1,1137 @@
+[
+  {
+    "name": "links of one thread",
+    "events": [
+      {
+        "event": {
+          "type": "thread.metadata-updated",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:00.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "p",
+            "title": "Unlinked rename",
+            "lineage": {
+              "rootThreadId": "a"
+            },
+            "archivedAt": null,
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:00.000Z"
+          }
+        },
+        "change": "changed"
+      },
+      {
+        "event": {
+          "type": "thread.pull-request-synced",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:00.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "p",
+            "title": "a",
+            "lineage": {
+              "rootThreadId": "a"
+            },
+            "archivedAt": null,
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:00.000Z",
+            "pullRequests": [
+              {
+                "host": "github.com",
+                "repository": "acme/web",
+                "number": 7,
+                "url": "https://github.com/acme/web/pull/7",
+                "source": "agent"
+              }
+            ]
+          }
+        },
+        "change": "changed"
+      },
+      {
+        "event": {
+          "type": "thread.pull-request-synced",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:00.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "p",
+            "title": "a",
+            "lineage": {
+              "rootThreadId": "a"
+            },
+            "archivedAt": null,
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:00.000Z",
+            "pullRequests": [
+              {
+                "host": "github.com",
+                "repository": "acme/web",
+                "number": 7,
+                "url": "https://github.com/acme/web/pull/7",
+                "source": "agent",
+                "watch": {
+                  "since": "2026-11-12T00:00:00.000Z"
+                }
+              }
+            ]
+          }
+        },
+        "change": null
+      },
+      {
+        "event": {
+          "type": "thread.visited",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:00.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "p",
+            "title": "a",
+            "lineage": {
+              "rootThreadId": "a"
+            },
+            "archivedAt": null,
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:00.000Z",
+            "pullRequests": [
+              {
+                "host": "github.com",
+                "repository": "acme/web",
+                "number": 7,
+                "url": "https://github.com/acme/web/pull/7",
+                "source": "agent"
+              }
+            ]
+          }
+        },
+        "change": null
+      },
+      {
+        "event": {
+          "type": "thread.pinned",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:00.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "p",
+            "title": "a",
+            "lineage": {
+              "rootThreadId": "a"
+            },
+            "archivedAt": null,
+            "settledOverride": null,
+            "settledAt": "2026-11-12T00:00:00.000Z",
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:00.000Z",
+            "pullRequests": [
+              {
+                "host": "github.com",
+                "repository": "acme/web",
+                "number": 7,
+                "url": "https://github.com/acme/web/pull/7",
+                "source": "agent"
+              }
+            ]
+          }
+        },
+        "change": "changed"
+      },
+      {
+        "event": {
+          "type": "thread.settled",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:00.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "p",
+            "title": "a",
+            "lineage": {
+              "rootThreadId": "a"
+            },
+            "archivedAt": null,
+            "settledOverride": "settled",
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:00.000Z",
+            "pullRequests": [
+              {
+                "host": "github.com",
+                "repository": "acme/web",
+                "number": 7,
+                "url": "https://github.com/acme/web/pull/7",
+                "source": "agent"
+              }
+            ]
+          }
+        },
+        "change": null
+      },
+      {
+        "event": {
+          "type": "thread.unsettled",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:00.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "p",
+            "title": "a",
+            "lineage": {
+              "rootThreadId": "a"
+            },
+            "archivedAt": null,
+            "settledOverride": "active",
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:00.000Z",
+            "pullRequests": [
+              {
+                "host": "github.com",
+                "repository": "acme/web",
+                "number": 7,
+                "url": "https://github.com/acme/web/pull/7",
+                "source": "agent"
+              }
+            ]
+          }
+        },
+        "change": "changed"
+      },
+      {
+        "event": {
+          "type": "thread.pull-request-link-updated",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:01.000Z",
+          "payload": {
+            "host": "github.com",
+            "repository": "acme/web",
+            "number": 7,
+            "url": "https://github.com/acme/web/pull/7",
+            "source": "agent"
+          }
+        },
+        "change": null
+      },
+      {
+        "event": {
+          "type": "thread.metadata-updated",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:00.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "p",
+            "title": "Renamed",
+            "lineage": {
+              "rootThreadId": "a"
+            },
+            "archivedAt": null,
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:00.000Z",
+            "pullRequests": [
+              {
+                "host": "github.com",
+                "repository": "acme/web",
+                "number": 7,
+                "url": "https://github.com/acme/web/pull/7",
+                "source": "agent"
+              }
+            ]
+          }
+        },
+        "change": "changed"
+      },
+      {
+        "event": {
+          "type": "thread.moved",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:00.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "q",
+            "title": "Renamed",
+            "lineage": {
+              "rootThreadId": "a"
+            },
+            "archivedAt": null,
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:00.000Z",
+            "pullRequests": [
+              {
+                "host": "github.com",
+                "repository": "acme/web",
+                "number": 7,
+                "url": "https://github.com/acme/web/pull/7",
+                "source": "agent"
+              }
+            ]
+          }
+        },
+        "change": "changed"
+      },
+      {
+        "event": {
+          "type": "thread.archived",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:00.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "q",
+            "title": "Renamed",
+            "lineage": {
+              "rootThreadId": "a"
+            },
+            "archivedAt": "2026-11-12T00:00:01.000Z",
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:00.000Z",
+            "pullRequests": [
+              {
+                "host": "github.com",
+                "repository": "acme/web",
+                "number": 7,
+                "url": "https://github.com/acme/web/pull/7",
+                "source": "agent"
+              }
+            ]
+          }
+        },
+        "change": "changed"
+      },
+      {
+        "event": {
+          "type": "thread.pull-request-synced",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:00.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "p",
+            "title": "a",
+            "lineage": {
+              "rootThreadId": "a"
+            },
+            "archivedAt": "2026-11-12T00:00:01.000Z",
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:00.000Z",
+            "pullRequests": [
+              {
+                "host": "github.com",
+                "repository": "acme/web",
+                "number": 7,
+                "url": "https://github.com/acme/web/pull/7",
+                "source": "stack-dismissed"
+              }
+            ]
+          }
+        },
+        "change": "changed"
+      },
+      {
+        "event": {
+          "type": "thread.deleted",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:00.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "p",
+            "title": "a",
+            "lineage": {
+              "rootThreadId": "a"
+            },
+            "archivedAt": null,
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": "2026-11-12T00:00:01.000Z",
+            "updatedAt": "2026-11-12T00:00:00.000Z",
+            "pullRequests": []
+          }
+        },
+        "change": null
+      },
+      {
+        "event": {
+          "type": "thread.visited",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:01.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "p",
+            "title": "a",
+            "lineage": {
+              "rootThreadId": "a"
+            },
+            "archivedAt": null,
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:01.000Z"
+          }
+        },
+        "change": "changed"
+      }
+    ]
+  },
+  {
+    "name": "names of the same pull request",
+    "events": [
+      {
+        "event": {
+          "type": "thread.pull-request-synced",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:00.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "p",
+            "title": "a",
+            "lineage": {
+              "rootThreadId": "a"
+            },
+            "archivedAt": null,
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:00.000Z",
+            "pullRequests": [
+              {
+                "host": "github.com",
+                "repository": "acme/web",
+                "number": 7,
+                "url": "https://github.com/acme/web/pull/7",
+                "source": "agent"
+              }
+            ]
+          }
+        },
+        "change": "changed"
+      },
+      {
+        "event": {
+          "type": "thread.pull-request-synced",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:00.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "p",
+            "title": "a",
+            "lineage": {
+              "rootThreadId": "a"
+            },
+            "archivedAt": null,
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:00.000Z",
+            "pullRequests": [
+              {
+                "host": "GitHub.com ",
+                "repository": "Acme/Web",
+                "number": 7,
+                "url": "https://github.com/acme/web/pull/7",
+                "source": "agent"
+              }
+            ]
+          }
+        },
+        "change": null
+      },
+      {
+        "event": {
+          "type": "thread.pull-request-synced",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:00.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "p",
+            "title": "a",
+            "lineage": {
+              "rootThreadId": "a"
+            },
+            "archivedAt": null,
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:00.000Z",
+            "pullRequests": [
+              {
+                "host": "github.com",
+                "repository": "acme/web",
+                "number": 8,
+                "url": "https://github.com/acme/web/pull/7",
+                "source": "agent"
+              },
+              {
+                "host": "github.com",
+                "repository": "acme/web",
+                "number": 7,
+                "url": "https://github.com/acme/web/pull/7",
+                "source": "agent"
+              }
+            ]
+          }
+        },
+        "change": "changed"
+      },
+      {
+        "event": {
+          "type": "thread.pull-request-synced",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:00.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "p",
+            "title": "a",
+            "lineage": {
+              "rootThreadId": "a"
+            },
+            "archivedAt": null,
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:00.000Z",
+            "pullRequests": [
+              {
+                "host": "github.com",
+                "repository": "acme/web",
+                "number": 7,
+                "url": "https://github.com/acme/web/pull/7",
+                "source": "agent"
+              },
+              {
+                "host": "github.com",
+                "repository": "acme/web",
+                "number": 8,
+                "url": "https://github.com/acme/web/pull/7",
+                "source": "agent"
+              }
+            ]
+          }
+        },
+        "change": null
+      },
+      {
+        "event": {
+          "type": "thread.pull-request-synced",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:00.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "p",
+            "title": "a",
+            "lineage": {
+              "rootThreadId": "a"
+            },
+            "archivedAt": null,
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:00.000Z",
+            "pullRequests": [
+              {
+                "host": "github.com",
+                "repository": "acme/web",
+                "number": 10,
+                "url": "https://github.com/acme/web/pull/7",
+                "source": "agent"
+              },
+              {
+                "host": "github.com",
+                "repository": "acme/web",
+                "number": 9,
+                "url": "https://github.com/acme/web/pull/7",
+                "source": "agent"
+              }
+            ]
+          }
+        },
+        "change": "changed"
+      }
+    ]
+  },
+  {
+    "name": "issues",
+    "events": [
+      {
+        "event": {
+          "type": "thread.created",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:00.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "p",
+            "title": "a",
+            "lineage": {
+              "rootThreadId": "a"
+            },
+            "archivedAt": null,
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:00.000Z"
+          }
+        },
+        "change": null
+      },
+      {
+        "event": {
+          "type": "thread.issue-synced",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:00.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "p",
+            "title": "a",
+            "lineage": {
+              "rootThreadId": "a"
+            },
+            "archivedAt": null,
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:00.000Z",
+            "issues": [
+              {
+                "tracker": "linear",
+                "host": "linear.app",
+                "scope": "eng",
+                "key": "ENG-7"
+              }
+            ]
+          }
+        },
+        "change": "changed"
+      },
+      {
+        "event": {
+          "type": "thread.issue-synced",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:00.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "p",
+            "title": "a",
+            "lineage": {
+              "rootThreadId": "a"
+            },
+            "archivedAt": null,
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:00.000Z",
+            "issues": [
+              {
+                "tracker": "linear",
+                "host": " Linear.App",
+                "scope": "ENG",
+                "key": "ENG-7"
+              }
+            ]
+          }
+        },
+        "change": null
+      },
+      {
+        "event": {
+          "type": "thread.issue-synced",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:00.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "p",
+            "title": "a",
+            "lineage": {
+              "rootThreadId": "a"
+            },
+            "archivedAt": null,
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:00.000Z",
+            "issues": [
+              {
+                "tracker": "linear",
+                "host": "linear.app",
+                "scope": "eng",
+                "key": "eng-7"
+              }
+            ]
+          }
+        },
+        "change": "changed"
+      },
+      {
+        "event": {
+          "type": "thread.issue-synced",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:00.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "p",
+            "title": "a",
+            "lineage": {
+              "rootThreadId": "a"
+            },
+            "archivedAt": null,
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:00.000Z",
+            "issues": []
+          }
+        },
+        "change": "changed"
+      }
+    ]
+  },
+  {
+    "name": "a new thread",
+    "events": [
+      {
+        "event": {
+          "type": "thread.created",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:00.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "p",
+            "title": "New",
+            "lineage": {
+              "rootThreadId": "a"
+            },
+            "archivedAt": null,
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:00.000Z"
+          }
+        },
+        "change": null
+      },
+      {
+        "event": {
+          "type": "message.updated",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:03.000Z",
+          "payload": {
+            "id": "m"
+          }
+        },
+        "change": null
+      },
+      {
+        "event": {
+          "type": "thread.created",
+          "threadId": "b",
+          "occurredAt": "2026-11-12T00:00:00.000Z",
+          "payload": {
+            "id": "b",
+            "projectId": "p",
+            "title": "b",
+            "lineage": {
+              "rootThreadId": "b"
+            },
+            "archivedAt": null,
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:00.000Z",
+            "pullRequests": [
+              {
+                "host": "github.com",
+                "repository": "acme/web",
+                "number": 7,
+                "url": "https://github.com/acme/web/pull/7",
+                "source": "agent"
+              }
+            ]
+          }
+        },
+        "change": "changed"
+      },
+      {
+        "event": {
+          "type": "message.updated",
+          "threadId": "b",
+          "occurredAt": "2026-11-12T00:00:00.000Z",
+          "payload": {
+            "id": "m"
+          }
+        },
+        "change": null
+      },
+      {
+        "event": {
+          "type": "message.updated",
+          "threadId": "b",
+          "occurredAt": "2026-11-12T00:00:01.000Z",
+          "payload": {
+            "id": "m"
+          }
+        },
+        "change": "reordered"
+      }
+    ]
+  },
+  {
+    "name": "a deleted thread",
+    "events": [
+      {
+        "event": {
+          "type": "thread.deleted",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:00.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "p",
+            "title": "a",
+            "lineage": {
+              "rootThreadId": "a"
+            },
+            "archivedAt": null,
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": "2026-11-12T00:00:00.000Z",
+            "updatedAt": "2026-11-12T00:00:00.000Z"
+          }
+        },
+        "change": "changed"
+      },
+      {
+        "event": {
+          "type": "message.updated",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:01.000Z",
+          "payload": {
+            "id": "m"
+          }
+        },
+        "change": "reordered"
+      },
+      {
+        "event": {
+          "type": "thread.visited",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:01.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "p",
+            "title": "a",
+            "lineage": {
+              "rootThreadId": "a"
+            },
+            "archivedAt": null,
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:01.000Z"
+          }
+        },
+        "change": "changed"
+      }
+    ]
+  },
+  {
+    "name": "a side chat",
+    "events": [
+      {
+        "event": {
+          "type": "thread.visited",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:00.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "p",
+            "title": "a",
+            "lineage": {
+              "sideChat": true
+            },
+            "archivedAt": null,
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:00.000Z",
+            "pullRequests": [
+              {
+                "host": "github.com",
+                "repository": "acme/web",
+                "number": 7,
+                "url": "https://github.com/acme/web/pull/7",
+                "source": "agent"
+              }
+            ]
+          }
+        },
+        "change": "changed"
+      },
+      {
+        "event": {
+          "type": "thread.visited",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:01.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "p",
+            "title": "a",
+            "lineage": {
+              "sideChat": false
+            },
+            "archivedAt": null,
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:01.000Z",
+            "pullRequests": [
+              {
+                "host": "github.com",
+                "repository": "acme/web",
+                "number": 7,
+                "url": "https://github.com/acme/web/pull/7",
+                "source": "agent"
+              }
+            ]
+          }
+        },
+        "change": "changed"
+      }
+    ]
+  },
+  {
+    "name": "order",
+    "events": [
+      {
+        "event": {
+          "type": "thread.pull-request-synced",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:01.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "p",
+            "title": "a",
+            "lineage": {
+              "rootThreadId": "a"
+            },
+            "archivedAt": null,
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:01.000Z",
+            "pullRequests": [
+              {
+                "host": "github.com",
+                "repository": "acme/web",
+                "number": 7,
+                "url": "https://github.com/acme/web/pull/7",
+                "source": "agent"
+              }
+            ]
+          }
+        },
+        "change": "changed"
+      },
+      {
+        "event": {
+          "type": "thread.pull-request-synced",
+          "threadId": "b",
+          "occurredAt": "2026-11-12T00:00:02.000Z",
+          "payload": {
+            "id": "b",
+            "projectId": "p",
+            "title": "b",
+            "lineage": {
+              "rootThreadId": "b"
+            },
+            "archivedAt": null,
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:02.000Z",
+            "pullRequests": [
+              {
+                "host": "github.com",
+                "repository": "acme/web",
+                "number": 7,
+                "url": "https://github.com/acme/web/pull/7",
+                "source": "agent"
+              }
+            ]
+          }
+        },
+        "change": "changed"
+      },
+      {
+        "event": {
+          "type": "thread.pinned",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:03.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "p",
+            "title": "a",
+            "lineage": {
+              "rootThreadId": "a"
+            },
+            "archivedAt": null,
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:03.000Z",
+            "pullRequests": [
+              {
+                "host": "github.com",
+                "repository": "acme/web",
+                "number": 7,
+                "url": "https://github.com/acme/web/pull/7",
+                "source": "agent"
+              }
+            ]
+          }
+        },
+        "change": "reordered"
+      },
+      {
+        "event": {
+          "type": "message.updated",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:04.000Z",
+          "payload": {
+            "id": "m"
+          }
+        },
+        "change": "reordered"
+      },
+      {
+        "event": {
+          "type": "message.updated",
+          "threadId": "b",
+          "occurredAt": "2026-11-12T00:00:05.000Z",
+          "payload": {
+            "id": "m"
+          }
+        },
+        "change": "reordered"
+      },
+      {
+        "event": {
+          "type": "message.updated",
+          "threadId": "b",
+          "occurredAt": "2026-11-12T00:00:05.000Z",
+          "payload": {
+            "id": "m"
+          }
+        },
+        "change": null
+      },
+      {
+        "event": {
+          "type": "message.updated",
+          "threadId": "b",
+          "occurredAt": "2026-11-12T00:00:04.000Z",
+          "payload": {
+            "id": "m"
+          }
+        },
+        "change": null
+      },
+      {
+        "event": {
+          "type": "thread.pull-request-synced",
+          "threadId": "unlinked",
+          "occurredAt": "2026-11-12T00:00:05.000Z",
+          "payload": {
+            "id": "unlinked",
+            "projectId": "p",
+            "title": "unlinked",
+            "lineage": {
+              "rootThreadId": "unlinked"
+            },
+            "archivedAt": null,
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:05.000Z"
+          }
+        },
+        "change": "changed"
+      },
+      {
+        "event": {
+          "type": "message.updated",
+          "threadId": "unlinked",
+          "occurredAt": "2026-11-12T00:00:06.000Z",
+          "payload": {
+            "id": "m"
+          }
+        },
+        "change": null
+      },
+      {
+        "event": {
+          "type": "message.updated",
+          "threadId": "persisted",
+          "occurredAt": "2026-11-12T00:00:06.000Z",
+          "payload": {
+            "id": "m"
+          }
+        },
+        "change": "reordered"
+      },
+      {
+        "event": {
+          "type": "message.updated",
+          "threadId": "persisted",
+          "occurredAt": "2026-11-12T00:00:06.000Z",
+          "payload": {
+            "id": "m"
+          }
+        },
+        "change": "reordered"
+      },
+      {
+        "event": {
+          "type": "thread.pull-request-synced",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:06.000Z",
+          "payload": {
+            "id": "a",
+            "projectId": "p",
+            "title": "a",
+            "lineage": {
+              "rootThreadId": "a"
+            },
+            "archivedAt": null,
+            "settledOverride": null,
+            "settledAt": null,
+            "deletedAt": null,
+            "updatedAt": "2026-11-12T00:00:06.000Z"
+          }
+        },
+        "change": "changed"
+      },
+      {
+        "event": {
+          "type": "message.updated",
+          "threadId": "a",
+          "occurredAt": "2026-11-12T00:00:07.000Z",
+          "payload": {
+            "id": "m"
+          }
+        },
+        "change": null
+      }
+    ]
+  }
+]

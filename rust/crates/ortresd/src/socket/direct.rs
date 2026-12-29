@@ -14,7 +14,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::request::Parts;
-use axum::http::{HeaderValue, Response, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Response, StatusCode, header};
 use futures::{FutureExt as _, Sink, Stream};
 use ortres_protocol::frame::{FRAME_PARTS_QUERY_PARAM, decode_frame};
 use ortres_protocol::message::error_defect;
@@ -45,9 +45,11 @@ use crate::proxy::{AppState, status};
 use crate::request_url::request_url;
 use crate::rpc_call_scopes::required_scopes;
 use crate::rpc_log::{self, Outcome};
+use crate::server_get_thread_inference_stop;
 use crate::server_settings::SettingsClient;
 use crate::socket_e2ee::{self, ClientSocket, MAX_FRAME_BYTES, ServerIdentity, text_of};
 use crate::vcs_branch::{self, VcsState};
+use crate::without_node::inference_access::STOPS;
 
 /// `SOCKET_HEARTBEAT_INTERVAL`.
 const HEARTBEAT: Duration = Duration::from_secs(20);
@@ -81,12 +83,16 @@ pub fn client_router(
     inference_stop(refresh_branch(router, client, state.vcs.clone()), client)
 }
 
-/// Only the inference gateway stops a run, and there is none without Node (`inference_links.rs`).
+/// Beside Node its gateway stops the replies, and only it knows which.
 fn inference_stop(router: Router, client: &SessionClient) -> Router {
     let scopes = Arc::clone(&client.scopes);
-    router.unary(INFERENCE_STOP, move |_, _| {
+    router.unary(INFERENCE_STOP, move |payload, _| {
         let allowed = methods::require_scope(&scopes, "orchestration:read");
-        std::future::ready(allowed.map(|()| json!({ "stop": null }))).boxed()
+        async move {
+            allowed?;
+            Ok(server_get_thread_inference_stop::handler(&payload, &STOPS).await)
+        }
+        .boxed()
     })
 }
 
@@ -175,7 +181,7 @@ fn refuse(code: StatusCode, body: &Value) -> Refusal {
     Box::new(response)
 }
 
-fn refused_credential(error: &AuthenticateError) -> Refusal {
+pub fn refused_credential(error: &AuthenticateError) -> Refusal {
     let trace_id = uuid::Uuid::new_v4().simple().to_string();
     match error {
         AuthenticateError::Credential(error) => {
@@ -201,6 +207,19 @@ fn refused_credential(error: &AuthenticateError) -> Refusal {
             });
             refuse(StatusCode::INTERNAL_SERVER_ERROR, &body)
         }
+    }
+}
+
+/// The first protocol that a client offers, which Node's sockets settle on.
+pub fn choose_protocol(headers: &HeaderMap, upgrade: WebSocketUpgrade) -> WebSocketUpgrade {
+    let offered = headers.get(header::SEC_WEBSOCKET_PROTOCOL);
+    let first = offered
+        .and_then(|offered| offered.to_str().ok()?.split(',').next())
+        .map(|first| first.trim().to_owned())
+        .filter(|first| !first.is_empty());
+    match first {
+        Some(first) => upgrade.protocols([first]),
+        None => upgrade,
     }
 }
 
@@ -344,16 +363,7 @@ impl Admitted {
         router: Router,
     ) -> Response<Body> {
         let connected = Connected::count(self.auth.clone(), self.session_id.clone()).await;
-        let offered = parts.headers.get(header::SEC_WEBSOCKET_PROTOCOL);
-        let first = offered
-            .and_then(|offered| offered.to_str().ok()?.split(',').next())
-            .map(|first| first.trim().to_owned())
-            .filter(|first| !first.is_empty());
-        let upgrade = match first {
-            Some(first) => upgrade.protocols([first]),
-            None => upgrade,
-        };
-        upgrade
+        choose_protocol(&parts.headers, upgrade)
             .max_message_size(MAX_FRAME_BYTES)
             .max_frame_size(MAX_FRAME_BYTES)
             .on_upgrade(move |socket| async move {

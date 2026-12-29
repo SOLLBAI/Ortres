@@ -25,6 +25,8 @@ const OPEN_TTL: Duration = Duration::from_secs(60);
 const NO_OPEN_TTL: Duration = Duration::from_secs(5 * 60);
 const FIRST_FAILURE_TTL: Duration = Duration::from_secs(20);
 const MAX_FAILURE_TTL: Duration = Duration::from_secs(15 * 60);
+/// `PR_LOOKUP_GIT_STATE_TTL`.
+const GIT_STATE_TTL: Duration = Duration::from_secs(5 * 60);
 const CAPACITY: usize = 2048;
 /// What a follower that falls behind still gets.
 const CHANGES: usize = 64;
@@ -86,8 +88,30 @@ impl LastKnown {
     }
 }
 
+/// What Git said of a branch, which every sweep would read again otherwise.
+#[derive(Clone)]
+pub struct GitState {
+    read_at: Instant,
+    /// `None` without any remote.
+    pub asked: Option<Asked>,
+    /// The repositories behind `remote`.
+    pub keys: Option<(Option<String>, RepositoryKeys)>,
+}
+
+impl GitState {
+    pub fn of(asked: Option<Asked>) -> Self {
+        Self {
+            read_at: Instant::now(),
+            asked,
+            keys: None,
+        }
+    }
+}
+
 #[derive(Default)]
 struct State {
+    /// `prLookupGitStateByKey`, by folder and branch.
+    git: IndexMap<(String, String), GitState>,
     epochs: IndexMap<String, u64>,
     kept: IndexMap<Key, Kept>,
     failures: IndexMap<Key, u32>,
@@ -158,7 +182,34 @@ impl PullRequestStatuses {
     /// `invalidateStatus`: the next status of `cwd` asks the host again.
     pub async fn forget(&self, cwd: &str) {
         let cwd = real_path(cwd).await;
-        *self.state().epochs.entry(cwd).or_default() += 1;
+        let mut state = self.state();
+        state.git.retain(|(of, _), _| *of != cwd);
+        *state.epochs.entry(cwd).or_default() += 1;
+    }
+
+    /// Counted up by [`Self::forget`].
+    pub fn epoch(&self, cwd: &str) -> u64 {
+        self.state().epochs.get(cwd).copied().unwrap_or(0)
+    }
+
+    /// What Git said of the branch in the last minutes.
+    pub fn git_state(&self, cwd: &str, branch: &str) -> Option<GitState> {
+        let state = self.state();
+        let known = state.git.get(&(cwd.to_owned(), branch.to_owned()))?;
+        (known.read_at.elapsed() < GIT_STATE_TTL).then(|| known.clone())
+    }
+
+    /// `epoch` is that of before Git was read. What was read before a [`Self::forget`], or before
+    /// what is known by now, does not count.
+    pub fn keep_git_state(&self, cwd: &str, branch: &str, epoch: u64, read: GitState) {
+        let mut state = self.state();
+        let key = (cwd.to_owned(), branch.to_owned());
+        let is_older = (state.git.get(&key)).is_some_and(|known| known.read_at > read.read_at);
+        if is_older || state.epochs.get(cwd).copied().unwrap_or(0) != epoch {
+            return;
+        }
+        state.git.shift_remove(&key);
+        put(&mut state.git, key, read);
     }
 
     /// The pull requests whose state a lookup found changed, from now on.
@@ -239,7 +290,7 @@ impl PullRequestStatuses {
         refresh: Refresh,
     ) -> Looked {
         let cwd = checkout.git.cwd.clone();
-        let epoch = self.state().epochs.get(&cwd).copied().unwrap_or(0);
+        let epoch = self.epoch(&cwd);
         let key = Key {
             cwd,
             asked: asked.clone(),

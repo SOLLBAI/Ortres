@@ -114,10 +114,20 @@ impl Home {
         managed_policy: bool,
         variables: &'static [(&str, &str)],
     ) -> ServerListTextGeneratorModels {
+        self.service_of(managed_policy, false, variables)
+    }
+
+    fn service_of(
+        &self,
+        managed_policy: bool,
+        is_alone: bool,
+        variables: &'static [(&str, &str)],
+    ) -> ServerListTextGeneratorModels {
         ServerListTextGeneratorModels::new(
             self.folder.path().join("settings.json"),
             self.folder.path().join("secrets"),
             managed_policy,
+            is_alone,
             move |name| {
                 let found = variables.iter().find(|(variable, _)| *variable == name);
                 found.map(|(_, value)| (*value).to_owned())
@@ -232,6 +242,32 @@ fn leaves_inputs_it_does_not_decode_to_node() {
 }
 
 #[tokio::test]
+async fn answers_with_more_authorities_and_wherever_there_is_no_node_server() {
+    let (address, seen) = fake_api().await;
+    let draft = json!({ "id": "draft", "config": {
+        "kind": "openaiCompatible",
+        "baseUrl": format!("http://{address}/v1"),
+        "apiKey": "golden-key",
+    } });
+    let home = Home::new(NOTHING_SAVED);
+    for (is_alone, variables) in [
+        (false, &[("NODE_EXTRA_CA_CERTS", "/company.pem")][..]),
+        (true, &[("NODE_TLS_REJECT_UNAUTHORIZED", "0")][..]),
+        (true, &[("NODE_OPTIONS", "--use-system-ca")][..]),
+    ] {
+        let service = home.service_of(false, is_alone, variables);
+        let answer = service.handle(&draft).await;
+        assert!(answer.is_ok(), "{variables:?}: {answer:?}");
+    }
+    assert_eq!(seen.lock().expect("log").len(), 3);
+    let managed = home.service_of(true, true, &[]);
+    assert_eq!(
+        managed.handle(&draft).await,
+        Err(hand_back_because(HandBack::Unsupported))
+    );
+}
+
+#[tokio::test]
 async fn hands_back_what_only_node_can_answer() {
     let (address, seen) = fake_api().await;
     let draft = |api_key: &str| {
@@ -252,7 +288,7 @@ async fn hands_back_what_only_node_can_answer() {
         HandBack::Unsupported,
     );
     for variables in [
-        &[("NODE_EXTRA_CA_CERTS", "/company.pem")][..],
+        &[("NODE_TLS_REJECT_UNAUTHORIZED", "0")][..],
         &[("NODE_OPTIONS", "--use-system-ca")][..],
     ] {
         let own_certificates = home.service(false, variables);

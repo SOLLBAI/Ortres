@@ -16,6 +16,14 @@ import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
 
 import {
+  isListening,
+  isSignedIn,
+  type Keeper,
+  servesWebApp,
+  signIn,
+  startKeeper,
+} from "./lib/native-keeper.ts";
+import {
   checkFeed,
   checkPackage,
   NATIVE_APP,
@@ -152,7 +160,7 @@ function lastConnection(home: string): string {
 }
 
 /** Runs the installed app with its server in a data folder of its own, ends it and crashes it. */
-async function checkApp(root: string, versionFolder: string, home: string) {
+async function checkApp(root: string, versionFolder: string, home: string, withoutNode: boolean) {
   const launcher = NodePath.join(root, `${NATIVE_APP.productName}.exe`);
   const app = NodePath.join(versionFolder, "ortres-desktop.exe");
   const address = NodePath.join(home, "app.json");
@@ -194,9 +202,10 @@ async function checkApp(root: string, versionFolder: string, home: string) {
     NodeAssert.ok((await start(options)) !== undefined, "the app ended without a window too");
   }
   // ortresd is in front, so the app did not have to go on without it.
-  for (const name of ["ortres-launcher.exe", "ortresd/ortresd.exe", "server/t3.exe"]) {
+  for (const name of ["ortres-launcher.exe", "ortresd/ortresd.exe"]) {
     NodeAssert.ok(names().includes(name), `${name} does not run`);
   }
+  NodeAssert.equal(names().includes("server/t3.exe"), !withoutNode);
 
   console.log("A second start hands over to the first");
   const second = NodeChildProcess.spawnSync(app, ["--home", home, ...options]);
@@ -221,7 +230,66 @@ async function checkApp(root: string, versionFolder: string, home: string) {
   await nothingIsLeft();
 }
 
-async function checkInstall(installer: string, version: string) {
+/**
+ * Runs the installed ortresd alone under the app's keeper, twice in one data folder: a lock that
+ * stays behind would stop the second start. False when this build signs nobody in without Node.
+ */
+async function checkKeeper(root: string, versionFolder: string, home: string): Promise<boolean> {
+  const names = () => [...runningPrograms(root).values()].toSorted();
+  const start = () =>
+    startKeeper({
+      command: [NodePath.join(versionFolder, "ortres-launcher.exe"), "--keep-server"],
+      folder: versionFolder,
+      home,
+      startTimeout: SERVER_TIMEOUT_MS,
+      stopTimeout: STOP_TIMEOUT_MS,
+    });
+  const close = async (keeper: Keeper) => {
+    NodeAssert.equal(await keeper.close(), 0);
+    await until("every program to end", STOP_TIMEOUT_MS, () => !names().length);
+  };
+  const secrets: Array<string> = [];
+  let token: string | undefined;
+  for (const round of ["first", "second"]) {
+    console.log(`The ${round} start of ortresd without Node`);
+    const keeper = await start();
+    secrets.push(...Object.values(keeper.secrets));
+    try {
+      if (keeper.first.event === "failed") {
+        const isShut = keeper.first.reason.includes("cannot sign this app in without Node");
+        NodeAssert.ok(isShut && token === undefined, keeper.first.reason);
+        return false;
+      }
+      const { address } = keeper.first;
+      NodeAssert.deepEqual(names(), ["ortres-launcher.exe", "ortresd/ortresd.exe"]);
+      NodeAssert.ok(await servesWebApp(address), "the web app is not served");
+      NodeAssert.equal(await isSignedIn(address), false);
+      NodeAssert.equal(typeof (await signIn(address, "another secret")), "number");
+      // The session of the first start is in the database, and the second one still knows it.
+      if (token !== undefined) NodeAssert.ok(await isSignedIn(address, token));
+      const answer = await signIn(address, keeper.secrets.bootstrap);
+      NodeAssert.ok(typeof answer === "string", `the sign-in was refused with ${String(answer)}`);
+      token = answer;
+      secrets.push(token);
+      NodeAssert.ok(await isSignedIn(address, token));
+      await close(keeper);
+      NodeAssert.equal(await isListening(address), false);
+    } finally {
+      await close(keeper);
+    }
+  }
+  const log = NodeFS.readFileSync(NodePath.join(home, "userdata/logs/native-server.log"), "utf8");
+  NodeAssert.ok(!secrets.some((secret) => log.includes(secret)), "a secret is in the log");
+  return true;
+}
+
+function printLog(home: string) {
+  const log = NodePath.join(home, "userdata/logs/native-server.log");
+  // The app keeps its secrets out of this file.
+  if (NodeFS.existsSync(log)) console.log(NodeFS.readFileSync(log, "utf8").slice(-20_000));
+}
+
+async function checkInstall(installer: string, version: string, withoutNode: boolean) {
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone Node tooling has no Effect runtime.
   if (process.platform !== "win32" || process.env.GITHUB_ACTIONS !== "true") {
     throw new Error("--install changes the registry and the start menu, so it only runs in CI.");
@@ -283,14 +351,25 @@ async function checkInstall(installer: string, version: string) {
     NodeChildProcess.execFileSync(server, ["--version"], { stdio: "inherit", timeout: 60_000 });
   }
 
+  console.log("The app's keeper runs ortresd without Node");
+  const alone = NodePath.join(temp, "home-without-node");
+  try {
+    if (!(await checkKeeper(root, versionFolder, alone))) {
+      const shut = "sign-in is shut in this ortresd (OPENER in auth/owner.rs)";
+      NodeAssert.ok(!withoutNode, `Without Node nobody can use this package: ${shut}`);
+      console.log(`::warning::ortresd without Node was NOT tested: ${shut}.`);
+    }
+  } catch (error) {
+    printLog(alone);
+    throw error;
+  }
+
   console.log("The app starts its server and signs in");
   const home = NodePath.join(temp, "home");
   try {
-    await checkApp(root, versionFolder, home);
+    await checkApp(root, versionFolder, home, withoutNode);
   } catch (error) {
-    const log = NodePath.join(home, "userdata/logs/native-server.log");
-    // The app keeps its secrets out of this file.
-    if (NodeFS.existsSync(log)) console.log(NodeFS.readFileSync(log, "utf8").slice(-20_000));
+    printLog(home);
     throw error;
   }
 
@@ -313,6 +392,12 @@ async function checkInstall(installer: string, version: string) {
   NodeAssert.deepEqual(NodeFS.readdirSync(root), ["mine.txt"]);
   NodeAssert.ok(!NodeFS.existsSync(shortcut));
   NodeAssert.equal(registryValue("DisplayName"), undefined);
+  NodeAssert.deepEqual(runningPrograms(root).size, 0);
+  // The user's data stays, and nothing holds a file of it open: Windows would not remove that one.
+  for (const folder of [home, alone]) {
+    NodeAssert.ok(NodeFS.existsSync(NodePath.join(folder, "userdata/statev2.sqlite")));
+    NodeFS.rmSync(folder, { recursive: true });
+  }
   NodeFS.rmSync(temp, { recursive: true, force: true });
 }
 
@@ -326,9 +411,12 @@ const { values } = NodeUtil.parseArgs({
 const outputDir = NodePath.resolve(values["output-dir"]);
 const packageDir = NodePath.join(outputDir, "package");
 NodeAssert.deepEqual(checkPackage(packageDir), []);
-const { version, arch, updates } = readJson(
-  NodePath.join(packageDir, PACKAGE_FILE),
-) as NativePackage;
+const {
+  version,
+  arch,
+  updates,
+  withoutNode = false,
+} = readJson(NodePath.join(packageDir, PACKAGE_FILE)) as NativePackage;
 const installer = NodePath.join(outputDir, nativeInstallerName(version, arch));
 NodeAssert.ok(NodeFS.existsSync(installer), `${installer} is missing`);
 
@@ -346,5 +434,5 @@ if (updates !== null) {
 if (values["expect-signed"] || updates !== null) {
   checkSignatures([...signableFiles(packageDir), installer], updates?.publisher);
 }
-if (values.install) await checkInstall(installer, version);
+if (values.install) await checkInstall(installer, version, withoutNode);
 console.log(`${installer} passed.`);

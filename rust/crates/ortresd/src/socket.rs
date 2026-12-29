@@ -1,11 +1,12 @@
 //! WebSocket upgrades. The Node server authenticates every upgrade; ortresd
 //! opens the same upgrade to it and pipes frames. On the RPC socket (`/ws`),
 //! requests for methods ported to Rust are answered here instead. With no Node there, `direct`
-//! serves that socket alone.
+//! serves that socket alone, and `http_without_node/live` the others.
 
 pub mod direct;
 
 use crate::auth::upgrade_shadow::WatchedUpgrade;
+use crate::http_without_node::live::{Live, Rest};
 use crate::methods;
 use crate::net::{SIDECAR_E2EE_HEADER, upstream_headers};
 use crate::peer::rpc::SessionClient;
@@ -52,8 +53,15 @@ pub async fn handle(
     parts: Parts,
     upgrade: WebSocketUpgrade,
 ) -> Response<Body> {
-    if state.socket == Behind::Nothing && parts.uri.path() == "/ws" {
-        return direct::handle(state, peer, parts, upgrade).await;
+    if state.socket == Behind::Nothing {
+        let path = parts.uri.path();
+        if path == "/ws" {
+            return direct::handle(state, peer, parts, upgrade).await;
+        }
+        if let Some(live) = Live::of(&parts.method, path) {
+            let rest = Rest::Socket(Box::new(upgrade));
+            return live.serve(&state, peer.ip(), parts, rest).await;
+        }
     }
     let path = parts.uri.path_and_query().map_or("/", |p| p.as_str());
     let url = format!("ws://127.0.0.1:{}{path}", state.upstream_port);

@@ -1,0 +1,2210 @@
+{
+  "executablePath": "/usr/bin/node",
+  "arguments": ["/usr/bin/node", "/opt/ortres/bin.mjs"],
+  "homeDirectory": "/home/me",
+  "cases": [
+    {
+      "name": "another system",
+      "given": {
+        "platform": "darwin",
+        "userId": 1000,
+        "environment": {
+          "PATH": ""
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": ""
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "Chrome 154\n"
+          ]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "print": "Nothing to set up: T3's browser runs as is on this system."
+        }
+      ],
+      "error": null,
+      "profile": null
+    },
+    {
+      "name": "nothing to do",
+      "given": {
+        "platform": "linux",
+        "userId": 1000,
+        "environment": {
+          "PATH": ""
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": ""
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "Chrome 154\n"
+          ]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "print": "This host is ready for T3's browser."
+        }
+      ],
+      "error": null,
+      "profile": null
+    },
+    {
+      "name": "nothing to do, and no browser yet",
+      "given": {
+        "platform": "linux",
+        "userId": 1000,
+        "environment": {
+          "PATH": ""
+        },
+        "baseDir": null,
+        "files": {
+          "/usr/bin/apt-get": ""
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "Chrome 154\n"
+          ]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "print": "Chrome's sandbox is allowed here. T3's browser installs on first use; if it then reports missing libraries, run this again."
+        }
+      ],
+      "error": null,
+      "profile": null
+    },
+    {
+      "name": "a browser of a second version",
+      "given": {
+        "platform": "linux",
+        "userId": 1000,
+        "environment": {
+          "PATH": ""
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/155/chrome-headless-shell": "",
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/part": ""
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "Chrome 154\n"
+          ]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/155/chrome-headless-shell --version"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "print": "This host is ready for T3's browser."
+        }
+      ],
+      "error": null,
+      "profile": null
+    },
+    {
+      "name": "the restriction is off",
+      "given": {
+        "platform": "linux",
+        "userId": 1000,
+        "environment": {
+          "PATH": ""
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": "",
+          "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "0\n"
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "Chrome 154\n"
+          ]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "print": "This host is ready for T3's browser."
+        }
+      ],
+      "error": null,
+      "profile": null
+    },
+    {
+      "name": "a user with the profile on disk",
+      "given": {
+        "platform": "linux",
+        "userId": 1000,
+        "environment": {
+          "PATH": ""
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": "",
+          "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "1\n",
+          "/etc/apparmor.d/t3-chrome-headless-shell": "# Written by `t3 browser setup`: lets Ortres's headless browser use Chrome's sandbox.\nabi <abi/4.0>,\ninclude <tunables/global>\n\nprofile t3-chrome-headless-shell /**/tools/chrome-headless-shell/*/*/chrome-headless-shell flags=(unconfined) {\n  userns,\n\n  include if exists <local/t3-chrome-headless-shell>\n}\n"
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "Chrome 154\n"
+          ]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "print": "This host is ready for T3's browser.\nIf the browser still reports a blocked sandbox, the AppArmor profile at /etc/apparmor.d/t3-chrome-headless-shell is not loaded. To load it, run:\n\n  sudo t3 browser setup\n"
+        }
+      ],
+      "error": null,
+      "profile": "# Written by `t3 browser setup`: lets Ortres's headless browser use Chrome's sandbox.\nabi <abi/4.0>,\ninclude <tunables/global>\n\nprofile t3-chrome-headless-shell /**/tools/chrome-headless-shell/*/*/chrome-headless-shell flags=(unconfined) {\n  userns,\n\n  include if exists <local/t3-chrome-headless-shell>\n}\n"
+    },
+    {
+      "name": "a user with the profile on disk, and no browser yet",
+      "given": {
+        "platform": "linux",
+        "userId": 1000,
+        "environment": {
+          "PATH": ""
+        },
+        "baseDir": null,
+        "files": {
+          "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "1",
+          "/etc/apparmor.d/t3-chrome-headless-shell": ""
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "Chrome 154\n"
+          ]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "print": "Chrome's sandbox is allowed here. T3's browser installs on first use; if it then reports missing libraries, run this again.\nIf the browser still reports a blocked sandbox, the AppArmor profile at /etc/apparmor.d/t3-chrome-headless-shell is not loaded. To load it, run:\n\n  sudo t3 browser setup\n"
+        }
+      ],
+      "error": null,
+      "profile": ""
+    },
+    {
+      "name": "a user without the profile",
+      "given": {
+        "platform": "linux",
+        "userId": 1000,
+        "environment": {
+          "PATH": ""
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": "",
+          "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "1\n"
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "Chrome 154\n"
+          ]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "print": "This host blocks the sandbox T3's browser runs in. Setup installs an AppArmor profile at /etc/apparmor.d/t3-chrome-headless-shell that allows it."
+        },
+        {
+          "print": "\nThis needs root. Run:\n\n  sudo t3 browser setup\n"
+        }
+      ],
+      "error": null,
+      "profile": null
+    },
+    {
+      "name": "a user who lacks all",
+      "given": {
+        "platform": "linux",
+        "userId": 1000,
+        "environment": {
+          "PATH": ""
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": "",
+          "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "1\n"
+        },
+        "outputs": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "chrome-headless-shell: error while loading shared libraries: libnss3.so: cannot open shared object file\n"
+          ],
+          "ldd /home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": [
+            "\tlibnss3.so => not found\n\tlibc.so.6 => /lib/libc.so.6\n\tlibX11.so.6 => not found\n"
+          ],
+          "fc-match --format=%{file} sans-serif": ["\n"]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "readAll": "ldd /home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "print": "This host blocks the sandbox T3's browser runs in. Setup installs an AppArmor profile at /etc/apparmor.d/t3-chrome-headless-shell that allows it."
+        },
+        {
+          "print": "T3's browser is missing libnss3.so, libX11.so.6; setup installs them."
+        },
+        {
+          "print": "T3's browser needs fontconfig and system fonts; setup installs them."
+        },
+        {
+          "print": "\nThis needs root. Run:\n\n  sudo t3 browser setup\n"
+        }
+      ],
+      "error": null,
+      "profile": null
+    },
+    {
+      "name": "a user with a chosen folder",
+      "given": {
+        "platform": "linux",
+        "userId": 1000,
+        "environment": {
+          "PATH": ""
+        },
+        "baseDir": "/srv/my ortres",
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": "",
+          "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "1\n",
+          "/srv/my ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": ""
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "Chrome 154\n"
+          ]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "readAll": "/srv/my ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "print": "This host blocks the sandbox T3's browser runs in. Setup installs an AppArmor profile at /etc/apparmor.d/t3-chrome-headless-shell that allows it."
+        },
+        {
+          "print": "\nThis needs root. Run:\n\n  sudo t3 browser setup --base-dir '/srv/my ortres'\n"
+        }
+      ],
+      "error": null,
+      "profile": null
+    },
+    {
+      "name": "a user with ORTRES_HOME",
+      "given": {
+        "platform": "linux",
+        "userId": 1000,
+        "environment": {
+          "PATH": "",
+          "ORTRES_HOME": "~/other/"
+        },
+        "baseDir": null,
+        "files": {
+          "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "1"
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "Chrome 154\n"
+          ]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "print": "This host blocks the sandbox T3's browser runs in. Setup installs an AppArmor profile at /etc/apparmor.d/t3-chrome-headless-shell that allows it."
+        },
+        {
+          "print": "\nThis needs root. Run:\n\n  sudo t3 browser setup --base-dir /home/me/other\n"
+        }
+      ],
+      "error": null,
+      "profile": null
+    },
+    {
+      "name": "a user with an empty ORTRES_HOME",
+      "given": {
+        "platform": "linux",
+        "userId": 1000,
+        "environment": {
+          "PATH": "",
+          "ORTRES_HOME": ""
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": "",
+          "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "1\n"
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "Chrome 154\n"
+          ]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "print": "This host blocks the sandbox T3's browser runs in. Setup installs an AppArmor profile at /etc/apparmor.d/t3-chrome-headless-shell that allows it."
+        },
+        {
+          "print": "\nThis needs root. Run:\n\n  sudo t3 browser setup --base-dir /home/me/.ortres\n"
+        }
+      ],
+      "error": null,
+      "profile": null
+    },
+    {
+      "name": "sudo, all ready",
+      "given": {
+        "platform": "linux",
+        "userId": 0,
+        "environment": {
+          "PATH": "",
+          "SUDO_USER": "me"
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": ""
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "Chrome 154\n"
+          ],
+          "getent passwd me": ["me:x:1000:1000::/home/me:/bin/bash\n"]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "read": "getent passwd me"
+        },
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "print": "This host is ready for T3's browser."
+        }
+      ],
+      "error": null,
+      "profile": null
+    },
+    {
+      "name": "sudo writes the profile",
+      "given": {
+        "platform": "linux",
+        "userId": 0,
+        "environment": {
+          "PATH": "",
+          "SUDO_USER": "me"
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": "",
+          "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "1\n"
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "Chrome 154\n"
+          ],
+          "getent passwd me": ["me:x:1000:1000::/home/me:/bin/bash\n"]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "read": "getent passwd me"
+        },
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "write": "/etc/apparmor.d/t3-chrome-headless-shell"
+        },
+        {
+          "step": "apparmor_parser -r /etc/apparmor.d/t3-chrome-headless-shell"
+        },
+        {
+          "print": "Wrote and loaded the AppArmor profile at /etc/apparmor.d/t3-chrome-headless-shell that allows Chrome's sandbox for T3's browser."
+        },
+        {
+          "print": "This host is ready for T3's browser."
+        }
+      ],
+      "error": null,
+      "profile": "# Written by `t3 browser setup`: lets Ortres's headless browser use Chrome's sandbox.\nabi <abi/4.0>,\ninclude <tunables/global>\n\nprofile t3-chrome-headless-shell /**/tools/chrome-headless-shell/*/*/chrome-headless-shell flags=(unconfined) {\n  userns,\n\n  include if exists <local/t3-chrome-headless-shell>\n}\n"
+    },
+    {
+      "name": "sudo loads an edited profile",
+      "given": {
+        "platform": "linux",
+        "userId": 0,
+        "environment": {
+          "PATH": "",
+          "SUDO_USER": "me"
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": "",
+          "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "1\n",
+          "/etc/apparmor.d/t3-chrome-headless-shell": "# edited\n"
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "Chrome 154\n"
+          ],
+          "getent passwd me": ["me:x:1000:1000::/home/me:/bin/bash\n"]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "read": "getent passwd me"
+        },
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "step": "apparmor_parser -r /etc/apparmor.d/t3-chrome-headless-shell"
+        },
+        {
+          "print": "Reloaded the AppArmor profile at /etc/apparmor.d/t3-chrome-headless-shell that allows Chrome's sandbox for T3's browser."
+        },
+        {
+          "print": "This host is ready for T3's browser."
+        }
+      ],
+      "error": null,
+      "profile": "# edited\n"
+    },
+    {
+      "name": "sudo with a chosen folder asks for no user",
+      "given": {
+        "platform": "linux",
+        "userId": 0,
+        "environment": {
+          "PATH": "",
+          "SUDO_USER": "me"
+        },
+        "baseDir": "/home/me/.ortres",
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": "",
+          "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "1\n"
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "Chrome 154\n"
+          ],
+          "getent passwd me": ["me:x:1000:1000::/home/me:/bin/bash\n"]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "write": "/etc/apparmor.d/t3-chrome-headless-shell"
+        },
+        {
+          "step": "apparmor_parser -r /etc/apparmor.d/t3-chrome-headless-shell"
+        },
+        {
+          "print": "Wrote and loaded the AppArmor profile at /etc/apparmor.d/t3-chrome-headless-shell that allows Chrome's sandbox for T3's browser."
+        },
+        {
+          "print": "This host is ready for T3's browser."
+        }
+      ],
+      "error": null,
+      "profile": "# Written by `t3 browser setup`: lets Ortres's headless browser use Chrome's sandbox.\nabi <abi/4.0>,\ninclude <tunables/global>\n\nprofile t3-chrome-headless-shell /**/tools/chrome-headless-shell/*/*/chrome-headless-shell flags=(unconfined) {\n  userns,\n\n  include if exists <local/t3-chrome-headless-shell>\n}\n"
+    },
+    {
+      "name": "sudo from a user that nobody knows",
+      "given": {
+        "platform": "linux",
+        "userId": 0,
+        "environment": {
+          "PATH": "",
+          "SUDO_USER": "me"
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": ""
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "Chrome 154\n"
+          ]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "read": "getent passwd me"
+        },
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "print": "This host is ready for T3's browser."
+        }
+      ],
+      "error": null,
+      "profile": null
+    },
+    {
+      "name": "sudo from a user without a home",
+      "given": {
+        "platform": "linux",
+        "userId": 0,
+        "environment": {
+          "PATH": "",
+          "SUDO_USER": "me"
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": ""
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "Chrome 154\n"
+          ],
+          "getent passwd me": ["me:x:1000:1000:::/bin/sh\n"]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "read": "getent passwd me"
+        },
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "print": "This host is ready for T3's browser."
+        }
+      ],
+      "error": null,
+      "profile": null
+    },
+    {
+      "name": "root itself, all ready",
+      "given": {
+        "platform": "linux",
+        "userId": 0,
+        "environment": {
+          "PATH": ""
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": ""
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "Chrome 154\n"
+          ]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "print": "Ortres server is running as root; Chrome's sandbox cannot start. Run T3 as a nonroot user. Otherwise set `ORTRES_SERVER_BROWSER_SANDBOX=0` in the Ortres server's environment and restart the server; this disables Chrome's sandbox. Manual: `ORTRES_SERVER_BROWSER_SANDBOX=0 t3 serve`. Systemd: add `Environment=ORTRES_SERVER_BROWSER_SANDBOX=0` under `[Service]`, reload systemd, then restart the service. `t3 browser setup` cannot fix root sandboxing."
+        }
+      ],
+      "error": null,
+      "profile": null
+    },
+    {
+      "name": "root through its own sudo",
+      "given": {
+        "platform": "linux",
+        "userId": 0,
+        "environment": {
+          "PATH": "",
+          "SUDO_USER": "root"
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": ""
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "Chrome 154\n"
+          ],
+          "getent passwd root": ["root:x:0:0:root:/root:/bin/bash\n"]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "read": "getent passwd root"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "print": "Ortres server is running as root; Chrome's sandbox cannot start. Run T3 as a nonroot user. Otherwise set `ORTRES_SERVER_BROWSER_SANDBOX=0` in the Ortres server's environment and restart the server; this disables Chrome's sandbox. Manual: `ORTRES_SERVER_BROWSER_SANDBOX=0 t3 serve`. Systemd: add `Environment=ORTRES_SERVER_BROWSER_SANDBOX=0` under `[Service]`, reload systemd, then restart the service. `t3 browser setup` cannot fix root sandboxing."
+        }
+      ],
+      "error": null,
+      "profile": null
+    },
+    {
+      "name": "root itself writes the profile",
+      "given": {
+        "platform": "linux",
+        "userId": 0,
+        "environment": {
+          "PATH": ""
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": "",
+          "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "1\n"
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "Chrome 154\n"
+          ]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "write": "/etc/apparmor.d/t3-chrome-headless-shell"
+        },
+        {
+          "step": "apparmor_parser -r /etc/apparmor.d/t3-chrome-headless-shell"
+        },
+        {
+          "print": "Wrote and loaded the AppArmor profile at /etc/apparmor.d/t3-chrome-headless-shell that allows Chrome's sandbox for T3's browser."
+        },
+        {
+          "print": "Ortres server is running as root; Chrome's sandbox cannot start. Run T3 as a nonroot user. Otherwise set `ORTRES_SERVER_BROWSER_SANDBOX=0` in the Ortres server's environment and restart the server; this disables Chrome's sandbox. Manual: `ORTRES_SERVER_BROWSER_SANDBOX=0 t3 serve`. Systemd: add `Environment=ORTRES_SERVER_BROWSER_SANDBOX=0` under `[Service]`, reload systemd, then restart the service. `t3 browser setup` cannot fix root sandboxing."
+        }
+      ],
+      "error": null,
+      "profile": "# Written by `t3 browser setup`: lets Ortres's headless browser use Chrome's sandbox.\nabi <abi/4.0>,\ninclude <tunables/global>\n\nprofile t3-chrome-headless-shell /**/tools/chrome-headless-shell/*/*/chrome-headless-shell flags=(unconfined) {\n  userns,\n\n  include if exists <local/t3-chrome-headless-shell>\n}\n"
+    },
+    {
+      "name": "root itself without Chrome's sandbox",
+      "given": {
+        "platform": "linux",
+        "userId": 0,
+        "environment": {
+          "PATH": "",
+          "ORTRES_SERVER_BROWSER_SANDBOX": "0"
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": ""
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "Chrome 154\n"
+          ]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "print": "This host is ready for T3's browser."
+        }
+      ],
+      "error": null,
+      "profile": null
+    },
+    {
+      "name": "the profile cannot be written",
+      "given": {
+        "platform": "linux",
+        "userId": 0,
+        "environment": {
+          "PATH": "",
+          "SUDO_USER": "me"
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": "",
+          "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "1\n"
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "Chrome 154\n"
+          ],
+          "getent passwd me": ["me:x:1000:1000::/home/me:/bin/bash\n"]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": "Unknown: Golden.writeFileString: No space left"
+      },
+      "events": [
+        {
+          "read": "getent passwd me"
+        },
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "write": "/etc/apparmor.d/t3-chrome-headless-shell"
+        }
+      ],
+      "error": "Could not write /etc/apparmor.d/t3-chrome-headless-shell: Unknown: Golden.writeFileString: No space left",
+      "profile": null
+    },
+    {
+      "name": "the profile cannot be loaded",
+      "given": {
+        "platform": "linux",
+        "userId": 0,
+        "environment": {
+          "PATH": "",
+          "SUDO_USER": "me"
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": "",
+          "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "1\n"
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "Chrome 154\n"
+          ],
+          "getent passwd me": ["me:x:1000:1000::/home/me:/bin/bash\n"]
+        },
+        "exits": {
+          "apparmor_parser -r /etc/apparmor.d/t3-chrome-headless-shell": 1
+        },
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "read": "getent passwd me"
+        },
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "write": "/etc/apparmor.d/t3-chrome-headless-shell"
+        },
+        {
+          "step": "apparmor_parser -r /etc/apparmor.d/t3-chrome-headless-shell"
+        }
+      ],
+      "error": "Could not load the AppArmor profile: apparmor_parser exited with 1",
+      "profile": "# Written by `t3 browser setup`: lets Ortres's headless browser use Chrome's sandbox.\nabi <abi/4.0>,\ninclude <tunables/global>\n\nprofile t3-chrome-headless-shell /**/tools/chrome-headless-shell/*/*/chrome-headless-shell flags=(unconfined) {\n  userns,\n\n  include if exists <local/t3-chrome-headless-shell>\n}\n"
+    },
+    {
+      "name": "no program to load the profile",
+      "given": {
+        "platform": "linux",
+        "userId": 0,
+        "environment": {
+          "PATH": "",
+          "SUDO_USER": "me"
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": "",
+          "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "1\n"
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "Chrome 154\n"
+          ],
+          "getent passwd me": ["me:x:1000:1000::/home/me:/bin/bash\n"]
+        },
+        "exits": {},
+        "stepErrors": {
+          "apparmor_parser -r /etc/apparmor.d/t3-chrome-headless-shell": "PlatformError: Unknown: Golden.spawn: apparmor_parser not found"
+        },
+        "writeError": null
+      },
+      "events": [
+        {
+          "read": "getent passwd me"
+        },
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "write": "/etc/apparmor.d/t3-chrome-headless-shell"
+        },
+        {
+          "step": "apparmor_parser -r /etc/apparmor.d/t3-chrome-headless-shell"
+        }
+      ],
+      "error": "Could not load the AppArmor profile: PlatformError: Unknown: Golden.spawn: apparmor_parser not found",
+      "profile": "# Written by `t3 browser setup`: lets Ortres's headless browser use Chrome's sandbox.\nabi <abi/4.0>,\ninclude <tunables/global>\n\nprofile t3-chrome-headless-shell /**/tools/chrome-headless-shell/*/*/chrome-headless-shell flags=(unconfined) {\n  userns,\n\n  include if exists <local/t3-chrome-headless-shell>\n}\n"
+    },
+    {
+      "name": "sudo installs libraries with new names",
+      "given": {
+        "platform": "linux",
+        "userId": 0,
+        "environment": {
+          "PATH": "",
+          "SUDO_USER": "me"
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": ""
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "chrome-headless-shell: error while loading shared libraries: libnss3.so: cannot open shared object file\n"
+          ],
+          "getent passwd me": ["me:x:1000:1000::/home/me:/bin/bash\n"],
+          "ldd /home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": [
+            "\tlibnss3.so => not found\n\tlibc.so.6 => /lib/libc.so.6\n\tlibX11.so.6 => not found\n"
+          ],
+          "apt-cache policy libnss3": ["libnss3:\n  Installed: (none)\n  Candidate: 1.2.3\n"],
+          "apt-cache policy libglib2.0-0t64": [
+            "libglib2.0-0t64:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libatk1.0-0t64": [
+            "libatk1.0-0t64:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libatk-bridge2.0-0t64": [
+            "libatk-bridge2.0-0t64:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libatspi2.0-0t64": [
+            "libatspi2.0-0t64:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libdbus-1-3": [
+            "libdbus-1-3:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libx11-6": ["libx11-6:\n  Installed: (none)\n  Candidate: 1.2.3\n"],
+          "apt-cache policy libxcb1": ["libxcb1:\n  Installed: (none)\n  Candidate: 1.2.3\n"],
+          "apt-cache policy libxcomposite1": [
+            "libxcomposite1:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libxdamage1": [
+            "libxdamage1:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libxext6": ["libxext6:\n  Installed: (none)\n  Candidate: 1.2.3\n"],
+          "apt-cache policy libxfixes3": ["libxfixes3:\n  Installed: (none)\n  Candidate: 1.2.3\n"],
+          "apt-cache policy libxrandr2": ["libxrandr2:\n  Installed: (none)\n  Candidate: 1.2.3\n"],
+          "apt-cache policy libxkbcommon0": [
+            "libxkbcommon0:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libgbm1": ["libgbm1:\n  Installed: (none)\n  Candidate: 1.2.3\n"],
+          "apt-cache policy libasound2t64": [
+            "libasound2t64:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libexpat1": ["libexpat1:\n  Installed: (none)\n  Candidate: 1.2.3\n"]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "read": "getent passwd me"
+        },
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "readAll": "ldd /home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "step": "apt-get update"
+        },
+        {
+          "read": "apt-cache policy libnss3"
+        },
+        {
+          "read": "apt-cache policy libglib2.0-0t64"
+        },
+        {
+          "read": "apt-cache policy libatk1.0-0t64"
+        },
+        {
+          "read": "apt-cache policy libatk-bridge2.0-0t64"
+        },
+        {
+          "read": "apt-cache policy libatspi2.0-0t64"
+        },
+        {
+          "read": "apt-cache policy libdbus-1-3"
+        },
+        {
+          "read": "apt-cache policy libx11-6"
+        },
+        {
+          "read": "apt-cache policy libxcb1"
+        },
+        {
+          "read": "apt-cache policy libxcomposite1"
+        },
+        {
+          "read": "apt-cache policy libxdamage1"
+        },
+        {
+          "read": "apt-cache policy libxext6"
+        },
+        {
+          "read": "apt-cache policy libxfixes3"
+        },
+        {
+          "read": "apt-cache policy libxrandr2"
+        },
+        {
+          "read": "apt-cache policy libxkbcommon0"
+        },
+        {
+          "read": "apt-cache policy libgbm1"
+        },
+        {
+          "read": "apt-cache policy libasound2t64"
+        },
+        {
+          "read": "apt-cache policy libexpat1"
+        },
+        {
+          "step": "apt-get install -y --no-install-recommends libnss3 libglib2.0-0t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libdbus-1-3 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libxkbcommon0 libgbm1 libasound2t64 libexpat1"
+        },
+        {
+          "print": "Installed the browser's libraries."
+        },
+        {
+          "print": "This host is ready for T3's browser."
+        }
+      ],
+      "error": null,
+      "profile": null
+    },
+    {
+      "name": "sudo installs libraries with old names",
+      "given": {
+        "platform": "linux",
+        "userId": 0,
+        "environment": {
+          "PATH": "",
+          "SUDO_USER": "me"
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": ""
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "chrome-headless-shell: error while loading shared libraries: libnss3.so: cannot open shared object file\n"
+          ],
+          "getent passwd me": ["me:x:1000:1000::/home/me:/bin/bash\n"],
+          "ldd /home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": [
+            "\tlibnss3.so => not found\n\tlibc.so.6 => /lib/libc.so.6\n\tlibX11.so.6 => not found\n"
+          ],
+          "apt-cache policy libnss3": ["libnss3:\n  Installed: (none)\n  Candidate: 1.2.3\n"],
+          "apt-cache policy libglib2.0-0t64": [
+            "libglib2.0-0t64:\n  Installed: (none)\n  Candidate: (none)\n"
+          ],
+          "apt-cache policy libglib2.0-0": [
+            "libglib2.0-0:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libatk1.0-0t64": [
+            "libatk1.0-0t64:\n  Installed: (none)\n  Candidate: (none)\n"
+          ],
+          "apt-cache policy libatk1.0-0": [
+            "libatk1.0-0:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libatk-bridge2.0-0t64": [
+            "libatk-bridge2.0-0t64:\n  Installed: (none)\n  Candidate: (none)\n"
+          ],
+          "apt-cache policy libatk-bridge2.0-0": [
+            "libatk-bridge2.0-0:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libatspi2.0-0t64": [
+            "libatspi2.0-0t64:\n  Installed: (none)\n  Candidate: (none)\n"
+          ],
+          "apt-cache policy libatspi2.0-0": [
+            "libatspi2.0-0:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libdbus-1-3": [
+            "libdbus-1-3:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libx11-6": ["libx11-6:\n  Installed: (none)\n  Candidate: 1.2.3\n"],
+          "apt-cache policy libxcb1": ["libxcb1:\n  Installed: (none)\n  Candidate: 1.2.3\n"],
+          "apt-cache policy libxcomposite1": [
+            "libxcomposite1:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libxdamage1": [
+            "libxdamage1:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libxext6": ["libxext6:\n  Installed: (none)\n  Candidate: 1.2.3\n"],
+          "apt-cache policy libxfixes3": ["libxfixes3:\n  Installed: (none)\n  Candidate: 1.2.3\n"],
+          "apt-cache policy libxrandr2": ["libxrandr2:\n  Installed: (none)\n  Candidate: 1.2.3\n"],
+          "apt-cache policy libxkbcommon0": [
+            "libxkbcommon0:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libgbm1": ["libgbm1:\n  Installed: (none)\n  Candidate: 1.2.3\n"],
+          "apt-cache policy libasound2t64": [
+            "libasound2t64:\n  Installed: (none)\n  Candidate: (none)\n"
+          ],
+          "apt-cache policy libasound2": ["libasound2:\n  Installed: (none)\n  Candidate: 1.2.3\n"],
+          "apt-cache policy libexpat1": ["libexpat1:\n  Installed: (none)\n  Candidate: 1.2.3\n"]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "read": "getent passwd me"
+        },
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "readAll": "ldd /home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "step": "apt-get update"
+        },
+        {
+          "read": "apt-cache policy libnss3"
+        },
+        {
+          "read": "apt-cache policy libglib2.0-0t64"
+        },
+        {
+          "read": "apt-cache policy libglib2.0-0"
+        },
+        {
+          "read": "apt-cache policy libatk1.0-0t64"
+        },
+        {
+          "read": "apt-cache policy libatk1.0-0"
+        },
+        {
+          "read": "apt-cache policy libatk-bridge2.0-0t64"
+        },
+        {
+          "read": "apt-cache policy libatk-bridge2.0-0"
+        },
+        {
+          "read": "apt-cache policy libatspi2.0-0t64"
+        },
+        {
+          "read": "apt-cache policy libatspi2.0-0"
+        },
+        {
+          "read": "apt-cache policy libdbus-1-3"
+        },
+        {
+          "read": "apt-cache policy libx11-6"
+        },
+        {
+          "read": "apt-cache policy libxcb1"
+        },
+        {
+          "read": "apt-cache policy libxcomposite1"
+        },
+        {
+          "read": "apt-cache policy libxdamage1"
+        },
+        {
+          "read": "apt-cache policy libxext6"
+        },
+        {
+          "read": "apt-cache policy libxfixes3"
+        },
+        {
+          "read": "apt-cache policy libxrandr2"
+        },
+        {
+          "read": "apt-cache policy libxkbcommon0"
+        },
+        {
+          "read": "apt-cache policy libgbm1"
+        },
+        {
+          "read": "apt-cache policy libasound2t64"
+        },
+        {
+          "read": "apt-cache policy libasound2"
+        },
+        {
+          "read": "apt-cache policy libexpat1"
+        },
+        {
+          "step": "apt-get install -y --no-install-recommends libnss3 libglib2.0-0 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 libdbus-1-3 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libxkbcommon0 libgbm1 libasound2 libexpat1"
+        },
+        {
+          "print": "Installed the browser's libraries."
+        },
+        {
+          "print": "This host is ready for T3's browser."
+        }
+      ],
+      "error": null,
+      "profile": null
+    },
+    {
+      "name": "sudo installs libraries that apt does not know",
+      "given": {
+        "platform": "linux",
+        "userId": 0,
+        "environment": {
+          "PATH": "",
+          "SUDO_USER": "me"
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": ""
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "chrome-headless-shell: error while loading shared libraries: libnss3.so: cannot open shared object file\n"
+          ],
+          "getent passwd me": ["me:x:1000:1000::/home/me:/bin/bash\n"],
+          "ldd /home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": [
+            "\tlibnss3.so => not found\n\tlibc.so.6 => /lib/libc.so.6\n\tlibX11.so.6 => not found\n"
+          ]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "read": "getent passwd me"
+        },
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "readAll": "ldd /home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "step": "apt-get update"
+        },
+        {
+          "read": "apt-cache policy libnss3"
+        },
+        {
+          "read": "apt-cache policy libglib2.0-0t64"
+        },
+        {
+          "read": "apt-cache policy libglib2.0-0"
+        },
+        {
+          "read": "apt-cache policy libatk1.0-0t64"
+        },
+        {
+          "read": "apt-cache policy libatk1.0-0"
+        },
+        {
+          "read": "apt-cache policy libatk-bridge2.0-0t64"
+        },
+        {
+          "read": "apt-cache policy libatk-bridge2.0-0"
+        },
+        {
+          "read": "apt-cache policy libatspi2.0-0t64"
+        },
+        {
+          "read": "apt-cache policy libatspi2.0-0"
+        },
+        {
+          "read": "apt-cache policy libdbus-1-3"
+        },
+        {
+          "read": "apt-cache policy libx11-6"
+        },
+        {
+          "read": "apt-cache policy libxcb1"
+        },
+        {
+          "read": "apt-cache policy libxcomposite1"
+        },
+        {
+          "read": "apt-cache policy libxdamage1"
+        },
+        {
+          "read": "apt-cache policy libxext6"
+        },
+        {
+          "read": "apt-cache policy libxfixes3"
+        },
+        {
+          "read": "apt-cache policy libxrandr2"
+        },
+        {
+          "read": "apt-cache policy libxkbcommon0"
+        },
+        {
+          "read": "apt-cache policy libgbm1"
+        },
+        {
+          "read": "apt-cache policy libasound2t64"
+        },
+        {
+          "read": "apt-cache policy libasound2"
+        },
+        {
+          "read": "apt-cache policy libexpat1"
+        },
+        {
+          "step": "apt-get install -y --no-install-recommends libnss3 libglib2.0-0t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libdbus-1-3 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libxkbcommon0 libgbm1 libasound2t64 libexpat1"
+        },
+        {
+          "print": "Installed the browser's libraries."
+        },
+        {
+          "print": "This host is ready for T3's browser."
+        }
+      ],
+      "error": null,
+      "profile": null
+    },
+    {
+      "name": "ldd lists nothing",
+      "given": {
+        "platform": "linux",
+        "userId": 0,
+        "environment": {
+          "PATH": "",
+          "SUDO_USER": "me"
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": ""
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "chrome-headless-shell: error while loading shared libraries: libnss3.so: cannot open shared object file\n"
+          ],
+          "getent passwd me": ["me:x:1000:1000::/home/me:/bin/bash\n"]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "read": "getent passwd me"
+        },
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "readAll": "ldd /home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "step": "apt-get update"
+        },
+        {
+          "read": "apt-cache policy libnss3"
+        },
+        {
+          "read": "apt-cache policy libglib2.0-0t64"
+        },
+        {
+          "read": "apt-cache policy libglib2.0-0"
+        },
+        {
+          "read": "apt-cache policy libatk1.0-0t64"
+        },
+        {
+          "read": "apt-cache policy libatk1.0-0"
+        },
+        {
+          "read": "apt-cache policy libatk-bridge2.0-0t64"
+        },
+        {
+          "read": "apt-cache policy libatk-bridge2.0-0"
+        },
+        {
+          "read": "apt-cache policy libatspi2.0-0t64"
+        },
+        {
+          "read": "apt-cache policy libatspi2.0-0"
+        },
+        {
+          "read": "apt-cache policy libdbus-1-3"
+        },
+        {
+          "read": "apt-cache policy libx11-6"
+        },
+        {
+          "read": "apt-cache policy libxcb1"
+        },
+        {
+          "read": "apt-cache policy libxcomposite1"
+        },
+        {
+          "read": "apt-cache policy libxdamage1"
+        },
+        {
+          "read": "apt-cache policy libxext6"
+        },
+        {
+          "read": "apt-cache policy libxfixes3"
+        },
+        {
+          "read": "apt-cache policy libxrandr2"
+        },
+        {
+          "read": "apt-cache policy libxkbcommon0"
+        },
+        {
+          "read": "apt-cache policy libgbm1"
+        },
+        {
+          "read": "apt-cache policy libasound2t64"
+        },
+        {
+          "read": "apt-cache policy libasound2"
+        },
+        {
+          "read": "apt-cache policy libexpat1"
+        },
+        {
+          "step": "apt-get install -y --no-install-recommends libnss3 libglib2.0-0t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libdbus-1-3 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libxkbcommon0 libgbm1 libasound2t64 libexpat1"
+        },
+        {
+          "print": "Installed the browser's libraries."
+        },
+        {
+          "print": "This host is ready for T3's browser."
+        }
+      ],
+      "error": null,
+      "profile": null
+    },
+    {
+      "name": "sudo installs fonts",
+      "given": {
+        "platform": "linux",
+        "userId": 0,
+        "environment": {
+          "PATH": "",
+          "SUDO_USER": "me"
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": ""
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["", "/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "Chrome 154\n"
+          ],
+          "getent passwd me": ["me:x:1000:1000::/home/me:/bin/bash\n"]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "read": "getent passwd me"
+        },
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "step": "apt-get update"
+        },
+        {
+          "step": "apt-get install -y --no-install-recommends fontconfig fonts-liberation"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "print": "Installed the browser's fonts. Restart the Ortres server if browser tabs were already open."
+        },
+        {
+          "print": "This host is ready for T3's browser."
+        }
+      ],
+      "error": null,
+      "profile": null
+    },
+    {
+      "name": "no font even with the packages",
+      "given": {
+        "platform": "linux",
+        "userId": 0,
+        "environment": {
+          "PATH": "",
+          "SUDO_USER": "me"
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": ""
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["\n"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "Chrome 154\n"
+          ],
+          "getent passwd me": ["me:x:1000:1000::/home/me:/bin/bash\n"]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "read": "getent passwd me"
+        },
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "step": "apt-get update"
+        },
+        {
+          "step": "apt-get install -y --no-install-recommends fontconfig fonts-liberation"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "print": "Font packages are installed, but Fontconfig still finds no system font. Check its configuration and run setup again."
+        }
+      ],
+      "error": null,
+      "profile": null
+    },
+    {
+      "name": "sudo does all of it",
+      "given": {
+        "platform": "linux",
+        "userId": 0,
+        "environment": {
+          "PATH": "",
+          "SUDO_USER": "me"
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": "",
+          "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "1\n"
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["", "/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "chrome-headless-shell: error while loading shared libraries: libnss3.so: cannot open shared object file\n"
+          ],
+          "getent passwd me": ["me:x:1000:1000::/home/me:/bin/bash\n"],
+          "ldd /home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": [
+            "\tlibnss3.so => not found\n\tlibc.so.6 => /lib/libc.so.6\n\tlibX11.so.6 => not found\n"
+          ],
+          "apt-cache policy libnss3": ["libnss3:\n  Installed: (none)\n  Candidate: 1.2.3\n"],
+          "apt-cache policy libglib2.0-0t64": [
+            "libglib2.0-0t64:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libatk1.0-0t64": [
+            "libatk1.0-0t64:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libatk-bridge2.0-0t64": [
+            "libatk-bridge2.0-0t64:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libatspi2.0-0t64": [
+            "libatspi2.0-0t64:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libdbus-1-3": [
+            "libdbus-1-3:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libx11-6": ["libx11-6:\n  Installed: (none)\n  Candidate: 1.2.3\n"],
+          "apt-cache policy libxcb1": ["libxcb1:\n  Installed: (none)\n  Candidate: 1.2.3\n"],
+          "apt-cache policy libxcomposite1": [
+            "libxcomposite1:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libxdamage1": [
+            "libxdamage1:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libxext6": ["libxext6:\n  Installed: (none)\n  Candidate: 1.2.3\n"],
+          "apt-cache policy libxfixes3": ["libxfixes3:\n  Installed: (none)\n  Candidate: 1.2.3\n"],
+          "apt-cache policy libxrandr2": ["libxrandr2:\n  Installed: (none)\n  Candidate: 1.2.3\n"],
+          "apt-cache policy libxkbcommon0": [
+            "libxkbcommon0:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libgbm1": ["libgbm1:\n  Installed: (none)\n  Candidate: 1.2.3\n"],
+          "apt-cache policy libasound2t64": [
+            "libasound2t64:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libexpat1": ["libexpat1:\n  Installed: (none)\n  Candidate: 1.2.3\n"]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "read": "getent passwd me"
+        },
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "readAll": "ldd /home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "write": "/etc/apparmor.d/t3-chrome-headless-shell"
+        },
+        {
+          "step": "apparmor_parser -r /etc/apparmor.d/t3-chrome-headless-shell"
+        },
+        {
+          "print": "Wrote and loaded the AppArmor profile at /etc/apparmor.d/t3-chrome-headless-shell that allows Chrome's sandbox for T3's browser."
+        },
+        {
+          "step": "apt-get update"
+        },
+        {
+          "read": "apt-cache policy libnss3"
+        },
+        {
+          "read": "apt-cache policy libglib2.0-0t64"
+        },
+        {
+          "read": "apt-cache policy libatk1.0-0t64"
+        },
+        {
+          "read": "apt-cache policy libatk-bridge2.0-0t64"
+        },
+        {
+          "read": "apt-cache policy libatspi2.0-0t64"
+        },
+        {
+          "read": "apt-cache policy libdbus-1-3"
+        },
+        {
+          "read": "apt-cache policy libx11-6"
+        },
+        {
+          "read": "apt-cache policy libxcb1"
+        },
+        {
+          "read": "apt-cache policy libxcomposite1"
+        },
+        {
+          "read": "apt-cache policy libxdamage1"
+        },
+        {
+          "read": "apt-cache policy libxext6"
+        },
+        {
+          "read": "apt-cache policy libxfixes3"
+        },
+        {
+          "read": "apt-cache policy libxrandr2"
+        },
+        {
+          "read": "apt-cache policy libxkbcommon0"
+        },
+        {
+          "read": "apt-cache policy libgbm1"
+        },
+        {
+          "read": "apt-cache policy libasound2t64"
+        },
+        {
+          "read": "apt-cache policy libexpat1"
+        },
+        {
+          "step": "apt-get install -y --no-install-recommends libnss3 libglib2.0-0t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libdbus-1-3 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libxkbcommon0 libgbm1 libasound2t64 libexpat1"
+        },
+        {
+          "print": "Installed the browser's libraries."
+        },
+        {
+          "step": "apt-get install -y --no-install-recommends fontconfig fonts-liberation"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "print": "Installed the browser's fonts. Restart the Ortres server if browser tabs were already open."
+        },
+        {
+          "print": "This host is ready for T3's browser."
+        }
+      ],
+      "error": null,
+      "profile": "# Written by `t3 browser setup`: lets Ortres's headless browser use Chrome's sandbox.\nabi <abi/4.0>,\ninclude <tunables/global>\n\nprofile t3-chrome-headless-shell /**/tools/chrome-headless-shell/*/*/chrome-headless-shell flags=(unconfined) {\n  userns,\n\n  include if exists <local/t3-chrome-headless-shell>\n}\n"
+    },
+    {
+      "name": "root itself installs fonts",
+      "given": {
+        "platform": "linux",
+        "userId": 0,
+        "environment": {
+          "PATH": ""
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": ""
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["", "/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "Chrome 154\n"
+          ]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "step": "apt-get update"
+        },
+        {
+          "step": "apt-get install -y --no-install-recommends fontconfig fonts-liberation"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "print": "Installed the browser's fonts. Restart the Ortres server if browser tabs were already open."
+        },
+        {
+          "print": "Ortres server is running as root; Chrome's sandbox cannot start. Run T3 as a nonroot user. Otherwise set `ORTRES_SERVER_BROWSER_SANDBOX=0` in the Ortres server's environment and restart the server; this disables Chrome's sandbox. Manual: `ORTRES_SERVER_BROWSER_SANDBOX=0 t3 serve`. Systemd: add `Environment=ORTRES_SERVER_BROWSER_SANDBOX=0` under `[Service]`, reload systemd, then restart the service. `t3 browser setup` cannot fix root sandboxing."
+        }
+      ],
+      "error": null,
+      "profile": null
+    },
+    {
+      "name": "all is missing, without apt",
+      "given": {
+        "platform": "linux",
+        "userId": 0,
+        "environment": {
+          "PATH": "",
+          "SUDO_USER": "me"
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "1"
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["\n"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "chrome-headless-shell: error while loading shared libraries: libnss3.so: cannot open shared object file\n"
+          ],
+          "getent passwd me": ["me:x:1000:1000::/home/me:/bin/bash\n"],
+          "ldd /home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": [
+            "\tlibnss3.so => not found\n\tlibc.so.6 => /lib/libc.so.6\n\tlibX11.so.6 => not found\n"
+          ]
+        },
+        "exits": {},
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "read": "getent passwd me"
+        },
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "readAll": "ldd /home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "write": "/etc/apparmor.d/t3-chrome-headless-shell"
+        },
+        {
+          "step": "apparmor_parser -r /etc/apparmor.d/t3-chrome-headless-shell"
+        },
+        {
+          "print": "Wrote and loaded the AppArmor profile at /etc/apparmor.d/t3-chrome-headless-shell that allows Chrome's sandbox for T3's browser."
+        },
+        {
+          "print": "T3's browser is missing libnss3.so, libX11.so.6. Install them with your package manager, then run this again."
+        },
+        {
+          "print": "T3's browser needs fontconfig and system fonts. Install them with your package manager, then run this again."
+        }
+      ],
+      "error": null,
+      "profile": "# Written by `t3 browser setup`: lets Ortres's headless browser use Chrome's sandbox.\nabi <abi/4.0>,\ninclude <tunables/global>\n\nprofile t3-chrome-headless-shell /**/tools/chrome-headless-shell/*/*/chrome-headless-shell flags=(unconfined) {\n  userns,\n\n  include if exists <local/t3-chrome-headless-shell>\n}\n"
+    },
+    {
+      "name": "the package lists do not refresh",
+      "given": {
+        "platform": "linux",
+        "userId": 0,
+        "environment": {
+          "PATH": "",
+          "SUDO_USER": "me"
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": ""
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["\n"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "Chrome 154\n"
+          ],
+          "getent passwd me": ["me:x:1000:1000::/home/me:/bin/bash\n"]
+        },
+        "exits": {
+          "apt-get update": 100
+        },
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "read": "getent passwd me"
+        },
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "step": "apt-get update"
+        }
+      ],
+      "error": "Could not refresh the package lists: apt-get exited with 100",
+      "profile": null
+    },
+    {
+      "name": "the libraries do not install",
+      "given": {
+        "platform": "linux",
+        "userId": 0,
+        "environment": {
+          "PATH": "",
+          "SUDO_USER": "me"
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": ""
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["/usr/share/fonts/sans.ttf"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "chrome-headless-shell: error while loading shared libraries: libnss3.so: cannot open shared object file\n"
+          ],
+          "getent passwd me": ["me:x:1000:1000::/home/me:/bin/bash\n"],
+          "ldd /home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": [
+            "\tlibnss3.so => not found\n\tlibc.so.6 => /lib/libc.so.6\n\tlibX11.so.6 => not found\n"
+          ],
+          "apt-cache policy libnss3": ["libnss3:\n  Installed: (none)\n  Candidate: 1.2.3\n"],
+          "apt-cache policy libglib2.0-0t64": [
+            "libglib2.0-0t64:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libatk1.0-0t64": [
+            "libatk1.0-0t64:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libatk-bridge2.0-0t64": [
+            "libatk-bridge2.0-0t64:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libatspi2.0-0t64": [
+            "libatspi2.0-0t64:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libdbus-1-3": [
+            "libdbus-1-3:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libx11-6": ["libx11-6:\n  Installed: (none)\n  Candidate: 1.2.3\n"],
+          "apt-cache policy libxcb1": ["libxcb1:\n  Installed: (none)\n  Candidate: 1.2.3\n"],
+          "apt-cache policy libxcomposite1": [
+            "libxcomposite1:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libxdamage1": [
+            "libxdamage1:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libxext6": ["libxext6:\n  Installed: (none)\n  Candidate: 1.2.3\n"],
+          "apt-cache policy libxfixes3": ["libxfixes3:\n  Installed: (none)\n  Candidate: 1.2.3\n"],
+          "apt-cache policy libxrandr2": ["libxrandr2:\n  Installed: (none)\n  Candidate: 1.2.3\n"],
+          "apt-cache policy libxkbcommon0": [
+            "libxkbcommon0:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libgbm1": ["libgbm1:\n  Installed: (none)\n  Candidate: 1.2.3\n"],
+          "apt-cache policy libasound2t64": [
+            "libasound2t64:\n  Installed: (none)\n  Candidate: 1.2.3\n"
+          ],
+          "apt-cache policy libexpat1": ["libexpat1:\n  Installed: (none)\n  Candidate: 1.2.3\n"]
+        },
+        "exits": {
+          "apt-get install -y --no-install-recommends libnss3 libglib2.0-0t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libdbus-1-3 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libxkbcommon0 libgbm1 libasound2t64 libexpat1": 100
+        },
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "read": "getent passwd me"
+        },
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "readAll": "ldd /home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "step": "apt-get update"
+        },
+        {
+          "read": "apt-cache policy libnss3"
+        },
+        {
+          "read": "apt-cache policy libglib2.0-0t64"
+        },
+        {
+          "read": "apt-cache policy libatk1.0-0t64"
+        },
+        {
+          "read": "apt-cache policy libatk-bridge2.0-0t64"
+        },
+        {
+          "read": "apt-cache policy libatspi2.0-0t64"
+        },
+        {
+          "read": "apt-cache policy libdbus-1-3"
+        },
+        {
+          "read": "apt-cache policy libx11-6"
+        },
+        {
+          "read": "apt-cache policy libxcb1"
+        },
+        {
+          "read": "apt-cache policy libxcomposite1"
+        },
+        {
+          "read": "apt-cache policy libxdamage1"
+        },
+        {
+          "read": "apt-cache policy libxext6"
+        },
+        {
+          "read": "apt-cache policy libxfixes3"
+        },
+        {
+          "read": "apt-cache policy libxrandr2"
+        },
+        {
+          "read": "apt-cache policy libxkbcommon0"
+        },
+        {
+          "read": "apt-cache policy libgbm1"
+        },
+        {
+          "read": "apt-cache policy libasound2t64"
+        },
+        {
+          "read": "apt-cache policy libexpat1"
+        },
+        {
+          "step": "apt-get install -y --no-install-recommends libnss3 libglib2.0-0t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libdbus-1-3 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libxkbcommon0 libgbm1 libasound2t64 libexpat1"
+        }
+      ],
+      "error": "Could not install the browser's libraries: apt-get exited with 100",
+      "profile": null
+    },
+    {
+      "name": "the fonts do not install",
+      "given": {
+        "platform": "linux",
+        "userId": 0,
+        "environment": {
+          "PATH": "",
+          "SUDO_USER": "me"
+        },
+        "baseDir": null,
+        "files": {
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell": "",
+          "/usr/bin/apt-get": ""
+        },
+        "outputs": {
+          "fc-match --format=%{file} sans-serif": ["\n"],
+          "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version": [
+            "Chrome 154\n"
+          ],
+          "getent passwd me": ["me:x:1000:1000::/home/me:/bin/bash\n"]
+        },
+        "exits": {
+          "apt-get install -y --no-install-recommends fontconfig fonts-liberation": 100
+        },
+        "stepErrors": {},
+        "writeError": null
+      },
+      "events": [
+        {
+          "read": "getent passwd me"
+        },
+        {
+          "readAll": "/home/me/.ortres/tools/chrome-headless-shell/linux64/154/chrome-headless-shell --version"
+        },
+        {
+          "read": "fc-match --format=%{file} sans-serif"
+        },
+        {
+          "step": "apt-get update"
+        },
+        {
+          "step": "apt-get install -y --no-install-recommends fontconfig fonts-liberation"
+        }
+      ],
+      "error": "Could not install the browser's fonts: apt-get exited with 100",
+      "profile": null
+    }
+  ]
+}

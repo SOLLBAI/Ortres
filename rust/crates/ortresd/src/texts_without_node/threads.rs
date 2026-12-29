@@ -217,3 +217,8 @@ pub async fn thread_context(
         produced_by: Some(produced_by),
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#[path = "threads_tests.rs"]
+mod tests;

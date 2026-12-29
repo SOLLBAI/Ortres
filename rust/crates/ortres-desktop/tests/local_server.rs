@@ -37,13 +37,26 @@ fn main() {
     if has("--list") {
         return;
     }
-    let tests: [(&str, fn()); 10] = [
+    let tests: [(&str, fn()); 14] = [
         ("starts_and_signs_in", starts_and_signs_in),
         ("runs_ortresd_without_node", runs_ortresd_without_node),
+        (
+            "signs_the_browser_in_without_node",
+            signs_the_browser_in_without_node,
+        ),
+        ("waits_until_ortresd_signs_in", waits_until_ortresd_signs_in),
+        (
+            "says_that_ortresd_signs_nobody_in",
+            says_that_ortresd_signs_nobody_in,
+        ),
         ("keeps_secrets_to_itself", keeps_secrets_to_itself),
         (
             "goes_on_without_a_broken_ortresd",
             goes_on_without_a_broken_ortresd,
+        ),
+        (
+            "goes_on_without_an_ortresd_that_ends_before_it_serves",
+            goes_on_without_an_ortresd_that_ends_before_it_serves,
         ),
         (
             "refuses_an_ortresd_of_another_version",
@@ -258,6 +271,10 @@ fn starts_and_signs_in() {
 
 fn runs_ortresd_without_node() {
     let setup = Setup::new();
+    let node = format!("server/t3{}", std::env::consts::EXE_SUFFIX);
+    assert!(setup.plan(true).programs.have_node());
+    std::fs::remove_file(setup.programs().join(node)).unwrap();
+    assert!(!setup.plan(true).programs.have_node());
     let server = setup.start(true);
     let (_, token) = ready(&server);
     assert_eq!(token, "session-1");
@@ -269,6 +286,61 @@ fn runs_ortresd_without_node() {
     assert!(record["program"].as_str().unwrap().contains("ortresd"));
     drop(server);
     setup.nothing_is_left();
+}
+
+fn signs_the_browser_in_without_node() {
+    let setup = Setup::new();
+    let page = |server: &LocalServer, answer: Result<(), String>| {
+        let (sender, opened) = std::sync::mpsc::channel();
+        let opens = server.open_page(move |address, credential| {
+            let _ = sender.send((address.to_owned(), credential.map(str::to_owned)));
+            answer
+        });
+        opens.then(|| opened.recv_timeout(PATIENCE).unwrap())
+    };
+    let server = setup.start(true);
+    let (address, _) = ready(&server);
+    let credential = Some("pairing-of-session-1".to_owned());
+    assert_eq!(page(&server, Ok(())), Some((address.clone(), credential)));
+    assert_eq!(server.take_page_error(), None);
+
+    // It opens all the same when the server gives none, and says when the browser does not start.
+    setup.want("no-pairing");
+    let failed = Err("no browser".to_owned());
+    assert_eq!(page(&server, failed), Some((address, None)));
+    let mut error = None;
+    wait("the error", || {
+        error = server.take_page_error();
+        error.is_some()
+    });
+    assert_eq!(error.as_deref(), Some("no browser"));
+    drop(server);
+
+    let server = setup.start(false);
+    ready(&server);
+    assert_eq!(page(&server, Ok(())), None);
+}
+
+fn waits_until_ortresd_signs_in() {
+    let setup = Setup::new();
+    setup.want("sign-in-later");
+    let server = setup.start(true);
+    wait("the server", || setup.log().contains("asked too early"));
+    // It listens and proves itself, but its providers still start.
+    assert!(matches!(server.status(), Status::Starting));
+    std::fs::remove_file(setup.home().join("want-sign-in-later")).unwrap();
+    assert_eq!(ready(&server).1, "session-1");
+}
+
+fn says_that_ortresd_signs_nobody_in() {
+    let setup = Setup::new();
+    setup.want("sign-in-later");
+    setup.want("nobody-signs-in");
+    let server = setup.start(true);
+    let reason = failure(&server);
+    assert!(reason.contains("without Node"), "{reason}");
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(setup.records("server").len(), 1);
 }
 
 fn keeps_secrets_to_itself() {
@@ -310,6 +382,18 @@ fn goes_on_without_a_broken_ortresd() {
     drop(server);
     // The next start does not try it again.
     ready(&setup.start(false));
+    assert_eq!(setup.records("front").len(), 1);
+}
+
+fn goes_on_without_an_ortresd_that_ends_before_it_serves() {
+    let setup = Setup::new();
+    setup.want("front-ends-early");
+    let server = setup.start(false);
+    ready(&server);
+    let records = setup.records("server");
+    assert_eq!(records.len(), 2);
+    assert!(records[0]["frontSecret"].is_string());
+    assert!(records[1]["frontSecret"].is_null());
     assert_eq!(setup.records("front").len(), 1);
 }
 
@@ -358,7 +442,6 @@ fn gives_up_an_ortresd_that_crashes_twice() {
         wait("the crash", || {
             !is_alive(&setup.records("front")[start - 1])
         });
-        std::fs::remove_file(setup.home().join("want-front-crash")).unwrap();
     }
     wait("the server alone", || {
         setup
@@ -366,6 +449,9 @@ fn gives_up_an_ortresd_that_crashes_twice() {
             .last()
             .is_some_and(|record| record["frontSecret"].is_null() && is_alive(record))
     });
+    wait("its answer", || setup.log().contains("serves alone"));
+    let log = setup.log();
+    assert!(log.contains("it crashed a second time"), "{log}");
     assert_eq!(setup.records("front").len(), 2);
 }
 
@@ -480,7 +566,9 @@ mod fake {
         say(&format!("ORTRESD_ATTACH {attach}"));
         let crash_home = home.clone();
         std::thread::spawn(move || {
-            while !wants(&crash_home, "front-crash") {
+            // Taken away here: Windows needs two seconds to refuse a connection, so by the time the
+            // test sees the crash, the next one runs and would crash as well.
+            while std::fs::remove_file(crash_home.join("want-front-crash")).is_err() {
                 std::thread::sleep(Duration::from_millis(50));
             }
             std::process::exit(1);
@@ -489,6 +577,9 @@ mod fake {
             let Ok(line) = line else { break };
             // It only opens the port; the fake server answers there itself.
             if let Some(listen) = line.strip_prefix("ORTRES_SIDECAR_LISTEN ") {
+                if wants(&home, "front-ends-early") {
+                    std::process::exit(1);
+                }
                 let listen: Value = serde_json::from_str(listen).unwrap();
                 say("ready line follows");
                 say(&format!(
@@ -564,11 +655,16 @@ mod fake {
             say(&format!(
                 "Serving the web app at http://127.0.0.1:{port} without Node."
             ));
+            if wants(&home, "nobody-signs-in") {
+                say("Nobody can sign in here yet, so only the web page itself loads.");
+            }
         } else if front_secret.is_some() {
             say(&format!(
                 "ORTRES_SIDECAR_LISTEN {}",
                 json!({ "port": port })
             ));
+        } else {
+            say("serves alone");
         }
         let sessions = Mutex::new(0);
         for stream in listener.incoming() {
@@ -580,6 +676,13 @@ mod fake {
             {
                 let message = format!("t3-desktop-readiness:{challenge}");
                 (200, hmac(&text("desktopReadinessSecret"), &message))
+            } else if wants(&home, "sign-in-later") {
+                if path == "/api/auth/session" {
+                    say("asked too early");
+                }
+                (503, String::new())
+            } else if path == "/api/auth/session" {
+                (200, json!({ "authenticated": false }).to_string())
             } else if path == "/oauth/token" {
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -600,6 +703,14 @@ mod fake {
                 } else {
                     (401, String::new())
                 }
+            } else if path == "/api/auth/pairing-token" && !wants(&home, "no-pairing") {
+                let bearer = request.lines().find_map(|line| {
+                    let (name, value) = line.split_once(": ")?;
+                    let value = value.strip_prefix("Bearer ")?;
+                    name.eq_ignore_ascii_case("authorization").then_some(value)
+                });
+                let credential = format!("pairing-of-{}", bearer.unwrap_or("nobody"));
+                (200, json!({ "credential": credential }).to_string())
             } else if path == "/print-secrets" {
                 say(line.trim_end());
                 say(front_secret.as_deref().unwrap_or_default());

@@ -1,8 +1,9 @@
 //! `server.listTextGeneratorModels` (apps/server/src/ws.ts), over `TextGenerators.listModels`.
 //!
 //! Node answers when an administrator's policy applies, when the key is a secret reference (only
-//! Node's resolver hears of a reload) or not plain ASCII, when Node was given certificates of its
-//! own, and for settings or orderings ortresd cannot follow.
+//! Node's resolver hears of a reload) or not plain ASCII, when Node was told to trust the system's
+//! certificates or every one, and for settings or orderings ortresd cannot follow. Without a Node
+//! server the certificates are checked here in every case.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -22,11 +23,7 @@ use crate::text_generation::text_generators::{
 pub const LIST_TEXT_GENERATOR_MODELS: &str = "server.listTextGeneratorModels";
 
 /// Variables that change which certificates Node's `fetch` trusts, which ortresd does not follow.
-const CERTIFICATE_VARIABLES: [&str; 3] = [
-    "NODE_EXTRA_CA_CERTS",
-    "NODE_TLS_REJECT_UNAUTHORIZED",
-    "NODE_USE_SYSTEM_CA",
-];
+const CERTIFICATE_VARIABLES: [&str; 2] = ["NODE_TLS_REJECT_UNAUTHORIZED", "NODE_USE_SYSTEM_CA"];
 
 pub fn is_valid_input(payload: &Value) -> bool {
     parse_input(payload).is_some()
@@ -137,7 +134,7 @@ fn trusts_like_node(variable: impl Fn(&str) -> Option<String>) -> bool {
 pub struct ServerListTextGeneratorModels {
     text_generators: TextGenerators,
     get_settings: GetSettings,
-    /// Whether no administrator's policy or certificate of Node's own applies.
+    /// Whether no administrator's policy applies and Node would trust the same certificates.
     answers: bool,
 }
 
@@ -146,6 +143,7 @@ impl ServerListTextGeneratorModels {
         settings_path: PathBuf,
         secrets_dir: PathBuf,
         managed_policy: bool,
+        is_alone: bool,
         variable: impl Fn(&str) -> Option<String>,
     ) -> Self {
         let get_settings: GetSettings = Arc::new(move || {
@@ -159,7 +157,7 @@ impl ServerListTextGeneratorModels {
         Self {
             text_generators: make(Arc::clone(&get_settings), None, secrets),
             get_settings,
-            answers: !managed_policy && trusts_like_node(variable),
+            answers: !managed_policy && (is_alone || trusts_like_node(variable)),
         }
     }
 
@@ -196,11 +194,13 @@ impl ServerListTextGeneratorModels {
     }
 }
 
-/// The one service of this server, whose model lists every connection shares.
+/// The one service of this server, whose model lists every connection shares. `is_alone` is whether
+/// there is no Node server to hand back to.
 pub fn service(
     settings_path: &Path,
     secrets_dir: &Path,
     managed_policy: bool,
+    is_alone: bool,
 ) -> &'static ServerListTextGeneratorModels {
     static SERVICE: OnceLock<ServerListTextGeneratorModels> = OnceLock::new();
     SERVICE.get_or_init(|| {
@@ -208,6 +208,7 @@ pub fn service(
             settings_path.to_path_buf(),
             secrets_dir.to_path_buf(),
             managed_policy,
+            is_alone,
             |name| std::env::var(name).ok(),
         )
     })

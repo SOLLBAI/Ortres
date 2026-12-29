@@ -1,0 +1,3962 @@
+{
+  "clients": {
+    "reader": ["orchestration:read"],
+    "operator": ["orchestration:read", "orchestration:operate"],
+    "terminal": ["terminal:operate"],
+    "terminalReader": ["orchestration:read", "terminal:read"],
+    "preview": ["orchestration:read", "preview:operate"],
+    "previewOnly": ["preview:operate"]
+  },
+  "cases": [
+    {
+      "request": { "target": "/api/preview/tunnel?port=<DEAD>", "socket": true },
+      "answer": {
+        "status": 401,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentAuthInvalidError\",\"code\":\"auth_invalid\",\"reason\":\"missing_credential\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/preview-stream/ws?threadId=t&tabId=b", "socket": true },
+      "answer": {
+        "status": 401,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentAuthInvalidError\",\"code\":\"auth_invalid\",\"reason\":\"missing_credential\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/preview-stream/download?threadId=t&tabId=b&id=d" },
+      "answer": {
+        "status": 401,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentAuthInvalidError\",\"code\":\"auth_invalid\",\"reason\":\"missing_credential\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/upload?threadId=t&tabId=b&chooser=c",
+        "method": "POST",
+        "headers": { "content-type": "multipart/form-data; boundary=x" },
+        "body": "--x\r\ncontent-disposition: form-data; name=\"files\"; filename=\"a.txt\"\r\ncontent-type: text/plain\r\n\r\na\r\n--x--\r\n"
+      },
+      "answer": {
+        "status": 401,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentAuthInvalidError\",\"code\":\"auth_invalid\",\"reason\":\"missing_credential\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/device-hub/api/devices" },
+      "answer": {
+        "status": 401,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentAuthInvalidError\",\"code\":\"auth_invalid\",\"reason\":\"missing_credential\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/api/devices/ws",
+        "socket": true,
+        "send": ["text:bye"]
+      },
+      "answer": {
+        "status": 401,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentAuthInvalidError\",\"code\":\"auth_invalid\",\"reason\":\"missing_credential\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/ws?device=a",
+        "socket": true,
+        "send": ["binary:in", "text:bye"]
+      },
+      "answer": {
+        "status": 401,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentAuthInvalidError\",\"code\":\"auth_invalid\",\"reason\":\"missing_credential\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/api/fold?device=a",
+        "method": "POST",
+        "headers": { "content-type": "application/json" },
+        "body": "{}"
+      },
+      "answer": {
+        "status": 401,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentAuthInvalidError\",\"code\":\"auth_invalid\",\"reason\":\"missing_credential\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/x/webrtc/offer",
+        "method": "POST",
+        "headers": { "content-type": "application/json" },
+        "body": "{}"
+      },
+      "answer": {
+        "status": 401,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentAuthInvalidError\",\"code\":\"auth_invalid\",\"reason\":\"missing_credential\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/preview/tunnel?port=<DEAD>", "socket": true, "as": "garbage" },
+      "answer": {
+        "status": 401,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentAuthInvalidError\",\"code\":\"auth_invalid\",\"reason\":\"invalid_credential\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/ws?threadId=t&tabId=b",
+        "socket": true,
+        "as": "garbage"
+      },
+      "answer": {
+        "status": 401,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentAuthInvalidError\",\"code\":\"auth_invalid\",\"reason\":\"invalid_credential\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/download?threadId=t&tabId=b&id=d",
+        "as": "garbage"
+      },
+      "answer": {
+        "status": 401,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentAuthInvalidError\",\"code\":\"auth_invalid\",\"reason\":\"invalid_credential\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/upload?threadId=t&tabId=b&chooser=c",
+        "method": "POST",
+        "headers": { "content-type": "multipart/form-data; boundary=x" },
+        "body": "--x\r\ncontent-disposition: form-data; name=\"files\"; filename=\"a.txt\"\r\ncontent-type: text/plain\r\n\r\na\r\n--x--\r\n",
+        "as": "garbage"
+      },
+      "answer": {
+        "status": 401,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentAuthInvalidError\",\"code\":\"auth_invalid\",\"reason\":\"invalid_credential\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/device-hub/api/devices", "as": "garbage" },
+      "answer": {
+        "status": 401,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentAuthInvalidError\",\"code\":\"auth_invalid\",\"reason\":\"invalid_credential\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/api/devices/ws",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "garbage"
+      },
+      "answer": {
+        "status": 401,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentAuthInvalidError\",\"code\":\"auth_invalid\",\"reason\":\"invalid_credential\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/ws?device=a",
+        "socket": true,
+        "send": ["binary:in", "text:bye"],
+        "as": "garbage"
+      },
+      "answer": {
+        "status": 401,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentAuthInvalidError\",\"code\":\"auth_invalid\",\"reason\":\"invalid_credential\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/api/fold?device=a",
+        "method": "POST",
+        "headers": { "content-type": "application/json" },
+        "body": "{}",
+        "as": "garbage"
+      },
+      "answer": {
+        "status": 401,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentAuthInvalidError\",\"code\":\"auth_invalid\",\"reason\":\"invalid_credential\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/x/webrtc/offer",
+        "method": "POST",
+        "headers": { "content-type": "application/json" },
+        "body": "{}",
+        "as": "garbage"
+      },
+      "answer": {
+        "status": 401,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentAuthInvalidError\",\"code\":\"auth_invalid\",\"reason\":\"invalid_credential\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/preview/tunnel?port=<DEAD>", "socket": true, "as": "revoked" },
+      "answer": {
+        "status": 401,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentAuthInvalidError\",\"code\":\"auth_invalid\",\"reason\":\"invalid_credential\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/ws?threadId=t&tabId=b",
+        "socket": true,
+        "as": "revoked"
+      },
+      "answer": {
+        "status": 401,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentAuthInvalidError\",\"code\":\"auth_invalid\",\"reason\":\"invalid_credential\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/download?threadId=t&tabId=b&id=d",
+        "as": "revoked"
+      },
+      "answer": {
+        "status": 401,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentAuthInvalidError\",\"code\":\"auth_invalid\",\"reason\":\"invalid_credential\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/upload?threadId=t&tabId=b&chooser=c",
+        "method": "POST",
+        "headers": { "content-type": "multipart/form-data; boundary=x" },
+        "body": "--x\r\ncontent-disposition: form-data; name=\"files\"; filename=\"a.txt\"\r\ncontent-type: text/plain\r\n\r\na\r\n--x--\r\n",
+        "as": "revoked"
+      },
+      "answer": {
+        "status": 401,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentAuthInvalidError\",\"code\":\"auth_invalid\",\"reason\":\"invalid_credential\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/device-hub/api/devices", "as": "revoked" },
+      "answer": {
+        "status": 401,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentAuthInvalidError\",\"code\":\"auth_invalid\",\"reason\":\"invalid_credential\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/api/devices/ws",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "revoked"
+      },
+      "answer": {
+        "status": 401,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentAuthInvalidError\",\"code\":\"auth_invalid\",\"reason\":\"invalid_credential\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/ws?device=a",
+        "socket": true,
+        "send": ["binary:in", "text:bye"],
+        "as": "revoked"
+      },
+      "answer": {
+        "status": 401,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentAuthInvalidError\",\"code\":\"auth_invalid\",\"reason\":\"invalid_credential\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/api/fold?device=a",
+        "method": "POST",
+        "headers": { "content-type": "application/json" },
+        "body": "{}",
+        "as": "revoked"
+      },
+      "answer": {
+        "status": 401,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentAuthInvalidError\",\"code\":\"auth_invalid\",\"reason\":\"invalid_credential\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/x/webrtc/offer",
+        "method": "POST",
+        "headers": { "content-type": "application/json" },
+        "body": "{}",
+        "as": "revoked"
+      },
+      "answer": {
+        "status": 401,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentAuthInvalidError\",\"code\":\"auth_invalid\",\"reason\":\"invalid_credential\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/preview/tunnel?port=<DEAD>", "socket": true, "as": "reader" },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"terminal:operate\",\"requiredPermission\":\"terminal:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/ws?threadId=t&tabId=b",
+        "socket": true,
+        "as": "reader"
+      },
+      "answer": {
+        "status": 101,
+        "headers": {},
+        "frames": [{ "close": 4404, "reason": "tab closed" }]
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/download?threadId=t&tabId=b&id=d",
+        "as": "reader"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/upload?threadId=t&tabId=b&chooser=c",
+        "method": "POST",
+        "headers": { "content-type": "multipart/form-data; boundary=x" },
+        "body": "--x\r\ncontent-disposition: form-data; name=\"files\"; filename=\"a.txt\"\r\ncontent-type: text/plain\r\n\r\na\r\n--x--\r\n",
+        "as": "reader"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:operate\",\"requiredPermission\":\"preview:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/device-hub/api/devices", "as": "reader" },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/api/devices",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/api/devices/ws",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "reader"
+      },
+      "answer": {
+        "status": 101,
+        "headers": {},
+        "frames": [
+          { "opcode": 2, "hex": "83" },
+          { "close": 1011, "reason": "" }
+        ]
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/api/devices/ws",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/ws?device=a",
+        "socket": true,
+        "send": ["binary:in", "text:bye"],
+        "as": "reader"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:operate\",\"requiredPermission\":\"orchestration:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/api/fold?device=a",
+        "method": "POST",
+        "headers": { "content-type": "application/json" },
+        "body": "{}",
+        "as": "reader"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:operate\",\"requiredPermission\":\"orchestration:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/x/webrtc/offer",
+        "method": "POST",
+        "headers": { "content-type": "application/json" },
+        "body": "{}",
+        "as": "reader"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "POST",
+        "url": "/vendor/serve-sim/helper/x/webrtc/offer",
+        "headers": { "authorization": "Bearer hub-token", "content-type": "application/json" },
+        "body": "{}"
+      }
+    },
+    {
+      "request": {
+        "target": "/api/preview/tunnel?port=<DEAD>",
+        "socket": true,
+        "as": "reader",
+        "by": "media"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"terminal:operate\",\"requiredPermission\":\"terminal:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/ws?threadId=t&tabId=b",
+        "socket": true,
+        "as": "reader",
+        "by": "media"
+      },
+      "answer": {
+        "status": 101,
+        "headers": {},
+        "frames": [{ "close": 4404, "reason": "tab closed" }]
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/download?threadId=t&tabId=b&id=d",
+        "as": "reader",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/upload?threadId=t&tabId=b&chooser=c",
+        "method": "POST",
+        "headers": { "content-type": "multipart/form-data; boundary=x" },
+        "body": "--x\r\ncontent-disposition: form-data; name=\"files\"; filename=\"a.txt\"\r\ncontent-type: text/plain\r\n\r\na\r\n--x--\r\n",
+        "as": "reader",
+        "by": "media"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:operate\",\"requiredPermission\":\"preview:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/device-hub/api/devices", "as": "reader", "by": "media" },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/api/devices",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/api/devices/ws",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "reader",
+        "by": "media"
+      },
+      "answer": {
+        "status": 101,
+        "headers": {},
+        "frames": [
+          { "opcode": 2, "hex": "83" },
+          { "close": 1011, "reason": "" }
+        ]
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/api/devices/ws",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/ws?device=a",
+        "socket": true,
+        "send": ["binary:in", "text:bye"],
+        "as": "reader",
+        "by": "media"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:operate\",\"requiredPermission\":\"orchestration:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/api/fold?device=a",
+        "method": "POST",
+        "headers": { "content-type": "application/json" },
+        "body": "{}",
+        "as": "reader",
+        "by": "media"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:operate\",\"requiredPermission\":\"orchestration:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/x/webrtc/offer",
+        "method": "POST",
+        "headers": { "content-type": "application/json" },
+        "body": "{}",
+        "as": "reader",
+        "by": "media"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "POST",
+        "url": "/vendor/serve-sim/helper/x/webrtc/offer",
+        "headers": { "authorization": "Bearer hub-token", "content-type": "application/json" },
+        "body": "{}"
+      }
+    },
+    {
+      "request": {
+        "target": "/api/preview/tunnel?port=<DEAD>",
+        "socket": true,
+        "as": "reader",
+        "by": "rpc"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"terminal:operate\",\"requiredPermission\":\"terminal:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/ws?threadId=t&tabId=b",
+        "socket": true,
+        "as": "reader",
+        "by": "rpc"
+      },
+      "answer": {
+        "status": 101,
+        "headers": {},
+        "frames": [{ "close": 4404, "reason": "tab closed" }]
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/download?threadId=t&tabId=b&id=d",
+        "as": "reader",
+        "by": "rpc"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/upload?threadId=t&tabId=b&chooser=c",
+        "method": "POST",
+        "headers": { "content-type": "multipart/form-data; boundary=x" },
+        "body": "--x\r\ncontent-disposition: form-data; name=\"files\"; filename=\"a.txt\"\r\ncontent-type: text/plain\r\n\r\na\r\n--x--\r\n",
+        "as": "reader",
+        "by": "rpc"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:operate\",\"requiredPermission\":\"preview:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/device-hub/api/devices", "as": "reader", "by": "rpc" },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/api/devices",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/api/devices/ws",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "reader",
+        "by": "rpc"
+      },
+      "answer": {
+        "status": 101,
+        "headers": {},
+        "frames": [
+          { "opcode": 2, "hex": "83" },
+          { "close": 1011, "reason": "" }
+        ]
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/api/devices/ws",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/ws?device=a",
+        "socket": true,
+        "send": ["binary:in", "text:bye"],
+        "as": "reader",
+        "by": "rpc"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:operate\",\"requiredPermission\":\"orchestration:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/api/fold?device=a",
+        "method": "POST",
+        "headers": { "content-type": "application/json" },
+        "body": "{}",
+        "as": "reader",
+        "by": "rpc"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:operate\",\"requiredPermission\":\"orchestration:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/x/webrtc/offer",
+        "method": "POST",
+        "headers": { "content-type": "application/json" },
+        "body": "{}",
+        "as": "reader",
+        "by": "rpc"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "POST",
+        "url": "/vendor/serve-sim/helper/x/webrtc/offer",
+        "headers": { "authorization": "Bearer hub-token", "content-type": "application/json" },
+        "body": "{}"
+      }
+    },
+    {
+      "request": {
+        "target": "/api/preview/tunnel?port=<DEAD>",
+        "socket": true,
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"terminal:operate\",\"requiredPermission\":\"terminal:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/ws?threadId=t&tabId=b",
+        "socket": true,
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 101,
+        "headers": {},
+        "frames": [{ "close": 4404, "reason": "tab closed" }]
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/download?threadId=t&tabId=b&id=d",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/upload?threadId=t&tabId=b&chooser=c",
+        "method": "POST",
+        "headers": { "content-type": "multipart/form-data; boundary=x" },
+        "body": "--x\r\ncontent-disposition: form-data; name=\"files\"; filename=\"a.txt\"\r\ncontent-type: text/plain\r\n\r\na\r\n--x--\r\n",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:operate\",\"requiredPermission\":\"preview:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/device-hub/api/devices", "as": "operator", "by": "media" },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/api/devices",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/api/devices/ws",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 101,
+        "headers": {},
+        "frames": [
+          { "opcode": 2, "hex": "83" },
+          { "close": 1011, "reason": "" }
+        ]
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/api/devices/ws",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/ws?device=a",
+        "socket": true,
+        "send": ["binary:in", "text:bye"],
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 101,
+        "headers": {},
+        "frames": [
+          { "opcode": 2, "hex": "83" },
+          { "opcode": 2, "hex": "696e" },
+          { "close": 1011, "reason": "" }
+        ]
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/vendor/serve-emu/ws?device=a",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/api/fold?device=a",
+        "method": "POST",
+        "headers": { "content-type": "application/json" },
+        "body": "{}",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "POST",
+        "url": "/vendor/serve-emu/api/fold?device=a",
+        "headers": { "authorization": "Bearer hub-token", "content-type": "application/json" },
+        "body": "{}"
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/x/webrtc/offer",
+        "method": "POST",
+        "headers": { "content-type": "application/json" },
+        "body": "{}",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "POST",
+        "url": "/vendor/serve-sim/helper/x/webrtc/offer",
+        "headers": { "authorization": "Bearer hub-token", "content-type": "application/json" },
+        "body": "{}"
+      }
+    },
+    {
+      "request": { "target": "/api/preview/tunnel?port=<DEAD>", "socket": true, "as": "terminal" },
+      "answer": {
+        "status": 403,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "text/plain",
+          "x-t3-tunnel-port-refused": "1"
+        },
+        "body": "Nothing accepted a connection on loopback port <DEAD>."
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/ws?threadId=t&tabId=b",
+        "socket": true,
+        "as": "terminal"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:read\",\"requiredPermission\":\"orchestration:read\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/download?threadId=t&tabId=b&id=d",
+        "as": "terminal"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:read\",\"requiredPermission\":\"orchestration:read\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/upload?threadId=t&tabId=b&chooser=c",
+        "method": "POST",
+        "headers": { "content-type": "multipart/form-data; boundary=x" },
+        "body": "--x\r\ncontent-disposition: form-data; name=\"files\"; filename=\"a.txt\"\r\ncontent-type: text/plain\r\n\r\na\r\n--x--\r\n",
+        "as": "terminal"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:operate\",\"requiredPermission\":\"preview:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/device-hub/api/devices", "as": "terminal" },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:read\",\"requiredPermission\":\"orchestration:read\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/api/devices/ws",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "terminal"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:read\",\"requiredPermission\":\"orchestration:read\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/ws?device=a",
+        "socket": true,
+        "send": ["binary:in", "text:bye"],
+        "as": "terminal"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:operate\",\"requiredPermission\":\"orchestration:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/api/fold?device=a",
+        "method": "POST",
+        "headers": { "content-type": "application/json" },
+        "body": "{}",
+        "as": "terminal"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:operate\",\"requiredPermission\":\"orchestration:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/x/webrtc/offer",
+        "method": "POST",
+        "headers": { "content-type": "application/json" },
+        "body": "{}",
+        "as": "terminal"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:read\",\"requiredPermission\":\"orchestration:read\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview/tunnel?port=<DEAD>",
+        "socket": true,
+        "as": "terminal",
+        "by": "media"
+      },
+      "answer": {
+        "status": 403,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "text/plain",
+          "x-t3-tunnel-port-refused": "1"
+        },
+        "body": "Nothing accepted a connection on loopback port <DEAD>."
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/ws?threadId=t&tabId=b",
+        "socket": true,
+        "as": "terminal",
+        "by": "media"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:read\",\"requiredPermission\":\"orchestration:read\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/download?threadId=t&tabId=b&id=d",
+        "as": "terminal",
+        "by": "media"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:read\",\"requiredPermission\":\"orchestration:read\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/upload?threadId=t&tabId=b&chooser=c",
+        "method": "POST",
+        "headers": { "content-type": "multipart/form-data; boundary=x" },
+        "body": "--x\r\ncontent-disposition: form-data; name=\"files\"; filename=\"a.txt\"\r\ncontent-type: text/plain\r\n\r\na\r\n--x--\r\n",
+        "as": "terminal",
+        "by": "media"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:operate\",\"requiredPermission\":\"preview:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/device-hub/api/devices", "as": "terminal", "by": "media" },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:read\",\"requiredPermission\":\"orchestration:read\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/api/devices/ws",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "terminal",
+        "by": "media"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:read\",\"requiredPermission\":\"orchestration:read\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/ws?device=a",
+        "socket": true,
+        "send": ["binary:in", "text:bye"],
+        "as": "terminal",
+        "by": "media"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:operate\",\"requiredPermission\":\"orchestration:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/api/fold?device=a",
+        "method": "POST",
+        "headers": { "content-type": "application/json" },
+        "body": "{}",
+        "as": "terminal",
+        "by": "media"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:operate\",\"requiredPermission\":\"orchestration:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/x/webrtc/offer",
+        "method": "POST",
+        "headers": { "content-type": "application/json" },
+        "body": "{}",
+        "as": "terminal",
+        "by": "media"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:read\",\"requiredPermission\":\"orchestration:read\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview/tunnel?port=<DEAD>",
+        "socket": true,
+        "as": "terminal",
+        "by": "rpc"
+      },
+      "answer": {
+        "status": 403,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "text/plain",
+          "x-t3-tunnel-port-refused": "1"
+        },
+        "body": "Nothing accepted a connection on loopback port <DEAD>."
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/ws?threadId=t&tabId=b",
+        "socket": true,
+        "as": "terminal",
+        "by": "rpc"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:read\",\"requiredPermission\":\"orchestration:read\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/download?threadId=t&tabId=b&id=d",
+        "as": "terminal",
+        "by": "rpc"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:read\",\"requiredPermission\":\"orchestration:read\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/upload?threadId=t&tabId=b&chooser=c",
+        "method": "POST",
+        "headers": { "content-type": "multipart/form-data; boundary=x" },
+        "body": "--x\r\ncontent-disposition: form-data; name=\"files\"; filename=\"a.txt\"\r\ncontent-type: text/plain\r\n\r\na\r\n--x--\r\n",
+        "as": "terminal",
+        "by": "rpc"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:operate\",\"requiredPermission\":\"preview:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/device-hub/api/devices", "as": "terminal", "by": "rpc" },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:read\",\"requiredPermission\":\"orchestration:read\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/api/devices/ws",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "terminal",
+        "by": "rpc"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:read\",\"requiredPermission\":\"orchestration:read\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/ws?device=a",
+        "socket": true,
+        "send": ["binary:in", "text:bye"],
+        "as": "terminal",
+        "by": "rpc"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:operate\",\"requiredPermission\":\"orchestration:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/api/fold?device=a",
+        "method": "POST",
+        "headers": { "content-type": "application/json" },
+        "body": "{}",
+        "as": "terminal",
+        "by": "rpc"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:operate\",\"requiredPermission\":\"orchestration:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/x/webrtc/offer",
+        "method": "POST",
+        "headers": { "content-type": "application/json" },
+        "body": "{}",
+        "as": "terminal",
+        "by": "rpc"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:read\",\"requiredPermission\":\"orchestration:read\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview/tunnel?port=<DEAD>",
+        "socket": true,
+        "as": "terminalReader"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"terminal:operate\",\"requiredPermission\":\"terminal:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/ws?threadId=t&tabId=b",
+        "socket": true,
+        "as": "terminalReader"
+      },
+      "answer": {
+        "status": 101,
+        "headers": {},
+        "frames": [{ "close": 4404, "reason": "tab closed" }]
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/download?threadId=t&tabId=b&id=d",
+        "as": "terminalReader"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/upload?threadId=t&tabId=b&chooser=c",
+        "method": "POST",
+        "headers": { "content-type": "multipart/form-data; boundary=x" },
+        "body": "--x\r\ncontent-disposition: form-data; name=\"files\"; filename=\"a.txt\"\r\ncontent-type: text/plain\r\n\r\na\r\n--x--\r\n",
+        "as": "terminalReader"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:operate\",\"requiredPermission\":\"preview:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/device-hub/api/devices", "as": "terminalReader" },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/api/devices",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/api/devices/ws",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "terminalReader"
+      },
+      "answer": {
+        "status": 101,
+        "headers": {},
+        "frames": [
+          { "opcode": 2, "hex": "83" },
+          { "close": 1011, "reason": "" }
+        ]
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/api/devices/ws",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/ws?device=a",
+        "socket": true,
+        "send": ["binary:in", "text:bye"],
+        "as": "terminalReader"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:operate\",\"requiredPermission\":\"orchestration:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/api/fold?device=a",
+        "method": "POST",
+        "headers": { "content-type": "application/json" },
+        "body": "{}",
+        "as": "terminalReader"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:operate\",\"requiredPermission\":\"orchestration:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/x/webrtc/offer",
+        "method": "POST",
+        "headers": { "content-type": "application/json" },
+        "body": "{}",
+        "as": "terminalReader"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "POST",
+        "url": "/vendor/serve-sim/helper/x/webrtc/offer",
+        "headers": { "authorization": "Bearer hub-token", "content-type": "application/json" },
+        "body": "{}"
+      }
+    },
+    {
+      "request": {
+        "target": "/api/preview/tunnel?port=<DEAD>",
+        "socket": true,
+        "as": "preview",
+        "by": "media"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"terminal:operate\",\"requiredPermission\":\"terminal:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/ws?threadId=t&tabId=b",
+        "socket": true,
+        "as": "preview",
+        "by": "media"
+      },
+      "answer": {
+        "status": 101,
+        "headers": {},
+        "frames": [{ "close": 4404, "reason": "tab closed" }]
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/download?threadId=t&tabId=b&id=d",
+        "as": "preview",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/upload?threadId=t&tabId=b&chooser=c",
+        "method": "POST",
+        "headers": { "content-type": "multipart/form-data; boundary=x" },
+        "body": "--x\r\ncontent-disposition: form-data; name=\"files\"; filename=\"a.txt\"\r\ncontent-type: text/plain\r\n\r\na\r\n--x--\r\n",
+        "as": "preview",
+        "by": "media"
+      },
+      "answer": {
+        "status": 409,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "The page's file picker is no longer open."
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/device-hub/api/devices", "as": "preview", "by": "media" },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/api/devices",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/api/devices/ws",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "preview",
+        "by": "media"
+      },
+      "answer": {
+        "status": 101,
+        "headers": {},
+        "frames": [
+          { "opcode": 2, "hex": "83" },
+          { "close": 1011, "reason": "" }
+        ]
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/api/devices/ws",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/ws?device=a",
+        "socket": true,
+        "send": ["binary:in", "text:bye"],
+        "as": "preview",
+        "by": "media"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:operate\",\"requiredPermission\":\"orchestration:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/api/fold?device=a",
+        "method": "POST",
+        "headers": { "content-type": "application/json" },
+        "body": "{}",
+        "as": "preview",
+        "by": "media"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:operate\",\"requiredPermission\":\"orchestration:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/x/webrtc/offer",
+        "method": "POST",
+        "headers": { "content-type": "application/json" },
+        "body": "{}",
+        "as": "preview",
+        "by": "media"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "POST",
+        "url": "/vendor/serve-sim/helper/x/webrtc/offer",
+        "headers": { "authorization": "Bearer hub-token", "content-type": "application/json" },
+        "body": "{}"
+      }
+    },
+    {
+      "request": {
+        "target": "/api/preview/tunnel?port=<DEAD>",
+        "socket": true,
+        "as": "previewOnly"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"terminal:operate\",\"requiredPermission\":\"terminal:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/ws?threadId=t&tabId=b",
+        "socket": true,
+        "as": "previewOnly"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:read\",\"requiredPermission\":\"orchestration:read\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/download?threadId=t&tabId=b&id=d",
+        "as": "previewOnly"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:read\",\"requiredPermission\":\"orchestration:read\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/upload?threadId=t&tabId=b&chooser=c",
+        "method": "POST",
+        "headers": { "content-type": "multipart/form-data; boundary=x" },
+        "body": "--x\r\ncontent-disposition: form-data; name=\"files\"; filename=\"a.txt\"\r\ncontent-type: text/plain\r\n\r\na\r\n--x--\r\n",
+        "as": "previewOnly"
+      },
+      "answer": {
+        "status": 409,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "The page's file picker is no longer open."
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/device-hub/api/devices", "as": "previewOnly" },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:read\",\"requiredPermission\":\"orchestration:read\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/api/devices/ws",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "previewOnly"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:read\",\"requiredPermission\":\"orchestration:read\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/ws?device=a",
+        "socket": true,
+        "send": ["binary:in", "text:bye"],
+        "as": "previewOnly"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:operate\",\"requiredPermission\":\"orchestration:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/api/fold?device=a",
+        "method": "POST",
+        "headers": { "content-type": "application/json" },
+        "body": "{}",
+        "as": "previewOnly"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:operate\",\"requiredPermission\":\"orchestration:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/x/webrtc/offer",
+        "method": "POST",
+        "headers": { "content-type": "application/json" },
+        "body": "{}",
+        "as": "previewOnly"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:read\",\"requiredPermission\":\"orchestration:read\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview/tunnel",
+        "socket": true,
+        "as": "terminal",
+        "by": "media"
+      },
+      "answer": {
+        "status": 400,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Bad Request"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview/tunnel?port=",
+        "socket": true,
+        "as": "terminal",
+        "by": "media"
+      },
+      "answer": {
+        "status": 400,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Bad Request"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview/tunnel?port=0",
+        "socket": true,
+        "as": "terminal",
+        "by": "media"
+      },
+      "answer": {
+        "status": 400,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Bad Request"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview/tunnel?port=65536",
+        "socket": true,
+        "as": "terminal",
+        "by": "media"
+      },
+      "answer": {
+        "status": 400,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Bad Request"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview/tunnel?port=1.5",
+        "socket": true,
+        "as": "terminal",
+        "by": "media"
+      },
+      "answer": {
+        "status": 400,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Bad Request"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview/tunnel?port=x",
+        "socket": true,
+        "as": "terminal",
+        "by": "media"
+      },
+      "answer": {
+        "status": 400,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Bad Request"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview/tunnel?port=0x1",
+        "socket": true,
+        "as": "terminal",
+        "by": "media"
+      },
+      "answer": {
+        "status": 403,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "text/plain",
+          "x-t3-tunnel-port-refused": "1"
+        },
+        "body": "Nothing accepted a connection on loopback port 1."
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview/tunnel?port=1e2x",
+        "socket": true,
+        "as": "terminal",
+        "by": "media"
+      },
+      "answer": {
+        "status": 400,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Bad Request"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview/tunnel?port=-1",
+        "socket": true,
+        "as": "terminal",
+        "by": "media"
+      },
+      "answer": {
+        "status": 400,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Bad Request"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/preview/tunnel?port=<ECHO>", "as": "terminal", "by": "media" },
+      "answer": {
+        "status": 400,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Bad Request"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/preview/tunnel?port=x", "socket": true },
+      "answer": {
+        "status": 400,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Bad Request"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview/tunnel?port=<SELF>",
+        "socket": true,
+        "as": "terminal",
+        "by": "media"
+      },
+      "answer": {
+        "status": 403,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "text/plain",
+          "x-t3-tunnel-port-refused": "1"
+        },
+        "body": "Port <SELF> is this Ortres server's own port."
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/preview/tunnel?port=<SELF>", "socket": true, "as": "reader" },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"terminal:operate\",\"requiredPermission\":\"terminal:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview/tunnel?port=%20<ECHO>%20",
+        "socket": true,
+        "as": "terminal",
+        "by": "media",
+        "send": ["binary:end"]
+      },
+      "answer": {
+        "status": 101,
+        "headers": {},
+        "frames": [
+          { "opcode": 2, "hex": "6869" },
+          { "opcode": 2, "hex": "6c617374" },
+          { "close": 1000, "reason": "" }
+        ]
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview/tunnel?port=<ECHO>",
+        "socket": true,
+        "as": "terminal",
+        "by": "media",
+        "tunnel": "off"
+      },
+      "answer": {
+        "status": 403,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "text/plain",
+          "x-t3-tunnel-disabled": "1"
+        },
+        "body": "The preview tunnel is turned off on this Ortres server."
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview/tunnel?port=<SELF>",
+        "socket": true,
+        "as": "terminal",
+        "by": "media",
+        "tunnel": "off"
+      },
+      "answer": {
+        "status": 403,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "text/plain",
+          "x-t3-tunnel-disabled": "1"
+        },
+        "body": "The preview tunnel is turned off on this Ortres server."
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview/tunnel?port=<ECHO>",
+        "socket": true,
+        "as": "terminal",
+        "by": "media",
+        "tunnel": "unreadable"
+      },
+      "answer": {
+        "status": 403,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "text/plain",
+          "x-t3-tunnel-disabled": "1"
+        },
+        "body": "The preview tunnel is turned off on this Ortres server."
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview/tunnel?port=<ECHO>",
+        "socket": true,
+        "as": "terminal",
+        "by": "media",
+        "headers": { "sec-websocket-protocol": "a, b" },
+        "send": ["binary:end"]
+      },
+      "answer": {
+        "status": 101,
+        "headers": { "sec-websocket-protocol": "a" },
+        "frames": [
+          { "opcode": 2, "hex": "6869" },
+          { "opcode": 2, "hex": "6c617374" },
+          { "close": 1000, "reason": "" }
+        ]
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview/tunnel?port=<ECHO>",
+        "socket": true,
+        "as": "terminal",
+        "by": "media",
+        "send": ["binary:one", "text:two", "binary:end"]
+      },
+      "answer": {
+        "status": 101,
+        "headers": {},
+        "frames": [
+          { "opcode": 2, "hex": "6869" },
+          { "opcode": 2, "hex": "6f6e65" },
+          { "opcode": 2, "hex": "74776f" },
+          { "opcode": 2, "hex": "6c617374" },
+          { "close": 1000, "reason": "" }
+        ]
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview/tunnel?port=<ECHO>",
+        "socket": true,
+        "as": "terminal",
+        "by": "media",
+        "send": ["binary:reset"]
+      },
+      "answer": {
+        "status": 101,
+        "headers": {},
+        "frames": [
+          { "opcode": 2, "hex": "6869" },
+          { "close": 1000, "reason": "" }
+        ]
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview/tunnel?port=<ECHO>",
+        "socket": true,
+        "as": "terminal",
+        "by": "media",
+        "send": ["close:"]
+      },
+      "answer": {
+        "status": 101,
+        "headers": {},
+        "frames": [
+          { "opcode": 2, "hex": "6869" },
+          { "close": null, "reason": "" }
+        ]
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/ws",
+        "socket": true,
+        "as": "preview",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/ws?threadId=t",
+        "socket": true,
+        "as": "preview",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/ws?threadId=&tabId=b",
+        "socket": true,
+        "as": "preview",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/other",
+        "socket": true,
+        "as": "preview",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/",
+        "socket": true,
+        "as": "preview",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/ws?threadId=t&tabId=b",
+        "as": "preview",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/preview-stream/other", "as": "preview", "by": "media" },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/preview-stream/upload", "as": "preview", "by": "media" },
+      "answer": {
+        "status": 405,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Method Not Allowed"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/preview-stream/other" },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/preview-stream/upload" },
+      "answer": {
+        "status": 405,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Method Not Allowed"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/preview-stream/ws?threadId=t", "socket": true },
+      "answer": {
+        "status": 401,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentAuthInvalidError\",\"code\":\"auth_invalid\",\"reason\":\"missing_credential\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/preview-stream/download",
+        "method": "HEAD",
+        "as": "preview",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": ""
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/device-hub", "as": "operator", "by": "media" },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub",
+        "method": "POST",
+        "body": "",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/device-hub/", "as": "operator", "by": "media" },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/",
+        "method": "POST",
+        "body": "",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/device-hub/api/other", "as": "operator", "by": "media" },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/api/other",
+        "method": "POST",
+        "body": "",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/api/other",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/device-hub/api/devices/", "as": "operator", "by": "media" },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/api/devices/",
+        "method": "POST",
+        "body": "",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/api/devices/",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/device-hub/api/devicesx", "as": "operator", "by": "media" },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/api/devicesx",
+        "method": "POST",
+        "body": "",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/api/devicesx",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/exec",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/exec",
+        "method": "POST",
+        "body": "",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/exec",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/api",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/vendor/serve-sim/api",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/api",
+        "method": "POST",
+        "body": "",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 405,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Method Not Allowed"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/api",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/api/event-log",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/vendor/serve-sim/api/event-log",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/api/event-log",
+        "method": "POST",
+        "body": "",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 405,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Method Not Allowed"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/api/event-log",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/api/event-log/events",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/vendor/serve-sim/api/event-log/events",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/api/event-log/events",
+        "method": "POST",
+        "body": "",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 405,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Method Not Allowed"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/api/event-log/events",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/a%2Fb/config",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/vendor/serve-sim/helper/a%2Fb/config",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/a%2Fb/config",
+        "method": "POST",
+        "body": "",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 405,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Method Not Allowed"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/a%2Fb/config",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/a/b/config",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/a/b/config",
+        "method": "POST",
+        "body": "",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/a/b/config",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/a/duo/panel/1/webrtc/offer",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/a/duo/panel/1/webrtc/offer",
+        "method": "POST",
+        "body": "",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/a/duo/panel/1/webrtc/offer",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/a/panel/3/stream.avcc",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/vendor/serve-sim/helper/a/panel/3/stream.avcc",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/a/panel/3/stream.avcc",
+        "method": "POST",
+        "body": "",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 405,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Method Not Allowed"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/a/panel/3/stream.avcc",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/a/panel/2/stream.avcc",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/a/panel/2/stream.avcc",
+        "method": "POST",
+        "body": "",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/a/panel/2/stream.avcc",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/ws",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/ws",
+        "method": "POST",
+        "body": "",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/ws",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 101,
+        "headers": {},
+        "frames": [
+          { "opcode": 2, "hex": "83" },
+          { "close": 1011, "reason": "" }
+        ]
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/vendor/serve-sim/helper/ws",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/webrtc/offer",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 405,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Method Not Allowed"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/webrtc/offer",
+        "method": "POST",
+        "body": "",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "POST",
+        "url": "/vendor/serve-emu/webrtc/offer",
+        "headers": {
+          "authorization": "Bearer hub-token",
+          "content-type": "application/octet-stream"
+        },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/webrtc/offer",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/api/stream-mode",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/vendor/serve-emu/api/stream-mode",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/api/stream-mode",
+        "method": "POST",
+        "body": "",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "POST",
+        "url": "/vendor/serve-emu/api/stream-mode",
+        "headers": {
+          "authorization": "Bearer hub-token",
+          "content-type": "application/octet-stream"
+        },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/api/stream-mode",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/health",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/vendor/serve-emu/health",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/health",
+        "method": "POST",
+        "body": "",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 405,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Method Not Allowed"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/health",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/device-hub/x/../api/devices", "as": "operator", "by": "media" },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/api/devices",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/x/../api/devices",
+        "method": "POST",
+        "body": "",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 405,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Method Not Allowed"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/x/../api/devices",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/device-hub/api/devices/ws", "as": "operator", "by": "media" },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/api/devices/ws",
+        "method": "POST",
+        "body": "",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/api/devices/ws",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 101,
+        "headers": {},
+        "frames": [
+          { "opcode": 2, "hex": "83" },
+          { "close": 1011, "reason": "" }
+        ]
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/api/devices/ws",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/a/webrtc/offer",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/vendor/serve-sim/helper/a/webrtc/offer",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/a/webrtc/offer",
+        "method": "POST",
+        "body": "",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "POST",
+        "url": "/vendor/serve-sim/helper/a/webrtc/offer",
+        "headers": {
+          "authorization": "Bearer hub-token",
+          "content-type": "application/octet-stream"
+        },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/a/webrtc/offer",
+        "socket": true,
+        "send": ["text:bye"],
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/api/devices",
+        "method": "HEAD",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": ""
+      },
+      "hub": {
+        "method": "HEAD",
+        "url": "/api/devices",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/api/fold",
+        "method": "HEAD",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": ""
+      },
+      "hub": {
+        "method": "HEAD",
+        "url": "/vendor/serve-emu/api/fold",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/api/devices",
+        "method": "PUT",
+        "body": "b",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 405,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Method Not Allowed"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/api/fold",
+        "method": "PUT",
+        "body": "b",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "PUT",
+        "url": "/vendor/serve-emu/api/fold",
+        "headers": {
+          "authorization": "Bearer hub-token",
+          "content-type": "application/octet-stream"
+        },
+        "body": "b"
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/api/devices",
+        "method": "DELETE",
+        "body": "b",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 405,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Method Not Allowed"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/api/fold",
+        "method": "DELETE",
+        "body": "b",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "DELETE",
+        "url": "/vendor/serve-emu/api/fold",
+        "headers": {
+          "authorization": "Bearer hub-token",
+          "content-type": "application/octet-stream"
+        },
+        "body": "b"
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/api/devices",
+        "method": "PATCH",
+        "body": "b",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 405,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Method Not Allowed"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/api/fold",
+        "method": "PATCH",
+        "body": "b",
+        "as": "operator",
+        "by": "media"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "PATCH",
+        "url": "/vendor/serve-emu/api/fold",
+        "headers": {
+          "authorization": "Bearer hub-token",
+          "content-type": "application/octet-stream"
+        },
+        "body": "b"
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/api/fold",
+        "method": "PUT",
+        "body": "b",
+        "as": "reader"
+      },
+      "answer": {
+        "status": 403,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentScopeRequiredError\",\"code\":\"insufficient_scope\",\"requiredScope\":\"orchestration:operate\",\"requiredPermission\":\"orchestration:operate\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/api/fold",
+        "method": "HEAD",
+        "as": "reader"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": ""
+      },
+      "hub": {
+        "method": "HEAD",
+        "url": "/vendor/serve-emu/api/fold",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/api/devices?b=1&a=%20x+y&b=2&hostId=h&wsTicket=mine&c=%C3%A9*~",
+        "as": "reader"
+      },
+      "answer": {
+        "status": 401,
+        "headers": { "access-control-allow-origin": "*", "content-type": "application/json" },
+        "body": "{\"_tag\":\"EnvironmentAuthInvalidError\",\"code\":\"auth_invalid\",\"reason\":\"invalid_credential\",\"traceId\":\"<TRACE>\"}"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/device-hub/api/devices?hostId=gone", "as": "reader" },
+      "answer": {
+        "status": 503,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Device hub is not running"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/device-hub/api/devices", "hub": "stopped", "as": "reader" },
+      "answer": {
+        "status": 503,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Device hub is not running"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/api/devices/ws",
+        "socket": true,
+        "hub": "stopped",
+        "as": "reader"
+      },
+      "answer": {
+        "status": 503,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Device hub is not running"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/device-hub/api/devices?device=missing", "as": "reader" },
+      "answer": {
+        "status": 418,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/api/devices?device=missing",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/api/fold?device=a",
+        "method": "POST",
+        "body": "{}",
+        "as": "operator",
+        "headers": {
+          "origin": "https://relay.test",
+          "x-forwarded-proto": "https",
+          "cookie": "a=1",
+          "dpop": "proof",
+          "x-kept": "1",
+          "accept-encoding": "gzip"
+        }
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "POST",
+        "url": "/vendor/serve-emu/api/fold?device=a",
+        "headers": {
+          "authorization": "Bearer hub-token",
+          "origin": "http://127.0.0.1:<HUB>",
+          "content-type": "application/octet-stream",
+          "x-kept": "1"
+        },
+        "body": "{}"
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/api/screenshot?device=d&hostId=h",
+        "method": "GET",
+        "as": "reader"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-type": "image/png"
+        },
+        "body": "png of d on h"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/api/screenshot?device=d&hostId=h",
+        "method": "POST",
+        "body": "",
+        "as": "reader"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-type": "image/png"
+        },
+        "body": "png of d on h"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/api/screenshot?device=d&hostId=h",
+        "method": "GET",
+        "as": "reader"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-type": "image/png"
+        },
+        "body": "png of d on h"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/api/screenshot?device=d&hostId=h",
+        "method": "POST",
+        "body": "",
+        "as": "reader"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-type": "image/png"
+        },
+        "body": "png of d on h"
+      },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/device-hub/vendor/serve-sim/api/screenshot", "as": "reader" },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/vendor/serve-sim/api/screenshot",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/api/screenshot?device=broken",
+        "as": "reader"
+      },
+      "answer": { "status": 500, "headers": { "access-control-allow-origin": "*" }, "body": "" },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/api?device=a&hostId=h",
+        "as": "reader",
+        "hub": "routes"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/routed/vendor/serve-sim/api?device=a",
+        "headers": { "authorization": "Bearer routed" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/health",
+        "as": "reader",
+        "hub": "routes"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/ws",
+        "socket": true,
+        "as": "operator",
+        "hub": "routes"
+      },
+      "answer": {
+        "status": 404,
+        "headers": { "access-control-allow-origin": "*", "content-type": "text/plain" },
+        "body": "Not Found"
+      },
+      "hub": null
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/ws?device=a",
+        "socket": true,
+        "as": "operator",
+        "hub": "routes",
+        "headers": { "sec-websocket-protocol": "mine" },
+        "send": ["binary:in", "text:bye"]
+      },
+      "answer": {
+        "status": 101,
+        "headers": { "sec-websocket-protocol": "mine" },
+        "frames": [
+          { "opcode": 2, "hex": "83" },
+          { "opcode": 2, "hex": "696e" },
+          { "close": 1011, "reason": "" }
+        ]
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/routed/vendor/serve-sim/helper/ws?device=a",
+        "headers": { "authorization": "Bearer routed", "sec-websocket-protocol": "one, two" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-sim/helper/ws?device=a",
+        "socket": true,
+        "as": "operator",
+        "send": ["binary:in", "close:"]
+      },
+      "answer": {
+        "status": 101,
+        "headers": {},
+        "frames": [
+          { "opcode": 2, "hex": "83" },
+          { "opcode": 2, "hex": "696e" },
+          { "close": null, "reason": "" }
+        ]
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/vendor/serve-sim/helper/ws?device=a",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/ws",
+        "socket": true,
+        "as": "operator",
+        "send": ["text:in", "text:done"]
+      },
+      "answer": {
+        "status": 101,
+        "headers": {},
+        "frames": [
+          { "opcode": 2, "hex": "83" },
+          { "opcode": 1, "hex": "696e" },
+          { "close": 1011, "reason": "" }
+        ]
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/vendor/serve-emu/ws",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/ws",
+        "socket": true,
+        "as": "operator",
+        "send": ["text:in", "text:gone"]
+      },
+      "answer": {
+        "status": 101,
+        "headers": {},
+        "frames": [
+          { "opcode": 2, "hex": "83" },
+          { "opcode": 1, "hex": "696e" },
+          { "close": 1011, "reason": "" }
+        ]
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/vendor/serve-emu/ws",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/vendor/serve-emu/ws",
+        "socket": true,
+        "as": "operator",
+        "hub": "dead"
+      },
+      "answer": { "status": 101, "headers": {}, "frames": [{ "close": 1011, "reason": "" }] },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/device-hub/api/devices", "as": "reader", "hub": "dead" },
+      "answer": { "status": 500, "headers": { "access-control-allow-origin": "*" }, "body": "" },
+      "hub": null
+    },
+    {
+      "request": { "target": "/api/device-hub/api/devices?device=redirect", "as": "reader" },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/elsewhere?a=1",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "target": "/api/device-hub/api/devices?b=1&a=%20x+y&b=2&hostId=h&c=%C3%A9*~",
+        "as": "reader"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "cache-control": "no-store, no-transform",
+          "content-security-policy": "default-src 'none'; sandbox",
+          "content-type": "text/html",
+          "x-content-type-options": "nosniff",
+          "x-from-hub": "yes"
+        },
+        "body": "frame"
+      },
+      "hub": {
+        "method": "GET",
+        "url": "/api/devices?b=1&a=+x+y&b=2&c=%C3%A9*%7E",
+        "headers": { "authorization": "Bearer hub-token" },
+        "body": ""
+      }
+    }
+  ]
+}

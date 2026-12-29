@@ -16,7 +16,7 @@ use tokio::sync::broadcast::error::RecvError;
 
 use super::provider_answers::Providers;
 use super::session_instances::SessionInstance;
-use super::{needed, text};
+use super::{linked_thread_changes, needed, text};
 use crate::node_calls::NodeCalls;
 use crate::orchestrator_runtime::node_instances::KnownInstances;
 use crate::orchestrator_runtime::run;
@@ -31,13 +31,13 @@ pub struct Home<'a> {
 }
 
 /// Takes the threads over, brings back those that a crash left running, and acts on them from then
-/// on. The instances are followed for as long as what it returns lives.
+/// on. The instances and the threads are followed for as long as what it returns lives.
 pub async fn start(
     home: Home<'_>,
     node: &NodeCalls,
     providers: &Arc<Providers>,
     alone: Alone,
-) -> anyhow::Result<AbortOnDrop> {
+) -> anyhow::Result<[AbortOnDrop; 2]> {
     let missing = needed::missing(node);
     if !missing.is_empty() {
         bail!(
@@ -51,9 +51,10 @@ pub async fn start(
     let taken = takeover_rpc::own_alone(&database, home.migration_head, server, alone);
     taken.await.map_err(|error| anyhow!(error))?;
     let threads = run::running().map_err(|error| anyhow!(error))?;
+    let linked = linked_thread_changes::follow(&threads);
     let acting = threads.start_reactors().await;
     acting.map_err(|error| anyhow!("the threads run, but nothing acts on them: {error}"))?;
-    Ok(following)
+    Ok([following, linked])
 }
 
 /// What Node says of its server in `internal.orchestration.begin`.

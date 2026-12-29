@@ -5,12 +5,14 @@ use std::collections::HashMap;
 use std::io::Read as _;
 use std::path::Path;
 
+use ortres_fs::metadata::namespaced_path;
 use ortres_provider::server_adapter_prompt_resolution::base64_encode;
 use ortres_shared::js_text::is_js_space;
 use regex::Regex;
 
 use super::bootstrap::js_regex;
 use super::{HtmlRenderError, MAX_IMAGE_BYTES, MAX_PAGE_BYTES};
+use crate::assets::media_file::realpath_walk;
 
 /// Check only stylesheets and style attributes, even inside scripts; skip comments whole.
 static CSS_SOURCE: std::sync::LazyLock<Option<Regex>> = std::sync::LazyLock::new(|| {
@@ -325,8 +327,10 @@ pub fn inline_local_images(html: &str) -> Result<Inlined, HtmlRenderError> {
         let path = path_of(reference);
         sizes.entry(path).or_insert_with(|| {
             paths.push(path);
-            std::fs::metadata(Path::new(&file_path_for(path)))
-                .ok()
+            let file = file_path_for(path);
+            is_on_a_drive(&file)
+                .then(|| std::fs::metadata(namespaced_path(&file)).ok())
+                .flatten()
                 .filter(std::fs::Metadata::is_file)
                 .map(|info| info.len())
         });
@@ -454,10 +458,40 @@ fn links(file: &std::fs::File) -> std::io::Result<u64> {
     Ok(file.metadata()?.nlink())
 }
 
-/// The count is not to be had here, so no file passes; the tools stay with Node on Windows.
-#[cfg(not(unix))]
-fn links(_file: &std::fs::File) -> std::io::Result<u64> {
-    Ok(0)
+#[cfg(windows)]
+fn links(file: &std::fs::File) -> std::io::Result<u64> {
+    Ok(winapi_util::file::information(file)?.number_of_links())
+}
+
+/// Whether Windows takes `path` for a file of its own drives. Asking a share signs in to its host
+/// as the user, and a colon after the drive names another stream of a file than its content.
+fn is_on_a_drive(path: &str) -> bool {
+    !cfg!(windows)
+        || !(ortres_paths::is_network_path(path)
+            || path.chars().skip(2).any(|letter| letter == ':'))
+}
+
+fn is_page_name(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| {
+        extension.eq_ignore_ascii_case("html") || extension.eq_ignore_ascii_case("htm")
+    })
+}
+
+/// The file that `path` leads to, if its name and place allow a page.
+fn resolve_page(path: &str, is_server_internal_path: impl Fn(&Path) -> bool) -> Option<String> {
+    let full = std::fs::canonicalize(namespaced_path(path)).ok()?;
+    // `open_media_file` wants the path as Node resolves it, which on Windows keeps 8.3 names. Such
+    // a name ends in .HTM for a file.html5 too, so the full name counts as well.
+    let real = if cfg!(windows) {
+        realpath_walk(path).ok()?
+    } else {
+        full.to_str()?.to_owned()
+    };
+    let allowed = is_on_a_drive(&real)
+        && is_page_name(Path::new(&real))
+        && is_page_name(&full)
+        && !is_server_internal_path(&full);
+    allowed.then_some(real)
 }
 
 /// `readPageFile`.
@@ -468,24 +502,19 @@ pub async fn read_page_file(
     let unreadable = || HtmlRenderError::File {
         path: file_path.to_owned(),
     };
-    if !Path::new(file_path).is_absolute() || ortres_paths::is_network_path(file_path) {
+    if !Path::new(file_path).is_absolute()
+        || ortres_paths::is_network_path(file_path)
+        || !is_on_a_drive(file_path)
+    {
         return Err(unreadable());
     }
     let path = file_path.to_owned();
     // Check the resolved file, so a symlink named .html cannot reach another file.
-    let real_path = tokio::task::spawn_blocking(move || {
-        let real = std::fs::canonicalize(path).ok()?;
-        let extension = real.extension()?;
-        let page = extension.eq_ignore_ascii_case("html") || extension.eq_ignore_ascii_case("htm");
-        (page && !is_server_internal_path(&real)).then_some(real)
-    })
-    .await
-    .ok()
-    .flatten()
-    .ok_or_else(unreadable)?;
-    let real_path = real_path.to_str().ok_or_else(unreadable)?;
+    let resolved =
+        tokio::task::spawn_blocking(move || resolve_page(&path, is_server_internal_path));
+    let real_path = resolved.await.ok().flatten().ok_or_else(unreadable)?;
     // Open without following links and recheck the path, so a link or FIFO swapped in is refused.
-    let opened = crate::assets::media_file::open_media_file(real_path, None)
+    let opened = crate::assets::media_file::open_media_file(&real_path, None)
         .await
         .ok()
         .flatten()

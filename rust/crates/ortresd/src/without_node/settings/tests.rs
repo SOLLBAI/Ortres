@@ -2,7 +2,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::io;
+use std::pin::pin;
 
+use futures::FutureExt as _;
 use ortres_shared::js_json;
 use pretty_assertions::assert_eq;
 use serde_json::{Map, json};
@@ -401,6 +403,25 @@ async fn says_which_read_of_the_database_failed() {
     std::fs::remove_file(running.state_dir.join("statev2.sqlite")).unwrap();
     let error = running.service.get().await.unwrap_err();
     assert_eq!(error.operation, "read-provider-history");
+}
+
+#[tokio::test]
+async fn writes_nothing_while_the_settings_are_held() {
+    let running = Case::new(&json!({}), &json!({}));
+    let service = &running.service;
+    let (before, held) = service.hold().await.unwrap();
+    let patch = json!({ "enableProviderUpdateChecks": false });
+    let mut updating = pin!(service.update(Update {
+        patch: decode_server_patch(&patch).unwrap(),
+        instance_mutation: None,
+    }));
+    assert!(updating.as_mut().now_or_never().is_none());
+    assert_eq!(seen(&service.get().await.unwrap()), seen(&before));
+
+    drop(held);
+    let saved = soon(updating).await.unwrap();
+    assert_eq!(seen(&saved)["enableProviderUpdateChecks"], false);
+    assert!(soon(service.hold()).await.is_ok());
 }
 
 /// With a made-up driver, whose agent has no on/off choice in the file yet.

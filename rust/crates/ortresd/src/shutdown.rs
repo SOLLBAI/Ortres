@@ -1,6 +1,7 @@
 //! How ortresd stops: what asks it to, how Node goes, and a limit on what is left.
 
-use std::time::Duration;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use tokio::process::Child;
 use tokio::runtime::Runtime;
@@ -13,8 +14,53 @@ pub const RUNTIME_GRACE: Duration = Duration::from_secs(2);
 /// What a shell reports for a program that Ctrl-C ended.
 pub const STOPPED_CODE: i32 = 130;
 
-/// Ctrl-C, and on Unix the SIGTERM of a service manager or the desktop app. A request that comes
-/// before `next` is asked is kept, so this is made before anything that must not be left behind.
+/// Windows ends a process about 5 s after its console closed or its user logged off, with a code
+/// that a parent takes for a crash. ortresd ends itself before that.
+#[cfg(any(windows, test))]
+const CLOSING_LIMIT: Duration = Duration::from_secs(4);
+/// Of it, for the server log.
+const LAST_LINES: Duration = Duration::from_millis(250);
+
+/// When ortresd has to be gone, once Windows gave it a limit.
+static CLOSING: OnceLock<Instant> = OnceLock::new();
+
+pub fn is_closing() -> bool {
+    CLOSING.get().is_some()
+}
+
+/// How long a step of the shutdown may take: `limit`, or while Windows closes ortresd no more than
+/// what leaves `for_the_rest` to the steps after it.
+pub fn within(limit: Duration, for_the_rest: Duration) -> Duration {
+    let left = CLOSING
+        .get()
+        .map(|end| end.saturating_duration_since(Instant::now()));
+    shortened(limit, left, for_the_rest)
+}
+
+fn shortened(limit: Duration, left: Option<Duration>, for_the_rest: Duration) -> Duration {
+    left.map_or(limit, |left| limit.min(left.saturating_sub(for_the_rest)))
+}
+
+/// On a thread of its own, as a shutdown that hangs must not keep it from running. The code is that
+/// of a stop: `t3` counts any other as a crash of ortresd and gives it up after two.
+#[cfg(any(windows, test))]
+fn begin_closing() {
+    if CLOSING.set(Instant::now() + CLOSING_LIMIT).is_err() {
+        return;
+    }
+    tracing::info!("the console was closed or the user logs off, so ortresd stops");
+    let _ = std::thread::Builder::new()
+        .name("ortres-closing".to_owned())
+        .spawn(|| {
+            std::thread::sleep(CLOSING_LIMIT - LAST_LINES);
+            crate::without_node::server_log::flush(LAST_LINES);
+            std::process::exit(0);
+        });
+}
+
+/// Ctrl-C, on Unix the SIGTERM of a service manager or the desktop app, and on Windows the end of
+/// the console or of the session. A request that comes before `next` is asked is kept, so this is
+/// made before anything that must not be left behind.
 pub struct StopRequests {
     #[cfg(unix)]
     interrupt: tokio::signal::unix::Signal,
@@ -22,6 +68,36 @@ pub struct StopRequests {
     terminate: tokio::signal::unix::Signal,
     #[cfg(windows)]
     interrupt: tokio::signal::windows::CtrlC,
+    #[cfg(windows)]
+    closing: Closing,
+}
+
+/// Windows waits for the process after one of these, but not for long.
+#[cfg(windows)]
+struct Closing {
+    console: tokio::signal::windows::CtrlClose,
+    logoff: tokio::signal::windows::CtrlLogoff,
+    shutdown: tokio::signal::windows::CtrlShutdown,
+}
+
+#[cfg(windows)]
+impl Closing {
+    fn new() -> std::io::Result<Self> {
+        Ok(Self {
+            console: tokio::signal::windows::ctrl_close()?,
+            logoff: tokio::signal::windows::ctrl_logoff()?,
+            shutdown: tokio::signal::windows::ctrl_shutdown()?,
+        })
+    }
+
+    async fn begun(&mut self) {
+        tokio::select! {
+            _ = self.console.recv() => {}
+            _ = self.logoff.recv() => {}
+            _ = self.shutdown.recv() => {}
+        }
+        begin_closing();
+    }
 }
 
 impl StopRequests {
@@ -36,8 +112,12 @@ impl StopRequests {
 
     #[cfg(windows)]
     pub fn new() -> std::io::Result<Self> {
+        // Also while a shutdown that Ctrl-C began does not ask for the next request.
+        let mut watched = Closing::new()?;
+        tokio::spawn(async move { watched.begun().await });
         Ok(Self {
             interrupt: tokio::signal::windows::ctrl_c()?,
+            closing: Closing::new()?,
         })
     }
 
@@ -51,7 +131,10 @@ impl StopRequests {
 
     #[cfg(windows)]
     pub async fn next(&mut self) {
-        self.interrupt.recv().await;
+        tokio::select! {
+            _ = self.interrupt.recv() => {}
+            () = self.closing.begun() => {}
+        }
     }
 
     /// For the rest of the shutdown: whoever asks again does not want to wait for it. `last` is
@@ -60,7 +143,10 @@ impl StopRequests {
         tokio::spawn(async move {
             self.next().await;
             last.await;
-            std::process::exit(STOPPED_CODE);
+            // Windows leaves time for the steps under way, and `begin_closing` ends the process.
+            if !is_closing() {
+                std::process::exit(STOPPED_CODE);
+            }
         });
     }
 }
@@ -96,7 +182,7 @@ pub async fn stop_node(
 /// Dropping a runtime waits for its blocking work without a limit; this does not.
 pub fn run_to_end<T>(runtime: Runtime, serving: impl Future<Output = T>, grace: Duration) -> T {
     let result = runtime.block_on(serving);
-    runtime.shutdown_timeout(grace);
+    runtime.shutdown_timeout(within(grace, LAST_LINES));
     result
 }
 
@@ -120,6 +206,61 @@ mod tests {
         };
         assert_eq!(run_to_end(runtime, serving, Duration::from_millis(10)), 7);
         drop(release);
+    }
+
+    #[test]
+    fn a_step_leaves_time_for_the_next_ones() {
+        let seconds = Duration::from_secs;
+        assert_eq!(shortened(seconds(5), None, seconds(1)), seconds(5));
+        assert_eq!(
+            shortened(seconds(5), Some(seconds(4)), seconds(1)),
+            seconds(3)
+        );
+        assert_eq!(
+            shortened(seconds(2), Some(seconds(4)), seconds(1)),
+            seconds(2)
+        );
+        assert_eq!(
+            shortened(seconds(5), Some(seconds(1)), seconds(2)),
+            Duration::ZERO
+        );
+    }
+
+    /// In a process of its own, which this ends.
+    #[test]
+    fn a_hanging_shutdown_ends_as_a_stop_before_windows_ends_it() {
+        const CLOSES: &str = "ORTRES_TEST_CLOSES";
+        if std::env::var_os(CLOSES).is_some() {
+            assert_eq!(
+                within(Duration::from_secs(5), Duration::ZERO),
+                Duration::from_secs(5)
+            );
+            begin_closing();
+            assert!(is_closing());
+            assert!(within(Duration::from_secs(60), Duration::ZERO) <= CLOSING_LIMIT);
+            loop {
+                std::thread::park();
+            }
+        }
+        let name = "shutdown::tests::a_hanging_shutdown_ends_as_a_stop_before_windows_ends_it";
+        let started = Instant::now();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .env(CLOSES, "1")
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(0));
+        assert!(started.elapsed() >= CLOSING_LIMIT - LAST_LINES);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn listens_for_the_end_of_the_console_without_taking_itself_for_closed() {
+        let mut requests = StopRequests::new().unwrap();
+        let asked = tokio::time::timeout(Duration::from_millis(20), requests.next()).await;
+        assert!(asked.is_err());
+        assert!(!is_closing());
     }
 
     #[tokio::test]

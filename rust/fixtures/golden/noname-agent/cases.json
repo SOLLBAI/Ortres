@@ -1,0 +1,521 @@
+[
+  {
+    "name": "a session with its settings",
+    "steps": [
+      {
+        "send": {
+          "id": 1,
+          "method": "initialize",
+          "params": {
+            "protocolVersion": 2,
+            "info": {
+              "name": "ortres",
+              "version": "1"
+            },
+            "capabilities": {}
+          }
+        },
+        "until": "\"id\":1,\""
+      },
+      {
+        "send": {
+          "id": 2,
+          "method": "session/new",
+          "params": {
+            "cwd": "/work",
+            "mcpServers": []
+          }
+        },
+        "until": "\"id\":2,\""
+      },
+      {
+        "send": {
+          "id": 3,
+          "method": "session/set_config_option",
+          "params": {
+            "sessionId": "$session",
+            "configId": "model",
+            "value": "spark1/glm",
+            "type": "id"
+          }
+        },
+        "until": "\"id\":3,\""
+      },
+      {
+        "send": {
+          "id": "four",
+          "method": "session/set_config_option",
+          "params": {
+            "sessionId": "unknown",
+            "configId": "model",
+            "value": "x",
+            "type": "id"
+          }
+        },
+        "until": "\"id\":\"four\",\""
+      },
+      {
+        "send": {
+          "id": 5,
+          "method": "session/resume",
+          "params": {
+            "sessionId": "earlier",
+            "cwd": "/work",
+            "mcpServers": []
+          }
+        },
+        "until": "\"id\":5,\""
+      },
+      {
+        "send": {
+          "id": 6,
+          "method": "session/fork",
+          "params": {
+            "sessionId": "$session",
+            "cwd": "/work"
+          }
+        },
+        "until": "\"id\":6,\""
+      },
+      {
+        "send": {
+          "id": 7,
+          "method": "other/method",
+          "params": {}
+        },
+        "until": "\"id\":7,\""
+      }
+    ]
+  },
+  {
+    "name": "a turn with a tool",
+    "steps": [
+      {
+        "send": {
+          "id": 1,
+          "method": "initialize",
+          "params": {
+            "protocolVersion": 2,
+            "info": {
+              "name": "ortres",
+              "version": "1"
+            },
+            "capabilities": {}
+          }
+        },
+        "until": "\"id\":1,\""
+      },
+      {
+        "send": {
+          "id": 2,
+          "method": "session/new",
+          "params": {
+            "cwd": "/work",
+            "mcpServers": []
+          }
+        },
+        "until": "\"id\":2,\""
+      },
+      {
+        "send": {
+          "id": 3,
+          "method": "session/prompt",
+          "params": {
+            "sessionId": "$session",
+            "prompt": [
+              {
+                "type": "text",
+                "text": "Chào"
+              }
+            ]
+          }
+        },
+        "until": "\"id\":3,\""
+      }
+    ],
+    "chat": "data: {\"type\":\"reasoning\",\"delta\":\"hm\"}\n\ndata: {\"type\":\"content\",\"delta\":\"Chào \"}\n\ndata: {\"type\":\"tool_call\",\"id\":\"c1\",\"name\":\"read_file\",\"args\":{\"path\":\"a.txt\"}}\n\ndata: {\"type\":\"tool_result\",\"id\":\"c1\",\"ok\":true,\"output\":\"text\"}\n\ndata: {\"type\":\"content\",\"delta\":\"done\"}\n\ndata: {\"type\":\"done\"}\n\n"
+  },
+  {
+    "name": "a turn that asks for permission",
+    "steps": [
+      {
+        "send": {
+          "id": 1,
+          "method": "initialize",
+          "params": {
+            "protocolVersion": 2,
+            "info": {
+              "name": "ortres",
+              "version": "1"
+            },
+            "capabilities": {}
+          }
+        },
+        "until": "\"id\":1,\""
+      },
+      {
+        "send": {
+          "id": 2,
+          "method": "session/new",
+          "params": {
+            "cwd": "/work",
+            "mcpServers": []
+          }
+        },
+        "until": "\"id\":2,\""
+      },
+      {
+        "send": {
+          "id": 3,
+          "method": "session/prompt",
+          "params": {
+            "sessionId": "$session",
+            "prompt": [
+              {
+                "type": "text",
+                "text": "run"
+              }
+            ]
+          }
+        },
+        "until": "\"id\":3,\""
+      }
+    ],
+    "replies": {
+      "session/request_permission": {
+        "result": {
+          "outcome": {
+            "outcome": "selected",
+            "optionId": "allow"
+          }
+        }
+      }
+    },
+    "chat": "data: {\"type\":\"approval\",\"id\":\"c1\",\"name\":\"bash\",\"label\":\"ls\",\"args\":{\"command\":\"ls\"}}\n\ndata: {\"type\":\"done\"}\n\n"
+  },
+  {
+    "name": "a turn whose permission is cancelled",
+    "steps": [
+      {
+        "send": {
+          "id": 1,
+          "method": "initialize",
+          "params": {
+            "protocolVersion": 2,
+            "info": {
+              "name": "ortres",
+              "version": "1"
+            },
+            "capabilities": {}
+          }
+        },
+        "until": "\"id\":1,\""
+      },
+      {
+        "send": {
+          "id": 2,
+          "method": "session/new",
+          "params": {
+            "cwd": "/work",
+            "mcpServers": []
+          }
+        },
+        "until": "\"id\":2,\""
+      },
+      {
+        "send": {
+          "id": 3,
+          "method": "session/prompt",
+          "params": {
+            "sessionId": "$session",
+            "prompt": [
+              {
+                "type": "text",
+                "text": "run"
+              }
+            ]
+          }
+        },
+        "until": "\"id\":3,\""
+      }
+    ],
+    "replies": {
+      "session/request_permission": {
+        "result": {
+          "outcome": {
+            "outcome": "cancelled"
+          }
+        }
+      }
+    },
+    "chat": "data: {\"type\":\"approval\",\"id\":\"c1\",\"name\":\"bash\",\"label\":\"ls\",\"args\":{\"command\":\"ls\"}}\n\ndata: {\"type\":\"done\",\"cancelled\":true}\n\n"
+  },
+  {
+    "name": "a turn with a question",
+    "steps": [
+      {
+        "send": {
+          "id": 1,
+          "method": "initialize",
+          "params": {
+            "protocolVersion": 2,
+            "info": {
+              "name": "ortres",
+              "version": "1"
+            },
+            "capabilities": {}
+          }
+        },
+        "until": "\"id\":1,\""
+      },
+      {
+        "send": {
+          "id": 2,
+          "method": "session/new",
+          "params": {
+            "cwd": "/work",
+            "mcpServers": []
+          }
+        },
+        "until": "\"id\":2,\""
+      },
+      {
+        "send": {
+          "id": 3,
+          "method": "session/prompt",
+          "params": {
+            "sessionId": "$session",
+            "prompt": [
+              {
+                "type": "text",
+                "text": "ask"
+              }
+            ]
+          }
+        },
+        "until": "\"id\":3,\""
+      }
+    ],
+    "replies": {
+      "elicitation/create": {
+        "result": {
+          "action": "accept",
+          "content": {
+            "answer": "B"
+          }
+        }
+      }
+    },
+    "chat": "data: {\"type\":\"question\",\"id\":\"q1\",\"question\":\"Which?\",\"header\":\"Pick\",\"options\":[{\"label\":\"A\"},{\"label\":\"B\"}]}\n\ndata: {\"type\":\"done\"}\n\n"
+  },
+  {
+    "name": "a turn whose question fails",
+    "steps": [
+      {
+        "send": {
+          "id": 1,
+          "method": "initialize",
+          "params": {
+            "protocolVersion": 2,
+            "info": {
+              "name": "ortres",
+              "version": "1"
+            },
+            "capabilities": {}
+          }
+        },
+        "until": "\"id\":1,\""
+      },
+      {
+        "send": {
+          "id": 2,
+          "method": "session/new",
+          "params": {
+            "cwd": "/work",
+            "mcpServers": []
+          }
+        },
+        "until": "\"id\":2,\""
+      },
+      {
+        "send": {
+          "id": 3,
+          "method": "session/prompt",
+          "params": {
+            "sessionId": "$session",
+            "prompt": [
+              {
+                "type": "text",
+                "text": "ask"
+              }
+            ]
+          }
+        },
+        "until": "\"id\":3,\""
+      }
+    ],
+    "replies": {
+      "elicitation/create": {
+        "error": {
+          "code": -32000,
+          "message": "No form"
+        }
+      }
+    },
+    "chat": "data: {\"type\":\"question\",\"id\":\"q1\",\"question\":\"Which?\",\"header\":\"Pick\",\"options\":[{\"label\":\"A\"},{\"label\":\"B\"}]}\n\ndata: {\"type\":\"done\"}\n\n"
+  },
+  {
+    "name": "a cancelled turn",
+    "steps": [
+      {
+        "send": {
+          "id": 1,
+          "method": "initialize",
+          "params": {
+            "protocolVersion": 2,
+            "info": {
+              "name": "ortres",
+              "version": "1"
+            },
+            "capabilities": {}
+          }
+        },
+        "until": "\"id\":1,\""
+      },
+      {
+        "send": {
+          "id": 2,
+          "method": "session/new",
+          "params": {
+            "cwd": "/work",
+            "mcpServers": []
+          }
+        },
+        "until": "\"id\":2,\""
+      },
+      {
+        "send": {
+          "id": 3,
+          "method": "session/prompt",
+          "params": {
+            "sessionId": "$session",
+            "prompt": [
+              {
+                "type": "text",
+                "text": "wait"
+              }
+            ]
+          }
+        },
+        "until": "agent_message_chunk"
+      },
+      {
+        "send": {
+          "method": "session/cancel",
+          "params": {
+            "sessionId": "$session"
+          }
+        },
+        "until": "\"id\":3,"
+      }
+    ],
+    "chat": "data: {\"type\":\"content\",\"delta\":\"a\"}\n\n$canceldata: {\"type\":\"done\",\"cancelled\":true}\n\n"
+  },
+  {
+    "name": "a turn that the server refuses",
+    "steps": [
+      {
+        "send": {
+          "id": 1,
+          "method": "initialize",
+          "params": {
+            "protocolVersion": 2,
+            "info": {
+              "name": "ortres",
+              "version": "1"
+            },
+            "capabilities": {}
+          }
+        },
+        "until": "\"id\":1,\""
+      },
+      {
+        "send": {
+          "id": 2,
+          "method": "session/new",
+          "params": {
+            "cwd": "/work",
+            "mcpServers": []
+          }
+        },
+        "until": "\"id\":2,\""
+      },
+      {
+        "send": {
+          "id": 3,
+          "method": "session/prompt",
+          "params": {
+            "sessionId": "$session",
+            "prompt": [
+              {
+                "type": "text",
+                "text": "x"
+              }
+            ]
+          }
+        },
+        "until": "\"id\":3,\""
+      }
+    ],
+    "chat": "{\"error\":{\"message\":\"busy\",\"hint\":\"wait\"}}",
+    "chatStatus": 409
+  },
+  {
+    "name": "a turn that fails",
+    "steps": [
+      {
+        "send": {
+          "id": 1,
+          "method": "initialize",
+          "params": {
+            "protocolVersion": 2,
+            "info": {
+              "name": "ortres",
+              "version": "1"
+            },
+            "capabilities": {}
+          }
+        },
+        "until": "\"id\":1,\""
+      },
+      {
+        "send": {
+          "id": 2,
+          "method": "session/new",
+          "params": {
+            "cwd": "/work",
+            "mcpServers": []
+          }
+        },
+        "until": "\"id\":2,\""
+      },
+      {
+        "send": {
+          "id": 3,
+          "method": "session/prompt",
+          "params": {
+            "sessionId": "$session",
+            "prompt": [
+              {
+                "type": "text",
+                "text": "x"
+              }
+            ]
+          }
+        },
+        "until": "\"id\":3,\""
+      }
+    ],
+    "chat": "data: {\"type\":\"done\",\"failed\":true,\"error\":{\"message\":\"no model\"}}\n\n"
+  }
+]

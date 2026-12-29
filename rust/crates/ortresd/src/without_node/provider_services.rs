@@ -10,6 +10,7 @@ use anyhow::{Context as _, anyhow};
 use futures::future::{BoxFuture, ready};
 use futures::stream::{self, BoxStream};
 use futures::{FutureExt as _, StreamExt as _};
+use ortres_provider::outbound_client::trusting;
 use ortres_provider::provider_acp::server_adapter::acp_driver_services::AcpDriverServices;
 use ortres_provider::provider_acp_registry::server_acp_registry_runtime_coordinator::AcpRegistryRuntimeCoordinator;
 use ortres_provider::provider_acp_registry::server_adapter::acp_registry_adapter::KiloAcp;
@@ -20,6 +21,7 @@ use ortres_provider::provider_core::server_compatibility::{
 };
 use ortres_provider::provider_core::server_driver_snapshot::DriverSnapshotServices;
 use ortres_provider::provider_core::server_id_allocator::IdAllocatorV2;
+use ortres_provider::provider_core::server_inference_gateway::InferenceGatewayAccess;
 use ortres_provider::provider_core::server_maintenance_resolver::claude_maintenance::make_claude_maintenance_resolution;
 use ortres_provider::provider_core::server_maintenance_resolver::is_win_get_claude_command_path::HostResolverServices;
 use ortres_provider::provider_core::server_maintenance_resolver::make_cached_provider_maintenance_resolution::RegistryClient;
@@ -50,9 +52,11 @@ use ortres_shared::node_runtime::{HostProcess, SelfInvocation};
 use ortres_shared::shell::resolve_command_path::{SpawnCommandOptions, resolve_spawn_command};
 
 use super::acp_registry_catalog::{AgentPty, AgentRuntimes, Catalog};
+use super::inference_access::{CodexGateway, gateway_access};
 use super::open_code_service::LiveOpenCodeService;
 use super::provider_answers::Providers;
 use super::settings::SettingsService;
+use super::thread_credentials::ThreadCredentials;
 use super::upkeep_answers::Upkeep;
 use super::{no_name_client, probe_commands};
 use crate::acp_registry_host::kilo_serve_host::{KiloProcess, close_at_exit, post_json};
@@ -79,7 +83,6 @@ use crate::provider::claude_adapter_v2::node_host::{
 use crate::provider::claude_provider::non_empty_probe_string::ClaudeProbeHost;
 use crate::provider::claude_reset_credits::ReqwestClaudeHttpClient;
 use crate::provider::codex_adapter_v2::create::CodexAdapterV2DriverEnv;
-use crate::provider::codex_adapter_v2::node_host::node_gateway_access;
 use crate::provider::codex_installation::{
     CodexExecutable, CodexInstallation, CodexInstallationError,
 };
@@ -129,6 +132,7 @@ pub struct Inputs {
     pub node: Arc<NodeCalls>,
     pub settings: SettingsService,
     pub secrets: Arc<SecretResolver>,
+    pub credentials: Arc<ThreadCredentials>,
     pub ports: Arc<PortDiscovery>,
     pub should_run_scope_work: ShouldRunScopeWork,
     /// The sessions that the session manager writes.
@@ -182,7 +186,7 @@ pub async fn start(inputs: Inputs, scope: &Scope) -> anyhow::Result<Arc<Provider
     let home = inputs.home.clone();
     let latest_versions = Arc::new(ProviderLatestVersions::new());
     // Local servers and the requests with their passwords take no proxy.
-    let http = reqwest::Client::builder().no_proxy().build()?;
+    let http = trusting(reqwest::Client::builder()).no_proxy().build()?;
     let make_no_name_client = no_name_client::make(http.clone());
     let hydration = ProviderInstanceRegistryHydrationEnv {
         server_settings: Arc::new(settings.clone()),
@@ -274,6 +278,7 @@ fn usage_limit_sources() -> BoxStream<'static, Vec<serde_json::Value>> {
 /// What the drivers share.
 struct Shared {
     node: Arc<NodeCalls>,
+    gateway_access: InferenceGatewayAccess,
     ports: Arc<PortDiscovery>,
     paths: ProviderHostPaths,
     process: AcpProcessHost,
@@ -323,6 +328,7 @@ impl Shared {
         let open_code = KiloProcess::live(&process);
         let open_code_runtime = open_code.runtime(inputs.paths.state_dir.clone()).await;
         Ok(Self {
+            gateway_access: gateway_access(&inputs.node, &inputs.credentials),
             node: inputs.node,
             ports: inputs.ports,
             open_code_runtime,
@@ -503,7 +509,7 @@ impl Shared {
                     timeouts: PiTimeouts::default(),
                 },
                 continuation_requests: self.continuation_requests.clone(),
-                gateway_access: Some(node_gateway_access(&self.node)),
+                gateway_access: Some(self.gateway_access.clone()),
                 host_environment: process.environment.clone(),
                 home: process.home_directory.clone(),
             },
@@ -531,7 +537,7 @@ impl Shared {
                     tracing::warn!(%annotations, "{message}");
                 }),
                 native_event_logger: None,
-                gateway_access: Some(node_gateway_access(&self.node)),
+                gateway_access: Some(self.gateway_access.clone()),
                 server_owner: None,
                 host_environment: process.environment.clone(),
                 home: process.home_directory.clone(),
@@ -643,7 +649,7 @@ impl Shared {
                 },
                 host_environment: process.environment.clone(),
                 platform: process.platform.clone(),
-                gateway: None,
+                gateway: Some(Arc::new(CodexGateway(self.gateway_access.clone()))),
                 client_factory,
                 mcp_sessions: self.mcp_sessions.clone(),
                 base_dir: self.paths.base_dir.clone(),
@@ -781,6 +787,11 @@ mod tests {
                 Vec::new(),
                 HashMap::new,
             )),
+            credentials: ThreadCredentials::new(
+                Arc::new(|| ready(None).boxed()),
+                Arc::new(|_| ready(None).boxed()),
+                Arc::new(Vec::new),
+            ),
             ports: Host::new("linux").discover().0,
             should_run_scope_work: Arc::new(|_| ready(false).boxed()),
             mcp_sessions: server_mcp_provider_sessions::make(),

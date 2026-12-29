@@ -744,6 +744,11 @@ export async function startBackend(options) {
             if (Date.now() - started > 15_000) throw new Error(`${backend} did not end`);
             await sleep(100);
           }
+          // `t3` had time to note the crash if finding the rest took long, as on Windows. After two
+          // of those it runs without ortresd, and a flow may kill it more often than that.
+          if (backend === "t3") {
+            NodeFS.rmSync(NodePath.join(home, "userdata", "ortresd-server.json"), { force: true });
+          }
         };
         await meanwhile().finally(endRest);
       },

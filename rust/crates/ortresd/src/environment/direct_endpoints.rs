@@ -98,7 +98,7 @@ pub struct DirectEndpointsHost {
     pub network_interfaces: Arc<dyn Fn() -> NetworkInterfacesMap + Send + Sync>,
 }
 
-fn is_loopback_host(host: Option<&str>) -> bool {
+pub(crate) fn is_loopback_host(host: Option<&str>) -> bool {
     match host {
         None => true,
         Some("") => true,
@@ -123,7 +123,7 @@ fn matches_bridge_interface(name: &str) -> bool {
         && bytes[2].is_ascii_digit()
 }
 
-fn is_virtual_interface(name: &str, platform: &str) -> bool {
+pub(crate) fn is_virtual_interface(name: &str, platform: &str) -> bool {
     VIRTUAL_INTERFACE_PREFIXES
         .iter()
         .any(|prefix| name.starts_with(*prefix))
@@ -134,7 +134,7 @@ fn is_virtual_interface(name: &str, platform: &str) -> bool {
                 .any(|prefix| name.starts_with(*prefix)))
 }
 
-fn is_windows_host_adapter_mac(mac: &str) -> bool {
+pub(crate) fn is_windows_host_adapter_mac(mac: &str) -> bool {
     let mac = mac.to_lowercase();
     mac.starts_with("0a:00:27:") || mac.starts_with("00:50:56:c0:00:")
 }

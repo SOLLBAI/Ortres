@@ -4,11 +4,13 @@ use pretty_assertions::assert_eq;
 use tokio::sync::watch;
 
 use super::*;
-use crate::provider::built_in_drivers::tests::{no_name, registry};
+use crate::provider::built_in_drivers::tests::{antigravity, no_name, registry};
 use crate::provider::drivers::antigravity_driver::driver_tests::{Fixture, soon};
+use crate::provider::provider_instance_registry::AnyProviderDriver;
+use crate::provider_sign_in::antigravity::LaunchPayload;
 use crate::without_node::session_instances::tests::providers;
 
-/// With one instance, `lab`, of a provider without a sign-in.
+/// With one instance, `lab`, by default of a provider without a sign-in.
 struct Asked {
     answer: AnswerHere,
     _fixture: Fixture,
@@ -17,20 +19,16 @@ struct Asked {
 
 impl Asked {
     async fn new() -> Self {
-        Self::linked_to(None, None).await
+        Self::with(|fixture| no_name(fixture).0, "noname").await
     }
 
-    async fn linked_to(server: Option<&str>, settings: Option<Value>) -> Self {
+    async fn with(driver: impl FnOnce(&Fixture) -> Arc<dyn AnyProviderDriver>, kind: &str) -> Self {
         let fixture = Fixture::new();
-        let (driver, _up) = no_name(&fixture);
-        let mut entry = json!({ "driver": "noname", "enabled": true, "displayName": "Lab" });
-        if let Some(server) = server {
-            entry["inferenceServerId"] = json!(server);
-        }
+        let driver = driver(&fixture);
+        let entry = json!({ "driver": kind, "enabled": true, "displayName": "Lab" });
         let (services, scope) = registry(driver, entry).await;
         let (_, registered) = watch::channel(Some(Arc::new(providers(services.registry))));
-        let settings = settings.map(Arc::new);
-        let settings: ReadSettings = Arc::new(move || std::future::ready(settings.clone()).boxed());
+        let settings: ReadSettings = Arc::new(|| std::future::ready(None).boxed());
         Self {
             answer: answer_here(registered, settings),
             _fixture: fixture,
@@ -71,26 +69,6 @@ async fn answers_about_an_instance_as_node_does() {
 }
 
 #[tokio::test]
-async fn starts_no_session_that_needs_the_inference_gateway() {
-    let lab = json!({ "instanceId": "lab" });
-    let ask = async |settings: Option<Value>| {
-        let asked = Asked::linked_to(Some("rtx"), settings).await;
-        let answer = asked.ask("orchestrationSignInChanging", lab.clone()).await;
-        answer.unwrap()["refused"].clone()
-    };
-    let servers = |enabled: bool| {
-        let server = json!({ "displayName": "RTX", "enabled": enabled });
-        Some(json!({ "inferenceServers": { "rtx": server } }))
-    };
-    assert_eq!(
-        ask(servers(true)).await,
-        "Inference server RTX cannot be used on a server without Node yet."
-    );
-    assert_eq!(ask(servers(false)).await, Value::Null);
-    assert!(ask(None).await.is_string());
-}
-
-#[tokio::test]
 async fn refuses_in_words_what_needs_node() {
     let asked = Asked::new().await;
     let refused = |detail: &str| Ok(json!({ "refused": detail }));
@@ -110,8 +88,44 @@ async fn refuses_in_words_what_needs_node() {
     let launch = json!({ "instanceId": "lab", "op": "launch" });
     assert_eq!(
         ask("orchestrationAntigravity", launch).await,
-        refused(NO_ANTIGRAVITY)
+        Err(defect("Not an Antigravity instance"))
     );
+}
+
+#[tokio::test]
+async fn an_antigravity_session_shares_the_sign_in_and_the_status_of_its_instance() {
+    let asked = Asked::with(antigravity, "antigravity").await;
+    let ask = async |request: Value| {
+        let mut request = request;
+        request["instanceId"] = json!("lab");
+        asked.ask("orchestrationAntigravity", request).await
+    };
+    let launch = ask(json!({ "op": "launch" })).await.unwrap();
+    assert_eq!(launch["instanceId"], "lab");
+    assert_eq!(launch["authMethod"], "oauth-personal");
+    assert_eq!(launch["executablePath"], "/node");
+    assert_eq!(launch["environment"]["PATH"], "/usr/bin");
+    assert!(serde_json::from_value::<LaunchPayload>(launch).is_ok());
+    assert_eq!(
+        ask(json!({ "op": "processRefusal" })).await,
+        Ok(Value::Null)
+    );
+    let default_model = ask(json!({ "op": "defaultModel" })).await.unwrap();
+    assert!(default_model["defaultChatModel"].is_string());
+
+    let goals = async || ask(json!({ "op": "supportsNativeGoals" })).await;
+    assert_eq!(goals().await, Ok(json!(false)));
+    let commands = json!({
+        "op": "availableCommands",
+        "cwd": "/work",
+        "commands": [{ "name": "goal", "description": "Set a goal" }],
+    });
+    assert_eq!(ask(commands).await, Ok(Value::Null));
+    assert_eq!(goals().await, Ok(json!(true)));
+    // Signing in again starts without what the last account had.
+    assert_eq!(ask(json!({ "op": "authRequired" })).await, Ok(Value::Null));
+    assert_eq!(goals().await, Ok(json!(false)));
+    assert!(ask(json!({ "op": "another" })).await.is_err());
 }
 
 #[tokio::test]

@@ -75,7 +75,7 @@ mod tests {
     #[tokio::test]
     async fn reads_no_further_than_the_chunk_past_the_size() {
         let read = async |size_bytes| {
-            let parts = ["abc", "def", "ghi"].map(|part| Ok::<_, std::io::Error>(part));
+            let parts = ["abc", "def", "ghi"].map(Ok::<_, std::io::Error>);
             let body = Body::from_stream(futures::stream::iter(parts));
             chunks(body, size_bytes).await.unwrap().concat()
         };

@@ -33,7 +33,7 @@ This fork (`SOLLBAI/Ortres`) releases through one workflow, `.github/workflows/r
 - **Its data is its own.** The default is `~/.ortres-native`, and `~/.ortres` and `~/.t3` are refused, so it can run beside the Electron app and cannot migrate its database.
 - **An update is downloaded only after a click** on its entry in the tray menu.
 - **An unsigned build has no update feed.** The updater trusts the certificate's publisher, not the feed. The feed files are `native-latest.yml` and `native-nightly.yml`, so neither app takes the other's installer.
-- **The Node server is one line in `NATIVE_PARTS`** (`scripts/lib/native-package.ts`), to be removed once ortresd runs alone.
+- **The Node server is one line in `NATIVE_PARTS`** (`scripts/lib/native-package.ts`), to be removed once ortresd runs alone. Until then `-f without_node=true` builds the package without it, and the app notices by itself that it has to run ortresd alone. That needs a branch in which sign-in is open (`OPENER` in `rust/crates/ortresd/src/auth/owner.rs`).
 
 ## Inherited upstream workflows
 

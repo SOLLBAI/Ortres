@@ -66,6 +66,8 @@ pub struct NodeProcess {
     pub executable_path: String,
     /// `HostProcess.IsExecutable`.
     pub is_executable: bool,
+    /// This executable, where it runs the agent-device launchers in place of Node.
+    pub own_launcher: Option<String>,
 }
 
 /// What the service is made with.
@@ -155,6 +157,7 @@ fn process_of(payload: &Value) -> Option<NodeProcess> {
         base_dir: text(payload, "baseDir")?.to_owned(),
         executable_path: text(process, "executablePath")?.to_owned(),
         is_executable: process.get("isExecutable")?.as_bool()?,
+        own_launcher: text(process, "ownLauncher").map(str::to_owned),
     })
 }
 
@@ -524,6 +527,7 @@ fn production_services(start: Start, state_dir: PathBuf, home: String) -> Device
         base_dir,
         executable_path,
         is_executable,
+        own_launcher,
     } = start.node;
     let http = gateway_http(fetch());
     let clock = Arc::new(SystemClock);
@@ -535,6 +539,7 @@ fn production_services(start: Start, state_dir: PathBuf, home: String) -> Device
         user_id: host_process::user_id(),
         executable_path: executable_path.clone(),
         is_executable,
+        is_without_node: own_launcher.is_some(),
         environment: Arc::new(environment),
         spawner,
         runner: Arc::clone(&runner),
@@ -553,6 +558,7 @@ fn production_services(start: Start, state_dir: PathBuf, home: String) -> Device
             platform: platform.to_owned(),
             environment: environment(),
         },
+        own_launcher,
         home,
         runner,
         get_settings: start.get_settings,

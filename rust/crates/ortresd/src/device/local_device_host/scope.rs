@@ -21,6 +21,7 @@ use ortres_shared::atomic_write::write_file_string_atomically;
 use ortres_shared::net::NetService;
 use ortres_shared::node_runtime::{HostProcess, NodeRuntimeFeature, resolve_node_executable};
 use ortres_shared::shell::resolve_command_path_on;
+use ortres_shared::windows_system::windows_powershell_path;
 use ortres_store::initialize_v2_database::is_process_alive;
 use reqwest::Url;
 use serde_json::{Map, Value, json};
@@ -48,6 +49,7 @@ use crate::device::device_hub_operations::{
     HttpClientResponse, make_device_hub_operations,
 };
 use crate::device::device_tool_maintenance::{RunProcessFn, prune_local_device_tools};
+use crate::device::device_tool_prune;
 use crate::device::device_toolchain::{
     AGENT_DEVICE_VERSION, DEVICE_HUB_VERSION, DeviceToolPaths, DeviceToolchainInstallError,
     agent_device_state_dir, device_tool_versions, ensure_agent_device, ensure_device_hub,
@@ -260,6 +262,8 @@ pub struct LocalDeviceHostOptions {
     pub user_id: Option<u32>,
     pub executable_path: String,
     pub is_executable: bool,
+    /// No Node server runs beside this one, so what is ours may not start `node -e`.
+    pub is_without_node: bool,
     /// Read per use: the desktop shell snapshot can select another SDK after the host exists.
     pub environment: Arc<dyn Fn() -> HashMap<String, String> + Send + Sync>,
     pub spawner: Arc<dyn ChildProcessSpawner>,
@@ -281,6 +285,9 @@ struct LocalDeviceHost {
     start_lock: tokio::sync::Mutex<()>,
     state: Mutex<State>,
 }
+
+/// The command lines of all programs, in UTF-8.
+const LIST_COMMANDS: &str = "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); Get-CimInstance Win32_Process | Select-Object -ExpandProperty CommandLine";
 
 fn process_input(command: String, args: Vec<String>, timeout_ms: u64) -> ProcessRunInput {
     ProcessRunInput {
@@ -964,6 +971,9 @@ impl LocalDeviceHost {
     }
 
     async fn prune(&self, node_path: &str, tool: &'static str) {
+        if self.options.is_without_node {
+            return self.prune_here(tool).await;
+        }
         let runner = Arc::clone(&self.options.runner);
         let run: RunProcessFn = Arc::new(move |command, args| {
             let runner = Arc::clone(&runner);
@@ -976,6 +986,34 @@ impl LocalDeviceHost {
             })
         });
         let _ = prune_local_device_tools(&run, &self.options.base_dir, node_path, tool).await;
+    }
+
+    async fn prune_here(&self, tool: &'static str) {
+        let commands = async {
+            let (command, args) = if self.options.platform == "win32" {
+                let environment = (self.options.environment)();
+                let powershell =
+                    windows_powershell_path(&|name: &str| environment.get(name).cloned());
+                (
+                    powershell,
+                    ["-NoProfile", "-NonInteractive", "-Command", LIST_COMMANDS].to_vec(),
+                )
+            } else {
+                ("ps".to_string(), ["-ax", "-o", "command="].to_vec())
+            };
+            let args = args.into_iter().map(str::to_string).collect();
+            let listed = self
+                .options
+                .runner
+                .run(process_input(command, args, 10_000));
+            let listed = listed.await.ok()?;
+            (listed.code == Some(0) && !listed.stdout_truncated).then_some(listed.stdout)
+        };
+        let base_dir = &self.options.base_dir;
+        let pruned = device_tool_prune::prune_local_device_tools(base_dir, tool, commands).await;
+        if let Err(error) = pruned {
+            tracing::debug!(tool, %error, "could not remove outdated device tools");
+        }
     }
 
     async fn announce_install(&self, on_phase: &PhaseCallback, name: &str, tool: &str) {
@@ -1564,6 +1602,25 @@ mod tests {
         platform: &str,
         is_executable: bool,
     ) -> Fixture {
+        let is_without_node = false;
+        fixture_host_with(
+            base,
+            startup,
+            environment,
+            platform,
+            is_executable,
+            is_without_node,
+        )
+    }
+
+    fn fixture_host_with(
+        base: tempfile::TempDir,
+        startup: Startup,
+        environment: HashMap<String, String>,
+        platform: &str,
+        is_executable: bool,
+        is_without_node: bool,
+    ) -> Fixture {
         let state_dir = text(&base.path().join("userdata"));
         let hub = Arc::new(FakeHub {
             running: AtomicBool::new(true),
@@ -1591,6 +1648,7 @@ mod tests {
             user_id: None,
             executable_path: "/node".to_string(),
             is_executable,
+            is_without_node,
             environment: {
                 let environment = Arc::clone(&environment);
                 Arc::new(move || lock(&environment).clone())
@@ -1707,6 +1765,33 @@ mod tests {
 
     fn endpoint(agent: &AgentDeviceEndpoint) -> (&str, &str) {
         (&agent.base_url, &agent.token)
+    }
+
+    #[tokio::test]
+    async fn only_a_server_without_node_prunes_the_tools_itself() {
+        for is_without_node in [false, true] {
+            let base = tempfile::tempdir().unwrap();
+            let entry = "dist/server/cli.mjs";
+            install(base.path(), "expo-device-hub", DEVICE_HUB_VERSION, entry);
+            let environment = map(&[("HOME", &text(base.path())), ("PATH", "")]);
+            let fixture = fixture_host_with(
+                base,
+                never_starts(),
+                environment,
+                "darwin",
+                false,
+                is_without_node,
+            );
+            fixture.host.ensure_ready(no_phase()).await.unwrap();
+            let scripts = fixture.runs_with("-e");
+            let lists = fixture.runs_with("command=");
+            assert_eq!(scripts.len(), usize::from(!is_without_node));
+            assert_eq!(lists.len(), usize::from(is_without_node));
+            for script in &scripts {
+                assert!(script.args[1].contains("pruneTools("));
+            }
+            fixture.host.stop().await;
+        }
     }
 
     #[tokio::test]

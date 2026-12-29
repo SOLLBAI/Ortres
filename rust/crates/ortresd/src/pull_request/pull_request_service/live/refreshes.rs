@@ -46,6 +46,11 @@ impl Refreshes {
         raise(&self.pull_requests, 0);
     }
 
+    /// A change of the threads that are linked to a pull request or an issue.
+    pub fn raise_linked_threads(&self) {
+        raise(&self.linked_threads, 0);
+    }
+
     /// What Node would report of its own reads.
     pub fn raise_to(&self, revision: i64) {
         raise(&self.pull_requests, revision);

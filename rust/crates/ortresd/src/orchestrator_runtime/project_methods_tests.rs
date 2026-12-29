@@ -116,10 +116,11 @@ async fn a_delete_goes_to_the_server_that_has_the_clones() {
     let here = Clones::here().await;
     let [create, update, delete] = payloads();
     for payload in [&create, &update] {
-        assert!(is_answerable(payload, elsewhere.clones));
+        assert!(is_answerable(payload, elsewhere.clones, false));
     }
-    assert!(!is_answerable(&delete, elsewhere.clones));
-    assert!(is_answerable(&delete, here.clones));
+    assert!(!is_answerable(&delete, elsewhere.clones, false));
+    assert!(is_answerable(&delete, elsewhere.clones, true));
+    assert!(is_answerable(&delete, here.clones, false));
 }
 
 #[test]
@@ -148,9 +149,9 @@ fn leaves_what_nodes_schema_refuses_or_rewrites_to_node() {
     ] {
         let mut payload = payload.clone();
         payload[field] = value;
-        assert!(!is_answerable(&payload, &clones), "{payload}");
+        assert!(!is_answerable(&payload, &clones, true), "{payload}");
     }
-    assert!(!is_answerable(&Value::Null, &clones));
+    assert!(!is_answerable(&Value::Null, &clones, true));
     // A field of the MCP tools only: Node's schema drops it.
     let mut unknown = update.clone();
     unknown["environmentId"] = json!(1);

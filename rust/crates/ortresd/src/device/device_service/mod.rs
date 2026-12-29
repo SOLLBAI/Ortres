@@ -370,6 +370,8 @@ pub struct MakeWithHostsInput {
     pub launchers: Option<Arc<dyn AgentDeviceLaunchers>>,
     pub eas_account: Option<CheckAccount>,
     pub simlock_identity: Option<CheckAccount>,
+    /// No Node server runs beside this one, so what is ours may not start `node -e`.
+    pub is_without_node: bool,
 }
 
 /// What `readDeviceSettings` returns.
@@ -386,6 +388,7 @@ pub struct MakeWithHosts {
     update_settings: UpdateSettings,
     hosts: Hosts,
     test_host: TestHost,
+    is_without_node: bool,
     configure_agent: ConfigureAgent,
     install_tool: Option<InstallTool>,
     launchers: Option<Arc<dyn AgentDeviceLaunchers>>,
@@ -469,6 +472,7 @@ pub async fn make_with_hosts(input: MakeWithHostsInput) -> Result<MakeWithHosts,
         get_settings: input.get_settings,
         update_settings: input.update_settings,
         hosts: input.hosts,
+        is_without_node: input.is_without_node,
         test_host,
         configure_agent,
         install_tool: input.install_tool,

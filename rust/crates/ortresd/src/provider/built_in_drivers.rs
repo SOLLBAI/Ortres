@@ -681,6 +681,7 @@ fn antigravity_driver(
             async move {
                 let made = create_antigravity_provider_instance(input, env, &scope).await?;
                 let mut created = Created::new(made.instance, &made.provider.snapshot);
+                created.sessions.antigravity = Some(made.sessions);
                 let provider = made.provider;
                 created.snapshot.get_snapshot = Arc::new(move || {
                     let provider = Arc::clone(&provider);

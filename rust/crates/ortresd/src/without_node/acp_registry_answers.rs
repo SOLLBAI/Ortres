@@ -684,4 +684,4 @@ mod tests;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #[path = "acp_registry_agent_tests.rs"]
-mod agent_tests;
+pub(crate) mod agent_tests;

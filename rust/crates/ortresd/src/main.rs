@@ -52,6 +52,7 @@ mod policy {
     pub mod managed_providers;
 }
 mod mcp {
+    pub mod acp_commands;
     pub mod advertised_json_schema;
     pub mod caller;
     pub mod delegated_task_modes;
@@ -863,6 +864,15 @@ fn main() -> anyhow::Result<()> {
     if argv.first().map(String::as_str) == Some(provider::antigravity_browser_helper::ARGUMENT) {
         std::process::exit(provider::antigravity_browser_helper::run(&argv[1..]));
     }
+    if mcp::acp_commands::is_command(argv.first()) {
+        std::process::exit(mcp::acp_commands::run(&argv));
+    }
+    if argv.first().map(String::as_str) == Some(device::agent_device_launcher::ARGUMENT) {
+        std::process::exit(device::agent_device_launcher::run(&argv[1..]));
+    }
+    if argv.first().map(String::as_str) == Some(without_node::no_name_agent::ARGUMENT) {
+        std::process::exit(without_node::no_name_agent::run());
+    }
     if let Some(requested) = attach::requested(&argv) {
         let mut held = None;
         let result = requested
@@ -891,6 +901,10 @@ fn main() -> anyhow::Result<()> {
     }
     if argv.first().map(String::as_str) == Some("__process-launcher") {
         std::process::exit(process::process_launcher_worker::run_process_launcher());
+    }
+    if let Some(args) = command_line::taken(&argv, &ortres_shared::host_process::executable_path())
+    {
+        std::process::exit(command_line::main(args));
     }
     if argv.first().map(String::as_str) == Some(without_node::ARGUMENT) {
         std::process::exit(without_node::main(argv));
@@ -953,10 +967,11 @@ async fn close_agents() {
             }
         )
     };
-    if tokio::time::timeout(std::time::Duration::from_secs(10), closed)
-        .await
-        .is_err()
-    {
+    let limit = shutdown::within(
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(300),
+    );
+    if tokio::time::timeout(limit, closed).await.is_err() {
         tracing::warn!("agents were still running when ortresd stopped");
     }
 }
@@ -1119,7 +1134,7 @@ async fn attach_to_node() -> anyhow::Result<()> {
 }
 
 /// `HtmlRender.layer`.
-fn html_render(listen: &sidecar::Listen) -> html_render::HtmlRender {
+fn html_render(listen: &sidecar::Listen, without_node: bool) -> html_render::HtmlRender {
     let state_dir = std::path::PathBuf::from(&listen.state_dir);
     let browser = preview::preview_browser::make_preview_browser(
         preview::preview_browser::PreviewBrowserOptions {
@@ -1128,6 +1143,11 @@ fn html_render(listen: &sidecar::Listen) -> html_render::HtmlRender {
             wait: None,
         },
     );
+    let base_dir = state_dir.parent().unwrap_or(&state_dir);
+    let own_browser = without_node.then(|| {
+        let base_dir = base_dir.to_string_lossy().into_owned();
+        html_render::own_browser::OwnBrowser::new(browser.clone(), base_dir)
+    });
     let environment = ortres_shared::host_process::environment()
         .into_iter()
         .filter_map(|(name, value)| Some((name, value?)))
@@ -1144,6 +1164,7 @@ fn html_render(listen: &sidecar::Listen) -> html_render::HtmlRender {
             let browser = browser.clone();
             Box::pin(async move { browser.installed().await })
         }),
+        own_browser,
         chrome: Arc::new(html_render::Chrome),
         proxy_host: Arc::new(html_render::public_proxy::SystemProxyHost),
     })
@@ -1366,7 +1387,7 @@ async fn make_state(
             source_control: source_control.clone(),
             secrets_dir: Some(listen.secrets_dir.clone().into()),
             pull_requests: pull_requests.clone(),
-            html: Some(Arc::new(html_render(listen))),
+            html: Some(Arc::new(html_render(listen, vcs.node().answers_here()))),
         },
     ));
     Ok(Arc::new(AppState {
@@ -1600,6 +1621,7 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Filt
 #[path = "provider/acp/antigravity_child_work/mod.rs"]
 mod antigravity_child_work;
 mod cli;
+mod command_line;
 mod environment_theme;
 mod keybindings_file;
 #[path = "workspace/layout_command_approval_writes.rs"]

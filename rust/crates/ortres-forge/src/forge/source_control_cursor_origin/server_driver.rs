@@ -40,7 +40,7 @@ fn process_run(host: &Arc<dyn SourceControlHost>) -> ProcessRun {
 /// Node's Origin client has an agent of its own, which never uses the environment's proxy.
 fn direct_client() -> reqwest::Client {
     // Fails only where `Client::new` panics.
-    reqwest::Client::builder()
+    ortres_provider::outbound_client::trusting(reqwest::Client::builder())
         .no_proxy()
         .build()
         .unwrap_or_else(|_| reqwest::Client::new())

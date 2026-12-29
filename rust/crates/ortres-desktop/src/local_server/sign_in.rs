@@ -47,6 +47,7 @@ impl Http {
 pub struct Proof {
     http: Http,
     url: String,
+    session_url: String,
     challenge: String,
     answer: String,
 }
@@ -58,6 +59,7 @@ impl Proof {
         Ok(Self {
             http: Http::new()?,
             url: format!("{address}/.well-known/t3/desktop-readiness"),
+            session_url: format!("{address}/api/auth/session"),
             answer: hmac_sha256(secret.as_bytes(), message.as_bytes()),
             challenge,
         })
@@ -77,6 +79,19 @@ impl Proof {
             .runtime
             .block_on(answer)
             .is_ok_and(|answer| answer.trim() == self.answer)
+    }
+
+    /// Whether the server answers who is signed in. ortresd alone refuses that with 503 until its
+    /// providers and threads run.
+    pub fn sign_in_is_open(&self) -> bool {
+        let answer = async {
+            let request = self.http.client.get(&self.session_url);
+            request.timeout(PROOF_TIMEOUT).send().await
+        };
+        self.http
+            .runtime
+            .block_on(answer)
+            .is_ok_and(|answer| answer.status().is_success())
     }
 }
 
@@ -172,6 +187,33 @@ fn ask(http: &Http, address: &str, secret: &str) -> Result<String, SignInError> 
         let text = answer.text().await.map_err(reqwest::Error::without_url)?;
         serde_json::from_str::<Session>(&text)
             .map(|session| session.access_token)
+            .map_err(|error| SignInError::Runtime(error.into()))
+    })
+}
+
+#[derive(Deserialize)]
+struct Pairing {
+    credential: String,
+}
+
+/// A credential that signs a browser in once, from a session that may hand one out.
+pub fn browser_credential(address: &str, token: &str) -> Result<String, SignInError> {
+    let http = Http::new()?;
+    http.runtime.block_on(async {
+        let request = http
+            .client
+            .post(format!("{address}/api/auth/pairing-token"))
+            .bearer_auth(token)
+            .header("content-type", "application/json")
+            .body("{}")
+            .timeout(REQUEST_TIMEOUT);
+        let answer = request.send().await.map_err(reqwest::Error::without_url)?;
+        if !answer.status().is_success() {
+            return Err(SignInError::Refused(answer.status()));
+        }
+        let text = answer.text().await.map_err(reqwest::Error::without_url)?;
+        serde_json::from_str::<Pairing>(&text)
+            .map(|pairing| pairing.credential)
             .map_err(|error| SignInError::Runtime(error.into()))
     })
 }

@@ -171,7 +171,7 @@ impl ProjectPorts for LivePorts {
     }
 
     fn clones_are_here(&self) -> bool {
-        PROJECT_CLONES.are_here()
+        PROJECT_CLONES.may_delete(ortres_fs::collation::alone())
     }
 
     fn delete(

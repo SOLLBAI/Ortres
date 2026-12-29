@@ -19,6 +19,10 @@ use crate::node_calls::{NodeCallError, NodeCalls};
 const NODE: &str = include_str!("../../../../fixtures/golden/thread_credentials/node.json");
 const LONG: Duration = Duration::from_secs(30);
 
+fn no_servers() -> Snapshots {
+    Arc::new(Vec::new)
+}
+
 struct Replay {
     node: Arc<NodeCalls>,
     settings: Arc<Mutex<Value>>,
@@ -54,6 +58,7 @@ impl Replay {
                 std::future::ready(Some(settings)).boxed()
             }),
             forges(),
+            no_servers(),
         );
         let now = Arc::new(AtomicI64::new(1_000));
         let clock = Arc::clone(&now);
@@ -198,7 +203,7 @@ async fn names_the_agent_of_a_request_once_for_all_of_it() {
 #[tokio::test]
 async fn answers_nothing_before_it_is_open_or_without_settings() {
     let none: ReadSettings = Arc::new(|| std::future::ready(None).boxed());
-    let credentials = ThreadCredentials::new(none, forges());
+    let credentials = ThreadCredentials::new(none, forges(), no_servers());
     let node = Arc::<NodeCalls>::default();
     node.answer_here(credentials.answer_here());
     let issue = json!({
@@ -241,15 +246,91 @@ async fn answers_nothing_before_it_is_open_or_without_settings() {
 }
 
 #[tokio::test]
-async fn holds_nothing_for_the_inference_gateway() {
-    let none: ReadSettings = Arc::new(|| std::future::ready(None).boxed());
+async fn lends_a_harness_process_a_credential_until_it_gives_it_back() {
+    let settings = Arc::new(json!({
+        "inferenceServers": { "local": {
+            "baseUrl": "http://127.0.0.1:1234/v1", "apiKey": "saved-key", "enabled": true,
+        } },
+        "providerInstances": {
+            "opencode": { "inferenceServerId": "local" },
+            "cloud": {},
+        },
+    }));
+    let credentials = ThreadCredentials::new(
+        Arc::new(move || std::future::ready(Some(Arc::clone(&settings))).boxed()),
+        forges(),
+        Arc::new(|| {
+            vec![json!({
+                "id": "local",
+                "displayName": "Local",
+                "status": "ready",
+                "apiProtocols": ["chat-completions"],
+                "models": [{ "id": "m", "servedContextWindow": 1000 }],
+            })]
+        }),
+    );
+    let home = tempfile::tempdir().unwrap();
+    let address: SocketAddr = "127.0.0.1:4000".parse().unwrap();
+    credentials.open(home.path(), address).unwrap();
+    let registry = credentials.opened().unwrap();
     let node = Arc::<NodeCalls>::default();
-    node.answer_here(ThreadCredentials::new(none, forges()).answer_here());
-    for op in ["gatewayCredential", "gatewayRelease"] {
-        let request = json!({ "op": op, "leaseId": "a" });
-        let answer = node.call(ORCHESTRATION_CODEX, request, LONG).await;
-        assert_eq!(answer, Ok(Value::Null));
+    node.answer_here(credentials.answer_here());
+    let ask = async |payload: Value| node.call(ORCHESTRATION_CODEX, payload, LONG).await;
+    let lend = |instance: &str, protocol: &str| {
+        json!({
+            "op": "gatewayCredential",
+            "leaseId": "a",
+            "providerInstanceId": instance,
+            "protocol": protocol,
+        })
+    };
+    let release = json!({ "op": "gatewayRelease", "leaseId": "a" });
+
+    for unmanaged in [
+        lend("cloud", "chat-completions"),
+        lend("opencode", "responses"),
+        release.clone(),
+    ] {
+        assert_eq!(ask(unmanaged).await, Ok(Value::Null));
     }
+    let first = ask(lend("opencode", "chat-completions")).await.unwrap();
+    assert_eq!(
+        first["server"],
+        json!({
+            "serverId": "local",
+            "displayName": "Local",
+            "models": [{ "id": "m", "contextWindow": 1000 }],
+        })
+    );
+    assert_eq!(first["credential"]["serverId"], "local");
+    let base_url = "http://127.0.0.1:4000/inference/local/v1";
+    assert_eq!(first["credential"]["baseUrl"], base_url);
+    let token = |lent: &Value| lent["credential"]["token"].as_str().unwrap().to_owned();
+    let caller = registry.resolve_inference(&token(&first)).unwrap();
+    assert_eq!(caller.provider_instance_id.as_deref(), Some("opencode"));
+    assert_eq!(caller.thread_id, None);
+
+    // The same process again, with one lease.
+    let second = ask(lend("opencode", "chat-completions")).await.unwrap();
+    assert!(registry.resolve_inference(&token(&first)).is_none());
+    assert!(registry.resolve_inference(&token(&second)).is_some());
+    assert_eq!(ask(release).await, Ok(Value::Null));
+    assert!(registry.resolve_inference(&token(&second)).is_none());
+
+    let chat = InferenceApiProtocol::ChatCompletions;
+    let lent = credentials.background_credential("opencode", chat).await;
+    let (lent, lease) = lent.unwrap();
+    let caller = registry.resolve_inference(&lent.credential.token).unwrap();
+    assert_eq!(caller.provider_instance_id, None);
+    lease.release().await;
+    assert!(registry.resolve_inference(&lent.credential.token).is_none());
+    assert!(
+        credentials
+            .background_credential("cloud", chat)
+            .await
+            .is_none()
+    );
+
     let of_codex = json!({ "op": "runtime", "leaseId": "a" });
     assert!(node.ask_here(ORCHESTRATION_CODEX, &of_codex).is_none());
 }
@@ -265,6 +346,7 @@ async fn looks_for_the_forge_of_a_thread_once_a_minute() {
             counted.fetch_add(1, Ordering::SeqCst);
             std::future::ready(None).boxed()
         }),
+        no_servers(),
     );
     assert_eq!(credentials.forge_of("thread-1").await, None);
     assert_eq!(credentials.forge_of("thread-1").await, None);

@@ -8,6 +8,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 use futures::StreamExt as _;
 use futures::future::join_all;
+use ortres_shared::js_text::js_trim;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
@@ -624,9 +625,17 @@ impl MakeWithHosts {
 
     /// Fails unless the host can show the video of its Android emulators.
     async fn ensure_encoder(&self, ready: &DeviceReadiness) -> Result<(), DeviceError> {
-        let node_path = &ready.ready.node_path;
-        let args = vec!["-e".to_owned(), LIST_ENCODERS.to_owned()];
-        let encoders = ready.ready.run(node_path, args, None).await;
+        let encoders = if self.is_without_node && ready.host_id == LOCAL_DEVICE_HOST_ID {
+            let ffmpeg = std::env::var("SERVE_EMU_FFMPEG").unwrap_or_default();
+            let ffmpeg = Some(js_trim(&ffmpeg)).filter(|path| !path.is_empty());
+            let args = ["-hide_banner", "-encoders"].map(str::to_owned).to_vec();
+            let limit = json!({ "timeoutMs": 10_000 });
+            let ffmpeg = ffmpeg.unwrap_or("ffmpeg");
+            ready.ready.run(ffmpeg, args, Some(limit)).await
+        } else {
+            let args = vec!["-e".to_owned(), LIST_ENCODERS.to_owned()];
+            ready.ready.run(&ready.ready.node_path, args, None).await
+        };
         let encoders = encoders.map_err(|error| device_error("list encoders", &error))?;
         let missing =
             |reason: &str| DeviceError::platform_unavailable(&ready.host_id, "android", reason);

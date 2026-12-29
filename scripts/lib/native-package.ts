@@ -23,11 +23,16 @@ export interface NativeInputs {
   /** Holds the two programs of the crate `ortres-desktop`. */
   readonly desktopDir: string;
   readonly ortresd: string;
-  /** The unpacked archive of scripts/build-cli-archive.ts: the Node server with its runtime. */
-  readonly serverDir: string;
+  /**
+   * The unpacked archive of scripts/build-cli-archive.ts: the Node server with its runtime. A
+   * package without Node takes only the built web app, which the archive has in `client`.
+   */
+  readonly serverDir: string | { readonly webApp: string };
   /** Holds what `cargo build` made of native/agent-host and native/acp-mcp-bridge. */
   readonly helpersDir: string;
 }
+
+const NODE_SERVER = "server/t3.exe";
 
 interface NativePart {
   readonly to: string;
@@ -60,9 +65,16 @@ export const NATIVE_PARTS: ReadonlyArray<NativePart> = [
     from: ({ helpersDir }) => NodePath.join(helpersDir, "t3-acp-mcp-bridge.exe"),
     program: "acp-mcp-bridge/t3-acp-mcp-bridge.exe",
   },
-  // The Node server, for what ortresd does not do yet. Without it, this one line goes.
-  { to: "server", from: ({ serverDir }) => serverDir, program: "server/t3.exe" },
+  // The Node server, for what ortresd does not do yet. A package without Node leaves it out.
+  {
+    to: "server",
+    from: ({ serverDir }) => (typeof serverDir === "string" ? serverDir : serverDir.webApp),
+    program: NODE_SERVER,
+  },
 ];
+
+/** The app gives it to ortresd when no Node server is there to serve it (keeper.rs). */
+const WEB_APP = "server/client";
 
 /**
  * Files the server's archive brings along that no program here would miss before a user does. The
@@ -82,6 +94,8 @@ export interface NativePackage {
   readonly version: string;
   readonly arch: NativeArch;
   readonly updates: UpdateSource | null;
+  /** Without the Node server; the app then runs ortresd alone. */
+  readonly withoutNode?: true;
 }
 
 interface PackagedFile {
@@ -159,10 +173,18 @@ export function stagePackage(input: {
   readonly ortresdVersion: string;
 }): void {
   const { folder } = input;
+  const withoutNode = typeof input.inputs.serverDir !== "string";
+  if (withoutNode !== (input.package.withoutNode === true)) {
+    throw new Error("The package has to say whether the Node server is in it.");
+  }
   if (!isNativeVersion(input.package.version)) {
     throw new Error(`${input.package.version} is not a version such as 1.2.3 or 1.2.3-beta.1.`);
   }
-  const parts = NATIVE_PARTS.map((part) => ({ ...part, source: part.from(input.inputs) }));
+  const parts = NATIVE_PARTS.map((part) => ({
+    ...part,
+    to: withoutNode && part.program === NODE_SERVER ? WEB_APP : part.to,
+    source: part.from(input.inputs),
+  }));
   for (const { source } of parts) {
     if (!NodeFS.existsSync(source))
       throw new Error(`There is nothing at ${source}. Build it first.`);
@@ -249,7 +271,9 @@ export function checkPackage(folder: string): ReadonlyArray<string> {
   if (description === undefined) return problems;
   if (!isNativeVersion(description.version)) problems.push("its version is not valid");
 
+  const { withoutNode = false } = description;
   for (const { program } of NATIVE_PARTS) {
+    if (withoutNode && program === NODE_SERVER) continue;
     const path = NodePath.join(folder, program);
     const arch = NodeFS.existsSync(path) ? programArch(path) : undefined;
     if (arch !== description.arch) {
@@ -257,8 +281,14 @@ export function checkPackage(folder: string): ReadonlyArray<string> {
     }
   }
   const found = new Set(listFiles(folder));
-  for (const path of SERVER_FILES[description.arch] ?? []) {
+  const webApp = `${WEB_APP}/index.html`;
+  for (const path of withoutNode ? [webApp] : [webApp, ...(SERVER_FILES[description.arch] ?? [])]) {
     if (!found.has(path)) problems.push(`${path} is missing`);
+  }
+  if (withoutNode) {
+    for (const path of found) {
+      if (/(?:^|\/)(?:t3|node)\.exe$/i.test(path)) problems.push(`${path} belongs to Node`);
+    }
   }
   found.delete(FILES_FILE);
   for (const { path, size, sha256 } of listed) {

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::error::Error;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use ortres_desktop::app::{self, Setup};
@@ -9,6 +10,21 @@ use ortres_desktop::local_server::{Home, Plan, Programs};
 use ortres_desktop::options::Options;
 use ortres_desktop::tray::Ending;
 use ortres_desktop::update;
+
+/// Nothing shows what a windowed program prints, so an installed copy writes down why it ended.
+const ERROR_FILE: &str = "app-error.txt";
+
+fn error_file() -> Option<PathBuf> {
+    let (root, _) = update::Root::of_program(&std::env::current_exe().ok()?)?;
+    Some(root.folder().join(ERROR_FILE))
+}
+
+fn report(error: &dyn std::fmt::Display) {
+    eprintln!("{error}");
+    if let Some(file) = error_file() {
+        let _ = std::fs::write(file, format!("{error}\n"));
+    }
+}
 
 fn run() -> Result<ExitCode, Box<dyn Error>> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -24,9 +40,9 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
     };
     let plan = match programs {
         Some(programs) => Some(Plan {
+            without_node: options.without_node || !programs.have_node(),
             programs,
             home: Home::of_user(options.home.as_deref())?,
-            without_node: options.without_node,
         }),
         None => None,
     };
@@ -41,13 +57,16 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
             Ok(Claim::First(instance)) => Some(instance),
             Ok(Claim::HandedOver) => return Ok(ExitCode::from(HANDED_OVER)),
             Err(error @ InstanceError::Silent) => {
-                eprintln!("{error}");
+                report(&error);
                 return Ok(ExitCode::from(HANDED_OVER));
             }
             Err(error) => return Err(error.into()),
         },
         None => None,
     };
+    if let Some(file) = error_file() {
+        let _ = std::fs::remove_file(file);
+    }
     let updates = update::start();
     let setup = Setup {
         target: options.target,
@@ -68,7 +87,7 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
 
 fn main() -> ExitCode {
     run().unwrap_or_else(|error| {
-        eprintln!("{error}");
+        report(&error);
         ExitCode::FAILURE
     })
 }

@@ -7,10 +7,10 @@ use std::sync::Arc;
 
 use futures::FutureExt as _;
 use ortres_protocol::Failure;
+use ortres_provider::outbound_client::node_accepts_every_certificate;
 use serde_json::Value;
 
-use crate::fetch_client::follow_fetch_rules;
-use crate::forge::source_control_github::server_git_hub_rest::direct_http_client;
+use crate::fetch_client::fetch_client;
 use crate::inference::inference_discovery::{
     InferenceDiscoveryInput, InferenceDiscoveryServices, make,
 };
@@ -41,16 +41,16 @@ pub fn is_valid_input(payload: &Value) -> bool {
     read_input(payload).is_some()
 }
 
-/// Node trusts the authorities of this file too, and the client here does not.
-fn trusts_extra_authorities(environment: &HashMap<String, String>) -> bool {
-    environment
-        .get("NODE_EXTRA_CA_CERTS")
-        .is_some_and(|path| !path.is_empty())
+/// Told to accept every certificate, Node lists servers that the client here refuses.
+fn is_for_node(environment: &HashMap<String, String>, is_alone: bool) -> bool {
+    !is_alone && node_accepts_every_certificate(|name| environment.get(name).cloned())
 }
 
+/// `is_alone` is whether there is no Node server to hand back to.
 pub async fn discover(
     settings: Arc<crate::agent_sessions::SettingsSource>,
     payload: &Value,
+    is_alone: bool,
 ) -> Result<Value, Failure> {
     let unsupported = || hand_back_because(HandBack::Unsupported);
     let input = read_input(payload).ok_or_else(|| hand_back_because(HandBack::Gate))?;
@@ -62,7 +62,7 @@ pub async fn discover(
         .ok_or_else(unsupported)?
         .into_iter()
         .collect();
-    if trusts_extra_authorities(&environment) {
+    if is_for_node(&environment, is_alone) {
         return Err(unsupported());
     }
     let read = settings_file(settings.path.clone(), settings.managed_policy);
@@ -83,7 +83,7 @@ pub async fn discover(
         None,
     ));
     let discovery = make(InferenceDiscoveryServices {
-        client: follow_fetch_rules(direct_http_client()),
+        client: fetch_client(),
         read_file_string: Arc::new(|path| std::fs::read_to_string(path).ok()),
         get_settings: Arc::new(move || futures::future::ready(Some(settings.clone())).boxed()),
         run_process: Arc::new(move |input| {
@@ -107,8 +107,9 @@ mod tests {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
     use super::*;
+    use crate::fetch_client::follow_fetch_rules;
     use crate::forge::source_control_github::server_git_hub_rest::{
-        HttpClient, HttpRequest, HttpResponse,
+        HttpClient, HttpRequest, HttpResponse, direct_http_client,
     };
     use crate::process_runner::ProcessRunOutput;
 
@@ -140,7 +141,7 @@ mod tests {
             path: folder.path().join("settings.json"),
             managed_policy: false,
         });
-        let answer = discover(settings, &json!({ "host": "nowhere.invalid" }))
+        let answer = discover(settings, &json!({ "host": "nowhere.invalid" }), false)
             .await
             .unwrap();
         assert_eq!(answer["servers"], json!([]));
@@ -283,11 +284,13 @@ mod tests {
     }
 
     #[test]
-    fn leaves_a_server_with_its_own_authorities_to_node() {
+    fn leaves_the_search_to_a_node_that_accepts_every_certificate() {
         let environment =
-            |value: &str| HashMap::from([("NODE_EXTRA_CA_CERTS".to_owned(), value.to_owned())]);
-        assert!(trusts_extra_authorities(&environment("/company.pem")));
-        assert!(!trusts_extra_authorities(&environment("")));
-        assert!(!trusts_extra_authorities(&HashMap::new()));
+            |name: &str, value: &str| HashMap::from([(name.to_owned(), value.to_owned())]);
+        let accepts = environment("NODE_TLS_REJECT_UNAUTHORIZED", "0");
+        assert!(is_for_node(&accepts, false));
+        assert!(!is_for_node(&accepts, true));
+        let own_authorities = environment("NODE_EXTRA_CA_CERTS", "/company.pem");
+        assert!(!is_for_node(&own_authorities, false));
     }
 }

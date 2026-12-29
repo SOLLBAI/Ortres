@@ -187,7 +187,7 @@ impl McpWebhookTransport {
     /// redirect, and takes no proxy, which would resolve the name itself. A URL that holds an
     /// address is not resolved, so [`Self::check`] must pass before each request.
     pub fn client(&self) -> reqwest::Result<reqwest::Client> {
-        reqwest::Client::builder()
+        ortres_provider::outbound_client::trusting(reqwest::Client::builder())
             .dns_resolver(Arc::new(self.clone()))
             .redirect(Policy::none())
             .no_proxy()

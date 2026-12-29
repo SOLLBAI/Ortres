@@ -300,6 +300,13 @@ impl App {
 
     /// Takes in what happened to this app's own server.
     pub fn refresh(&mut self) {
+        let page_error = self
+            .local_server
+            .as_ref()
+            .and_then(LocalServer::take_page_error);
+        if page_error.is_some() {
+            self.error = page_error;
+        }
         match self.local_server.as_ref().map(LocalServer::status) {
             None | Some(Status::Starting) => {}
             Some(Status::Failed(reason)) => self.local_failure = Some(reason),
@@ -448,7 +455,15 @@ impl App {
             ) => self.open_screen(screen),
             Action::Open(screen) => {
                 let Some(address) = &self.address else { return };
-                if let Err(error) = open_unported(address, &screen, None) {
+                let page = screen.clone();
+                let opens = self.local_server.as_ref().is_some_and(|server| {
+                    server.open_page(move |address, credential| {
+                        open_unported(address, &page, credential)
+                            .map(drop)
+                            .map_err(|error| error.to_string())
+                    })
+                });
+                if !opens && let Err(error) = open_unported(address, &screen, None) {
                     self.error = Some(error.to_string());
                 }
             }

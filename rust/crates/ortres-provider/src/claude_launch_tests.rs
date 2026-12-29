@@ -174,3 +174,21 @@ fn writes_plain_decimal_settings_numbers_like_json_stringify() {
         Some(r#"{"a":0.000015,"b":123456.789,"c":1000000000000000}"#)
     );
 }
+
+#[test]
+fn a_script_needs_node_on_its_path() {
+    let folder = tempfile::tempdir().expect("folder");
+    let launch = |program: &str, path: Option<&std::path::Path>| {
+        let options: ClaudeQueryOptions =
+            serde_json::from_value(json!({ "pathToClaudeCodeExecutable": program }))
+                .expect("options");
+        let mut launch = build_claude_launch(&options).expect("launch");
+        let path = path.map(|path| ("PATH".to_owned(), path.to_string_lossy().into_owned()));
+        launch.env.extend(path);
+        launch.with_its_node().map(drop)
+    };
+    let missing = Err(ClaudeLaunchError::NodeMissing);
+    assert_eq!(launch("/x/cli.js", Some(folder.path())), missing);
+    assert_eq!(launch("/x/claude", Some(folder.path())), Ok(()));
+    assert_eq!(launch("/x/cli.js", None), Ok(()));
+}

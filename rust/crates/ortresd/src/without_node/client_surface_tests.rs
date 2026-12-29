@@ -25,22 +25,14 @@ const UNANSWERED_METHODS: &[(&str, &str)] = &[];
 const NO_SPEECH: &str = "speech runs in Node's native addon, and its cloud keys are kept with it";
 const NO_GUEST_PAGE: &str =
     "the pages of a shared thread are not ported, only the making of a link";
-const NO_MEDIA_SOCKET: &str = "the proxy of the live picture and its input is not ported";
 /// Routes that `without_node/web_app.rs` refuses. A `*` stands for the rest of a path.
 const UNANSWERED_ROUTES: &[(&str, &str)] = &[
     ("/api/voice/*", NO_SPEECH),
     ("/ws/voice", NO_SPEECH),
     ("/api/guest/*", NO_GUEST_PAGE),
-    ("/api/preview/tunnel", NO_MEDIA_SOCKET),
-    ("/api/preview-stream/*", NO_MEDIA_SOCKET),
-    ("/api/device-hub/*", NO_MEDIA_SOCKET),
     (
         "/api/m3-plugins*",
         "the plugin host runs plugins written for Node",
-    ),
-    (
-        "/inference/*",
-        "refused on purpose: inference_links.rs gives out no link to it",
     ),
 ];
 
@@ -109,6 +101,7 @@ fn is_served_elsewhere(path: &str) -> bool {
         || path.starts_with("/api/assets/")
         || path.starts_with("/api/links/thread/")
         || path.starts_with("/api/hooks/")
+        || path.starts_with("/inference/")
 }
 
 fn is_unanswered(path: &str) -> bool {

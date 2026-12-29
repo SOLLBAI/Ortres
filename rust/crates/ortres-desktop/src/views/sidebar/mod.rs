@@ -348,7 +348,14 @@ impl Sidebar {
                     snapshot.projects.is_empty().then_some("No projects yet")
                 };
                 if let Some(message) = message {
-                    ui.vertical_centered(|ui| ui.label(muted_text(cx, &cx.i18n.t(message))));
+                    ui.vertical_centered(|ui| {
+                        ui.label(muted_text(cx, &cx.i18n.t(message)));
+                        let no_project = self.query.trim().is_empty();
+                        if no_project && ui.button(cx.i18n.t("Add project")).clicked() {
+                            // The web app's start page offers it.
+                            asked.action = Some(Action::Open(Screen::NewThread));
+                        }
+                    });
                 }
             }
         } else {

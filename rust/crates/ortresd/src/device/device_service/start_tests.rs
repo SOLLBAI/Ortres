@@ -190,6 +190,7 @@ fn input(settings: Result<Value, Value>) -> MakeWithHostsInput {
         launchers: None,
         eas_account: None,
         simlock_identity: None,
+        is_without_node: false,
     }
 }
 

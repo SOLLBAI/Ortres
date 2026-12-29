@@ -2589,10 +2589,15 @@ fn with_devices(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppState)
         .boxed()
     });
     let (host_scopes, hosts) = (scopes.clone(), state.device_test_host.clone());
+    let node = Arc::clone(state.vcs.node());
     router = router.unary(DEVICE_TEST_HOST, move |payload, _| {
         let (scopes, host) = (host_scopes.clone(), hosts.clone());
+        let is_alone = node.answers_here();
         async move {
             require_scope(&scopes, "settings:write")?;
+            if is_alone {
+                return rpc::test_host(payload).await;
+            }
             test_host(&host, &payload).await
         }
         .boxed()
@@ -3017,6 +3022,7 @@ fn with_environment_tools(
     });
     let generator_scopes = scopes.clone();
     let (settings, files) = (state.settings.clone(), state.files.clone());
+    let is_alone = state.vcs.node().answers_here();
     router = router.unary(LIST_TEXT_GENERATOR_MODELS, move |payload, _| {
         let scopes = generator_scopes.clone();
         let (settings, files) = (settings.clone(), files.clone());
@@ -3026,6 +3032,7 @@ fn with_environment_tools(
                 &settings.path,
                 &files.server.secrets_dir,
                 settings.managed_policy,
+                is_alone,
             );
             service.handle(&payload).await
         }
@@ -3075,11 +3082,12 @@ fn with_environment_tools(
         .boxed()
     });
     let (discovery_scopes, discovery_settings) = (scopes.clone(), state.settings.clone());
+    let is_alone = state.vcs.node().answers_here();
     router = router.unary(DISCOVER_INFERENCE_SERVERS, move |payload, _| {
         let (scopes, settings) = (discovery_scopes.clone(), discovery_settings.clone());
         async move {
             require_scope(&scopes, "settings:write")?;
-            discovery::discover(settings, &payload).await
+            discovery::discover(settings, &payload, is_alone).await
         }
         .boxed()
     });

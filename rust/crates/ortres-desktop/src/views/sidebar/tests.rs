@@ -582,6 +582,16 @@ fn clicks_open_threads_and_collapse_projects() {
 }
 
 #[test]
+fn an_empty_list_leads_to_the_first_project() {
+    let mut window = Window::new(snapshot(Vec::new(), Vec::new()));
+    window.position("No projects yet");
+    window.click("Add project");
+    assert_eq!(window.actions, [Action::Open(Screen::NewThread)]);
+    let mut window = Window::new(two_threads());
+    assert!(!window.texts().iter().any(|(text, _)| text == "Add project"));
+}
+
+#[test]
 fn the_row_menu_pins_unpins_and_archives() {
     let mut window = Window::new(two_threads());
     window.menu("Thread a", "Pin thread");
