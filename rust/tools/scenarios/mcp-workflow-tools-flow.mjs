@@ -132,7 +132,7 @@ export const mcpWorkflowToolsFlow = {
         name,
         session: await door(
           { url: new URL("/mcp", server.origin).href, mask },
-          mintClient(repoRoot, server.home, access),
+          await mintClient(repoRoot, server, access),
         ).open(),
       });
       const full = await outside("full", "full-access");

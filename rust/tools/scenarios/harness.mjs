@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -168,12 +169,39 @@ export async function waitForRuntime(home, timeoutMs) {
   throw new Error(`Timed out waiting for ${file}${lastError ? `: ${lastError}` : ""}`);
 }
 
+/**
+ * Whether a process signs clients in as ortresd does: it alone holds this lock for itself, from
+ * before its first write to its end (auth/owner.rs). The `t3` commands decide by it too.
+ */
+export function isSignInTaken(home) {
+  const file = NodePath.join(home, "userdata", "auth-owner.sqlite");
+  if (!NodeFS.existsSync(file)) return false;
+  const db = new NodeSqlite.DatabaseSync(file, { timeout: 0 });
+  try {
+    db.exec("BEGIN; SELECT * FROM sqlite_schema;");
+    return false;
+  } catch (error) {
+    if (error.errcode === 5) return true;
+    throw error;
+  } finally {
+    db.close();
+  }
+}
+
+/** With `rustAuth` a server in which Node signs clients in would prove nothing. */
+export function assertSignInTaken(home, logs) {
+  if (isSignInTaken(home)) return;
+  const reason = /ORTRES_RUST_AUTH has no effect[^\n"]*/.exec(logs)?.[0];
+  throw new Error(
+    `ortresd did not take over sign-in: ${reason ?? "it does not hold auth-owner.sqlite"}\n${logs}`,
+  );
+}
+
 /** The next server on this home needs the lock an ortresd holds until its process is gone. */
 async function waitForOrtresdExit(home) {
-  const { DatabaseSync } = await import("node:sqlite");
   const started = Date.now();
   for (;;) {
-    const db = new DatabaseSync(NodePath.join(home, "userdata", "ortresd-owner.sqlite"));
+    const db = new NodeSqlite.DatabaseSync(NodePath.join(home, "userdata", "ortresd-owner.sqlite"));
     try {
       db.exec("BEGIN EXCLUSIVE");
       return;
@@ -423,6 +451,8 @@ export async function startBackend(options) {
   const port = await reservePort();
   const env = sanitizedEnv({ ...offlineEnv(tmp), ...prepared?.env });
   if (backend !== "node" && options.rustOrchestrator) env.ORTRES_RUST_ORCHESTRATOR = "1";
+  const rustAuth = backend !== "node" && options.rustAuth === true;
+  if (rustAuth) env.ORTRES_RUST_AUTH = "1";
   const flags = ["--base-dir", home, "--port", String(port), "--host", "127.0.0.1", "--no-browser"];
   if (backend !== "node" && (ortresdPath === undefined || !NodeFS.existsSync(ortresdPath))) {
     throw new Error(`ortresd binary not found at ${ortresdPath}`);
@@ -462,8 +492,11 @@ export async function startBackend(options) {
   }
 
   let logs = "";
+  let startupLink;
   const append = (label, data) => {
-    const text = String(data);
+    const raw = String(data);
+    startupLink ??= /pairingUrl: (\S+)/.exec(raw)?.[1];
+    const text = raw.replace(/(#token=)[^\s"]+/g, "$1<token>");
     logs = `${logs}${label}: ${text}`.slice(-40_000);
     if (options.verbose) process.stderr.write(`[${backend}${label}] ${text}`);
   };
@@ -500,6 +533,7 @@ export async function startBackend(options) {
     if (backend !== "node" && options.rustOrchestrator && !NodeFS.existsSync(taken)) {
       throw new NoTakeover(logs);
     }
+    if (rustAuth) assertSignInTaken(home, logs);
     if (backend === "t3") {
       if (logs.includes("Running without Ortres's Rust server")) {
         throw new Error(`t3 runs without ortresd\n${logs}`);
@@ -550,6 +584,8 @@ export async function startBackend(options) {
       client,
       child,
       logs: () => logs,
+      /** The link this server printed for its owner. It holds a pairing code. */
+      startupLink: () => startupLink,
       processes: () => descendants([child.pid, ortresd?.pid]),
       /** `hard` leaves the server no moment to put anything in order, as a crash does. */
       async stop({ keep = options.keep, hard = false } = {}) {
@@ -572,6 +608,34 @@ export async function startBackend(options) {
           } catch {}
         }
       },
+      /**
+       * Kills ortresd alone, or the server where there is none, runs `meanwhile` beside what is
+       * left, and ends that too. The home stays for the next server.
+       */
+      async crash(meanwhile) {
+        const before = processesUnder([child.pid, ortresd?.pid]);
+        const front =
+          backend === "t3"
+            ? before.find(({ parent, name }) => parent === child.pid && name.includes(ortresdPath))
+            : { pid: (ortresd ?? child).pid };
+        if (front === undefined) throw new Error("No ortresd runs under this t3");
+        process.kill(front.pid, "SIGKILL");
+        // Those with another parent now, but not one that got the number of a process that ended.
+        const left = () =>
+          processesUnder(before.map(({ pid }) => pid)).filter((now) =>
+            before.some(({ pid, name }) => pid === now.pid && name === now.name),
+          );
+        const endRest = async () => {
+          client.close();
+          for (const { pid } of left()) killOne(pid);
+          const started = Date.now();
+          while (left().length > 0) {
+            if (Date.now() - started > 15_000) throw new Error(`${backend} did not end`);
+            await sleep(100);
+          }
+        };
+        await meanwhile().finally(endRest);
+      },
     };
   } catch (error) {
     killTree(child);
@@ -587,13 +651,15 @@ export async function startBackend(options) {
 
 /** Kills `roots` and what they started, all at once. */
 function killHard(roots) {
-  for (const { pid } of processesUnder(roots)) {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch (error) {
-      // It ended with the one that started it.
-      if (error.code !== "ESRCH") throw error;
-    }
+  for (const { pid } of processesUnder(roots)) killOne(pid);
+}
+
+function killOne(pid) {
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch (error) {
+    // It ended with the one that started it.
+    if (error.code !== "ESRCH") throw error;
   }
 }
 

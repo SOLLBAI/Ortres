@@ -1,9 +1,9 @@
-import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import { authClient, signInMcpApp } from "./auth-requests.mjs";
 import { createProject, launchThread, makeIds, waitForRun } from "./flows.mjs";
-import { createPathMask, makeGitRepository, sanitizedEnv, sleep } from "./harness.mjs";
+import { createPathMask, makeGitRepository, sleep, unwrapExit } from "./harness.mjs";
 
 export const AGENT = { instanceId: "scenarioHolder", model: "default" };
 const VERSION = "2025-06-18";
@@ -115,19 +115,23 @@ export const noteNodeCalls = (file) => ({
 export const namesIn = ({ body }) => JSON.parse(body).result.tools.map(({ name }) => name);
 
 /** The `authorization` header of a new outside client: its access, and `link` for a peer. */
-export function mintClient(repoRoot, home, ...args) {
-  const { status, stdout, stderr } = NodeChildProcess.spawnSync(
-    process.execPath,
-    [NodePath.join(repoRoot, "apps/server/scripts/mint-mcp-client.ts"), home, ...args],
-    {
-      cwd: NodePath.join(repoRoot, "apps/server"),
-      env: sanitizedEnv(),
-      encoding: "utf8",
-      timeout: 60_000,
-    },
-  );
-  if (status !== 0) throw new Error(`No MCP client was made: ${stdout}${stderr}`);
-  return `Bearer ${stdout.trim()}`;
+export async function mintClient(repoRoot, server, access, kind) {
+  const link = kind === "link";
+  // Only the server may write who is signed in, so the client signs in as a real one does.
+  const auth = authClient(server, repoRoot, () => {});
+  const allowLinks = async (linkedEnvironmentsEnabled) =>
+    unwrapExit(
+      await server.client.request("server.updateSettings", {
+        patch: { linkedEnvironmentsEnabled },
+      }),
+      "server.updateSettings",
+    );
+  if (link) await allowLinks(true);
+  try {
+    return `Bearer ${await signInMcpApp(auth, access, { link })}`;
+  } finally {
+    if (link) await allowLinks(false);
+  }
 }
 
 /** The server's `/mcp` itself, spoken to as a running agent and as outside clients. */
@@ -161,7 +165,7 @@ export const mcpEndpointFlow = {
         };
       },
     });
-    const mint = (...args) => mintClient(repoRoot, server.home, ...args);
+    const mint = (...args) => mintClient(repoRoot, server, ...args);
 
     try {
       const workspace = makeGitRepository(NodePath.join(server.tmp, "workspace-endpoint"));
@@ -284,7 +288,7 @@ export const mcpEndpointFlow = {
       record("credential.scheme", await door(inside, "Basic eDp5").send("POST", {}, initialize()));
 
       for (const access of ["full-access", "read-only"]) {
-        const client = door(outside, mint(access));
+        const client = door(outside, await mint(access));
         const own = await client.open();
         record(`outside.${access}.initialize`, own.opened);
         const asked = Date.now();
@@ -310,7 +314,10 @@ export const mcpEndpointFlow = {
         record(`outside.${access}.end`, await own.end());
         record(`outside.${access}.ended`, await own.post(call(6, "t3_theme_read", {})));
       }
-      record("outside.link", (await door(outside, mint("full-access", "link")).open()).opened);
+      record(
+        "outside.link",
+        (await door(outside, await mint("full-access", "link")).open()).opened,
+      );
 
       // A tool that waits, cut short by its caller and by the end of its session.
       const wait = (id, timeoutMs) => call(id, "t3_thread_wait", { threadId, timeoutMs });

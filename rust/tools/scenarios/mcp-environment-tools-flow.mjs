@@ -152,7 +152,7 @@ export const mcpEnvironmentToolsFlow = {
       await tool("device.close", "device_close", {});
 
       for (const access of ["full-access", "read-only"]) {
-        const credential = mintClient(repoRoot, server.home, access);
+        const credential = await mintClient(repoRoot, server, access);
         const outside = await sessionOf(new URL("/mcp", server.origin).href, credential);
         await outside(`outside.${access}.read`, READ, {});
         const patch = { newWorktreesStartFromOrigin: false };

@@ -1,5 +1,6 @@
 /** What the `auth-*` flows share: requests, sockets, the CLI, and records without secrets. */
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 
 import { createRpcClient, offlineEnv, sanitizedEnv, sleep } from "./harness.mjs";
@@ -9,7 +10,15 @@ const BOOTSTRAP = "urn:t3:params:oauth:token-type:environment-bootstrap";
 const TOKEN_EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange";
 
 const HEADERS = ["www-authenticate", "cache-control", "pragma", "content-type"];
-const SECRETS = new Set(["credential", "access_token", "ticket", "token"]);
+const SECRETS = new Set([
+  "credential",
+  "access_token",
+  "ticket",
+  "token",
+  "csrfToken",
+  // The address an app is sent back to, with its code.
+  "redirectTo",
+]);
 
 /** Whole minutes left, rounded up, so that a run may take most of a minute. */
 const minutesUntil = (time) => `<${Math.ceil((Date.parse(time) - Date.now()) / 60_000)} minutes>`;
@@ -82,7 +91,7 @@ export function authClient(backend, repoRoot, record) {
 
   /** Fails unless the server answers with `status`. */
   async function call(step, status, method, path, { headers = {}, json, form } = {}) {
-    const options = { method, headers: { ...headers } };
+    const options = { method, headers: { ...headers }, redirect: "manual" };
     if (json !== undefined) {
       options.headers["content-type"] = "application/json";
       options.body = JSON.stringify(json);
@@ -128,9 +137,9 @@ export function authClient(backend, repoRoot, record) {
     `/ws?${new URLSearchParams({ orchestrationProtocol: "2", ...query })}`;
 
   /** What a WebSocket upgrade gets: 101, or the answer that refuses it. */
-  async function upgrade(step, status, query, headers = {}) {
-    const answer = await new Promise((resolve, reject) => {
-      const request = NodeHttp.request(`${origin}${socketPath(query)}`, {
+  const askUpgrade = (query, { headers = {}, at = origin } = {}) =>
+    new Promise((resolve, reject) => {
+      const request = NodeHttp.request(`${at}${socketPath(query)}`, {
         // The server ends a connection that asked for an upgrade, so none is kept for the next one.
         agent: false,
         headers: {
@@ -165,13 +174,16 @@ export function authClient(backend, repoRoot, record) {
       });
       request.end();
     });
+
+  async function upgrade(step, status, query, headers) {
+    const answer = await askUpgrade(query, { headers });
     note(step, answer);
     return assertStatus(step, answer, status);
   }
 
-  /** An open socket and how it will end. */
-  async function connect(query) {
-    const client = createRpcClient(`${origin.replace(/^http/, "ws")}${socketPath(query)}`);
+  /** An open socket and how it will end. `at` is another address of the server. */
+  async function connect(query, at = origin) {
+    const client = createRpcClient(`${at.replace(/^http/, "ws")}${socketPath(query)}`);
     const closed = new Promise((resolve) => {
       client.ws.addEventListener("close", ({ code, reason, wasClean }) =>
         resolve({ code, reason, wasClean }),
@@ -208,5 +220,58 @@ export function authClient(backend, repoRoot, record) {
     return stdout.trim();
   }
 
-  return { call, exchange, createCode, pair, ticketFor, upgrade, connect, cli };
+  return { call, exchange, createCode, pair, ticketFor, askUpgrade, upgrade, connect, cli };
+}
+
+const CALLBACK = "http://127.0.0.1/callback";
+
+/** An app that signs in to `/mcp` with OAuth; with `link`, another environment that links here. */
+export async function mcpApp({ call }, { link = false } = {}) {
+  const { client_id } = (
+    await call(undefined, 201, "POST", "/oauth/mcp/register", {
+      json: {
+        client_name: "Scenario client",
+        redirect_uris: [CALLBACK],
+        ...(link ? { software_id: "t3code-peer-link" } : {}),
+      },
+    })
+  ).body;
+  const verifier = NodeCrypto.randomBytes(32).toString("base64url");
+  const authorization = {
+    response_type: "code",
+    client_id,
+    redirect_uri: CALLBACK,
+    code_challenge: NodeCrypto.createHash("sha256").update(verifier).digest("base64url"),
+    code_challenge_method: "S256",
+  };
+  return {
+    authorization,
+    /** The code that the app gets once its owner decided so. */
+    async decide(decision, headers) {
+      const { body } = await call(undefined, 200, "POST", "/oauth/mcp/decision", {
+        headers,
+        json: { authorization, decision },
+      });
+      return new URL(body.redirectTo).searchParams.get("code");
+    },
+    exchange: (status, code) =>
+      call(undefined, status, "POST", "/oauth/mcp/token", {
+        form: {
+          grant_type: "authorization_code",
+          code,
+          redirect_uri: CALLBACK,
+          client_id,
+          code_verifier: verifier,
+        },
+      }),
+  };
+}
+
+/** The token of an app whose owner typed a pairing code to let it in. */
+export async function signInMcpApp(auth, access, { link = false } = {}) {
+  const app = await mcpApp(auth, { link });
+  // An app takes a code that names its access, a link a plain one.
+  const { credential } = await auth.createCode(undefined, link ? {} : { access });
+  const code = await app.decide({ _tag: "pairing-code", access, code: credential });
+  return (await app.exchange(200, code)).body.access_token;
 }
