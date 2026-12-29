@@ -269,7 +269,7 @@ impl AcknowledgeTaskRead for NoAcknowledgement {
 
 pub(crate) struct World {
     pub(crate) runtime: OrchestrationRuntime,
-    service: OrchestratorMcpService,
+    pub(crate) service: OrchestratorMcpService,
 }
 
 impl World {

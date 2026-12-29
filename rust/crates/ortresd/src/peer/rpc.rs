@@ -572,6 +572,12 @@ fn owner() -> Result<Arc<PeerRpc>, Failure> {
         .ok_or_else(|| hand_back_because(HandBack::Db))
 }
 
+/// The owner's services for this process's own callers. `None` until Node handed the links over.
+pub fn owned() -> Option<(Arc<PeerLinksService>, Arc<PeerLinkRequests>)> {
+    let owner = OWNER.get()?;
+    Some((Arc::clone(&owner.links), Arc::clone(&owner.requests)))
+}
+
 async fn answer_client(
     owner: Result<Arc<PeerRpc>, Failure>,
     tag: &str,
