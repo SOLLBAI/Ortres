@@ -221,6 +221,8 @@ export const serve = Effect.fn("OrtresdNodeRequests.serve")(function* (
 ) {
   const ortresd = yield* OrtresdInternal.OrtresdInternal;
   const slots = yield* Semaphore.make(CONCURRENCY);
+  const send = (request: OrtresdInternal.NodeRequest, exit: Exit.Exit<unknown>) =>
+    ortresd["internal.vcs.answer"]({ id: request.id, exit: answerOf(exit) });
   const handle = (request: OrtresdInternal.NodeRequest) => {
     const handler = Object.hasOwn(handlers, request.tag) ? handlers[request.tag] : undefined;
     const run =
@@ -234,20 +236,19 @@ export const serve = Effect.fn("OrtresdNodeRequests.serve")(function* (
                 orElse: () => Effect.die(`${request.tag} did not finish in time`),
               }),
             );
-    const send = (exit: OrtresdInternal.NodeAnswerExit) =>
-      ortresd["internal.vcs.answer"]({ id: request.id, exit });
-    // Not the cause, here and below: requests and answers can hold secrets.
-    const unsent = Effect.logDebug("Could not answer ortresd", { tag: request.tag });
     const answer = Effect.exit(run).pipe(
-      Effect.flatMap((exit) => send(answerOf(exit))),
+      Effect.flatMap((exit) => send(request, exit)),
       // An answer that is no JSON, such as one with an `undefined` field, is never sent. Without
       // another, ortresd waits until it gives up.
       Effect.catchCause(() =>
-        send(answerOf(Exit.die("The answer is not JSON"))).pipe(
+        send(request, Exit.die("The answer is not JSON")).pipe(
           Effect.andThen(
             Effect.logWarning("An answer for ortresd is not JSON", { tag: request.tag }),
           ),
-          Effect.catchCause(() => unsent),
+          // Not the cause, here and below: requests and answers can hold secrets.
+          Effect.catchCause(() =>
+            Effect.logDebug("Could not answer ortresd", { tag: request.tag }),
+          ),
         ),
       ),
     );
