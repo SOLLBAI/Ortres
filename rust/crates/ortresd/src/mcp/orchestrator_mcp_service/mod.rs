@@ -57,9 +57,13 @@ pub use delegated_tasks::{DelegateTaskInput, DelegationWorkspaces, TaskCancelInp
 pub use list_threads::ThreadListInput;
 pub use node_providers::NodeProviders;
 #[allow(unused_imports)]
-pub use provider_target::{McpTarget, ResolveTarget, ResolvedTarget};
+pub use provider_target::{
+    McpTarget, ResolveTarget, ResolvedTarget, require_advertised_model, validate_model_options,
+    with_workspace_models,
+};
 pub use read_thread::{AcknowledgeTaskRead, ThreadReadInput};
 pub use request_secret::{RequestSecretInput, request_secret};
+pub use scheduled_tasks::summary as scheduled_task_summary;
 pub use thread_control::{ThreadInterruptInput, ThreadSendInput, ThreadWaitInput};
 
 /// Why a call has no result.

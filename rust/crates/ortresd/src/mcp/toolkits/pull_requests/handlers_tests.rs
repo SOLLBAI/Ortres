@@ -7,6 +7,7 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::mcp::thread_access::tests::{Threads, live_thread_shell};
+use crate::mcp::toolkits::pull_requests::create::Opened;
 use crate::mcp::toolkits::tasks::handlers::tests::scope;
 use crate::pull_request::pull_request_tools::Asked;
 use crate::source_control::source_control_definitions::source_control_definitions;
@@ -103,6 +104,34 @@ impl PullRequestTools for Forge {
     fn generate_guide(&self, reference: Value) -> Asked<'_, Value> {
         let answer = self.ask("generate", reference);
         self.answered(answer.map(|_| json!({ "started": true })))
+    }
+}
+
+/// Git, answering every request to open a pull request with `answer`.
+struct Opener {
+    answer: Mutex<Result<Opened, Stop>>,
+    asked: Mutex<Vec<NewPullRequest>>,
+}
+
+impl OpensPullRequests for Opener {
+    fn open<'a>(&'a self, input: &'a NewPullRequest) -> BoxFuture<'a, Result<Opened, Stop>> {
+        self.asked.lock().unwrap().push(input.clone());
+        futures::future::ready(self.answer.lock().unwrap().clone()).boxed()
+    }
+}
+
+/// PR 43 of the project's repository.
+fn opened(created: bool, creates_drafts: bool) -> Opened {
+    Opened {
+        pull_request: OpenedPullRequest {
+            created,
+            url: Some("https://github.com/t3tools/t3code/pull/43".to_owned()),
+            number: Some(43),
+            base_branch: "main".to_owned(),
+            head_branch: "tools".to_owned(),
+            title: "Add tools".to_owned(),
+        },
+        creates_drafts,
     }
 }
 
@@ -215,6 +244,7 @@ fn branch_thread() -> Value {
 struct World {
     shell: Value,
     forge: Arc<Forge>,
+    opener: Arc<Opener>,
     orchestrator: Orchestrator,
     scope: McpInvocationScope,
 }
@@ -234,6 +264,10 @@ fn world_of(shell: Value, project: Option<Value>, projects: Vec<Value>) -> World
             answer: Mutex::new(Box::new(|_, _| None)),
             asked: Mutex::default(),
         }),
+        opener: Arc::new(Opener {
+            answer: Mutex::new(Ok(opened(true, true))),
+            asked: Mutex::default(),
+        }),
         scope,
     }
 }
@@ -251,6 +285,11 @@ impl World {
         self
     }
 
+    fn opening(self, answer: Result<Opened, Stop>) -> Self {
+        *self.opener.answer.lock().unwrap() = answer;
+        self
+    }
+
     async fn call(&self, tool: &str, arguments: Value) -> Result<Value, String> {
         let definitions = Arc::new(source_control_definitions().unwrap());
         let toolkit = PullRequestToolkit {
@@ -261,6 +300,7 @@ impl World {
             pull_requests: Arc::clone(&self.forge) as Arc<dyn PullRequestTools>,
             definitions,
             links: thread_pull_requests().unwrap(),
+            opens: Some(Arc::clone(&self.opener) as Arc<dyn OpensPullRequests>),
         };
         match toolkit.answer(tool, arguments.as_object().unwrap()).await {
             ToolOutcome::Success(value) => Ok(value),
@@ -296,7 +336,7 @@ fn operation_error(detail: &str) -> Refusal {
     }))
 }
 
-const TOOLS: [&str; 17] = [
+const TOOLS: [&str; 18] = [
     "link_pull_request",
     "link_pull_requests",
     "unlink_pull_request",
@@ -308,6 +348,7 @@ const TOOLS: [&str; 17] = [
     "read_pull_request_guide",
     "pull_request_read",
     "pull_request_list",
+    "pull_request_create",
     "pull_request_update",
     "pull_request_respond",
     "pull_request_review",
@@ -328,6 +369,7 @@ fn some_arguments(tool: &str) -> Value {
         "link_pull_requests" => json!({ "urls": ["https://github.com/t3tools/t3code/pull/1"] }),
         "unlink_pull_requests" => json!({ "states": ["merged"] }),
         "write_pull_request_guides" => json!({ "pullRequests": [{ "number": 1 }] }),
+        "pull_request_create" => json!({ "title": "New", "body": "" }),
         "pull_request_update" => json!({ "title": "New" }),
         "pull_request_respond" => json!({ "body": "Done" }),
         "pull_request_review" => json!({ "verdict": "comment" }),
@@ -1242,6 +1284,115 @@ async fn re_running_checks_reopens_a_watch_that_saw_its_checks_finish() {
             assert_eq!(command["type"], "thread.pull-request-watch.checks-reopen");
         }
     }
+}
+
+/// A thread in a worktree of its own, with the arguments of its new pull request.
+fn creating(draft: bool, private: bool) -> (Value, Value) {
+    let mut shell = thread(Vec::new());
+    shell["worktreePath"] = json!("/workspace/worktree");
+    let arguments = json!({
+        "title": "Add tools", "body": "Adds tools.", "draft": draft, "private": private,
+    });
+    (shell, arguments)
+}
+
+#[tokio::test]
+async fn creates_a_pr_from_the_threads_checkout_and_links_it() {
+    let (mut shell, arguments) = creating(true, true);
+    shell["lineage"] = json!({ "relationshipToParent": "subagent" });
+    let world = world(shell);
+    let result = world.call("pull_request_create", arguments).await;
+    assert_eq!(
+        result.unwrap(),
+        json!({
+            "host": "github.com",
+            "repository": "t3tools/t3code",
+            "number": 43,
+            "url": "https://github.com/t3tools/t3code/pull/43",
+            "created": true,
+            "next": CHILD_PULL_REQUEST_REPORT_NEXT,
+        })
+    );
+    let input = NewPullRequest {
+        cwd: "/workspace/worktree".to_owned(),
+        title: "Add tools".to_owned(),
+        body: "Adds tools.".to_owned(),
+        base: None,
+        draft: true,
+        private: true,
+    };
+    assert_eq!(*world.opener.asked.lock().unwrap(), [input]);
+    assert_eq!(world.commands().len(), 1);
+    assert_has(
+        &world.commands()[0],
+        json!({ "type": "thread.pull-request.link", "number": 43, "source": "created" }),
+    );
+    // The host opened it as a draft itself.
+    assert_eq!(world.forge.methods(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn drafts_the_pr_a_host_opened_as_ready_once() {
+    let (shell, arguments) = creating(true, false);
+    let ready = world(shell.clone()).opening(Ok(opened(true, false)));
+    let result = ready.call("pull_request_create", arguments.clone()).await;
+    assert_eq!(result.unwrap()["created"], true);
+    assert_eq!(
+        ready.forge.inputs("runAction"),
+        [json!({
+            "projectId": PROJECT,
+            "host": "github.com",
+            "repository": "t3tools/t3code",
+            "number": 43,
+            "action": "draft",
+        })]
+    );
+    // A retry finds the draft it made.
+    let again = world(shell)
+        .opening(Ok(opened(false, false)))
+        .answering(|method, _| (method == "summary").then(|| Ok(json!({ "isDraft": true }))));
+    let result = again.call("pull_request_create", arguments).await;
+    assert_eq!(result.unwrap()["created"], false);
+    assert_eq!(again.forge.methods(), ["summary"]);
+}
+
+#[tokio::test]
+async fn an_opened_pr_is_never_left_to_node() {
+    let (shell, arguments) = creating(true, false);
+    let world = world(shell)
+        .opening(Ok(opened(true, false)))
+        .answering(|_, _| Some(Err(Refusal::Node)));
+    let refused = world.call("pull_request_create", arguments).await;
+    assert_eq!(
+        refused.unwrap_err(),
+        format!(
+            "Git manager failed in createPullRequest: Opened the pull request, but could not make it a draft: {PARTLY_DONE}"
+        )
+    );
+    assert_eq!(world.commands(), Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn says_why_a_pr_was_not_opened_or_not_found() {
+    let (shell, arguments) = creating(false, false);
+    let failed = "Git manager failed in runPrStep: No.".to_owned();
+    let refused = world(shell.clone()).opening(Err(Stop::Error(failed.clone())));
+    let answer = refused.call("pull_request_create", arguments.clone()).await;
+    assert_eq!(answer.unwrap_err(), failed);
+
+    let mut unlisted = opened(true, true);
+    unlisted.pull_request.url = None;
+    let unlisted = world(shell.clone()).opening(Ok(unlisted));
+    let answer = unlisted
+        .call("pull_request_create", arguments.clone())
+        .await;
+    assert_eq!(answer.unwrap_err(), NOT_LISTED_YET);
+    assert_eq!(unlisted.commands(), Vec::<Value>::new());
+
+    let homeless = world_of(shell, None, Vec::new());
+    let answer = homeless.call("pull_request_create", arguments).await;
+    assert_eq!(answer.unwrap_err(), project_not_found(""));
+    assert!(homeless.opener.asked.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

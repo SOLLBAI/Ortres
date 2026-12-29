@@ -4,6 +4,7 @@ mod background_wait;
 mod delegated_tasks;
 mod environment_links;
 mod request_secret;
+mod schedule_task;
 mod scheduled_tasks;
 mod thread_update;
 mod threads;
@@ -17,6 +18,7 @@ pub fn handler(tool: &str) -> Option<ToolHandler> {
         background_wait::handler,
         environment_links::handler,
         request_secret::handler,
+        schedule_task::handler,
         scheduled_tasks::handler,
         thread_update::handler,
     ]

@@ -49,12 +49,22 @@ jobs:
             part: release
             release: true
             scenarios: both
-          # All the scenarios after one build took more than an hour. A build of its own lets this
-          # half start without waiting for the other parts.
+            half: 1/2
+          # All the scenarios after one build took more than an hour. A build of its own lets each
+          # of these start without waiting for the other parts.
           - os: ubuntu-24.04
-            part: launchers
+            part: scenarios
             release: true
-            scenarios: launchers
+            scenarios: both
+            half: 2/2
+          - os: ubuntu-24.04
+            part: t3
+            release: true
+            scenarios: t3
+          - os: ubuntu-24.04
+            part: desktop
+            release: true
+            scenarios: desktop
           - os: windows-latest
             part: workspace
             packages: --workspace --exclude ortresd --exclude ortres-types
@@ -89,7 +99,7 @@ jobs:
         with:
           workspaces: rust
           key: ${{ matrix.release && 'release' || matrix.part != 'workspace' && matrix.part || '' }}
-          save-if: ${{ github.ref == 'refs/heads/main' && matrix.part != 'launchers' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && (!matrix.release || matrix.part == 'release') }}
 
       - name: Check formatting
         if: ${{ matrix.lint }}
@@ -157,7 +167,7 @@ jobs:
       # The build above has compiled the dependencies with these settings, so this one stops at the
       # compile_error of the feature within seconds, and leaves the binary alone.
       - name: Refuse the fake OpenAI in a release build
-        if: ${{ matrix.scenarios == 'both' }}
+        if: ${{ matrix.half == '1/2' }}
         working-directory: rust
         env:
           QUICK: ${{ github.event_name == 'pull_request' && '1' || '' }}
@@ -183,13 +193,13 @@ jobs:
         if: ${{ matrix.scenarios == 'both' }}
         run: >-
           node --test rust/tools/scenarios/thread-tables.test.mjs &&
-          node rust/tools/scenarios/run.mjs --backend both
+          node rust/tools/scenarios/run.mjs --backend both --part ${{ matrix.half }}
           --ortresd rust/target/release/ortresd
           --out "${{ runner.temp }}/scenario-results.json"
 
       # The way `t3 serve` and the background service run, which start ortresd themselves.
       - name: Scenario suite (t3 starting ortresd)
-        if: ${{ matrix.scenarios == 'launchers' }}
+        if: ${{ matrix.scenarios == 't3' }}
         run: >-
           node rust/tools/scenarios/run.mjs --backend t3
           --ortresd rust/target/release/ortresd
@@ -197,7 +207,7 @@ jobs:
 
       # The desktop app runs the server and ortresd as a pair of its own children.
       - name: Scenario suite (started as the desktop app does)
-        if: ${{ matrix.scenarios == 'launchers' }}
+        if: ${{ matrix.scenarios == 'desktop' }}
         run: >-
           node rust/tools/scenarios/run.mjs --backend desktop
           --ortresd rust/target/release/ortresd

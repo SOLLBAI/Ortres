@@ -18,6 +18,7 @@ import * as PairingGrantStore from "../auth/PairingGrantStore.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import { withLibraryWritePermit } from "../agentAssets/LibraryWritePermit.ts";
 import * as AgentProfiles from "../agentProfiles/AgentProfileService.ts";
+import * as EnvironmentTheme from "../environmentTheme.ts";
 import * as Keybindings from "../keybindings.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import { GitManager } from "../git/GitManager.ts";
@@ -471,6 +472,7 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
               subscribeLinkedThreadRefreshes: Stream.never,
             }),
             Layer.mock(TaskFolders.TaskFolders)({}),
+            Layer.mock(EnvironmentTheme.EnvironmentThemeService)({}),
             Layer.mock(WorkspaceEntries.WorkspaceEntries)({}),
             ManagedPolicy.layerTest(),
             ServerConfig.layerTest("/work/repo", { prefix: "ortres-node-requests-" }).pipe(

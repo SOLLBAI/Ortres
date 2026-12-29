@@ -769,9 +769,7 @@ export const mcpThreadToolsFlow = {
         clientRequestId: "launch",
       };
       await ask(readOnly, "t3_thread_launch", launch, { as: "launch" });
-      // A new launch that names a model is Node's: ortresd does not check the model.
       const launched = await ask(agent, "t3_thread_launch", launch, {
-        node: true,
         eitherStart: true,
         as: "launch",
       });
@@ -829,7 +827,7 @@ export const mcpThreadToolsFlow = {
             required: ["done"],
           },
         },
-        { node: true, eitherStart: true, as: "launch.narrow" },
+        { node: "either", eitherStart: true, as: "launch.narrow" },
       );
       const narrow = await arrived("narrow");
       await ask(

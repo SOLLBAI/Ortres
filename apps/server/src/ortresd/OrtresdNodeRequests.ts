@@ -59,6 +59,7 @@ import * as OrtresdStackedActions from "./OrtresdStackedActions.ts";
 import * as OrtresdStorageCleanup from "./OrtresdStorageCleanup.ts";
 import * as OrtresdScheduledTasks from "./OrtresdScheduledTasks.ts";
 import * as OrtresdTerminals from "./OrtresdTerminals.ts";
+import * as OrtresdThemes from "./OrtresdThemes.ts";
 import * as OrtresdThreadAgents from "./OrtresdThreadAgents.ts";
 import * as OrtresdThreadCleanup from "./OrtresdThreadCleanup.ts";
 import * as OrtresdThreadCredentials from "./OrtresdThreadCredentials.ts";
@@ -471,6 +472,7 @@ export const layer = Layer.effectDiscard(
     OrtresdDevices.makeHandlers,
     OrtresdDispatch.makeHandlers,
     OrtresdTerminals.makeHandlers,
+    OrtresdThemes.makeHandlers,
     OrtresdStorageCleanup.makeHandlers,
     OrtresdScheduledTasks.makeHandlers,
     OrtresdWorkflows.makeHandlers,

@@ -2,7 +2,14 @@ import {
   BrowserProfile,
   BrowserProfileId,
   BrowserRecordingFrameRate,
+  EnvironmentId,
   PreviewAdjustInput,
+  PreviewAutomationError,
+  PreviewAutomationHost,
+  PreviewAutomationHostFocus,
+  PreviewAutomationOperation,
+  PreviewAutomationResponse,
+  PreviewAutomationStreamEvent,
   PreviewCloseInput,
   PreviewError,
   PreviewEvent,
@@ -14,6 +21,7 @@ import {
   PreviewResizeInput,
   PreviewSessionSnapshot,
   PreviewTabId,
+  ProviderInstanceId,
   ThreadId,
 } from "@ortres/contracts";
 import * as Schema from "effect/Schema";
@@ -86,5 +94,38 @@ export class OrtresdPreviewsRpcs extends RpcGroup.make(
     // `null` once subscribed, then the events.
     success: Schema.NullOr(PreviewEvent),
     stream: true,
+  }),
+  // The browser here takes the requests of agents from ortresd's broker while this stream runs.
+  Rpc.make("internal.previewAutomation.connect", {
+    payload: { ...PreviewAutomationHost.fields, preferred: Schema.Boolean },
+    success: PreviewAutomationStreamEvent,
+    stream: true,
+  }),
+  Rpc.make("internal.previewAutomation.focusHost", {
+    payload: PreviewAutomationHostFocus,
+    success: Schema.Null,
+  }),
+  Rpc.make("internal.previewAutomation.respond", {
+    payload: PreviewAutomationResponse,
+    success: Schema.Null,
+  }),
+  Rpc.make("internal.previewAutomation.invoke", {
+    payload: {
+      environmentId: EnvironmentId,
+      threadId: ThreadId,
+      providerSessionId: Schema.String,
+      providerInstanceId: ProviderInstanceId,
+      operation: PreviewAutomationOperation,
+      input: Schema.Unknown,
+      tabId: Schema.optionalKey(PreviewTabId),
+      timeoutMs: Schema.optionalKey(Schema.Int),
+      updateCurrentTab: Schema.optionalKey(Schema.Boolean),
+    },
+    success: Schema.Struct({
+      result: Schema.Unknown,
+      /** The tab the request went to, when it named or remembered one. */
+      targetTabId: Schema.optionalKey(PreviewTabId),
+    }),
+    error: PreviewAutomationError,
   }),
 ) {}

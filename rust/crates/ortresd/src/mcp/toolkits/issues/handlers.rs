@@ -294,9 +294,8 @@ where
             .as_ref()
             .map(|thread| thread.thread_id.as_str());
         let thread_id = requested.or(own).ok_or_else(|| refused(THREAD_REQUIRED))?;
-        // Nothing is written yet, so Node can word a read that failed.
         let shell = self.threads.get_thread_shell(thread_id).await;
-        let shell = shell.map_err(|_| Stop::ToNode)?;
+        let shell = shell.map_err(|_| refused(LINK_FAILED))?;
         shell
             .filter(|shell| shell["deletedAt"].is_null())
             .ok_or_else(|| Stop::Error(format!("Thread {thread_id} was not found.")))
