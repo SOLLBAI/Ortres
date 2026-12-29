@@ -24,7 +24,6 @@ use crate::inference::inference_host::INFERENCE;
 use crate::inference::inference_server_registry::served_context_window_for_model::{
     ServedContextWindowInput, served_context_window_for_model,
 };
-use crate::team_document::{member_for_thread, parse_team_document};
 use crate::workspace::workspace_folders::WorkspaceFolders;
 
 /// The model servers this process watches. Before the first look at them nothing is known.
@@ -64,6 +63,23 @@ impl ProviderTurnStartInferenceServers for ModelServers {
 /// `TeamWorkspaceService.get`, from the table that Node's service writes.
 pub struct Teams(pub SqlClient);
 
+/// `memberForThread` on the document as Node takes it: only the four lists are checked, so one that
+/// the typed decoder refuses still has its members.
+fn names_member(state: &str, thread_id: &str) -> bool {
+    let Ok(document) = serde_json::from_str::<Value>(state) else {
+        return false;
+    };
+    let lists = ["agents", "groups", "edges", "tasks"].map(|key| document[key].as_array());
+    let [Some(agents), Some(groups), Some(_), Some(_)] = lists else {
+        return false;
+    };
+    let agent = agents.iter().find(|agent| agent["threadId"] == thread_id);
+    agent.is_some_and(|agent| {
+        let group_id = &agent["groupId"];
+        !group_id.is_null() && groups.iter().any(|group| group["id"] == *group_id)
+    })
+}
+
 fn is_member(connection: &Connection, project_id: &str, thread_id: &str) -> rusqlite::Result<bool> {
     let state: Option<String> = connection
         .query_row(
@@ -72,8 +88,7 @@ fn is_member(connection: &Connection, project_id: &str, thread_id: &str) -> rusq
             |row| row.get(0),
         )
         .optional()?;
-    let document = parse_team_document(state.as_deref());
-    Ok(document.is_some_and(|document| member_for_thread(&document, thread_id).is_some()))
+    Ok(state.is_some_and(|state| names_member(&state, thread_id)))
 }
 
 impl ProviderSessionTeams for Teams {
@@ -174,6 +189,13 @@ mod tests {
         assert_eq!(is_member(&connection, "project-1", "thread-1"), Ok(true));
         assert_eq!(is_member(&connection, "project-1", "thread-2"), Ok(false));
         assert_eq!(is_member(&connection, "project-2", "thread-1"), Ok(false));
+        let old = json!({
+            "agents": [{ "threadId": "thread-1", "groupId": "team-1" }, { "threadId": "thread-2" }],
+            "edges": [], "groups": [{ "id": "team-1" }], "tasks": [],
+        });
+        insert(&old.to_string());
+        assert_eq!(is_member(&connection, "project-1", "thread-1"), Ok(true));
+        assert_eq!(is_member(&connection, "project-1", "thread-2"), Ok(false));
     }
 
     #[test]

@@ -38,7 +38,7 @@ use crate::server_source_control_provider::RepositoryIdentity;
 
 pub mod host_accounts;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 const DEFAULT_LIST_LIMIT: u32 = 10;
 const LIST_POLL_INTERVAL_MS: u64 = 60_000;

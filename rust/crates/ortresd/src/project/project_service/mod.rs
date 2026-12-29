@@ -102,7 +102,7 @@ pub struct ProjectDeleteInput {
     pub force: Option<bool>,
 }
 
-/// `Project` of `packages/contracts/src/project.ts`.
+/// `Project` of `packages/contracts/src/project.ts`, in its order: agents read it as text.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Project {
@@ -111,10 +111,10 @@ pub struct Project {
     pub workspace_root: String,
     pub repository_identity: Option<Value>,
     pub favicon_path: Option<String>,
+    pub project_icon: Option<ProjectIconOverride>,
     pub default_model_selection: Option<Value>,
     pub default_thread_env_mode: Option<String>,
     pub auto_pull: bool,
-    pub project_icon: Option<ProjectIconOverride>,
     pub scripts: Vec<ProjectScript>,
     pub tracked_folders: Vec<ProjectTrackedFolder>,
     pub pinned_at: Option<String>,

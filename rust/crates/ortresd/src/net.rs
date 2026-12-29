@@ -115,7 +115,6 @@ pub fn accepts_private_network_connection(local: SocketAddr, peer: SocketAddr) -
 
 /// `resolveLocalOrigin`: the origin a browser on this machine uses to reach a server bound to
 /// `host`. It names an address: `localhost` can resolve to the family the server is not on.
-#[allow(dead_code)]
 pub fn resolve_local_origin(host: Option<&str>, port: u16) -> String {
     let bare = |host: &str| {
         let inner = host

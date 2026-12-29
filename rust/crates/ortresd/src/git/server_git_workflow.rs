@@ -89,13 +89,18 @@ impl ConfigLock for NodeLock<'_> {
     }
 }
 
+const HAND_BACK: &str = "Git could not be started, or the project's folder or t3.json is written in a way this server does not read.";
+const STATUS_UNREAD: &str = "The Git status of the folder could not be read.";
+
+/// Whether an error with this message is a read or a refusal that Node answers itself.
+pub fn is_hand_back(message: &str) -> bool {
+    message.ends_with(HAND_BACK) || message.ends_with(STATUS_UNREAD)
+}
+
 fn failed(failure: GitFailure, operation: &str, command: &str, cwd: &str) -> Value {
     match failure {
         GitFailure::Error(error) => error,
-        GitFailure::HandBack => {
-            let detail = "Git could not be started, or the project's folder or t3.json is written in a way this server does not read.";
-            plain_error(operation, command, cwd, detail)
-        }
+        GitFailure::HandBack => plain_error(operation, command, cwd, HAND_BACK),
     }
 }
 
@@ -308,10 +313,7 @@ impl GitWorkflow for ServerGitWorkflow {
             let real = blocking(move || node_realpath(&folder).unwrap_or(folder)).await;
             let caches = self.vcs.status_caches();
             let status = local::read_local_status(caches, &self.git, &real, true).await;
-            status.ok_or_else(|| {
-                let detail = "The Git status of the folder could not be read.";
-                manager_error(OPERATION, cwd, detail, None)
-            })
+            status.ok_or_else(|| manager_error(OPERATION, cwd, STATUS_UNREAD, None))
         })
     }
 

@@ -52,14 +52,68 @@ mod policy {
     pub mod managed_providers;
 }
 mod mcp {
+    pub mod advertised_json_schema;
+    pub mod caller;
+    pub mod delegated_task_modes;
+    pub mod http_server;
+    pub mod link_origin;
     pub mod mcp_invocation_context;
+    pub mod mcp_server_instructions;
     pub mod mcp_session_registry;
+    pub mod mcp_tool_access;
+    pub mod mcp_webhook_transport;
+    pub mod orchestrator_mcp_service;
     pub mod preview_automation_broker;
+    pub mod teammate_send;
+    pub mod thread_access;
+    pub mod thread_metadata_mcp_service;
+    pub mod tool_handler;
+    pub mod tool_listing;
+    pub mod tool_table;
     pub mod toolkits {
+        pub mod attachment {
+            pub mod handlers;
+        }
+        pub mod issues {
+            pub mod handlers;
+        }
+        pub mod message {
+            pub mod handlers;
+        }
+        pub mod orchestrator {
+            pub mod handlers;
+        }
+        pub mod pull_requests {
+            pub mod handlers;
+            mod read;
+        }
         pub mod project {
+            pub mod handlers;
+            mod launch;
+            mod ports;
             pub mod tools;
         }
+        pub mod tasks {
+            pub mod handlers;
+        }
+        pub mod team {
+            pub mod handlers;
+            pub mod host;
+        }
+        pub mod theme {
+            pub mod handlers;
+        }
+        pub mod thread {
+            pub mod handlers;
+        }
+        pub mod tool_search {
+            pub mod handlers;
+        }
+        pub mod worktree {
+            pub mod handlers;
+        }
     }
+    pub mod worktree_mcp_service;
 }
 mod environment {
     pub mod remote_open_targets;
@@ -452,6 +506,9 @@ mod pull_request {
     #[path = "pull_request_review_position.rs"]
     pub mod pull_request_review_position;
     pub mod pull_request_sync_key;
+    pub mod pull_request_target;
+    pub mod pull_request_tools;
+    pub mod pull_request_watch_service;
     pub mod pull_request_service {
         pub mod caller_context;
         pub mod detail_cache;
@@ -1198,7 +1255,18 @@ async fn serve(
             refuses_updates: listen.no_self_update && !listen.managed_policy,
         },
     ));
+    let mcp_host = mcp::tool_handler::McpHost::new(vcs.node(), listen.state_dir.clone());
+    let mcp = mcp::http_server::McpEndpoint::new(mcp_host.with_services(
+        mcp::tool_handler::McpServices {
+            tables: Some(Arc::clone(&prepared.tables)),
+            store: Some(db.clone()),
+            source_control: source_control.clone(),
+            secrets_dir: Some(listen.secrets_dir.clone().into()),
+            pull_requests: pull_requests.clone(),
+        },
+    ));
     let state = Arc::new(AppState {
+        mcp,
         server_methods,
         assets,
         upstream_port: prepared.internal_port,
@@ -1259,6 +1327,16 @@ async fn serve(
         prepared
             .servers
             .spawn(axum::serve(listener, app.clone()).into_future());
+    }
+    // Agents ask Node, as before, where this listens on no loopback address: their tokens stay on
+    // this machine. A listener for private networks takes no IPv6 loopback.
+    if let Some(address) = addresses.first()
+        && !listen.private_network_only
+        && (address.ip().is_loopback() || address.ip().is_unspecified())
+    {
+        let origin = net::resolve_local_origin(listen.host.as_deref(), address.port());
+        let endpoint = origin + mcp::http_server::PATH;
+        mcp::http_server::LOCAL_ENDPOINT.get_or_init(|| endpoint);
     }
     Ok(addresses)
 }

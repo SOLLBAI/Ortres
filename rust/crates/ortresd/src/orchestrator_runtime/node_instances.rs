@@ -37,12 +37,12 @@ use crate::node_calls::NodeCalls;
 
 const SIGN_IN_CHANGING: &str = "orchestrationSignInChanging";
 const PROMPT_COMMAND: &str = "orchestrationPromptCommand";
-const REFRESH: &str = "orchestrationProviderRefresh";
+pub(crate) const REFRESH: &str = "orchestrationProviderRefresh";
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10);
 /// A sign-out stops the sessions first, and an agent gets 30 seconds to end.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 /// A probe starts the agent.
-const REFRESH_TIMEOUT: Duration = Duration::from_secs(120);
+pub(crate) const REFRESH_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Makes the adapter of an instance: the same one for the same input, since each lookup calls it.
 /// Its error reaches the user, so it must hold nothing of the config or the environment.

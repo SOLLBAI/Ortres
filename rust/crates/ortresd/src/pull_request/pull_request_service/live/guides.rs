@@ -358,6 +358,25 @@ impl ReviewGuides {
         }
     }
 
+    /// Decides whose the guides of this run are.
+    pub async fn owned(&self) -> Result<(), Failure> {
+        self.tables.ensure_owned(Caller::Node).await
+    }
+
+    /// The service as a tool calls it: for no expected account. After [`Self::owned`].
+    pub async fn for_tool(&self, method: &str, input: &Value) -> Read<Value> {
+        if let Some(reference) = self.pull_requests.held(input).await {
+            let caught_up = self.pull_requests.0.catch_up(&reference).await;
+            caught_up.map_err(|_| {
+                operation_error(
+                    "reviewGuide",
+                    "The pull request could not be read. Try again.",
+                )
+            })?;
+        }
+        self.run(method, input).await
+    }
+
     async fn run(&self, method: &str, input: &Value) -> Read<Value> {
         if method == GENERATE {
             Box::pin(self.service.generate(input)).await
@@ -408,6 +427,11 @@ impl ReviewGuidesHost {
         Self {
             settled: OnceLock::new(),
         }
+    }
+
+    /// For the MCP tools; `None` while the guides are Node's.
+    pub fn for_tools(&self) -> Option<Arc<ReviewGuides>> {
+        self.settled.get().cloned().flatten()
     }
 
     /// Once a run and before the first client.

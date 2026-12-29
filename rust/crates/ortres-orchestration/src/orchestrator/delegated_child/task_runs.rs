@@ -12,10 +12,7 @@ fn decoded<T: DeserializeOwned>(thread_id: &str, row: &Value) -> Dispatched<T> {
 }
 
 /// `delegatedTaskRuns`.
-pub(crate) fn delegated_task_runs(
-    child: &ThreadRecords,
-    task_id: &str,
-) -> Dispatched<Vec<note::Run>> {
+pub fn delegated_task_runs(child: &ThreadRecords, task_id: &str) -> Dispatched<Vec<note::Run>> {
     let runs = child.runs.iter().map(restart_background_note_run);
     let runs: Vec<note::Run> = runs.collect::<Result<_, _>>()?;
     let messages = child.messages.iter().map(|message| ConversationMessageRef {
@@ -33,7 +30,7 @@ pub(crate) fn delegated_task_runs(
 
 /// `delegatedTaskAwaitsWork`. A cancelled task does not wait for the background work its cancel is
 /// stopping.
-pub(crate) fn awaits_work(
+pub fn awaits_work(
     child: &ThreadRecords,
     runs: &[note::Run],
     is_cancelled: bool,

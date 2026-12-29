@@ -1,5 +1,4 @@
 import * as NodeChildProcess from "node:child_process";
-import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
@@ -45,25 +44,23 @@ export function offlineEnv(tmp) {
   };
 }
 
+const canListen = (port) =>
+  new Promise((resolve) => {
+    const server = NodeNet.createServer();
+    server.once("error", () => resolve(false));
+    server.listen(port, "127.0.0.1", () => server.close(() => resolve(true)));
+  });
+
 /**
- * A free port for a server that starts a moment later. It lies below the ports that systems hand
- * out for outgoing connections, or one of those could take it first.
+ * A port no system hands out by itself: Linux starts at 32768, macOS and Windows at 49152. One of
+ * those could go to a connection or to another server's port 0 before the server under test listens.
  */
 export async function reservePort() {
-  for (let attempt = 0; ; attempt += 1) {
-    const port = NodeCrypto.randomInt(20_000, 32_768);
-    const server = NodeNet.createServer();
-    try {
-      await new Promise((resolve, reject) => {
-        server.once("error", reject);
-        server.listen(port, "127.0.0.1", resolve);
-      });
-      await new Promise((resolve) => server.close(resolve));
-      return port;
-    } catch (error) {
-      if (attempt === 20 || !["EADDRINUSE", "EACCES"].includes(error.code)) throw error;
-    }
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const port = 20_000 + Math.floor(Math.random() * 12_000);
+    if (await canListen(port)) return port;
   }
+  throw new Error("No free port between 20000 and 32000");
 }
 
 export function makeGitRepository(root, files = {}) {

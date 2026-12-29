@@ -1,12 +1,13 @@
 #![allow(dead_code)]
 //! Port of `apps/server/src/team/teamDocument.ts` lines 632–936 (part 3).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ortres_shared::js_text::{js_trim, js_trim_end};
 use ortres_shared::team_planning::TeamMemberStatus;
 use ortres_shared::team_work::{
-    card_reference, member_has_work_out, member_held_after_failure, same_card_work, same_team_work,
+    CardTask, card_holders, card_of_key, card_reference, card_work, member_has_work_out,
+    member_held_after_failure, same_card_work, same_team_work,
 };
 use serde_json::{Value, json};
 
@@ -210,14 +211,14 @@ pub fn team_workflow_lock_reason(
 }
 
 /// `doc.groupRequests`, empty unless it is an array.
-fn group_requests(doc: &TeamDocument) -> &[Value] {
+pub(super) fn group_requests(doc: &TeamDocument) -> &[Value] {
     doc.extra
         .get("groupRequests")
         .and_then(Value::as_array)
         .map_or(&[], Vec::as_slice)
 }
 
-fn field<'a>(request: &'a Value, name: &str) -> Option<&'a str> {
+pub(super) fn field<'a>(request: &'a Value, name: &str) -> Option<&'a str> {
     request.get(name).and_then(Value::as_str)
 }
 
@@ -257,7 +258,7 @@ pub fn handoff_refusal(
     ))
 }
 
-fn handoff_name(name: &str) -> String {
+pub(super) fn handoff_name(name: &str) -> String {
     let name = js_trim(name);
     js_trim(name.strip_prefix('@').unwrap_or(name)).to_lowercase()
 }
@@ -358,13 +359,18 @@ pub fn queue_key_check(
     key: &str,
     send_to: Option<&str>,
 ) -> QueueKeyCheck {
+    let card = card_of_key(key);
     let wanted = js_trim(key).to_lowercase();
     let entries: Vec<&TeamDocumentTask> = doc
         .tasks
         .iter()
         .filter(|task| {
             task.queue.as_ref().is_some_and(|queue| {
-                queue.group_id == group.id && js_trim(&queue.key).to_lowercase() == wanted
+                queue.group_id == group.id
+                    && match card {
+                        None => js_trim(&queue.key).to_lowercase() == wanted,
+                        Some(card) => task.card == Some(card),
+                    }
             })
         })
         .collect();
@@ -404,8 +410,26 @@ pub fn queue_key_check(
     }
 }
 
-/// The tasks on one of a team's board cards, oldest first.
-fn card_tasks<'a>(
+impl CardTask for TeamDocumentTask {
+    fn title(&self) -> &str {
+        &self.title
+    }
+
+    fn agent_id(&self) -> &str {
+        &self.agent_id
+    }
+
+    fn assigned_by(&self) -> Option<&str> {
+        self.assigned_by.as_deref()
+    }
+
+    fn takeover(&self) -> bool {
+        self.takeover == Some(true)
+    }
+}
+
+/// The tasks that decide one of a team's board cards (`cardWork`), oldest first.
+pub(super) fn card_tasks<'a>(
     doc: &'a TeamDocument,
     group: &TeamDocumentGroup,
     card: u64,
@@ -416,7 +440,8 @@ fn card_tasks<'a>(
         .filter(|agent| agent.group_id.as_deref() == Some(group.id.as_str()))
         .map(|agent| agent.id.as_str())
         .collect();
-    doc.tasks
+    let on_card: Vec<&TeamDocumentTask> = doc
+        .tasks
         .iter()
         .filter(|task| {
             task.card == Some(card)
@@ -426,10 +451,11 @@ fn card_tasks<'a>(
                     .is_some_and(|queue| queue.group_id == group.id)
                     || in_group.contains(task.agent_id.as_str()))
         })
-        .collect()
+        .collect();
+    card_work(&on_card)
 }
 
-fn unique_cards(cards: &[u64]) -> Vec<u64> {
+pub(super) fn unique_cards(cards: &[u64]) -> Vec<u64> {
     let mut unique = Vec::new();
     for &card in cards {
         if !unique.contains(&card) {
@@ -439,7 +465,7 @@ fn unique_cards(cards: &[u64]) -> Vec<u64> {
     unique
 }
 
-fn card_list(cards: &[u64]) -> String {
+pub(super) fn card_list(cards: &[u64]) -> String {
     cards
         .iter()
         .map(|card| format!("card #{card}"))
@@ -448,14 +474,16 @@ fn card_list(cards: &[u64]) -> String {
 }
 
 /// Why cards a call names cannot be used: none of them may be missing from the team's board.
+/// `promised` are the numbers told to the manager whose cards the team chat has not made yet.
 pub fn missing_card_refusal(
     doc: &TeamDocument,
     group: &TeamDocumentGroup,
     tool: &str,
     cards: &[u64],
+    promised: &BTreeMap<u64, String>,
 ) -> Option<String> {
     let mut missing = unique_cards(cards);
-    missing.retain(|&card| card_tasks(doc, group, card).is_empty());
+    missing.retain(|card| !promised.contains_key(card) && card_tasks(doc, group, *card).is_empty());
     if missing.is_empty() {
         return None;
     }
@@ -477,22 +505,37 @@ pub fn return_refusal(
     if manager_id_of(group).as_deref() != Some(member_id) {
         return Some("Only the team manager can return a card.".to_string());
     }
-    if let Some(missing) = missing_card_refusal(doc, group, "hand", cards) {
+    if let Some(missing) = missing_card_refusal(doc, group, "hand", cards, &BTreeMap::new()) {
         return Some(missing);
     }
+    let latest_on = |card: u64| {
+        card_holders(&card_tasks(doc, group, card), Some(member_id))
+            .last()
+            .copied()
+    };
     let mut in_todo = unique_cards(cards);
     in_todo.retain(|&card| {
-        card_tasks(doc, group, card)
-            .last()
-            .is_none_or(|latest| latest.queue.is_some() || latest.returned == Some(true))
+        latest_on(card).is_none_or(|latest| {
+            (latest.queue.is_some() && latest.status == "queued")
+                || (latest.returned == Some(true) && latest.status != "completed")
+        })
     });
-    if in_todo.is_empty() {
+    if !in_todo.is_empty() {
+        let verb = if in_todo.len() == 1 { "is" } else { "are" };
+        return Some(format!(
+            "Nothing was returned: {} {verb} already in To do with nobody on it. Change it with team_queue_edit, or hand it out with team_send `tasks`.",
+            card_list(&in_todo)
+        ));
+    }
+    let mut finished = unique_cards(cards);
+    finished.retain(|&card| latest_on(card).is_some_and(|latest| latest.status == "completed"));
+    if finished.is_empty() {
         return None;
     }
-    let verb = if in_todo.len() == 1 { "is" } else { "are" };
+    let verb = if finished.len() == 1 { "is" } else { "are" };
     Some(format!(
-        "Nothing was returned: {} {verb} already in To do with nobody on it. Hand it out with team_send `tasks`.",
-        card_list(&in_todo)
+        "Nothing was returned: {} {verb} Done. To have more done on that work, hand it out by naming the card, or queue new work.",
+        card_list(&finished)
     ))
 }
 
@@ -812,9 +855,12 @@ mod tests {
     fn refuses_a_card_that_is_not_on_the_teams_board() {
         let mut doc = base_doc();
         doc.tasks = vec![on_card("t1", "w", 3, "running")];
-        assert_eq!(missing_card_refusal(&doc, &group(), "hand", &[3]), None);
+        assert_eq!(
+            missing_card_refusal(&doc, &group(), "hand", &[3], &BTreeMap::new()),
+            None
+        );
         assert!(
-            missing_card_refusal(&doc, &group(), "hand", &[3, 9])
+            missing_card_refusal(&doc, &group(), "hand", &[3, 9], &BTreeMap::new())
                 .expect("refusal")
                 .contains("card #9 is not on")
         );
@@ -822,12 +868,14 @@ mod tests {
 
     #[test]
     fn lets_only_the_manager_return_a_card_a_member_holds() {
-        let mut returned = on_card("t2", "o", 4, "completed");
+        let mut returned = on_card("t2", "o", 4, "failed");
         returned.returned = Some(true);
+        let mut done = on_card("t3", "o", 6, "completed");
+        done.returned = Some(true);
         let mut queued = on_card("q1", "m", 5, "queued");
         queued.queue = serde_json::from_value(json!({ "groupId": "team-1", "key": "later" })).ok();
         let mut doc = base_doc();
-        doc.tasks = vec![on_card("t1", "w", 3, "running"), returned, queued];
+        doc.tasks = vec![on_card("t1", "w", 3, "running"), returned, done, queued];
         let refusal = |member: &str, card: u64| return_refusal(&doc, &group(), member, &[card]);
         assert_eq!(refusal("m", 3), None);
         assert_eq!(
@@ -836,6 +884,7 @@ mod tests {
         );
         assert!(refusal("m", 4).expect("4").contains("already in To do"));
         assert!(refusal("m", 5).expect("5").contains("already in To do"));
+        assert!(refusal("m", 6).expect("6").contains("card #6 is Done"));
         assert!(refusal("m", 8).expect("8").contains("card #8 is not on"));
     }
 

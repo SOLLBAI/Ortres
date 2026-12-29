@@ -1,0 +1,1064 @@
+[
+  {
+    "step": "initialize",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"open\",\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"logging\":{},\"tools\":{\"listChanged\":true},\"completions\":{}},\"serverInfo\":{\"name\":\"Ortres\",\"version\":\"1.1.0\"}}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "mcp-session-id": "<ID:1>",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "initialize.newer",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"open\",\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"logging\":{},\"tools\":{\"listChanged\":true},\"completions\":{}},\"serverInfo\":{\"name\":\"Ortres\",\"version\":\"1.1.0\"}}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "mcp-session-id": "<ID:2>",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "initialize.unknown",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"open\",\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"logging\":{},\"tools\":{\"listChanged\":true},\"completions\":{}},\"serverInfo\":{\"name\":\"Ortres\",\"version\":\"1.1.0\"}}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "mcp-session-id": "<ID:3>",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "initialize.invalid",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"open\",\"error\":{\"code\":-32602,\"message\":\"Invalid method parameters\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "initialize.inSession",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"open\",\"error\":{\"code\":-32600,\"message\":\"initialize must not include an MCP-Session-Id header\",\"_tag\":\"InvalidRequest\"}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 400
+    }
+  },
+  {
+    "step": "initialized",
+    "value": {
+      "body": "",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 202
+    }
+  },
+  {
+    "step": "ping",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "tools.list.agent.names",
+    "value": [
+      "preview_dialog",
+      "preview_status",
+      "preview_open",
+      "preview_navigate",
+      "preview_resize",
+      "preview_set_appearance",
+      "preview_act",
+      "preview_evaluate",
+      "preview_wait_for",
+      "preview_recording_start",
+      "preview_recording_stop",
+      "preview_snapshot",
+      "orchestrator_capabilities",
+      "delegate_task",
+      "task_status",
+      "task_cancel",
+      "t3_workflow_stop",
+      "schedule_task",
+      "list_scheduled_tasks",
+      "delete_scheduled_task",
+      "request_secret",
+      "create_threads",
+      "t3_thread_list",
+      "t3_thread_read",
+      "t3_thread_update",
+      "t3_thread_send",
+      "t3_thread_wait",
+      "t3_thread_interrupt",
+      "run_scheduled_task_now",
+      "t3_thread_search",
+      "t3_thread_configure",
+      "t3_thread_transfer",
+      "t3_thread_organize",
+      "t3_pending_request",
+      "t3_queue",
+      "t3_submit_output",
+      "t3_attachment_prepare_upload",
+      "t3_attachment_discard",
+      "t3_thread_send_attachments",
+      "t3_thread_launch",
+      "t3_agent_profiles",
+      "t3_project_list",
+      "t3_project_read",
+      "t3_project_create",
+      "t3_project_update",
+      "t3_project_delete",
+      "t3_project_clone",
+      "t3_environment_read",
+      "t3_environment_preferences_update",
+      "t3_theme_read",
+      "t3_theme_set",
+      "t3_preview_list",
+      "t3_preview_close",
+      "t3_worktree_handoff",
+      "t3_worktree_status",
+      "t3_worktree_list",
+      "link_pull_request",
+      "link_pull_requests",
+      "unlink_pull_request",
+      "unlink_pull_requests",
+      "list_thread_pull_requests",
+      "watch_pull_request",
+      "unwatch_pull_request",
+      "write_pull_request_guides",
+      "read_pull_request_guide",
+      "list_issues",
+      "read_issue",
+      "create_issue",
+      "comment_on_issue",
+      "set_issue_state",
+      "link_issue",
+      "unlink_issue",
+      "list_thread_issues",
+      "t3_task_list",
+      "t3_task_get",
+      "t3_task_create",
+      "t3_task_claim",
+      "t3_task_set_status",
+      "t3_task_add_update",
+      "device_list",
+      "device_open",
+      "device_close",
+      "device_screenshot",
+      "html_render",
+      "html_preview",
+      "send_to_user"
+    ]
+  },
+  {
+    "step": "tools.list.emptyParams",
+    "value": 220048
+  },
+  {
+    "step": "tools.list.cursor",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32602,\"message\":\"Unknown cursor\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "deferred.list",
+    "value": ["orchestrator_capabilities", "delegate_task", "task_status", "tool_search"]
+  },
+  {
+    "step": "deferred.search",
+    "value": {
+      "body": "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\",\"params\":{}}\n\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"tools\\\":[{\\\"name\\\":\\\"t3_theme_read\\\",\\\"description\\\":\\\"Read Ortres's own themes and the guide to restyle it: color roles and CSS selectors. Call before `t3_theme_set`.\\\"},{\\\"name\\\":\\\"t3_theme_set\\\",\\\"description\\\":\\\"Restyle Ortres itself, only when the user asks. With `theme`, publish it as `themeId` (same id updates it) and switch this server's web app and this machine's desktop app to it, not remote desktop apps. Without `theme`, switch to a built-in or published `themeId`. `appearance` sets light, dark, or system mode. Live full-access or default caller thread only.\\\"},{\\\"name\\\":\\\"html_render\\\",\\\"description\\\":\\\"Show a finished HTML page (chart, diagram, mockup) inline in this thread, above your final reply. Do not announce or restate the page. Frame fits height to 20000px. On mobile, content past the given height scrolls. Frame width is reply width (728px desktop, about 360px phones), on the thread background. Leave html, body, and the outer element with no background color, no outer card, border, banner title, or side padding. This wins over any rule that sets a page background. T3 adds an overridable 8px html gutter for selection rings and shadows. Use fluid widths within it. A box that needs its own background gets 16px padding and var(--radius) corners. Give charts fixed pixel heights. Let content set the height. Do not use vh units or height:100% on html or body. Both are rejected or loop. Use theme CSS variables on :root, not fixed colors: --background, --foreground, --muted, --card, --popover, --secondary, --border, --ring, --primary, --accent, --destructive, --warning, --success, --info, --code-background (most have a matching -foreground; accent, destructive, and warning also have -surface), --chart-1 to --chart-6, --radius, --font-sans, --font-mono. The base sheet sets background, text, and font.\\\"},{\\\"name\\\":\\\"html_preview\\\",\\\"description\\\":\\\"Check an HTML page before html_render. Returns PNG, contentHeight, and console output. Self-contained: inline <style> and <script>. Local images as absolute paths are inlined. Remote URLs load as-is. Theme and layout rules are in html_render.\\\"}]}\"}],\"structuredContent\":{\"tools\":[{\"name\":\"t3_theme_read\",\"description\":\"Read Ortres's own themes and the guide to restyle it: color roles and CSS selectors. Call before `t3_theme_set`.\"},{\"name\":\"t3_theme_set\",\"description\":\"Restyle Ortres itself, only when the user asks. With `theme`, publish it as `themeId` (same id updates it) and switch this server's web app and this machine's desktop app to it, not remote desktop apps. Without `theme`, switch to a built-in or published `themeId`. `appearance` sets light, dark, or system mode. Live full-access or default caller thread only.\"},{\"name\":\"html_render\",\"description\":\"Show a finished HTML page (chart, diagram, mockup) inline in this thread, above your final reply. Do not announce or restate the page. Frame fits height to 20000px. On mobile, content past the given height scrolls. Frame width is reply width (728px desktop, about 360px phones), on the thread background. Leave html, body, and the outer element with no background color, no outer card, border, banner title, or side padding. This wins over any rule that sets a page background. T3 adds an overridable 8px html gutter for selection rings and shadows. Use fluid widths within it. A box that needs its own background gets 16px padding and var(--radius) corners. Give charts fixed pixel heights. Let content set the height. Do not use vh units or height:100% on html or body. Both are rejected or loop. Use theme CSS variables on :root, not fixed colors: --background, --foreground, --muted, --card, --popover, --secondary, --border, --ring, --primary, --accent, --destructive, --warning, --success, --info, --code-background (most have a matching -foreground; accent, destructive, and warning also have -surface), --chart-1 to --chart-6, --radius, --font-sans, --font-mono. The base sheet sets background, text, and font.\"},{\"name\":\"html_preview\",\"description\":\"Check an HTML page before html_render. Returns PNG, contentHeight, and console output. Self-contained: inline <style> and <script>. Local images as absolute paths are inlined. Remote URLs load as-is. Theme and layout rules are in html_render.\"}]},\"isError\":false}}\n\n",
+      "headers": {
+        "content-encoding": "gzip",
+        "content-type": "text/event-stream",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "deferred.search.none",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"tools\\\":[]}\"}],\"structuredContent\":{\"tools\":[]},\"isError\":false}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "deferred.search.many",
+    "value": {
+      "body": "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\",\"params\":{}}\n\ndata: {\"jsonrpc\":\"2.0\",\"id\":\"many\",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"tools\\\":[{\\\"name\\\":\\\"create_threads\\\",\\\"description\\\":\\\"Create new top-level threads in this checkout. Not delegation. One thread or its own worktree: `t3_thread_launch`. Project, branch, and worktree inherit.\\\"},{\\\"name\\\":\\\"t3_thread_list\\\",\\\"description\\\":\\\"List threads newest first, in one project or with `allProjects`. Page with `cursor`.\\\"},{\\\"name\\\":\\\"t3_thread_read\\\",\\\"description\\\":\\\"Read any thread by id. View `messages` (default) or `activity` (all items). Newest first; older: `beforePosition=earlierPosition`; from the start: `afterPosition=-1`, then `nextPosition`. Cut-off text: `itemId`, `textOffset=nextTextOffset`. Reading a child's final result marks it delivered. In your reply, name it as its `link` verbatim.\\\"},{\\\"name\\\":\\\"t3_thread_update\\\",\\\"description\\\":\\\"Rename a thread (`action:'rename'` with `title`) or regenerate its title. Omit `threadId` for this thread. Workspace and branch cannot change here.\\\"},{\\\"name\\\":\\\"t3_thread_send\\\",\\\"description\\\":\\\"Send a message to any thread. The target cannot run with broader modes than yours. `mode:'auto'` starts an idle thread, steers a running turn, or queues. `queue`: new turn. `steer`: mid-turn update. `restart`: interrupt and restart. A send to a finished child thread starts a fresh task and returns its `taskId`. In your reply, name it as its `link` verbatim.\\\"},{\\\"name\\\":\\\"t3_thread_wait\\\",\\\"description\\\":\\\"Wait for a thread's run to finish. No `runId`: latest. Idle: at once. On timeout, with `next` end your turn; without, call again. Returns early with `needsInput` when the thread has a pending question: read it with `t3_pending_request` and answer it, or escalate to the user when the decision is theirs.\\\"},{\\\"name\\\":\\\"t3_thread_interrupt\\\",\\\"description\\\":\\\"Interrupt a top-level thread's running turn. No `runId`: newest running turn. No effect when idle. For a delegate, use `task_cancel`.\\\"},{\\\"name\\\":\\\"t3_thread_search\\\",\\\"description\\\":\\\"Search active threads by title, branch, PR, project, then message text. Skips subagent threads. `projectId`: one project, else yours, else all outside a thread. Not exhaustive.\\\"},{\\\"name\\\":\\\"t3_thread_configure\\\",\\\"description\\\":\\\"Read a thread's provider, model, and modes, or set its provider, model, and options with `modelSelection`. Omit `threadId` for this thread. Permission modes stay. Values from `orchestrator_capabilities`.\\\"},{\\\"name\\\":\\\"t3_thread_transfer\\\",\\\"description\\\":\\\"Move context between threads. Omit `threadId` for this thread. fork: copy it from `sourcePoint` (default latest stable run) into a new thread with the same setup; no turn runs yet. merge_back: merge it from `sourcePoint` into a related `targetThreadId` in the same project. status: its context transfers.\\\"}]}\"}],\"structuredContent\":{\"tools\":[{\"name\":\"create_threads\",\"description\":\"Create new top-level threads in this checkout. Not delegation. One thread or its own worktree: `t3_thread_launch`. Project, branch, and worktree inherit.\"},{\"name\":\"t3_thread_list\",\"description\":\"List threads newest first, in one project or with `allProjects`. Page with `cursor`.\"},{\"name\":\"t3_thread_read\",\"description\":\"Read any thread by id. View `messages` (default) or `activity` (all items). Newest first; older: `beforePosition=earlierPosition`; from the start: `afterPosition=-1`, then `nextPosition`. Cut-off text: `itemId`, `textOffset=nextTextOffset`. Reading a child's final result marks it delivered. In your reply, name it as its `link` verbatim.\"},{\"name\":\"t3_thread_update\",\"description\":\"Rename a thread (`action:'rename'` with `title`) or regenerate its title. Omit `threadId` for this thread. Workspace and branch cannot change here.\"},{\"name\":\"t3_thread_send\",\"description\":\"Send a message to any thread. The target cannot run with broader modes than yours. `mode:'auto'` starts an idle thread, steers a running turn, or queues. `queue`: new turn. `steer`: mid-turn update. `restart`: interrupt and restart. A send to a finished child thread starts a fresh task and returns its `taskId`. In your reply, name it as its `link` verbatim.\"},{\"name\":\"t3_thread_wait\",\"description\":\"Wait for a thread's run to finish. No `runId`: latest. Idle: at once. On timeout, with `next` end your turn; without, call again. Returns early with `needsInput` when the thread has a pending question: read it with `t3_pending_request` and answer it, or escalate to the user when the decision is theirs.\"},{\"name\":\"t3_thread_interrupt\",\"description\":\"Interrupt a top-level thread's running turn. No `runId`: newest running turn. No effect when idle. For a delegate, use `task_cancel`.\"},{\"name\":\"t3_thread_search\",\"description\":\"Search active threads by title, branch, PR, project, then message text. Skips subagent threads. `projectId`: one project, else yours, else all outside a thread. Not exhaustive.\"},{\"name\":\"t3_thread_configure\",\"description\":\"Read a thread's provider, model, and modes, or set its provider, model, and options with `modelSelection`. Omit `threadId` for this thread. Permission modes stay. Values from `orchestrator_capabilities`.\"},{\"name\":\"t3_thread_transfer\",\"description\":\"Move context between threads. Omit `threadId` for this thread. fork: copy it from `sourcePoint` (default latest stable run) into a new thread with the same setup; no turn runs yet. merge_back: merge it from `sourcePoint` into a related `targetThreadId` in the same project. status: its context transfers.\"}]},\"isError\":false}}\n\n",
+      "headers": {
+        "content-encoding": "gzip",
+        "content-type": "text/event-stream",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "deferred.search.tooLong",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":4,\"error\":{\"code\":-32602,\"message\":\"Invalid parameters for tool 'tool_search': Expected a value with a length of at most 500\\n  at [\\\"query\\\"]\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "deferred.list.loaded",
+    "value": [
+      "orchestrator_capabilities",
+      "delegate_task",
+      "task_status",
+      "create_threads",
+      "t3_thread_list",
+      "t3_thread_read",
+      "t3_thread_update",
+      "t3_thread_send",
+      "t3_thread_wait",
+      "t3_thread_interrupt",
+      "t3_thread_search",
+      "t3_thread_configure",
+      "t3_thread_transfer",
+      "t3_theme_read",
+      "t3_theme_set",
+      "html_render",
+      "html_preview",
+      "tool_search"
+    ]
+  },
+  {
+    "step": "search.eager",
+    "value": {
+      "body": "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\",\"params\":{}}\n\ndata: {\"jsonrpc\":\"2.0\",\"id\":6,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"tools\\\":[{\\\"name\\\":\\\"t3_environment_read\\\",\\\"description\\\":\\\"Read this server's identity and preferences. Providers and models: `orchestrator_capabilities`.\\\"},{\\\"name\\\":\\\"t3_environment_preferences_update\\\",\\\"description\\\":\\\"Update environment-wide preferences. Live full-access or default caller thread only. Omitted fields are unchanged; `customInstructions: ''` clears it.\\\"},{\\\"name\\\":\\\"preview_navigate\\\",\\\"description\\\":\\\"Navigate the chosen tab. Pass `url` for a website, or `target:{kind:'environment-port',port}` for a dev server. Exactly one of `url` and `target`.\\\"},{\\\"name\\\":\\\"t3_agent_profiles\\\",\\\"description\\\":\\\"List the agent profiles a thread can start as. Pass an `id` as `t3_thread_launch` `agentProfile`. Pass `environmentId` to list a linked environment's profiles; use one of its ids when launching there. Instructions stay on the server.\\\"},{\\\"name\\\":\\\"t3_project_clone\\\",\\\"description\\\":\\\"Clone a repository (`destinationPath` new or empty). Register after with `t3_project_create`, with the same `environmentId`.\\\"},{\\\"name\\\":\\\"t3_preview_list\\\",\\\"description\\\":\\\"List this thread's preview tabs. Only `runtime:'server'` entries can be automated here. Others are in the user's local desktop app. Never pass a non-server `tabId` to a `preview_*` tool. Tell the user that tab is on their local desktop and this environment cannot reach it.\\\"}]}\"}],\"structuredContent\":{\"tools\":[{\"name\":\"t3_environment_read\",\"description\":\"Read this server's identity and preferences. Providers and models: `orchestrator_capabilities`.\"},{\"name\":\"t3_environment_preferences_update\",\"description\":\"Update environment-wide preferences. Live full-access or default caller thread only. Omitted fields are unchanged; `customInstructions: ''` clears it.\"},{\"name\":\"preview_navigate\",\"description\":\"Navigate the chosen tab. Pass `url` for a website, or `target:{kind:'environment-port',port}` for a dev server. Exactly one of `url` and `target`.\"},{\"name\":\"t3_agent_profiles\",\"description\":\"List the agent profiles a thread can start as. Pass an `id` as `t3_thread_launch` `agentProfile`. Pass `environmentId` to list a linked environment's profiles; use one of its ids when launching there. Instructions stay on the server.\"},{\"name\":\"t3_project_clone\",\"description\":\"Clone a repository (`destinationPath` new or empty). Register after with `t3_project_create`, with the same `environmentId`.\"},{\"name\":\"t3_preview_list\",\"description\":\"List this thread's preview tabs. Only `runtime:'server'` entries can be automated here. Others are in the user's local desktop app. Never pass a non-server `tabId` to a `preview_*` tool. Tell the user that tab is on their local desktop and this environment cannot reach it.\"}]},\"isError\":false}}\n\n",
+      "headers": {
+        "content-encoding": "gzip",
+        "content-type": "text/event-stream",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "theme.read",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"theme\",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"current\\\":\\\"scenario-look\\\",\\\"builtIn\\\":[\\\"t3-code\\\",\\\"t3-chat\\\",\\\"grove\\\",\\\"ocean\\\",\\\"ember\\\",\\\"iris\\\"],\\\"published\\\":[{\\\"id\\\":\\\"scenario-look\\\",\\\"name\\\":\\\"Scenario Look\\\",\\\"hasCss\\\":true,\\\"hasBackground\\\":false}],\\\"themesDir\\\":\\\"<TMP>/home/userdata/themes\\\",\\\"guide\\\":\\\"Themes restyle Ortres on web and desktop. Mobile does not use them.\\\\n\\\\nColors: `canvas` and `accent` (hex) derive a full palette. `colors` overrides single roles, and `variants.light` or `variants.dark` does that for the other appearance. Prefer colors over CSS.\\\\nRoles: canvas, chrome, toolbar, toolbarForeground, toolbarBorder, toolbarControl, toolbarControlForeground, toolbarControlHover, surface, surfaceRaised, surfaceOverlay, text, textMuted, border, input, focus, accent, accentForeground, secondary, secondaryForeground, muted, mutedForeground, placeholder, secondaryLabel, iconMuted, error, errorForeground, errorSurface, warning, warningForeground, warningSurface, update, updateForeground, updateSurface, accentSurface, accentSurfaceForeground, messageSurface, messageForeground, messageAction, messageActionForeground, messageActionHover, codeBackground, codeForeground, searchMatchBackground, searchMatchForeground, searchMatchActiveBackground, searchMatchActiveForeground, sidebar, sidebarForeground, sidebarMutedForeground, sidebarControlSurface, sidebarRowHover, sidebarRowActive, sidebarRowSelected, sidebarBorder, terminalBackground, terminalForeground, terminalCursor, terminalSelection, terminalScrollbar, terminalScrollbarHover.\\\\n\\\\nCSS: `css` applies after the app's styles. Use `.dark` or `:root:not(.dark)` for one appearance.\\\\nIt cannot load files: no @import, no image-set(), and url() only with data: or #id.\\\\nFor a background image, copy a JPEG, PNG, or WebP file of up to 16 MB to `<themesDir>/<themeId>.jpg` (or .png, .webp), beside the theme file. CSS shows it with `var(--theme-background-image)`, such as `[data-workspace-area=\\\\\\\"conversation\\\\\\\"] { background: var(--theme-background-image) center / cover no-repeat; }`. Delete the file to remove it. Do not embed images in `css`: it holds 100,000 characters.\\\\nThe app's own rules can be more specific. If a rule has no effect, add !important.\\\\nIt cannot reach the terminal text, the file tree, or diff internals. Use color roles for those.\\\\nNative scrollbars take `::-webkit-scrollbar` and `::-webkit-scrollbar-thumb`.\\\\nIcons are `svg.lucide`. stroke-width, stroke-linecap, and stroke-linejoin restyle them.\\\\n\\\\nStable selectors (other class names change between releases, so do not use them):\\\\n- [data-slot=\\\\\\\"sidebar\\\\\\\"]: app sidebar\\\\n- [data-slot=\\\\\\\"sidebar-inner\\\\\\\"]: sidebar surface\\\\n- [data-thread-item]: sidebar thread row\\\\n- [data-slot=\\\\\\\"project-monogram\\\\\\\"]: project icon with letters; its svg holds the tile\\\\n- [data-chat-header]: chat header\\\\n- [data-workspace-area=\\\\\\\"conversation\\\\\\\"]: chat area, behind the messages\\\\n- .messages-timeline-scroll: chat scroller\\\\n- [data-timeline-row-kind]: chat row, such as =\\\\\\\"message\\\\\\\" or =\\\\\\\"work\\\\\\\"\\\\n- [data-message-role=\\\\\\\"user\\\\\\\"]: user message row\\\\n- [data-user-message-bubble]: user message bubble\\\\n- [data-message-role=\\\\\\\"assistant\\\\\\\"]: assistant message row\\\\n- .chat-markdown: assistant text\\\\n- .chat-markdown-codeblock: code block\\\\n- [data-chat-composer-form]: composer\\\\n- [data-slot=\\\\\\\"composer-host\\\\\\\"]: composer card\\\\n- .composer-tiptap: composer text\\\\n- [data-thread-details-card]: thread details card\\\\n- [data-thread-terminal-drawer]: terminal drawer\\\\n- [data-settings-page-scroll]: settings page\\\\n- [data-slot=\\\\\\\"button\\\\\\\"]: button\\\\n- [data-slot=\\\\\\\"input\\\\\\\"]: text input\\\\n- [data-slot=\\\\\\\"switch\\\\\\\"]: switch\\\\n- [data-slot=\\\\\\\"select-trigger\\\\\\\"]: select\\\\n- [data-slot=\\\\\\\"dialog-popup\\\\\\\"]: dialog\\\\n- [data-slot=\\\\\\\"popover-popup\\\\\\\"]: popover\\\\n- [data-slot=\\\\\\\"menu-popup\\\\\\\"]: menu\\\\n- [data-slot=\\\\\\\"tooltip-popup\\\\\\\"]: tooltip\\\\n- [data-slot=\\\\\\\"scroll-area-scrollbar\\\\\\\"]: overlay scrollbar\\\\n- [data-slot=\\\\\\\"scroll-area-thumb\\\\\\\"]: overlay scrollbar thumb\\\\n\\\\nYou cannot see the result. Make small changes, then ask the user how it looks.\\\\nTo undo, set `t3-code`, the stock Ortres theme, or another built-in theme. An empty `current` means the stock theme or no environment theme.\\\"}\"}],\"structuredContent\":{\"current\":\"scenario-look\",\"builtIn\":[\"t3-code\",\"t3-chat\",\"grove\",\"ocean\",\"ember\",\"iris\"],\"published\":[{\"id\":\"scenario-look\",\"name\":\"Scenario Look\",\"hasCss\":true,\"hasBackground\":false}],\"themesDir\":\"<TMP>/home/userdata/themes\",\"guide\":\"Themes restyle Ortres on web and desktop. Mobile does not use them.\\n\\nColors: `canvas` and `accent` (hex) derive a full palette. `colors` overrides single roles, and `variants.light` or `variants.dark` does that for the other appearance. Prefer colors over CSS.\\nRoles: canvas, chrome, toolbar, toolbarForeground, toolbarBorder, toolbarControl, toolbarControlForeground, toolbarControlHover, surface, surfaceRaised, surfaceOverlay, text, textMuted, border, input, focus, accent, accentForeground, secondary, secondaryForeground, muted, mutedForeground, placeholder, secondaryLabel, iconMuted, error, errorForeground, errorSurface, warning, warningForeground, warningSurface, update, updateForeground, updateSurface, accentSurface, accentSurfaceForeground, messageSurface, messageForeground, messageAction, messageActionForeground, messageActionHover, codeBackground, codeForeground, searchMatchBackground, searchMatchForeground, searchMatchActiveBackground, searchMatchActiveForeground, sidebar, sidebarForeground, sidebarMutedForeground, sidebarControlSurface, sidebarRowHover, sidebarRowActive, sidebarRowSelected, sidebarBorder, terminalBackground, terminalForeground, terminalCursor, terminalSelection, terminalScrollbar, terminalScrollbarHover.\\n\\nCSS: `css` applies after the app's styles. Use `.dark` or `:root:not(.dark)` for one appearance.\\nIt cannot load files: no @import, no image-set(), and url() only with data: or #id.\\nFor a background image, copy a JPEG, PNG, or WebP file of up to 16 MB to `<themesDir>/<themeId>.jpg` (or .png, .webp), beside the theme file. CSS shows it with `var(--theme-background-image)`, such as `[data-workspace-area=\\\"conversation\\\"] { background: var(--theme-background-image) center / cover no-repeat; }`. Delete the file to remove it. Do not embed images in `css`: it holds 100,000 characters.\\nThe app's own rules can be more specific. If a rule has no effect, add !important.\\nIt cannot reach the terminal text, the file tree, or diff internals. Use color roles for those.\\nNative scrollbars take `::-webkit-scrollbar` and `::-webkit-scrollbar-thumb`.\\nIcons are `svg.lucide`. stroke-width, stroke-linecap, and stroke-linejoin restyle them.\\n\\nStable selectors (other class names change between releases, so do not use them):\\n- [data-slot=\\\"sidebar\\\"]: app sidebar\\n- [data-slot=\\\"sidebar-inner\\\"]: sidebar surface\\n- [data-thread-item]: sidebar thread row\\n- [data-slot=\\\"project-monogram\\\"]: project icon with letters; its svg holds the tile\\n- [data-chat-header]: chat header\\n- [data-workspace-area=\\\"conversation\\\"]: chat area, behind the messages\\n- .messages-timeline-scroll: chat scroller\\n- [data-timeline-row-kind]: chat row, such as =\\\"message\\\" or =\\\"work\\\"\\n- [data-message-role=\\\"user\\\"]: user message row\\n- [data-user-message-bubble]: user message bubble\\n- [data-message-role=\\\"assistant\\\"]: assistant message row\\n- .chat-markdown: assistant text\\n- .chat-markdown-codeblock: code block\\n- [data-chat-composer-form]: composer\\n- [data-slot=\\\"composer-host\\\"]: composer card\\n- .composer-tiptap: composer text\\n- [data-thread-details-card]: thread details card\\n- [data-thread-terminal-drawer]: terminal drawer\\n- [data-settings-page-scroll]: settings page\\n- [data-slot=\\\"button\\\"]: button\\n- [data-slot=\\\"input\\\"]: text input\\n- [data-slot=\\\"switch\\\"]: switch\\n- [data-slot=\\\"select-trigger\\\"]: select\\n- [data-slot=\\\"dialog-popup\\\"]: dialog\\n- [data-slot=\\\"popover-popup\\\"]: popover\\n- [data-slot=\\\"menu-popup\\\"]: menu\\n- [data-slot=\\\"tooltip-popup\\\"]: tooltip\\n- [data-slot=\\\"scroll-area-scrollbar\\\"]: overlay scrollbar\\n- [data-slot=\\\"scroll-area-thumb\\\"]: overlay scrollbar thumb\\n\\nYou cannot see the result. Make small changes, then ask the user how it looks.\\nTo undo, set `t3-code`, the stock Ortres theme, or another built-in theme. An empty `current` means the stock theme or no environment theme.\"},\"isError\":false}}\n",
+      "headers": {
+        "content-encoding": "gzip",
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "theme.read.noArguments",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"current\\\":\\\"scenario-look\\\",\\\"builtIn\\\":[\\\"t3-code\\\",\\\"t3-chat\\\",\\\"grove\\\",\\\"ocean\\\",\\\"ember\\\",\\\"iris\\\"],\\\"published\\\":[{\\\"id\\\":\\\"scenario-look\\\",\\\"name\\\":\\\"Scenario Look\\\",\\\"hasCss\\\":true,\\\"hasBackground\\\":false}],\\\"themesDir\\\":\\\"<TMP>/home/userdata/themes\\\",\\\"guide\\\":\\\"Themes restyle Ortres on web and desktop. Mobile does not use them.\\\\n\\\\nColors: `canvas` and `accent` (hex) derive a full palette. `colors` overrides single roles, and `variants.light` or `variants.dark` does that for the other appearance. Prefer colors over CSS.\\\\nRoles: canvas, chrome, toolbar, toolbarForeground, toolbarBorder, toolbarControl, toolbarControlForeground, toolbarControlHover, surface, surfaceRaised, surfaceOverlay, text, textMuted, border, input, focus, accent, accentForeground, secondary, secondaryForeground, muted, mutedForeground, placeholder, secondaryLabel, iconMuted, error, errorForeground, errorSurface, warning, warningForeground, warningSurface, update, updateForeground, updateSurface, accentSurface, accentSurfaceForeground, messageSurface, messageForeground, messageAction, messageActionForeground, messageActionHover, codeBackground, codeForeground, searchMatchBackground, searchMatchForeground, searchMatchActiveBackground, searchMatchActiveForeground, sidebar, sidebarForeground, sidebarMutedForeground, sidebarControlSurface, sidebarRowHover, sidebarRowActive, sidebarRowSelected, sidebarBorder, terminalBackground, terminalForeground, terminalCursor, terminalSelection, terminalScrollbar, terminalScrollbarHover.\\\\n\\\\nCSS: `css` applies after the app's styles. Use `.dark` or `:root:not(.dark)` for one appearance.\\\\nIt cannot load files: no @import, no image-set(), and url() only with data: or #id.\\\\nFor a background image, copy a JPEG, PNG, or WebP file of up to 16 MB to `<themesDir>/<themeId>.jpg` (or .png, .webp), beside the theme file. CSS shows it with `var(--theme-background-image)`, such as `[data-workspace-area=\\\\\\\"conversation\\\\\\\"] { background: var(--theme-background-image) center / cover no-repeat; }`. Delete the file to remove it. Do not embed images in `css`: it holds 100,000 characters.\\\\nThe app's own rules can be more specific. If a rule has no effect, add !important.\\\\nIt cannot reach the terminal text, the file tree, or diff internals. Use color roles for those.\\\\nNative scrollbars take `::-webkit-scrollbar` and `::-webkit-scrollbar-thumb`.\\\\nIcons are `svg.lucide`. stroke-width, stroke-linecap, and stroke-linejoin restyle them.\\\\n\\\\nStable selectors (other class names change between releases, so do not use them):\\\\n- [data-slot=\\\\\\\"sidebar\\\\\\\"]: app sidebar\\\\n- [data-slot=\\\\\\\"sidebar-inner\\\\\\\"]: sidebar surface\\\\n- [data-thread-item]: sidebar thread row\\\\n- [data-slot=\\\\\\\"project-monogram\\\\\\\"]: project icon with letters; its svg holds the tile\\\\n- [data-chat-header]: chat header\\\\n- [data-workspace-area=\\\\\\\"conversation\\\\\\\"]: chat area, behind the messages\\\\n- .messages-timeline-scroll: chat scroller\\\\n- [data-timeline-row-kind]: chat row, such as =\\\\\\\"message\\\\\\\" or =\\\\\\\"work\\\\\\\"\\\\n- [data-message-role=\\\\\\\"user\\\\\\\"]: user message row\\\\n- [data-user-message-bubble]: user message bubble\\\\n- [data-message-role=\\\\\\\"assistant\\\\\\\"]: assistant message row\\\\n- .chat-markdown: assistant text\\\\n- .chat-markdown-codeblock: code block\\\\n- [data-chat-composer-form]: composer\\\\n- [data-slot=\\\\\\\"composer-host\\\\\\\"]: composer card\\\\n- .composer-tiptap: composer text\\\\n- [data-thread-details-card]: thread details card\\\\n- [data-thread-terminal-drawer]: terminal drawer\\\\n- [data-settings-page-scroll]: settings page\\\\n- [data-slot=\\\\\\\"button\\\\\\\"]: button\\\\n- [data-slot=\\\\\\\"input\\\\\\\"]: text input\\\\n- [data-slot=\\\\\\\"switch\\\\\\\"]: switch\\\\n- [data-slot=\\\\\\\"select-trigger\\\\\\\"]: select\\\\n- [data-slot=\\\\\\\"dialog-popup\\\\\\\"]: dialog\\\\n- [data-slot=\\\\\\\"popover-popup\\\\\\\"]: popover\\\\n- [data-slot=\\\\\\\"menu-popup\\\\\\\"]: menu\\\\n- [data-slot=\\\\\\\"tooltip-popup\\\\\\\"]: tooltip\\\\n- [data-slot=\\\\\\\"scroll-area-scrollbar\\\\\\\"]: overlay scrollbar\\\\n- [data-slot=\\\\\\\"scroll-area-thumb\\\\\\\"]: overlay scrollbar thumb\\\\n\\\\nYou cannot see the result. Make small changes, then ask the user how it looks.\\\\nTo undo, set `t3-code`, the stock Ortres theme, or another built-in theme. An empty `current` means the stock theme or no environment theme.\\\"}\"}],\"structuredContent\":{\"current\":\"scenario-look\",\"builtIn\":[\"t3-code\",\"t3-chat\",\"grove\",\"ocean\",\"ember\",\"iris\"],\"published\":[{\"id\":\"scenario-look\",\"name\":\"Scenario Look\",\"hasCss\":true,\"hasBackground\":false}],\"themesDir\":\"<TMP>/home/userdata/themes\",\"guide\":\"Themes restyle Ortres on web and desktop. Mobile does not use them.\\n\\nColors: `canvas` and `accent` (hex) derive a full palette. `colors` overrides single roles, and `variants.light` or `variants.dark` does that for the other appearance. Prefer colors over CSS.\\nRoles: canvas, chrome, toolbar, toolbarForeground, toolbarBorder, toolbarControl, toolbarControlForeground, toolbarControlHover, surface, surfaceRaised, surfaceOverlay, text, textMuted, border, input, focus, accent, accentForeground, secondary, secondaryForeground, muted, mutedForeground, placeholder, secondaryLabel, iconMuted, error, errorForeground, errorSurface, warning, warningForeground, warningSurface, update, updateForeground, updateSurface, accentSurface, accentSurfaceForeground, messageSurface, messageForeground, messageAction, messageActionForeground, messageActionHover, codeBackground, codeForeground, searchMatchBackground, searchMatchForeground, searchMatchActiveBackground, searchMatchActiveForeground, sidebar, sidebarForeground, sidebarMutedForeground, sidebarControlSurface, sidebarRowHover, sidebarRowActive, sidebarRowSelected, sidebarBorder, terminalBackground, terminalForeground, terminalCursor, terminalSelection, terminalScrollbar, terminalScrollbarHover.\\n\\nCSS: `css` applies after the app's styles. Use `.dark` or `:root:not(.dark)` for one appearance.\\nIt cannot load files: no @import, no image-set(), and url() only with data: or #id.\\nFor a background image, copy a JPEG, PNG, or WebP file of up to 16 MB to `<themesDir>/<themeId>.jpg` (or .png, .webp), beside the theme file. CSS shows it with `var(--theme-background-image)`, such as `[data-workspace-area=\\\"conversation\\\"] { background: var(--theme-background-image) center / cover no-repeat; }`. Delete the file to remove it. Do not embed images in `css`: it holds 100,000 characters.\\nThe app's own rules can be more specific. If a rule has no effect, add !important.\\nIt cannot reach the terminal text, the file tree, or diff internals. Use color roles for those.\\nNative scrollbars take `::-webkit-scrollbar` and `::-webkit-scrollbar-thumb`.\\nIcons are `svg.lucide`. stroke-width, stroke-linecap, and stroke-linejoin restyle them.\\n\\nStable selectors (other class names change between releases, so do not use them):\\n- [data-slot=\\\"sidebar\\\"]: app sidebar\\n- [data-slot=\\\"sidebar-inner\\\"]: sidebar surface\\n- [data-thread-item]: sidebar thread row\\n- [data-slot=\\\"project-monogram\\\"]: project icon with letters; its svg holds the tile\\n- [data-chat-header]: chat header\\n- [data-workspace-area=\\\"conversation\\\"]: chat area, behind the messages\\n- .messages-timeline-scroll: chat scroller\\n- [data-timeline-row-kind]: chat row, such as =\\\"message\\\" or =\\\"work\\\"\\n- [data-message-role=\\\"user\\\"]: user message row\\n- [data-user-message-bubble]: user message bubble\\n- [data-message-role=\\\"assistant\\\"]: assistant message row\\n- .chat-markdown: assistant text\\n- .chat-markdown-codeblock: code block\\n- [data-chat-composer-form]: composer\\n- [data-slot=\\\"composer-host\\\"]: composer card\\n- .composer-tiptap: composer text\\n- [data-thread-details-card]: thread details card\\n- [data-thread-terminal-drawer]: terminal drawer\\n- [data-settings-page-scroll]: settings page\\n- [data-slot=\\\"button\\\"]: button\\n- [data-slot=\\\"input\\\"]: text input\\n- [data-slot=\\\"switch\\\"]: switch\\n- [data-slot=\\\"select-trigger\\\"]: select\\n- [data-slot=\\\"dialog-popup\\\"]: dialog\\n- [data-slot=\\\"popover-popup\\\"]: popover\\n- [data-slot=\\\"menu-popup\\\"]: menu\\n- [data-slot=\\\"tooltip-popup\\\"]: tooltip\\n- [data-slot=\\\"scroll-area-scrollbar\\\"]: overlay scrollbar\\n- [data-slot=\\\"scroll-area-thumb\\\"]: overlay scrollbar thumb\\n\\nYou cannot see the result. Make small changes, then ask the user how it looks.\\nTo undo, set `t3-code`, the stock Ortres theme, or another built-in theme. An empty `current` means the stock theme or no environment theme.\"},\"isError\":false}}\n",
+      "headers": {
+        "content-encoding": "gzip",
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "theme.read.one",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":8,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"current\\\":\\\"scenario-look\\\",\\\"builtIn\\\":[\\\"t3-code\\\",\\\"t3-chat\\\",\\\"grove\\\",\\\"ocean\\\",\\\"ember\\\",\\\"iris\\\"],\\\"published\\\":[{\\\"id\\\":\\\"scenario-look\\\",\\\"name\\\":\\\"Scenario Look\\\",\\\"hasCss\\\":true,\\\"hasBackground\\\":false}],\\\"theme\\\":{\\\"version\\\":1,\\\"name\\\":\\\"Scenario Look\\\",\\\"appearance\\\":\\\"dark\\\",\\\"canvas\\\":\\\"#101010\\\",\\\"accent\\\":\\\"#7aa2f7\\\",\\\"css\\\":\\\"[data-chat-header] { border-bottom: 1px solid red; }\\\"},\\\"themesDir\\\":\\\"<TMP>/home/userdata/themes\\\",\\\"guide\\\":\\\"Themes restyle Ortres on web and desktop. Mobile does not use them.\\\\n\\\\nColors: `canvas` and `accent` (hex) derive a full palette. `colors` overrides single roles, and `variants.light` or `variants.dark` does that for the other appearance. Prefer colors over CSS.\\\\nRoles: canvas, chrome, toolbar, toolbarForeground, toolbarBorder, toolbarControl, toolbarControlForeground, toolbarControlHover, surface, surfaceRaised, surfaceOverlay, text, textMuted, border, input, focus, accent, accentForeground, secondary, secondaryForeground, muted, mutedForeground, placeholder, secondaryLabel, iconMuted, error, errorForeground, errorSurface, warning, warningForeground, warningSurface, update, updateForeground, updateSurface, accentSurface, accentSurfaceForeground, messageSurface, messageForeground, messageAction, messageActionForeground, messageActionHover, codeBackground, codeForeground, searchMatchBackground, searchMatchForeground, searchMatchActiveBackground, searchMatchActiveForeground, sidebar, sidebarForeground, sidebarMutedForeground, sidebarControlSurface, sidebarRowHover, sidebarRowActive, sidebarRowSelected, sidebarBorder, terminalBackground, terminalForeground, terminalCursor, terminalSelection, terminalScrollbar, terminalScrollbarHover.\\\\n\\\\nCSS: `css` applies after the app's styles. Use `.dark` or `:root:not(.dark)` for one appearance.\\\\nIt cannot load files: no @import, no image-set(), and url() only with data: or #id.\\\\nFor a background image, copy a JPEG, PNG, or WebP file of up to 16 MB to `<themesDir>/<themeId>.jpg` (or .png, .webp), beside the theme file. CSS shows it with `var(--theme-background-image)`, such as `[data-workspace-area=\\\\\\\"conversation\\\\\\\"] { background: var(--theme-background-image) center / cover no-repeat; }`. Delete the file to remove it. Do not embed images in `css`: it holds 100,000 characters.\\\\nThe app's own rules can be more specific. If a rule has no effect, add !important.\\\\nIt cannot reach the terminal text, the file tree, or diff internals. Use color roles for those.\\\\nNative scrollbars take `::-webkit-scrollbar` and `::-webkit-scrollbar-thumb`.\\\\nIcons are `svg.lucide`. stroke-width, stroke-linecap, and stroke-linejoin restyle them.\\\\n\\\\nStable selectors (other class names change between releases, so do not use them):\\\\n- [data-slot=\\\\\\\"sidebar\\\\\\\"]: app sidebar\\\\n- [data-slot=\\\\\\\"sidebar-inner\\\\\\\"]: sidebar surface\\\\n- [data-thread-item]: sidebar thread row\\\\n- [data-slot=\\\\\\\"project-monogram\\\\\\\"]: project icon with letters; its svg holds the tile\\\\n- [data-chat-header]: chat header\\\\n- [data-workspace-area=\\\\\\\"conversation\\\\\\\"]: chat area, behind the messages\\\\n- .messages-timeline-scroll: chat scroller\\\\n- [data-timeline-row-kind]: chat row, such as =\\\\\\\"message\\\\\\\" or =\\\\\\\"work\\\\\\\"\\\\n- [data-message-role=\\\\\\\"user\\\\\\\"]: user message row\\\\n- [data-user-message-bubble]: user message bubble\\\\n- [data-message-role=\\\\\\\"assistant\\\\\\\"]: assistant message row\\\\n- .chat-markdown: assistant text\\\\n- .chat-markdown-codeblock: code block\\\\n- [data-chat-composer-form]: composer\\\\n- [data-slot=\\\\\\\"composer-host\\\\\\\"]: composer card\\\\n- .composer-tiptap: composer text\\\\n- [data-thread-details-card]: thread details card\\\\n- [data-thread-terminal-drawer]: terminal drawer\\\\n- [data-settings-page-scroll]: settings page\\\\n- [data-slot=\\\\\\\"button\\\\\\\"]: button\\\\n- [data-slot=\\\\\\\"input\\\\\\\"]: text input\\\\n- [data-slot=\\\\\\\"switch\\\\\\\"]: switch\\\\n- [data-slot=\\\\\\\"select-trigger\\\\\\\"]: select\\\\n- [data-slot=\\\\\\\"dialog-popup\\\\\\\"]: dialog\\\\n- [data-slot=\\\\\\\"popover-popup\\\\\\\"]: popover\\\\n- [data-slot=\\\\\\\"menu-popup\\\\\\\"]: menu\\\\n- [data-slot=\\\\\\\"tooltip-popup\\\\\\\"]: tooltip\\\\n- [data-slot=\\\\\\\"scroll-area-scrollbar\\\\\\\"]: overlay scrollbar\\\\n- [data-slot=\\\\\\\"scroll-area-thumb\\\\\\\"]: overlay scrollbar thumb\\\\n\\\\nYou cannot see the result. Make small changes, then ask the user how it looks.\\\\nTo undo, set `t3-code`, the stock Ortres theme, or another built-in theme. An empty `current` means the stock theme or no environment theme.\\\"}\"}],\"structuredContent\":{\"current\":\"scenario-look\",\"builtIn\":[\"t3-code\",\"t3-chat\",\"grove\",\"ocean\",\"ember\",\"iris\"],\"published\":[{\"id\":\"scenario-look\",\"name\":\"Scenario Look\",\"hasCss\":true,\"hasBackground\":false}],\"theme\":{\"version\":1,\"name\":\"Scenario Look\",\"appearance\":\"dark\",\"canvas\":\"#101010\",\"accent\":\"#7aa2f7\",\"css\":\"[data-chat-header] { border-bottom: 1px solid red; }\"},\"themesDir\":\"<TMP>/home/userdata/themes\",\"guide\":\"Themes restyle Ortres on web and desktop. Mobile does not use them.\\n\\nColors: `canvas` and `accent` (hex) derive a full palette. `colors` overrides single roles, and `variants.light` or `variants.dark` does that for the other appearance. Prefer colors over CSS.\\nRoles: canvas, chrome, toolbar, toolbarForeground, toolbarBorder, toolbarControl, toolbarControlForeground, toolbarControlHover, surface, surfaceRaised, surfaceOverlay, text, textMuted, border, input, focus, accent, accentForeground, secondary, secondaryForeground, muted, mutedForeground, placeholder, secondaryLabel, iconMuted, error, errorForeground, errorSurface, warning, warningForeground, warningSurface, update, updateForeground, updateSurface, accentSurface, accentSurfaceForeground, messageSurface, messageForeground, messageAction, messageActionForeground, messageActionHover, codeBackground, codeForeground, searchMatchBackground, searchMatchForeground, searchMatchActiveBackground, searchMatchActiveForeground, sidebar, sidebarForeground, sidebarMutedForeground, sidebarControlSurface, sidebarRowHover, sidebarRowActive, sidebarRowSelected, sidebarBorder, terminalBackground, terminalForeground, terminalCursor, terminalSelection, terminalScrollbar, terminalScrollbarHover.\\n\\nCSS: `css` applies after the app's styles. Use `.dark` or `:root:not(.dark)` for one appearance.\\nIt cannot load files: no @import, no image-set(), and url() only with data: or #id.\\nFor a background image, copy a JPEG, PNG, or WebP file of up to 16 MB to `<themesDir>/<themeId>.jpg` (or .png, .webp), beside the theme file. CSS shows it with `var(--theme-background-image)`, such as `[data-workspace-area=\\\"conversation\\\"] { background: var(--theme-background-image) center / cover no-repeat; }`. Delete the file to remove it. Do not embed images in `css`: it holds 100,000 characters.\\nThe app's own rules can be more specific. If a rule has no effect, add !important.\\nIt cannot reach the terminal text, the file tree, or diff internals. Use color roles for those.\\nNative scrollbars take `::-webkit-scrollbar` and `::-webkit-scrollbar-thumb`.\\nIcons are `svg.lucide`. stroke-width, stroke-linecap, and stroke-linejoin restyle them.\\n\\nStable selectors (other class names change between releases, so do not use them):\\n- [data-slot=\\\"sidebar\\\"]: app sidebar\\n- [data-slot=\\\"sidebar-inner\\\"]: sidebar surface\\n- [data-thread-item]: sidebar thread row\\n- [data-slot=\\\"project-monogram\\\"]: project icon with letters; its svg holds the tile\\n- [data-chat-header]: chat header\\n- [data-workspace-area=\\\"conversation\\\"]: chat area, behind the messages\\n- .messages-timeline-scroll: chat scroller\\n- [data-timeline-row-kind]: chat row, such as =\\\"message\\\" or =\\\"work\\\"\\n- [data-message-role=\\\"user\\\"]: user message row\\n- [data-user-message-bubble]: user message bubble\\n- [data-message-role=\\\"assistant\\\"]: assistant message row\\n- .chat-markdown: assistant text\\n- .chat-markdown-codeblock: code block\\n- [data-chat-composer-form]: composer\\n- [data-slot=\\\"composer-host\\\"]: composer card\\n- .composer-tiptap: composer text\\n- [data-thread-details-card]: thread details card\\n- [data-thread-terminal-drawer]: terminal drawer\\n- [data-settings-page-scroll]: settings page\\n- [data-slot=\\\"button\\\"]: button\\n- [data-slot=\\\"input\\\"]: text input\\n- [data-slot=\\\"switch\\\"]: switch\\n- [data-slot=\\\"select-trigger\\\"]: select\\n- [data-slot=\\\"dialog-popup\\\"]: dialog\\n- [data-slot=\\\"popover-popup\\\"]: popover\\n- [data-slot=\\\"menu-popup\\\"]: menu\\n- [data-slot=\\\"tooltip-popup\\\"]: tooltip\\n- [data-slot=\\\"scroll-area-scrollbar\\\"]: overlay scrollbar\\n- [data-slot=\\\"scroll-area-thumb\\\"]: overlay scrollbar thumb\\n\\nYou cannot see the result. Make small changes, then ask the user how it looks.\\nTo undo, set `t3-code`, the stock Ortres theme, or another built-in theme. An empty `current` means the stock theme or no environment theme.\"},\"isError\":false}}\n",
+      "headers": {
+        "content-encoding": "gzip",
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "theme.read.missing",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":9,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"_tag\\\":\\\"OrchestratorMcpFailure\\\",\\\"code\\\":\\\"invalid_request\\\",\\\"message\\\":\\\"Theme \\\\\\\"not-there\\\\\\\" is not a published theme. Available: scenario-look.\\\"}\"}],\"isError\":true}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "theme.read.badId",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":10,\"error\":{\"code\":-32602,\"message\":\"Invalid parameters for tool 't3_theme_read': Expected a string matching the RegExp ^(?!(?:system|light|dark)$)[a-z0-9](?:[a-z0-9-]{0,47})$\\n  at [\\\"themeId\\\"]\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "theme.read.badType",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":11,\"error\":{\"code\":-32602,\"message\":\"Invalid parameters for tool 't3_theme_read': Expected string\\n  at [\\\"themeId\\\"]\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "theme.read.unknownArgument",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":12,\"error\":{\"code\":-32602,\"message\":\"Invalid parameters for tool 't3_theme_read': Unknown argument \\\"theme\\\". Accepted arguments: themeId.\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "theme.read.arrayArguments",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":13,\"error\":{\"code\":-32602,\"message\":\"Invalid method parameters\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "forwarded",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":14,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"environmentId\\\":\\\"<ID:4>\\\",\\\"label\\\":\\\"<LABEL>\\\",\\\"serverVersion\\\":\\\"1.1.0\\\",\\\"platform\\\":{\\\"os\\\":\\\"darwin\\\",\\\"arch\\\":\\\"arm64\\\",\\\"machine\\\":\\\"laptop\\\"},\\\"preferences\\\":{\\\"newWorktreesStartFromOrigin\\\":true,\\\"enableProviderUpdateChecks\\\":true,\\\"backgroundActivity\\\":{\\\"profile\\\":\\\"balanced\\\"},\\\"sourceControlWritingStyle\\\":{\\\"mode\\\":\\\"repo_conventions\\\",\\\"followChangeRequestTemplates\\\":true,\\\"customInstructions\\\":\\\"\\\",\\\"truncated\\\":false}}}\"}],\"structuredContent\":{\"environmentId\":\"<ID:4>\",\"label\":\"<LABEL>\",\"serverVersion\":\"1.1.0\",\"platform\":{\"os\":\"darwin\",\"arch\":\"arm64\",\"machine\":\"laptop\"},\"preferences\":{\"newWorktreesStartFromOrigin\":true,\"enableProviderUpdateChecks\":true,\"backgroundActivity\":{\"profile\":\"balanced\"},\"sourceControlWritingStyle\":{\"mode\":\"repo_conventions\",\"followChangeRequestTemplates\":true,\"customInstructions\":\"\",\"truncated\":false}}},\"isError\":false}}\n",
+      "headers": {
+        "content-encoding": "gzip",
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "forwarded.badArguments",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":15,\"error\":{\"code\":-32602,\"message\":\"Invalid parameters for tool 'send_to_user': Missing key\\n  at [\\\"message\\\"]\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "forwarded.message",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":16,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"sentMessage\\\":\\\"Hi\\\",\\\"message\\\":\\\"Shown to the user. Don't repeat it.\\\"}\"}],\"structuredContent\":{\"sentMessage\":\"Hi\",\"message\":\"Shown to the user. Don't repeat it.\"},\"isError\":false}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "tool.unknown",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":17,\"error\":{\"code\":-32602,\"message\":\"Tool 'no_such_tool' not found\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "tool.hidden",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":18,\"error\":{\"code\":-32602,\"message\":\"Tool 'team_read' not found\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "tool.noName",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":19,\"error\":{\"code\":-32602,\"message\":\"Invalid method parameters\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "method.unknown",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":20,\"error\":{\"code\":-32601,\"message\":\"Method not found: no/such\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "body.notJson",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\",\"_tag\":\"ParseError\"}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "body.batch",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 400
+    }
+  },
+  {
+    "step": "body.notRequest",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":22,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\",\"_tag\":\"InvalidRequest\"}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "body.nullId",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request\",\"_tag\":\"InvalidRequest\"}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "body.floatId",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1.5,\"result\":{}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "header.contentType",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 415
+    }
+  },
+  {
+    "step": "header.accept",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 406
+    }
+  },
+  {
+    "step": "header.version",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":24,\"error\":{\"code\":-32022,\"message\":\"Unsupported protocol version '2020-01-01'\",\"data\":{\"supported\":[\"2025-06-18\",\"2026-07-28\"],\"requested\":\"2020-01-01\"}}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 400
+    }
+  },
+  {
+    "step": "header.otherVersion",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":25,\"error\":{\"code\":-32602,\"message\":\"Required request metadata is missing\"}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 400
+    }
+  },
+  {
+    "step": "header.noSession",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":26,\"error\":{\"code\":-32600,\"message\":\"MCP-Session-Id header is required; send initialize to start a session\",\"_tag\":\"InvalidRequest\"}}",
+      "headers": {
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 400
+    }
+  },
+  {
+    "step": "header.unknownSession",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 404
+    }
+  },
+  {
+    "step": "header.origin",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 403
+    }
+  },
+  {
+    "step": "method.get",
+    "value": {
+      "body": "",
+      "headers": {
+        "allow": "POST, DELETE"
+      },
+      "status": 405
+    }
+  },
+  {
+    "step": "credential.none",
+    "value": {
+      "body": "{\"error\":\"invalid_mcp_credential\",\"message\":\"A valid Ortres MCP credential is required.\"}",
+      "headers": {
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding",
+        "www-authenticate": "Bearer resource_metadata=\"http://<HOST>/.well-known/oauth-protected-resource/mcp\""
+      },
+      "status": 401
+    }
+  },
+  {
+    "step": "credential.wrong",
+    "value": {
+      "body": "{\"error\":\"invalid_mcp_credential\",\"message\":\"A valid Ortres MCP credential is required.\"}",
+      "headers": {
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding",
+        "www-authenticate": "Bearer error=\"invalid_token\""
+      },
+      "status": 401
+    }
+  },
+  {
+    "step": "credential.wrong.inSession",
+    "value": {
+      "body": "{\"error\":\"invalid_mcp_credential\",\"message\":\"A valid Ortres MCP credential is required.\"}",
+      "headers": {
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding",
+        "www-authenticate": "Bearer error=\"invalid_token\""
+      },
+      "status": 401
+    }
+  },
+  {
+    "step": "credential.wrong.call",
+    "value": {
+      "body": "{\"error\":\"invalid_mcp_credential\",\"message\":\"A valid Ortres MCP credential is required.\"}",
+      "headers": {
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding",
+        "www-authenticate": "Bearer error=\"invalid_token\""
+      },
+      "status": 401
+    }
+  },
+  {
+    "step": "credential.scheme",
+    "value": {
+      "body": "{\"error\":\"invalid_mcp_credential\",\"message\":\"A valid Ortres MCP credential is required.\"}",
+      "headers": {
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding",
+        "www-authenticate": "Bearer resource_metadata=\"http://<HOST>/.well-known/oauth-protected-resource/mcp\""
+      },
+      "status": 401
+    }
+  },
+  {
+    "step": "outside.full-access.initialize",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"open\",\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"logging\":{},\"tools\":{\"listChanged\":true},\"completions\":{}},\"serverInfo\":{\"name\":\"Ortres\",\"version\":\"1.1.0\"}}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "mcp-session-id": "<ID:5>",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "outside.full-access.list",
+    "value": [
+      "orchestrator_capabilities",
+      "t3_workflow_stop",
+      "schedule_task",
+      "list_scheduled_tasks",
+      "delete_scheduled_task",
+      "t3_thread_list",
+      "t3_thread_read",
+      "t3_thread_update",
+      "t3_thread_send",
+      "t3_thread_wait",
+      "t3_thread_interrupt",
+      "run_scheduled_task_now",
+      "t3_thread_search",
+      "t3_thread_configure",
+      "t3_thread_transfer",
+      "t3_thread_organize",
+      "t3_pending_request",
+      "t3_queue",
+      "t3_workflow",
+      "t3_attachment_prepare_upload",
+      "t3_attachment_discard",
+      "t3_thread_send_attachments",
+      "t3_thread_launch",
+      "t3_agent_profiles",
+      "t3_project_list",
+      "t3_project_read",
+      "t3_project_create",
+      "t3_project_update",
+      "t3_project_delete",
+      "t3_project_clone",
+      "t3_environment_read",
+      "t3_environment_preferences_update",
+      "t3_theme_read",
+      "t3_theme_set",
+      "t3_worktree_list",
+      "link_pull_request",
+      "link_pull_requests",
+      "unlink_pull_request",
+      "unlink_pull_requests",
+      "list_thread_pull_requests",
+      "watch_pull_request",
+      "unwatch_pull_request",
+      "write_pull_request_guides",
+      "read_pull_request_guide",
+      "pull_request_read",
+      "pull_request_list",
+      "pull_request_create",
+      "pull_request_update",
+      "pull_request_respond",
+      "pull_request_review",
+      "pull_request_merge",
+      "ci_logs",
+      "ci_rerun",
+      "list_issues",
+      "read_issue",
+      "create_issue",
+      "comment_on_issue",
+      "set_issue_state",
+      "link_issue",
+      "unlink_issue",
+      "list_thread_issues",
+      "t3_task_list",
+      "t3_task_get",
+      "t3_task_create",
+      "t3_task_claim",
+      "t3_task_set_status",
+      "t3_task_add_update"
+    ]
+  },
+  {
+    "step": "outside.full-access.theme",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"_tag\\\":\\\"OrchestratorMcpFailure\\\",\\\"code\\\":\\\"invalid_request\\\",\\\"message\\\":\\\"Theme \\\\\\\"not-there\\\\\\\" is not a published theme. Available: scenario-look.\\\"}\"}],\"isError\":true}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "outside.full-access.themeSet",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"_tag\\\":\\\"OrchestratorMcpFailure\\\",\\\"code\\\":\\\"invalid_request\\\",\\\"message\\\":\\\"Theme \\\\\\\"not-there\\\\\\\" is not a built-in or published theme. Available: t3-code, t3-chat, grove, ocean, ember, iris, scenario-look.\\\"}\"}],\"isError\":true}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "outside.full-access.search",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":4,\"error\":{\"code\":-32602,\"message\":\"Tool 'tool_search' not found\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "outside.full-access.badMode",
+    "value": {
+      "body": "{\"error\":\"invalid_mode_limit\",\"message\":\"T3-Mode-Limit must be <runtimeMode>/<interactionMode>, e.g. auto/default.\"}",
+      "headers": {
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 400
+    }
+  },
+  {
+    "step": "outside.full-access.end",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 204
+    }
+  },
+  {
+    "step": "outside.full-access.ended",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 404
+    }
+  },
+  {
+    "step": "outside.read-only.initialize",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":\"open\",\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"logging\":{},\"tools\":{\"listChanged\":true},\"completions\":{}},\"serverInfo\":{\"name\":\"Ortres\",\"version\":\"1.1.0\"}}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "mcp-session-id": "<ID:6>",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "outside.read-only.list",
+    "value": [
+      "orchestrator_capabilities",
+      "t3_workflow_stop",
+      "schedule_task",
+      "list_scheduled_tasks",
+      "delete_scheduled_task",
+      "t3_thread_list",
+      "t3_thread_read",
+      "t3_thread_update",
+      "t3_thread_send",
+      "t3_thread_wait",
+      "t3_thread_interrupt",
+      "run_scheduled_task_now",
+      "t3_thread_search",
+      "t3_thread_configure",
+      "t3_thread_transfer",
+      "t3_thread_organize",
+      "t3_pending_request",
+      "t3_queue",
+      "t3_workflow",
+      "t3_attachment_prepare_upload",
+      "t3_attachment_discard",
+      "t3_thread_send_attachments",
+      "t3_thread_launch",
+      "t3_agent_profiles",
+      "t3_project_list",
+      "t3_project_read",
+      "t3_project_create",
+      "t3_project_update",
+      "t3_project_delete",
+      "t3_project_clone",
+      "t3_environment_read",
+      "t3_environment_preferences_update",
+      "t3_theme_read",
+      "t3_theme_set",
+      "t3_worktree_list",
+      "link_pull_request",
+      "link_pull_requests",
+      "unlink_pull_request",
+      "unlink_pull_requests",
+      "list_thread_pull_requests",
+      "watch_pull_request",
+      "unwatch_pull_request",
+      "write_pull_request_guides",
+      "read_pull_request_guide",
+      "pull_request_read",
+      "pull_request_list",
+      "pull_request_create",
+      "pull_request_update",
+      "pull_request_respond",
+      "pull_request_review",
+      "pull_request_merge",
+      "ci_logs",
+      "ci_rerun",
+      "list_issues",
+      "read_issue",
+      "create_issue",
+      "comment_on_issue",
+      "set_issue_state",
+      "link_issue",
+      "unlink_issue",
+      "list_thread_issues",
+      "t3_task_list",
+      "t3_task_get",
+      "t3_task_create",
+      "t3_task_claim",
+      "t3_task_set_status",
+      "t3_task_add_update"
+    ]
+  },
+  {
+    "step": "outside.read-only.theme",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"_tag\\\":\\\"OrchestratorMcpFailure\\\",\\\"code\\\":\\\"invalid_request\\\",\\\"message\\\":\\\"Theme \\\\\\\"not-there\\\\\\\" is not a published theme. Available: scenario-look.\\\"}\"}],\"isError\":true}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "outside.read-only.themeSet",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{\\\"_tag\\\":\\\"OrchestratorMcpFailure\\\",\\\"code\\\":\\\"capability_denied\\\",\\\"message\\\":\\\"This tool changes the environment, and this MCP client was approved for read-only access.\\\"}\"}],\"isError\":true}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "outside.read-only.search",
+    "value": {
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":4,\"error\":{\"code\":-32602,\"message\":\"Tool 'tool_search' not found\"}}\n",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "outside.read-only.badMode",
+    "value": {
+      "body": "{\"error\":\"invalid_mode_limit\",\"message\":\"T3-Mode-Limit must be <runtimeMode>/<interactionMode>, e.g. auto/default.\"}",
+      "headers": {
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 400
+    }
+  },
+  {
+    "step": "outside.read-only.end",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 204
+    }
+  },
+  {
+    "step": "outside.read-only.ended",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 404
+    }
+  },
+  {
+    "step": "outside.link",
+    "value": {
+      "body": "{\"error\":\"linked_environments_off\",\"message\":\"Linked environments is off on this machine. Turn it on in its Settings → Labs.\"}",
+      "headers": {
+        "cache-control": "no-store",
+        "content-type": "application/json",
+        "vary": "Accept-Encoding"
+      },
+      "status": 403
+    }
+  },
+  {
+    "step": "cancel",
+    "value": {
+      "body": "",
+      "headers": {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 202
+    }
+  },
+  {
+    "step": "cancelled",
+    "value": {
+      "body": "",
+      "headers": {
+        "content-encoding": "gzip",
+        "content-type": "text/event-stream",
+        "mcp-protocol-version": "2025-06-18",
+        "vary": "Accept-Encoding"
+      },
+      "status": 200
+    }
+  },
+  {
+    "step": "end.running",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 204
+    }
+  },
+  {
+    "step": "ended.running",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 404
+    }
+  },
+  {
+    "step": "end",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 204
+    }
+  },
+  {
+    "step": "end.again",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 404
+    }
+  },
+  {
+    "step": "end.list",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 404
+    }
+  },
+  {
+    "step": "end.call",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 404
+    }
+  },
+  {
+    "step": "end.forwarded",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 404
+    }
+  },
+  {
+    "step": "end.none",
+    "value": {
+      "body": "",
+      "headers": {},
+      "status": 400
+    }
+  },
+  {
+    "step": "turn",
+    "value": "completed"
+  }
+]

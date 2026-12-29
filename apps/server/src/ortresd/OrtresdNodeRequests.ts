@@ -38,6 +38,7 @@ import * as OrtresdInstallation from "./OrtresdInstallation.ts";
 import * as OrtresdInference from "./OrtresdInference.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdLocalEngines from "./OrtresdLocalEngines.ts";
+import * as OrtresdMcpCallers from "./OrtresdMcpCallers.ts";
 import * as OrtresdOrchestration from "./OrtresdOrchestration.ts";
 import * as OrtresdOrchestrationHost from "./OrtresdOrchestrationHost.ts";
 import * as OrtresdPeerLinks from "./OrtresdPeerLinks.ts";
@@ -168,6 +169,8 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "orchestrationDispatch",
   // ortresd asks it before every tick.
   "scheduledTaskReady",
+  // Every tool call ortresd answers waits for it, and it only reads.
+  "mcpCaller",
   // A save asks these in turn while its caller counts.
   "scheduledTaskProjectFolder",
   "scheduledTaskConsumeSecret",
@@ -237,6 +240,8 @@ export const serve = Effect.fn("OrtresdNodeRequests.serve")(function* (
 ) {
   const ortresd = yield* OrtresdInternal.OrtresdInternal;
   const slots = yield* Semaphore.make(CONCURRENCY);
+  const send = (request: OrtresdInternal.NodeRequest, exit: Exit.Exit<unknown>) =>
+    ortresd["internal.vcs.answer"]({ id: request.id, exit: answerOf(exit) });
   const handle = (request: OrtresdInternal.NodeRequest) => {
     const handler = Object.hasOwn(handlers, request.tag) ? handlers[request.tag] : undefined;
     const run =
@@ -251,11 +256,20 @@ export const serve = Effect.fn("OrtresdNodeRequests.serve")(function* (
               }),
             );
     const answer = Effect.exit(run).pipe(
-      Effect.flatMap((exit) =>
-        ortresd["internal.vcs.answer"]({ id: request.id, exit: answerOf(exit) }),
+      Effect.flatMap((exit) => send(request, exit)),
+      // An answer that is no JSON, such as one with an `undefined` field, is never sent. Without
+      // another, ortresd waits until it gives up.
+      Effect.catchCause(() =>
+        send(request, Exit.die("The answer is not JSON")).pipe(
+          Effect.andThen(
+            Effect.logWarning("An answer for ortresd is not JSON", { tag: request.tag }),
+          ),
+          // Not the cause, here and below: requests and answers can hold secrets.
+          Effect.catchCause(() =>
+            Effect.logDebug("Could not answer ortresd", { tag: request.tag }),
+          ),
+        ),
       ),
-      // Not the cause, here and below: requests and answers can hold secrets.
-      Effect.catchCause(() => Effect.logDebug("Could not answer ortresd", { tag: request.tag })),
     );
     return SLOTLESS_TAGS.has(request.tag) ? answer : slots.withPermits(1)(answer);
   };
@@ -468,6 +482,7 @@ export const layer = Layer.effectDiscard(
     OrtresdThreadAgents.makeHandlers,
     OrtresdThreadCleanup.makeHandlers,
     OrtresdThreadCredentials.makeHandlers,
+    OrtresdMcpCallers.makeHandlers,
     OrtresdStackedActions.makeHandlers,
     OrtresdThreadTitles.makeHandlers,
     OrtresdProviderInstances.makeHandlers,

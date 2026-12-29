@@ -13,7 +13,10 @@
 //!
 //! The brief/workflow helpers from those ports are reused directly.
 
+pub mod board_and_rules;
 pub mod build_member_brief;
+pub mod issue_references;
+pub mod live_work;
 pub mod workflow_proposal;
 
 use std::collections::HashMap;
@@ -124,6 +127,32 @@ pub struct TeamDocumentGroup {
         skip_serializing_if = "Option::is_none"
     )]
     pub handoff_limit: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules: Option<Vec<TeamDocumentRule>>,
+    #[serde(rename = "ruleFiles", default, skip_serializing_if = "Option::is_none")]
+    pub rule_files: Option<Vec<TeamDocumentRuleFile>>,
+    #[serde(
+        rename = "rulesFromChat",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub rules_from_chat: Option<serde_json::Value>,
+    /// The highest card number the team has used.
+    #[serde(rename = "cardCount", default, skip_serializing_if = "Option::is_none")]
+    pub card_count: Option<u64>,
+}
+
+/// One of a team's rules.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamDocumentRule {
+    pub text: String,
+}
+
+/// `TeamDocumentRuleFile`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamDocumentRuleFile {
+    pub name: String,
+    pub content: String,
 }
 
 /// `TeamDocumentEdge`.
@@ -188,6 +217,9 @@ pub struct TeamDocumentTask {
     /// The manager or the user took the card back to To do (`team_task_return`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub returned: Option<bool>,
+    /// A turn that has a manager hand a stopped member's work on; it does not do that work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub takeover: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue: Option<ortres_shared::team_planning::TeamBriefTaskQueue>,
 }
@@ -384,6 +416,7 @@ fn tasks_of_team(doc: &TeamDocument, group_id: &str) -> Vec<TeamBriefTask> {
             title: task.title.clone(),
             status: task.status.clone(),
             assignee_id: task.agent_id.clone(),
+            card: task.card,
             parent_todo_id: task.parent_todo_id.clone(),
             queue: task.queue.clone(),
         })
@@ -589,6 +622,10 @@ mod tests {
             max_delegation_depth: None,
             default_execution_mode: None,
             handoff_limit: None,
+            rules: None,
+            rule_files: None,
+            rules_from_chat: None,
+            card_count: None,
         }
     }
 
@@ -643,6 +680,7 @@ mod tests {
                 parent_todo_id: None,
                 card: None,
                 returned: None,
+                takeover: None,
                 queue: None,
             }],
             proposals: Some(Vec::new()),
@@ -687,6 +725,7 @@ mod tests {
             parent_todo_id: None,
             card: None,
             returned: None,
+            takeover: None,
             queue: None,
         });
         let brief = build_brief(&doc, &group(), &[]);

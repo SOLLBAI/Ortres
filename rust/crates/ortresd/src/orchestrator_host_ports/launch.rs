@@ -240,7 +240,7 @@ impl LaunchTextGeneration for NodeBranchNames {
     }
 }
 
-pub struct ManagedFolders(pub ManagedProjectFolders);
+pub struct ManagedFolders(pub Arc<ManagedProjectFolders>);
 
 impl LaunchManagedFolders for ManagedFolders {
     fn is_scratch_project<'a>(&'a self, project_id: &'a str) -> BoxFuture<'a, bool> {
