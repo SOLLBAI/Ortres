@@ -141,7 +141,8 @@ impl ThreadIssueOrchestrator for Orchestrator {
 }
 
 fn project(id: &str, host: &str, repository: &str, remote: &str, kind: &str) -> Value {
-    let (owner, name) = repository.split_once('/').unwrap_or((repository, ""));
+    let owner = repository.split('/').next();
+    let name = repository.rsplit('/').next();
     json!({
         "id": id,
         "repositoryIdentity": {
@@ -254,7 +255,8 @@ impl World {
         let definitions = Arc::new(source_control_definitions().unwrap());
         let toolkit = PullRequestToolkit {
             scope: Arc::new(self.scope.clone()),
-            threads: Arc::new(Threads::of([self.shell.clone()])),
+            // The caller's own thread is there too when the test is about another one.
+            threads: Arc::new(Threads::of([live_thread_shell(THREAD), self.shell.clone()])),
             orchestrator: self.orchestrator.clone(),
             pull_requests: Arc::clone(&self.forge) as Arc<dyn PullRequestTools>,
             definitions,
