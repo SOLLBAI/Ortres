@@ -153,7 +153,7 @@ fn answer(call: ToolCall, tool: &'static str) -> BoxFuture<'static, ToolOutcome>
         let services = ThreadTools {
             threads: Arc::clone(&running.runtime.threads),
             intake: running,
-            store: call.host.store(),
+            store: call.host.services.store.clone(),
             scheduler: SCHEDULED_TASKS
                 .get()
                 .map(|hosted| Arc::new(hosted) as Arc<dyn Scheduler>),

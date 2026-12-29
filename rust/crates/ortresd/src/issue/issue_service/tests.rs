@@ -17,10 +17,11 @@ use crate::forge::source_control_core::server_source_control_rate_limit::is_inte
 use crate::forge::source_control_core::shared_definition::IssueLink;
 use crate::forge::source_control_definitions::registry::built_in_source_control_definitions;
 use crate::server_issue_tracker::{
-    IssueCommentQuery, IssueCommentsPage, IssueCommentsQuery, IssueReactionContent,
-    IssueReactionQuery, IssueSetStateQuery, IssueTarget, IssueTrackerProbeResult, ParsedIssueUrl,
-    StandaloneIssueTrackerApi, StandaloneIssueTrackerCredential, StandaloneIssueTrackerDescriptor,
-    TrackerIssueDetail, TrackerIssuePage,
+    IssueCommentQuery, IssueCommentsPage, IssueCommentsQuery, IssueCreateQuery, IssueCreateResult,
+    IssueReactionContent, IssueReactionQuery, IssueSetStateQuery, IssueTarget,
+    IssueTrackerProbeResult, ParsedIssueUrl, StandaloneIssueTrackerApi,
+    StandaloneIssueTrackerCredential, StandaloneIssueTrackerDescriptor, TrackerIssueDetail,
+    TrackerIssuePage,
 };
 use serde_json::Value;
 
@@ -31,16 +32,16 @@ type Reading =
 type Parsing = Box<dyn Fn(&str, Option<&str>) -> Option<ParsedIssueUrl> + Send + Sync>;
 type Calls = Arc<Mutex<Vec<String>>>;
 
-struct Fake {
-    kind: IssueTrackerKind,
-    capabilities: IssueCapabilities,
-    descriptor: Option<StandaloneIssueTrackerDescriptor>,
-    viewer: Box<dyn Fn() -> String + Send + Sync>,
-    listing: Listing,
-    reading: Reading,
-    parsing: Parsing,
-    base_url: Option<Box<dyn Fn() -> String + Send + Sync>>,
-    calls: Calls,
+pub(crate) struct Fake {
+    pub(crate) kind: IssueTrackerKind,
+    pub(crate) capabilities: IssueCapabilities,
+    pub(crate) descriptor: Option<StandaloneIssueTrackerDescriptor>,
+    pub(crate) viewer: Box<dyn Fn() -> String + Send + Sync>,
+    pub(crate) listing: Listing,
+    pub(crate) reading: Reading,
+    pub(crate) parsing: Parsing,
+    pub(crate) base_url: Option<Box<dyn Fn() -> String + Send + Sync>>,
+    pub(crate) calls: Calls,
 }
 
 fn issue(key: &str, updated_at: &str) -> TrackerIssueDetail {
@@ -86,7 +87,7 @@ fn kind(name: &str) -> IssueTrackerKind {
     IssueTrackerKind(name.to_string())
 }
 
-fn fake(name: &str) -> Fake {
+pub(crate) fn fake(name: &str) -> Fake {
     Fake {
         kind: kind(name),
         capabilities: IssueCapabilities {
@@ -127,7 +128,7 @@ fn descriptor(name: &str, host: &str) -> StandaloneIssueTrackerDescriptor {
 }
 
 /// A standalone tracker shaped like Linear: its own host, team keys for scopes, `ENG-1` keys.
-fn linear() -> Fake {
+pub(crate) fn linear() -> Fake {
     Fake {
         descriptor: Some(descriptor("linear", "linear.app")),
         viewer: Box::new(|| "usr_julius".to_string()),
@@ -173,6 +174,20 @@ impl Fake {
 }
 
 impl IssueTrackerApi for Fake {
+    fn create<'a>(
+        &'a self,
+        input: &'a IssueCreateQuery,
+    ) -> Option<BoxFuture<'a, Result<IssueCreateResult, IssueTrackerError>>> {
+        Some(Box::pin(async move {
+            let scope = &input.target.scope;
+            self.record(format!("create {scope}"));
+            Ok(IssueCreateResult {
+                key: format!("{scope}-1"),
+                display_key: format!("{scope}-1"),
+                url: format!("https://linear.app/acme/issue/{scope}-1"),
+            })
+        }))
+    }
     fn kind(&self) -> &IssueTrackerKind {
         &self.kind
     }
@@ -288,7 +303,7 @@ fn on(id: &str, provider: &str, host: &str, repository: &str) -> IssueProject {
     repository_project(id, provider, host, repository, None)
 }
 
-fn repo(id: &str, repository: &str) -> IssueProject {
+pub(crate) fn repo(id: &str, repository: &str) -> IssueProject {
     on(id, "github", "github.com", repository)
 }
 
@@ -380,7 +395,7 @@ impl IssueTrackerBindingsStore for Bindings {
     }
 }
 
-fn bindings(bound: &[(&str, Value)]) -> Arc<Bindings> {
+pub(crate) fn bindings(bound: &[(&str, Value)]) -> Arc<Bindings> {
     Arc::new(Bindings {
         bound: Mutex::new(
             bound
@@ -392,7 +407,7 @@ fn bindings(bound: &[(&str, Value)]) -> Arc<Bindings> {
     })
 }
 
-fn service_with(
+pub(crate) fn service_with(
     projects: Vec<IssueProject>,
     trackers: Vec<Fake>,
     store: Arc<Bindings>,
@@ -416,7 +431,7 @@ fn service_with(
     )
 }
 
-fn service(projects: Vec<IssueProject>, trackers: Vec<Fake>) -> IssueService {
+pub(crate) fn service(projects: Vec<IssueProject>, trackers: Vec<Fake>) -> IssueService {
     service_with(projects, trackers, bindings(&[]))
 }
 

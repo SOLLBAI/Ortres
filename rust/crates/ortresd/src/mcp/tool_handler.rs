@@ -13,6 +13,17 @@ use crate::db::Store;
 use crate::mcp_tools::{ListedTool, ToolExposure};
 use crate::node_calls::NodeCalls;
 use crate::orchestrator_runtime::run::{self, RunningThreads};
+use crate::owned_tables::OwnedTables;
+use crate::source_control::source_control_services::SourceControlServices;
+
+/// The services of this process that tools use. A tool without its service is Node's.
+#[derive(Default)]
+pub struct McpServices {
+    pub tables: Option<Arc<OwnedTables>>,
+    pub store: Option<Arc<Store>>,
+    pub source_control: Option<Arc<SourceControlServices>>,
+    pub secrets_dir: Option<PathBuf>,
+}
 
 /// How many calls to Node all requests to `/mcp` share. A client decides how many it sends, and
 /// the threads need Node meanwhile, also to revoke a credential.
@@ -20,9 +31,9 @@ const MAX_NODE_CALLS: usize = 16;
 
 /// What the tools of one server share.
 pub struct McpHost {
+    pub services: McpServices,
     pub node: Arc<NodeCalls>,
     pub state_dir: String,
-    files: Option<(Arc<Store>, PathBuf)>,
     exposure: Mutex<ToolExposure>,
     list_changes: AtomicU64,
 }
@@ -30,28 +41,18 @@ pub struct McpHost {
 impl McpHost {
     pub fn new(node: &NodeCalls, state_dir: String) -> Self {
         Self {
+            services: McpServices::default(),
             node: node.limited(MAX_NODE_CALLS),
             state_dir,
-            files: None,
             exposure: Mutex::default(),
             list_changes: AtomicU64::new(0),
         }
     }
 
-    /// Adds what some tools read from disk: the database and the server's secrets folder.
-    pub fn with_files(mut self, store: Arc<Store>, secrets_dir: PathBuf) -> Self {
-        self.files = Some((store, secrets_dir));
+    #[must_use]
+    pub fn with_services(mut self, services: McpServices) -> Self {
+        self.services = services;
         self
-    }
-
-    pub fn store(&self) -> Option<Arc<Store>> {
-        self.files.as_ref().map(|(store, _)| Arc::clone(store))
-    }
-
-    pub fn secrets_dir(&self) -> Option<PathBuf> {
-        self.files
-            .as_ref()
-            .map(|(_, secrets_dir)| secrets_dir.clone())
     }
 
     /// The threads this process runs. `/mcp` is answered here only while it does.
@@ -116,6 +117,8 @@ pub enum ToolOutcome {
     Content { content: Value, structured: Value },
     /// A failure the tool declares, such as an [`OrchestratorMcpFailure`].
     Failure(Value),
+    /// A declared failure of a tool that does not return its failures: Node sends the message alone.
+    ErrorText(String),
     /// A failure it does not declare. Log it first: the client is told nothing of it.
     #[allow(dead_code)]
     Defect,

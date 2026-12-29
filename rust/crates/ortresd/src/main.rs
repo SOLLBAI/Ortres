@@ -74,6 +74,12 @@ mod mcp {
         pub mod attachment {
             pub mod handlers;
         }
+        pub mod issues {
+            pub mod handlers;
+        }
+        pub mod message {
+            pub mod handlers;
+        }
         pub mod orchestrator {
             pub mod handlers;
         }
@@ -82,6 +88,9 @@ mod mcp {
             mod launch;
             mod ports;
             pub mod tools;
+        }
+        pub mod tasks {
+            pub mod handlers;
         }
         pub mod team {
             pub mod handlers;
@@ -1228,9 +1237,15 @@ async fn serve(
             refuses_updates: listen.no_self_update && !listen.managed_policy,
         },
     ));
-    let mcp_host = mcp::tool_handler::McpHost::new(vcs.node(), listen.state_dir.clone())
-        .with_files(Arc::clone(&db), listen.secrets_dir.clone().into());
-    let mcp = mcp::http_server::McpEndpoint::new(mcp_host);
+    let mcp_host = mcp::tool_handler::McpHost::new(vcs.node(), listen.state_dir.clone());
+    let mcp = mcp::http_server::McpEndpoint::new(mcp_host.with_services(
+        mcp::tool_handler::McpServices {
+            tables: Some(Arc::clone(&prepared.tables)),
+            store: Some(db.clone()),
+            source_control: source_control.clone(),
+            secrets_dir: Some(listen.secrets_dir.clone().into()),
+        },
+    ));
     let state = Arc::new(AppState {
         mcp,
         server_methods,

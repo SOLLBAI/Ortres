@@ -265,6 +265,9 @@ fn call_result(outcome: ToolOutcome) -> Option<Value> {
         ToolOutcome::Failure(failure) => {
             text(&failure).map(|content| json!({ "content": content, "isError": true }))
         }
+        ToolOutcome::ErrorText(message) => {
+            Some(json!({ "content": [{ "type": "text", "text": message }], "isError": true }))
+        }
         ToolOutcome::Defect => None,
     };
     Some(result.unwrap_or_else(|| DEFECT_RESULT.clone()))

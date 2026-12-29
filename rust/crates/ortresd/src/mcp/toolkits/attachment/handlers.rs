@@ -125,8 +125,8 @@ fn answer(call: ToolCall, tool: &'static str) -> BoxFuture<'static, ToolOutcome>
     async move {
         let (Some(running), Some(store), Some(secrets_dir)) = (
             call.host.threads(),
-            call.host.store(),
-            call.host.secrets_dir(),
+            call.host.services.store.clone(),
+            call.host.services.secrets_dir.clone(),
         ) else {
             return ToolOutcome::ToNode;
         };
