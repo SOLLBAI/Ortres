@@ -37,11 +37,11 @@ impl Composer {
     pub(super) fn decide(
         &mut self,
         ctx: &Context,
+        thread: DraftKey,
         request_id: &str,
         decision: String,
         backend: Option<&dyn Backend>,
     ) {
-        let thread = self.thread_key();
         if self.is_deciding(&thread, request_id) {
             return;
         }
@@ -94,6 +94,19 @@ impl Composer {
             }
         } else if let Some(asked) = self.asked_mut(key, request_id) {
             asked.responding = false;
+        }
+        // A child's decision reports on its card: the thread has no box on screen.
+        if kind == ResponseKind::Approval
+            && *key != self.thread_key()
+            && let Some(opened) = &mut self.opened
+            && opened.key.0 == key.0
+            && let Some(child) = opened.children.get_mut(&key.1)
+        {
+            child.error = result.err().map(|error| {
+                let notice = Notice::error(title).then(error.to_string());
+                (request_id.to_owned(), notice)
+            });
+            return;
         }
         if let Err(error) = result {
             self.report(key, Notice::error(title).then(error.to_string()));

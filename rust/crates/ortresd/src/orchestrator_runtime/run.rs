@@ -6,8 +6,11 @@ use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::Duration;
 
 use futures::FutureExt as _;
+use futures::future::BoxFuture;
 use ortres_db::Database;
-use ortres_orchestration::provider_adapter_registry::from_provider_instance_registry;
+use ortres_orchestration::provider_adapter_registry::{
+    ProviderAdapterRegistryV2, from_provider_instance_registry,
+};
 use ortres_orchestration::provider_commit_batch::{self, BoxError};
 use ortres_orchestration::provider_continuation_service::ProviderContinuationService;
 use ortres_orchestration::provider_session_manager::{
@@ -18,16 +21,20 @@ use ortres_orchestration::runtime_layer::{
     HostPorts, OrchestrationRuntime, RunningWorkers, RuntimeStores, layer,
 };
 use ortres_orchestration::sql_client::SqlClient;
+use ortres_orchestration::thread_launch_service::ThreadLaunchInput;
+use ortres_orchestration::thread_management_service::ThreadManagementSendInput;
 use ortres_provider::provider_core::server_compatibility::CompatibilityAdvisory;
 use ortres_provider::provider_core::server_provider_continuation_requests;
-use ortres_provider::server_mcp_provider_sessions::make as make_mcp_sessions;
-use ortres_shared::agent_scope::AgentScope;
+use ortres_provider::server_mcp_provider_sessions::{
+    McpProviderSessions, make as make_mcp_sessions,
+};
 use ortres_shared::composer_context_references::project_composer_context_for_provider;
 use ortres_shared::host_process;
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::sync::{Mutex, watch};
 
+use super::client_files::{self, ClientFiles};
 use super::host_ports::{
     AgentProfiles, AgentTurns, AppModelContext, InstallationGate, Memory, VcsStatus,
 };
@@ -55,14 +62,20 @@ use crate::orchestrator_host_ports::settings::NodeSettings;
 use crate::orchestrator_host_ports::workspace::{WorkspaceInputs, workspace_ports};
 use crate::owned_tables::{OwnedTables, now_millis};
 use crate::preview::port_scanner::discovery::PortDiscovery;
+use crate::preview_agent_activity;
+use crate::process::agent_scope;
 use crate::project::project_enrichment_service::ProjectEnrichmentService;
+use crate::project::project_service::ProjectService;
+use crate::provider::claude_adapter_v2::node_host::{NodeClaudeHost, make_node_claude_adapter};
 use crate::provider::model_manifest::{BUNDLED_MODEL_MANIFEST, provider_compatibility};
+use crate::provider_installation_gate::NodeInstallationGate;
 use crate::pull_request::pull_request_service::live::PullRequestLive;
 use crate::resource_monitor::host_resources::{self, HostResourcesInput};
+use crate::scheduled_tasks::host::{LocalThreads, SCHEDULED_TASKS};
+use crate::scheduled_tasks::scheduled_task_service::{SendFailure, send_failure};
 use crate::source_control::source_control_services::SourceControlServices;
 use crate::source_control::thread_pull_requests;
 use crate::vcs_branch::VcsState;
-use crate::{preview_agent_activity, provider_installation_gate};
 
 /// How long `begin` waits for the services that ortresd makes once Node listens.
 const SERVICES_TIMEOUT: Duration = Duration::from_secs(60);
@@ -120,6 +133,10 @@ pub struct RunningThreads {
     pub project_enrichment: Arc<ProjectEnrichmentService>,
     pub launches: NodeLaunches,
     reactor_inputs: ReactorInputs,
+    pub mcp_sessions: McpProviderSessions,
+    pub projects: Arc<ProjectService>,
+    pub provider_adapters: Arc<dyn ProviderAdapterRegistryV2>,
+    pub files: ClientFiles,
     /// Empty once the threads were stopped.
     work: Mutex<Option<Work>>,
     /// Held for the life of the process, as `runtime` can write that long. Its connection is not
@@ -157,12 +174,45 @@ pub fn running() -> Result<Arc<RunningThreads>, String> {
     running.ok_or_else(|| "ortresd does not run the threads".to_owned())
 }
 
+/// For the scheduled tasks. Until `begin` they ask Node, which waits for it.
+pub fn local_threads() -> Option<Arc<dyn LocalThreads>> {
+    Some(Arc::clone(RUNNING.get()?) as _)
+}
+
+impl LocalThreads for RunningThreads {
+    fn launch(
+        self: Arc<Self>,
+        input: ThreadLaunchInput,
+    ) -> BoxFuture<'static, Result<String, String>> {
+        async move {
+            let launched = self.launches.launches.launch(input).await;
+            launched
+                .map(|launched| launched.thread_id)
+                .map_err(|error| error.to_string())
+        }
+        .boxed()
+    }
+
+    fn send(
+        self: Arc<Self>,
+        input: ThreadManagementSendInput,
+    ) -> BoxFuture<'static, Result<(), SendFailure>> {
+        async move {
+            let threads = self.runtime.threads.management();
+            let sent = threads.send_to_thread(&input).await;
+            sent.map(|_| ()).map_err(send_failure)
+        }
+        .boxed()
+    }
+}
+
 /// Leaves each live run its continuation and ends every agent. It runs once: Node asks for it
 /// while it still answers, and `main.rs` on every way out of ortresd.
 pub async fn stop() {
     let Some(threads) = RUNNING.get() else {
         return;
     };
+    SCHEDULED_TASKS.stop().await;
     // Held until the end, so that a second caller waits for the first.
     let mut work = threads.work.lock().await;
     if let Some(Work {
@@ -200,6 +250,7 @@ async fn start(granted: Granted) -> Result<(), String> {
     let hosts = Arc::new(thread_pull_requests::Hosts(definitions));
     let stores = RuntimeStores::open(sql.clone(), hosts, clock.clone(), batches);
 
+    let uploads = server.agents.paths.attachments_dir.clone();
     let mcp_sessions = make_mcp_sessions();
     let continuation_requests = server_provider_continuation_requests::layer();
     let (cwd, base_dir) = (
@@ -209,19 +260,23 @@ async fn start(granted: Granted) -> Result<(), String> {
     let attachments_dir = server.agents.paths.attachments_dir.clone();
     let provider_status_cache_dir = server.agents.paths.provider_status_cache_dir.clone();
     let legacy_subagent_thread_ids = server.agents.legacy_subagent_thread_ids.clone();
-    let process = agent_process_host();
+    let agent_scope = agent_scope::layer(&server.agents.paths.state_dir);
+    let mut process = agent_process_host();
+    process.agent_scope = Arc::clone(&agent_scope);
     let host_environment = process.environment.clone();
+    let claude_process = process.clone();
     let agents = ThreadAgents::new(ThreadAgentsInput {
         node: Arc::clone(&node),
         host: server.agents,
         mcp_sessions: mcp_sessions.clone(),
         continuation_requests: continuation_requests.clone(),
-        process,
+        process: process.clone(),
     });
     let codex = node_codex::make_adapter(NodeCodexInput {
         node: Arc::clone(&node),
         instances: INSTANCES.clone(),
         ports: Arc::clone(&services.ports),
+        agent_scope: Arc::clone(&agent_scope),
         native_events: agents.native_event_logger(),
         mcp_sessions: mcp_sessions.clone(),
         continuation_requests: continuation_requests.clone(),
@@ -231,12 +286,23 @@ async fn start(granted: Granted) -> Result<(), String> {
         attachments_dir: attachments_dir.clone(),
         provider_status_cache_dir: provider_status_cache_dir.into(),
     });
+    let claude = make_node_claude_adapter(NodeClaudeHost {
+        node: Arc::clone(&node),
+        process: claude_process,
+        mcp_sessions: mcp_sessions.clone(),
+        continuation_requests: continuation_requests.clone(),
+        base_dir: base_dir.clone(),
+        attachments_dir: attachments_dir.clone(),
+        native_events: agents.native_event_logger(),
+        ports: Arc::clone(&services.ports),
+    });
     let instances = NodeInstances::new(
         Arc::clone(&node),
         INSTANCES.clone(),
         HashMap::from([
             ("acpRegistry".to_owned(), agents.make_adapter()),
             ("codex".to_owned(), codex),
+            ("claudeAgent".to_owned(), claude),
         ]),
     );
     let workspace = workspace_ports(WorkspaceInputs {
@@ -282,9 +348,9 @@ async fn start(granted: Granted) -> Result<(), String> {
         get_provider_instance: instances.get_instance_snapshot(),
         provider_registry: Arc::new(instances.clone()),
         make_provider_auth: Box::new(move |_| auth),
-        installation_gate: Arc::new(InstallationGate(Arc::new(
-            provider_installation_gate::layer(),
-        ))),
+        installation_gate: Arc::new(InstallationGate(Arc::new(NodeInstallationGate(
+            Arc::clone(&node),
+        )))),
         usage_limit_reset_at: usage_limit_reset_at(Arc::clone(&node)),
         inference_servers: Arc::new(ModelServers),
         routes_alike,
@@ -298,10 +364,10 @@ async fn start(granted: Granted) -> Result<(), String> {
         }),
         output_schemas: Arc::new(JsonOutputSchemas),
         mcp_session_registry: credentials.clone(),
-        mcp_provider_sessions: mcp_sessions,
+        mcp_provider_sessions: mcp_sessions.clone(),
         active_mcp_threads: credentials,
         mcp_app_model_context: Arc::new(AppModelContext(sql.clone())),
-        agent_scope: Arc::new(AgentScope),
+        agent_scope,
         agent_profiles: Arc::new(AgentProfiles(profiles)),
         preview_agent_activity: Arc::new(AgentTurns(preview_agent_activity::layer())),
         host_resources: Arc::new(Memory(Arc::new(host_resources::make(HostResourcesInput {
@@ -341,6 +407,7 @@ async fn start(granted: Granted) -> Result<(), String> {
         cwd,
         worker_id: format!("orchestration-v2:ortresd:{}", std::process::id()),
     };
+    let provider_adapters = Arc::clone(&ports.provider_adapters);
     let runtime = layer(stores, ports).await;
     let runtime = runtime.map_err(|error| format!("The orchestrator did not start: {error}"))?;
     let (workers, recovered) = runtime.start().await.map_err(|error| error.to_string())?;
@@ -352,6 +419,8 @@ async fn start(granted: Granted) -> Result<(), String> {
     }
     let launches = NodeLaunches::new(&runtime, launch_ports, launch_providers, launch_node);
     let threads = runtime.threads.management();
+    let launcher = Arc::clone(&launches.launches);
+    let files = client_files::make(Arc::clone(&threads), launcher, uploads);
     let continuations = ProviderContinuationService::new(continuation_requests, threads, clock);
     let running = Arc::new(RunningThreads {
         runtime,
@@ -359,6 +428,10 @@ async fn start(granted: Granted) -> Result<(), String> {
         project_enrichment,
         launches,
         reactor_inputs,
+        mcp_sessions,
+        projects: workspace.projects,
+        provider_adapters,
+        files,
         work: Mutex::new(Some(Work {
             reactors: None,
             workers,

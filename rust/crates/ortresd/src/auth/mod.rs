@@ -1,3 +1,7 @@
+pub mod access_stream;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod access_stream_tests;
 pub mod environment_auth;
 pub mod environment_auth_policy;
 pub mod mtls_server;

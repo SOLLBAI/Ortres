@@ -385,6 +385,7 @@ fn router(
     let router = crate::preview::sessions_rpc::node_routes(router);
     let router = crate::provider_install::internal_routes(router);
     let router = crate::provider_sign_in::internal_routes(router);
+    let router = crate::provider_reset_credit::internal_routes(router);
     let router = project_clone_host::routes(router, &project_clone_host::PROJECT_CLONES);
     let router = pull_request_refreshes::routes(router, &pull_request_refreshes::REFRESHES);
     let router = review_guides::node_routes(router, &review_guides::REVIEW_GUIDES);

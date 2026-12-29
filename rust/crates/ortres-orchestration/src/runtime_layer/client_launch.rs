@@ -6,11 +6,14 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::ClientCommandError;
+use super::client_commands::claim_defect;
 use crate::thread_launch_service::{
-    CheckWorktreeBaseInput, ThreadLaunchFailure, ThreadLaunchInput, ThreadLaunchService,
+    CheckWorktreeBaseInput, ThreadLaunchInput, ThreadLaunchService,
 };
 use crate::thread_management_service::errors::encoded;
-use crate::thread_management_service::{ThreadManagementError, ThreadManagementFailure};
+use crate::thread_message_intake::{
+    ThreadLaunchFailure, ThreadMessageIntake, ThreadMessageIntakeError,
+};
 
 const FAILED: &str = "Failed to launch thread";
 
@@ -25,27 +28,31 @@ fn refused(launch: &Value, message: &str, cause: Value) -> ClientCommandError {
     }))
 }
 
-fn launch_refused(launch: &Value, failure: &ThreadLaunchFailure) -> ClientCommandError {
+fn launch_refused(launch: &Value, failure: ThreadMessageIntakeError) -> ClientCommandError {
     let message = failure.to_string();
     match failure {
-        ThreadLaunchFailure::Launch(error) => {
-            let cause = json!({ "name": "ThreadLaunchError", "message": message });
-            refused(launch, FAILED, encoded(cause, Some(&error.cause)))
+        ThreadMessageIntakeError::Claim(error) => refused(launch, &message, claim_defect(&error)),
+        ThreadMessageIntakeError::Launch(ThreadLaunchFailure::Launch { cause, .. }) => {
+            let error = json!({ "name": "ThreadLaunchError", "message": message });
+            refused(launch, FAILED, encoded(error, Some(&cause)))
         }
-        ThreadLaunchFailure::Management(ThreadManagementFailure::Management(
-            error @ ThreadManagementError::ProviderInstanceDisabled { .. },
-        )) => {
-            let cause = json!({ "name": error.tag(), "message": message });
-            refused(launch, &message, cause)
+        ThreadMessageIntakeError::Launch(ThreadLaunchFailure::ProviderInstanceDisabled(_)) => {
+            let name = "ThreadManagementProviderInstanceDisabledError";
+            refused(
+                launch,
+                &message,
+                json!({ "name": name, "message": message }),
+            )
         }
-        // `launch` in Node has no such error.
-        ThreadLaunchFailure::Management(_) => ClientCommandError::Defect(message),
+        ThreadMessageIntakeError::MissingScope(scope) => ClientCommandError::MissingScope(scope),
+        ThreadMessageIntakeError::Dispatch(_) => ClientCommandError::Defect(message),
     }
 }
 
 /// Answers an `OrchestrationV2ThreadLaunchResult`. The caller checks the scopes, and lets it end
 /// once it has begun.
 pub async fn launch_for_client(
+    intake: &ThreadMessageIntake,
     launches: &ThreadLaunchService,
     mut launch: Value,
 ) -> Result<Value, ClientCommandError> {
@@ -54,16 +61,19 @@ pub async fn launch_for_client(
         launch["creationSource"] = json!("web");
     }
     let invalid = || ClientCommandError::Defect("Invalid launch input.".to_owned());
-    let input = ThreadLaunchInput::read(&launch).ok_or_else(invalid)?;
+    ThreadLaunchInput::read(&launch).ok_or_else(invalid)?;
     let base = CheckWorktreeBaseInput::deserialize(&launch).map_err(|_| invalid())?;
     if let Err(error) = launches.check_worktree_base(&base).await {
         let message = error.to_string();
         let cause = json!({ "name": error.tag(), "message": message });
         return Err(refused(&launch, &message, cause));
     }
-    let launched = launches.launch(input).await;
-    let launched = launched.map_err(|failure| launch_refused(&launch, &failure))?;
-    let mut result = launched.to_receipt();
+    let launched = intake.launch_thread(&launch).await;
+    let launched = launched.map_err(|failure| launch_refused(&launch, failure))?;
+    let mut result = json!({ "threadId": launched.thread_id, "resumed": launched.resumed });
+    if let Some(sequence) = launched.sequence {
+        result["sequence"] = json!(sequence);
+    }
     let projection = launched.projection;
     // Without a wire form it goes out as it is stored.
     let wire = project_thread_projection_for_wire_by_value(&projection);

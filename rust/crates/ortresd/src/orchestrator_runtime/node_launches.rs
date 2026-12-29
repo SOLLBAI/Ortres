@@ -36,7 +36,7 @@ use crate::orchestrator_host_ports::launch::{
 const STOP_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub struct NodeLaunches {
-    pub launches: ThreadLaunchService,
+    pub launches: Arc<ThreadLaunchService>,
     pub setups: WorktreeSetupTracker,
 }
 
@@ -82,7 +82,10 @@ impl NodeLaunches {
             clock: Arc::clone(&stores.clock),
             is_git_clone_progress_line,
         });
-        Self { launches, setups }
+        Self {
+            launches: Arc::new(launches),
+            setups,
+        }
     }
 
     /// Ends the preparations, before what their clean-up writes to stops.

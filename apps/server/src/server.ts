@@ -154,16 +154,18 @@ import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as OrtresdAcpManagement from "./ortresd/OrtresdAcpManagement.ts";
 import * as OrtresdAcpRegistry from "./ortresd/OrtresdAcpRegistry.ts";
-import * as OrtresdAcpSessions from "./ortresd/OrtresdAcpSessions.ts";
 import * as OrtresdBackgroundPolicy from "./ortresd/OrtresdBackgroundPolicy.ts";
 import * as OrtresdCheckoutGuard from "./ortresd/OrtresdCheckoutGuard.ts";
 import * as OrtresdDatabaseStorage from "./ortresd/OrtresdDatabaseStorage.ts";
 import * as OrtresdDevices from "./ortresd/OrtresdDevices.ts";
 import * as OrtresdDispatch from "./ortresd/OrtresdDispatch.ts";
+import * as OrtresdClaudeInstances from "./ortresd/OrtresdClaudeInstances.ts";
 import * as OrtresdCodexInstances from "./ortresd/OrtresdCodexInstances.ts";
 import * as OrtresdInstallation from "./ortresd/OrtresdInstallation.ts";
+import * as OrtresdResetCredits from "./ortresd/OrtresdResetCredits.ts";
 import * as OrtresdInference from "./ortresd/OrtresdInference.ts";
 import * as OrtresdLocalEngines from "./ortresd/OrtresdLocalEngines.ts";
+import * as OrtresdMcpSessions from "./ortresd/OrtresdMcpSessions.ts";
 import * as OrtresdInstallOwner from "./ortresd/OrtresdInstallOwner.ts";
 import * as OrtresdOrchestration from "./ortresd/OrtresdOrchestration.ts";
 import * as OrtresdPortDiscovery from "./ortresd/OrtresdPortDiscovery.ts";
@@ -663,8 +665,10 @@ const layerVcs = Layer.empty.pipe(
     Layer.mergeAll(
       OrtresdAcpManagement.layer,
       OrtresdAcpRegistry.layer,
+      OrtresdClaudeInstances.layer,
       OrtresdCodexInstances.layer,
       OrtresdInstallation.layer,
+      OrtresdResetCredits.layer,
       OrtresdSecrets.layer,
     ),
   ),
@@ -901,7 +905,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   // Gives ortresd the project work around its clones and publishes.
   OrtresdProjectClones.layerRegister,
   // Gives ortresd the commands it has this server dispatch.
-  OrtresdDispatch.layerRegister,
+  OrtresdDispatch.layerRegister.pipe(Layer.provide(layerPullRequestService)),
   // Gives ortresd the credentials of the threads it runs.
   OrtresdThreadCredentials.layerRegister,
   // Gives ortresd the catalog that starts the ACP agents of its threads.
@@ -915,8 +919,12 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   // Gives ortresd the restore of a thread's missing worktree, for the terminals it opens.
   OrtresdTerminals.layerRegister,
   ProviderInstallation.layer,
-  // Gives ortresd what its Codex adapter needs of the provider instances here.
-  OrtresdCodexInstances.layerRegister,
+  // Give ortresd what its Claude and Codex adapters need of the provider instances here.
+  Layer.mergeAll(
+    OrtresdClaudeInstances.layerRegister,
+    OrtresdCodexInstances.layerRegister,
+    OrtresdResetCredits.layerRegister,
+  ),
   // Gives ortresd the checks, holds and refreshes around its runtime installs.
   OrtresdInstallation.layerRegister.pipe(Layer.provide(ProviderInstallation.layer)),
   ReplayMarkers.layer,
@@ -1014,8 +1022,9 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
       layerProviderEventLoggers,
       ModelManifest.layerModelCatalog.pipe(Layer.provideMerge(ModelManifest.layer)),
       ResetCreditCoordinator.layer,
+      OrtresdResetCredits.layerClaims,
       ProviderLatestVersions.layer,
-      OrtresdAcpSessions.layerMcpProviderSessions,
+      OrtresdMcpSessions.layer,
       OrtresdProviderAuth.layerFromEnvironment,
     ),
   ),

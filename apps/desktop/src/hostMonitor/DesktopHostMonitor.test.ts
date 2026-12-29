@@ -26,6 +26,7 @@ import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
 const layerHistory = Layer.succeed(DesktopRendererHistory.DesktopRendererHistory, {
   register: () => Effect.void,
   recordMetrics: () => Effect.void,
+  surfacesByPid: Effect.succeed(new Map()),
   shutdown: Effect.void,
 });
 
@@ -294,6 +295,13 @@ describe("DesktopRendererHistory", () => {
             surface: "preview",
             tabId: "preview-tab",
           });
+          assert.deepStrictEqual(
+            [...(yield* history.surfacesByPid)],
+            [
+              [7_001, "main"],
+              [7_002, "preview"],
+            ],
+          );
           const sampled = yield* Deferred.make<Record>();
           milestone = {
             matches: (row) => row.event === "sample" && row.webContentsId === 2,

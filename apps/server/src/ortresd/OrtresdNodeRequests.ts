@@ -31,6 +31,7 @@ import * as OrtresdDatabaseStorage from "./OrtresdDatabaseStorage.ts";
 import * as OrtresdDevices from "./OrtresdDevices.ts";
 import * as OrtresdDispatch from "./OrtresdDispatch.ts";
 import * as OrtresdGitHubAppTokens from "./OrtresdGitHubAppTokens.ts";
+import * as OrtresdClaudeInstances from "./OrtresdClaudeInstances.ts";
 import * as OrtresdCodexInstances from "./OrtresdCodexInstances.ts";
 import * as OrtresdHostFeeds from "./OrtresdHostFeeds.ts";
 import * as OrtresdInstallation from "./OrtresdInstallation.ts";
@@ -45,9 +46,11 @@ import * as OrtresdPreviews from "./OrtresdPreviews.ts";
 import * as OrtresdProjectClones from "./OrtresdProjectClones.ts";
 import * as OrtresdProviderInstances from "./OrtresdProviderInstances.ts";
 import * as OrtresdPullRequests from "./OrtresdPullRequests.ts";
+import * as OrtresdResetCredits from "./OrtresdResetCredits.ts";
 import * as OrtresdReviewGuides from "./OrtresdReviewGuides.ts";
 import * as OrtresdSecrets from "./OrtresdSecrets.ts";
 import * as OrtresdSourceControlDiscovery from "./OrtresdSourceControlDiscovery.ts";
+import * as OrtresdStackedActions from "./OrtresdStackedActions.ts";
 import * as OrtresdStorageCleanup from "./OrtresdStorageCleanup.ts";
 import * as OrtresdScheduledTasks from "./OrtresdScheduledTasks.ts";
 import * as OrtresdTerminals from "./OrtresdTerminals.ts";
@@ -85,10 +88,18 @@ const UNBOUNDED_TAGS: ReadonlySet<string> = new Set([
   "reviewGuideWrite",
   "orchestrationTitle",
   "orchestrationBranchName",
+  "stackedActionPullRequestText",
+  "stackedActionCommitText",
   // It stops the agents that ortresd runs, which can take longer.
   "orchestrationPromptCommand",
+  // It re-reads the limits until they are fresh.
+  "providerResetCreditConfirm",
   // A probe may first install the agent.
   "orchestrationProviderRefresh",
+  // It waits for a running update.
+  "providerExecutionHold",
+  // It waits up to two minutes for the first probe.
+  "orchestrationClaudeModels",
   // It may first install the agent.
   "orchestrationAgentResolve",
   // A user is reading what the page asks for; it ends when its operation closes.
@@ -119,6 +130,10 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "acpManagementUrlAuth",
   "providerInstallHoldRenew",
   "providerInstallHoldRelease",
+  // It waits for an update, and what the update waits for must still be answered.
+  "providerExecutionHold",
+  "providerExecutionHoldRenew",
+  "providerExecutionHoldRelease",
   // They wait for nothing, and a user is waiting for them to stop a server.
   "previewServerState",
   "previewCommandStop",
@@ -146,10 +161,14 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "reviewGuideWrite",
   "orchestrationTitle",
   "orchestrationBranchName",
+  "stackedActionPullRequestText",
+  "stackedActionCommitText",
   // A link request waits for these, and they wait for no other request of ortresd's.
   "peerLinksEnabled",
   "peerLinkProbeFailure",
   // Opening and closing a session waits for them, and they wait for nothing of ortresd's.
+  "orchestrationClaude",
+  "orchestrationClaudeModels",
   "orchestrationCodex",
   "orchestrationCredentials",
   "orchestrationSettings",
@@ -157,6 +176,7 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   // They wait for ortresd or for an agent.
   "orchestrationPromptCommand",
   "orchestrationProviderRefresh",
+  "providerResetCreditConfirm",
   // A sweep makes many at once, which must not keep a user's request waiting. They wait for no
   // other request of ortresd's.
   "orchestrationPullRequestRead",
@@ -393,8 +413,10 @@ export const layer = Layer.effectDiscard(
     OrtresdWorkflowCheck.makeHandlers,
     OrtresdAcpRegistry.makeHandlers,
     OrtresdAcpManagement.makeHandlers,
+    OrtresdClaudeInstances.makeHandlers,
     OrtresdCodexInstances.makeHandlers,
     OrtresdInstallation.makeHandlers,
+    OrtresdResetCredits.makeHandlers,
     OrtresdGitHubAppTokens.makeHandlers,
     OrtresdProjectClones.makeHandlers,
     OrtresdPullRequests.makeHandlers,
@@ -420,6 +442,7 @@ export const layer = Layer.effectDiscard(
     OrtresdThreadAgents.makeHandlers,
     OrtresdThreadCleanup.makeHandlers,
     OrtresdThreadCredentials.makeHandlers,
+    OrtresdStackedActions.makeHandlers,
     OrtresdThreadTitles.makeHandlers,
     OrtresdProviderInstances.makeHandlers,
     OrtresdTriage.makeHandlers,

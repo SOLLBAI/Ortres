@@ -22,7 +22,7 @@ async fn soon<T>(task: impl Future<Output = T>) -> T {
         .expect("the answer comes in time")
 }
 
-/// An agent that opens one session and then ignores the end of its input.
+/// An agent that starts a job, opens one session and then ignores the end of its input.
 fn write_agent(folder: &Path) -> Value {
     let reply = |index: u64, result: Value| json!({ "jsonrpc": "2.0", "id": FIRST_REQUEST_ID + index, "result": result });
     let replies = [
@@ -32,14 +32,17 @@ fn write_agent(folder: &Path) -> Value {
         ),
         reply(1, json!({ "sessionId": "native-session" })),
     ];
-    let pid = folder.join("pid");
+    let (pid, job) = (folder.join("pid"), folder.join("job"));
     let (command, script) = if cfg!(windows) {
         let replies = replies.map(|reply| format!("{reply}\n"));
         let script = format!(
-            "require('fs').writeFileSync({}, String(process.pid));
+            "const job = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {{}}, 1000)'], {{ stdio: 'ignore' }});
+require('fs').writeFileSync({}, String(job.pid));
+require('fs').writeFileSync({}, String(process.pid));
 const replies = {};
 require('readline').createInterface({{ input: process.stdin }}).on('line', () => process.stdout.write(replies.shift() ?? ''));
 setInterval(() => {{}}, 1000);",
+            json!(job),
             json!(pid),
             json!(replies),
         );
@@ -47,7 +50,8 @@ setInterval(() => {{}}, 1000);",
     } else {
         let [first, second] = replies;
         let script = format!(
-            "trap '' HUP PIPE\necho $$ > '{}'\nread -r line; printf '%s\\n' '{first}'\nread -r line; printf '%s\\n' '{second}'\nexec sleep 600\n",
+            "trap '' HUP PIPE\nsleep 600 </dev/null >/dev/null 2>&1 &\necho $! > '{}'\necho $$ > '{}'\nread -r line; printf '%s\\n' '{first}'\nread -r line; printf '%s\\n' '{second}'\nexec sleep 600\n",
+            job.display(),
             pid.display()
         );
         ("sh", script)
@@ -111,8 +115,9 @@ async fn start_ortresd() -> (Child, Client) {
     (ortresd, client)
 }
 
-/// Opens a session and gives the pid of its agent. The connection lasts as long as the stream.
-async fn open_session(client: &Client, folder: &Path) -> (Subscription, Pid) {
+/// Opens a session and gives the pids of its agent and of the job that this one started. The
+/// connection lasts as long as the stream.
+async fn open_session(client: &Client, folder: &Path) -> (Subscription, [Pid; 2]) {
     let agent = write_agent(folder);
     let mut asked = client.subscribe(
         "internal.acpRegistry.connect",
@@ -161,22 +166,38 @@ async fn open_session(client: &Client, folder: &Path) -> (Subscription, Pid) {
     };
     let (opened, _) = soon(future::join(opening, resolving)).await;
     assert_eq!(opened.unwrap()["providerSessionId"], "session");
-    let pid = std::fs::read_to_string(folder.join("pid")).unwrap();
-    (asked, pid.trim().parse().unwrap())
+    let pids = ["pid", "job"].map(|name| {
+        let pid = std::fs::read_to_string(folder.join(name)).unwrap();
+        pid.trim().parse().unwrap()
+    });
+    (asked, pids)
 }
 
 #[tokio::test]
 async fn an_agent_that_ignores_the_end_of_its_input_ends_with_a_killed_ortresd() {
     let folder = tempfile::tempdir().unwrap();
     let (mut ortresd, client) = start_ortresd().await;
-    let (_asked, agent) = open_session(&client, folder.path()).await;
-    assert!(is_running(agent));
+    let (_asked, pids) = open_session(&client, folder.path()).await;
+    assert!(pids.into_iter().all(is_running));
+    let mut other = Command::new(if cfg!(windows) { "node" } else { "sh" })
+        .args(if cfg!(windows) {
+            ["-e", "setInterval(() => {}, 1000)"]
+        } else {
+            ["-c", "exec sleep 600"]
+        })
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
     soon(ortresd.kill()).await.unwrap();
-    let stopped = tokio::time::timeout(Duration::from_secs(5), ended(agent)).await;
-    if stopped.is_err() {
+    let ending = future::join_all(pids.map(ended));
+    if tokio::time::timeout(Duration::from_secs(5), ending)
+        .await
+        .is_err()
+    {
         let mut system = System::new();
-        system.refresh_processes(ProcessesToUpdate::Some(&[agent]), true);
-        system.process(agent).map(sysinfo::Process::kill);
-        panic!("the agent outlived ortresd");
+        system.refresh_processes(ProcessesToUpdate::Some(&pids), true);
+        let left = pids.map(|pid| system.process(pid).map(sysinfo::Process::kill));
+        panic!("the agent or its job outlived ortresd: {left:?}");
     }
+    assert!(other.try_wait().unwrap().is_none());
 }

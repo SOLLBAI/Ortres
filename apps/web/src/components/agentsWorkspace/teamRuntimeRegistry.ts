@@ -1,9 +1,14 @@
+import { PAGE_DATA_IDLE_TTL_MS } from "@ortres/client-runtime/state/thread-retention";
+
 import type { useAgentsWorkspace } from "./useAgentsWorkspace";
 
 export type TeamWorkspace = ReturnType<typeof useAgentsWorkspace>;
 
-/** How long a project's runtime outlives its last work and its last viewer. */
-export const TEAM_RUNTIME_IDLE_MS = 2 * 60_000;
+/**
+ * How long a project's runtime outlives its last work and its last viewer. It holds the team's
+ * snapshot, so a quick return to the Agents page needs no server read.
+ */
+export const TEAM_RUNTIME_IDLE_MS = PAGE_DATA_IDLE_TTL_MS;
 
 interface Entry {
   readonly key: string;
@@ -23,6 +28,8 @@ export interface TeamRuntimeRegistry {
   setActive(key: string, active: boolean): void;
   setOpenConversation(key: string, conversationId: string | null): void;
   publish(key: string, workspace: TeamWorkspace): void;
+  /** Unmount now every runtime that is only waiting out its idle time; returns how many. */
+  evictIdle(): number;
   mountedKeys(): ReadonlyArray<string>;
   workspace(key: string): TeamWorkspace | null;
   openConversation(key: string): string | null;
@@ -75,6 +82,18 @@ export function createTeamRuntimeRegistry(idleMs = TEAM_RUNTIME_IDLE_MS): TeamRu
   };
 
   return {
+    evictIdle() {
+      let evicted = 0;
+      for (const entry of entries.values()) {
+        // Until its copy has loaded, a runtime cannot know whether it has work.
+        if (entry.viewers > 0 || entry.active || entry.workspace?.localReady !== true) continue;
+        if (entry.idleTimer !== null) clearTimeout(entry.idleTimer);
+        entries.delete(entry.key);
+        evicted += 1;
+      }
+      if (evicted > 0) changeKeys();
+      return evicted;
+    },
     retain(key) {
       const entry = ensure(key);
       entry.viewers += 1;

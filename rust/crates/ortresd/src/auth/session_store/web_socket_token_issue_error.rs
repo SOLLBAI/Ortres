@@ -245,7 +245,7 @@ pub(super) fn to_client_record(client: &Value) -> AuthSessionClientMetadataRecor
     }
 }
 
-pub(super) fn to_auth_client_session(row: AuthSessionRecord, connected: bool) -> AuthClientSession {
+pub(crate) fn to_auth_client_session(row: AuthSessionRecord, connected: bool) -> AuthClientSession {
     AuthClientSession {
         client: to_client_metadata(&row.client),
         session_id: row.session_id,

@@ -1,11 +1,14 @@
 import { assert, it } from "@effect/vitest";
 import { ProviderInstanceId, ProviderSetupError } from "@ortres/contracts";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Semaphore from "effect/Semaphore";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as OrtresdInstallation from "./OrtresdInstallation.ts";
 import * as OrtresdInstallOwner from "./OrtresdInstallOwner.ts";
@@ -20,6 +23,7 @@ const makeInstallation = () => {
         Effect.fail(new ProviderSetupError({ instanceId, operation, detail: "Not managed." })),
       changed: (driver, installed) =>
         Effect.sync(() => void changes.push(`${driver}:${installed}`)),
+      execute: (_instanceId, effect) => effect,
       whileHeld: (_driver, use) => gate.withPermit(use(["/managed/1.0.0"])),
     }),
   );
@@ -54,6 +58,55 @@ it.effect("a hold that is not renewed lapses and frees the gate", () => {
     assert.strictEqual(yield* installation.acquire, "acquired");
   }).pipe(Effect.provide(OrtresdInstallation.layer));
 });
+
+const registerGate = Effect.gen(function* () {
+  const registry = yield* OrtresdInstallation.OrtresdInstallation;
+  const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+  yield* registry.register({
+    execute: gate.execute,
+    plan: () => Effect.die("unused"),
+    changed: () => Effect.die("unused"),
+    whileHeld: () => Effect.die("unused"),
+  });
+  return { gate, handlers: yield* OrtresdInstallation.makeHandlers };
+});
+const layerGate = Layer.merge(OrtresdInstallation.layer, ProviderInstallationGate.layer);
+const claude = ProviderInstanceId.make("claudeAgent");
+
+it.effect("an update waits for a session that ortresd starts, and only for its instance", () =>
+  Effect.gen(function* () {
+    const { gate, handlers } = yield* registerGate;
+    const other = ProviderInstanceId.make("other");
+    yield* handlers.providerExecutionHold({ leaseId: "a", providerInstanceId: claude });
+    assert.strictEqual(yield* gate.update([other], Effect.succeed("updated")), "updated");
+    const update = yield* Effect.forkChild(gate.update([claude], Effect.succeed("updated")));
+    yield* Effect.yieldNow;
+    assert.isUndefined(update.pollUnsafe());
+    yield* handlers.providerExecutionHoldRelease({ leaseId: "a" });
+    assert.strictEqual(yield* Fiber.join(update), "updated");
+  }).pipe(Effect.provide(layerGate)),
+);
+
+it.effect("a session waits for a running update past the usual time for a lease", () =>
+  Effect.gen(function* () {
+    const { gate, handlers } = yield* registerGate;
+    const finish = yield* Deferred.make<void>();
+    const update = yield* Effect.forkChild(gate.update([claude], Deferred.await(finish)));
+    yield* Effect.yieldNow;
+    const hold = yield* Effect.forkChild(
+      handlers.providerExecutionHold({ leaseId: "a", providerInstanceId: claude }),
+    );
+    yield* TestClock.adjust("5 minutes");
+    assert.isUndefined(hold.pollUnsafe());
+    assert.isUndefined(update.pollUnsafe());
+    yield* Deferred.succeed(finish, undefined);
+    yield* Fiber.join(hold);
+    assert.isTrue(yield* handlers.providerExecutionHoldRenew({ leaseId: "a" }));
+    // An ortresd that ended gives nothing back.
+    yield* TestClock.adjust(OrtresdWriteLeases.LEASE_TTL);
+    assert.strictEqual(yield* gate.update([claude], Effect.succeed("updated")), "updated");
+  }).pipe(Effect.provide(layerGate)),
+);
 
 it.effect("answers a refused plan with the encoded error, and takes up a change", () => {
   const installation = makeInstallation();

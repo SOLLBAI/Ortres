@@ -40,6 +40,39 @@ export type ProviderWorkspaceSnapshot = ServerProvider &
     readonly workspaceModelsPending?: boolean;
   };
 
+/**
+ * What it takes to send one reset credit claim, for a claim another process sends. Never logged:
+ * a Codex environment can hold secrets.
+ */
+export type ResetCreditClaim =
+  | {
+      readonly driver: "claudeAgent";
+      /** Claims on one login are serialised and share an idempotency key. */
+      readonly accountKey: string;
+      readonly configDir: string;
+      readonly accountConfigPath: string;
+      readonly version: string;
+      readonly grantId: string;
+    }
+  | {
+      readonly driver: "codex";
+      readonly accountKey: string;
+      readonly binaryPath: string;
+      readonly homePath: string;
+      readonly launchArgs: string;
+      readonly environment: Readonly<Record<string, string>>;
+    };
+
+/** The parts of `consumeResetCredit` around the claim. */
+export interface ProviderResetCredit {
+  /** Null when there is no credit to redeem. */
+  readonly claim: (creditId: string | undefined) => Effect.Effect<ResetCreditClaim | null>;
+  /** Re-reads the limits after the claim was answered. */
+  readonly confirm: (
+    outcome: ProviderConsumeResetCreditOutcome,
+  ) => Effect.Effect<void, ProviderDriverError>;
+}
+
 export interface ProviderInstance {
   readonly instanceId: ProviderInstanceId;
   readonly driverKind: ProviderDriverKind;
@@ -63,6 +96,7 @@ export interface ProviderInstance {
   readonly consumeResetCredit?: (
     creditId: string | undefined,
   ) => Effect.Effect<ProviderConsumeResetCreditOutcome, ProviderDriverError>;
+  readonly resetCredit?: ProviderResetCredit;
   readonly orchestrationAdapter: ProviderAdapter.ProviderAdapterV2["Service"];
   readonly textGeneration: ProviderTextGeneration;
   readonly auth?: ProviderAuthController;
@@ -82,6 +116,22 @@ export interface ProviderInstance {
     ProviderSetupError,
     Scope.Scope
   >;
+  /** What the Claude sessions that ortresd runs share with this instance's status checks. */
+  readonly claudeSessions?: {
+    /** The driver's model catalog, and the model whose weekly limit overage usage counts on. */
+    readonly catalog: Effect.Effect<{
+      readonly models: ReadonlyArray<unknown>;
+      readonly overageIncluded: string | undefined;
+    }>;
+    /** The model ids Claude Code reported, where they hold in `cwd`. */
+    readonly reportedModels: (
+      cwd: string | null,
+    ) => Effect.Effect<
+      ReadonlyArray<{ readonly value: string; readonly resolvedModel?: string | undefined }>
+    >;
+    /** A session started in `cwd`, so its workspace may have changed. */
+    readonly started: (cwd: string) => Effect.Effect<void>;
+  };
   /** What the driver made it from, for ortresd to run its sessions. It can hold secrets. */
   readonly launch?: Pick<
     ProviderDriverCreateInput<unknown>,

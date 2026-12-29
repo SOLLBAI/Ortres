@@ -19,9 +19,9 @@ use crate::source_control::source_control_services;
 
 const TAGS: [&str; 6] = [START, CANCEL, RETRY, DISCARD, GET, SUBSCRIBE];
 
-struct Fixture {
+pub(crate) struct Fixture {
     temp: tempfile::TempDir,
-    clones: &'static ProjectClones,
+    pub(crate) clones: &'static ProjectClones,
     node: FakeNode,
 }
 
@@ -48,7 +48,7 @@ fn node() -> FakeNode {
 }
 
 impl Fixture {
-    fn undecided() -> Self {
+    pub(crate) fn undecided() -> Self {
         Self {
             temp: tempfile::tempdir().unwrap(),
             clones: Box::leak(Box::new(ProjectClones::new())),
@@ -56,7 +56,7 @@ impl Fixture {
         }
     }
 
-    async fn here() -> Self {
+    pub(crate) async fn here() -> Self {
         let fixture = Self::undecided();
         let folder = fixture.temp.path();
         let path = folder.to_string_lossy().into_owned();
@@ -73,7 +73,7 @@ impl Fixture {
         fixture
     }
 
-    fn path(&self, name: &str) -> String {
+    pub(crate) fn path(&self, name: &str) -> String {
         self.temp.path().join(name).to_string_lossy().into_owned()
     }
 
@@ -82,8 +82,23 @@ impl Fixture {
         Session::new(Arc::new(router), Vec::new())
     }
 
+    /// A bare repository with one file in one commit.
+    pub(crate) fn bare_repository(&self, name: &str) {
+        let (work, bare) = (self.path("work"), self.path(name));
+        source_repository(&work);
+        std::fs::write(Path::new(&work).join("a.txt"), "one\n").unwrap();
+        for args in [
+            &["-C", &work, "add", "."][..],
+            &["-C", &work, "commit", "-q", "-m", "x"],
+            &["clone", "-q", "--bare", &work, &bare],
+        ] {
+            let status = std::process::Command::new("git").args(args).status();
+            assert!(status.unwrap().success(), "git {args:?}");
+        }
+    }
+
     /// A client with every scope the four methods ask for.
-    fn client(&self) -> Session {
+    pub(crate) fn client(&self) -> Session {
         let scopes = METHODS.iter().map(|(_, scope)| (*scope).to_owned());
         let scopes = Arc::new(scopes.collect());
         let state = self.clones.serving().unwrap();
@@ -163,7 +178,7 @@ fn deferred() -> Vec<CauseReason> {
 }
 
 /// A git server on this machine that takes the connection and never answers.
-async fn silent_host() -> (tokio::net::TcpListener, String) {
+pub(crate) async fn silent_host() -> (tokio::net::TcpListener, String) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let remote = format!("git://{}/repository", listener.local_addr().unwrap());
     (listener, remote)
@@ -389,18 +404,7 @@ async fn answers_clients_as_node_did() {
     let fixture = Fixture::here().await;
     let root = fixture.path("");
     let root = root.trim_end_matches(['/', '\\']);
-    let work = fixture.path("work");
-    source_repository(&work);
-    std::fs::write(Path::new(&work).join("a.txt"), "one\n").unwrap();
-    let bare = fixture.path("files/owner/ok.git");
-    for args in [
-        &["-C", &work, "add", "."][..],
-        &["-C", &work, "commit", "-q", "-m", "x"],
-        &["clone", "-q", "--bare", &work, &bare],
-    ] {
-        let status = std::process::Command::new("git").args(args).status();
-        assert!(status.unwrap().success(), "git {args:?}");
-    }
+    fixture.bare_repository("files/owner/ok.git");
     let (listener, remote) = silent_host().await;
     let port = listener.local_addr().unwrap().port().to_string();
     let place = |payload: &Value| {

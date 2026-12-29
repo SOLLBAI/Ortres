@@ -628,3 +628,32 @@ describe("team workflow lock", () => {
     expect(onDesignWorkflow).toHaveBeenCalledTimes(1);
   });
 });
+
+it("puts the member who waits for the user first, with role and status before the model", async () => {
+  const members = [
+    createAgent({ name: "Alex", role: "Writer" }),
+    { ...createAgent({ name: "Sam", role: "Reviewer" }), status: "failed" as const },
+    createAgent({ name: "Robin", role: "Member" }),
+  ];
+  await using screen = await render(
+    <TeamOverview
+      group={group}
+      agent={null}
+      members={members}
+      leader={null}
+      tasks={[]}
+      events={[]}
+      providerOptions={[]}
+      waitingAgentIds={new Set([members[2]!.id])}
+      onOpenAgent={onOpenAgent}
+      onClose={() => {}}
+      onUpdateAgent={() => {}}
+    />,
+  );
+  await expect.element(screen.getByText("Waiting for you")).toBeVisible();
+  const text = screen.container.textContent ?? "";
+  expect(text.indexOf("Robin")).toBeLessThan(text.indexOf("Sam"));
+  expect(text.indexOf("Sam")).toBeLessThan(text.indexOf("Alex"));
+  expect(text).toContain("StuckReviewer");
+  expect(text).not.toContain("Waiting for youMember");
+});

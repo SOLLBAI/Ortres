@@ -13,7 +13,7 @@ use futures::future::{BoxFuture, join_all};
 use reqwest::Url;
 use serde::Serialize;
 use serde_json::Value;
-use tokio::sync::{Mutex, oneshot, watch};
+use tokio::sync::{Mutex, Notify, oneshot, watch};
 use tokio::task::AbortHandle;
 
 use crate::antigravity_auth_support::rule_copies_json::{
@@ -447,6 +447,8 @@ struct Inner<Runtime> {
     snapshot: watch::Sender<AuthSnapshot>,
     closed: watch::Sender<bool>,
     processes: OwnedProcesses,
+    /// Told whenever a sign-in or sign-out is over, its processes included.
+    freed: Notify,
 }
 
 /// `AntigravityAuth`, made by `makeAntigravityAuth`.
@@ -486,6 +488,7 @@ pub fn make_antigravity_auth<Runtime: AntigravityAuthRuntime>(
         snapshot: watch::Sender::new(snapshot),
         closed: watch::Sender::new(false),
         processes: OwnedProcesses::default(),
+        freed: Notify::new(),
     }))
 }
 
@@ -557,6 +560,25 @@ impl<Runtime: AntigravityAuthRuntime> AntigravityAuth<Runtime> {
         .await;
     }
 
+    /// Whether no sign-in or sign-out runs.
+    pub async fn is_idle(&self) -> bool {
+        let operation = self.0.lock.lock().await.operation;
+        matches!(operation, AuthOperation::Idle | AuthOperation::Closed)
+    }
+
+    /// Waits for `is_idle`.
+    pub async fn until_idle(&self) {
+        loop {
+            let mut freed = std::pin::pin!(self.0.freed.notified());
+            // Before the look, so an end between the two is not missed.
+            freed.as_mut().enable();
+            if self.is_idle().await {
+                return;
+            }
+            freed.await;
+        }
+    }
+
     /// `withProcess`. Dropping the future interrupts `task`.
     pub async fn with_process<A, E, Task>(
         &self,
@@ -619,6 +641,7 @@ impl<Runtime: AntigravityAuthRuntime> AntigravityAuth<Runtime> {
             return;
         };
         control.operation = AuthOperation::Idle;
+        self.0.freed.notify_waiters();
         flow.pending = None;
         let (phase, message) = match result {
             Ok(()) if uses_browser => (
@@ -870,6 +893,7 @@ impl<Runtime: AntigravityAuthRuntime> AntigravityAuth<Runtime> {
             let mut control = auth.0.lock.lock().await;
             if control.operation == AuthOperation::Cancel {
                 control.operation = AuthOperation::Idle;
+                auth.0.freed.notify_waiters();
             }
             Some(flow.state)
         });

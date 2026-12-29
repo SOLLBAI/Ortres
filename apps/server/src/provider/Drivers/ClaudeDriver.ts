@@ -1,4 +1,8 @@
-import { ClaudeSettings, ProviderDriverKind } from "@ortres/contracts";
+import {
+  ClaudeSettings,
+  ProviderDriverKind,
+  type ProviderConsumeResetCreditOutcome,
+} from "@ortres/contracts";
 import * as Cache from "effect/Cache";
 import type * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
@@ -6,6 +10,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -30,6 +35,7 @@ import { makeClaudeScopedLimitNames } from "../claudeUsageLimits.ts";
 import * as ClaudeResetCredits from "../claudeResetCredits.ts";
 import { providerWorkspaceIdDigest } from "../providerWorkspaceId.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
+import * as OrtresdResetCredits from "../../ortresd/OrtresdResetCredits.ts";
 import {
   checkClaudeProviderStatus,
   makePendingClaudeProvider,
@@ -177,6 +183,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     // Retain reports until the registry subscribes; end its listener on teardown.
     const workspaceRescans = yield* Queue.unbounded<string, Cause.Done>();
     yield* Effect.addFinalizer(() => Queue.end(workspaceRescans));
+    const sessionStarted = (cwd: string) => Queue.offer(workspaceRescans, cwd).pipe(Effect.asVoid);
     const orchestrationAdapter = yield* createClaudeAdapterV2(
       {
         instanceId,
@@ -189,7 +196,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       {
         scopedLimitNames,
         onUsageLimits: (update) => snapshot.applyUsageLimits(update),
-        onSessionInit: (cwd) => Queue.offer(workspaceRescans, cwd).pipe(Effect.asVoid),
+        onSessionInit: sessionStarted,
         modelCatalog,
         routeModelCatalog: modelRoutes.route,
       },
@@ -357,69 +364,93 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     // Same rules as Codex: serialised on the config directory that holds the
     // login, one request id kept until Claude answers (a cooldown or rate
     // limit is an answer), then a re-probe.
+    const ortresdClaims = yield* OrtresdResetCredits.OrtresdResetCreditClaims;
+    const claimResetCredit = Effect.fn("ClaudeDriver.claimResetCredit")(function* (
+      creditId: string | undefined,
+    ) {
+      const current = yield* snapshot.getSnapshot;
+      const credits = current.usageLimits?.resetCredits;
+      const grantId =
+        creditId === undefined
+          ? credits?.nextCreditId
+          : credits?.options?.some((option) => option.creditId === creditId)
+            ? creditId
+            : undefined;
+      if (!grantId || !current.version) return null;
+      return {
+        driver: "claudeAgent",
+        accountKey: configDir,
+        configDir,
+        accountConfigPath,
+        version: current.version,
+        grantId,
+      } as const;
+    });
+    const confirmResetCredit = (outcome: ProviderConsumeResetCreditOutcome) =>
+      ResetCreditCoordinator.refreshAfterRedemption({
+        outcome,
+        getSnapshot: snapshot.getSnapshot,
+        refresh: Cache.invalidateAll(capabilitiesProbeCache).pipe(Effect.andThen(snapshot.refresh)),
+      }).pipe(
+        Effect.filterOrFail(
+          (confirmed) => confirmed,
+          () =>
+            new ProviderDriverError({
+              driver: DRIVER_KIND,
+              instanceId,
+              detail:
+                "The reset was applied, but Claude could not confirm the new limits. Refresh to check.",
+            }),
+        ),
+        Effect.asVoid,
+      );
     const consumeResetCredit: NonNullable<ProviderInstance["consumeResetCredit"]> = Effect.fn(
       "ClaudeDriver.consumeResetCredit",
-    )(
-      function* (creditId) {
-        const current = yield* snapshot.getSnapshot;
-        const credits = current.usageLimits?.resetCredits;
-        const grantId =
-          creditId === undefined
-            ? credits?.nextCreditId
-            : credits?.options?.some((option) => option.creditId === creditId)
-              ? creditId
-              : undefined;
-        if (!grantId || !current.version) return "noCredit" as const;
-        const version = current.version;
-        return yield* resetCreditCoordinator.redeem(
-          configDir,
+    )(function* (creditId) {
+      const claim = yield* claimResetCredit(creditId);
+      if (claim === null) {
+        yield* confirmResetCredit("noCredit");
+        return "noCredit" as const;
+      }
+      if (Option.isSome(ortresdClaims)) {
+        return yield* OrtresdResetCredits.claimAndConfirm(
+          ortresdClaims.value(instanceId, claim),
+          confirmResetCredit,
+        );
+      }
+      const outcome = yield* resetCreditCoordinator
+        .redeem(
+          claim.accountKey,
           (requestId) =>
             ClaudeResetCredits.consumeClaudeResetCredit({
               configDir,
               accountConfigPath,
-              version,
-              grantId,
+              version: claim.version,
+              grantId: claim.grantId,
               requestId,
             }),
           ClaudeResetCredits.isSettledClaudeResetCreditFailure,
-        );
-      },
-      Effect.provideService(HttpClient.HttpClient, httpClient),
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
-      Effect.mapError(
-        (cause) =>
-          new ProviderDriverError({
-            driver: DRIVER_KIND,
-            instanceId,
-            detail:
-              cause._tag === "ClaudeResetCreditError"
-                ? cause.message
-                : "Claude could not redeem the reset.",
-            cause,
-          }),
-      ),
-      Effect.tap((outcome) =>
-        ResetCreditCoordinator.refreshAfterRedemption({
-          outcome,
-          getSnapshot: snapshot.getSnapshot,
-          refresh: Cache.invalidateAll(capabilitiesProbeCache).pipe(
-            Effect.andThen(snapshot.refresh),
-          ),
-        }).pipe(
-          Effect.filterOrFail(
-            (confirmed) => confirmed,
-            () =>
+        )
+        .pipe(
+          Effect.provideService(HttpClient.HttpClient, httpClient),
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.mapError(
+            (cause) =>
               new ProviderDriverError({
                 driver: DRIVER_KIND,
                 instanceId,
                 detail:
-                  "The reset was applied, but Claude could not confirm the new limits. Refresh to check.",
+                  cause._tag === "ClaudeResetCreditError"
+                    ? cause.message
+                    : "Claude could not redeem the reset.",
+                cause,
               }),
           ),
-        ),
-      ),
-    );
+        );
+      yield* confirmResetCredit(outcome);
+      return outcome;
+    });
 
     return {
       instanceId,
@@ -445,8 +476,17 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           Effect.provideService(Path.Path, path),
         ),
       orchestrationAdapter,
+      claudeSessions: {
+        catalog: Effect.zipWith(modelCatalog, Ref.get(scopedLimitNames), ({ models }, names) => ({
+          models,
+          overageIncluded: names.overageIncluded,
+        })),
+        reportedModels: modelRoutes.reportedFor,
+        started: sessionStarted,
+      },
       textGeneration,
       consumeResetCredit,
+      resetCredit: { claim: claimResetCredit, confirm: confirmResetCredit },
     } satisfies ProviderInstance;
   }),
 };
