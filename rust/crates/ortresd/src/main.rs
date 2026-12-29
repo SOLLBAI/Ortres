@@ -327,6 +327,7 @@ mod provider_install;
 mod provider_installation_gate;
 mod provider_reset_credit;
 mod provider_sign_in;
+mod server_update_provider;
 mod provider {
     mod acp {
         pub mod antigravity_acp_support;
@@ -546,10 +547,12 @@ mod codex_usage_history;
 mod direct_endpoints;
 #[path = "vcs/remove_empty_directory.rs"]
 mod remove_empty_directory;
+mod server_config_parts;
 #[path = "environment/server_environment_label.rs"]
 mod server_environment_label;
 #[path = "environment/server_environment_machine.rs"]
 mod server_environment_machine;
+mod server_get_config;
 #[path = "environment/stale_while_revalidate.rs"]
 mod stale_while_revalidate;
 mod agent_assets {
@@ -800,6 +803,7 @@ async fn close_agents() {
                 acp_registry_host::close_all().await;
             },
             provider_sign_in::close_all(),
+            server_update_provider::close(),
             project::project_clone_host::PROJECT_CLONES.close(),
             review_guides::REVIEW_GUIDES.close(),
             terminal_rpc::TERMINALS.shutdown(),
@@ -1014,6 +1018,7 @@ async fn serve(
         let base_dir = state_dir.parent().unwrap_or(state_dir);
         provider_install::serve(Arc::clone(vcs.node()), base_dir.to_owned());
     }
+    server_update_provider::serve(Arc::clone(vcs.node()));
     provider_reset_credit::serve(Arc::clone(vcs.node()));
     let secrets = secrets::secret_host::SECRETS.get_or_init(|| {
         Arc::new(secrets::secret_host::SecretHost::production(
@@ -1112,6 +1117,7 @@ async fn serve(
             ports: Arc::clone(ports),
         },
     ));
+    server_get_config::set_listen(listen);
     let marketplace = Arc::new(listen.marketplace.clone());
     let marketplace_profiles = Arc::clone(&agent_profiles);
     let marketplace_manager =

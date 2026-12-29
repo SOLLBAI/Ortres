@@ -715,6 +715,38 @@ export const flows = [
     },
   },
   {
+    name: "server-config",
+    async run({ client, backend }, record) {
+      const method = "server.getConfig";
+      const ask = async () => unwrapExit(await client.request(method, {}), method);
+      // The first question makes Node create its identity, so ortresd leaves that one to Node.
+      await ask();
+      const { lastEventLoopStall: _, providers, ...config } = await ask();
+      const { sessionCookieName, ...auth } = config.auth;
+      const { identityPublicKey, identityPublicKeyFingerprint, ...security } =
+        config.transportSecurity;
+      record(method, {
+        ...config,
+        auth: { ...auth, sessionCookieName: typeof sessionCookieName },
+        transportSecurity: {
+          ...security,
+          keyLength: identityPublicKey.length,
+          fingerprint: /^([0-9A-F]{4}-){3}[0-9A-F]{4}$/.test(identityPublicKeyFingerprint),
+        },
+        directEndpoints: JSON.parse(
+          JSON.stringify(config.directEndpoints).replaceAll(String(backend.port), "<PORT>"),
+        ),
+        providers: providers.map(({ instanceId }) => instanceId),
+      });
+      if (backend.backend !== "ortresd") return;
+      const log = NodePath.join(backend.home, "userdata", "logs", "ortresd-rpc.ndjson");
+      const last = NodeFS.readFileSync(log, "utf8")
+        .split("\n")
+        .findLast((line) => line.includes(`"m":"${method}"`));
+      if (JSON.parse(last).o !== "answered") throw new Error("ortresd left the config to Node");
+    },
+  },
+  {
     name: "linked-environments",
     async run({ client, repoRoot, startPeer }, record) {
       const call = (method, payload) => client.request(`peerLinks.${method}`, payload);

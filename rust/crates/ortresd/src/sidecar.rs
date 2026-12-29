@@ -35,6 +35,8 @@ pub struct Listen {
     /// Whether neither a service launcher nor a desktop app can update Node's server; unknown
     /// reads as one could.
     pub no_self_update: bool,
+    /// What `server.getConfig` says of Node's process; without it Node answers that itself.
+    pub server_facts: Option<Value>,
 }
 
 impl Listen {
@@ -68,6 +70,11 @@ impl Listen {
             },
             cwd: value.get("cwd").and_then(Value::as_str).map(str::to_string),
             no_self_update: value.get("serverSelfUpdate") == Some(&Value::Null),
+            server_facts: value.get("serverFacts").map(|facts| {
+                let mut facts = facts.clone();
+                facts["serverSelfUpdate"] = value["serverSelfUpdate"].clone();
+                facts
+            }),
         })
     }
 }
@@ -145,6 +152,7 @@ mod tests {
                 },
                 cwd: Some("/w".into()),
                 no_self_update: true,
+                server_facts: None,
             })
         );
         let older = line.replace(r#","managedPolicy":false"#, "");
@@ -158,5 +166,14 @@ mod tests {
             assert_eq!(Listen::parse(&line).map(|l| l.no_self_update), Some(false));
         }
         assert_eq!(Listen::parse("pairingUrl: http://x"), None);
+    }
+
+    #[test]
+    fn keeps_what_the_server_config_needs_of_node() {
+        let line = r#"ORTRES_SIDECAR_LISTEN {"host":null,"port":1,"privateNetworkOnly":false,"mtls":false,"homeDir":"/h","stateDir":"/s","secretsDir":"/s/secrets","mtlsDir":"/s/mtls","dbPath":"/s/db","migrationHead":1,"gitCommand":null,"collationLocale":"en","marketplaceLibraryDir":"/l","marketplaceCatalog":null,"serverSelfUpdate":"boot-service","serverFacts":{"mode":"web"}}"#;
+        assert_eq!(
+            Listen::parse(line).and_then(|listen| listen.server_facts),
+            Some(serde_json::json!({ "mode": "web", "serverSelfUpdate": "boot-service" }))
+        );
     }
 }
