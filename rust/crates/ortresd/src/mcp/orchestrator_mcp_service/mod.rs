@@ -5,6 +5,7 @@
 //! encoded success of the tool.
 
 mod access;
+mod delegated_tasks;
 mod node_providers;
 mod provider_target;
 mod task_state;
@@ -35,6 +36,8 @@ use crate::orchestrator_runtime::node_settings::NodeServerSettings;
 use crate::orchestrator_runtime::run::{self, RunningThreads};
 use crate::project::project_service::{Project, ProjectService};
 
+#[allow(unused_imports)]
+pub use delegated_tasks::{DelegateTaskInput, DelegationWorkspaces, TaskCancelInput};
 pub use node_providers::NodeProviders;
 #[allow(unused_imports)]
 pub use provider_target::{McpTarget, ResolveTarget, ResolvedTarget};

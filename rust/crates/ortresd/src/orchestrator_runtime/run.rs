@@ -158,6 +158,11 @@ impl RunningThreads {
         Ok(())
     }
 
+    /// The Git and forge services that the threads run over.
+    pub fn source_control(&self) -> &Arc<SourceControlServices> {
+        &self.reactor_inputs.source_control
+    }
+
     /// Has a pull request read soon. Before the start nobody has to: the first sweep reads it.
     pub async fn sync_pull_request(&self, key: &Value) {
         let work = self.work.lock().await;
