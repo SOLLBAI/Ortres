@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 //! Port of `apps/server/src/provider/providerMaintenanceRunner.ts` lines 451–767:
 //! `updateProvider`, `make` and `layer`.
 
@@ -20,32 +22,25 @@ use ortres_types::server::{
 };
 use tokio::sync::oneshot;
 
+use super::super::antigravity_installation::AntigravityInstallationService;
 use super::super::codex_installation::{ProviderInstallPhase, is_running};
+use super::super::model_manifest::provider_compatibility;
 use super::super::provider_maintenance_command_coordinator::make_provider_maintenance_command_coordinator;
 use super::super::provider_registry::{
     ProviderMaintenanceActionKind, SetMaintenanceActionStateInput,
 };
 use super::super::unavailable_provider_snapshot::now_iso;
 use super::{
-    AntigravityUpdates, OPENCODE_SERVER_RESTART_MESSAGE, ProviderMaintenanceCommandError,
-    ProviderMaintenanceRunner, ProviderMaintenanceRunnerServices, REGISTRY_LOST, RegistryLost,
-    ServerProviderUpdateError, ServerProviderUpdatedPayload, UpdateProviderTarget, VerifyPhase,
-    command_output, describe_command, failure_message, is_outdated_provider, is_still_installed,
-    make_update_state, needs_open_code_server_restart, resolved_maintenance,
-    run_provider_maintenance_command_with_spawner,
+    OPENCODE_SERVER_RESTART_MESSAGE, ProviderMaintenanceCommandError, ProviderMaintenanceRunner,
+    ProviderMaintenanceRunnerServices, ServerProviderUpdateError, ServerProviderUpdatedPayload,
+    UpdateProviderTarget, VerifyPhase, command_output, describe_command, failure_message,
+    is_outdated_provider, is_still_installed, make_update_state, needs_open_code_server_restart,
+    resolved_maintenance, run_provider_maintenance_command_with_spawner,
 };
 
 use ServerProviderUpdateStateStatus::{Failed, Queued, Running, Succeeded, Unchanged};
 
 const STOPPED: &str = "Update stopped before it finished.";
-const ANTIGRAVITY: &str = "antigravity";
-
-fn registry_lost(provider: &str) -> ServerProviderUpdateError {
-    ServerProviderUpdateError {
-        provider: provider.to_owned(),
-        reason: REGISTRY_LOST.to_owned(),
-    }
-}
 
 /// `layer`, which is `make` with the services of its context.
 pub fn layer(services: ProviderMaintenanceRunnerServices) -> Arc<ProviderMaintenanceRunner> {
@@ -61,14 +56,6 @@ pub fn layer(services: ProviderMaintenanceRunnerServices) -> Arc<ProviderMainten
 }
 
 impl ProviderMaintenanceRunner {
-    /// Whether the registry can say how `target` is updated. Nothing of an update starts here.
-    pub async fn check(&self, target: &UpdateProviderTarget) -> Result<(), RegistryLost> {
-        let instance_id = target.instance_id.as_ref().unwrap_or(&target.provider);
-        let registry = &self.services.provider_registry;
-        let found = registry.maintenance_capabilities(instance_id, &target.provider, false);
-        found.await.map(drop)
-    }
-
     /// `updateProvider`. Dropping the future leaves the update running.
     pub async fn update_provider(
         self: &Arc<Self>,
@@ -82,7 +69,7 @@ impl ProviderMaintenanceRunner {
         // `defaultInstanceIdForDriver`: the driver's own name.
         let instance_id = instance_id.unwrap_or_else(|| provider.clone());
         let registry = &self.services.provider_registry;
-        if provider == ANTIGRAVITY
+        if provider == "antigravity"
             && let Some(install) = &self.services.antigravity_installation
         {
             return self
@@ -90,9 +77,8 @@ impl ProviderMaintenanceRunner {
                 .await;
         }
         let capabilities = registry
-            .maintenance_capabilities(&instance_id, &provider, false)
-            .await
-            .map_err(|RegistryLost| registry_lost(&provider))?;
+            .get_provider_maintenance_capabilities_for_instance(&instance_id, &provider, None)
+            .await;
         let Some(update) = capabilities.update else {
             return Err(ServerProviderUpdateError {
                 provider,
@@ -143,13 +129,13 @@ impl ProviderMaintenanceRunner {
 
     async fn update_antigravity(
         &self,
-        install: &dyn AntigravityUpdates,
+        install: &dyn AntigravityInstallationService,
         instance_id: String,
         target_version: Option<String>,
     ) -> Result<ServerProviderUpdatedPayload, ServerProviderUpdateError> {
         let registry = &self.services.provider_registry;
         let set_state = |state| {
-            registry.set_action_state(SetMaintenanceActionStateInput {
+            registry.set_provider_maintenance_action_state(SetMaintenanceActionStateInput {
                 instance_id: instance_id.clone(),
                 action: ProviderMaintenanceActionKind::Update,
                 state: Some(state),
@@ -164,29 +150,28 @@ impl ProviderMaintenanceRunner {
             "Updating Antigravity CLI runtime…",
             None,
         ))
-        .await
-        .map_err(|RegistryLost| registry_lost(ANTIGRAVITY))?;
-        let refused = |reason| ServerProviderUpdateError {
-            provider: ANTIGRAVITY.to_owned(),
-            reason,
+        .await;
+        let started = install
+            .start()
+            .await
+            .map_err(|cause| ServerProviderUpdateError {
+                provider: "antigravity".to_owned(),
+                reason: cause.to_string(),
+            })?;
+        let settled_state = if is_running(&started) {
+            let settled = install
+                .changes()
+                .filter(|next| std::future::ready(!is_running(next)));
+            std::pin::pin!(settled).next().await
+        } else {
+            Some(started)
         };
-        let started = install.start(&instance_id).await.map_err(refused)?;
-        let mut final_state = started;
-        if is_running(&final_state) {
-            let mut changes = install.changes(&instance_id);
-            // They end only as the server stops, and the last state then stands.
-            while let Some(next) = changes.next().await {
-                final_state = next.map_err(refused)?;
-                if !is_running(&final_state) {
-                    break;
-                }
-            }
-        }
+        let final_state = settled_state.unwrap_or_else(|| install.state());
         let ok = matches!(
             final_state.phase,
             ProviderInstallPhase::Succeeded | ProviderInstallPhase::Idle
         );
-        let _ = registry.refresh_instance(&instance_id).await;
+        registry.refresh_instance(&instance_id).await;
         let message = final_state.message.unwrap_or_else(|| {
             if ok {
                 format!(
@@ -204,33 +189,8 @@ impl ProviderMaintenanceRunner {
             message,
             None,
         ))
-        .await
-        .map_err(|RegistryLost| registry_lost(ANTIGRAVITY))?;
+        .await;
         Ok(ServerProviderUpdatedPayload { providers })
-    }
-}
-
-/// How an update ended.
-struct Ended {
-    status: ServerProviderUpdateStateStatus,
-    /// `None` for now.
-    finished_at: Option<String>,
-    message: String,
-    output: Option<String>,
-}
-
-impl Ended {
-    fn new(status: ServerProviderUpdateStateStatus, message: impl Into<String>) -> Self {
-        Self {
-            status,
-            finished_at: None,
-            message: message.into(),
-            output: None,
-        }
-    }
-
-    fn failed(message: impl Into<String>) -> Self {
-        Self::new(Failed, message)
     }
 }
 
@@ -265,15 +225,14 @@ impl ProviderUpdate {
         }
         drop(work);
         // Server shutdown interrupts the update; a "running" state would spin until restart.
-        let _ = self
-            .set_update_state(make_update_state(
-                Failed,
-                self.started_at(),
-                Some(now_iso()),
-                STOPPED,
-                None,
-            ))
-            .await;
+        self.set_update_state(make_update_state(
+            Failed,
+            self.started_at(),
+            Some(now_iso()),
+            STOPPED,
+            None,
+        ))
+        .await;
         Err(ServerProviderUpdateError {
             provider: self.provider.clone(),
             reason: STOPPED.to_owned(),
@@ -291,9 +250,8 @@ impl ProviderUpdate {
                 "Waiting for another provider update to finish.",
                 None,
             ))
-            .await
-            .map(drop)
-            .map_err(|RegistryLost| registry_lost(&self.provider))
+            .await;
+            Ok(())
         };
         let target_key = format!("instance:{}", self.instance_id);
         async move {
@@ -303,7 +261,7 @@ impl ProviderUpdate {
                     &target_key,
                     &self.update.lock_key,
                     Some(set_queued_state.boxed()),
-                    self.run_provider_update(),
+                    self.run_provider_update().map(Ok),
                 )
                 .await
         }
@@ -317,14 +275,11 @@ impl ProviderUpdate {
             .clone()
     }
 
-    async fn set_update_state(
-        &self,
-        state: ServerProviderUpdateState,
-    ) -> Result<Vec<ServerProvider>, RegistryLost> {
+    async fn set_update_state(&self, state: ServerProviderUpdateState) -> Vec<ServerProvider> {
         self.runner
             .services
             .provider_registry
-            .set_action_state(SetMaintenanceActionStateInput {
+            .set_provider_maintenance_action_state(SetMaintenanceActionStateInput {
                 instance_id: self.instance_id.clone(),
                 action: ProviderMaintenanceActionKind::Update,
                 state: Some(state),
@@ -335,12 +290,7 @@ impl ProviderUpdate {
 
     async fn set_running_message(&self, message: impl Into<String>) {
         let state = make_update_state(Running, self.started_at(), None, message, None);
-        if self.set_update_state(state).await.is_err() {
-            tracing::warn!(
-                provider = self.provider,
-                "Node did not take a provider's update state"
-            );
-        }
+        self.set_update_state(state).await;
     }
 
     async fn finish(
@@ -349,7 +299,7 @@ impl ProviderUpdate {
         finished_at: String,
         message: impl Into<String>,
         output: Option<String>,
-    ) -> Result<ServerProviderUpdatedPayload, ServerProviderUpdateError> {
+    ) -> ServerProviderUpdatedPayload {
         self.settled.store(true, Ordering::SeqCst);
         let state = make_update_state(
             status,
@@ -358,30 +308,28 @@ impl ProviderUpdate {
             message,
             output,
         );
-        let providers = self.set_update_state(state).await;
-        let providers = providers.map_err(|RegistryLost| registry_lost(&self.provider))?;
-        Ok(ServerProviderUpdatedPayload { providers })
+        ServerProviderUpdatedPayload {
+            providers: self.set_update_state(state).await,
+        }
     }
 
     /// `runProviderUpdate`, with `recordFailedUpdate` for what fails or panics on the way.
-    fn run_provider_update(
-        &self,
-    ) -> BoxFuture<'_, Result<ServerProviderUpdatedPayload, ServerProviderUpdateError>> {
+    fn run_provider_update(&self) -> BoxFuture<'_, ServerProviderUpdatedPayload> {
         async move {
             let run = self.run_command_and_verify().boxed();
-            let ended = match AssertUnwindSafe(run).catch_unwind().await {
-                Ok(Ok(ended)) => ended,
-                Ok(Err(failure)) => Ended::failed(failure.message),
-                Err(_) => Ended::failed("Update command failed."),
+            let message = match AssertUnwindSafe(run).catch_unwind().await {
+                Ok(Ok(updated)) => return updated,
+                Ok(Err(failure)) => failure.message,
+                Err(_) => "Update command failed.".to_owned(),
             };
-            let finished_at = ended.finished_at.unwrap_or_else(now_iso);
-            self.finish(ended.status, finished_at, ended.message, ended.output)
-                .await
+            self.finish(Failed, now_iso(), message, None).await
         }
         .boxed()
     }
 
-    async fn run_command_and_verify(&self) -> Result<Ended, ProviderMaintenanceCommandError> {
+    async fn run_command_and_verify(
+        &self,
+    ) -> Result<ServerProviderUpdatedPayload, ProviderMaintenanceCommandError> {
         let services = &self.runner.services;
         let registry = &services.provider_registry;
         let (provider, instance_id) = (self.provider.as_str(), self.instance_id.as_str());
@@ -396,8 +344,12 @@ impl ProviderUpdate {
         // Recheck ownership after acquiring the cached lock in case the executable changed.
         let fresh = resolved_maintenance(
             registry
-                .maintenance_capabilities(instance_id, provider, true)
-                .await?,
+                .get_provider_maintenance_capabilities_for_instance(
+                    instance_id,
+                    provider,
+                    Some(true),
+                )
+                .await,
         );
         let same_installation = fresh
             .capabilities
@@ -406,14 +358,13 @@ impl ProviderUpdate {
             .is_some_and(|fresh| fresh.lock_key == self.update.lock_key);
         if !same_installation {
             let message = "Provider installation changed. Refresh and try again.";
-            return Ok(Ended::failed(message));
+            return Ok(self.finish(Failed, now_iso(), message, None).await);
         }
 
         // Check compatibility against what an unpinned command would install now.
         let candidate_version = match target_version {
             Some(target_version) => Some(target_version.to_owned()),
             None => {
-                registry.invalidate_latest_version(instance_id).await?;
                 invalidate_latest_provider_version(&services.latest_versions, &fresh).await;
                 resolve_latest_provider_version(
                     &services.latest_versions,
@@ -423,9 +374,8 @@ impl ProviderUpdate {
                 .await
             }
         };
-        let advisory = registry
-            .compatibility(provider, candidate_version.as_deref())
-            .await?;
+        let advisory =
+            provider_compatibility(&services.manifest, provider, candidate_version.as_deref());
         let status = advisory.as_ref().map(|advisory| advisory.status.as_str());
         let basic = fresh.to_basic();
         let (command, rejected) = match target_version {
@@ -449,13 +399,13 @@ impl ProviderUpdate {
             } else {
                 "The latest provider version is incompatible with this Ortres release. Review provider settings."
             };
-            return Ok(Ended::failed(message));
+            return Ok(self.finish(Failed, now_iso(), message, None).await);
         };
 
         if target_version.is_none() {
             let prior = registry
                 .get_providers()
-                .await?
+                .await
                 .into_iter()
                 .find(|candidate| candidate.instance_id == instance_id);
             let precheck = self
@@ -467,7 +417,7 @@ impl ProviderUpdate {
                     instance_id,
                     VerifyPhase::PreUpdate,
                 )
-                .await?;
+                .await;
             let verified = &precheck.verified_providers;
             let already_current = precheck.advisory_enriched
                 && !verified.is_empty()
@@ -482,26 +432,27 @@ impl ProviderUpdate {
                 } else {
                     "Already up to date."
                 };
-                return Ok(Ended::new(Succeeded, message));
+                return Ok(self.finish(Succeeded, now_iso(), message, None).await);
             }
         }
 
         let sharing_instances = self
             .runner
             .instances_sharing_installation(instance_id, provider, &self.update.lock_key)
-            .await?;
+            .await;
         let sharing_instances: Vec<&str> = sharing_instances.iter().map(String::as_str).collect();
         self.set_running_message("Waiting for running provider work to finish.")
             .await;
-        let drained = services.installation_gate.drain(&sharing_instances).await;
-        let drained = drained.map_err(ProviderMaintenanceCommandError::new)?;
-        self.set_running_message(format!("Running {}", describe_command(&command)))
-            .await;
-        let set_progress = self.progress_reporter();
-        let result =
-            run_provider_maintenance_command_with_spawner(services, &command, &set_progress).await;
-        drop(drained);
-        let result = result?;
+        let result = services
+            .installation_gate
+            .update(&sharing_instances, async {
+                self.set_running_message(format!("Running {}", describe_command(&command)))
+                    .await;
+                let set_progress = self.progress_reporter();
+                run_provider_maintenance_command_with_spawner(services, &command, &set_progress)
+                    .await
+            })
+            .await?;
         let finished_at = now_iso();
         let output = command_output(&result);
         if result.exit_code != Some(0) {
@@ -513,22 +464,20 @@ impl ProviderUpdate {
                 "Provider update command failed"
             );
             let message = failure_message(&result);
-            return Ok(Ended {
-                status: Failed,
-                finished_at: Some(finished_at),
-                message,
-                output,
-            });
+            return Ok(self.finish(Failed, finished_at, message, output).await);
         }
 
         self.set_running_message("Verifying the installed version")
             .await;
         let verified = resolved_maintenance(
             registry
-                .maintenance_capabilities(instance_id, provider, true)
-                .await?,
+                .get_provider_maintenance_capabilities_for_instance(
+                    instance_id,
+                    provider,
+                    Some(true),
+                )
+                .await,
         );
-        registry.invalidate_latest_version(instance_id).await?;
         invalidate_latest_provider_version(&services.latest_versions, &verified).await;
         let verified_providers = self
             .runner
@@ -539,7 +488,7 @@ impl ProviderUpdate {
                 instance_id,
                 VerifyPhase::PostUpdate,
             )
-            .await?
+            .await
             .verified_providers;
         // Cursor about probes can fail transiently; missing versions alone do not imply failure.
         let could_not_verify = verified_providers.is_empty()
@@ -563,12 +512,7 @@ impl ProviderUpdate {
         } else {
             (Succeeded, "Provider updated.")
         };
-        Ok(Ended {
-            status,
-            finished_at: Some(finished_at),
-            message: message.to_owned(),
-            output,
-        })
+        Ok(self.finish(status, finished_at, message, output).await)
     }
 
     /// `setRunningMessage` as the command's `onProgress`.
@@ -592,7 +536,7 @@ impl ProviderUpdate {
                 target_version: target_version.clone(),
             };
             async move {
-                let _ = registry.set_action_state(input).await;
+                registry.set_provider_maintenance_action_state(input).await;
             }
             .boxed()
         }

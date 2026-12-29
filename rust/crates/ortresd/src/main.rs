@@ -801,7 +801,6 @@ async fn close_agents() {
                 acp_registry_host::close_all().await;
             },
             provider_sign_in::close_all(),
-            provider::provider_maintenance_runner::node::UPDATES.close(),
             project::project_clone_host::PROJECT_CLONES.close(),
             review_guides::REVIEW_GUIDES.close(),
             terminal_rpc::TERMINALS.shutdown(),

@@ -1,9 +1,9 @@
+#![allow(dead_code)]
 #![allow(clippy::type_complexity)]
 
 //! Port of `apps/server/src/provider/providerMaintenanceRunner.ts` lines 1–450: the installer
 //! command, its progress lines and the services of the runner. `ok.rs` holds `updateProvider`.
 
-pub mod node;
 pub mod ok;
 #[cfg(test)]
 mod runner_tests;
@@ -14,7 +14,7 @@ use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
-use futures::future::{BoxFuture, join_all, try_join_all};
+use futures::future::{BoxFuture, join_all};
 use futures::stream::BoxStream;
 use futures::{FutureExt as _, StreamExt as _};
 use ortres_provider::codex_stderr::strip_vt_control_characters;
@@ -39,15 +39,15 @@ use ortres_types::server::{
 use regex::Regex;
 use serde_json::Value;
 
-use super::codex_installation::ProviderInstallState;
-use super::provider_compatibility::CompatibilityAdvisory;
+use super::antigravity_installation::AntigravityInstallationService;
+use super::model_manifest::ModelManifestData;
 use super::provider_instance_registry::Scope;
 use super::provider_maintenance_command_coordinator::ProviderMaintenanceCommandCoordinator;
-use super::provider_registry::SetMaintenanceActionStateInput;
+use super::provider_registry::ProviderRegistry;
 use super::unavailable_provider_snapshot::now_iso;
 use crate::process::node_child_process_spawner::{NodeChildProcessSpawner, StdioOption};
 use crate::process_runner::ChildProcessSpawner;
-use crate::provider_installation_gate::UpdateGate;
+use crate::provider_installation_gate::ProviderInstallationGate;
 use crate::settings_plain::utf16_len;
 
 const UPDATE_OUTPUT_MAX_BYTES: usize = 10_000;
@@ -117,67 +117,18 @@ impl std::error::Error for ServerProviderUpdateError {}
 pub type ResolveSpawnCommand =
     Arc<dyn Fn(&str, &[String], &SpawnCommandOptions) -> ResolvedSpawnCommand + Send + Sync>;
 
-/// Node, which has the provider registry, did not answer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RegistryLost;
-
-const REGISTRY_LOST: &str = "Could not read the providers of this server. Try again.";
-
-pub type Asked<'a, T> = BoxFuture<'a, Result<T, RegistryLost>>;
-
-/// What the runner needs of `ProviderRegistry`, and of the state behind it.
-pub trait UpdateRegistry: Send + Sync {
-    fn get_providers(&self) -> Asked<'_, Vec<ServerProvider>>;
-    fn refresh_instance<'a>(&'a self, instance_id: &'a str) -> Asked<'a, Vec<ServerProvider>>;
-    fn refresh_after_update<'a>(
-        &'a self,
-        provider: &'a str,
-        selected_instance_id: &'a str,
-    ) -> Asked<'a, Vec<ServerProvider>>;
-    fn maintenance_capabilities<'a>(
-        &'a self,
-        instance_id: &'a str,
-        provider: &'a str,
-        fresh: bool,
-    ) -> Asked<'a, ProviderMaintenanceCapabilities>;
-    /// Forgets the latest version the registry found with the last fresh capabilities.
-    fn invalidate_latest_version<'a>(&'a self, instance_id: &'a str) -> Asked<'a, ()>;
-    /// `providerCompatibility` of the current model manifest.
-    fn compatibility<'a>(
-        &'a self,
-        provider: &'a str,
-        version: Option<&'a str>,
-    ) -> Asked<'a, Option<CompatibilityAdvisory>>;
-    /// The providers are complete only for the state an update ends with.
-    fn set_action_state(
-        &self,
-        input: SetMaintenanceActionStateInput,
-    ) -> Asked<'_, Vec<ServerProvider>>;
-}
-
-/// The managed Antigravity runtime. The errors are for the user.
-pub trait AntigravityUpdates: Send + Sync {
-    fn start<'a>(
-        &'a self,
-        instance_id: &'a str,
-    ) -> BoxFuture<'a, Result<ProviderInstallState, String>>;
-    /// The current state and every later one.
-    fn changes(
-        &self,
-        instance_id: &str,
-    ) -> BoxStream<'static, Result<ProviderInstallState, String>>;
-}
-
 /// What `ProviderMaintenanceRunner.make` reads from its context.
 pub struct ProviderMaintenanceRunnerServices {
-    pub provider_registry: Arc<dyn UpdateRegistry>,
+    pub provider_registry: Arc<dyn ProviderRegistry>,
+    /// `ModelManifest.current`.
+    pub manifest: Arc<ModelManifestData>,
     /// Must give the child no stdin, as [`update_command_spawner`] does.
     pub spawner: Arc<dyn ChildProcessSpawner>,
     pub resolve_spawn_command: ResolveSpawnCommand,
     pub http_client: Arc<dyn RegistryClient>,
     pub latest_versions: Arc<ProviderLatestVersions>,
-    pub installation_gate: Arc<dyn UpdateGate>,
-    pub antigravity_installation: Option<Arc<dyn AntigravityUpdates>>,
+    pub installation_gate: Arc<ProviderInstallationGate>,
+    pub antigravity_installation: Option<Arc<dyn AntigravityInstallationService>>,
     /// The runner's own scope: closing it stops the updates still running.
     pub scope: Scope,
 }
@@ -206,20 +157,7 @@ pub fn host_resolve_spawn_command() -> ResolveSpawnCommand {
 #[derive(Debug, Clone, PartialEq)]
 struct ProviderMaintenanceCommandError {
     message: String,
-}
-
-impl ProviderMaintenanceCommandError {
-    fn new(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-        }
-    }
-}
-
-impl From<RegistryLost> for ProviderMaintenanceCommandError {
-    fn from(_: RegistryLost) -> Self {
-        Self::new(REGISTRY_LOST)
-    }
+    cause: Value,
 }
 
 struct VerifiedProviderRefresh {
@@ -388,12 +326,13 @@ async fn run_provider_maintenance_command_with_spawner(
             FORCE_KILL_AFTER_MS,
         )
         .await
-        .map_err(|cause| {
-            ProviderMaintenanceCommandError::new(format!(
+        .map_err(|cause| ProviderMaintenanceCommandError {
+            message: format!(
                 "Failed to run update command {}: {}",
                 update.executable,
                 error_message(&cause).unwrap_or_default()
-            ))
+            ),
+            cause,
         })?;
     let pending_progress = Mutex::new(None);
     let work = async {
@@ -408,10 +347,13 @@ async fn run_provider_maintenance_command_with_spawner(
         finished = work => finished,
         never = report_progress(&pending_progress, on_progress) => match never {},
     };
-    let (stdout, stderr, exit_code) = finished.map_err(|cause| {
-        let message = error_message(&cause).unwrap_or("Update command failed to run.");
-        ProviderMaintenanceCommandError::new(message)
-    })?;
+    let (stdout, stderr, exit_code) =
+        finished.map_err(|cause| ProviderMaintenanceCommandError {
+            message: error_message(&cause)
+                .unwrap_or("Update command failed to run.")
+                .to_owned(),
+            cause,
+        })?;
     Ok(ProviderMaintenanceCommandResult {
         stdout: stdout.text,
         stderr: stderr.text,
@@ -628,9 +570,9 @@ impl ProviderMaintenanceRunner {
         instance_id: &str,
         provider: &str,
         lock_key: &str,
-    ) -> Result<Vec<String>, RegistryLost> {
+    ) -> Vec<String> {
         let registry = &self.services.provider_registry;
-        let providers = registry.get_providers().await?;
+        let providers = registry.get_providers().await;
         let others = providers
             .iter()
             .filter(|candidate| {
@@ -638,29 +580,33 @@ impl ProviderMaintenanceRunner {
             })
             .map(|candidate| async move {
                 let capabilities = registry
-                    .maintenance_capabilities(&candidate.instance_id, &candidate.driver, false)
-                    .await?;
-                Ok(capabilities
+                    .get_provider_maintenance_capabilities_for_instance(
+                        &candidate.instance_id,
+                        &candidate.driver,
+                        None,
+                    )
+                    .await;
+                capabilities
                     .update
                     .is_some_and(|update| update.lock_key == lock_key)
-                    .then(|| candidate.instance_id.clone()))
+                    .then(|| candidate.instance_id.clone())
             });
-        let shared = try_join_all(others).await?;
-        Ok(std::iter::once(instance_id.to_owned())
+        let shared = join_all(others).await;
+        std::iter::once(instance_id.to_owned())
             .chain(shared.into_iter().flatten())
-            .collect())
+            .collect()
     }
 
     /// `verifyFromRefresh`.
     async fn verify_from_refresh(
         &self,
-        refresh: Asked<'_, Vec<ServerProvider>>,
+        refresh: BoxFuture<'_, Vec<ServerProvider>>,
         provider: &str,
         maintenance_capabilities: &ResolvedMaintenance,
         instance_id: &str,
         phase: VerifyPhase,
-    ) -> Result<VerifiedProviderRefresh, RegistryLost> {
-        let mut refreshed_providers = refresh.await?;
+    ) -> VerifiedProviderRefresh {
+        let mut refreshed_providers = refresh.await;
         refreshed_providers.retain(|candidate| {
             candidate.driver == provider && candidate.instance_id == instance_id
         });
@@ -674,7 +620,7 @@ impl ProviderMaintenanceRunner {
                 None,
             )
         }));
-        Ok(match AssertUnwindSafe(enrichment).catch_unwind().await {
+        match AssertUnwindSafe(enrichment).catch_unwind().await {
             Ok(verified_providers) => VerifiedProviderRefresh {
                 verified_providers,
                 advisory_enriched: true,
@@ -690,6 +636,6 @@ impl ProviderMaintenanceRunner {
                     advisory_enriched: false,
                 }
             }
-        })
+        }
     }
 }

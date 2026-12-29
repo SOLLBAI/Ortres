@@ -2,7 +2,6 @@
 //! Provider installation gate, ported from
 //! `apps/server/src/provider/ProviderInstallationGate.ts`.
 
-use std::any::Any;
 use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::sync::Arc;
@@ -11,9 +10,7 @@ use std::time::Duration;
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use serde_json::json;
-use tokio::sync::{
-    Mutex, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, OwnedSemaphorePermit, RwLock, Semaphore,
-};
+use tokio::sync::{Mutex, OwnedRwLockReadGuard, RwLock, Semaphore};
 
 use crate::node_calls::NodeCalls;
 use crate::provider::runtime_hold::{LeaseTags, NodeLease};
@@ -71,17 +68,6 @@ impl ProviderInstallationGate {
     where
         F: Future<Output = Result<A, E>>,
     {
-        let drained = self.drained(instance_ids).await;
-        let result = effect.await;
-        drop(drained);
-        result
-    }
-
-    /// The rooms are given back before the turnstiles.
-    async fn drained(
-        &self,
-        instance_ids: &[&str],
-    ) -> (Vec<OwnedRwLockWriteGuard<()>>, Vec<OwnedSemaphorePermit>) {
         // A stable order keeps two updates that share instances from deadlocking.
         let mut ids: BTreeSet<&str> = BTreeSet::new();
         for instance_id in instance_ids {
@@ -101,7 +87,10 @@ impl ProviderInstallationGate {
         for gate in &instance_gates {
             rooms.push(gate.room.clone().write_owned().await);
         }
-        (rooms, turnstiles)
+        let result = effect.await;
+        drop(rooms);
+        drop(turnstiles);
+        result
     }
 }
 
@@ -140,51 +129,6 @@ impl ExecutionGate for ProviderInstallationGate {
                 Ok(ExecutionPass(held.boxed()))
             })
             .boxed()
-    }
-}
-
-/// Where an update replaces the installation of provider instances.
-pub trait UpdateGate: Send + Sync {
-    /// Waits for the instances' in-flight work and keeps new work out until the answer is
-    /// dropped. The error is for the user.
-    fn drain<'a>(
-        &'a self,
-        instance_ids: &'a [&'a str],
-    ) -> BoxFuture<'a, Result<Box<dyn Any + Send>, String>>;
-}
-
-impl UpdateGate for ProviderInstallationGate {
-    fn drain<'a>(
-        &'a self,
-        instance_ids: &'a [&'a str],
-    ) -> BoxFuture<'a, Result<Box<dyn Any + Send>, String>> {
-        self.drained(instance_ids)
-            .map(|drained| Ok(Box::new(drained) as Box<dyn Any + Send>))
-            .boxed()
-    }
-}
-
-const UPDATE_HOLD: LeaseTags = LeaseTags {
-    acquire: "providerUpdateHold",
-    renew: "providerUpdateHoldRenew",
-    release: "providerUpdateHoldRelease",
-};
-/// Past the week that Node waits for running work.
-const UPDATE_TIMEOUT: Duration = Duration::from_secs(7 * 24 * 60 * 60 + 60);
-
-impl UpdateGate for NodeInstallationGate {
-    fn drain<'a>(
-        &'a self,
-        instance_ids: &'a [&'a str],
-    ) -> BoxFuture<'a, Result<Box<dyn Any + Send>, String>> {
-        async move {
-            let payload = json!({ "providerInstanceIds": instance_ids });
-            let node = Arc::clone(&self.0);
-            let held = NodeLease::acquire(node, &UPDATE_HOLD, payload, UPDATE_TIMEOUT).await;
-            let (lease, _) = held.ok_or("Could not wait for running provider work. Try again.")?;
-            Ok(Box::new(lease) as Box<dyn Any + Send>)
-        }
-        .boxed()
     }
 }
 
