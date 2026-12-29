@@ -49,7 +49,7 @@ use ortres_shared::host_process::{self, repaired_environment};
 use ortres_shared::node_runtime::{HostProcess, SelfInvocation};
 use ortres_shared::shell::resolve_command_path::{SpawnCommandOptions, resolve_spawn_command};
 
-use super::acp_registry_catalog::{AgentRuntimes, Catalog};
+use super::acp_registry_catalog::{AgentPty, AgentRuntimes, Catalog};
 use super::open_code_service::LiveOpenCodeService;
 use super::provider_answers::Providers;
 use super::settings::SettingsService;
@@ -445,13 +445,17 @@ impl Shared {
             catalog: Arc::clone(&self.acp_registry),
             host: process.clone(),
         });
+        let pty = AgentPty {
+            catalog: Arc::clone(&self.acp_registry),
+            pty: Arc::clone(&self.sign_in_pty) as _,
+        };
         AcpRegistryDriverEnv {
             adapter: acp.clone(),
             snapshot: self.snapshot.clone(),
             catalog: Arc::clone(&self.acp_registry) as _,
             runtimes: Arc::clone(&runtimes) as _,
             auth_runtimes: runtimes,
-            pty: Some(Arc::clone(&self.sign_in_pty) as _),
+            pty: Some(Arc::new(pty)),
             runtime_coordinator: Some(self.acp_coordinator.clone()),
             kilo: KiloAcp::default(),
             continuation_requests: Arc::new(move |request| {

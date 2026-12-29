@@ -37,12 +37,19 @@ use ortres_provider::provider_acp_registry::server_probe::acp_registry_probe_res
     AcpSessionRuntimeOptions,
 };
 use ortres_provider::provider_acp_registry::server_runtime_factories::AcpRegistryRuntimes;
+use ortres_provider::provider_acp::server_adapter::acp_session_runtime_options::AcpSessionRuntimeLayer;
+use ortres_provider::server_acp_session_router::AcpError as ThreadAcpError;
+use ortres_provider::server_acp_session_runtime::make_acp_session_runtime;
 use ortres_provider::server_acp_session_runtime::spawn::{AcpProcessHost, AcpProcessWatch};
 use ortres_provider::settings::{AcpRegistryDistributionPreference, AcpRegistrySettings};
 use ortres_shared::host_process;
 use ortres_shared::js_text::js_trim;
+use ortres_shared::pty_adapter::{
+    PtyAdapter, PtyExitEvent, PtyProcess, PtySpawnError, PtySpawnInput,
+};
 use ortres_shared::shell::resolve_spawn_executable_with_node;
 use serde_json::{Value, json};
+use tokio::runtime::Handle;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::time::Instant;
 
@@ -82,8 +89,6 @@ pub struct Catalog {
     install_permits: Mutex<HashMap<String, Arc<Semaphore>>>,
     /// Until when an installed binary is kept for the instance that is about to use it.
     reservations: Mutex<HashMap<String, Instant>>,
-    /// The temporary folders made for agents that have not started.
-    temp_folders: Mutex<HashMap<String, TempFolder>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -138,7 +143,6 @@ impl Catalog {
             revision: AtomicU64::new(0),
             install_permits: Mutex::default(),
             reservations: Mutex::default(),
-            temp_folders: Mutex::default(),
         })
     }
 
@@ -565,7 +569,7 @@ impl Catalog {
         settings: &AcpRegistrySettings,
         cwd: &str,
         environment: &Environment,
-    ) -> Outcome<(ResolvedAcpRegistryAgent, Option<TempFolder>)> {
+    ) -> Outcome<ResolvedAcpRegistryAgent> {
         if js_trim(&settings.agent_id).is_empty() {
             return Err(error(
                 "agent_not_configured",
@@ -602,14 +606,10 @@ impl Catalog {
         if let Some(directory) = &bin_directory {
             variables = with_preferred_path(&variables, directory, &self.platform);
         }
-        let folder = if UNPACKING_AGENT_IDS.contains(&agent.id.as_str()) {
-            let folder = TempFolder::make(self.runtime_temp_dir.clone()).await?;
-            self.set_temp_folder(&mut variables, &folder)?;
-            Some(folder)
-        } else {
-            None
-        };
-        let resolved = ResolvedAcpRegistryAgent {
+        if UNPACKING_AGENT_IDS.contains(&agent.id.as_str()) {
+            self.set_temp_folder(&mut variables, &self.runtime_temp_dir)?;
+        }
+        Ok(ResolvedAcpRegistryAgent {
             agent: Some(agent),
             distribution: distribution.kind.to_owned(),
             spawn: AcpSpawnInput {
@@ -620,8 +620,7 @@ impl Catalog {
                 extend_env: None,
                 shell: None,
             },
-        };
-        Ok((resolved, folder))
+        })
     }
 
     fn compatible_distribution(
@@ -648,8 +647,8 @@ impl Catalog {
         })
     }
 
-    fn set_temp_folder(&self, variables: &mut Environment, folder: &TempFolder) -> Outcome<()> {
-        let folder = folder.path().ok_or_else(TempFolder::not_made)?;
+    fn set_temp_folder(&self, variables: &mut Environment, folder: &Path) -> Outcome<()> {
+        let folder = folder.to_str().ok_or_else(TempFolder::not_made)?;
         if self.is_windows() {
             // Its names do not differ by their case.
             variables.retain(|name, _| {
@@ -664,6 +663,19 @@ impl Catalog {
         Ok(())
     }
 
+    /// The temporary folder that one start of an agent gets, which has to stay for as long as its
+    /// process runs. `None` for an agent that does not unpack itself.
+    fn own_temp_folder(&self, variables: &mut Environment) -> Outcome<Option<TempFolder>> {
+        let name = if self.is_windows() { "TEMP" } else { "TMPDIR" };
+        let shared = self.runtime_temp_dir.to_str();
+        if shared.is_none() || variables.get(name).map(String::as_str) != shared {
+            return Ok(None);
+        }
+        let folder = TempFolder::make(&self.runtime_temp_dir)?;
+        self.set_temp_folder(variables, &folder.path)?;
+        Ok(Some(folder))
+    }
+
     /// `resolve`, with the folder that has to stay for as long as the agent runs.
     pub async fn resolve_with_folder(
         &self,
@@ -671,9 +683,21 @@ impl Catalog {
         cwd: &str,
         environment: &Environment,
     ) -> Outcome<(ResolvedAcpRegistryAgent, Option<TempFolder>)> {
+        let mut agent = self.resolve_to_start(settings, cwd, environment).await?;
+        let folder = self.own_temp_folder(agent.spawn.env.get_or_insert_default())?;
+        Ok((agent, folder))
+    }
+
+    /// `resolve` for an agent that starts any number of times, or never: an agent that unpacks
+    /// itself gets a folder with each start, from [`AgentRuntimes`] or [`AgentPty`].
+    pub async fn resolve_to_start(
+        &self,
+        settings: &AcpRegistrySettings,
+        cwd: &str,
+        environment: &Environment,
+    ) -> Outcome<ResolvedAcpRegistryAgent> {
         if settings.source != "registry" {
-            let resolved = self.resolve_local(settings, cwd, environment).await?;
-            return Ok((resolved, None));
+            return self.resolve_local(settings, cwd, environment).await;
         }
         let index = self.load_index().await?;
         let failed = match self.resolve_in(&index, settings, cwd, environment).await {
@@ -693,12 +717,6 @@ impl Catalog {
             return Err(failed);
         }
         self.resolve_in(&latest, settings, cwd, environment).await
-    }
-
-    fn take_temp_folder(&self, environment: Option<&Environment>) -> Option<TempFolder> {
-        let environment = environment?;
-        let folder = environment.get(if self.is_windows() { "TEMP" } else { "TMPDIR" })?;
-        lock(&self.temp_folders).remove(folder)
     }
 
     /// Moves what a previous server left aside, so that the slow deletion cannot touch the folders
@@ -780,34 +798,32 @@ fn retire(root: &Path) -> io::Result<Vec<PathBuf>> {
 /// Where an agent unpacks itself on every launch, which it cannot clean up when it is killed.
 /// Removed on drop; the next start of the server removes what is still in use then.
 #[derive(Debug)]
-pub struct TempFolder(PathBuf);
+pub struct TempFolder {
+    path: PathBuf,
+    /// The thread that drops it may be none of the runtime's.
+    runtime: Option<Handle>,
+}
 
 impl TempFolder {
     fn not_made() -> AcpRegistryError {
         install_failed("Could not create a temp directory for the ACP agent.")
     }
 
-    async fn make(root: PathBuf) -> Outcome<Self> {
-        let made = tokio::task::spawn_blocking(move || {
-            fs::create_dir_all(&root)?;
-            let folder = tempfile::Builder::new().prefix("run-").tempdir_in(root)?;
-            io::Result::Ok(Self(folder.keep()))
-        });
-        made.await
-            .ok()
-            .and_then(Result::ok)
-            .ok_or_else(Self::not_made)
-    }
-
-    pub fn path(&self) -> Option<&str> {
-        self.0.to_str()
+    fn make(root: &Path) -> Outcome<Self> {
+        let made = fs::create_dir_all(root)
+            .and_then(|()| tempfile::Builder::new().prefix("run-").tempdir_in(root));
+        let folder = made.map_err(|_| Self::not_made())?;
+        Ok(Self {
+            path: folder.keep(),
+            runtime: Handle::try_current().ok(),
+        })
     }
 }
 
 impl Drop for TempFolder {
     fn drop(&mut self) {
-        let folder = std::mem::take(&mut self.0);
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        let folder = std::mem::take(&mut self.path);
+        let Some(runtime) = self.runtime.take() else {
             let _ = remove_folder(&folder);
             return;
         };
@@ -832,17 +848,7 @@ impl AcpRegistryCatalog for Catalog {
         cwd: &'a str,
         environment: &'a Environment,
     ) -> BoxFuture<'a, Outcome<ResolvedAcpRegistryAgent>> {
-        async move {
-            let resolved = self.resolve_with_folder(settings, cwd, environment).await;
-            let (agent, folder) = resolved?;
-            if let Some(folder) = folder
-                && let Some(path) = folder.path().map(str::to_owned)
-            {
-                lock(&self.temp_folders).insert(path, folder);
-            }
-            Ok(agent)
-        }
-        .boxed()
+        self.resolve_to_start(settings, cwd, environment).boxed()
     }
 }
 
@@ -856,18 +862,20 @@ impl AcpRegistryAuthCatalog for Catalog {
     }
 }
 
-/// Starts the agents that [`Catalog`] resolved. The folder of one goes when its process ends: the
-/// trait of the catalog has no scope to tie it to.
+/// Starts the agents that [`Catalog`] resolved. The folder of one goes when its process ends, or
+/// when it does not start.
 pub struct AgentRuntimes {
     pub catalog: Arc<Catalog>,
     pub host: AcpProcessHost,
 }
 
 impl AgentRuntimes {
-    fn runtimes(&self, options: &AcpSessionRuntimeOptions) -> AcpRegistryRuntimes {
+    /// The host for one start of `spawn`.
+    fn host_for(&self, spawn: &mut AcpSpawnInput) -> Outcome<AcpProcessHost> {
         let mut host = self.host.clone();
-        let folder = self.catalog.take_temp_folder(options.spawn.env.as_ref());
-        if let Some(folder) = folder {
+        let variables = spawn.env.as_mut();
+        let folder = variables.map(|variables| self.catalog.own_temp_folder(variables));
+        if let Some(folder) = folder.transpose()?.flatten() {
             let watch = host.process_watch.take();
             let folder = Mutex::new(Some(folder));
             let watch: AcpProcessWatch = Arc::new(move |pid| {
@@ -876,27 +884,118 @@ impl AgentRuntimes {
             });
             host.process_watch = Some(watch);
         }
-        AcpRegistryRuntimes::new(host)
+        Ok(host)
+    }
+
+    fn runtimes(
+        &self,
+        options: &mut AcpSessionRuntimeOptions,
+    ) -> Result<AcpRegistryRuntimes, AcpError> {
+        let host = self.host_for(&mut options.spawn);
+        host.map(AcpRegistryRuntimes::new).map_err(|error| {
+            let detail = Some(error.detail.clone());
+            AcpError {
+                tag: "AcpTransportError".to_owned(),
+                code: None,
+                message: error.detail,
+                detail,
+                reply: None,
+            }
+        })
+    }
+
+    /// For the agents of threads.
+    pub fn session_runtimes(self) -> AcpSessionRuntimeLayer {
+        Arc::new(move |mut options| {
+            let host = self.host_for(&mut options.spawn);
+            async move {
+                let host = host.map_err(|error| ThreadAcpError::transport(&error.detail, ""))?;
+                make_acp_session_runtime(options, &host).await
+            }
+            .boxed()
+        })
     }
 }
 
 impl AcpSessionRuntimeFactory for AgentRuntimes {
     fn build(
         &self,
-        options: AcpSessionRuntimeOptions,
+        mut options: AcpSessionRuntimeOptions,
     ) -> BoxFuture<'_, Result<Arc<dyn AcpSessionRuntime>, AcpError>> {
-        let runtimes = self.runtimes(&options);
-        async move { AcpSessionRuntimeFactory::build(&runtimes, options).await }.boxed()
+        let runtimes = self.runtimes(&mut options);
+        async move { AcpSessionRuntimeFactory::build(&runtimes?, options).await }.boxed()
     }
 }
 
 impl AcpAuthRuntimeFactory for AgentRuntimes {
     fn build(
         &self,
-        options: AcpSessionRuntimeOptions,
+        mut options: AcpSessionRuntimeOptions,
     ) -> BoxFuture<'_, Result<Arc<dyn Runtime>, AcpError>> {
-        let runtimes = self.runtimes(&options);
-        async move { AcpAuthRuntimeFactory::build(&runtimes, options).await }.boxed()
+        let runtimes = self.runtimes(&mut options);
+        async move { AcpAuthRuntimeFactory::build(&runtimes?, options).await }.boxed()
+    }
+}
+
+/// What [`AgentRuntimes`] is for a sign-in that runs in a terminal.
+pub struct AgentPty {
+    pub catalog: Arc<Catalog>,
+    pub pty: Arc<dyn PtyAdapter>,
+}
+
+struct AgentPtyProcess {
+    process: Box<dyn PtyProcess>,
+    folder: Arc<Mutex<Option<TempFolder>>>,
+}
+
+impl PtyAdapter for AgentPty {
+    fn spawn(&self, input: &PtySpawnInput) -> Result<Box<dyn PtyProcess>, PtySpawnError> {
+        let mut input = input.clone();
+        let folder = self.catalog.own_temp_folder(&mut input.env);
+        let folder = folder.map_err(|error| PtySpawnError {
+            tag: "PtySpawnError".to_owned(),
+            adapter: "the terminal host".to_owned(),
+            shell: Some(input.shell.clone()),
+            attempted_shells: None,
+            cause: Some(json!(error.detail)),
+        })?;
+        Ok(Box::new(AgentPtyProcess {
+            process: self.pty.spawn(&input)?,
+            folder: Arc::new(Mutex::new(folder)),
+        }))
+    }
+}
+
+impl PtyProcess for AgentPtyProcess {
+    fn pid(&self) -> i64 {
+        self.process.pid()
+    }
+
+    fn write(&self, data: &[u8]) {
+        self.process.write(data);
+    }
+
+    fn resize(&self, cols: u16, rows: u16) {
+        self.process.resize(cols, rows);
+    }
+
+    fn kill(&self, signal: Option<&str>) {
+        self.process.kill(signal);
+    }
+
+    fn on_data(&self, callback: Box<dyn Fn(Vec<u8>) + Send + Sync>) -> Box<dyn Fn() + Send + Sync> {
+        self.process.on_data(callback)
+    }
+
+    fn on_exit(
+        &self,
+        callback: Box<dyn Fn(PtyExitEvent) + Send + Sync>,
+    ) -> Box<dyn Fn() + Send + Sync> {
+        let folder = Arc::clone(&self.folder);
+        self.process.on_exit(Box::new(move |event| {
+            drop(lock(&folder).take());
+            callback(event);
+        }))
     }
 }
 

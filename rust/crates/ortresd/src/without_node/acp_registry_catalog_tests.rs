@@ -3,7 +3,7 @@
 use std::sync::atomic::AtomicUsize;
 
 use axum::http::{StatusCode, Uri};
-use pretty_assertions::assert_eq;
+use pretty_assertions::{assert_eq, assert_ne};
 
 use super::*;
 use crate::provider::drivers::antigravity_driver::driver_tests::soon;
@@ -65,6 +65,15 @@ impl Home {
         fs::write(cached.join("registry.json"), index).unwrap();
         let nothing: OpenArchive = Arc::new(|_| std::future::ready(Err(())).boxed());
         Catalog::with_downloads(&self.path, "http://127.0.0.1:1/", None, nothing).unwrap()
+    }
+}
+
+impl Catalog {
+    /// `variables` as an agent that unpacks itself is resolved with them.
+    pub(crate) fn unpacking_environment(&self, mut variables: Environment) -> Environment {
+        self.set_temp_folder(&mut variables, &self.runtime_temp_dir)
+            .unwrap();
+        variables
     }
 }
 
@@ -256,12 +265,25 @@ async fn removes_the_folder_of_an_agent_that_unpacks_itself() {
     let agent = AcpRegistryCatalog::resolve(&catalog, &settings, "/work", &environment)
         .await
         .unwrap();
-    let folder = catalog.take_temp_folder(agent.spawn.env.as_ref()).unwrap();
-    assert!(catalog.take_temp_folder(agent.spawn.env.as_ref()).is_none());
-    let path = folder.path().unwrap().to_owned();
+    let mut started = agent.spawn.env.clone().unwrap();
+    let folder = catalog.own_temp_folder(&mut started).unwrap().unwrap();
+    let name = if cfg!(windows) { "TEMP" } else { "TMPDIR" };
+    let path = started[name].clone();
+    assert_eq!(folder.path.to_str(), Some(path.as_str()));
+    // Each start gets one of its own.
+    let mut again = agent.spawn.env.unwrap();
+    let other = catalog.own_temp_folder(&mut again).unwrap();
+    assert_ne!(again[name], path);
     assert!(fs::exists(&path).unwrap());
     drop(folder);
     until_gone(&path).await;
+    assert!(fs::exists(&again[name]).unwrap());
+    // From a thread of a terminal, which is none of the runtime's.
+    std::thread::spawn(move || drop(other)).join().unwrap();
+    until_gone(&again[name]).await;
+    let mut plain = home.environment();
+    assert!(catalog.own_temp_folder(&mut plain).unwrap().is_none());
+    assert_eq!(plain, home.environment());
 }
 
 #[tokio::test]

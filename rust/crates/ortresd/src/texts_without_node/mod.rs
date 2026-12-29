@@ -23,6 +23,7 @@ use crate::git_stacked_pull_request::PULL_REQUEST_TEXT;
 use crate::git_without_node::ReadSettings;
 use crate::node_calls::AnswerHere;
 use crate::text_generation::text_generation::TextGeneration;
+use crate::without_node::server_log;
 
 /// A failure is a defect to whoever asks.
 type Answer = Result<Value, String>;
@@ -73,6 +74,7 @@ pub fn triage_host(base_dir: &Path, server_version: &str) -> Value {
         "dbPath": path(&["userdata", "statev2.sqlite"]),
         "settingsPath": path(&["userdata", "settings.json"]),
         "logsDir": path(&["userdata", "logs"]),
+        "serverLogPath": path(&["userdata", "logs", server_log::FILE_NAME]),
         "providerEventLogPath": path(&["userdata", "logs", "provider", "events.log"]),
         "terminalLogsDir": path(&["userdata", "logs", "terminals"]),
         "providerStatusCacheDir": path(&["caches"]),

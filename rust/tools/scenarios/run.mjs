@@ -265,7 +265,7 @@ const BACKENDS = {
   desktop: ["desktop"],
   [WITHOUT_NODE]: [WITHOUT_NODE],
 };
-/** Without Node a call may never be answered, and most flows would wait for that. */
+/** Most flows would wait forever for an answer that never comes, and hide the ones after them. */
 const FLOW_LIMIT_MS = 8 * 60_000;
 
 function runsOn(flow, backendName, { rustAuth, backend }) {
@@ -321,6 +321,7 @@ async function runBackend(backendName, options, flowList) {
     return made;
   };
   let backend;
+  let gaveUp = false;
   let replacements = replacementList({});
   let maskPaths = createPathMask(replacements);
   const shared = new Map();
@@ -333,10 +334,14 @@ async function runBackend(backendName, options, flowList) {
         console.log(`[${backendName}] MEMORY ${when}: ${describeMemory(measured)}`);
       }
     : undefined;
-  /** The server that the flows share. It starts after the flows that show whether one does. */
+  /**
+   * The server that the flows share. It starts after the flows that show whether one does. With
+   * Node only one that a late flow took along is replaced, so that a crash still shows.
+   */
   const share = async () => {
-    const isLost = withoutNode && backend !== undefined && !backend.isRunning();
+    const isLost = (withoutNode || gaveUp) && backend !== undefined && !backend.isRunning();
     if (backend !== undefined && !isLost) return;
+    gaveUp = false;
     const { tmp, token } = backend ?? {};
     backend = await start({ tmp, token });
     replacements = replacementList(backend);
@@ -349,7 +354,8 @@ async function runBackend(backendName, options, flowList) {
         try {
           await share();
         } catch (error) {
-          if (!withoutNode || error instanceof SignInShut) throw error;
+          const isFirst = backend === undefined && !withoutNode;
+          if (isFirst || error instanceof SignInShut) throw error;
           unusable = String(error?.stack ?? error);
           console.error(
             `[${backendName}] The server of the other flows does not start: ${unusable}`,
@@ -369,6 +375,14 @@ async function runBackend(backendName, options, flowList) {
       const record = (step, value) => {
         steps.push({ step, value: normalize(value) });
       };
+      let over = false;
+      const startInFlow = async (extra) => {
+        if (over) throw new Error("The flow was given up");
+        const made = await start(extra);
+        if (!over) return made;
+        await made.stop({ keep: extra?.tmp !== undefined, hard: true });
+        throw new Error("The flow was given up");
+      };
       // `startPeer` is a second server of the same kind, for the flow to stop.
       const context = {
         backend,
@@ -378,30 +392,32 @@ async function runBackend(backendName, options, flowList) {
         repoRoot,
         maskPaths,
         noteMemory,
-        startPeer: start,
+        startPeer: startInFlow,
         async restart({ nodeAlone }) {
           const { tmp, token } = backend;
           await backend.stop({ keep: true });
-          backend = await start({ tmp, token, ...(nodeAlone ? { backend: "node" } : {}) });
+          backend = await startInFlow({ tmp, token, ...(nodeAlone ? { backend: "node" } : {}) });
           Object.assign(context, { backend, client: backend.client });
         },
       };
       try {
-        if (withoutNode) {
-          await inTime(flow.run(context, record), async () => {
-            const left = started.slice(before).filter((server) => server.isRunning());
-            for (const server of new Set([...left, backend ?? []].flat())) {
+        await inTime(flow.run(context, record), async () => {
+          over = true;
+          gaveUp = true;
+          const left = started.slice(before).filter((server) => server.isRunning());
+          for (const server of new Set([...left, backend ?? []].flat())) {
+            try {
               await server.stop({ keep: server === backend, hard: true });
+            } catch (error) {
+              console.error(`[${backendName}] A server of ${flow.name} did not stop: ${error}`);
             }
-          });
-          const node = takeNodeSeen();
-          if (node !== "") throw new Error(`A Node server ran: ${node}`);
-        } else {
-          await flow.run(context, record);
-        }
+          }
+        });
+        const node = withoutNode ? takeNodeSeen() : "";
+        if (node !== "") throw new Error(`A Node server ran: ${node}`);
         results.push({ name: flow.name, ok: true, steps });
-        const took = withoutNode ? `, ${Math.round((Date.now() - began) / 1000)} s` : "";
-        console.log(`[${backendName}] PASS ${flow.name} (${steps.length} steps${took})`);
+        const took = Math.round((Date.now() - began) / 1000);
+        console.log(`[${backendName}] PASS ${flow.name} (${steps.length} steps, ${took} s)`);
       } catch (error) {
         if (error instanceof SignInShut) throw error;
         const message = normalize(String(error?.stack ?? error));

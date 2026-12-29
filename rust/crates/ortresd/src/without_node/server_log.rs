@@ -22,7 +22,6 @@ use tracing::level_filters::LevelFilter;
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Metadata, Subscriber};
 
-/// triageSession.ts names it too.
 pub const FILE_NAME: &str = "server.ndjson";
 /// As `ortresd-rpc.ndjson`. Node's server leaves its lines to whoever started it, without a limit.
 const ROTATE_AT: u64 = 5 * 1024 * 1024;
@@ -80,10 +79,11 @@ fn log_panics() {
     }));
 }
 
-/// Waits a moment until what was logged so far is in the file. For the end of the process.
-pub fn flush() {
+/// Waits until what was logged so far is in the file, for `patience` at most. It blocks, so it is
+/// for the end of the process.
+pub fn flush(patience: Duration) {
     if let Some(lines) = LOG.get() {
-        lines.flush(Duration::from_secs(1));
+        lines.flush(patience);
     }
 }
 

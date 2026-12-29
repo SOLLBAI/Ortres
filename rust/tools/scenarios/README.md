@@ -136,6 +136,9 @@ records that do not depend on each other, and how a streamed text was cut. The o
 one record, and which record a row names, still count; `node --test
 rust/tools/scenarios/thread-tables.test.mjs` proves both.
 
+A flow has eight minutes on each server. After that it fails, its servers are killed, and the next
+flow gets a new one.
+
 ## Without Node
 
 `--backend without-node` runs the flows against `ortresd --without-node`, and

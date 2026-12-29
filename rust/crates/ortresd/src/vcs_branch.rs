@@ -10,9 +10,11 @@
 //! behind skips to the newest branch instead of replaying every move.
 
 use crate::git;
+use crate::list_refs::{detect_alone, has_project_vcs_config};
 use futures::stream;
 use futures::{StreamExt, future};
 use notify::{EventKind, RecursiveMode, Watcher};
+use ortres_fs::collation::alone;
 use ortres_protocol::Failure;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -590,13 +592,6 @@ async fn git_in(
     git::capture(git, &full, here.to_str()?, env, GIT_TIMEOUT, max_output).await
 }
 
-/// `VcsProjectConfig` may pick another driver; Node answers for such a checkout.
-fn has_project_vcs_config(cwd: &str) -> bool {
-    Path::new(cwd)
-        .ancestors()
-        .any(|folder| folder.join(".t3code").join("vcs.json").exists())
-}
-
 /// `detectRepository` through `probeWorkTree`: whether `cwd` is in a work tree,
 /// with Node's detection cache.
 pub(crate) async fn is_repository(
@@ -608,6 +603,16 @@ pub(crate) async fn is_repository(
         return Err(Unanswered);
     }
     if state.status_caches.is_detected(cwd) {
+        return Ok(true);
+    }
+    if alone() {
+        let Some(layout) = detect_alone(cwd).await.ok_or(Unanswered)? else {
+            return Ok(false);
+        };
+        let (root, common_dir) = (&layout.toplevel, &layout.common_dir_output);
+        state
+            .status_caches
+            .remember_detection(cwd, root, common_dir);
         return Ok(true);
     }
     let output = git_in(

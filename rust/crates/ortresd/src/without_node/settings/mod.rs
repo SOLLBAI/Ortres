@@ -2,7 +2,8 @@
 //! the one owner of `settings.json` and of the secrets it names. A managed policy never applies
 //! here, because `--without-node` refuses to start with one.
 //!
-//! One lock covers each read and write, so a read during a write waits for its end.
+//! One lock covers each read and write, so a read during a write waits for its end. A write also
+//! waits for those that hold the settings as they are, and a read does not.
 
 pub mod answers;
 pub mod clients;
@@ -20,7 +21,7 @@ use futures::StreamExt as _;
 use futures::stream::BoxStream;
 use ortres_shared::symlink::resolve_symlink_target;
 use serde_json::Value;
-use tokio::sync::watch;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::time::Instant;
 
 use self::home::{Home, HomeFiles};
@@ -85,6 +86,8 @@ struct Owner {
     /// Empty before the first read and after one that failed.
     cached: Mutex<Option<Cached>>,
     changes: watch::Sender<Option<Settings>>,
+    /// `writeSemaphore`.
+    writes: Arc<Semaphore>,
 }
 
 impl Owner {
@@ -221,6 +224,7 @@ impl SettingsService {
             home,
             cached: Mutex::default(),
             changes: watch::Sender::new(None),
+            writes: Arc::new(Semaphore::new(1)),
         }))
     }
 
@@ -249,11 +253,29 @@ impl SettingsService {
         told.map_or_else(|| self.0.get(), Ok)
     }
 
-    pub async fn update(&self, update: Update) -> Result<Settings, SettingsError> {
-        self.run(move |owner| owner.update(&update)).await
+    async fn write_turn(&self) -> Option<OwnedSemaphorePermit> {
+        // Never closed.
+        Arc::clone(&self.0.writes).acquire_owned().await.ok()
     }
 
-    /// For a caller that cannot wait: on its thread, until the settings are saved.
+    /// `withSettingsSnapshot`: nothing changes the settings until the second part is dropped.
+    pub async fn hold(&self) -> Result<(Settings, impl Send + use<>), SettingsError> {
+        let turn = self.write_turn().await;
+        Ok((self.get().await?, turn))
+    }
+
+    pub async fn update(&self, update: Update) -> Result<Settings, SettingsError> {
+        let turn = self.write_turn().await;
+        // The turn ends with the write, also when the caller went away.
+        self.run(move |owner| {
+            let _turn = turn;
+            owner.update(&update)
+        })
+        .await
+    }
+
+    /// For a caller that cannot wait: on its thread, until the settings are saved. It passes those
+    /// that [`Self::hold`] the settings, so it is not for a change of the provider instances.
     pub fn update_now(&self, update: &Update) -> Result<Settings, SettingsError> {
         self.0.update(update)
     }
@@ -324,7 +346,9 @@ impl SettingsService {
                 }
                 () = settled => {
                     due = None;
-                    let read = self.run(|owner| {
+                    let turn = self.write_turn().await;
+                    let read = self.run(move |owner| {
+                        let _turn = turn;
                         owner.read_outside_edit();
                         Ok(())
                     });

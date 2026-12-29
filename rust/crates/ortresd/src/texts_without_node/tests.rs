@@ -367,6 +367,7 @@ fn names_the_files_of_this_server() {
         host["providerEventLogPath"],
         inside("userdata/logs/provider/events.log")
     );
+    assert_eq!(host["serverLogPath"], inside("userdata/logs/server.ndjson"));
     assert_eq!(host["secretsDir"], inside("userdata/secrets"));
     assert_eq!(host["serverVersion"], "1.2.3");
     assert_eq!(host["pid"], std::process::id());

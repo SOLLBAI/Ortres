@@ -352,7 +352,8 @@ node scripts/rust-turn-answers-golden.ts ../../rust/fixtures/golden/turn_answers
 ## `claude_history`
 
 `node.json` holds what the Agent SDK of the installed version resolves from made-up settings files of
-Claude Code and which messages it reads from made-up sessions, in a temporary `CLAUDE_CONFIG_DIR`. The
+Claude Code, which messages it reads from made-up sessions and subagents, and the files it writes when
+it forks a session, in a temporary `CLAUDE_CONFIG_DIR`. New ids and times are replaced by names. The
 managed settings of the machine that records would show in it, so record on one without them.
 `claude_adapter_v2::local_history::tests` in ortresd repeats the cases. Record it again after an
 update of the SDK, from `apps/server`, with:

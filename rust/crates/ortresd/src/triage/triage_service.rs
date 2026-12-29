@@ -466,6 +466,7 @@ mod tests {
                 db_path: join(&state_dir, "state.sqlite"),
                 settings_path: join(&state_dir, "settings.json"),
                 logs_dir: logs_dir.to_string_lossy().into_owned(),
+                server_log_path: None,
                 provider_event_log_path: join(&logs_dir.join("providers"), "events.ndjson"),
                 terminal_logs_dir: join(&logs_dir, "terminals"),
                 provider_status_cache_dir: join(&state_dir, "provider-status"),

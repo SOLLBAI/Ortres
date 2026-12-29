@@ -6,15 +6,17 @@ use std::time::Duration;
 
 use futures::StreamExt as _;
 use ortres_provider::provider_core::server_provider_continuation_requests;
+use ortres_provider::server_acp_session_runtime::acp_session_runtime_layer;
 use ortres_provider::server_mcp_provider_sessions;
 use ortres_store::migrations::LATEST_MIGRATION_ID;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 use tokio::sync::watch;
 
+use super::super::acp_registry_catalog::Catalog;
 use super::super::options::Mode;
 use super::super::threads::{self, Home};
-use super::super::{facts, own_settings, prepare_home, serve};
+use super::super::{facts, make_coordinator, own_settings, prepare_home, serve};
 use super::*;
 use crate::node_calls::NodeCallError;
 use crate::orchestrator_runtime::takeover_rpc::Alone;
@@ -131,7 +133,11 @@ async fn walk(home: &Path) {
     ortres_fs::collation::sort_alone(&listen.collation_locale);
     let mut prepared = crate::prepare().await.unwrap();
     let (registered, registration) = watch::channel(None);
-    let owned = own_settings(&options, &prepared, registration).await;
+    let agents_of_registry = (
+        Arc::new(Catalog::new(&options.base_dir).unwrap()),
+        make_coordinator(),
+    );
+    let owned = own_settings(&options, &prepared, registration, agents_of_registry).await;
     let (settings, _credentials, _devices, _desktop) = owned.unwrap();
     let node = Arc::clone(prepared.vcs.node());
     crate::terminal_without_node::start_terminals(&node, &options.base_dir).unwrap();
@@ -172,6 +178,7 @@ async fn walk(home: &Path) {
         mcp_sessions: server_mcp_provider_sessions::make(),
         continuation_requests: server_provider_continuation_requests::layer(),
         auth: providers.auth.clone(),
+        session_runtimes: Arc::new(acp_session_runtime_layer),
     };
     let running = Home {
         base_dir: &options.base_dir,
@@ -183,6 +190,9 @@ async fn walk(home: &Path) {
         .unwrap();
     let threads = run::running().unwrap();
     assert_eq!(ask("scheduledTaskReady", json!({})).await, Ok(Value::Null));
+    let lab = json!({ "instanceId": "lab" });
+    let closed = ask("acpManagementCloseSessions", lab).await;
+    assert_eq!(closed, Ok(Value::Null));
     let unknown = (404, json!("hook_not_found"));
     assert_eq!(deliver(&origin, 1).await, unknown);
     // Through the public listener too, which must not turn the refusal into a broken connection.

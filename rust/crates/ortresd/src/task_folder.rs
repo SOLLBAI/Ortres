@@ -4,7 +4,9 @@
 //! cannot be sure decodes the same, is `None`: the request goes to Node.
 
 use crate::methods::is_untrimmed;
-use ortres_fs::read_file::{is_plain_root, node_realpath, resolve_absolute, separator};
+use ortres_fs::read_file::{
+    is_plain_root, node_realpath, resolve_absolute, root_length, separator,
+};
 use rusqlite::Connection;
 use rusqlite::types::Value as Sql;
 use serde_json::{Map, Value, json};
@@ -29,15 +31,11 @@ fn is_sep(c: char) -> bool {
     c == '/' || (cfg!(windows) && c == '\\')
 }
 
-fn root_len() -> usize {
-    if cfg!(windows) { 3 } else { 1 }
-}
-
 /// `path.dirname` of a resolved plain absolute path.
 fn dirname(path: &str) -> String {
     match path.rfind(is_sep) {
-        Some(index) if index >= root_len() => path[..index].to_string(),
-        _ => path[..root_len().min(path.len())].to_string(),
+        Some(index) if index >= root_length(path) => path[..index].to_string(),
+        _ => path[..root_length(path).min(path.len())].to_string(),
     }
 }
 

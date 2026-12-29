@@ -20,6 +20,9 @@ mod inference_links;
 mod keybindings;
 mod leases;
 mod needed;
+#[cfg(all(test, windows))]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod network_roots_tests;
 mod new_database;
 mod no_name_client;
 mod open_code_service;
@@ -80,7 +83,7 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::{Notify, watch};
 
-use self::acp_registry_catalog::Catalog;
+use self::acp_registry_catalog::{AgentRuntimes, Catalog};
 use self::keybindings::Keybindings;
 use self::options::{DEFAULT_PORT, Given, Mode, Options};
 use self::provider_answers::{Providers, Registered};
@@ -137,7 +140,7 @@ pub fn main(argv: Vec<String>) -> i32 {
     if let Err(error) = &result {
         tracing::error!(error = format!("{error:#}"), "The server stopped");
     }
-    server_log::flush();
+    server_log::flush(Duration::from_secs(1));
     drop(held);
     exit_code(result)
 }
@@ -188,7 +191,10 @@ async fn run(given: &Given, held: &mut Option<ServerOwnership>) -> anyhow::Resul
     if matches!(tailscale.await, Ok(Err(_))) {
         eprintln!("Tailscale Serve did not answer in time; its route may still be on");
     }
-    stop.exit_when_asked_again(crate::terminal_rpc::TERMINALS.stop_now());
+    stop.exit_when_asked_again(async {
+        crate::terminal_rpc::TERMINALS.stop_now().await;
+        server_log::flush(Duration::from_millis(250));
+    });
     crate::auth::owner::stop_alone().await;
     ended
 }
@@ -247,6 +253,7 @@ async fn serve_home(
     // One pair for the providers and for the threads.
     let mcp_sessions = server_mcp_provider_sessions::make();
     let continuation_requests = server_provider_continuation_requests::layer();
+    let catalog = Arc::clone(&agents_of_registry.0);
     let providers = async {
         let shared = (mcp_sessions.clone(), continuation_requests.clone());
         let started = start_providers(
@@ -271,6 +278,10 @@ async fn serve_home(
                 mcp_sessions,
                 continuation_requests,
                 auth: started.auth.clone(),
+                session_runtimes: Arc::new(move |host| {
+                    let catalog = Arc::clone(&catalog);
+                    AgentRuntimes { catalog, host }.session_runtimes()
+                }),
             };
             let running = threads::start(home, prepared.vcs.node(), &started, alone);
             let following = running.await.context("the threads did not start")?;

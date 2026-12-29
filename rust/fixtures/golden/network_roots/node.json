@@ -1,0 +1,1746 @@
+{
+  "setup": {
+    "dirs": ["ws/sub", "ws/empty", "other", "local", "plain"],
+    "files": {
+      "ws/a.txt": "one\ntwo\n",
+      "ws/sub/b.txt": "b\n",
+      "ws/.hidden/c.txt": "c\n",
+      "other/o.txt": "other\n",
+      "local/l.txt": "local\n"
+    },
+    "repositories": {
+      "ws": null,
+      "cfg-git": "{ \"vcsKind\": \"git\" }",
+      "cfg-unknown": "{ \"vcs\": { \"kind\": \"unknown\" } }",
+      "cfg-broken": "{ nope",
+      "cfg-jj": "{ \"vcs\": { \"kind\": \"jj\" } }"
+    },
+    "links": {
+      "linked": "ws"
+    },
+    "second": {
+      "ws/second.txt": "2\n"
+    },
+    "after": {
+      "ws/a.txt": "one\ntwo\nthree\n",
+      "ws/new.txt": "new\n"
+    },
+    "env": {
+      "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z",
+      "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z",
+      "GIT_AUTHOR_NAME": "t",
+      "GIT_AUTHOR_EMAIL": "t@t",
+      "GIT_COMMITTER_NAME": "t",
+      "GIT_COMMITTER_EMAIL": "t@t"
+    }
+  },
+  "cases": [
+    {
+      "method": "projects.readFile",
+      "payload": {
+        "cwd": "<SHARE>\\ws",
+        "relativePath": "a.txt"
+      },
+      "exit": {
+        "ok": {
+          "relativePath": "a.txt",
+          "contents": "one\ntwo\nthree\n",
+          "byteLength": 14,
+          "truncated": false
+        }
+      }
+    },
+    {
+      "method": "projects.readFile",
+      "payload": {
+        "cwd": "<SHARE>\\ws",
+        "relativePath": "sub/../a.txt"
+      },
+      "exit": {
+        "ok": {
+          "relativePath": "a.txt",
+          "contents": "one\ntwo\nthree\n",
+          "byteLength": 14,
+          "truncated": false
+        }
+      }
+    },
+    {
+      "method": "projects.readFile",
+      "payload": {
+        "cwd": "<SHARE>\\ws",
+        "relativePath": "../other/o.txt"
+      },
+      "exit": {
+        "err": {
+          "_tag": "WorkspacePathOutsideRootError",
+          "detail": ""
+        }
+      }
+    },
+    {
+      "method": "projects.readFile",
+      "payload": {
+        "cwd": "<SHARE>\\ws",
+        "relativePath": "<SHARE>\\ws\\sub\\b.txt"
+      },
+      "exit": {
+        "ok": {
+          "relativePath": "<SHARE>\\ws\\sub\\b.txt",
+          "contents": "b\n",
+          "byteLength": 2,
+          "truncated": false
+        }
+      }
+    },
+    {
+      "method": "projects.readFile",
+      "payload": {
+        "cwd": "<SHARE>\\ws",
+        "relativePath": "<SHARE/>/ws/sub/b.txt"
+      },
+      "exit": {
+        "ok": {
+          "relativePath": "<SHARE/>/ws/sub/b.txt",
+          "contents": "b\n",
+          "byteLength": 2,
+          "truncated": false
+        }
+      }
+    },
+    {
+      "method": "projects.readFile",
+      "payload": {
+        "cwd": "<SHARE>\\ws",
+        "relativePath": "<SHARE>\\ws\\..\\other\\o.txt"
+      },
+      "exit": {
+        "err": {
+          "_tag": "WorkspacePathOutsideRootError",
+          "detail": ""
+        }
+      }
+    },
+    {
+      "method": "projects.readFile",
+      "payload": {
+        "cwd": "<SHARE>\\ws",
+        "relativePath": "<SHARE>\\other\\o.txt"
+      },
+      "exit": {
+        "err": {
+          "_tag": "WorkspacePathOutsideRootError",
+          "detail": ""
+        }
+      }
+    },
+    {
+      "method": "projects.readFile",
+      "payload": {
+        "cwd": "<SHARE>\\ws",
+        "relativePath": "<SHARE>\\wsx\\o.txt"
+      },
+      "exit": {
+        "err": {
+          "_tag": "WorkspacePathOutsideRootError",
+          "detail": ""
+        }
+      }
+    },
+    {
+      "method": "projects.readFile",
+      "payload": {
+        "cwd": "<SHARE>\\ws",
+        "relativePath": "<ROOT>\\local\\l.txt"
+      },
+      "exit": {
+        "ok": {
+          "relativePath": "<ROOT>\\local\\l.txt",
+          "contents": "local\n",
+          "byteLength": 6,
+          "truncated": false
+        }
+      }
+    },
+    {
+      "method": "projects.readFile",
+      "payload": {
+        "cwd": "<SHARE>\\ws",
+        "relativePath": "gone.txt"
+      },
+      "exit": {
+        "err": {
+          "_tag": "WorkspaceFileSystemOperationError",
+          "operation": "realpath-target",
+          "detail": ""
+        }
+      }
+    },
+    {
+      "method": "projects.readFile",
+      "payload": {
+        "cwd": "<SHARE>\\ws",
+        "relativePath": "gone.txt",
+        "allowMissing": true
+      },
+      "exit": {
+        "ok": {
+          "relativePath": "gone.txt",
+          "contents": "",
+          "byteLength": 0,
+          "truncated": false,
+          "exists": false
+        }
+      }
+    },
+    {
+      "method": "projects.readFile",
+      "payload": {
+        "cwd": "<SHARE>\\ws",
+        "relativePath": "gone/deep.txt",
+        "allowMissing": true
+      },
+      "exit": {
+        "ok": {
+          "relativePath": "gone/deep.txt",
+          "contents": "",
+          "byteLength": 0,
+          "truncated": false,
+          "exists": false
+        }
+      }
+    },
+    {
+      "method": "projects.readFile",
+      "payload": {
+        "cwd": "<SHARE>\\ws",
+        "relativePath": "<SHARE>\\ws\\gone.txt",
+        "allowMissing": true
+      },
+      "exit": {
+        "ok": {
+          "relativePath": "<SHARE>\\ws\\gone.txt",
+          "contents": "",
+          "byteLength": 0,
+          "truncated": false,
+          "exists": false
+        }
+      }
+    },
+    {
+      "method": "projects.readFile",
+      "payload": {
+        "cwd": "<SHARE>\\gone",
+        "relativePath": "x.txt",
+        "allowMissing": true
+      },
+      "exit": {
+        "ok": {
+          "relativePath": "x.txt",
+          "contents": "",
+          "byteLength": 0,
+          "truncated": false,
+          "exists": false
+        }
+      }
+    },
+    {
+      "method": "projects.readFile",
+      "payload": {
+        "cwd": "<ROOT>\\ws",
+        "relativePath": "<SHARE>\\ws\\a.txt"
+      },
+      "exit": {
+        "err": {
+          "_tag": "WorkspacePathOutsideRootError",
+          "detail": ""
+        }
+      }
+    },
+    {
+      "method": "projects.readFile",
+      "payload": {
+        "cwd": "<ROOT>\\ws",
+        "relativePath": "<SHARE>\\other\\o.txt",
+        "allowMissing": true
+      },
+      "exit": {
+        "err": {
+          "_tag": "WorkspacePathOutsideRootError",
+          "detail": ""
+        }
+      }
+    },
+    {
+      "method": "projects.readFile",
+      "payload": {
+        "cwd": "<SHARE/>/ws",
+        "relativePath": "a.txt"
+      },
+      "exit": {
+        "ok": {
+          "relativePath": "a.txt",
+          "contents": "one\ntwo\nthree\n",
+          "byteLength": 14,
+          "truncated": false
+        }
+      }
+    },
+    {
+      "method": "projects.readFile",
+      "payload": {
+        "cwd": "<SHARE>\\linked",
+        "relativePath": "a.txt"
+      },
+      "exit": {
+        "ok": {
+          "relativePath": "a.txt",
+          "contents": "one\ntwo\nthree\n",
+          "byteLength": 14,
+          "truncated": false
+        }
+      }
+    },
+    {
+      "method": "projects.readFile",
+      "payload": {
+        "cwd": "<SHARE>\\ws",
+        "relativePath": "sub"
+      },
+      "exit": {
+        "err": {
+          "_tag": "WorkspacePathNotFileError",
+          "detail": ""
+        }
+      }
+    },
+    {
+      "method": "filesystem.browse",
+      "payload": {
+        "partialPath": "<SHARE>\\"
+      },
+      "exit": {
+        "ok": {
+          "parentPath": "<SHARE>",
+          "entries": [
+            {
+              "name": "cfg-broken",
+              "fullPath": "<SHARE>\\cfg-broken"
+            },
+            {
+              "name": "cfg-git",
+              "fullPath": "<SHARE>\\cfg-git"
+            },
+            {
+              "name": "cfg-jj",
+              "fullPath": "<SHARE>\\cfg-jj"
+            },
+            {
+              "name": "cfg-unknown",
+              "fullPath": "<SHARE>\\cfg-unknown"
+            },
+            {
+              "name": "linked",
+              "fullPath": "<SHARE>\\linked"
+            },
+            {
+              "name": "local",
+              "fullPath": "<SHARE>\\local"
+            },
+            {
+              "name": "other",
+              "fullPath": "<SHARE>\\other"
+            },
+            {
+              "name": "plain",
+              "fullPath": "<SHARE>\\plain"
+            },
+            {
+              "name": "ws",
+              "fullPath": "<SHARE>\\ws"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "method": "filesystem.browse",
+      "payload": {
+        "partialPath": "<SHARE>\\w"
+      },
+      "exit": {
+        "ok": {
+          "parentPath": "<SHARE>",
+          "entries": [
+            {
+              "name": "ws",
+              "fullPath": "<SHARE>\\ws"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "method": "filesystem.browse",
+      "payload": {
+        "partialPath": "<SHARE>\\ws\\"
+      },
+      "exit": {
+        "ok": {
+          "parentPath": "<SHARE>\\ws",
+          "entries": [
+            {
+              "name": ".git",
+              "fullPath": "<SHARE>\\ws\\.git"
+            },
+            {
+              "name": ".hidden",
+              "fullPath": "<SHARE>\\ws\\.hidden"
+            },
+            {
+              "name": "empty",
+              "fullPath": "<SHARE>\\ws\\empty"
+            },
+            {
+              "name": "sub",
+              "fullPath": "<SHARE>\\ws\\sub"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "method": "filesystem.browse",
+      "payload": {
+        "partialPath": "<SHARE>\\ws\\s"
+      },
+      "exit": {
+        "ok": {
+          "parentPath": "<SHARE>\\ws",
+          "entries": [
+            {
+              "name": "sub",
+              "fullPath": "<SHARE>\\ws\\sub"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "method": "filesystem.browse",
+      "payload": {
+        "partialPath": "<SHARE/>/ws/"
+      },
+      "exit": {
+        "ok": {
+          "parentPath": "<SHARE>\\ws",
+          "entries": [
+            {
+              "name": ".git",
+              "fullPath": "<SHARE>\\ws\\.git"
+            },
+            {
+              "name": ".hidden",
+              "fullPath": "<SHARE>\\ws\\.hidden"
+            },
+            {
+              "name": "empty",
+              "fullPath": "<SHARE>\\ws\\empty"
+            },
+            {
+              "name": "sub",
+              "fullPath": "<SHARE>\\ws\\sub"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "method": "filesystem.browse",
+      "payload": {
+        "partialPath": "./",
+        "cwd": "<SHARE>\\ws"
+      },
+      "exit": {
+        "ok": {
+          "parentPath": "<SHARE>\\ws",
+          "entries": [
+            {
+              "name": ".git",
+              "fullPath": "<SHARE>\\ws\\.git"
+            },
+            {
+              "name": ".hidden",
+              "fullPath": "<SHARE>\\ws\\.hidden"
+            },
+            {
+              "name": "empty",
+              "fullPath": "<SHARE>\\ws\\empty"
+            },
+            {
+              "name": "sub",
+              "fullPath": "<SHARE>\\ws\\sub"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "method": "filesystem.browse",
+      "payload": {
+        "partialPath": "../o",
+        "cwd": "<SHARE>\\ws"
+      },
+      "exit": {
+        "ok": {
+          "parentPath": "<SHARE>",
+          "entries": [
+            {
+              "name": "other",
+              "fullPath": "<SHARE>\\other"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "method": "filesystem.browse",
+      "payload": {
+        "partialPath": "<SHARE>\\ws\\.h"
+      },
+      "exit": {
+        "ok": {
+          "parentPath": "<SHARE>\\ws",
+          "entries": [
+            {
+              "name": ".hidden",
+              "fullPath": "<SHARE>\\ws\\.hidden"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "method": "vcs.listRefs",
+      "payload": {
+        "cwd": "<SHARE>\\ws"
+      },
+      "exit": {
+        "ok": {
+          "refs": [],
+          "isRepo": false,
+          "hasPrimaryRemote": false,
+          "nextCursor": null,
+          "totalCount": 0
+        }
+      }
+    },
+    {
+      "method": "localStatus",
+      "payload": {
+        "cwd": "<SHARE>\\ws"
+      },
+      "exit": {
+        "ok": {
+          "isRepo": false,
+          "hasPrimaryRemote": false,
+          "isDefaultRef": false,
+          "refName": null,
+          "hasWorkingTreeChanges": false,
+          "workingTree": {
+            "files": [],
+            "insertions": 0,
+            "deletions": 0
+          }
+        }
+      }
+    },
+    {
+      "method": "vcs.listRefs",
+      "payload": {
+        "cwd": "<SHARE>\\ws\\sub"
+      },
+      "exit": {
+        "ok": {
+          "refs": [],
+          "isRepo": false,
+          "hasPrimaryRemote": false,
+          "nextCursor": null,
+          "totalCount": 0
+        }
+      }
+    },
+    {
+      "method": "localStatus",
+      "payload": {
+        "cwd": "<SHARE>\\ws\\sub"
+      },
+      "exit": {
+        "ok": {
+          "isRepo": false,
+          "hasPrimaryRemote": false,
+          "isDefaultRef": false,
+          "refName": null,
+          "hasWorkingTreeChanges": false,
+          "workingTree": {
+            "files": [],
+            "insertions": 0,
+            "deletions": 0
+          }
+        }
+      }
+    },
+    {
+      "method": "vcs.listRefs",
+      "payload": {
+        "cwd": "<SHARE/>/ws"
+      },
+      "exit": {
+        "ok": {
+          "refs": [],
+          "isRepo": false,
+          "hasPrimaryRemote": false,
+          "nextCursor": null,
+          "totalCount": 0
+        }
+      }
+    },
+    {
+      "method": "localStatus",
+      "payload": {
+        "cwd": "<SHARE/>/ws"
+      },
+      "exit": {
+        "ok": {
+          "isRepo": false,
+          "hasPrimaryRemote": false,
+          "isDefaultRef": false,
+          "refName": null,
+          "hasWorkingTreeChanges": false,
+          "workingTree": {
+            "files": [],
+            "insertions": 0,
+            "deletions": 0
+          }
+        }
+      }
+    },
+    {
+      "method": "vcs.listRefs",
+      "payload": {
+        "cwd": "<SHARE>\\plain"
+      },
+      "exit": {
+        "ok": {
+          "refs": [],
+          "isRepo": false,
+          "hasPrimaryRemote": false,
+          "nextCursor": null,
+          "totalCount": 0
+        }
+      }
+    },
+    {
+      "method": "localStatus",
+      "payload": {
+        "cwd": "<SHARE>\\plain"
+      },
+      "exit": {
+        "ok": {
+          "isRepo": false,
+          "hasPrimaryRemote": false,
+          "isDefaultRef": false,
+          "refName": null,
+          "hasWorkingTreeChanges": false,
+          "workingTree": {
+            "files": [],
+            "insertions": 0,
+            "deletions": 0
+          }
+        }
+      }
+    },
+    {
+      "method": "vcs.listRefs",
+      "payload": {
+        "cwd": "<ROOT>\\linked"
+      },
+      "exit": {
+        "ok": {
+          "isAtRepositoryRoot": true,
+          "refs": [
+            {
+              "name": "work",
+              "current": true,
+              "isRemote": false,
+              "isDefault": false,
+              "worktreePath": "<ROOT>\\ws"
+            },
+            {
+              "name": "main",
+              "current": false,
+              "isRemote": false,
+              "isDefault": false,
+              "worktreePath": null
+            },
+            {
+              "name": "topic",
+              "current": false,
+              "isRemote": false,
+              "isDefault": false,
+              "worktreePath": null
+            }
+          ],
+          "isRepo": true,
+          "hasPrimaryRemote": false,
+          "nextCursor": null,
+          "totalCount": 3
+        }
+      }
+    },
+    {
+      "method": "localStatus",
+      "payload": {
+        "cwd": "<ROOT>\\linked"
+      },
+      "exit": {
+        "ok": {
+          "isRepo": true,
+          "hasPrimaryRemote": false,
+          "isDefaultRef": false,
+          "refName": "work",
+          "hasWorkingTreeChanges": true,
+          "workingTree": {
+            "rootPath": "<ROOT>\\ws",
+            "files": [
+              {
+                "path": "a.txt",
+                "insertions": 1,
+                "deletions": 0
+              },
+              {
+                "path": "new.txt",
+                "insertions": 0,
+                "deletions": 0
+              }
+            ],
+            "insertions": 1,
+            "deletions": 0
+          },
+          "branchChanges": {
+            "baseRef": "main",
+            "insertions": 3,
+            "deletions": 0
+          }
+        }
+      }
+    },
+    {
+      "method": "vcs.listRefs",
+      "payload": {
+        "cwd": "<ROOT>\\cfg-git"
+      },
+      "exit": {
+        "ok": {
+          "isAtRepositoryRoot": true,
+          "refs": [
+            {
+              "name": "main",
+              "current": true,
+              "isRemote": false,
+              "isDefault": false,
+              "worktreePath": "<ROOT>\\cfg-git"
+            },
+            {
+              "name": "topic",
+              "current": false,
+              "isRemote": false,
+              "isDefault": false,
+              "worktreePath": null
+            }
+          ],
+          "isRepo": true,
+          "hasPrimaryRemote": false,
+          "nextCursor": null,
+          "totalCount": 2
+        }
+      }
+    },
+    {
+      "method": "localStatus",
+      "payload": {
+        "cwd": "<ROOT>\\cfg-git"
+      },
+      "exit": {
+        "ok": {
+          "isRepo": true,
+          "hasPrimaryRemote": false,
+          "isDefaultRef": true,
+          "refName": "main",
+          "hasWorkingTreeChanges": false,
+          "workingTree": {
+            "rootPath": "<ROOT>\\cfg-git",
+            "files": [],
+            "insertions": 0,
+            "deletions": 0
+          },
+          "branchChanges": {
+            "baseRef": null,
+            "insertions": 0,
+            "deletions": 0
+          }
+        }
+      }
+    },
+    {
+      "method": "vcs.listRefs",
+      "payload": {
+        "cwd": "<ROOT>\\cfg-unknown"
+      },
+      "exit": {
+        "ok": {
+          "isAtRepositoryRoot": true,
+          "refs": [
+            {
+              "name": "main",
+              "current": true,
+              "isRemote": false,
+              "isDefault": false,
+              "worktreePath": "<ROOT>\\cfg-unknown"
+            },
+            {
+              "name": "topic",
+              "current": false,
+              "isRemote": false,
+              "isDefault": false,
+              "worktreePath": null
+            }
+          ],
+          "isRepo": true,
+          "hasPrimaryRemote": false,
+          "nextCursor": null,
+          "totalCount": 2
+        }
+      }
+    },
+    {
+      "method": "localStatus",
+      "payload": {
+        "cwd": "<ROOT>\\cfg-unknown"
+      },
+      "exit": {
+        "ok": {
+          "isRepo": true,
+          "hasPrimaryRemote": false,
+          "isDefaultRef": true,
+          "refName": "main",
+          "hasWorkingTreeChanges": false,
+          "workingTree": {
+            "rootPath": "<ROOT>\\cfg-unknown",
+            "files": [],
+            "insertions": 0,
+            "deletions": 0
+          },
+          "branchChanges": {
+            "baseRef": null,
+            "insertions": 0,
+            "deletions": 0
+          }
+        }
+      }
+    },
+    {
+      "method": "vcs.listRefs",
+      "payload": {
+        "cwd": "<ROOT>\\cfg-broken"
+      },
+      "exit": {
+        "ok": {
+          "isAtRepositoryRoot": true,
+          "refs": [
+            {
+              "name": "main",
+              "current": true,
+              "isRemote": false,
+              "isDefault": false,
+              "worktreePath": "<ROOT>\\cfg-broken"
+            },
+            {
+              "name": "topic",
+              "current": false,
+              "isRemote": false,
+              "isDefault": false,
+              "worktreePath": null
+            }
+          ],
+          "isRepo": true,
+          "hasPrimaryRemote": false,
+          "nextCursor": null,
+          "totalCount": 2
+        }
+      }
+    },
+    {
+      "method": "localStatus",
+      "payload": {
+        "cwd": "<ROOT>\\cfg-broken"
+      },
+      "exit": {
+        "ok": {
+          "isRepo": true,
+          "hasPrimaryRemote": false,
+          "isDefaultRef": true,
+          "refName": "main",
+          "hasWorkingTreeChanges": false,
+          "workingTree": {
+            "rootPath": "<ROOT>\\cfg-broken",
+            "files": [],
+            "insertions": 0,
+            "deletions": 0
+          },
+          "branchChanges": {
+            "baseRef": null,
+            "insertions": 0,
+            "deletions": 0
+          }
+        }
+      }
+    },
+    {
+      "method": "vcs.listRefs",
+      "payload": {
+        "cwd": "<ROOT>\\cfg-jj"
+      },
+      "exit": {
+        "err": {
+          "_tag": "GitCommandError",
+          "operation": "GitWorkflowService.listRefs",
+          "detail": "Failed to detect a VCS repository for this Git command."
+        }
+      }
+    },
+    {
+      "method": "localStatus",
+      "payload": {
+        "cwd": "<ROOT>\\cfg-jj"
+      },
+      "exit": {
+        "err": {
+          "_tag": "GitManagerError",
+          "operation": "GitWorkflowService.localStatus",
+          "detail": "Failed to detect a VCS repository for this Git workflow."
+        }
+      }
+    },
+    {
+      "method": "vcs.listRefs",
+      "payload": {
+        "cwd": "<SHARE>\\cfg-git"
+      },
+      "exit": {
+        "ok": {
+          "refs": [],
+          "isRepo": false,
+          "hasPrimaryRemote": false,
+          "nextCursor": null,
+          "totalCount": 0
+        }
+      }
+    },
+    {
+      "method": "localStatus",
+      "payload": {
+        "cwd": "<SHARE>\\cfg-git"
+      },
+      "exit": {
+        "ok": {
+          "isRepo": false,
+          "hasPrimaryRemote": false,
+          "isDefaultRef": false,
+          "refName": null,
+          "hasWorkingTreeChanges": false,
+          "workingTree": {
+            "files": [],
+            "insertions": 0,
+            "deletions": 0
+          }
+        }
+      }
+    },
+    {
+      "method": "review.getBranchCommits",
+      "payload": {
+        "cwd": "<SHARE>\\ws",
+        "baseRef": "main"
+      },
+      "exit": {
+        "ok": {
+          "commits": [],
+          "truncated": false
+        }
+      }
+    },
+    {
+      "method": "review.getBranchCommits",
+      "payload": {
+        "cwd": "<ROOT>\\cfg-git",
+        "baseRef": "main"
+      },
+      "exit": {
+        "ok": {
+          "commits": [],
+          "truncated": false
+        }
+      }
+    },
+    {
+      "method": "review.getDiffFileContents",
+      "payload": {
+        "cwd": "<SHARE>\\ws",
+        "sourceKind": "working-tree",
+        "baseRef": null,
+        "headRef": null,
+        "changeType": "change",
+        "oldPath": "a.txt",
+        "newPath": "a.txt"
+      },
+      "exit": {
+        "err": {
+          "_tag": "VcsUnsupportedOperationError",
+          "operation": "ReviewService.getDiffFileContents",
+          "detail": "Unchanged diff expansion currently requires a Git repository."
+        }
+      }
+    },
+    {
+      "method": "vcs.listRefs",
+      "trusted": true,
+      "payload": {
+        "cwd": "<SHARE>\\ws"
+      },
+      "exit": {
+        "ok": {
+          "isAtRepositoryRoot": true,
+          "refs": [
+            {
+              "name": "work",
+              "current": true,
+              "isRemote": false,
+              "isDefault": false,
+              "worktreePath": "<SHARE>\\ws"
+            },
+            {
+              "name": "main",
+              "current": false,
+              "isRemote": false,
+              "isDefault": false,
+              "worktreePath": null
+            },
+            {
+              "name": "topic",
+              "current": false,
+              "isRemote": false,
+              "isDefault": false,
+              "worktreePath": null
+            }
+          ],
+          "isRepo": true,
+          "hasPrimaryRemote": false,
+          "nextCursor": null,
+          "totalCount": 3
+        }
+      }
+    },
+    {
+      "method": "localStatus",
+      "trusted": true,
+      "payload": {
+        "cwd": "<SHARE>\\ws"
+      },
+      "exit": {
+        "ok": {
+          "isRepo": true,
+          "hasPrimaryRemote": false,
+          "isDefaultRef": false,
+          "refName": "work",
+          "hasWorkingTreeChanges": true,
+          "workingTree": {
+            "rootPath": "<SHARE>\\ws",
+            "files": [
+              {
+                "path": "a.txt",
+                "insertions": 1,
+                "deletions": 0
+              },
+              {
+                "path": "new.txt",
+                "insertions": 0,
+                "deletions": 0
+              }
+            ],
+            "insertions": 1,
+            "deletions": 0
+          },
+          "branchChanges": {
+            "baseRef": "main",
+            "insertions": 3,
+            "deletions": 0
+          }
+        }
+      }
+    },
+    {
+      "method": "vcs.listRefs",
+      "trusted": true,
+      "payload": {
+        "cwd": "<SHARE>\\ws\\sub"
+      },
+      "exit": {
+        "ok": {
+          "isAtRepositoryRoot": false,
+          "refs": [
+            {
+              "name": "work",
+              "current": true,
+              "isRemote": false,
+              "isDefault": false,
+              "worktreePath": "<SHARE>\\ws"
+            },
+            {
+              "name": "main",
+              "current": false,
+              "isRemote": false,
+              "isDefault": false,
+              "worktreePath": null
+            },
+            {
+              "name": "topic",
+              "current": false,
+              "isRemote": false,
+              "isDefault": false,
+              "worktreePath": null
+            }
+          ],
+          "isRepo": true,
+          "hasPrimaryRemote": false,
+          "nextCursor": null,
+          "totalCount": 3
+        }
+      }
+    },
+    {
+      "method": "localStatus",
+      "trusted": true,
+      "payload": {
+        "cwd": "<SHARE>\\ws\\sub"
+      },
+      "exit": {
+        "ok": {
+          "isRepo": true,
+          "hasPrimaryRemote": false,
+          "isDefaultRef": false,
+          "refName": "work",
+          "hasWorkingTreeChanges": true,
+          "workingTree": {
+            "rootPath": "<SHARE>\\ws",
+            "files": [
+              {
+                "path": "a.txt",
+                "insertions": 1,
+                "deletions": 0
+              },
+              {
+                "path": "new.txt",
+                "insertions": 0,
+                "deletions": 0
+              }
+            ],
+            "insertions": 1,
+            "deletions": 0
+          },
+          "branchChanges": {
+            "baseRef": "main",
+            "insertions": 3,
+            "deletions": 0
+          }
+        }
+      }
+    },
+    {
+      "method": "vcs.listRefs",
+      "trusted": true,
+      "payload": {
+        "cwd": "<SHARE/>/ws"
+      },
+      "exit": {
+        "ok": {
+          "isAtRepositoryRoot": true,
+          "refs": [
+            {
+              "name": "work",
+              "current": true,
+              "isRemote": false,
+              "isDefault": false,
+              "worktreePath": "<SHARE>\\ws"
+            },
+            {
+              "name": "main",
+              "current": false,
+              "isRemote": false,
+              "isDefault": false,
+              "worktreePath": null
+            },
+            {
+              "name": "topic",
+              "current": false,
+              "isRemote": false,
+              "isDefault": false,
+              "worktreePath": null
+            }
+          ],
+          "isRepo": true,
+          "hasPrimaryRemote": false,
+          "nextCursor": null,
+          "totalCount": 3
+        }
+      }
+    },
+    {
+      "method": "localStatus",
+      "trusted": true,
+      "payload": {
+        "cwd": "<SHARE/>/ws"
+      },
+      "exit": {
+        "ok": {
+          "isRepo": true,
+          "hasPrimaryRemote": false,
+          "isDefaultRef": false,
+          "refName": "work",
+          "hasWorkingTreeChanges": true,
+          "workingTree": {
+            "rootPath": "<SHARE>\\ws",
+            "files": [
+              {
+                "path": "a.txt",
+                "insertions": 1,
+                "deletions": 0
+              },
+              {
+                "path": "new.txt",
+                "insertions": 0,
+                "deletions": 0
+              }
+            ],
+            "insertions": 1,
+            "deletions": 0
+          },
+          "branchChanges": {
+            "baseRef": "main",
+            "insertions": 3,
+            "deletions": 0
+          }
+        }
+      }
+    },
+    {
+      "method": "vcs.listRefs",
+      "trusted": true,
+      "payload": {
+        "cwd": "<SHARE>\\plain"
+      },
+      "exit": {
+        "ok": {
+          "refs": [],
+          "isRepo": false,
+          "hasPrimaryRemote": false,
+          "nextCursor": null,
+          "totalCount": 0
+        }
+      }
+    },
+    {
+      "method": "localStatus",
+      "trusted": true,
+      "payload": {
+        "cwd": "<SHARE>\\plain"
+      },
+      "exit": {
+        "ok": {
+          "isRepo": false,
+          "hasPrimaryRemote": false,
+          "isDefaultRef": false,
+          "refName": null,
+          "hasWorkingTreeChanges": false,
+          "workingTree": {
+            "files": [],
+            "insertions": 0,
+            "deletions": 0
+          }
+        }
+      }
+    },
+    {
+      "method": "vcs.listRefs",
+      "trusted": true,
+      "payload": {
+        "cwd": "<ROOT>\\linked"
+      },
+      "exit": {
+        "ok": {
+          "isAtRepositoryRoot": true,
+          "refs": [
+            {
+              "name": "work",
+              "current": true,
+              "isRemote": false,
+              "isDefault": false,
+              "worktreePath": "<ROOT>\\ws"
+            },
+            {
+              "name": "main",
+              "current": false,
+              "isRemote": false,
+              "isDefault": false,
+              "worktreePath": null
+            },
+            {
+              "name": "topic",
+              "current": false,
+              "isRemote": false,
+              "isDefault": false,
+              "worktreePath": null
+            }
+          ],
+          "isRepo": true,
+          "hasPrimaryRemote": false,
+          "nextCursor": null,
+          "totalCount": 3
+        }
+      }
+    },
+    {
+      "method": "localStatus",
+      "trusted": true,
+      "payload": {
+        "cwd": "<ROOT>\\linked"
+      },
+      "exit": {
+        "ok": {
+          "isRepo": true,
+          "hasPrimaryRemote": false,
+          "isDefaultRef": false,
+          "refName": "work",
+          "hasWorkingTreeChanges": true,
+          "workingTree": {
+            "rootPath": "<ROOT>\\ws",
+            "files": [
+              {
+                "path": "a.txt",
+                "insertions": 1,
+                "deletions": 0
+              },
+              {
+                "path": "new.txt",
+                "insertions": 0,
+                "deletions": 0
+              }
+            ],
+            "insertions": 1,
+            "deletions": 0
+          },
+          "branchChanges": {
+            "baseRef": "main",
+            "insertions": 3,
+            "deletions": 0
+          }
+        }
+      }
+    },
+    {
+      "method": "vcs.listRefs",
+      "trusted": true,
+      "payload": {
+        "cwd": "<ROOT>\\cfg-git"
+      },
+      "exit": {
+        "ok": {
+          "isAtRepositoryRoot": true,
+          "refs": [
+            {
+              "name": "main",
+              "current": true,
+              "isRemote": false,
+              "isDefault": false,
+              "worktreePath": "<ROOT>\\cfg-git"
+            },
+            {
+              "name": "topic",
+              "current": false,
+              "isRemote": false,
+              "isDefault": false,
+              "worktreePath": null
+            }
+          ],
+          "isRepo": true,
+          "hasPrimaryRemote": false,
+          "nextCursor": null,
+          "totalCount": 2
+        }
+      }
+    },
+    {
+      "method": "localStatus",
+      "trusted": true,
+      "payload": {
+        "cwd": "<ROOT>\\cfg-git"
+      },
+      "exit": {
+        "ok": {
+          "isRepo": true,
+          "hasPrimaryRemote": false,
+          "isDefaultRef": true,
+          "refName": "main",
+          "hasWorkingTreeChanges": false,
+          "workingTree": {
+            "rootPath": "<ROOT>\\cfg-git",
+            "files": [],
+            "insertions": 0,
+            "deletions": 0
+          },
+          "branchChanges": {
+            "baseRef": null,
+            "insertions": 0,
+            "deletions": 0
+          }
+        }
+      }
+    },
+    {
+      "method": "vcs.listRefs",
+      "trusted": true,
+      "payload": {
+        "cwd": "<ROOT>\\cfg-unknown"
+      },
+      "exit": {
+        "ok": {
+          "isAtRepositoryRoot": true,
+          "refs": [
+            {
+              "name": "main",
+              "current": true,
+              "isRemote": false,
+              "isDefault": false,
+              "worktreePath": "<ROOT>\\cfg-unknown"
+            },
+            {
+              "name": "topic",
+              "current": false,
+              "isRemote": false,
+              "isDefault": false,
+              "worktreePath": null
+            }
+          ],
+          "isRepo": true,
+          "hasPrimaryRemote": false,
+          "nextCursor": null,
+          "totalCount": 2
+        }
+      }
+    },
+    {
+      "method": "localStatus",
+      "trusted": true,
+      "payload": {
+        "cwd": "<ROOT>\\cfg-unknown"
+      },
+      "exit": {
+        "ok": {
+          "isRepo": true,
+          "hasPrimaryRemote": false,
+          "isDefaultRef": true,
+          "refName": "main",
+          "hasWorkingTreeChanges": false,
+          "workingTree": {
+            "rootPath": "<ROOT>\\cfg-unknown",
+            "files": [],
+            "insertions": 0,
+            "deletions": 0
+          },
+          "branchChanges": {
+            "baseRef": null,
+            "insertions": 0,
+            "deletions": 0
+          }
+        }
+      }
+    },
+    {
+      "method": "vcs.listRefs",
+      "trusted": true,
+      "payload": {
+        "cwd": "<ROOT>\\cfg-broken"
+      },
+      "exit": {
+        "ok": {
+          "isAtRepositoryRoot": true,
+          "refs": [
+            {
+              "name": "main",
+              "current": true,
+              "isRemote": false,
+              "isDefault": false,
+              "worktreePath": "<ROOT>\\cfg-broken"
+            },
+            {
+              "name": "topic",
+              "current": false,
+              "isRemote": false,
+              "isDefault": false,
+              "worktreePath": null
+            }
+          ],
+          "isRepo": true,
+          "hasPrimaryRemote": false,
+          "nextCursor": null,
+          "totalCount": 2
+        }
+      }
+    },
+    {
+      "method": "localStatus",
+      "trusted": true,
+      "payload": {
+        "cwd": "<ROOT>\\cfg-broken"
+      },
+      "exit": {
+        "ok": {
+          "isRepo": true,
+          "hasPrimaryRemote": false,
+          "isDefaultRef": true,
+          "refName": "main",
+          "hasWorkingTreeChanges": false,
+          "workingTree": {
+            "rootPath": "<ROOT>\\cfg-broken",
+            "files": [],
+            "insertions": 0,
+            "deletions": 0
+          },
+          "branchChanges": {
+            "baseRef": null,
+            "insertions": 0,
+            "deletions": 0
+          }
+        }
+      }
+    },
+    {
+      "method": "vcs.listRefs",
+      "trusted": true,
+      "payload": {
+        "cwd": "<ROOT>\\cfg-jj"
+      },
+      "exit": {
+        "err": {
+          "_tag": "GitCommandError",
+          "operation": "GitWorkflowService.listRefs",
+          "detail": "Failed to detect a VCS repository for this Git command."
+        }
+      }
+    },
+    {
+      "method": "localStatus",
+      "trusted": true,
+      "payload": {
+        "cwd": "<ROOT>\\cfg-jj"
+      },
+      "exit": {
+        "err": {
+          "_tag": "GitManagerError",
+          "operation": "GitWorkflowService.localStatus",
+          "detail": "Failed to detect a VCS repository for this Git workflow."
+        }
+      }
+    },
+    {
+      "method": "vcs.listRefs",
+      "trusted": true,
+      "payload": {
+        "cwd": "<SHARE>\\cfg-git"
+      },
+      "exit": {
+        "ok": {
+          "isAtRepositoryRoot": true,
+          "refs": [
+            {
+              "name": "main",
+              "current": true,
+              "isRemote": false,
+              "isDefault": false,
+              "worktreePath": "<SHARE>\\cfg-git"
+            },
+            {
+              "name": "topic",
+              "current": false,
+              "isRemote": false,
+              "isDefault": false,
+              "worktreePath": null
+            }
+          ],
+          "isRepo": true,
+          "hasPrimaryRemote": false,
+          "nextCursor": null,
+          "totalCount": 2
+        }
+      }
+    },
+    {
+      "method": "localStatus",
+      "trusted": true,
+      "payload": {
+        "cwd": "<SHARE>\\cfg-git"
+      },
+      "exit": {
+        "ok": {
+          "isRepo": true,
+          "hasPrimaryRemote": false,
+          "isDefaultRef": true,
+          "refName": "main",
+          "hasWorkingTreeChanges": false,
+          "workingTree": {
+            "rootPath": "<SHARE>\\cfg-git",
+            "files": [],
+            "insertions": 0,
+            "deletions": 0
+          },
+          "branchChanges": {
+            "baseRef": null,
+            "insertions": 0,
+            "deletions": 0
+          }
+        }
+      }
+    },
+    {
+      "method": "review.getBranchCommits",
+      "trusted": true,
+      "payload": {
+        "cwd": "<SHARE>\\ws",
+        "baseRef": "main"
+      },
+      "exit": {
+        "ok": {
+          "commits": [
+            {
+              "sha": "93d334c4f86f2f78245510c175775c8c906d9ee9",
+              "subject": "second",
+              "committedAt": "2026-01-01T00:00:00Z"
+            }
+          ],
+          "truncated": false
+        }
+      }
+    },
+    {
+      "method": "review.getBranchCommits",
+      "trusted": true,
+      "payload": {
+        "cwd": "<ROOT>\\cfg-git",
+        "baseRef": "main"
+      },
+      "exit": {
+        "ok": {
+          "commits": [],
+          "truncated": false
+        }
+      }
+    },
+    {
+      "method": "review.getDiffFileContents",
+      "trusted": true,
+      "payload": {
+        "cwd": "<SHARE>\\ws",
+        "sourceKind": "working-tree",
+        "baseRef": null,
+        "headRef": null,
+        "changeType": "change",
+        "oldPath": "a.txt",
+        "newPath": "a.txt"
+      },
+      "exit": {
+        "ok": {
+          "oldContents": "one\ntwo\n",
+          "newContents": "one\ntwo\nthree\n"
+        }
+      }
+    },
+    {
+      "method": "projects.writeFile",
+      "payload": {
+        "cwd": "<SHARE>\\ws",
+        "relativePath": "written/w.txt",
+        "contents": "w\n"
+      },
+      "exit": {
+        "ok": {
+          "relativePath": "written/w.txt"
+        }
+      }
+    },
+    {
+      "method": "projects.writeFile",
+      "payload": {
+        "cwd": "<SHARE>\\ws",
+        "relativePath": "a.txt",
+        "contents": "again\n"
+      },
+      "exit": {
+        "ok": {
+          "relativePath": "a.txt"
+        }
+      }
+    },
+    {
+      "method": "projects.writeFile",
+      "payload": {
+        "cwd": "<SHARE>\\ws",
+        "relativePath": ".git/config",
+        "contents": "x"
+      },
+      "exit": {
+        "err": {
+          "_tag": "WorkspaceFilePathEscapeError",
+          "detail": ""
+        }
+      }
+    },
+    {
+      "method": "projects.writeFile",
+      "payload": {
+        "cwd": "<SHARE>\\ws",
+        "relativePath": "../other/o.txt",
+        "contents": "x"
+      },
+      "exit": {
+        "err": {
+          "_tag": "WorkspacePathOutsideRootError",
+          "detail": ""
+        }
+      }
+    },
+    {
+      "method": "projects.writeFile",
+      "payload": {
+        "cwd": "<SHARE>\\ws",
+        "relativePath": "<SHARE>\\ws\\a.txt",
+        "contents": "x"
+      },
+      "exit": {
+        "err": {
+          "_tag": "WorkspacePathOutsideRootError",
+          "detail": ""
+        }
+      }
+    }
+  ]
+}

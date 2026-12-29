@@ -7,6 +7,8 @@ use super::*;
 use crate::provider::built_in_drivers::tests::{acp_agent, no_name, registry};
 use crate::provider::drivers::antigravity_driver::driver_tests::{Fixture, soon};
 use crate::provider::provider_instance_registry::Scope;
+use crate::server_settings_codec::patch::decode_server_patch;
+use crate::server_update_settings::Update;
 use crate::without_node::acp_registry_catalog::tests::{Home, golden, unpacking_agent, until_gone};
 use crate::without_node::new_database;
 use crate::without_node::session_instances::tests::providers;
@@ -15,6 +17,7 @@ use crate::without_node::session_instances::tests::providers;
 struct Asked {
     answer: AnswerHere,
     coordinator: AcpRegistryRuntimeCoordinator,
+    settings: SettingsService,
     home: Home,
     _fixture: Fixture,
     _scope: Scope,
@@ -47,8 +50,9 @@ impl Asked {
         let settings = SettingsService::open(&state_dir, database).unwrap();
         let coordinator = make();
         Self {
-            answer: answer_here(catalog, coordinator.clone(), registered, settings),
+            answer: answer_here(catalog, coordinator.clone(), registered, settings.clone()),
             coordinator,
+            settings,
             home,
             _fixture: fixture,
             _scope: scope,
@@ -175,18 +179,33 @@ async fn lends_an_agent_that_nobody_uses_for_its_removal() {
     let id = json!({ "leaseId": "c" });
     let renewed = asked.ask("acpRegistryUninstallLeaseRenew", id.clone());
     assert_eq!(renewed.await, Ok(json!(true)));
+    // An instance that is added meanwhile waits for the end of the removal.
+    let added = json!({ "providerInstances": {
+        "new": { "driver": "acpRegistry", "enabled": false, "config": { "agentId": "alpha" } },
+    } });
+    let update = Update {
+        patch: decode_server_patch(&added).unwrap(),
+        instance_mutation: None,
+    };
+    let mut adding = Box::pin(asked.settings.update(update));
+    assert!((&mut adding).now_or_never().is_none());
+    assert!(asked.settings.get().await.is_ok());
+    assert!((&mut adding).now_or_never().is_none());
     let released = asked.ask("acpRegistryUninstallLeaseRelease", id.clone());
     assert_eq!(released.await, Ok(Value::Null));
     let renewed = asked.ask("acpRegistryUninstallLeaseRenew", id);
     assert_eq!(renewed.await, Ok(json!(false)));
+    soon(adding).await.unwrap();
+    let refused = asked.ask("acpRegistryUninstallLease", lease("f", "alpha"));
+    assert!(refused.await.is_err());
 
     // What a client just prepared stays for the instance that it is about to add.
-    let prepared = json!({ "leaseId": "d", "preparedAgentId": "alpha" });
-    let lent = asked.ask("acpRegistryPrepareLease", lease("d", "alpha"));
+    let prepared = json!({ "leaseId": "d", "preparedAgentId": "beta" });
+    let lent = asked.ask("acpRegistryPrepareLease", lease("d", "beta"));
     assert_eq!(lent.await, Ok(Value::Null));
     let released = asked.ask("acpRegistryPrepareLeaseRelease", prepared);
     assert_eq!(released.await, Ok(Value::Null));
-    let refused = asked.ask("acpRegistryUninstallLease", lease("e", "alpha"));
+    let refused = asked.ask("acpRegistryUninstallLease", lease("e", "beta"));
     assert!(refused.await.is_err());
 }
 

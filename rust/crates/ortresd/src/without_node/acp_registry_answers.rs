@@ -236,8 +236,6 @@ struct Agents {
     prepared: Mutex<HashSet<String>>,
     /// Closes each operation that is open.
     operations: Mutex<HashMap<String, watch::Sender<bool>>>,
-    /// Of the agents of threads, which run until the server stops.
-    folders: Mutex<Vec<TempFolder>>,
     /// The pages of the agents of threads that wait for the user, by instance.
     sign_ins: Mutex<HashMap<String, AbortHandle>>,
 }
@@ -273,7 +271,6 @@ pub fn answer_here(
         deletes: Arc::default(),
         prepared: Mutex::default(),
         operations: Mutex::default(),
-        folders: Mutex::default(),
         sign_ins: Mutex::default(),
     });
     Box::new(move |tag, payload| {
@@ -399,8 +396,7 @@ impl Agents {
         Ok(self.catalog.search_host(reload_index).await)
     }
 
-    /// `whileUninstallable`. An instance that is added while the binary goes away installs it
-    /// again when it starts.
+    /// `whileUninstallable`: until the lease ends no instance is added that would use the binary.
     async fn lease_uninstall(&self, payload: &Value) -> Answer {
         let AgentLeaseRequest { lease_id, agent_id } = read(payload)?;
         let (catalog, settings) = (Arc::clone(&self.catalog), self.settings.clone());
@@ -409,11 +405,11 @@ impl Agents {
             if !is_bounded_agent_id(&agent_id) {
                 return None;
             }
+            let (settings, unchanged) = settings.hold().await.ok()?;
             let permit = catalog.install_permit(&agent_id).await?;
-            let settings = settings.get().await.ok()?;
             catalog
                 .may_uninstall(&agent_id, &settings)
-                .then_some(permit)
+                .then_some((permit, unchanged))
         };
         acquire(&self.uninstalls, &lease_id, take).await
     }
@@ -600,14 +596,9 @@ impl Agents {
             cwd,
             environment,
         } = read(payload)?;
-        let resolved = self
-            .catalog
-            .resolve_with_folder(&settings, &cwd, &environment);
+        let resolved = self.catalog.resolve_to_start(&settings, &cwd, &environment);
         Ok(match resolved.await {
-            Ok((agent, folder)) => {
-                lock(&self.folders).extend(folder);
-                json!({ "agent": agent })
-            }
+            Ok(agent) => json!({ "agent": agent }),
             Err(error) => {
                 json!({ "error": { "reason": error.reason, "detail": error.detail } })
             }
@@ -689,3 +680,8 @@ async fn sign_in(
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #[path = "acp_registry_answers_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#[path = "acp_registry_agent_tests.rs"]
+mod agent_tests;

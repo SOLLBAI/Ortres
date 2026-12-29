@@ -151,11 +151,18 @@ impl ProviderRegistry for Registry {
 
 /// Of nobody, for a test that asks it nothing.
 pub(crate) fn idle_registry() -> Arc<dyn ProviderRegistry> {
-    Arc::new(Registry {
+    told_registry().0
+}
+
+/// Of nobody, with what it is asked.
+pub(crate) fn told_registry() -> (Arc<dyn ProviderRegistry>, Arc<Mutex<Vec<Value>>>) {
+    let calls = Calls::default();
+    let registry = Registry {
         providers: Vec::new(),
-        calls: Calls::default(),
+        calls: Arc::clone(&calls),
         changes: Mutex::default(),
-    })
+    };
+    (Arc::new(registry), calls)
 }
 
 struct Instances(Vec<ProviderInstance>);
