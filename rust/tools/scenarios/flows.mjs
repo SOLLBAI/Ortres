@@ -821,6 +821,8 @@ export const flows = [
       const seen = [];
       let wake = () => {};
       const subscription = client.stream("subscribeServerConfig", {}, (event) => {
+        // A change that lands while the subscription opens is in its snapshot already.
+        if (event.type === "snapshot") seen.push(event.config.settings);
         if (event.type === "settingsUpdated") seen.push(event.payload.settings);
         wake();
       });
@@ -878,9 +880,8 @@ export const flows = [
     },
   },
   {
-    name: "server-config-stream",
+    name: "refresh-providers",
     async run({ client, backend }, record) {
-      const userdata = NodePath.join(backend.home, "userdata");
       const call = async (method, payload) =>
         unwrapExit(await client.request(method, payload), method);
       // Node makes its identity on the first question, and the first probes end here.
@@ -914,105 +915,11 @@ export const flows = [
         })),
       });
 
-      const { providerInstances } = await call("server.getSettings", {});
-      const useCodex = (enabled) => {
-        const codex = { driver: "codex", ...providerInstances.codex, enabled };
-        return call("server.updateSettings", {
-          patch: { providerInstances: { ...providerInstances, codex } },
-        });
-      };
-      const seen = [];
-      let wake = () => {};
-      const options = {
-        environmentThemes: true,
-        usageLimitSources: true,
-        usageLimitsCommand: true,
-        workspaceSnapshotsOnDemand: true,
-        providerCatalogsOnDemand: true,
-        providerCatalogDigests: true,
-        providerStatusDeltas: true,
-      };
-      const subscription = client.stream("subscribeServerConfig", options, (event) => {
-        seen.push(event);
-        wake();
-      });
-      const heard = async (what, type, holds = () => true) => {
-        const deadline = Date.now() + 30_000;
-        const matches = (event) => event.type === type && holds(event.payload ?? event.config);
-        while (!seen.some(matches)) {
-          if (Date.now() > deadline) throw new Error(`No subscriber heard of ${what}`);
-          await Promise.race([new Promise((resolve) => (wake = resolve)), sleep(500)]);
-        }
-        return seen.find(matches).payload;
-      };
-      try {
-        await heard("the first themes", "environmentThemesUpdated");
-        const [{ type, config }] = seen;
-        const { providers, serverTime: _t, lastEventLoopStall: _s, ...rest } = config;
-        const { directEndpoints: _d, remoteOpenTargets: _r, auth: _a, ...stable } = rest;
-        const { identityPublicKey: _k, identityPublicKeyFingerprint: _f, ...security } =
-          stable.transportSecurity;
-        record("subscribeServerConfig.first", {
-          type,
-          config: { ...stable, transportSecurity: security },
-          providers: providers.map((provider) => ({
-            instanceId: provider.instanceId,
-            enabled: provider.enabled,
-            digest: provider.catalogDigest,
-            hasSnapshots: "workspaceSnapshots" in provider,
-          })),
-        });
-        record(
-          "subscribeServerConfig.sources",
-          await heard("the usage limit sources", "usageLimitSourcesUpdated"),
-        );
-        await call("server.upsertKeybinding", { key: "mod+shift+y", command: "terminal.toggle" });
-        const isBound = ({ keybindings }) => JSON.stringify(keybindings).includes('"key":"y"');
-        record(
-          "subscribeServerConfig.keybindings",
-          await heard("the keybinding", "keybindingsUpdated", isBound),
-        );
-        NodeFS.mkdirSync(NodePath.join(userdata, "themes"), { recursive: true });
-        NodeFS.writeFileSync(
-          NodePath.join(userdata, "themes", "scenario.json"),
-          JSON.stringify({
-            name: "Scenario",
-            appearance: "dark",
-            canvas: "#101010",
-            accent: "#ff0000",
-          }),
-        );
-        record(
-          "subscribeServerConfig.themes",
-          await heard("the theme", "environmentThemesUpdated", ({ themes }) => themes.length > 0),
-        );
-        await useCodex(false);
-        const off = ({ providers }) =>
-          providers.some(({ instanceId, enabled }) => instanceId === "codex" && !enabled);
-        const { settings } = await heard(
-          "the setting",
-          "settingsUpdated",
-          (payload) => payload.settings.providerInstances.codex?.enabled === false,
-        );
-        record("subscribeServerConfig.settings", settings.providerInstances.codex);
-        const delta = await heard("the provider", "providerStatusDeltas", off);
-        record("subscribeServerConfig.delta", {
-          providers: delta.providers.map(({ instanceId, enabled }) => ({ instanceId, enabled })),
-          // Nothing of the others changed.
-          lists: delta.providers
-            .filter(({ instanceId }) => instanceId !== "codex")
-            .some((provider) => provider.models ?? provider.slashCommands ?? provider.skills),
-          keys: Object.keys(delta),
-        });
-      } finally {
-        subscription.interrupt();
-        await call("server.updateSettings", { patch: { providerInstances } });
-      }
       if (backend.backend !== "ortresd") return;
-      const log = NodePath.join(userdata, "logs", "ortresd-rpc.ndjson");
+      const log = NodePath.join(backend.home, "userdata", "logs", "ortresd-rpc.ndjson");
       const left = NodeFS.readFileSync(log, "utf8")
         .split("\n")
-        .filter((line) => /"m":"(server.refreshProviders|subscribeServerConfig)"/.test(line))
+        .filter((line) => line.includes('"m":"server.refreshProviders"'))
         .map((line) => JSON.parse(line))
         .filter(({ o }) => o === "handed_back" || o === "forwarded");
       if (left.length > 0) throw new Error(`ortresd left work to Node: ${JSON.stringify(left)}`);
@@ -1048,7 +955,7 @@ export const flows = [
         heard = resolve;
       });
       const subscription = client.stream("subscribeServerConfig", {}, (event) => {
-        const servers = event.payload?.inferenceServers ?? [];
+        const servers = (event.config ?? event.payload)?.inferenceServers ?? [];
         if (servers.some((server) => server.models[0]?.capabilities?.image)) heard(servers);
       });
       const call = async (method, payload) =>

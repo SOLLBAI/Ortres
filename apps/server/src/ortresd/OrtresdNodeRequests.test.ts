@@ -56,7 +56,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServiceLauncherClient from "../cloud/serviceLauncherClient.ts";
-import * as EnvironmentTheme from "../environmentTheme.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as DesktopHostChannel from "../resourceMonitor/DesktopHostChannel.ts";
@@ -483,7 +482,6 @@ it.effect("the handlers ortresd's requests are served by include the publish ref
             Layer.mergeAll(
               Layer.mock(ProviderRegistry.ProviderRegistry)({}),
               Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({}),
-              Layer.mock(EnvironmentTheme.EnvironmentThemeService)({}),
               Layer.mock(ServiceLauncherClient.ServiceLauncherClient)({
                 managed: false,
                 protocol: undefined,

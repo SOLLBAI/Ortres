@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
-import { machineCatalogDigest } from "../provider/providerRefresh.ts";
+import { machineCatalogDigest } from "../provider/providerSnapshotsForClient.ts";
 
 const encodeProviders = Schema.encodeEffect(Schema.toCodecJson(ServerProviders));
 
@@ -42,7 +42,10 @@ export const make = Effect.gen(function* () {
           .filter((provider) => perCwd.has(provider.instanceId))
           .map((provider) => [
             provider.instanceId,
-            [machineCatalogDigest(provider), machineCatalogDigest(withUsageLimitsCommand(provider))],
+            [
+              machineCatalogDigest(provider),
+              machineCatalogDigest(withUsageLimitsCommand(provider)),
+            ],
           ]),
       ),
     };

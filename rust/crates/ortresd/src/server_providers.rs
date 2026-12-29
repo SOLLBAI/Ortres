@@ -1,10 +1,10 @@
-//! The provider lists of `subscribeServerConfig` and `server.refreshProviders`, as
+//! The provider lists of `server.refreshProviders`, as
 //! apps/server/src/ws.ts and packages/shared/src/usageLimits.ts compose them from the providers
 //! that Node runs (OrtresdProviderList.ts).
 
 use std::collections::{HashMap, HashSet};
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 const USAGE_LIMITS: &str = "usage-limits";
 
@@ -94,22 +94,6 @@ fn with_usage_limits_command(mut provider: Value) -> Value {
     provider
 }
 
-/// `sameUsageLimitCommandCoverage` compares these.
-pub fn command_coverage(sources: &[Value]) -> HashSet<String> {
-    sources
-        .iter()
-        .flat_map(|source| {
-            if is_unreadable(source) {
-                return vec!["*".to_owned()];
-            }
-            let drivers = accounts(source).iter();
-            drivers
-                .filter_map(|account| account["driver"].as_str().map(str::to_owned))
-                .collect()
-        })
-        .collect()
-}
-
 /// `machineCatalogNames`.
 fn catalog_names(provider: &Value) -> (Value, Value) {
     let entries = |key: &str| provider[key].as_array().cloned().unwrap_or_default();
@@ -125,43 +109,19 @@ fn catalog_names(provider: &Value) -> (Value, Value) {
     (commands, Value::Array(skills))
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Composition {
-    pub usage_limits_command: bool,
-    pub workspace_snapshots_on_demand: bool,
-    pub catalog_digests: bool,
-}
-
-/// `withUsageLimitsCommands`, then `withoutWorkspaceSnapshots`, each where it is asked for.
-pub fn compose(list: &ProviderList, sources: &[Value], wanted: Composition) -> Vec<Value> {
-    let limits = wanted
-        .usage_limits_command
-        .then(|| UsageLimits::new(&list.providers, sources));
+/// `withUsageLimitsCommands` where it is asked for, then `withoutWorkspaceSnapshots`.
+pub fn compose(list: &ProviderList, sources: &[Value], usage_limits_command: bool) -> Vec<Value> {
+    let limits = usage_limits_command.then(|| UsageLimits::new(&list.providers, sources));
     let compose_one = |provider: &Value| {
-        let offered = limits
-            .as_ref()
-            .is_some_and(|limits| limits.covers(provider));
         let mut composed = provider.clone();
-        if offered {
+        if limits
+            .as_ref()
+            .is_some_and(|limits| limits.covers(provider))
+        {
             composed = with_usage_limits_command(composed);
-        }
-        if !wanted.workspace_snapshots_on_demand {
-            return composed;
         }
         if let Some(fields) = composed.as_object_mut() {
             fields.shift_remove("workspaceSnapshots");
-        }
-        let Some(digests) = list.catalog(provider) else {
-            return composed;
-        };
-        if wanted.catalog_digests {
-            composed["slashCommands"] = json!([]);
-            composed["skills"] = json!([]);
-            composed["catalogDigest"] = json!(digests[usize::from(offered)]);
-        } else {
-            let (commands, skills) = catalog_names(&composed);
-            composed["slashCommands"] = commands;
-            composed["skills"] = skills;
         }
         composed
     };
@@ -226,27 +186,6 @@ fn workspace_snapshots(provider: &Value, cwd: &str, catalog_on_demand: bool) -> 
     }])
 }
 
-/// `serverProviderDeltas`.
-pub fn deltas(previous: &[Value], next: &[Value]) -> Vec<Value> {
-    let held: HashMap<_, _> = previous
-        .iter()
-        .filter_map(|provider| Some((provider["instanceId"].as_str()?, provider)))
-        .collect();
-    let delta = |provider: &Value| {
-        let base = provider["instanceId"].as_str().and_then(|id| held.get(id));
-        let (Some(base), Some(fields)) = (base, provider.as_object()) else {
-            return provider.clone();
-        };
-        let changed = |key: &str, value: &Value| {
-            !matches!(key, "models" | "slashCommands" | "skills") || base.get(key) != Some(value)
-        };
-        let kept = fields.iter().filter(|(key, value)| changed(key, value));
-        let kept = kept.map(|(key, value)| (key.clone(), value.clone()));
-        Value::Object(kept.collect::<Map<_, _>>())
-    };
-    next.iter().map(delta).collect()
-}
-
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
@@ -278,18 +217,13 @@ mod tests {
 
     #[test]
     fn offers_the_usage_limits_command_where_limits_are_known() {
-        let wanted = Composition {
-            usage_limits_command: true,
-            ..Composition::default()
-        };
         let offered = |list: &ProviderList, sources: &[Value]| -> Vec<bool> {
             let has = |holder: &Value| holder["slashCommands"].to_string().contains(USAGE_LIMITS);
-            compose(list, sources, wanted)
+            compose(list, sources, true)
                 .iter()
                 .map(|provider| {
-                    let own = has(provider);
-                    assert_eq!(has(&provider["workspaceSnapshots"][0]), own);
-                    own
+                    assert_eq!(provider.get("workspaceSnapshots"), None);
+                    has(provider)
                 })
                 .collect()
         };
@@ -303,42 +237,6 @@ mod tests {
         assert_eq!(offered(&own, &[]), [false, true]);
         own.providers[1]["availability"] = json!("unavailable");
         assert_eq!(offered(&own, &[]), [false, false]);
-        assert_eq!(
-            command_coverage(&source(&codex)),
-            HashSet::from(["codex".to_owned()])
-        );
-        assert_eq!(
-            command_coverage(&source(&unreadable)),
-            HashSet::from(["*".to_owned()])
-        );
-    }
-
-    #[test]
-    fn leaves_out_what_a_client_fetches_for_its_cwd() {
-        let mut wanted = Composition {
-            usage_limits_command: true,
-            workspace_snapshots_on_demand: true,
-            catalog_digests: false,
-        };
-        let claude = source(&json!({ "accounts": [{ "driver": "claudeAgent" }] }));
-        let named = compose(&list(), &claude, wanted);
-        assert_eq!(named[0].get("workspaceSnapshots"), None);
-        assert_eq!(named[0]["skills"], list().providers[0]["skills"]);
-        assert_eq!(
-            named[1]["slashCommands"],
-            json!([{ "name": "init" }, { "name": USAGE_LIMITS }])
-        );
-        assert_eq!(named[1]["skills"], json!([{ "name": "s", "path": "/s" }]));
-
-        wanted.catalog_digests = true;
-        let digests = compose(&list(), &claude, wanted);
-        assert_eq!(digests[1]["skills"], json!([]));
-        assert_eq!(digests[1]["catalogDigest"], json!("limits"));
-        assert_eq!(digests[0].get("catalogDigest"), None);
-        assert_eq!(
-            compose(&list(), &[], wanted)[1]["catalogDigest"],
-            json!("plain")
-        );
     }
 
     #[test]
@@ -351,6 +249,14 @@ mod tests {
             found[0]["workspaceSnapshots"],
             list().providers[1]["workspaceSnapshots"]
         );
+        let claude = source(&json!({ "accounts": [{ "driver": "claudeAgent" }] }));
+        let offered = compose_for_cwd(&list(), &claude, ("claude", "/w"), true, true);
+        assert_eq!(offered[0]["catalogDigest"], json!("limits"));
+        assert_eq!(
+            offered[0]["workspaceSnapshots"][0]["slashCommands"][0]["name"],
+            json!(USAGE_LIMITS)
+        );
+        assert_eq!(offered[0]["skills"], json!([{ "name": "s", "path": "/s" }]));
         let pending = compose_for_cwd(&list(), &[], ("claude", "/other"), false, true);
         assert_eq!(pending[0]["catalogDigest"], json!("plain"));
         assert_eq!(pending[0]["slashCommands"], json!([{ "name": "init" }]));
@@ -361,20 +267,5 @@ mod tests {
         let none = compose_for_cwd(&list(), &[], ("codex", "/other"), false, true);
         assert_eq!(none[0]["workspaceSnapshots"], json!([]));
         assert_eq!(none[0].get("catalogDigest"), None);
-    }
-
-    #[test]
-    fn leaves_unchanged_lists_out_of_a_delta() {
-        let before = list().providers;
-        let mut after = before.clone();
-        after[0]["enabled"] = json!(false);
-        after[0]["skills"] = json!([]);
-        after.push(json!({ "instanceId": "new", "models": [] }));
-        let changed = deltas(&before, &after);
-        assert_eq!(changed[0]["enabled"], json!(false));
-        assert_eq!(changed[0]["skills"], json!([]));
-        assert_eq!(changed[0].get("models"), None);
-        assert_eq!(changed[1].get("slashCommands"), None);
-        assert_eq!(changed[2], after[2]);
     }
 }

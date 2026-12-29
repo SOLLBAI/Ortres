@@ -1,9 +1,5 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
-import * as NodeCrypto from "node:crypto";
-
 import {
   ProviderSetupError,
-  type ServerProvider,
   type ServerSettings,
   type WsServerRefreshProvidersRpc,
 } from "@ortres/contracts";
@@ -84,11 +80,3 @@ export const runProviderRefresh = Effect.fnUntraced(function* <E>(
   }
   return providers;
 });
-
-// Stable across restarts, so a client's cached lists stay current until the catalog changes.
-// It covers the full entries: a changed description or input hint must reach the client too.
-export const machineCatalogDigest = (provider: Pick<ServerProvider, "slashCommands" | "skills">) =>
-  NodeCrypto.createHash("sha256")
-    .update(JSON.stringify([provider.slashCommands, provider.skills]))
-    .digest("hex")
-    .slice(0, 16);

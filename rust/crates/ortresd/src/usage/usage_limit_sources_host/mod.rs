@@ -8,7 +8,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use futures::FutureExt as _;
-use futures::stream::{self, BoxStream, StreamExt as _};
+use futures::stream::{self, StreamExt as _};
 use ortres_protocol::server::ChunkStream;
 use ortres_protocol::{Failure, Router};
 use ortres_shared::js_text::js_trim;
@@ -131,7 +131,7 @@ impl UsageLimitSourcesHost {
     }
 
     /// The service, however long it takes to start.
-    async fn when_started(&self) -> Option<Service> {
+    pub async fn when_started(&self) -> Option<Service> {
         let mut service = self.service.subscribe();
         let started = service.wait_for(Option::is_some).await.ok()?;
         started.clone()
@@ -149,23 +149,6 @@ impl UsageLimitSourcesHost {
 pub fn current_sources() -> Vec<Value> {
     let service = USAGE_LIMIT_SOURCES.get().and_then(|host| host.current());
     service.map(|service| service.current()).unwrap_or_default()
-}
-
-/// The snapshots now, then after each change. It never ends.
-pub fn source_changes() -> BoxStream<'static, Vec<Value>> {
-    let changes = match USAGE_LIMIT_SOURCES.get().cloned() {
-        Some(host) => changes(host),
-        None => stream::empty().boxed(),
-    };
-    changes
-        .filter_map(|snapshots| async move {
-            match snapshots.ok()?.into_iter().next()? {
-                Value::Array(snapshots) => Some(snapshots),
-                _ => None,
-            }
-        })
-        .chain(stream::pending())
-        .boxed()
 }
 
 /// Reads every source again. One that does not start or answer in time keeps what it said last.

@@ -468,7 +468,7 @@ export const layer = Layer.effectDiscard(
     OrtresdPeerLinks.makeHandlers,
     OrtresdSourceControlDiscovery.makeHandlers,
     OrtresdSelfUpdate.makeHandlers,
-    OrtresdServerConfig.makeHandlers,
+    OrtresdServerConfig.make.pipe(Effect.map((config) => config.handlers)),
   ]).pipe(
     Effect.flatMap((groups) =>
       Effect.forkScoped(serve(Object.assign({}, ...groups) as NodeRequestHandlers)),

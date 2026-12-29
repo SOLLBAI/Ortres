@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::methods::{HandBack, hand_back_because, require_scope};
 use crate::node_calls::{NodeCallError, NodeCalls};
-use crate::server_providers::{Composition, ProviderList, compose, compose_for_cwd};
+use crate::server_providers::{ProviderList, compose, compose_for_cwd};
 use crate::settings_plain::{provider_instance_id, trimmed_non_empty};
 use crate::usage::usage_limit_sources_host;
 
@@ -124,15 +124,7 @@ async fn refresh(node: &NodeCalls, limits: &Limits, input: Value) -> Result<Valu
             usage_limits_command,
             flag("machineCatalog"),
         ),
-        None => compose(
-            &list,
-            &sources,
-            Composition {
-                usage_limits_command,
-                workspace_snapshots_on_demand: true,
-                catalog_digests: false,
-            },
-        ),
+        None => compose(&list, &sources, usage_limits_command),
     };
     Ok(json!({ "providers": providers }))
 }
