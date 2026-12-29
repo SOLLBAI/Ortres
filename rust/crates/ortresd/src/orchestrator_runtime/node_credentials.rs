@@ -315,7 +315,7 @@ mod tests {
         let credentials = NodeCredentials(Arc::clone(&node));
         let answering = async {
             while let Some(Ok(asked)) = requests.next().await {
-                for request in asked.iter().filter(|request| request["tag"] == CREDENTIALS) {
+                if let Some(request) = asked.iter().find(|request| request["tag"] == CREDENTIALS) {
                     node.answer(request["id"].as_u64().unwrap(), Exit::Success(Value::Null));
                     return request["payload"].clone();
                 }
