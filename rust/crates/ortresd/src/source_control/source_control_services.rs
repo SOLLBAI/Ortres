@@ -54,7 +54,6 @@ use crate::project::repository_identity::{
     self, RepositoryIdentityResolver, RepositoryIdentityResolverOptions,
 };
 use crate::server_secret_resolver::SecretResolver;
-use crate::source_control::source_control_host_secrets::collect_source_control_host_secret_references;
 use crate::server_settings::{self, SettingsClient};
 use crate::server_source_control_host::SourceControlHost;
 use crate::source_control::built_in_drivers::{self, SourceControlDrivers};
@@ -132,15 +131,7 @@ impl SourceControlServices {
     /// Where a request goes back to Node for settings ortresd cannot answer: asked before a method
     /// runs, so that nothing has been done yet.
     pub fn require_settings(&self) -> Result<(), Failure> {
-        let settings = (self.read_settings)().ok_or_else(hand_back)?;
-        // These answers have not been compared with Node's.
-        let references = settings
-            .get("sourceControlHosts")
-            .map(collect_source_control_host_secret_references);
-        if references.is_some_and(|references| !references.is_empty()) {
-            return Err(hand_back());
-        }
-        Ok(())
+        (self.read_settings)().map(drop).ok_or_else(hand_back)
     }
 
     /// Answers one of [`issue_rpc::METHODS`]; the caller has checked the scope.
@@ -681,7 +672,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn a_host_token_kept_in_a_secret_provider_stays_with_node() {
+    async fn a_host_token_kept_in_a_secret_provider_is_answered_here() {
         let folder = tempfile::tempdir().expect("tempdir");
         let mut inputs = inputs(folder.path(), false);
         inputs.read_settings = Arc::new(|| {
@@ -691,7 +682,7 @@ pub(crate) mod tests {
         });
         let services = make(inputs).await.expect("services");
 
-        assert_eq!(services.require_settings(), Err(hand_back()));
+        assert_eq!(services.require_settings(), Ok(()));
     }
 
     #[test]

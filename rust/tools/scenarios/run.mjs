@@ -20,6 +20,7 @@ import {
   NoTakeover,
   startBackend,
 } from "./harness.mjs";
+import { hostTokenFlow } from "./host-token-flow.mjs";
 import { liveFlows } from "./live-flows.mjs";
 import { mcpFlow } from "./mcp-flow.mjs";
 import { projectDoorsFlow } from "./project-doors-flow.mjs";
@@ -50,6 +51,7 @@ const flows = [
   ...forwardedFlows,
   historyImportFlow,
   previewProfilesFlow,
+  hostTokenFlow,
   ...threadFlows,
   workflowFlow,
   workflowDefinitionsFlow,
