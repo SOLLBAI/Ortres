@@ -112,6 +112,8 @@ pub struct TeamBriefTask {
     pub status: String,
     #[serde(rename = "assigneeId")]
     pub assignee_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub card: Option<u64>,
     #[serde(rename = "parentTodoId")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_todo_id: Option<String>,
@@ -752,6 +754,7 @@ mod tests {
                 title: "Work".to_string(),
                 status: "running".to_string(),
                 assignee_id: "a".to_string(),
+                card: None,
                 parent_todo_id: None,
                 queue: None,
             }],

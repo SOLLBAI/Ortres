@@ -77,6 +77,10 @@ mod mcp {
         pub mod project {
             pub mod tools;
         }
+        pub mod team {
+            pub mod handlers;
+            pub mod host;
+        }
         pub mod theme {
             pub mod handlers;
         }
