@@ -134,8 +134,11 @@ function prepareAgain(tmp) {
   return { env };
 }
 
-/** Where ortresd runs the threads, it must have answered these itself. */
-function requireAnsweredByOrtresd(home) {
+/**
+ * Where ortresd runs the threads, the last `count` calls of each of these must end as `outcome`, or
+ * all of them without one.
+ */
+function requireOutcomes(home, outcome, count) {
   if (!NodeFS.existsSync(NodePath.join(home, "userdata/orchestration-backups/current.json"))) {
     return;
   }
@@ -145,9 +148,10 @@ function requireAnsweredByOrtresd(home) {
     .filter(Boolean)
     .map((line) => JSON.parse(line));
   for (const method of [SCAN, IMPORT]) {
-    const outcomes = entries.filter((entry) => entry.m === method).map((entry) => entry.o);
-    if (outcomes.length === 0 || outcomes.some((outcome) => outcome !== "answered")) {
-      throw new Error(`ortresd did not answer ${method} itself: ${outcomes.join(", ")}`);
+    const all = entries.filter((entry) => entry.m === method).map((entry) => entry.o);
+    const outcomes = count === undefined ? all : all.slice(-count);
+    if (outcomes.length === 0 || outcomes.some((found) => found !== outcome)) {
+      throw new Error(`${method} did not end as ${outcome}: ${outcomes.join(", ")}`);
     }
   }
 }
@@ -224,7 +228,38 @@ export const historyImportFlow = {
       await threads("restart", [...app, `import:claudeAgent:${claudeId(3)}`]);
       // The log is written beside the socket.
       await server.stop({ keep: true });
-      requireAnsweredByOrtresd(home);
+      requireOutcomes(home, "answered");
+
+      // An instance whose home only Node can read: ortresd hands both methods back.
+      server = await startPeer({ tmp, token, prepare: prepareAgain });
+      const { providerInstances } = unwrapExit(
+        await server.client.request("server.getSettings", {}),
+        "server.getSettings",
+      );
+      const secretHome = folderOf(tmp, "secret-claude");
+      NodeFS.mkdirSync(secretHome, { recursive: true });
+      unwrapExit(
+        await server.client.request("server.updateSettings", {
+          patch: {
+            providerInstances: {
+              ...providerInstances,
+              claudeSecret: {
+                driver: "claudeAgent",
+                enabled: true,
+                config: providerInstances.claudeAgent.config,
+                environment: [{ name: "CLAUDE_CONFIG_DIR", value: secretHome, sensitive: true }],
+              },
+            },
+          },
+        }),
+        "server.updateSettings",
+      );
+      claudeSession(tmp, 6, folderOf(tmp, "app"), "Handed back", 1);
+      record("handed.scan", await call(SCAN, {}));
+      record("handed.import", await call(IMPORT, { projectId: projects.app }));
+      await threads("handed", [`import:claudeAgent:${claudeId(6)}`]);
+      await server.stop({ keep: true });
+      requireOutcomes(home, "handed_back", 1);
     } finally {
       await server.stop();
     }
