@@ -58,10 +58,10 @@ impl AcpRegistryCatalog {
             return Err(hand_back_because(HandBack::Gate));
         }
         let unsupported = || hand_back_because(HandBack::Unsupported);
-        let index = self
-            .refreshed_index(now_ms())
-            .await
-            .ok_or_else(|| hand_back_because(HandBack::Io))?;
+        let index = match self.refreshed_index(now_ms()).await {
+            Some(index) => index,
+            None => self.cached_index(node).await?,
+        };
         let host = self
             .host(node, &index)
             .await
@@ -122,7 +122,7 @@ impl AcpRegistryCatalog {
 }
 
 /// `toAcpRegistryOperationError`, as its `Schema.Defect` cause goes over the wire.
-fn failure(error: &AcpRegistryError) -> Failure {
+pub(super) fn failure(error: &AcpRegistryError) -> Failure {
     Failure::Fail(json!({
         "_tag": "AcpRegistryOperationError",
         "reason": error.reason,

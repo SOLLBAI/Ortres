@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 
 use super::{
     ClaudeHookCallback, ClaudeLaunchError, ClaudeQueryOptions, build_claude_launch,
-    js_property_order,
+    js_property_order, node_of_script, node_of_shim,
 };
 use crate::claude_session::ClaudeControlChannel;
 
@@ -185,10 +185,117 @@ fn a_script_needs_node_on_its_path() {
         let mut launch = build_claude_launch(&options).expect("launch");
         let path = path.map(|path| ("PATH".to_owned(), path.to_string_lossy().into_owned()));
         launch.env.extend(path);
-        launch.with_its_node().map(drop)
+        launch.with_its_node(program).map(drop)
     };
     let missing = Err(ClaudeLaunchError::NodeMissing);
     assert_eq!(launch("/x/cli.js", Some(folder.path())), missing);
     assert_eq!(launch("/x/claude", Some(folder.path())), Ok(()));
     assert_eq!(launch("/x/cli.js", None), Ok(()));
+}
+
+#[test]
+fn the_first_line_says_whether_a_program_runs_in_node() {
+    let folder = tempfile::tempdir().expect("folder");
+    let program = folder.path().join("claude");
+    let node_of = |content: &[u8]| {
+        std::fs::write(&program, content).expect("program");
+        node_of_script(&program.to_string_lossy())
+    };
+    for (content, node) in [
+        ("#!/usr/bin/env node\nstart()", Some("node")),
+        ("#!/usr/bin/env -S node --no-warnings\r\n", Some("node")),
+        ("#! /usr/bin/env -S A=1 nodejs", Some("nodejs")),
+        ("#!/opt/node/bin/node\n", Some("/opt/node/bin/node")),
+        ("#!/bin/sh\nexec node cli.js", None),
+        ("#!/usr/bin/env bun\n", None),
+        ("#!/usr/bin/env\nnode", None),
+        ("#!", None),
+        ("node", None),
+        ("", None),
+    ] {
+        assert_eq!(node_of(content.as_bytes()).as_deref(), node, "{content}");
+    }
+    assert_eq!(node_of(b"\x7fELF\x02\x01\n#!/usr/bin/env node"), None);
+    let far = format!("#!/bin/{}/node", "x".repeat(300));
+    assert_eq!(node_of(far.as_bytes()), None);
+    assert_eq!(node_of_script(&folder.path().to_string_lossy()), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_program_that_starts_node_itself_needs_it_too() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let folder = tempfile::tempdir().expect("folder");
+    let write = |name: &str, content: &str| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, content).expect("program");
+        let executable = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(&path, executable).expect("permissions");
+        path.to_string_lossy().into_owned()
+    };
+    let launch = |program: &str| {
+        let options: ClaudeQueryOptions =
+            serde_json::from_value(json!({ "pathToClaudeCodeExecutable": program }))
+                .expect("options");
+        let mut launch = build_claude_launch(&options).expect("launch");
+        let path = folder.path().to_string_lossy().into_owned();
+        launch.env.push(("PATH".to_owned(), path));
+        // As under a scope, whose wrapper is the command.
+        launch.command = "systemd-run".to_owned();
+        launch.with_its_node(program).map(drop)
+    };
+    let missing = Err(ClaudeLaunchError::NodeMissing);
+    let node = folder.path().join("own-node").join("node");
+    let own = write("own", &format!("#!{}\n", node.display()));
+    assert_eq!(launch(&own), missing);
+    write("claude", "#!/usr/bin/env node\n");
+    assert_eq!(launch("claude"), missing);
+    let native = write("native", "\u{7f}ELF");
+    assert_eq!(launch(&native), Ok(()));
+}
+
+#[test]
+fn a_shim_that_npm_writes_on_windows_runs_in_node() {
+    let folder = tempfile::tempdir().expect("folder");
+    let node_of = |name: &str, content: &str| {
+        let shim = folder.path().join(name);
+        std::fs::write(&shim, content).expect("shim");
+        node_of_shim(&shim.to_string_lossy())
+    };
+    let script = "IF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n)\r\n";
+    let native = "\"%dp0%\\node_modules\\codex\\codex.exe\" %*\r\n";
+    assert_eq!(node_of("codex.cmd", script).as_deref(), Some("node"));
+    assert_eq!(node_of("codex.CMD", script).as_deref(), Some("node"));
+    assert_eq!(node_of("native.cmd", native), None);
+    assert_eq!(node_of("codex", script), None);
+    std::fs::write(folder.path().join("node.exe"), "").expect("node");
+    assert_eq!(node_of("codex.cmd", script), None);
+}
+
+#[test]
+fn a_shell_or_pnpm_shim_runs_in_node_unless_it_finds_another() {
+    let folder = tempfile::tempdir().expect("folder");
+    let node_of = |name: &str, content: &str| {
+        let shim = folder.path().join(name);
+        std::fs::write(&shim, content).expect("shim");
+        node_of_shim(&shim.to_string_lossy())
+    };
+    let batch = "@SETLOCAL\r\n@IF EXIST \"%~dp0\\node.exe\" (\r\n  \"%~dp0\\node.exe\"  \"%~dp0\\..\\codex\\bin\\codex.js\" %*\r\n) ELSE (\r\n  @SET PATHEXT=%PATHEXT:;.JS;=;%\r\n  node  \"%~dp0\\..\\codex\\bin\\codex.js\" %*\r\n)\r\n";
+    let shell = format!(
+        "#!/bin/sh\n{}if [ -x \"$basedir/node\" ]; then\n  exec \"$basedir/node\"  \"$basedir/codex.js\" \"$@\"\nelse\n  exec node  \"$basedir/codex.js\" \"$@\"\nfi\n",
+        "# As long as what pnpm writes before it.\n".repeat(110),
+    );
+    assert_eq!(node_of("codex.cmd", batch).as_deref(), Some("node"));
+    assert_eq!(node_of("codex", &shell).as_deref(), Some("node"));
+    // One of the user's own can set the PATH first.
+    let own = "#!/bin/sh\n. \"$HOME/.nvm/nvm.sh\"\nexec node cli.js\n";
+    assert_eq!(node_of("own", own), None);
+    let native = "#!/bin/sh\nexec \"$basedir/../codex/codex\"   \"$@\"\n";
+    assert_eq!(node_of("native", native), None);
+    for beside in ["node", "node.exe"] {
+        std::fs::write(folder.path().join(beside), "").expect("node");
+    }
+    assert_eq!(node_of("codex.cmd", batch), None);
+    assert_eq!(node_of("codex", &shell), None);
 }

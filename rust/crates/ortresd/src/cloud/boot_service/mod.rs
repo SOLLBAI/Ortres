@@ -414,6 +414,7 @@ pub struct BootServiceManager {
 pub mod boot_service_unit_path;
 pub mod default_systemd_unit_dir;
 pub mod plan_for_unit;
+pub mod takeover;
 pub mod with_stopped;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]

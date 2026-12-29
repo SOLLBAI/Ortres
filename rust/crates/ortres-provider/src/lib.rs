@@ -130,6 +130,7 @@ pub mod provider_cursor {
     pub mod client;
     pub mod server;
     pub mod server_account_cache;
+    pub mod server_account_usage;
     pub mod server_adapter;
     pub mod server_api_key;
     #[path = "server_auth/mod.rs"]

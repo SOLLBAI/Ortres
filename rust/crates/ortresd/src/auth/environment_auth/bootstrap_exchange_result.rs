@@ -92,7 +92,7 @@ pub(super) fn request_header<'a>(request: &'a Value, name: &str) -> Option<&'a s
 
 /// `request.cookies[name]`, as Effect's `Cookies.parseHeader` reads it: the first cookie of that
 /// name, unquoted, and decoded when its escapes are well formed.
-pub(super) fn request_cookie(request: &Value, name: &str) -> Option<String> {
+pub(crate) fn request_cookie(request: &Value, name: &str) -> Option<String> {
     request_header(request, "cookie")?
         .split(';')
         .filter_map(|pair| pair.split_once('='))

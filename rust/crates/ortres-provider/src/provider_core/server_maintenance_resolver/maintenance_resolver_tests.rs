@@ -226,6 +226,7 @@ fn package_tool() -> PackageManagedProviderMaintenanceResolver {
     )
 }
 
+#[cfg(unix)]
 fn native_package_tool() -> PackageManagedProviderMaintenanceResolver {
     let (definition, hooks) = other_provider();
     make_package_managed_provider_maintenance_resolver(definition, hooks)
@@ -300,6 +301,7 @@ fn update(resolved: &ResolvedMaintenance) -> &Action {
     resolved.capabilities.update.as_ref().expect("an update")
 }
 
+#[cfg(unix)]
 fn assert_manual_at(resolved: &ResolvedMaintenance, install_path: &str) {
     let capabilities = &resolved.capabilities;
     assert_eq!(capabilities.update, None);
@@ -410,6 +412,7 @@ fn summary(advisory: &ServerProviderVersionAdvisory) -> Value {
     ])
 }
 
+#[cfg(unix)]
 fn latest_seed(version: &str) -> ProviderLatestVersions {
     server_provider_latest_versions::make([
         (PACKAGE.to_string(), Some(version.to_string())),

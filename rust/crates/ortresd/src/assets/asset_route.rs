@@ -14,7 +14,10 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use super::asset_access::resolve_asset::ResolvedAsset;
 use super::asset_access::{ASSET_ROUTE_PREFIX, AssetAccess};
-use super::asset_response::{AssetBody, AssetResponse, asset_file_response, bytes_response};
+use super::asset_response::{
+    AssetBody, AssetResponse, Chunks, asset_file_response, bytes_response,
+};
+use super::source_control_media::{self, MediaAsset, MediaRange, SourceControlMedia};
 
 const CHUNK_BYTES: usize = 64 * 1024;
 /// `minSize` of `HttpMiddleware.compression`.
@@ -48,9 +51,18 @@ pub fn request_header(headers: &HeaderMap, name: &str) -> Option<String> {
     (!values.is_empty()).then(|| values.join(", "))
 }
 
+/// Who opens what `AssetAccess::served_by_node` names.
+#[derive(Clone, Copy)]
+pub enum Rest<'a> {
+    Node,
+    /// There is no Node. Without `SourceControlMedia` this server can ask no host.
+    Here(Option<&'a SourceControlMedia>),
+}
+
 /// Answers `GET` and `HEAD` under `/api/assets/`; `path` is the request's, still encoded.
 pub async fn serve(
     access: &AssetAccess,
+    rest: Rest<'_>,
     method: &Method,
     path: &str,
     headers: &HeaderMap,
@@ -66,14 +78,35 @@ pub async fn serve(
     {
         None => AssetResponse::text(404, "Not Found"),
         Some((token, relative_path)) => {
-            if access.served_by_node(token).await {
+            if matches!(rest, Rest::Node) && access.served_by_node(token).await {
                 return None;
             }
             match access.resolve_asset(token, relative_path).await {
                 None => AssetResponse::text(404, "Not Found"),
                 Some(ResolvedAsset::Bytes { bytes, mime_type }) => bytes_response(bytes, mime_type),
-                // `served_by_node` keeps these from here.
-                Some(ResolvedAsset::SourceControlMedia { .. }) => return None,
+                Some(ResolvedAsset::SourceControlMedia {
+                    url,
+                    cwd,
+                    repository,
+                    expires_at,
+                }) => {
+                    // `served_by_node` keeps these from here.
+                    let Rest::Here(media) = rest else {
+                        return None;
+                    };
+                    let asset = MediaAsset {
+                        url,
+                        cwd,
+                        repository,
+                        remaining_ms: expires_at.saturating_sub((access.now_ms)()),
+                    };
+                    let range = MediaRange {
+                        range: request_header(headers, "range"),
+                        if_range: request_header(headers, "if-range"),
+                    };
+                    let definitions = &access.source_control_definitions;
+                    source_control_media::respond(media, definitions, asset, range).await
+                }
                 Some(ResolvedAsset::File(file)) => {
                     let range = request_header(headers, "range");
                     let if_range = request_header(headers, "if-range");
@@ -174,6 +207,10 @@ fn compression(response: &mut AssetResponse, accept_encoding: Option<&str>) -> O
         AssetBody::Empty => return None,
         AssetBody::Bytes(bytes) => u64::try_from(bytes.len()).ok()?,
         AssetBody::File { length, .. } => *length,
+        AssetBody::Stream(_) => response
+            .header("content-length")
+            .and_then(|length| length.parse().ok())
+            .unwrap_or(u64::MAX),
     };
     if matches!(response.status, 0..200 | 204 | 206 | 304) {
         return None;
@@ -358,6 +395,10 @@ pub fn send(
                 file_chunks(file, offset, length),
                 algorithm,
             )),
+            (AssetBody::Stream(Chunks(chunks)), None) => Body::from_stream(chunks),
+            (AssetBody::Stream(Chunks(chunks)), Some(algorithm)) => {
+                Body::from_stream(compressed_chunks(chunks, algorithm))
+            }
         }
     };
     let mut answer = Response::builder().status(response.status);

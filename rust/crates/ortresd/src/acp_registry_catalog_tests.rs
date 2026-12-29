@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::vcs_write::HELD_FOR;
+use futures::FutureExt as _;
 use ortres_protocol::Exit;
 use pretty_assertions::assert_eq;
 use std::sync::Mutex;
@@ -270,6 +271,28 @@ async fn a_failed_download_goes_to_node_and_the_next_search_retries() {
         hand_back
     );
     assert_eq!(f.requests.load(Ordering::SeqCst), 4);
+}
+
+#[tokio::test]
+async fn without_node_a_failed_download_leaves_the_cached_index() {
+    let f = fixture(None);
+    let node = NodeCalls::default();
+    node.answer_here(Box::new(|tag, _| {
+        let host =
+            json!({ "platform": "linux", "architecture": "x64", "packageManagers": ["npm"] });
+        (tag == SEARCH_HOST).then(|| std::future::ready(Ok(host)).boxed())
+    }));
+    let query = json!({ "query": "example" });
+    let refused = f.catalog.search_at(&node, &query, 1).await.unwrap_err();
+    let Failure::Fail(refused) = refused else {
+        panic!("it must not go to Node");
+    };
+    assert_eq!(refused["reason"], "registry_unavailable");
+    let index = registry(&[agent("example-agent", "Example", npx("@example/acp@1.2.3"))]);
+    write_cache(&f.catalog.cache_file, &String::from_utf8(index).unwrap()).unwrap();
+    let found = f.catalog.search_at(&node, &query, 1).await.unwrap();
+    assert_eq!(ids(&found), ["example-agent"]);
+    assert_eq!(f.requests.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]

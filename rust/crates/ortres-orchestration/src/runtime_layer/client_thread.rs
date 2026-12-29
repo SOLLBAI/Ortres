@@ -13,7 +13,9 @@ use ortres_store::orchestration_event_store::{
 use ortres_store::thread_event_wire::{
     LiveBodyDeduper, project_domain_event_for_wire, thread_stream_event_item,
 };
-use ortres_store::thread_projection_window::SnapshotWindowOptions;
+use ortres_store::thread_projection_window::{
+    SnapshotWindowOptions, THREAD_HISTORY_SNAPSHOT_ROW_LIMIT as SNAPSHOT_ROWS,
+};
 use ortres_store::thread_projection_wire::project_thread_projection_for_wire_by_value;
 use rusqlite::Connection;
 use serde::Deserialize;
@@ -25,6 +27,7 @@ use super::client_commands::{is_name, is_sequence, orchestrator_defect};
 use crate::event_sink::stream::StreamInput;
 use crate::orchestrator::OrchestratorError;
 use crate::sql_client::SqlClient;
+use crate::thread_history_paging::compute_latest_local_turn_ordinal::build_bounded_thread_projection;
 use crate::thread_history_paging::{THREAD_HISTORY_PAGE_POLICY, THREAD_HISTORY_SNAPSHOT_ROW_LIMIT};
 use crate::thread_live_event_coalescer::{
     coalesce_live_updated_events, coalesce_thread_live_stream,
@@ -333,6 +336,38 @@ fn unprepared(thread_id: &str) -> String {
 }
 
 impl OrchestrationRuntime {
+    /// `orchestration.getThreadProjection`, by value: the latest page of the thread, or the encoded
+    /// `OrchestrationV2GetThreadProjectionError`.
+    pub async fn thread_projection(&self, thread_id: &str) -> Result<Value, Value> {
+        let options = SnapshotWindowOptions {
+            row_limit: SNAPSHOT_ROWS,
+            ..SnapshotWindowOptions::default()
+        };
+        let window = self
+            .threads
+            .get_thread_snapshot_window(thread_id, &options)
+            .await
+            .map_err(|error| {
+                let message = format!("Failed to load orchestration V2 thread {thread_id}");
+                failed(thread_id, message, orchestrator_defect(&error))
+            })?;
+        // Without a wire form it goes out as it is stored.
+        let projection = project_thread_projection_for_wire_by_value(&window.projection)
+            .unwrap_or(window.projection);
+        let sequence = window.snapshot_sequence;
+        Ok(build_bounded_thread_projection(&projection, sequence, None).projection)
+    }
+
+    /// `orchestration.getTurnItem`: `{ item }`, or the encoded
+    /// `OrchestrationV2GetThreadProjectionError`.
+    pub async fn turn_item(&self, thread_id: &str, item_id: &str) -> Result<Value, Value> {
+        let item = self.threads.get_turn_item(thread_id, item_id).await;
+        item.map_err(|error| {
+            let message = "Failed to load turn item".to_owned();
+            failed(thread_id, message, orchestrator_defect(&error))
+        })
+    }
+
     /// The thread is viewed for as long as the stream lives.
     pub fn subscribe_thread(&self, input: ThreadSubscription) -> ThreadItems {
         let viewing = self.stores.thread_viewers.view_owned(&input.thread_id);

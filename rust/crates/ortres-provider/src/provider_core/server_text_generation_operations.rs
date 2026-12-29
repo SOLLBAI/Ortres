@@ -1352,8 +1352,8 @@ pub fn from_runner(run: Runner, branch_names: Arc<dyn BranchNames>) -> ProviderT
 
 impl ProviderTextGeneration {
     /// The same operations with `wrap` around every run.
-    pub fn map_runner(self, wrap: impl FnOnce(Runner) -> Runner) -> Self {
-        from_runner(wrap(self.run), self.branch_names)
+    pub fn map_runner(&self, wrap: impl FnOnce(Runner) -> Runner) -> Self {
+        from_runner(wrap(Arc::clone(&self.run)), Arc::clone(&self.branch_names))
     }
 }
 

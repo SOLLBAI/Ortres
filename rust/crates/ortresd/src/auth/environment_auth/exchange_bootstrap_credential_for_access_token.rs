@@ -457,6 +457,8 @@ impl EnvironmentAuth {
         let subject = input
             .subject
             .unwrap_or_else(|| DEFAULT_SESSION_SUBJECT.to_owned());
+        let mut client = with_label(json!({}), input.label.as_deref());
+        client["deviceType"] = json!("bot");
         let issued = self
             .issue_in(
                 None,
@@ -464,10 +466,7 @@ impl EnvironmentAuth {
                     subject: Some(subject.clone()),
                     method: Some("bearer-access-token".to_owned()),
                     scopes: Some(input.scopes.unwrap_or_else(standard_client_scopes)),
-                    client: Some(with_label(
-                        json!({ "deviceType": "bot" }),
-                        input.label.as_deref(),
-                    )),
+                    client: Some(client),
                     ttl: input.ttl,
                     ..IssueSessionInput::default()
                 },

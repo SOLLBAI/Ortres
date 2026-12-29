@@ -3,6 +3,8 @@
 
 use std::io;
 
+use axum::body::Bytes;
+use futures::stream::BoxStream;
 use ortres_provider::provider_failure::encode_uri_component;
 use ortres_shared::js_text::js_trim;
 
@@ -15,7 +17,8 @@ use super::html_injections::{
 use super::media_file::{open_regular_file, stat_media_file};
 use super::mime_types;
 
-const SVG_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+pub(super) const SVG_CONTENT_SECURITY_POLICY: &str =
+    "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 // Opaque origin blocks cookies, storage and API access while allowing scripts.
 const HTML_CONTENT_SECURITY_POLICY: &str =
     "sandbox allow-scripts allow-forms allow-popups allow-downloads";
@@ -33,6 +36,16 @@ pub enum AssetBody {
         offset: u64,
         length: u64,
     },
+    /// Its length, when known, is in `content-length`.
+    Stream(Chunks),
+}
+
+pub struct Chunks(pub BoxStream<'static, io::Result<Bytes>>);
+
+impl std::fmt::Debug for Chunks {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Chunks")
+    }
 }
 
 #[derive(Debug)]
@@ -90,7 +103,7 @@ pub fn bytes_response(bytes: Vec<u8>, mime_type: String) -> AssetResponse {
 }
 
 /// `[\w!#$&^.+-]+`.
-fn is_mime_token(text: &str) -> bool {
+pub(super) fn is_mime_token(text: &str) -> bool {
     !text.is_empty()
         && text
             .bytes()
@@ -297,6 +310,39 @@ async fn open_path(file_path: &str) -> io::Result<(tokio::fs::File, PathInfo)> {
     ))
 }
 
+/// `false` for a time that has no text.
+fn set_validators(response: &mut AssetResponse, info: &PathInfo) -> bool {
+    let Some(modified) = utc_string(info.mtime_ms) else {
+        return false;
+    };
+    response.set("etag", format!("\"{:x}-{:x}\"", info.size, info.mtime_ms));
+    response.set("last-modified", modified);
+    true
+}
+
+/// `HttpServerResponse.file` of a whole file. `None` when it cannot be read.
+pub async fn file_response(
+    path: &str,
+    headers: Vec<(&'static str, String)>,
+) -> Option<AssetResponse> {
+    let (file, info) = open_path(path).await.ok()?;
+    let mut response = AssetResponse {
+        status: 200,
+        headers,
+        body: AssetBody::Empty,
+    };
+    response.set("content-length", info.size.to_string());
+    if !set_validators(&mut response, &info) {
+        return None;
+    }
+    response.body = AssetBody::File {
+        file,
+        offset: 0,
+        length: info.size,
+    };
+    Some(response)
+}
+
 /// `assetFileResponse`. A request answers `GET` unless `head`; `range` and `if_range` are the
 /// request's headers.
 pub async fn asset_file_response(
@@ -422,11 +468,9 @@ pub async fn asset_file_response(
     let Some((file, info)) = by_path else {
         return AssetResponse::internal_server_error();
     };
-    let Some(modified) = utc_string(info.mtime_ms) else {
+    if !set_validators(&mut response, &info) {
         return AssetResponse::internal_server_error();
-    };
-    response.set("etag", format!("\"{:x}-{:x}\"", info.size, info.mtime_ms));
-    response.set("last-modified", modified);
+    }
     // A file served by its path keeps its body for a `HEAD`, which Node compresses by.
     response.body = AssetBody::File {
         file,
