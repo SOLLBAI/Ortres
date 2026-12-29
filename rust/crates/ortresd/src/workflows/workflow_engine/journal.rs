@@ -1,6 +1,6 @@
 //! What `ClusterWorkflowEngine` keeps of a run for `WorkflowEngine.ts`: the result of every activity
 //! that worked, the value of every deferred, and when every clock wakes. The table is this server's
-//! own: the Node server's journal is Effect's and is not read here.
+//! own: the Node server's journal is Effect's, and `cluster_rows` moves runs between the two.
 
 use std::collections::HashMap;
 
@@ -16,6 +16,9 @@ pub(super) const FAILED: &str = "failed";
 pub(super) const DEFERRED: &str = "deferred";
 pub(super) const CLOCK: &str = "clock";
 pub(super) const DONE: &str = "done";
+
+const DAMAGED: &str =
+    "A saved result of this run cannot be read. Resuming the run does that step again.";
 
 pub(super) type Entries = HashMap<(String, String), Value>;
 
@@ -43,7 +46,7 @@ impl Journal {
         Ok(Self { sql })
     }
 
-    /// The first value stays.
+    /// The first value stays, unless it cannot be read.
     pub(super) async fn keep(
         &self,
         run_id: &str,
@@ -59,7 +62,7 @@ impl Journal {
                     "
         INSERT INTO workflow_engine_journal (run_id, kind, name, value_json)
         VALUES (?, ?, ?, ?)
-        ON CONFLICT DO NOTHING
+        ON CONFLICT DO UPDATE SET value_json = excluded.value_json WHERE NOT json_valid(value_json)
       ",
                     params![run_id, kind, name, value],
                 )
@@ -106,10 +109,13 @@ impl Journal {
                     .collect::<rusqlite::Result<_>>()
             })
             .await?;
-        // A value that does not read back is left out, so that action happens again.
+        // Doing a finished step again is for a person to decide, so a damaged one holds the run.
         Ok(rows
             .into_iter()
-            .filter_map(|(kind, name, value)| Some(((kind, name), js_json::parse(&value)?)))
+            .map(|(kind, name, value)| match js_json::parse(&value) {
+                Some(value) => ((kind, name), value),
+                None => ((FAILED.to_owned(), name), Value::from(DAMAGED)),
+            })
             .collect())
     }
 

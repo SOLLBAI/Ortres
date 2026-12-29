@@ -10,6 +10,7 @@ import * as Settings from "../serverSettings.ts";
 import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
 import * as OrtresdAuthAccessFeed from "./OrtresdAuthAccessFeed.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
+import * as OrtresdServerConfig from "./OrtresdServerConfig.ts";
 
 const Feed = Schema.Union([
   Schema.Struct({
@@ -23,6 +24,15 @@ const Feed = Schema.Union([
     ]),
   }),
   Schema.Struct({ topic: Schema.Literal("pullRequestChanges"), reference: PullRequestRef }),
+  Schema.Struct({
+    topic: Schema.Literal("serverConfig"),
+    options: Schema.Struct({
+      usageLimitsCommand: Schema.Boolean,
+      workspaceSnapshotsOnDemand: Schema.Boolean,
+      providerCatalogsOnDemand: Schema.Boolean,
+      providerCatalogDigests: Schema.Boolean,
+    }),
+  }),
 ]);
 const decodeFollow = Schema.decodeUnknownEffect(Schema.Struct({ id: Schema.String, feed: Feed }));
 const decodeUnfollow = Schema.decodeUnknownEffect(Schema.Struct({ id: Schema.String }));
@@ -40,6 +50,7 @@ export const makeHandlers = Effect.gen(function* () {
   const git = yield* GitManager;
   const vcsStatus = yield* VcsStatusBroadcaster;
   const authAccess = yield* OrtresdAuthAccessFeed.make;
+  const serverConfig = yield* OrtresdServerConfig.make;
   const scope = yield* Effect.scope;
   const followed = new Map<string, Fiber.Fiber<boolean>>();
 
@@ -66,6 +77,8 @@ export const makeHandlers = Effect.gen(function* () {
         return vcsStatus.streamBranchChanges;
       case "authAccess":
         return authAccess;
+      case "serverConfig":
+        return serverConfig.feed(feed.options);
       case "pullRequestChanges":
         return pullRequests.changes(feed.reference).pipe(Stream.map(() => null));
     }

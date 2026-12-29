@@ -25,7 +25,9 @@ use crate::process::node_child_process_spawner::NodeChildProcessSpawner;
 use crate::process_runner;
 
 /// `CONFIG_DISCOVERY_TIMEOUT`.
-const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(5);
+pub const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(5);
+/// For the discovery that reports after the first config, which may take what it needs.
+pub const LATE_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(600);
 const IDENTITY_SECRET_NAME: &str = "e2ee-identity-seed-v1";
 
 /// What Node's listen line says about the server.
@@ -260,26 +262,23 @@ impl ServerParts {
 
     /// `resolveAvailableEditors` and, with a file manager among them, the reveal kind: the
     /// `editorConfig` of `resolveOpenDiscoveryForConfig`. `None` when the editors cannot be read.
-    pub async fn editor_config() -> Option<Value> {
+    pub async fn editor_config(limit: Duration) -> Option<Value> {
         let launcher = crate::shell_open_in_editor::launcher();
         let runtime = tokio::runtime::Handle::current();
         // Looking for editors waits for the disk.
         let found = tokio::task::spawn_blocking(move || {
             runtime.block_on(async {
-                let editors =
-                    tokio::time::timeout(DISCOVERY_TIMEOUT, launcher.resolve_available_editors())
-                        .await
-                        .unwrap_or_else(|_| Ok(Vec::new()))
-                        .ok()?;
+                let editors = tokio::time::timeout(limit, launcher.resolve_available_editors())
+                    .await
+                    .unwrap_or_else(|_| Ok(Vec::new()))
+                    .ok()?;
                 let mut reveal = None;
                 if editors.iter().any(|editor| editor == "file-manager") {
-                    reveal = tokio::time::timeout(
-                        DISCOVERY_TIMEOUT,
-                        launcher.resolve_file_manager_reveal_kind(),
-                    )
-                    .await
-                    .unwrap_or(Ok(None))
-                    .ok()?;
+                    reveal =
+                        tokio::time::timeout(limit, launcher.resolve_file_manager_reveal_kind())
+                            .await
+                            .unwrap_or(Ok(None))
+                            .ok()?;
                 }
                 let mut config = json!({ "availableEditors": editors });
                 if let Some(kind) = reveal {
@@ -292,15 +291,15 @@ impl ServerParts {
         found.await.ok()?
     }
 
-    pub async fn remote_open_targets(&self) -> Value {
-        let targets = tokio::time::timeout(DISCOVERY_TIMEOUT, self.remote.resolve_targets())
+    pub async fn remote_open_targets(&self, limit: Duration) -> Value {
+        let targets = tokio::time::timeout(limit, self.remote.resolve_targets())
             .await
             .unwrap_or_default();
         json!(targets)
     }
 
     /// `directEndpoints.resolve`, or `resolveAvailable` for a caller that will not wait.
-    pub async fn direct_endpoints(&self, defer: bool) -> Value {
+    pub async fn direct_endpoints(&self, defer: bool, limit: Duration) -> Value {
         let resolve = async {
             if defer {
                 self.direct.resolve_available().await
@@ -308,7 +307,7 @@ impl ServerParts {
                 self.direct.resolve().await
             }
         };
-        let endpoints = tokio::time::timeout(DISCOVERY_TIMEOUT, resolve)
+        let endpoints = tokio::time::timeout(limit, resolve)
             .await
             .unwrap_or_default();
         json!(endpoints)

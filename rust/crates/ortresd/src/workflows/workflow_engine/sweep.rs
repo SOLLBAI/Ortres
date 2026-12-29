@@ -7,9 +7,7 @@ use ortres_shared::date_parse::date_parse;
 use serde_json::{Value, json};
 
 use super::{Core, Done, EngineTrigger, Fault, Payload, lock, runs};
-use crate::issue::issue_service::IssueListEntry;
 use crate::scheduled_tasks::schedule::{DateTime, is_missed_fixed_time_run, next_scheduled_run_at};
-use crate::server_issue_tracker::{IssueListSort, IssueListState};
 use crate::workflows::run_references::{
     IssueRef, IssueSeen, IssueState, PullRequestRef, PullRequestSeen, ReferenceInput,
     issue_reference, note_for, step_references,
@@ -17,10 +15,9 @@ use crate::workflows::run_references::{
 use crate::workflows::triggers::OpenedTrigger;
 use crate::workflows::workflow::ask_kinds::END_STEP;
 use crate::workflows::workflow_forge::{
-    IssueQuery, PullRequestQuery, PullRequestWatch, StandingChecks, is_settled,
-    pull_request_reference_of, standing_of,
+    PullRequestWatch, StandingChecks, is_settled, pull_request_reference_of, standing_of,
 };
-use crate::workflows::workflow_store::{RunSummaryRow, WaitRow, format_iso, json_value};
+use crate::workflows::workflow_store::{WaitRow, format_iso, json_value};
 use crate::workflows::workflows::{StartOptions, WorkflowError};
 
 const SWEEP_EVERY: Duration = Duration::from_secs(15);
@@ -57,19 +54,6 @@ pub(super) fn every(core: &Arc<Core>) {
 }
 
 impl Core {
-    /// When the sweep resumes a paused run; nothing once it has used up its tries.
-    pub(super) fn resumes_at(&self, row: &RunSummaryRow) -> Option<i64> {
-        if row.status != "paused" || row.held == 1 {
-            return None;
-        }
-        let pause = usize::try_from(row.pauses.checked_sub(1)?).ok()?;
-        let rest = (self.definition_of(&row.engine_tag)?.definition)
-            .resume_after()
-            .get(pause)?;
-        let rest = i64::try_from(rest.as_millis()).ok()?;
-        Some(date_parse(&row.updated_at)?.saturating_add(rest))
-    }
-
     pub(super) async fn sweep(self: &Arc<Self>) -> Done<()> {
         for wait in self.store.waits_past_deadline().await? {
             let woke = json!({ "expired": true, "value": null });
@@ -260,34 +244,6 @@ impl Core {
         Ok(())
     }
 
-    async fn found(&self, trigger: &OpenedTrigger) -> Done<Vec<Value>> {
-        let broke = |error: String| Fault::Broke(error);
-        if trigger.kind == "issues" {
-            let query = IssueQuery {
-                project: trigger.project.clone(),
-                // Closed ones too: an item can open and close between two looks.
-                state: Some(IssueListState::All),
-                sort: Some(IssueListSort::Created),
-                limit: Some(LOOK_AT_MOST),
-                labels: trigger.labels.clone(),
-                query: trigger.query.clone(),
-                assignee: None,
-            };
-            let entries: Vec<IssueListEntry> =
-                (self.forge.issues_list(&query).await).map_err(|error| broke(error.reason))?;
-            return (entries.iter())
-                .map(|entry| serde_json::to_value(entry).map_err(|error| broke(error.to_string())))
-                .collect();
-        }
-        let query = PullRequestQuery {
-            project: trigger.project.clone(),
-            state: Some("all".to_owned()),
-            limit: Some(LOOK_AT_MOST),
-            query: trigger.query.clone(),
-        };
-        (self.forge.pull_requests_list(&query).await).map_err(|error| broke(error.reason))
-    }
-
     async fn look(
         self: &Arc<Self>,
         workflow: &str,
@@ -295,7 +251,8 @@ impl Core {
         trigger: &OpenedTrigger,
         since: i64,
     ) -> Done<()> {
-        let entries = self.found(trigger).await?;
+        let opened = self.forge.opened(trigger, LOOK_AT_MOST).await;
+        let entries = opened.map_err(|error| Fault::Broke(error.reason))?;
         let read = entries.len();
         // From the mark on, not after it: two items can share a moment. As times, since a host
         // writes them in its own format and the mark is ours.

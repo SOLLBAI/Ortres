@@ -416,7 +416,7 @@ pub async fn make(inputs: ServerBrowserInputs) -> ServerBrowser {
     let saved_profiles_path = browser_dir.join("reported-profiles.json");
     let downloads_root = browser_dir.join("downloads");
     remeasure::clear_downloads_root(&downloads_root).await;
-    let profiles = take_session_copies::read_saved_profiles(&saved_profiles_path).await;
+    let profiles = ProfileStore::read(saved_profiles_path).await;
 
     if !sandbox_disabled(&inputs.host.environment) && inputs.sandbox_blocked {
         tracing::warn!(
@@ -441,14 +441,10 @@ pub async fn make(inputs: ServerBrowserInputs) -> ServerBrowser {
             environment_id: inputs.environment_id,
             attachments_dir: inputs.attachments_dir,
             downloads_root,
-            saved_profiles_path,
-            save_profiles_lock: tokio::sync::Mutex::new(()),
+            profiles,
             viewer_resize_order: AtomicU64::new(0),
             pointer_sequence: AtomicU64::new(0),
-            state: Mutex::new(State {
-                profiles,
-                ..State::default()
-            }),
+            state: Mutex::default(),
         }
     });
     ServerBrowser::start(inner, inputs.agent_turns)

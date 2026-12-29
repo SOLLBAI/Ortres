@@ -865,11 +865,9 @@ export const OrtresdInternalConfig = Config.all({
   secret: Config.Redacted("ORTRES_SIDECAR_SECRET"),
 }).pipe(Config.option);
 
-/** All that ortresd serves here. `toLayer` of the groups in one is too much for TypeScript. */
-export class OrtresdServedRpcs extends OrtresdInternalRpcs.merge(
-  OrtresdThreadsRpcs,
-  OrtresdDevicesRpcs,
-) {}
+const everyGroup: unknown = OrtresdInternalRpcs.merge(OrtresdThreadsRpcs, OrtresdDevicesRpcs);
+/** All that ortresd serves here, typed as its first group: all in one are too much for TypeScript. */
+export const OrtresdServedRpcs = everyGroup as typeof OrtresdInternalRpcs;
 
 const makeClient = RpcClient.make(OrtresdInternalRpcs);
 
@@ -942,6 +940,8 @@ export const layer = (options: {
   Layer.effectContext(
     Effect.gen(function* () {
       const client = yield* RpcClient.make(OrtresdServedRpcs);
+      // It has the calls of the other groups too, which its type leaves out.
+      const parts: unknown = client;
       const env = yield* HostProcess.Environment;
       // Subscribed before the first send, so a refresh during it is not missed.
       const refreshes = yield* PubSub.subscribe(environmentRefreshes);
@@ -972,8 +972,8 @@ export const layer = (options: {
         Effect.forkScoped,
       );
       return Context.make(OrtresdInternal, client).pipe(
-        Context.add(OrtresdThreadCalls, client),
-        Context.add(OrtresdDeviceCalls, client),
+        Context.add(OrtresdThreadCalls, parts as OrtresdThreadCalls["Service"]),
+        Context.add(OrtresdDeviceCalls, parts as OrtresdDeviceCalls["Service"]),
       );
     }),
   ).pipe(

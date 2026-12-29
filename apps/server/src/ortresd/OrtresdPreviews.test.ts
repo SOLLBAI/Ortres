@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import {
+  PreviewClearProfileError,
   type PreviewEvent,
   PreviewSessionLookupError,
   type PreviewSessionSnapshot,
@@ -194,5 +195,66 @@ it.effect("follows the events again after the subscription ends", () =>
     const events = yield* manager.subscribeEvents;
     yield* TestClock.adjust("1 second");
     assert.deepStrictEqual(yield* PubSub.take(events), opened);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("reports a connection's profiles to ortresd and withdraws them when it ends", () =>
+  Effect.gen(function* () {
+    const sent: Array<unknown> = [];
+    const client = yield* RpcTest.makeClient(OrtresdInternal.OrtresdInternalRpcs, {
+      disableFatalDefects: true,
+    }).pipe(
+      Effect.provide(
+        ortresdWith({
+          ...deferrals,
+          "internal.preview.reportProfiles": (input) =>
+            Effect.sync(() => sent.push(input)).pipe(Effect.as(null)),
+          "internal.preview.withdrawProfiles": (input) =>
+            Effect.sync(() => sent.push(input)).pipe(Effect.as(null)),
+        }),
+      ),
+    );
+    const context = yield* Layer.build(
+      OrtresdPreviews.layerBrowserProxy.pipe(
+        Layer.provide(OrtresdPreviews.layer),
+        Layer.provide(Layer.succeed(OrtresdInternal.OrtresdInternal, client)),
+      ),
+    );
+    const browser = yield* OrtresdPreviews.OrtresdBrowser.pipe(Effect.provide(context));
+    const report = { profiles: [], defaultProfileId: "default" };
+
+    // A connection that reported nothing has nothing to withdraw.
+    yield* Effect.scoped(browser.profileReporter);
+    assert.deepStrictEqual(sent, []);
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const reportProfiles = yield* browser.profileReporter;
+        yield* reportProfiles(report);
+      }),
+    );
+    assert.deepStrictEqual(sent, [{ client: 1, ...report }, { client: 1 }]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("clears a profile in this server's browser when ortresd asks", () =>
+  Effect.gen(function* () {
+    const context = yield* Layer.build(OrtresdPreviews.layer);
+    const previews = yield* OrtresdPreviews.OrtresdPreviews.pipe(Effect.provide(context));
+    const handlers = yield* OrtresdPreviews.makeHandlers.pipe(Effect.provide(context));
+    const payload = { profileId: "profile-work" };
+    // Without a browser ortresd gets no answer and forwards the client's request.
+    assert.isTrue(Exit.hasDies(yield* Effect.exit(handlers.previewClearProfile(payload))));
+
+    const cleared: Array<string> = [];
+    yield* previews.registerClearProfile((profileId) => Effect.sync(() => cleared.push(profileId)));
+    assert.deepStrictEqual(yield* handlers.previewClearProfile(payload), {});
+    assert.deepStrictEqual(cleared, ["profile-work"]);
+
+    yield* previews.registerClearProfile((profileId) =>
+      Effect.fail(new PreviewClearProfileError({ profileId, cause: "busy" })),
+    );
+    assert.deepStrictEqual(yield* handlers.previewClearProfile(payload), {
+      error: { _tag: "PreviewClearProfileError", profileId: "profile-work", cause: "busy" },
+    });
   }).pipe(Effect.scoped),
 );

@@ -10,6 +10,8 @@ import { claudeFlow } from "./claude-flow.mjs";
 import { codexFlow, codexLimitFlow } from "./codex-flow.mjs";
 import { flows as sharedFlows } from "./flows.mjs";
 import { forwardedFlows } from "./forwarded-flows.mjs";
+import { historyImportFlow } from "./history-import-flow.mjs";
+import { previewProfilesFlow } from "./preview-profiles-flow.mjs";
 import {
   createNormalizer,
   createPathMask,
@@ -24,6 +26,7 @@ import { providerFlows } from "./provider-flows.mjs";
 import { scheduledFlow } from "./scheduled-flow.mjs";
 import { threadFlows } from "./thread-flows.mjs";
 import { unfinishedEffects } from "./thread-tables.mjs";
+import { workflowFlow } from "./workflow-flow.mjs";
 
 const codexFlows = new Set([codexFlow, codexLimitFlow]);
 const flows = [
@@ -38,7 +41,10 @@ const flows = [
   ...liveFlows,
   scheduledFlow,
   ...forwardedFlows,
+  historyImportFlow,
+  previewProfilesFlow,
   ...threadFlows,
+  workflowFlow,
 ];
 const scriptDir = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const repoRoot = NodePath.resolve(scriptDir, "../../..");

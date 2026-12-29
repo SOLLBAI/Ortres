@@ -66,8 +66,8 @@ impl<P: 'static, A: 'static> Definition for Arc<WorkflowDefinition<P, A>> {
         &self.name
     }
 
-    fn version(&self) -> i64 {
-        self.version
+    fn version(&self) -> f64 {
+        self.version as f64
     }
 }
 
