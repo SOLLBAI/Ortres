@@ -47,13 +47,22 @@ fn as_recorded(options: &Options) -> Value {
         "host": options.host,
         "privateNetworkOnly": options.private_network_only,
         "port": options.port,
+        "mtls": options.mtls.as_ref().map(|files| {
+            let file = |path: &Option<String>| path.as_deref().map(|path| relative(Path::new(path)));
+            json!({
+                "certPath": file(&files.cert_path),
+                "keyPath": file(&files.key_path),
+                "caPath": file(&files.ca_path),
+            })
+        }),
+        "tailscaleServePort": options.tailscale_serve_port,
     })
 }
 
 #[test]
 fn resolves_what_node_resolves() {
     let cases: Vec<Value> = serde_json::from_str(GOLDEN).unwrap();
-    assert!(cases.len() > 150);
+    assert!(cases.len() > 180);
     for case in cases {
         let with_fd = |value: &Value| value.as_str().unwrap().replace("{fd}", "9");
         let args: Vec<String> = case["args"]
@@ -77,9 +86,31 @@ fn resolves_what_node_resolves() {
         let line = line.split_inclusive('\n').next();
         let ours = resolve(&args, &environment, line);
         let mut expected = case["resolved"].clone();
+        let level = expected
+            .as_object_mut()
+            .and_then(|it| it.remove("logLevel"));
+        let level_given = args.contains(&"--log-level")
+            || environment
+                .iter()
+                .any(|(name, _)| *name == "ORTRES_LOG_LEVEL");
         // The usual home, which is never assumed here.
         if expected["baseDir"] == "user/.ortres" {
             expected = Value::Null;
+        }
+        if let Ok(options) = &ours
+            && !expected.is_null()
+        {
+            let level = match level.as_ref().and_then(Value::as_str) {
+                Some("All" | "Trace") => LevelFilter::TRACE,
+                Some("Debug") => LevelFilter::DEBUG,
+                Some("Info") if level_given => LevelFilter::INFO,
+                // Without a level Node logs from Info.
+                Some("Info" | "Warn") => LevelFilter::WARN,
+                Some("Error") => LevelFilter::ERROR,
+                Some("Fatal" | "None") => LevelFilter::OFF,
+                other => panic!("{other:?} of {case}"),
+            };
+            assert_eq!(options.log_level, level, "{case}");
         }
         let ours = ours.map_or(Value::Null, |options| as_recorded(&options));
         assert_eq!(ours, expected, "{case}");
@@ -92,34 +123,48 @@ fn refuses_what_it_cannot_do() {
     assert_eq!(refusal(&[], &[]), "--without-node needs --base-dir");
     assert_eq!(refusal(&["--base-dir"], &[]), "--base-dir needs a value");
     assert_eq!(
-        refusal(&["--base-dir", "home", "--mtls"], &[]),
-        "--without-node does not know --mtls"
+        refusal(&["--base-dir", "home", "--unknown"], &[]),
+        "--without-node does not know --unknown"
     );
+    let dev = "--dev-url=http://127.0.0.1:5173";
+    let refused = refusal(&["--base-dir", "home", dev], &[]);
+    assert!(refused.contains(" cannot do what --"), "{refused}");
     assert_eq!(
         refusal(&["--base-dir", "home", "-v"], &[]),
         "--without-node does not know -v"
     );
-    for (name, value) in [
-        ("ORTRES_MTLS", "true"),
-        ("ORTRES_TAILSCALE_SERVE", "1"),
-        ("T3CODE_MTLS", "true"),
-        ("VITE_DEV_SERVER_URL", "http://127.0.0.1:5173"),
-    ] {
-        let refused = refusal(&home, &[(name, value)]);
-        assert!(
-            refused.starts_with("--without-node cannot do what "),
-            "{refused}"
-        );
-    }
-    assert!(resolve(&home, &[("ORTRES_MTLS", "false")], None).is_ok());
+    assert_eq!(
+        refusal(&home, &[("VITE_DEV_SERVER_URL", "http://127.0.0.1:5173")]),
+        "--without-node cannot do what VITE_DEV_SERVER_URL asks for"
+    );
+}
+
+#[test]
+fn names_an_https_address_with_mtls() {
+    let home = ["--base-dir", "home"];
+    let origin = |environment: &[(&str, &str)]| {
+        let options = resolve(&home, environment, None).unwrap();
+        options.local_origin(3773)
+    };
+    assert_eq!(origin(&[]), "http://127.0.0.1:3773");
+    assert_eq!(origin(&[("ORTRES_MTLS", "true")]), "https://127.0.0.1:3773");
+    assert_eq!(
+        origin(&[("ORTRES_TLS_CERT", "cert.pem"), ("ORTRES_HOST", "::1")]),
+        "https://[::1]:3773"
+    );
 }
 
 #[test]
 fn reads_the_old_names_of_variables() {
-    let old = [("T3CODE_HOME", "old"), ("T3CODE_PORT", "4000")];
+    let old = [
+        ("T3CODE_HOME", "old"),
+        ("T3CODE_PORT", "4000"),
+        ("T3CODE_MTLS", "true"),
+    ];
     let options = resolve(&[], &old, None).unwrap();
     assert_eq!(options.base_dir, here().join("old"));
     assert_eq!(options.port, Some(4000));
+    assert_eq!(options.mtls, Some(TlsFiles::default()));
 }
 
 #[test]

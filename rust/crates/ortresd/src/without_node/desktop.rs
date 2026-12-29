@@ -146,6 +146,9 @@ mod tests {
             private_network_only: false,
             port: None,
             static_dir: None,
+            mtls: None,
+            tailscale_serve_port: None,
+            log_level: tracing::level_filters::LevelFilter::WARN,
             desktop_bootstrap: None,
         };
         let policy = LivePolicy::new();

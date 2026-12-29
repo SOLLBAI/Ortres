@@ -59,6 +59,7 @@ use crate::acp_registry_host::kilo_serve_host::{KiloProcess, close_at_exit, post
 use crate::acp_registry_host::{acp_driver_services, agent_process_host, open_code_host};
 use crate::acp_registry_routes::sign_in::pty::SignInPty;
 use crate::antigravity_auth_support::rule_copies_json::AntigravityProfileServices;
+use crate::auth_server_secret_store::ServerSecretStore;
 use crate::background::background_policy::BackgroundScope;
 use crate::environment::server_environment::make_identity;
 use crate::node_calls::NodeCalls;
@@ -110,7 +111,8 @@ use crate::provider::provider_registry::carry_saved_antigravity_account::{
 use crate::provider::provider_registry::probe::HostProcessEnvironment;
 use crate::provider::provider_registry::recover_refresh_failure;
 use crate::provider_install;
-use crate::provider_sign_in::chat_gpt::{chat_gpt_owners, owned_chat_gpt_access};
+use crate::provider_sign_in::chat_gpt::owned_chat_gpt_access;
+use crate::provider_sign_in::own_chat_gpt::OwnChatGpt;
 use crate::reset_credit_coordinator::{self, ResetCreditCoordinator};
 use crate::server_secret_resolver::SecretResolver;
 use crate::source_control::source_control_host_secrets::invalidate_settings_secrets;
@@ -133,6 +135,8 @@ pub struct Inputs {
     pub mcp_sessions: McpProviderSessions,
     /// The queue that the continuation worker takes from.
     pub continuation_requests: ProviderContinuationRequests,
+    /// The connections of managed Codex, from [`own_chat_gpt`].
+    pub chat_gpt: OwnChatGpt,
     pub acp_registry: Arc<Catalog>,
     /// Shared with what the agents of threads tell.
     pub acp_coordinator: AcpRegistryRuntimeCoordinator,
@@ -155,6 +159,18 @@ pub async fn repaired() -> anyhow::Result<Environment> {
     .await?;
     repaired_environment().replace(environment.clone());
     Ok(environment)
+}
+
+/// `origin`: where a browser on this machine finds this server.
+pub fn own_chat_gpt(state_dir: &Path, origin: &str) -> anyhow::Result<OwnChatGpt> {
+    let identity = make_identity(state_dir, &state_dir.join("environment-id"))
+        .map_err(|_| anyhow!("the id of this environment cannot be read"))?;
+    let secrets = Arc::new(ServerSecretStore::open(state_dir.join("secrets"))?);
+    Ok(OwnChatGpt::new(
+        secrets,
+        identity.get_environment_id(),
+        origin,
+    ))
 }
 
 /// Runs until `scope` closes.
@@ -217,7 +233,8 @@ pub async fn start(inputs: Inputs, scope: &Scope) -> anyhow::Result<Arc<Provider
     )
     .await
     .map_err(|error| anyhow!(error))?;
-    let sign_ins = BuiltInAuthInstances::new(Arc::clone(&instances.registry));
+    let sign_ins = BuiltInAuthInstances::new(Arc::clone(&instances.registry))
+        .with_chat_gpt(shared.chat_gpt.owners());
     let checks = InstallationChecks {
         instances: Arc::clone(&instances.registry),
         providers: Arc::clone(&registry),
@@ -263,6 +280,7 @@ struct Shared {
     snapshot: DriverSnapshotServices,
     mcp_sessions: McpProviderSessions,
     continuation_requests: ProviderContinuationRequests,
+    chat_gpt: OwnChatGpt,
     reset_credits: Arc<ResetCreditCoordinator>,
     text_generation: CliTextGenerationServices,
     claude_probe_host: Arc<ClaudeProbeHost>,
@@ -348,6 +366,7 @@ impl Shared {
             },
             mcp_sessions: inputs.mcp_sessions,
             continuation_requests: inputs.continuation_requests,
+            chat_gpt: inputs.chat_gpt,
             reset_credits: Arc::new(reset_credit_coordinator::layer()),
             text_generation: CliTextGenerationServices {
                 spawner: Arc::new(NodeChildProcessSpawner::default()),
@@ -383,6 +402,7 @@ impl Shared {
         let pi = self.pi(&adapter, &process);
         DriversWithoutNodeEnv {
             codex: self.codex(&process),
+            chat_gpt: self.chat_gpt.clone(),
             open_code: self.open_code(&process),
             antigravity: self.antigravity(&adapter, &process),
             acp_registry: self.acp_registry(&adapter, &process),
@@ -545,6 +565,7 @@ impl Shared {
                     environment: process.environment.clone(),
                     ..HostProcess::current()
                 },
+                own_browser_helper: true,
                 home_directory: process.home_directory.clone(),
                 ..AntigravityProfileServices::current()
             },
@@ -605,7 +626,7 @@ impl Shared {
     fn codex(&self, process: &AcpProcessHost) -> CodexDriverEnv {
         let (client_factory, watch_command_stops) =
             codex_processes(&self.ports, Arc::clone(&process.agent_scope), None);
-        let owners = chat_gpt_owners();
+        let owners = self.chat_gpt.owners();
         let access = owned_chat_gpt_access(Arc::clone(&owners));
         codex_driver_env(CodexDriverServices {
             adapter: CodexAdapterV2DriverEnv {
@@ -644,8 +665,10 @@ impl Shared {
                 broker: Arc::new(CodexManagedTokenBroker::make(&self.environment_id, access)),
                 auth: owners,
                 environment_id: self.environment_id.clone(),
+                // This program answers the token helper's argument itself, with no script before it.
                 host_process: HostProcess {
                     environment: process.environment.clone(),
+                    is_executable: true,
                     ..HostProcess::current()
                 },
                 home: process.home_directory.clone(),
@@ -725,9 +748,12 @@ mod tests {
             std::fs::create_dir(folder).unwrap();
         }
         let off = |driver: &str| json!({ "driver": driver, "enabled": false });
+        let mut managed = off("codex");
+        managed["config"] = json!({ "setupMode": "managed" });
         let on = |driver: &str| json!({ "driver": driver, "enabled": true });
         let file = json!({ "providerInstances": {
             "codex": off("codex"),
+            "codex_work": managed.clone(),
             "claudeAgent": off("claudeAgent"),
             "grok": off("grok"),
             "opencode": off("opencode"),
@@ -755,6 +781,9 @@ mod tests {
             should_run_scope_work: Arc::new(|_| ready(false).boxed()),
             mcp_sessions: server_mcp_provider_sessions::make(),
             continuation_requests: server_provider_continuation_requests::layer(),
+            chat_gpt: OwnChatGpt::offline(Arc::new(
+                ServerSecretStore::open(state_dir.join("secrets")).unwrap(),
+            )),
             acp_registry: Arc::new(Catalog::new(home.path()).unwrap()),
             acp_coordinator: server_acp_registry_runtime_coordinator::make(),
             paths: ProviderHostPaths {
@@ -788,6 +817,7 @@ mod tests {
                 of("antigravity", false, ""),
                 of("claudeAgent", false, ""),
                 of("codex", false, ""),
+                of("codex_work", false, ""),
                 of(
                     "cursor",
                     false,

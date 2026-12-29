@@ -428,6 +428,17 @@ ortresd repeats the steps. Record it again, or check it with `--check`, from the
 node rust/fixtures/golden/thread_dispatch/record.mts
 ```
 
+## `event_pruning`
+
+`node.json` holds which rows Node's database maintenance deletes: made-up events, receipts and marks,
+and what is left after one pass, or after the repair that rewrites the file. `<25h>` in a statement
+stands for the time 25 hours before the run. `without_node::database_repair` in ortresd repeats the
+cases. Record it again from `apps/server` with:
+
+```sh
+node scripts/rust-event-pruning-golden.ts ../../rust/fixtures/golden/event_pruning/node.json
+```
+
 ## `server_answers`
 
 `node.json` holds what Node answers ortresd about choosing a theme, one choice after another with the
@@ -484,6 +495,18 @@ them. Record it again from `apps/server` with:
 
 ```sh
 node scripts/rust-work-without-node-golden.ts ../../rust/fixtures/golden/work_without_node/node.json
+```
+
+## `acp_without_node`
+
+`node.json` holds what Node's catalog of the ACP Registry makes of made-up agents, step by step over
+one home, and how it refuses to manage an instance. `serve` is the index that the registry has from
+then on. `{{home}}`, `{{target}}` and the like stand for what differs between machines.
+`without_node::acp_registry_catalog::tests` and `without_node::acp_registry_answers::tests` in
+ortresd repeat them. Record it again from `apps/server` with:
+
+```sh
+node scripts/rust-acp-without-node-golden.ts ../../rust/fixtures/golden/acp_without_node/node.json
 ```
 
 ## `webhook_route`

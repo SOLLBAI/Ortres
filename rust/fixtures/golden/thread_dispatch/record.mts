@@ -95,6 +95,22 @@ const projects = await Effect.runPromise(
     ["create where another is", "projectCreate", project("p2", "/work/repo")],
     ["create with a used command", "projectCreate", project("p3", "/work/none", "command:p1")],
     ["create malformed", "projectCreate", { projectId: "p3" }],
+    ["create without a title", "projectCreate", { ...project("p3", "/work/none"), title: "" }],
+    [
+      "create with a blank title",
+      "projectCreate",
+      { ...project("p3", "/work/none"), title: " \t" },
+    ],
+    [
+      "create with space around the title",
+      "projectCreate",
+      { ...project("p6", "/work/six"), title: " Six " },
+    ],
+    [
+      "bootstrap without a title",
+      "projectBootstrap",
+      { ...project("p3", "/work/none"), title: "" },
+    ],
     ["bootstrap where one is", "projectBootstrap", project("p4", "/work/repo")],
     ["bootstrap a new one", "projectBootstrap", project("p5", "/work/new")],
     [

@@ -1,13 +1,17 @@
 //! `ortresd --without-node`: an Ortres home and the web app with no Node server behind them (#1454).
 //!
 //! Off unless asked for, and only a part of the server: nobody can sign in yet (#1137). It listens
-//! on this machine unless told otherwise and refuses what it cannot apply, such as a managed policy
-//! or local mTLS. What `proxy.rs` hands to Node goes to a listener of this process instead, so no
+//! on this machine unless told otherwise and refuses what it cannot apply, such as a managed policy.
+//! What `proxy.rs` hands to Node goes to a listener of this process instead, so no
 //! other program can take that port and read the secret in those requests.
 
 mod access_feed;
 pub mod acp_registry_answers;
 mod acp_registry_catalog;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod client_surface_tests;
+mod database_repair;
 mod desktop;
 mod facts;
 pub mod feeds;
@@ -24,9 +28,11 @@ mod probe_commands;
 mod provider_answers;
 mod provider_services;
 mod server_answers;
+pub mod server_log;
 mod session_instances;
 mod settings;
 mod sign_in;
+mod tailscale_serve;
 mod thread_answers;
 mod thread_credentials;
 mod thread_dispatch;
@@ -49,11 +55,11 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Context, bail};
+use anyhow::{Context, anyhow, bail};
 use axum::Router;
 use axum::middleware::from_fn_with_state;
-use futures::StreamExt as _;
 use futures::stream;
+use futures::{FutureExt as _, StreamExt as _};
 use ortres_provider::provider_acp_registry::server_acp_registry_runtime_coordinator::{
     AcpRegistryRuntimeCoordinator, make as make_coordinator,
 };
@@ -68,22 +74,28 @@ use ortres_shared::managed_policy_file::run::RegistryKey;
 use ortres_shared::managed_policy_file::run::{CommandOutput, PlatformPolicyDeps, decode_text};
 use ortres_shared::shell::ResolvedSpawnCommand;
 use ortres_shared::shell::resolve_command_path::{SpawnCommandOptions, resolve_spawn_command};
+use ortres_store::database_storage::{BoxFuture, ServerRestart};
 use ortres_store::migrations::LATEST_MIGRATION_ID;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 
 use self::acp_registry_catalog::Catalog;
 use self::keybindings::Keybindings;
-use self::options::{DEFAULT_PORT, Given, Options};
+use self::options::{DEFAULT_PORT, Given, Mode, Options};
 use self::provider_answers::{Providers, Registered};
 use self::settings::SettingsService;
+use self::tailscale_serve::TailscaleServe;
 use self::thread_credentials::ThreadCredentials;
 use self::thread_texts::ThreadTexts;
+use crate::auth::mtls_server::{MtlsServerOptionsInput, resolve_mtls_server_config};
+use crate::auth_mtls_pki::ensure_local_mtls_pki::{EnsureLocalMtlsPkiHost, ensure_for_server};
 use crate::auth_server_secret_store::{ServerSecretStore, chmod};
+use crate::database_storage_host::{Activation, DATABASE_STORAGE};
 use crate::device_test_host::DeviceTestHost;
 use crate::no_copy_on_write::mark_no_copy_on_write;
 use crate::orchestrator_runtime::takeover_rpc::Alone;
+use crate::owned_tables::OwnedTables;
 use crate::policy::managed_policy;
 use crate::process::node_child_process_spawner::NodeChildProcessSpawner;
 use crate::provider::provider_instance_registry::Scope;
@@ -94,13 +106,13 @@ use crate::server_ownership::{
 };
 use crate::server_settings_codec::patch::decode_server_patch;
 use crate::server_update_settings::Update;
-use crate::sidecar::Listen;
+use crate::sidecar::{Listen, TlsFiles};
 use crate::source_control::source_control_definitions::source_control_definitions;
 use crate::subscribe_server_config::{KEYBINDINGS_CHANGES, SETTINGS_CHANGES};
 use crate::terminal_without_node::{self, Devices};
 use crate::texts_without_node::{self, GetWriter, Writer};
 use crate::watch_directory_replacements::AbortOnDrop;
-use crate::{forge_without_node, git_without_node, process_runner, shutdown};
+use crate::{forge_without_node, git_without_node, process_runner, provider_sign_in, shutdown};
 
 /// Has to come first, so that no command of Node's can carry it by chance.
 pub const ARGUMENT: &str = "--without-node";
@@ -109,6 +121,11 @@ const CLOSE_WAIT: Duration = Duration::from_secs(5);
 
 /// `argv` starts with [`ARGUMENT`]. Returns the exit code.
 pub fn main(argv: Vec<String>) -> i32 {
+    if argv.get(1).map(String::as_str) == Some(database_repair::COMMAND) {
+        let repairing = database_repair::doctor(argv.into_iter().skip(2));
+        let runtime = crate::runtime().map_err(anyhow::Error::from);
+        return exit_code(runtime.and_then(|runtime| runtime.block_on(repairing)));
+    }
     // Held until nothing of this server writes any more.
     let mut held = None;
     let given = Given::parse(argv.into_iter().skip(1), host_process::environment());
@@ -117,7 +134,15 @@ pub fn main(argv: Vec<String>) -> i32 {
         let serving = crate::close_agents_after(run(&given, &mut held));
         shutdown::run_to_end(runtime, serving, shutdown::RUNTIME_GRACE)
     });
+    if let Err(error) = &result {
+        tracing::error!(error = format!("{error:#}"), "The server stopped");
+    }
+    server_log::flush();
     drop(held);
+    exit_code(result)
+}
+
+fn exit_code(result: anyhow::Result<()>) -> i32 {
     let Err(error) = result else {
         return 0;
     };
@@ -131,13 +156,20 @@ pub fn main(argv: Vec<String>) -> i32 {
 async fn run(given: &Given, held: &mut Option<ServerOwnership>) -> anyhow::Result<()> {
     let mut stop = shutdown::StopRequests::new()?;
     let agents = Scope::default();
+    let tailscale = Arc::new(TailscaleServe::new());
+    let restart = Arc::new(Notify::new());
     let ended = tokio::select! {
-        ended = Box::pin(serve_home(given, held, &agents)) => ended,
+        ended = Box::pin(serve_home(given, held, &agents, &tailscale, &restart)) => ended,
         () = stop.next() => Ok(()),
+        // The desktop app starts the server again once it is gone.
+        () = restart.notified() => Ok(()),
     };
     crate::auth::cli_channel::close();
     crate::auth::owner::begin_stop();
     crate::orchestrator_runtime::run::begin_stop();
+    let tailscale = tokio::spawn(tokio::time::timeout(CLOSE_WAIT, async move {
+        tailscale.stop().await;
+    }));
     // First, over providers that still answer. Its own task, as `close_agents_after` waits for it
     // where this does not.
     let threads = tokio::spawn(async {
@@ -153,6 +185,9 @@ async fn run(given: &Given, held: &mut Option<ServerOwnership>) -> anyhow::Resul
     {
         tracing::warn!("the providers were still closing when ortresd stopped");
     }
+    if matches!(tailscale.await, Ok(Err(_))) {
+        eprintln!("Tailscale Serve did not answer in time; its route may still be on");
+    }
     stop.exit_when_asked_again(crate::terminal_rpc::TERMINALS.stop_now());
     crate::auth::owner::stop_alone().await;
     ended
@@ -163,9 +198,12 @@ async fn serve_home(
     given: &Given,
     held: &mut Option<ServerOwnership>,
     agents: &Scope,
+    tailscale: &TailscaleServe,
+    restart: &Arc<Notify>,
 ) -> anyhow::Result<()> {
     let options = options::read(given).await?;
     let listen = prepare_home(&options, held).await?;
+    server_log::start(Path::new(&listen.state_dir), options.log_level);
     ortres_fs::collation::sort_alone(&listen.collation_locale);
     let desktop = options.desktop_bootstrap.as_ref();
     if let Some(secret) = desktop.and_then(|desktop| desktop.readiness.as_ref()) {
@@ -196,8 +234,10 @@ async fn serve_home(
         tracing::warn!(cause = %error.message(), "the desktop app was not told that the server is ready");
     }
     let port = address.port();
-    let origin = crate::net::resolve_local_origin(listen.host.as_deref(), port);
-    println!("Serving the web app at {origin} without Node.");
+    println!(
+        "Serving the web app at {} without Node.",
+        options.local_origin(port)
+    );
     if let Some(parts) = crate::server_get_config::parts().await {
         parts.set_interfaces(tokio::task::spawn_blocking(facts::network_interfaces).await?);
     }
@@ -215,6 +255,7 @@ async fn serve_home(
             settings.clone(),
             shared,
             agents_of_registry,
+            port,
             agents,
         );
         let started = started.await.context("the providers did not start")?;
@@ -232,12 +273,17 @@ async fn serve_home(
                 auth: started.auth.clone(),
             };
             let running = threads::start(home, prepared.vcs.node(), &started, alone);
-            Some(running.await.context("the threads did not start")?)
+            let following = running.await.context("the threads did not start")?;
+            maintain_database(&options, &prepared.tables, restart).await?;
+            Some(following)
         } else {
             None
         };
         if !sign_in::start(&options, &listen, held.as_ref(), port).await? {
             println!("Nobody can sign in here yet, so only the web page itself loads.");
+        } else if let Some(serve_port) = options.tailscale_serve_port {
+            let host = options.host.as_deref();
+            tailscale.keep(host, port, serve_port).await;
         }
         std::future::pending::<anyhow::Result<()>>().await
     };
@@ -256,6 +302,36 @@ async fn serve_home(
     bail!("a listener stopped")
 }
 
+/// As Node does with its own database once it runs the threads (DatabaseStorage.ts).
+async fn maintain_database(
+    options: &Options,
+    tables: &OwnedTables,
+    restart: &Arc<Notify>,
+) -> anyhow::Result<()> {
+    let base_dir = text(&options.base_dir)?;
+    // Only the desktop app gives an envelope, and starts the server again.
+    let supervised = options.mode == Mode::Desktop && options.desktop_bootstrap.is_some();
+    let restart: ServerRestart = supervised.then(|| {
+        let restart = Arc::clone(restart);
+        Arc::new(move || {
+            restart.notify_one();
+            std::future::ready(()).boxed()
+        }) as Arc<dyn Fn() -> BoxFuture<()> + Send + Sync>
+    });
+    let activation = Activation {
+        base_dir: base_dir.to_owned(),
+        db_path: text(&options.base_dir.join("userdata").join("statev2.sqlite"))?.to_owned(),
+        compact_command: database_repair::command(
+            host_process::platform(),
+            &host_process::executable_path(),
+            base_dir,
+        ),
+        restart,
+    };
+    let maintained = DATABASE_STORAGE.own(tables, activation).await;
+    maintained.map_err(|failure| anyhow!("the database is not maintained: {failure:?}"))
+}
+
 type AgentsOfRegistry = (Arc<Catalog>, AcpRegistryRuntimeCoordinator);
 
 /// After [`crate::serve`], which makes the services that this takes from it.
@@ -265,11 +341,14 @@ async fn start_providers(
     settings: SettingsService,
     (mcp_sessions, continuation_requests): (McpProviderSessions, ProviderContinuationRequests),
     (acp_registry, acp_coordinator): AgentsOfRegistry,
+    port: u16,
     agents: &Scope,
 ) -> anyhow::Result<Arc<Providers>> {
     let state_dir = options.base_dir.join("userdata");
     let secrets = crate::secrets::secret_host::SECRETS.get();
     let ports = crate::preview::port_scanner::rpc::PORT_DISCOVERY.get();
+    let chat_gpt = provider_services::own_chat_gpt(&state_dir, &options.local_origin(port))?;
+    provider_sign_in::settle_at_end(chat_gpt.clone());
     let inputs = provider_services::Inputs {
         node: Arc::clone(prepared.vcs.node()),
         settings,
@@ -278,6 +357,7 @@ async fn start_providers(
         should_run_scope_work: prepared.background.should_run_scope_work(),
         mcp_sessions,
         continuation_requests,
+        chat_gpt,
         acp_registry,
         acp_coordinator,
         paths: ProviderHostPaths {
@@ -290,7 +370,9 @@ async fn start_providers(
         environment: provider_services::repaired().await?,
         home: host_process::home_directory(),
     };
-    provider_services::start(inputs, agents).await
+    let started = provider_services::start(inputs, agents).await?;
+    provider_sign_in::answer_alone(started.auth.clone());
+    Ok(started)
 }
 
 /// That something is there to read now, then each change of it.
@@ -480,6 +562,16 @@ async fn serve(
     static_dir: Option<PathBuf>,
     prepared: &mut crate::Prepared,
 ) -> anyhow::Result<SocketAddr> {
+    stand_in_nodes_place(listen, static_dir, prepared).await?;
+    let addresses = crate::serve(listen, prepared).await?;
+    addresses.first().copied().context("no public listener")
+}
+
+async fn stand_in_nodes_place(
+    listen: &Listen,
+    static_dir: Option<PathBuf>,
+    prepared: &mut crate::Prepared,
+) -> anyhow::Result<()> {
     let in_nodes_place = TcpListener::bind("127.0.0.1:0").await?;
     prepared.internal_port = in_nodes_place.local_addr()?.port();
     prepared.socket = crate::socket::Behind::Nothing;
@@ -491,8 +583,7 @@ async fn serve(
     prepared
         .servers
         .spawn(axum::serve(in_nodes_place, app).into_future());
-    let addresses = crate::serve(listen, prepared).await?;
-    addresses.first().copied().context("no public listener")
+    Ok(())
 }
 
 /// A machine without a Git has the bare name, as with Node: each use fails, and the threads, the
@@ -520,6 +611,70 @@ async fn prepare_home(
 
     let base_dir = &options.base_dir;
     let state_dir = base_dir.join("userdata");
+    *held = Some(own_home(&state_dir).await?);
+
+    let database = state_dir.join("statev2.sqlite");
+    std::fs::create_dir_all(&options.cwd)
+        .with_context(|| format!("could not make the folder {}", options.cwd.display()))?;
+    make_directories(base_dir, &state_dir, &database).await?;
+    let secrets_dir = state_dir.join("secrets");
+    let secrets = ServerSecretStore::open(&secrets_dir)?;
+    identity_seed::ensure(&secrets)?;
+    // Upload links are only signed with a key that is there.
+    secrets.get_or_create_random("asset-access-signing-key", 32)?;
+    // Before anything here opens the database, and before an upgrade of it, as with Node.
+    database_repair::run_requested(&database).await;
+    // Not on another thread: a stop request then waits until the file is there or is not. Being
+    // killed is safe at any point.
+    new_database::ensure(&database, &mut |line| println!("{line}"))?;
+
+    // `checkServerReachability` without a policy.
+    let host = options.host.as_deref().unwrap_or("127.0.0.1");
+    let port = match options.port {
+        Some(port) => port,
+        None => {
+            let net = ortres_shared::net::make();
+            net.find_available_port(DEFAULT_PORT, Some(host)).await?
+        }
+    };
+    let mtls_dir = state_dir.join("mtls");
+    if let Some(files) = &options.mtls {
+        ensure_certificates(files, host, text(&mtls_dir)?).await?;
+    }
+    let git = resolve_spawn_command("git", &[], &SpawnCommandOptions::default());
+    // The same line Node sends, so that what is left out here reads as it does from an older Node.
+    let listen = json!({
+        "host": host,
+        "port": port,
+        "privateNetworkOnly": options.private_network_only,
+        "mtls": options.mtls.is_some(),
+        "tls": options.mtls.as_ref().map(|files| json!({
+            "certPath": files.cert_path,
+            "keyPath": files.key_path,
+            "caPath": files.ca_path,
+        })),
+        "homeDir": host_process::home_directory(),
+        "stateDir": text(&state_dir)?,
+        "secretsDir": text(&secrets_dir)?,
+        "mtlsDir": text(&mtls_dir)?,
+        "dbPath": text(&database)?,
+        "migrationHead": LATEST_MIGRATION_ID,
+        "gitCommand": git_command(git),
+        "collationLocale": facts::collation_locale(),
+        "managedPolicy": false,
+        "marketplaceLibraryDir": text(&base_dir.join("library"))?,
+        "marketplaceCatalog": null,
+        "cwd": text(&options.cwd)?,
+        "serverSelfUpdate": null,
+        "serverFacts": facts::server_facts(options),
+    });
+    Listen::parse(&format!("ORTRES_SIDECAR_LISTEN {listen}"))
+        .context("ortresd does not read its own listen line")
+}
+
+/// Keeps every other server out of this home while what it returns lives.
+async fn own_home(state_dir: &Path) -> Result<ServerOwnership, AcquireServerOwnershipError> {
+    let platform = host_process::platform();
     let environment: HashMap<String, String> = host_process::environment()
         .into_iter()
         .filter_map(|(name, value)| value.map(|value| (name, value)))
@@ -538,54 +693,27 @@ async fn prepare_home(
         launcher_connected: false,
     };
     let runtime_state = state_dir.join("server-runtime.json");
-    *held = Some(acquire_server_ownership(&runtime_state, &host, &runner).await?);
+    acquire_server_ownership(&runtime_state, &host, &runner).await
+}
 
-    let database = state_dir.join("statev2.sqlite");
-    std::fs::create_dir_all(&options.cwd)
-        .with_context(|| format!("could not make the folder {}", options.cwd.display()))?;
-    make_directories(base_dir, &state_dir, &database).await?;
-    let secrets_dir = state_dir.join("secrets");
-    let secrets = ServerSecretStore::open(&secrets_dir)?;
-    identity_seed::ensure(&secrets)?;
-    // Upload links are only signed with a key that is there.
-    secrets.get_or_create_random("asset-access-signing-key", 32)?;
-    // Not on another thread: a stop request then waits until the file is there or is not. Being
-    // killed is safe at any point.
-    new_database::ensure(&database, &mut |line| println!("{line}"))?;
-
-    // `checkServerReachability` without a policy.
-    let host = options.host.as_deref().unwrap_or("127.0.0.1");
-    let port = match options.port {
-        Some(port) => port,
-        None => {
-            let net = ortres_shared::net::make();
-            net.find_available_port(DEFAULT_PORT, Some(host)).await?
-        }
+/// `auth/mtls_server.rs` reads these certificates again for the listener, without the names of this
+/// machine, so they have to be there by then.
+async fn ensure_certificates(files: &TlsFiles, host: &str, mtls_dir: &str) -> anyhow::Result<()> {
+    let input = MtlsServerOptionsInput {
+        enabled: true,
+        mtls_dir: mtls_dir.to_owned(),
+        host: Some(host.to_owned()),
+        cert_path: files.cert_path.clone(),
+        key_path: files.key_path.clone(),
+        ca_path: files.ca_path.clone(),
     };
-    let git = resolve_spawn_command("git", &[], &SpawnCommandOptions::default());
-    // The same line Node sends, so that what is left out here reads as it does from an older Node.
-    let listen = json!({
-        "host": host,
-        "port": port,
-        "privateNetworkOnly": options.private_network_only,
-        "mtls": false,
-        "homeDir": host_process::home_directory(),
-        "stateDir": text(&state_dir)?,
-        "secretsDir": text(&secrets_dir)?,
-        "mtlsDir": text(&state_dir.join("mtls"))?,
-        "dbPath": text(&database)?,
-        "migrationHead": LATEST_MIGRATION_ID,
-        "gitCommand": git_command(git),
-        "collationLocale": facts::collation_locale(),
-        "managedPolicy": false,
-        "marketplaceLibraryDir": text(&base_dir.join("library"))?,
-        "marketplaceCatalog": null,
-        "cwd": text(&options.cwd)?,
-        "serverSelfUpdate": null,
-        "serverFacts": facts::server_facts(options),
-    });
-    Listen::parse(&format!("ORTRES_SIDECAR_LISTEN {listen}"))
-        .context("ortresd does not read its own listen line")
+    let ensure = ensure_for_server(EnsureLocalMtlsPkiHost::live());
+    let resolved = resolve_mtls_server_config(&input, &ensure).await?;
+    println!("Starting local TLS 1.3 mTLS server");
+    println!("  caFingerprint256: {}", resolved.ca_fingerprint256);
+    println!("  serverFingerprint256: {}", resolved.server_fingerprint256);
+    println!("  managedPki: {}", resolved.is_managed_pki);
+    Ok(())
 }
 
 fn text(path: &Path) -> anyhow::Result<&str> {
@@ -662,12 +790,12 @@ async fn make_directories(
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use pretty_assertions::assert_eq;
+    use tracing::level_filters::LevelFilter;
 
-    use super::options::Mode;
     use super::*;
     use crate::node_calls::NodeCallError;
 
-    fn options(home: &Path, static_dir: Option<PathBuf>) -> Options {
+    pub(super) fn options(home: &Path, static_dir: Option<PathBuf>) -> Options {
         Options {
             mode: Mode::Web,
             base_dir: home.join("base"),
@@ -676,8 +804,40 @@ mod tests {
             private_network_only: false,
             port: Some(0),
             static_dir,
+            mtls: None,
+            tailscale_serve_port: None,
+            log_level: LevelFilter::WARN,
             desktop_bootstrap: None,
         }
+    }
+
+    #[tokio::test]
+    async fn has_the_certificates_before_it_listens() {
+        let home = tempfile::tempdir().unwrap();
+        let mut options = options(home.path(), None);
+        options.mtls = Some(TlsFiles::default());
+        let mut held = None;
+        let listen = prepare_home(&options, &mut held).await.unwrap();
+        assert!(listen.mtls);
+        assert_eq!(listen.tls, Some(TlsFiles::default()));
+        let certificate = Path::new(&listen.mtls_dir).join("server-cert.pem");
+        let ensured = std::fs::read_to_string(certificate).unwrap();
+        let served = crate::auth::mtls_server::for_listen(&listen).await;
+        let served = served.unwrap().unwrap();
+        assert!(served.is_managed_pki);
+        assert_eq!(served.https_options.cert, ensured);
+    }
+
+    #[tokio::test]
+    async fn refuses_a_part_of_the_certificates() {
+        let home = tempfile::tempdir().unwrap();
+        let mut options = options(home.path(), None);
+        options.mtls = Some(TlsFiles {
+            cert_path: Some("cert.pem".to_owned()),
+            ..TlsFiles::default()
+        });
+        let refused = prepare_home(&options, &mut None).await.unwrap_err();
+        assert!(refused.to_string().contains("--tls-key"), "{refused}");
     }
 
     #[tokio::test]

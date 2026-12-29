@@ -146,11 +146,7 @@ impl Catalog {
         self.platform == "win32"
     }
 
-    async fn resolve_executable(
-        &self,
-        command: &str,
-        environment: &Environment,
-    ) -> Option<String> {
+    async fn resolve_executable(&self, command: &str, environment: &Environment) -> Option<String> {
         let (command, platform) = (command.to_owned(), self.platform.clone());
         let environment = environment.clone();
         tokio::task::spawn_blocking(move || {
@@ -180,8 +176,8 @@ impl Catalog {
             let mut chunks = response.bytes_stream();
             let mut body = Vec::new();
             while let Some(chunk) = chunks.next().await {
-                let chunk = chunk
-                    .map_err(|_| unavailable("Could not read ACP Registry response body."))?;
+                let chunk =
+                    chunk.map_err(|_| unavailable("Could not read ACP Registry response body."))?;
                 body.extend_from_slice(&chunk);
                 if body.len() > MAX_REGISTRY_BYTES {
                     return Err(unavailable(format!(
@@ -259,7 +255,11 @@ impl Catalog {
         let environment = host_environment();
         let mut managers = Vec::new();
         for manager in ["npm", "uv"] {
-            if self.resolve_executable(manager, &environment).await.is_some() {
+            if self
+                .resolve_executable(manager, &environment)
+                .await
+                .is_some()
+            {
                 managers.push(manager);
             }
         }
@@ -596,12 +596,7 @@ impl Catalog {
                 bin_directory: None,
             }
         };
-        let args = with_cline_thinking(
-            &distribution.args,
-            &agent.id,
-            &command,
-            &settings.thinking,
-        );
+        let args = with_cline_thinking(&distribution.args, &agent.id, &command, &settings.thinking);
         let mut variables = environment.clone();
         variables.extend(distribution.env);
         if let Some(directory) = &bin_directory {
@@ -798,7 +793,10 @@ impl TempFolder {
             let folder = tempfile::Builder::new().prefix("run-").tempdir_in(root)?;
             io::Result::Ok(Self(folder.keep()))
         });
-        made.await.ok().and_then(Result::ok).ok_or_else(Self::not_made)
+        made.await
+            .ok()
+            .and_then(Result::ok)
+            .ok_or_else(Self::not_made)
     }
 
     pub fn path(&self) -> Option<&str> {
@@ -903,5 +901,6 @@ impl AcpAuthRuntimeFactory for AgentRuntimes {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #[path = "acp_registry_catalog_tests.rs"]
-mod tests;
+pub(crate) mod tests;

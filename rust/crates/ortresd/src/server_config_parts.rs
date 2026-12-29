@@ -36,6 +36,7 @@ pub struct ServerInputs {
     pub host: Option<String>,
     pub port: u16,
     pub private_network_only: bool,
+    pub mtls: bool,
     pub state_dir: String,
     pub secrets_dir: String,
     pub db_path: String,
@@ -190,8 +191,7 @@ async fn make_here(inputs: ServerInputs) -> Option<ServerParts> {
             tailscale_serve_enabled: inputs.facts["tailscaleServeEnabled"].as_bool()?,
             tailscale_serve_port: u16::try_from(inputs.facts["tailscaleServePort"].as_u64()?)
                 .ok()?,
-            // ortresd does not run with local mTLS.
-            mtls_enabled: Some(false),
+            mtls_enabled: Some(inputs.mtls),
             tls_cert_path: None,
             tls_key_path: None,
             tls_ca_path: None,

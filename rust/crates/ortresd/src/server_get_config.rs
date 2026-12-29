@@ -42,6 +42,7 @@ pub fn set_listen(listen: &Listen) {
         host: listen.host.clone(),
         port: listen.port,
         private_network_only: listen.private_network_only,
+        mtls: listen.mtls,
         state_dir: listen.state_dir.clone(),
         secrets_dir: listen.secrets_dir.clone(),
         db_path: listen.db_path.clone(),

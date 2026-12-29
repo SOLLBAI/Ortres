@@ -12,7 +12,6 @@ use super::text;
 use crate::auth::owner;
 use crate::cloud::public_config::HostedApps;
 use crate::environment::server_environment::make_identity;
-use crate::net::resolve_local_origin;
 use crate::server_ownership::ServerOwnership;
 use crate::server_runtime_state::{
     MakePersistedServerRuntimeStateInput, PersistedServerRuntimeState, RuntimeStateConfig,
@@ -54,10 +53,15 @@ fn server(options: &Options, listen: &Listen, port: u16) -> anyhow::Result<Value
 }
 
 fn runtime_state(options: &Options, listen: &Listen, port: u16) -> PersistedServerRuntimeState {
+    let files = options.mtls.clone().unwrap_or_default();
     make_persisted_server_runtime_state(MakePersistedServerRuntimeStateInput {
         config: &RuntimeStateConfig {
             host: options.host.clone(),
             private_network_only: options.private_network_only,
+            mtls_enabled: Some(options.mtls.is_some()),
+            tls_cert_path: files.cert_path,
+            tls_key_path: files.key_path,
+            tls_ca_path: files.ca_path,
             ..RuntimeStateConfig::default()
         },
         port,
@@ -93,12 +97,18 @@ pub async fn start(
     if options.mode == Mode::Desktop {
         return Ok(true);
     }
-    let origin = resolve_local_origin(options.host.as_deref(), port);
+    let origin = options.local_origin(port);
     let link = routes.auth().issue_startup_pairing_url(&origin).await;
     let link = link.map_err(|error| anyhow!("{error}"))?;
     // The link is a credential, so it goes to stdout only and never to a log.
     println!("Authentication required. Open Ortres using the pairing URL.");
     println!("  pairingUrl: {link}");
+    if options.mtls.is_some() {
+        println!(
+            "Transport: local mTLS (TLS 1.3 mutual authentication). Issue client certs with \
+             `t3 auth mtls issue`."
+        );
+    }
     Ok(true)
 }
 
@@ -112,6 +122,7 @@ mod tests {
     use super::super::options::DesktopBootstrap;
     use super::*;
     use crate::forge::source_control_github::server_git_hub_credentials::Redacted;
+    use crate::sidecar::TlsFiles;
 
     const NODE: &str = include_str!("../../../../fixtures/golden/sign_in_without_node/node.json");
 
@@ -124,6 +135,9 @@ mod tests {
             private_network_only,
             port: Some(3773),
             static_dir: None,
+            mtls: None,
+            tailscale_serve_port: None,
+            log_level: tracing::level_filters::LevelFilter::WARN,
             desktop_bootstrap: None,
         }
     }
@@ -174,10 +188,19 @@ mod tests {
     }
 
     #[test]
+    fn records_an_https_address_with_mtls() {
+        let home = tempfile::tempdir().unwrap();
+        let mut options = options(None, false);
+        options.mtls = Some(TlsFiles::default());
+        let state = runtime_state(&options, &listen(home.path()), 3773);
+        assert_eq!(state.origin, "https://127.0.0.1:3773");
+    }
+
+    #[test]
     fn prints_the_address_that_node_prints() {
         let node: Value = serde_json::from_str(NODE).unwrap();
         for case in node["runtimeStates"].as_array().unwrap() {
-            let origin = resolve_local_origin(case["host"].as_str(), 3773);
+            let origin = options(case["host"].as_str(), false).local_origin(3773);
             assert_eq!(json!(origin), case["pairingOrigin"], "{case}");
         }
     }

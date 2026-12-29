@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
+use ortres_orchestration::provider_session_manager::ProviderSessionManagerV2Shape as _;
 use ortres_protocol::CauseReason;
 use ortres_provider::provider_acp_registry::server_acp_registry_runtime_coordinator::AcpRegistryRuntimeCoordinator;
 use ortres_provider::provider_acp_registry::server_acp_registry_support::{
@@ -685,5 +686,6 @@ async fn sign_in(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #[path = "acp_registry_answers_tests.rs"]
 mod tests;

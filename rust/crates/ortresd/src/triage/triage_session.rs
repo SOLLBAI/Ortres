@@ -15,6 +15,7 @@ use crate::triage_prompt::{
     TriageContextInput, TriageEntry, TriagePaths, TriageSourceClone, build_triage_context,
     build_triage_seed_prompt,
 };
+use crate::without_node::server_log;
 
 /// `TRIAGE_PROMPT_FILE_NAME` of `@ortres/contracts` (`packages/contracts/src/server.ts`).
 const TRIAGE_PROMPT_FILE_NAME: &str = "triage-playbook.md";
@@ -118,6 +119,7 @@ pub fn write_triage_session(
             db_path: input.paths.db_path.clone(),
             settings_path: input.paths.settings_path.clone(),
             logs_dir: input.paths.logs_dir.clone(),
+            server_log_path: join(&input.paths.logs_dir, server_log::FILE_NAME),
             service_log_path: join(&input.paths.logs_dir, BOOT_SERVICE_LOG_FILE),
             desktop_backend_log_glob: join(&input.paths.logs_dir, "server-child*.log*"),
             relay_client_log_path: join(&input.paths.logs_dir, RELAY_CLIENT_LOG_FILE),

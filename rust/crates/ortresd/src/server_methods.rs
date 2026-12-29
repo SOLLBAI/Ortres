@@ -107,6 +107,7 @@ pub struct ServerMethods {
     npm_release: NpmRelease,
     discovery: Option<Discovery>,
     node: Arc<NodeCalls>,
+    server_cwd: Option<String>,
     self_update: OnceCell<Arc<ServerSelfUpdate>>,
     /// Neither a service launcher nor a desktop app can update this server, and no policy says
     /// more about it.
@@ -123,7 +124,7 @@ pub struct ServerMethodsInput {
     /// `None` leaves discovery with Node.
     pub source_control: Option<Arc<SourceControlServices>>,
     /// The working directory Node's server runs in; discovery stays with Node unless it is
-    /// ortresd's own.
+    /// ortresd's own. Without Node, the folder this server was started for.
     pub node_cwd: Option<String>,
     pub refuses_updates: bool,
 }
@@ -190,6 +191,11 @@ impl ServerMethods {
             node_cwd,
             refuses_updates,
         } = input;
+        // Nobody else can discover without Node, whichever folder this process was started in.
+        let discovery_cwd = match &node_cwd {
+            Some(cwd) if *cwd == own_cwd || node.answers_here() => Some(cwd.clone()),
+            _ => None,
+        };
         Self {
             host_resources: host_resources::make(HostResourcesInput {
                 platform: host_process::platform().to_owned(),
@@ -200,15 +206,20 @@ impl ServerMethods {
             }),
             npm_release: npm_release::layer(ortres_provider::outbound_client::client()),
             discovery: source_control
-                .filter(|_| node_cwd.as_ref() == Some(&own_cwd))
-                .map(|services| Discovery {
-                    discovery: discovery(Arc::clone(&node), Arc::clone(&services), own_cwd),
+                .zip(discovery_cwd)
+                .map(|(services, cwd)| Discovery {
+                    discovery: discovery(Arc::clone(&node), Arc::clone(&services), cwd),
                     services,
                 }),
             node,
+            server_cwd: node_cwd,
             self_update: OnceCell::new(),
             refuses_updates,
         }
+    }
+
+    pub fn server_cwd(&self) -> Option<&str> {
+        self.server_cwd.as_deref()
     }
 
     async fn discover(&self) -> Result<Value, Failure> {

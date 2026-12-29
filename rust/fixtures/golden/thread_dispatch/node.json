@@ -105,6 +105,134 @@
       }
     },
     {
+      "name": "create without a title",
+      "payload": {
+        "op": "projectCreate",
+        "input": {
+          "commandId": "command:p3",
+          "projectId": "p3",
+          "title": "",
+          "workspaceRoot": "/work/none"
+        }
+      },
+      "answer": {
+        "error": {
+          "message": "Project operation 'dispatch-project-command' failed for p3.",
+          "defect": {
+            "name": "ProjectOperationError",
+            "message": "Project operation 'dispatch-project-command' failed for p3.",
+            "cause": {
+              "name": "EventSinkWriteError",
+              "message": "Failed to write 1 orchestration V2 event(s).",
+              "cause": {
+                "name": "EventStoreAppendEventsError",
+                "message": "Failed to append 1 agent orchestration event(s).",
+                "cause": {
+                  "name": "PersistenceDecodeError",
+                  "message": "Decode error in OrchestrationEventStore.appendProjectEvent:decode: AnyOf(Composite(Pointer(Composite(Pointer(Composite(Filter(InvalidValue)))))))",
+                  "cause": {
+                    "name": "SchemaError",
+                    "message": "Expected a non-blank string\n  at [\"payload\"][\"title\"]"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "create with a blank title",
+      "payload": {
+        "op": "projectCreate",
+        "input": {
+          "commandId": "command:p3",
+          "projectId": "p3",
+          "title": " \t",
+          "workspaceRoot": "/work/none"
+        }
+      },
+      "answer": {
+        "error": {
+          "message": "Project operation 'dispatch-project-command' failed for p3.",
+          "defect": {
+            "name": "ProjectOperationError",
+            "message": "Project operation 'dispatch-project-command' failed for p3.",
+            "cause": {
+              "name": "EventSinkWriteError",
+              "message": "Failed to write 1 orchestration V2 event(s).",
+              "cause": {
+                "name": "EventStoreAppendEventsError",
+                "message": "Failed to append 1 agent orchestration event(s).",
+                "cause": {
+                  "name": "PersistenceDecodeError",
+                  "message": "Decode error in OrchestrationEventStore.appendProjectEvent:decode: AnyOf(Composite(Pointer(Composite(Pointer(Composite(Filter(InvalidValue)))))))",
+                  "cause": {
+                    "name": "SchemaError",
+                    "message": "Expected a non-blank string\n  at [\"payload\"][\"title\"]"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "create with space around the title",
+      "payload": {
+        "op": "projectCreate",
+        "input": {
+          "commandId": "command:p6",
+          "projectId": "p6",
+          "title": " Six ",
+          "workspaceRoot": "/work/six"
+        }
+      },
+      "answer": {
+        "ok": {
+          "projectId": "p6"
+        }
+      }
+    },
+    {
+      "name": "bootstrap without a title",
+      "payload": {
+        "op": "projectBootstrap",
+        "input": {
+          "commandId": "command:p3",
+          "projectId": "p3",
+          "title": "",
+          "workspaceRoot": "/work/none"
+        }
+      },
+      "answer": {
+        "error": {
+          "message": "Project operation 'dispatch-project-command' failed for p3.",
+          "defect": {
+            "name": "ProjectOperationError",
+            "message": "Project operation 'dispatch-project-command' failed for p3.",
+            "cause": {
+              "name": "EventSinkWriteError",
+              "message": "Failed to write 1 orchestration V2 event(s).",
+              "cause": {
+                "name": "EventStoreAppendEventsError",
+                "message": "Failed to append 1 agent orchestration event(s).",
+                "cause": {
+                  "name": "PersistenceDecodeError",
+                  "message": "Decode error in OrchestrationEventStore.appendProjectEvent:decode: AnyOf(Composite(Pointer(Composite(Pointer(Composite(Filter(InvalidValue)))))))",
+                  "cause": {
+                    "name": "SchemaError",
+                    "message": "Expected a non-blank string\n  at [\"payload\"][\"title\"]"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "name": "bootstrap where one is",
       "payload": {
         "op": "projectBootstrap",
