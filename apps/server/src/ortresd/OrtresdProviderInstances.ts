@@ -36,6 +36,7 @@ const RUNNABLE_DRIVERS: ReadonlySet<DriverKind> = new Set([
   ProviderDriverKind.make("pi"),
   ProviderDriverKind.make("omp"),
   ProviderDriverKind.make("cursor"),
+  ProviderDriverKind.make("muse"),
 ]);
 
 export const isRunnable = (driver: DriverKind) => RUNNABLE_DRIVERS.has(driver);

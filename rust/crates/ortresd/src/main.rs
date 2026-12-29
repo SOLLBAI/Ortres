@@ -809,7 +809,8 @@ async fn close_agents() {
                 orchestrator_runtime::run::stop().await;
                 tokio::join!(
                     acp_registry_host::close_all(),
-                    orchestrator_runtime::node_cursor::close_all()
+                    orchestrator_runtime::node_cursor::close_all(),
+                    orchestrator_runtime::node_muse::close_all()
                 );
             },
             provider_sign_in::close_all(),

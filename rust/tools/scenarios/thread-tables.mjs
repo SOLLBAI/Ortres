@@ -211,6 +211,19 @@ function withoutStreamed(value) {
 }
 
 /**
+ * An agent that reopens its session says the thread is idle, once more before the run makes it
+ * active. Node keeps that only when the run already listens, which depends on the clock.
+ */
+function reopened(history, { type, payload }) {
+  if (type !== "provider-thread.updated" || payload?.status !== "active") return false;
+  const [before, last] = history.slice(-2).map(({ item }) => item.payload);
+  return (
+    last?.status === "idle" &&
+    [before, last].every(({ lastRunOrdinal }) => lastRunOrdinal === payload.lastRunOrdinal)
+  );
+}
+
+/**
  * Items of different entities may come in any order, those of one entity may not: each item gets
  * its place among the items of its own entity. `item` names its `entity`, `type` and `payload`.
  * A streamed text arrives in as many pieces as the clock allowed, so only the finished one counts.
@@ -223,6 +236,7 @@ export function histories(items) {
     if (payload?.waitingForCapacity === true) continue;
     const history = kept.get(entity) ?? [];
     kept.set(entity, history);
+    if (reopened(history, item)) history.pop();
     const streams = payload?.streaming === true || payload?.status === "running";
     const mark = streams ? `${type} ${JSON.stringify(withoutStreamed(payload))}` : undefined;
     if (streams) {

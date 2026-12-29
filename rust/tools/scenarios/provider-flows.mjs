@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 import { createPathMask, sleep, unwrapExit } from "./harness.mjs";
 import { expectEqual, Flow } from "./thread-flows.mjs";
 
-const ENDPOINT_VARIABLES = /^(KIRO|GROK|XAI|OPENCODE|FX|PI|OMP|AI_GATEWAY|CURSOR)_/i;
+const ENDPOINT_VARIABLES = /^(KIRO|GROK|XAI|OPENCODE|FX|PI|OMP|AI_GATEWAY|CURSOR|MUSE|META)_/i;
 
 function writeProgram(folder, name, script, args) {
   NodeFS.mkdirSync(folder, { recursive: true });
@@ -63,6 +63,22 @@ function isolate(
             .map((line) => JSON.parse(line))
         : [],
   };
+}
+
+async function allEnded(pids) {
+  const running = () =>
+    [...new Set(pids)].filter((pid) => {
+      try {
+        return process.kill(pid, 0);
+      } catch {
+        return false;
+      }
+    });
+  const deadline = Date.now() + 10_000;
+  while (running().length > 0) {
+    if (Date.now() > deadline) throw new Error(`The agent outlived the server: ${running()}`);
+    await sleep(100);
+  }
 }
 
 /** Cursor's public API, as far as a status check reads it. */
@@ -166,7 +182,12 @@ function turnsFlow({
   asksAgain = false,
   lostByCrash = false,
   crashStatus = "failed",
+  lastingDecision = "acceptForSession",
   turnCalls,
+  /** Reads the account's limits that the agent reports. */
+  limits = false,
+  /** No process of the agent may outlive a server. */
+  endsWithServer = false,
   instance = ({ program }) => ({ config: { binaryPath: program } }),
   serve,
 }) {
@@ -216,6 +237,11 @@ function turnsFlow({
             await sleep(50);
           }
         };
+        const restart = async () => {
+          const pids = fake.log().map(({ pid }) => pid);
+          await flow.restart();
+          if (endsWithServer) await allEnded(pids);
+        };
         const decide = (message, decision) => () => thread.decide(`answer-${message}`, decision);
 
         await turn("hello", "Say hello", "completed");
@@ -234,7 +260,7 @@ function turnsFlow({
           );
           await said("The command was refused.");
           const lasting = "Please run the command in this session";
-          await turn("lasting", lasting, "completed", decide("lasting", "acceptForSession"));
+          await turn("lasting", lasting, "completed", decide("lasting", lastingDecision));
           const answers = asksAgain && decide("unasked", "accept");
           await turn("unasked", "Please run the command once more", "completed", answers);
           await said("The command ran.");
@@ -259,7 +285,7 @@ function turnsFlow({
           await thread.command("run.interrupt", "stop", { runId });
         });
 
-        await flow.restart();
+        await restart();
         await turn("after", "Say hello after the restart", "completed");
         await said("Hello.");
         await turn("fail", "Please fail", "failed");
@@ -277,7 +303,7 @@ function turnsFlow({
         sent += 1;
         await thread.send("cut", { text: "Please wait again" });
         await begun("cut");
-        await flow.restart();
+        await restart();
         await turn("end", "Say hello at the end", "completed");
         await said("Hello.");
 
@@ -308,6 +334,26 @@ function turnsFlow({
             turnTokenUsage,
           })),
         );
+        if (limits) {
+          const deadline = Date.now() + 30_000;
+          for (;;) {
+            const config = unwrapExit(
+              await flow.client.request("server.getConfig", {}),
+              "server.getConfig",
+            );
+            const { auth, usageLimits } = config.providers.find(
+              (provider) => provider.instanceId === instanceId,
+            );
+            if (usageLimits?.windows[0]?.usedPercent === sent) {
+              record("limits", { label: auth.label, limits: usageLimits });
+              break;
+            }
+            if (Date.now() > deadline) {
+              throw new Error(`The limits did not arrive: ${JSON.stringify(usageLimits)}`);
+            }
+            await sleep(100);
+          }
+        }
         await flow.compare(record);
       });
     },
@@ -604,6 +650,19 @@ export const providerFlows = [
   }),
   pi("pi"),
   pi("omp"),
+  turnsFlow({
+    name: "muse-turns",
+    driver: "muse",
+    model: "scenario-muse",
+    agent: { program: "muse", script: "fake-muse.mjs", kind: "muse" },
+    question: true,
+    // Muse was never recorded to offer an approval for the session, only one for the workspace.
+    decisions: ["allow_once", "abort", "allow_local_prefix"],
+    lastingDecision: "acceptAlways",
+    turnCalls: ["turn/start"],
+    limits: true,
+    endsWithServer: true,
+  }),
   turnsFlow({
     name: "cursor-turns",
     driver: "cursor",

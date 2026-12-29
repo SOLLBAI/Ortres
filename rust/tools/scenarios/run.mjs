@@ -168,8 +168,8 @@ function describeMismatch(left, right, trail = "") {
     if (left.length !== right.length) {
       return [
         `${trail}: array length ${left.length} on Node vs ${right.length} on ortresd`,
-        `${trail}: only on Node ${formatJson(onNode).slice(0, 1200)}`,
-        `${trail}: only on ortresd ${formatJson(onOrtresd).slice(0, 1200)}`,
+        `${trail}: only on Node ${formatJson(onNode).slice(0, 3000)}`,
+        `${trail}: only on ortresd ${formatJson(onOrtresd).slice(0, 3000)}`,
       ];
     }
     const lines = [];
