@@ -91,7 +91,7 @@ impl Inhibitor {
         // Services started by systemd lack the variables of WSL; the kernel release does not.
         let release = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
         let is_wsl = platform == "linux" && release.to_lowercase().contains("microsoft");
-        let powershell = windows_powershell_path(&|name| host_process::environment_value(name));
+        let powershell = windows_powershell_path(&|name| std::env::var(name).ok());
         inhibitor(platform, std::process::id(), is_wsl, &powershell)
     }
 

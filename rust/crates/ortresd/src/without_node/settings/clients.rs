@@ -48,7 +48,10 @@ pub fn answer_here(service: SettingsService, device_hosts: Arc<DeviceTestHost>) 
 /// Lets [`crate::server_settings::get_settings`] read these settings.
 pub fn own(service: &SettingsService) {
     let (path, service) = (service.path().to_path_buf(), service.clone());
-    let read = move |client| encode_server_settings(&for_client(&service.now().ok()?, client));
+    let read = move |client| {
+        let settings = service.now().ok()?;
+        encode_server_settings(&for_client(&settings, client))
+    };
     crate::server_settings::own(path, Box::new(read));
 }
 

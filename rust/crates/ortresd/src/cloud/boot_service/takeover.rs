@@ -428,7 +428,8 @@ impl BootService {
             status: "pending".to_owned(),
         });
         if backup.is_some() {
-            let blocker = database_backup_blocker(&service.base_dir, &database, &space_probe());
+            let space = space_probe();
+            let blocker = database_backup_blocker(&service.base_dir, &database, &space);
             if let Some(blocker) = blocker.await? {
                 return Err(blocker);
             }
@@ -444,7 +445,8 @@ impl BootService {
             self.own_home(system, None, newcomer.state_dir, 1).await?
         };
         if let Some(backup) = &backup {
-            let copied = backup_database_once(&service.base_dir, backup, &AtomicBool::new(false));
+            let stopped = AtomicBool::new(false);
+            let copied = backup_database_once(&service.base_dir, backup, &stopped);
             if let Err(error) = copied.await {
                 drop(lock);
                 let error = format!("Could not back up the database: {error}.");

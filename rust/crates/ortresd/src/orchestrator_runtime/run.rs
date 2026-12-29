@@ -298,7 +298,6 @@ async fn start(granted: Granted) -> Result<(), String> {
     } else {
         (services().await?, None)
     };
-    let is_alone = granted.alone.is_some();
     let node = Arc::clone(services.vcs.node());
 
     let mut sql = SqlClient::new(granted.database.into_connection());

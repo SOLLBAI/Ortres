@@ -209,7 +209,7 @@ async fn keep_running(given: Given) -> Result<(), String> {
     };
     let base_dir = given
         .base_dir
-        .or_else(|| host_process::environment_value("ORTRES_HOME"))
+        .or_else(|| std::env::var("ORTRES_HOME").ok())
         .filter(|base_dir| !base_dir.trim().is_empty())
         .ok_or("ORTRES_HOME is required by the Ortres service launcher.")?;
     set("ORTRES_HOME", base_dir.clone());
