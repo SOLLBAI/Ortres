@@ -47,6 +47,10 @@ const decodeRequest = Schema.decodeUnknownEffect(
   }),
 );
 
+/** An answer with an `undefined` in it cannot be encoded, and ortresd would wait for it in vain. */
+const present = (fields: object) =>
+  Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
+
 /** ortresd answers some `/mcp` requests itself. Whose they are is still decided here. */
 export const makeHandlers = Effect.gen(function* () {
   const callers = yield* OrtresdMcpCallers;
@@ -57,19 +61,18 @@ export const makeHandlers = Effect.gen(function* () {
       const scope = yield* callers.admit(request.modify({ headers: Headers.fromInput(headers) }));
       // ortresd then hands the request itself over, so the refusal is worded in one place.
       if (scope === undefined) return null;
-      const { capabilities, client, ...caller } = scope;
+      const { capabilities, thread, client, ...caller } = scope;
       return {
-        ...caller,
+        ...present(caller),
         capabilities: [...capabilities],
+        ...(thread === undefined ? {} : { thread: present(thread) }),
         ...(client === undefined
           ? {}
           : {
-              client: {
+              client: present({
                 ...client,
-                ...(client.linkExpiresAt === undefined
-                  ? {}
-                  : { linkExpiresAt: DateTime.toEpochMillis(client.linkExpiresAt) }),
-              },
+                linkExpiresAt: client.linkExpiresAt && DateTime.toEpochMillis(client.linkExpiresAt),
+              }),
             }),
       };
     }),

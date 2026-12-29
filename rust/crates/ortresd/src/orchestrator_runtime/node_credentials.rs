@@ -18,7 +18,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::mcp::http_server::LOCAL_ENDPOINT;
-use crate::node_calls::NodeCalls;
+use crate::node_calls::{NodeCallError, NodeCalls};
 
 const CREDENTIALS: &str = "orchestrationCredentials";
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -96,9 +96,13 @@ async fn answer<T: DeserializeOwned>(node: &NodeCalls, request: Value) -> T {
 /// Gives up after a few times: without Node its credentials are gone too, and a session that
 /// closes must not wait for it.
 async fn tell(node: &NodeCalls, request: Value) {
-    for _ in 0..TELL_ATTEMPTS {
-        if ask::<()>(node, &request).await.is_some() {
-            return;
+    let mut attempts = 0;
+    while attempts < TELL_ATTEMPTS {
+        match node.call(CREDENTIALS, request.clone(), TIMEOUT).await {
+            Ok(_) => return,
+            // It has not heard of this yet, and its credentials are not gone.
+            Err(NodeCallError::Busy) => {}
+            Err(_) => attempts += 1,
         }
         tokio::time::sleep(RETRY_AFTER).await;
     }
@@ -204,6 +208,7 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
+    use crate::node_calls::MAX_PENDING;
 
     /// Runs `call` while Node gives `answers` in turn, and returns the requests it got.
     async fn with_node<T>(
@@ -299,5 +304,27 @@ mod tests {
         NodeCredentials(Arc::default())
             .revoke_thread("thread-1")
             .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn revokes_once_a_busy_node_takes_requests_again() {
+        let node = Arc::<NodeCalls>::default();
+        let mut requests = node.subscribe();
+        let others = (0..MAX_PENDING).map(|_| node.call("other", Value::Null, 2 * TIMEOUT));
+        let others = futures::future::join_all(others);
+        let credentials = NodeCredentials(Arc::clone(&node));
+        let answering = async {
+            while let Some(Ok(asked)) = requests.next().await {
+                for request in asked.iter().filter(|request| request["tag"] == CREDENTIALS) {
+                    node.answer(request["id"].as_u64().unwrap(), Exit::Success(Value::Null));
+                    return request["payload"].clone();
+                }
+            }
+            Value::Null
+        };
+        let revoking = credentials.revoke_thread("thread-1");
+        let told = tokio::time::timeout(4 * TIMEOUT, answering);
+        let (_, (), told) = tokio::join!(others, revoking, told);
+        assert_eq!(told.unwrap()["op"], "revokeThread");
     }
 }

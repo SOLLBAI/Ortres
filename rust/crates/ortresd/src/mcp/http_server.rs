@@ -7,6 +7,7 @@ use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Duration;
 
 use axum::body::{Body, Bytes, to_bytes};
 use axum::http::request::Parts;
@@ -19,6 +20,7 @@ use ortres_shared::js_json::stringify;
 use ortres_store::tool_output_attachments::HTML_RENDER_TOOL_NAME;
 use serde_json::{Map, Value, json};
 use tokio::sync::oneshot;
+use tokio::time::timeout;
 
 use super::caller;
 use super::mcp_invocation_context::{LINK_EXPIRES_AT_HEADER, McpInvocationScope};
@@ -39,6 +41,8 @@ const VERSION_HEADER: &str = "mcp-protocol-version";
 /// The only version whose sessions are answered here. Newer clients agree to it on `initialize`.
 const PROTOCOL_VERSION: &str = "2025-06-18";
 const MAX_BODY_BYTES: usize = 1024 * 1024;
+/// Node's `requestTimeout`.
+const BODY_TIMEOUT: Duration = Duration::from_secs(300);
 /// A client need not end its session. One forgotten here still works: Node answers all of it.
 const MAX_SESSIONS: usize = 1_000;
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
@@ -170,10 +174,8 @@ fn plain(headers: &HeaderMap) -> bool {
         && header(headers, "accept").is_some_and(|accept| {
             accepts(accept, "application/json") && accepts(accept, "text/event-stream")
         })
-        && match headers.get(VERSION_HEADER) {
-            None => true,
-            Some(version) => version == PROTOCOL_VERSION,
-        }
+        && (!headers.contains_key(VERSION_HEADER)
+            || header(headers, VERSION_HEADER) == Some(PROTOCOL_VERSION))
         && ["origin", "content-encoding", "mcp-method", "mcp-name"]
             .iter()
             .all(|name| !headers.contains_key(*name))
@@ -414,8 +416,10 @@ impl McpEndpoint {
                     && self.knows(&session)
                     && plain(&parts.headers) =>
             {
-                let Ok(body) = to_bytes(body, MAX_BODY_BYTES).await else {
-                    return status(StatusCode::BAD_REQUEST);
+                let body = match timeout(BODY_TIMEOUT, to_bytes(body, MAX_BODY_BYTES)).await {
+                    Ok(Ok(body)) => body,
+                    Ok(Err(_)) => return status(StatusCode::BAD_REQUEST),
+                    Err(_) => return status(StatusCode::REQUEST_TIMEOUT),
                 };
                 self.message(peer, &session, parts, body, forward).await
             }
@@ -456,8 +460,16 @@ impl McpEndpoint {
     ) -> Option<Answer> {
         let mut running = self.start(session, &request.id)?;
         let changes = self.host.list_changes();
-        let scope = caller::ask(&self.host.node, &parts.method, &parts.headers, peer).await?;
-        let scope = Arc::new(scope);
+        let scope = caller::ask(&self.host.node, &parts.method, &parts.headers, peer).await;
+        let Some(scope) = scope.map(Arc::new) else {
+            // Node has already handled the cancel, so it would run a request that is stopped.
+            return running.stop.try_recv().ok().map(|stopped| Answer {
+                id: request.id,
+                result: Err(stopped),
+                list_changes: 0,
+                link_expires_at: None,
+            });
+        };
         let result = match request.asked {
             Asked::List => Ok(self.list(&scope, &parts.headers).await?),
             Asked::Call {
