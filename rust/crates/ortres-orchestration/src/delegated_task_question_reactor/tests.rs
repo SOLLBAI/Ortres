@@ -438,3 +438,54 @@ async fn wakes_an_idle_coordinator_while_the_lock_of_another_is_busy() {
     locked.await.unwrap();
     assert!(was_woken("busy").await);
 }
+
+/// Lets a started reactor take what was stored.
+async fn reacted(world: &World) {
+    for _ in 0..20 {
+        world.turns().await;
+    }
+    world.settled().await;
+}
+
+#[tokio::test]
+async fn a_restart_does_not_repeat_the_wake_for_a_question() {
+    let world = World::new().await;
+    let before = reactor(&world);
+    before.start();
+    let (_, _, child_run) = delegate(&world, PARENT, "Research the sources").await;
+    let asked = question(&world, &child_run, "question", "message");
+    world.write(vec![asked.clone()]).await;
+    reacted(&world).await;
+    assert_eq!(wakes(&world).await.len(), 1);
+    drop(before);
+
+    let after = reactor(&world);
+    after.start();
+    reacted(&world).await;
+    // The provider reports the same question again.
+    world.write(vec![asked]).await;
+    reacted(&world).await;
+    assert_eq!(wakes(&world).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_question_from_before_the_start_wakes_the_parent_once_its_run_ends() {
+    let world = World::new().await;
+    let (parent_run, task, child_run) = delegate(&world, PARENT, "Research the sources").await;
+    let delivery = json!({ "state": "pending", "observedByRunId": null });
+    let delivery = task_updated(&task, json!({ "completionDelivery": delivery }));
+    let asked = question(&world, &child_run, "question", "live");
+    world.write(vec![delivery, asked.clone()]).await;
+
+    let reactor = reactor(&world);
+    reactor.start();
+    reacted(&world).await;
+    assert_eq!(wakes(&world).await.len(), 0);
+    world.write(vec![completed(&world, &parent_run)]).await;
+    reacted(&world).await;
+    let woken = wakes(&world).await;
+    assert_eq!(about(&woken, "request:question").len(), 1);
+    world.write(vec![asked]).await;
+    reacted(&world).await;
+    assert_eq!(wakes(&world).await.len(), 1);
+}

@@ -594,7 +594,43 @@ impl VcsDriver for GitVcsDriver {
     }
 }
 
+// ---- `VcsProvisioningService` ----
+
+/// `resolveRequestedKind` and the registry's `get`: only Git repositories can be made.
+pub fn check_requested_kind(kind: Option<&str>) -> Result<(), VcsError> {
+    match kind.unwrap_or("git") {
+        "git" => Ok(()),
+        "unknown" => Err(VcsError::UnsupportedOperation {
+            operation: "VcsProvisioningService.resolveRequestedKind".to_owned(),
+            kind: "unknown".to_owned(),
+            detail: "A concrete VCS driver kind is required for repository provisioning."
+                .to_owned(),
+        }),
+        kind => Err(unregistered(kind)),
+    }
+}
+
+/// `initRepository`.
+pub async fn init_repository(cwd: &str) -> Result<(), VcsError> {
+    let git = GitVcsDriver::new(vcs_process());
+    let input = VcsProcessInput {
+        operation: "GitVcsDriver.initRepository",
+        timeout: Duration::from_millis(10_000),
+        max_output_bytes: 64 * 1024,
+        ..git.git_command(cwd, &["init"])
+    };
+    (git.run)(input).await.map(|_| ())
+}
+
 // ---- `VcsDriverRegistry` ----
+
+fn unregistered(kind: &str) -> VcsError {
+    VcsError::UnsupportedOperation {
+        operation: "VcsDriverRegistry.get".to_owned(),
+        kind: kind.to_owned(),
+        detail: format!("No {kind} VCS driver is registered."),
+    }
+}
 
 /// `requested_kind` is a `VcsDriverKind` or `auto`.
 pub type VcsDriverResolveInput = VcsProjectConfigResolveInput;
@@ -735,11 +771,7 @@ impl VcsDriverRegistry {
         if kind == "git" {
             return Ok(Arc::clone(&self.git));
         }
-        Err(VcsError::UnsupportedOperation {
-            operation: "VcsDriverRegistry.get".to_owned(),
-            kind: kind.to_owned(),
-            detail: format!("No {kind} VCS driver is registered."),
-        })
+        Err(unregistered(kind))
     }
 
     async fn detect_with_driver(

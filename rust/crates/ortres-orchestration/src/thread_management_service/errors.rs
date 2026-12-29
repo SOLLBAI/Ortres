@@ -507,8 +507,18 @@ pub(crate) fn encoded(mut fields: Value, cause: Option<&WriteCause>) -> Value {
     fields
 }
 
-/// `Schema.Defect` of an error: its name, message and cause.
+/// Whether an error is only a text made into a box, whose type the standard library hides. Such an
+/// error prints itself for debugging as the quoted text.
+fn is_text(error: &(dyn Error + 'static)) -> bool {
+    error.source().is_none() && format!("{error:?}") == format!("{:?}", error.to_string())
+}
+
+/// `Schema.Defect` of an error: its name, message and cause. A text stays a text, as the causes in
+/// the TypeScript services are.
 pub(crate) fn defect(error: &(dyn Error + 'static)) -> Value {
+    if is_text(error) {
+        return json!(error.to_string());
+    }
     let name = if let Some(error) = error.downcast_ref::<OrchestratorError>() {
         error.tag()
     } else if let Some(error) = error.downcast_ref::<ThreadManagementError>() {

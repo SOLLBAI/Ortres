@@ -19,6 +19,10 @@
       "types": "./src/testing.ts",
       "import": "./src/testing.ts"
     },
+    "./server/CursorAuthHost": {
+      "types": "./src/server/CursorAuthHost.ts",
+      "import": "./src/server/CursorAuthHost.ts"
+    },
     "./server/CursorAgentSdk": {
       "types": "./src/server/CursorAgentSdk.ts",
       "import": "./src/server/CursorAgentSdk.ts"

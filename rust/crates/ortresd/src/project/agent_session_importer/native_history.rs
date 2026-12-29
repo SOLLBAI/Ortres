@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 
 use super::events::message_events;
 use super::inputs::{HistoryMessage, HistoryRole};
-use super::{AgentSessionImporter, IMPORT_EVENT_PREFIX};
+use super::{IMPORT_EVENT_PREFIX, NativeHistoryImporter};
 
 /// ACP imports read the history while holding the session-mutation lock, and an agent can leave
 /// session/resume or initialize unanswered. Longer than session/load's own deadline.
@@ -47,9 +47,8 @@ impl fmt::Display for NativeHistoryError {
             Self::Write(error) => error.fmt(formatter),
             Self::Registry(error) => error.fmt(formatter),
             Self::Adapter(error) => error.fmt(formatter),
-            Self::Timeout => {
-                formatter.write_str("The agent did not answer with the session's history in time.")
-            }
+            // As Effect words it.
+            Self::Timeout => formatter.write_str("Operation timed out after '2m'"),
         }
     }
 }
@@ -96,7 +95,7 @@ fn history_messages(snapshot: &ProviderAdapterV2ThreadSnapshot) -> Vec<HistoryMe
     messages.collect()
 }
 
-impl AgentSessionImporter {
+impl NativeHistoryImporter {
     /// `importNativeHistory`: how many messages it copied.
     ///
     /// Loading a native session replays its history only into the adapter's own snapshot, so copy

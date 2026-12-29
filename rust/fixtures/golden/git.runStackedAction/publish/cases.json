@@ -1,0 +1,225 @@
+[
+  {
+    "name": "a new branch",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "p1",
+      "cwd": "<root>/repos/fresh",
+      "action": "push"
+    }
+  },
+  {
+    "name": "a branch the remote has",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "p2",
+      "cwd": "<root>/repos/fresh",
+      "action": "push"
+    }
+  },
+  {
+    "name": "a branch that tracks its base",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "p3",
+      "cwd": "<root>/repos/base",
+      "action": "push"
+    }
+  },
+  {
+    "name": "the default branch",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "p4",
+      "cwd": "<root>/repos/default",
+      "action": "push"
+    }
+  },
+  {
+    "name": "a commit, then a push the remote rejects",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "p5",
+      "cwd": "<root>/repos/diverged",
+      "action": "commit_push",
+      "commitMessage": "Add ours"
+    }
+  },
+  {
+    "name": "the same again, which commits nothing twice",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "p6",
+      "cwd": "<root>/repos/diverged",
+      "action": "commit_push",
+      "commitMessage": "Add ours"
+    }
+  },
+  {
+    "name": "a hook that refuses the push",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "p7",
+      "cwd": "<root>/repos/hooked",
+      "action": "push"
+    }
+  },
+  {
+    "name": "a hook that refuses the commit, so nothing is pushed",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "p8",
+      "cwd": "<root>/repos/unhooked",
+      "action": "commit_push",
+      "commitMessage": "Refused"
+    }
+  },
+  {
+    "name": "no branch to push",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "p9",
+      "cwd": "<root>/repos/detached",
+      "action": "push"
+    }
+  },
+  {
+    "name": "no branch to open",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "p10",
+      "cwd": "<root>/repos/detached",
+      "action": "create_pr"
+    }
+  },
+  {
+    "name": "no remote",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "p11",
+      "cwd": "<root>/repos/lonely",
+      "action": "push"
+    }
+  },
+  {
+    "name": "a commit and its push",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "p12",
+      "cwd": "<root>/repos/both",
+      "action": "commit_push",
+      "commitMessage": "Say more about the topic, and at such a length that the toast has to cut it short\n\nBody."
+    }
+  },
+  {
+    "name": "a push to a remote of its own",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "p13",
+      "cwd": "<root>/repos/triangle",
+      "action": "push"
+    }
+  },
+  {
+    "name": "the same remote again",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "p14",
+      "cwd": "<root>/repos/triangle",
+      "action": "push"
+    }
+  },
+  {
+    "name": "no host to open it on",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "p15",
+      "cwd": "<root>/repos/fresh",
+      "action": "create_pr"
+    }
+  },
+  {
+    "name": "a push of a branch with a merge request",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "p16",
+      "cwd": "<root>/repos/known",
+      "action": "push"
+    }
+  },
+  {
+    "name": "a merge request that is open",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "p17",
+      "cwd": "<root>/repos/known",
+      "action": "create_pr"
+    }
+  },
+  {
+    "name": "a push of a branch without a merge request",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "p18",
+      "cwd": "<root>/repos/asked",
+      "action": "push"
+    }
+  },
+  {
+    "name": "a merge request from its base",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "p19",
+      "cwd": "<root>/repos/main",
+      "action": "create_pr"
+    }
+  },
+  {
+    "name": "a branch that is pushed, then refused by the host",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "p20",
+      "cwd": "<root>/repos/flaky",
+      "action": "create_pr"
+    }
+  },
+  {
+    "name": "the same again, which pushes nothing",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "p21",
+      "cwd": "<root>/repos/flaky",
+      "action": "create_pr"
+    }
+  },
+  {
+    "name": "a commit, its push and its merge request",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "p22",
+      "cwd": "<root>/repos/written",
+      "action": "commit_push_pr",
+      "commitMessage": "Say more"
+    }
+  },
+  {
+    "name": "a feature branch for a push",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "p23",
+      "cwd": "<root>/repos/featured",
+      "action": "push",
+      "featureBranch": true
+    }
+  },
+  {
+    "name": "a feature branch, its commit, its push and its merge request",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "p24",
+      "cwd": "<root>/repos/featured",
+      "action": "commit_push_pr",
+      "featureBranch": true
+    }
+  }
+]

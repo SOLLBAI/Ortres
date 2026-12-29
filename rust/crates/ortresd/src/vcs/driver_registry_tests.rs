@@ -549,3 +549,17 @@ fn describes_a_failed_exit_without_the_process_output() {
         assert_eq!(describe(stderr), (detail.to_owned(), retryable), "{stderr}");
     }
 }
+
+#[tokio::test]
+async fn a_relative_folder_gets_its_repository_in_that_folder_only() {
+    let process_cwd = std::env::current_dir().unwrap();
+    let dir = tempfile::Builder::new()
+        .prefix("vcs-init-")
+        .tempdir_in(process_cwd)
+        .unwrap();
+    let name = dir.path().file_name().unwrap().to_string_lossy();
+    std::fs::create_dir(dir.path().join(&*name)).unwrap();
+    init_repository(&name).await.unwrap();
+    assert!(dir.path().join(".git/HEAD").exists());
+    assert!(!dir.path().join(&*name).join(".git").exists());
+}
