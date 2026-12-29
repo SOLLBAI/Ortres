@@ -112,16 +112,15 @@ impl ProviderSessionInstallationGate for InstallationGate {
     ) -> BoxFuture<'static, OpenedSession> {
         let (gate, instance_id) = (Arc::clone(&self.0), instance_id.to_owned());
         Box::pin(async move {
-            let _pass = gate.enter(&instance_id).await.map_err(|detail| {
-                ProviderAdapterV2Error::Protocol {
-                    driver: instance_id.clone(),
-                    detail,
-                    reason: None,
-                    payload: None,
-                    cause: None,
-                }
-            })?;
-            effect.await
+            let refused = |detail| ProviderAdapterV2Error::Protocol {
+                driver: instance_id.clone(),
+                detail,
+                reason: None,
+                payload: None,
+                cause: None,
+            };
+            let pass = gate.enter(&instance_id).await.map_err(refused)?;
+            pass.run(effect).await.map_err(refused)?
         })
     }
 }

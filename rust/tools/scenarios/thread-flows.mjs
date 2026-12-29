@@ -133,7 +133,10 @@ class OpenThread {
       const left = deadline - Date.now();
       if (left <= 0 || this.ended !== undefined) {
         const known = [...this.records.values()].map(({ id, status }) => `${id} ${status}`);
-        const why = this.ended === undefined ? "Timed out" : "The stream ended";
+        const why =
+          this.ended === undefined
+            ? "Timed out"
+            : `The stream ended with ${JSON.stringify(this.ended)}`;
         throw new Error(`${why} waiting for ${what} in ${this.id}: ${known.join(", ")}`);
       }
       let timer;

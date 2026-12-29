@@ -230,9 +230,11 @@ export function histories(items) {
 const TIME = /\d{4}-\d{2}-\d{2}T\d{2}(:|%(?:25)*3A)\d{2}\1\d{2}(?:\.\d+)?Z/g;
 /** The same in milliseconds, at the end of an id such as `server:force-stop:<run>:<time>`. */
 const MILLISECONDS = /(?<=:|%(?:25)*3A)1\d{12}(?!\d)/g;
-/** Generated ids, and the hashes of commits, which hold the time. */
+/** When a usage limit resets, in seconds, at the end of the id of its notice. */
+const RESET = /(?<=_hour(?::|%(?:25)*3A))1\d{9}(?!\d)/g;
+/** Generated ids, the hashes of commits, which hold the time, and those in the ids of subagents. */
 const GENERATED =
-  /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])/gi;
+  /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])|(?<=thread:subagent:)[0-9a-f]{16}/gi;
 /** Counters of the whole server, and lengths of time. */
 const COUNTERS = new Set([
   "sequence",
@@ -246,7 +248,10 @@ const COUNTERS = new Set([
 
 function mask(value, maskPaths, key) {
   if (typeof value === "string") {
-    return maskPaths(value).replace(TIME, "<TIME>").replace(MILLISECONDS, "<TIME>");
+    return maskPaths(value)
+      .replace(TIME, "<TIME>")
+      .replace(MILLISECONDS, "<TIME>")
+      .replace(RESET, "<TIME>");
   }
   if (typeof value === "number") return COUNTERS.has(key) ? "<N>" : value;
   if (Array.isArray(value)) return value.map((child) => mask(child, maskPaths));
