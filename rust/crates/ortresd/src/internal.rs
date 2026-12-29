@@ -123,7 +123,7 @@ fn receive_environment(payload: &Value) -> Result<Value, Failure> {
         }),
     );
     if let Some(certificates) = payload.get("certificates").and_then(Value::as_str) {
-        crate::fetch_client::trust(certificates);
+        ortres_provider::outbound_client::trust(certificates);
     }
     Ok(Value::Null)
 }

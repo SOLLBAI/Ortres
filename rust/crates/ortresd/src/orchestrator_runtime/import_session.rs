@@ -1,7 +1,7 @@
 //! `server.importAcpRegistrySession` while ortresd runs the threads: `importSession` of
 //! `apps/server/src/provider/AcpRegistrySessions.ts` over the running threads. Node keeps the
 //! instances and the permit that holds a deletion off, so without the permit the request goes on
-//! to Node.
+//! to Node, where there is one.
 
 use std::sync::Arc;
 
@@ -15,7 +15,9 @@ use serde_json::{Value, json};
 use super::node_instances::KnownInstances;
 use super::run::{self, RunningThreads};
 use crate::acp_registry_catalog::NodeLease;
-use crate::acp_registry_management::{DELETE_TAGS, failure, read_session_id, to_its_end, trimmed};
+use crate::acp_registry_management::{
+    DELETE_TAGS, failure, no_turn, read_session_id, to_its_end, trimmed,
+};
 use crate::methods::{HandBack, hand_back_because, require_scope};
 use crate::node_calls::NodeCalls;
 use crate::owned_tables::now_millis;
@@ -128,7 +130,7 @@ async fn import(
 ) -> Result<Value, Failure> {
     let lease = NodeLease::acquire(&node, &DELETE_TAGS, json!({}))
         .await
-        .ok_or_else(|| hand_back_because(HandBack::Lease))?;
+        .ok_or_else(|| no_turn(&node, "session_import_failed"))?;
     let imported = sessions.import_session(input).await;
     lease.release().await;
     let imported = imported.map_err(|error| failure(&error))?;

@@ -434,14 +434,26 @@ pub(crate) fn acp_agent(
     fixture: &Fixture,
     catalog: Arc<dyn AcpRegistryAuthCatalog>,
 ) -> Arc<dyn AnyProviderDriver> {
+    acp_agent_on(fixture, catalog, Arc::new(NoAgents))
+}
+
+/// Its agents start on `runtimes`.
+pub(crate) fn acp_agent_on<Runtimes>(
+    fixture: &Fixture,
+    catalog: Arc<dyn AcpRegistryAuthCatalog>,
+    runtimes: Arc<Runtimes>,
+) -> Arc<dyn AnyProviderDriver>
+where
+    Runtimes: AcpSessionRuntimeFactory + AcpAuthRuntimeFactory + 'static,
+{
     let env = fixture.env();
     let folder = env.acp.home.clone();
     let env = AcpRegistryDriverEnv {
         adapter: env.acp,
         snapshot: env.snapshot.clone(),
         catalog,
-        runtimes: Arc::new(NoAgents),
-        auth_runtimes: Arc::new(NoAgents),
+        runtimes: Arc::clone(&runtimes) as _,
+        auth_runtimes: runtimes,
         pty: None,
         runtime_coordinator: None,
         kilo: KiloAcp::default(),

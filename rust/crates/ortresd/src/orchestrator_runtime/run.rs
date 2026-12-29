@@ -313,15 +313,22 @@ async fn start(granted: Granted) -> Result<(), String> {
     let stores = RuntimeStores::open(sql.clone(), hosts, clock.clone(), batches);
 
     let uploads = server.agents.paths.attachments_dir.clone();
-    let (mcp_sessions, continuation_requests, own_auth) = match granted.alone {
+    let (mcp_sessions, continuation_requests, own_auth, session_runtimes) = match granted.alone {
         Some(Alone {
             mcp_sessions,
             continuation_requests,
             auth,
-        }) => (mcp_sessions, continuation_requests, Some(auth)),
+            session_runtimes,
+        }) => (
+            mcp_sessions,
+            continuation_requests,
+            Some(auth),
+            Some(session_runtimes),
+        ),
         None => (
             make_mcp_sessions(),
             server_provider_continuation_requests::layer(),
+            None,
             None,
         ),
     };
@@ -345,6 +352,7 @@ async fn start(granted: Granted) -> Result<(), String> {
         mcp_sessions: mcp_sessions.clone(),
         continuation_requests: continuation_requests.clone(),
         process: process.clone(),
+        session_runtimes,
     });
     let codex = node_codex::make_adapter(NodeCodexInput {
         node: Arc::clone(&node),
@@ -514,7 +522,7 @@ async fn start(granted: Granted) -> Result<(), String> {
     if !recovered.skipped_threads.is_empty() {
         tracing::error!(
             threads = ?recovered.skipped_threads,
-            "Some threads could not be recovered; their last runs may show as running"
+            "Some threads could not be recovered; each has a notice, unless an error above says why not"
         );
     }
     let launches = NodeLaunches::new(&runtime, launch_ports, launch_providers, launch_node);

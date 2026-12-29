@@ -9,7 +9,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::time::Duration;
 
 use ortres_fs::metadata::{is_within_root, namespaced_path};
-use ortres_fs::read_file::{is_plain_root, node_realpath, separator};
+use ortres_fs::read_file::{is_plain_root, node_realpath, root_length, separator};
 use serde_json::{Value, json};
 
 use crate::methods::is_untrimmed;
@@ -40,9 +40,8 @@ fn is_git_metadata_name(segment: &str) -> bool {
 
 /// `path.dirname` of a normalized absolute path.
 fn dirname(path: &str) -> &str {
-    let root = if cfg!(windows) { 3 } else { 1 };
     match path.rfind(separator()) {
-        Some(index) => &path[..index.max(root).min(path.len())],
+        Some(index) => &path[..index.max(root_length(path)).min(path.len())],
         None => path,
     }
 }

@@ -40,6 +40,7 @@ fn fixture() -> Fixture {
         mcp_sessions: make_mcp_sessions(),
         continuation_requests: server_provider_continuation_requests::layer(),
         process: test_process_host(),
+        session_runtimes: None,
     });
     Fixture {
         node,

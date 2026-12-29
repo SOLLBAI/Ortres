@@ -1428,7 +1428,7 @@ pub fn router(
     );
     let router = with_project_clones(router, &scopes, state.project_clones.as_ref());
     let router = with_devices(router, &scopes, state);
-    let router = with_chat_gpt_handoff(router, &scopes);
+    let router = with_chat_gpt_handoff(router, &scopes, state.vcs.node());
     // `settings.json` is in the state directory, which is in the base directory.
     let base_dir = state
         .settings
@@ -2663,12 +2663,18 @@ fn with_reset_credits(router: Router, scopes: &Arc<Vec<String>>) -> Router {
     })
 }
 
-fn with_chat_gpt_handoff(router: Router, scopes: &Arc<Vec<String>>) -> Router {
-    let scopes = scopes.clone();
+fn with_chat_gpt_handoff(
+    router: Router,
+    scopes: &Arc<Vec<String>>,
+    node: &Arc<NodeCalls>,
+) -> Router {
+    let (scopes, node) = (scopes.clone(), node.clone());
     router.stream(
         PROVIDER_CHATGPT_HANDOFF_SUBSCRIBE,
         move |payload, _| match require_scope(&scopes, "providers:manage") {
-            Ok(()) => crate::provider_chatgpt_handoff_subscribe::subscribe(&payload),
+            Ok(()) => {
+                crate::provider_chatgpt_handoff_subscribe::subscribe(&payload, node.answers_here())
+            }
             Err(failure) => stream::once(async { Err(failure) }).boxed(),
         },
     )
@@ -3620,7 +3626,7 @@ mod tests {
     #[tokio::test]
     async fn a_chat_gpt_handoff_needs_the_scope_that_manages_providers() {
         let scopes = Arc::new(vec!["orchestration:operate".to_owned()]);
-        let router = with_chat_gpt_handoff(Router::new(), &scopes);
+        let router = with_chat_gpt_handoff(Router::new(), &scopes, &Arc::default());
         let mut session = Session::new(Arc::new(router), Vec::new());
         session.handle_value(&json!({
             "_tag": "Request", "id": "1", "tag": PROVIDER_CHATGPT_HANDOFF_SUBSCRIBE, "headers": [],

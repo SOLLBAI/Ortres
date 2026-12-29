@@ -111,7 +111,7 @@ mod mcp {
         pub mod project {
             pub mod handlers;
             mod launch;
-            mod ports;
+            pub mod ports;
             pub mod tools;
         }
         pub mod tasks {

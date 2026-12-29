@@ -70,7 +70,8 @@ pub fn sort_alone(locale: &str) {
     let _ = ALONE.set(locale);
 }
 
-fn alone() -> bool {
+/// Whether [`sort_alone`] was called: there is no Node to hand anything to.
+pub fn alone() -> bool {
     ALONE.get().is_some()
 }
 

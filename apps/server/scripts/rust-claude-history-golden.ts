@@ -441,6 +441,324 @@ const lookup = async (
   return { folder, options, sessionId, found: found.length === 1 };
 };
 
+const progress = (n: number, parent: number | null) => entry("progress", n, parent);
+const notice = (n: number, parent: number | null, subtype = "informational") =>
+  entry("system", n, parent, { subtype });
+const says = (n: number, parent: number | null, content: unknown) =>
+  ask(n, parent, { message: { role: "user", content } });
+const text = (...texts: ReadonlyArray<string>) =>
+  texts.map((part) => ({ type: "text", text: part }));
+const upTo = (n: number) => ({ upToMessageId: id(n) });
+const replaced = (sessionId: string, ...replacements: ReadonlyArray<unknown>) => ({
+  type: "content-replacement",
+  sessionId,
+  replacements,
+});
+
+type Fork = readonly [
+  lines: ReadonlyArray<unknown>,
+  options?: { readonly dir?: string; readonly upToMessageId?: string },
+];
+
+const forks: Readonly<Record<string, () => Fork>> = {
+  "a conversation": () => [
+    [
+      { type: "summary", summary: "s", leafUuid: id(2) },
+      { type: "file-history-snapshot", messageId: id(1), snapshot: {} },
+      ask(1, null, { cwd: "/repo", version: "2", gitBranch: "main", slug: "x" }),
+      reply(2, 1, { requestId: "r" }),
+      ask(3, 2),
+      reply(4, 3),
+      { type: "last-prompt", lastPrompt: "x", sessionId: SESSION },
+    ],
+  ],
+  nothing: () => [[]],
+  "only notes": () => [[{ type: "summary", summary: "s", leafUuid: id(2) }]],
+  "only a subagent": () => [[ask(1, null, { isSidechain: true })]],
+  "only progress": () => [[progress(1, null)]],
+  "only a notice": () => [[notice(1, null)]],
+  "up to a reply": () => [[...before(), ask(3, 2), reply(4, 3)], upTo(2)],
+  "up to a message that is gone": () => [[...before()], upTo(9)],
+  "up to progress": () => [[ask(1, null), progress(2, 1), reply(3, 2)], upTo(2)],
+  "up to progress at the start": () => [[progress(1, null), reply(2, 1)], upTo(1)],
+  "up to a branch": () => [[...before(), ask(3, 2), ask(4, 2), reply(5, 3)], upTo(4)],
+  "up to a subagent": () => [
+    [ask(1, null), ask(2, 1, { isSidechain: true }), reply(3, 1)],
+    upTo(2),
+  ],
+  "up to an id that comes twice": () => [
+    [...before(), ask(3, 2), reply(2, 1, { again: true })],
+    upTo(2),
+  ],
+  "the same id twice": () => [[...before(), ask(3, 2), reply(2, 1, { again: true })]],
+  "notices, files and progress between": () => [
+    [
+      ask(1, null),
+      notice(2, 1),
+      progress(3, 2),
+      progress(8, 3),
+      entry("attachment", 4, 8, { attachment: {} }),
+      entry("future", 7, 4),
+      ask(5, 4, { isSidechain: true }),
+      reply(6, 4),
+    ],
+  ],
+  "an unknown kind between": () => [[ask(1, null), entry("future", 2, 1), reply(3, 2)]],
+  "a subagent between": () => [[ask(1, null), ask(2, 1, { isSidechain: true }), reply(3, 2)]],
+  "a parent that is gone": () => [[ask(3, 9), reply(4, 3)]],
+  "progress after a parent that is gone": () => [[progress(2, 9), reply(4, 2)]],
+  "broken lines": () => [
+    ["{broken", "", ask(1, null), "[]", "null", "3", { type: "user", message: {} }, reply(2, 1)],
+  ],
+  "lines without the usual fields": () => [
+    [
+      ask(1, null, { timestamp: undefined }),
+      { type: "user", uuid: id(2), message: { role: "user", content: "x" } },
+    ],
+  ],
+  "half an emoji and odd numbers": () => [
+    [
+      `{"type":"user","uuid":"${id(1)}","message":{"content":[{"a":"cut \\ud83d","n":1.0,"m":1e21}]}}`,
+      reply(2, 1),
+    ],
+  ],
+  "more fields": () => [
+    [
+      ask(1, null, {
+        teamName: "t",
+        agentName: "n",
+        agentId: "a",
+        promptId: "p",
+        sourceToolAssistantUUID: id(2),
+        sourceToolUseID: "s",
+        toolUseResult: { a: 1 },
+        forkedFrom: { sessionId: "older" },
+        logicalParentUuid: id(2),
+        messageId: id(2),
+        permissionMode: "default",
+        compactMetadata: segment(1, 2, 2),
+      }),
+      reply(2, 1),
+    ],
+  ],
+  compacted: () => [
+    [
+      ...before(),
+      entry("system", 3, null, {
+        subtype: "compact_boundary",
+        logicalParentUuid: id(2),
+        compactMetadata: { trigger: "auto", ...segment(1, 4, 2) },
+      }),
+      summary(4, 3),
+      reply(5, 4),
+    ],
+  ],
+  "compacted with kept messages": () => [
+    [
+      ...before(),
+      entry("system", 3, null, {
+        subtype: "compact_boundary",
+        logicalParentUuid: id(9),
+        compactMetadata: {
+          preservedMessages: { anchorUuid: id(4), uuids: [id(1), id(2)], allUuids: [id(1), id(9)] },
+        },
+      }),
+      summary(4, 3),
+    ],
+  ],
+  "up to a compaction": () => [
+    [...before(), compacted(3, segment(1, 4, 2)), summary(4, 3)],
+    upTo(3),
+  ],
+  "shortened results": () => [
+    [
+      ask(1, null),
+      { ...replaced(SESSION, { a: 1 }), agentId: "x" },
+      replaced("other", { o: 1 }),
+      replaced(SESSION, { b: 1 }, { c: 2 }),
+      reply(2, 1),
+    ],
+    upTo(1),
+  ],
+  "no shortened results": () => [[ask(1, null), replaced(SESSION)]],
+  "a title": () => [
+    [
+      ask(1, null),
+      { type: "custom-title", customTitle: "A" },
+      { type: "custom-title", customTitle: "B" },
+      { type: "ai-title", aiTitle: "C" },
+    ],
+  ],
+  "a title taken back": () => [
+    [
+      ask(1, null),
+      { type: "custom-title", customTitle: "A" },
+      { type: "custom-title", customTitle: "" },
+      { type: "ai-title", aiTitle: "C" },
+      { type: "ai-title", aiTitle: "D" },
+    ],
+  ],
+  "no prompt": () => [[reply(1, null)]],
+  "hidden prompts first": () => [
+    [ask(1, null, { isMeta: true }), summary(2, 1), says(3, 2, "real")],
+  ],
+  "a prompt after the end of the copy": () => [[reply(1, null), says(2, 1, "later")], upTo(1)],
+  "a result first": () => [
+    [result(1, 9), says(2, 1, [...text("with"), { type: "tool_result" }]), says(3, 2, "later")],
+  ],
+  "a stop first": () => [
+    [
+      says(1, null, text("[Request interrupted by user for tool use]")),
+      says(2, 1, "[Request interrupted"),
+    ],
+  ],
+  "a command first": () => [
+    [says(1, null, "<command-name>/one</command-name>\n<command-args>a</command-args>"), ask(2, 1)],
+  ],
+  "only commands": () => [
+    [
+      says(1, null, "x <command-name>/one</command-name>"),
+      says(2, 1, "<command-name>/two</command-name>"),
+    ],
+  ],
+  "a shell command first": () => [
+    [says(1, null, "x <bash-input>ls -a\n b</bash-input>"), ask(2, 1)],
+  ],
+  "a reminder first": () => [
+    [
+      says(1, null, "  <system-reminder>x</system-reminder>"),
+      says(2, 1, "<x-y z"),
+      says(3, 2, "<a"),
+    ],
+  ],
+  "a capital tag": () => [[says(1, null, "<Big>x</Big>")]],
+  "a reminder and a prompt at once": () => [
+    [says(1, null, [{ type: "image" }, ...text("<b>x</b>", "", " a\r\nb\n\tc ")])],
+  ],
+  "a prompt of 200 letters": () => [[says(1, null, "x".repeat(200))]],
+  "a longer prompt": () => [[says(1, null, `${"x".repeat(199)} y`)]],
+  "a prompt of emojis": () => [[says(1, null, "\u{1F600}".repeat(101))]],
+};
+
+/** Names what each run makes anew, so that two runs give the same text. */
+const settled = (copy: string, source: string, sessionId: string) => {
+  let named = copy.replaceAll(sessionId, "<session>");
+  for (const line of copy.trimEnd().split("\n")) {
+    const { uuid, timestamp, forkedFrom } = JSON.parse(line) as {
+      readonly uuid: string;
+      readonly timestamp?: string;
+      readonly forkedFrom?: { readonly messageUuid: string };
+    };
+    const from = forkedFrom?.messageUuid.slice(-2);
+    named = named.replaceAll(uuid, from === undefined ? "<new>" : `<copy of ${from}>`);
+    if (timestamp !== undefined && !source.includes(timestamp)) {
+      named = named.replaceAll(timestamp, "<now>");
+    }
+  }
+  return named;
+};
+
+const SESSION_FILE = `config/projects/-repo/${SESSION}.jsonl`;
+const file = (lines: ReadonlyArray<unknown>) =>
+  lines.map((line) => `${typeof line === "string" ? line : JSON.stringify(line)}\n`).join("");
+
+const fork = async (name: string, [lines, options = {}]: Fork) => {
+  const source = file(lines);
+  reset({ [SESSION_FILE]: source });
+  try {
+    const forked = (await runClaudeHistoryOperation(
+      "forkSession",
+      SESSION,
+      JSON.stringify(options),
+    )) as { readonly sessionId: string; readonly headMessageId?: string };
+    const path = NodePath.join(config, "projects", "-repo", `${forked.sessionId}.jsonl`);
+    const copy = NodeFS.readFileSync(path, "utf8");
+    const answer = `${JSON.stringify(forked)}\n`;
+    const [answered, ...copied] = settled(answer + copy, source, forked.sessionId).split("\n");
+    return { name, source, options, answer: answered, copy: copied };
+  } catch (error) {
+    return { name, source, options, error: (error as Error).message };
+  }
+};
+
+const said = (type: string, n: number, parent: number | null, extra: Extra = {}) =>
+  entry(type, n, parent, { isSidechain: true, agentId: "ag1", ...extra });
+const task = (n: number, parent: number | null, extra?: Extra) => said("user", n, parent, extra);
+const work = (n: number, parent: number | null, extra?: Extra) =>
+  said("assistant", n, parent, extra);
+const own = (lines: ReadonlyArray<unknown>, meta?: unknown) => ({
+  "agent-ag1.jsonl": file(lines),
+  ...(meta === undefined ? {} : { "agent-ag1.meta.json": meta }),
+});
+const one = () => file([task(1, null)]);
+
+const subagents: Readonly<
+  Record<string, () => readonly [files: Files, options?: Readonly<Record<string, unknown>>]>
+> = {
+  "a conversation": () => [own([task(1, null), work(2, 1), task(3, 2), work(4, 3)])],
+  "no file": () => [{}],
+  "an empty file": () => [own([])],
+  "a call and a parent": () => [
+    own([task(1, null), work(2, 1)], { agentType: "x", toolUseId: "toolu_1", parentAgentId: "p" }),
+  ],
+  "other names of a call": () => [
+    own([task(1, null)], { tool_use_id: "a", parentToolUseId: "b", parent_agent_id: "c" }),
+  ],
+  "a call that is no text": () => [own([task(1, null)], { toolUseId: 3, parentAgentId: "p" })],
+  "an empty call": () => [own([task(1, null)], { toolUseId: "", parentAgentId: "" })],
+  "a broken note": () => [own([task(1, null)], "{broken")],
+  "a limit": () => [own([task(1, null), work(2, 1)], { toolUseId: "t" }), { limit: 1 }],
+  "a limit of nothing": () => [own([task(1, null), work(2, 1)]), { limit: 0 }],
+  "a limit below nothing": () => [own([task(1, null), work(2, 1)]), { limit: -1 }],
+  "the folder of the project": () => [own([task(1, null)]), { dir: "/repo" }],
+  "an agent of a workflow": () => [
+    {
+      "workflows/w/agent-ag1.jsonl": one(),
+      "workflows/w/agent-ag1.meta.json": { toolUseId: "w" },
+    },
+  ],
+  "a dot in the name": () => [{ "agent-a.b.jsonl": one() }, { agentId: "a.b" }],
+  "a name in another folder": () => [own([task(1, null)]), { agentId: "../agent-ag1" }],
+  "no name": () => [own([task(1, null)]), { agentId: "" }],
+  "a file between": () => [own([task(1, null), said("attachment", 2, 1), work(3, 2)])],
+  "a notice between": () => [own([task(1, null), said("system", 2, 1), work(3, 2)])],
+  "progress between": () => [own([task(1, null), said("progress", 2, 1), work(3, 2)])],
+  "hidden prompts": () => [
+    own([task(1, null, { isMeta: true }), work(2, 1), task(3, 2, { teamName: "t" })]),
+  ],
+  "a notice last": () => [own([task(1, null), work(2, 1), said("system", 3, 2)])],
+  "an older branch goes on": () => [
+    own([task(1, null), work(2, 1), task(3, 2), task(4, 2), work(5, 3)]),
+  ],
+  "a file on another branch last": () => [
+    own([task(1, null), work(2, 1), task(3, 2), said("attachment", 4, 2)]),
+  ],
+  "the same id twice": () => [own([task(1, null), work(2, 1), task(3, 2), work(2, 1)])],
+  "a circle": () => [own([task(1, 2), work(2, 1)])],
+  "a parent that is gone": () => [own([work(2, 1), task(3, 2)])],
+  compacted: () => [
+    own([task(1, null), work(2, 1), compacted(3, segment(2, 4, 2)), task(4, 3), work(5, 4)]),
+  ],
+};
+
+const subagent = async (
+  name: string,
+  [files, options = {}]: readonly [Files, Readonly<Record<string, unknown>>?],
+) => {
+  const placed = Object.entries(files).map(([path, contents]) => [
+    `config/projects/-repo/${SESSION}/subagents/${path}`,
+    contents,
+  ]);
+  const asked = { agentId: "ag1", ...options };
+  reset({ [SESSION_FILE]: file([ask(9, null)]), ...Object.fromEntries(placed) });
+  const found = await runClaudeHistoryOperation(
+    "getSubagentMessages",
+    SESSION,
+    JSON.stringify(asked),
+  );
+  return { name, files: Object.fromEntries(placed), options: asked, messages: found };
+};
+
 const recordedSettings = settingsCases();
 const recordedSessions = [];
 for (const [name, lines] of Object.entries(sessions)) {
@@ -454,6 +772,12 @@ const lookups = [
   await lookup("-repo", {}, "not-an-id"),
   await lookup("-repo", {}, `../-repo/${SESSION}`),
 ];
+const recordedForks = [];
+for (const [name, made] of Object.entries(forks)) recordedForks.push(await fork(name, made()));
+const recordedSubagents = [];
+for (const [name, made] of Object.entries(subagents)) {
+  recordedSubagents.push(await subagent(name, made()));
+}
 reset({});
 const missing = await read(SESSION, { dir: "/repo" });
 
@@ -461,11 +785,19 @@ NodeFS.mkdirSync(NodePath.dirname(output), { recursive: true });
 NodeFS.writeFileSync(
   output,
   `${JSON.stringify(
-    { session: SESSION, settings: recordedSettings, sessions: recordedSessions, lookups, missing },
+    {
+      session: SESSION,
+      settings: recordedSettings,
+      sessions: recordedSessions,
+      lookups,
+      missing,
+      forks: recordedForks,
+      subagents: recordedSubagents,
+    },
     null,
     2,
   )}\n`,
 );
 console.log(
-  `Recorded ${recordedSettings.length} settings, ${recordedSessions.length} sessions, ${lookups.length} lookups`,
+  `Recorded ${recordedSettings.length} settings, ${recordedSessions.length} sessions, ${lookups.length} lookups, ${recordedForks.length} forks, ${recordedSubagents.length} subagents`,
 );

@@ -9,6 +9,10 @@ use super::super::test_harness::*;
 use super::managed::{Machine, read_files};
 use super::settings::Settings;
 use super::*;
+use crate::provider::claude_code_model_routes::{
+    ClaudeModelSettingsReadError, ReportedModel, ResolveSettingsOptions, SettingsKey,
+    make_claude_code_model_routes, resolve_claude_model_settings_key,
+};
 
 const NODE: &str = include_str!("../../../../../../fixtures/golden/claude_history/node.json");
 
@@ -80,6 +84,138 @@ fn reads_the_messages_that_node_reads() {
     let empty = tempfile::tempdir().unwrap();
     let missing = sessions::messages(empty.path(), session, Some("/repo")).unwrap();
     assert_eq!(json!(missing), golden["missing"]);
+}
+
+/// `settled` of the recorder.
+fn settled(copy: &str, source: &str, session_id: &str) -> String {
+    let mut named = copy.replace(session_id, "<session>");
+    for line in copy.lines() {
+        let line: Value = serde_json::from_str(line).unwrap_or_default();
+        let Some(id) = line["uuid"].as_str() else {
+            continue;
+        };
+        let name = match line["forkedFrom"]["messageUuid"].as_str() {
+            Some(from) => format!("<copy of {}>", &from[from.len() - 2..]),
+            None => "<new>".to_owned(),
+        };
+        named = named.replace(id, &name);
+        let time = line["timestamp"].as_str();
+        if let Some(time) = time.filter(|time| !source.contains(time)) {
+            named = named.replace(time, "<now>");
+        }
+    }
+    named
+}
+
+#[test]
+fn copies_a_session_as_node_does() {
+    let golden = golden();
+    let session = golden["session"].as_str().unwrap();
+    let now = "2027-01-01T00:00:00.000Z";
+    for case in golden["forks"].as_array().unwrap() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join("projects/-repo");
+        let source = case["source"].as_str().unwrap();
+        write(folder.join(format!("{session}.jsonl")), source);
+        let forked = match fork::fork(home.path(), session, &case["options"], now) {
+            Ok(forked) => forked,
+            Err(error) => {
+                assert_eq!(json!(error), case["error"], "{}", case["name"]);
+                assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1);
+                continue;
+            }
+        };
+        let id = forked["sessionId"].as_str().unwrap();
+        let copy = std::fs::read_to_string(folder.join(format!("{id}.jsonl"))).unwrap();
+        // Half an emoji is an escape that this parser refuses, so its line keeps its ids.
+        if copy.contains("\\ud83d") {
+            assert!(
+                copy.contains(r#"{"a":"cut \ud83d","n":1,"m":1e+21}"#),
+                "{copy}"
+            );
+            continue;
+        }
+        let answer = settled(&format!("{copy}{forked}"), source, id);
+        let mut lines: Vec<&str> = answer.split('\n').collect();
+        assert_eq!(json!(lines.pop()), case["answer"], "{}", case["name"]);
+        lines.push("");
+        assert_eq!(json!(lines), case["copy"], "{}", case["name"]);
+        let kept = std::fs::read_to_string(folder.join(format!("{session}.jsonl"))).unwrap();
+        assert_eq!(kept, source);
+    }
+}
+
+#[test]
+fn refuses_to_copy_what_is_no_session() {
+    let home = tempfile::tempdir().unwrap();
+    let error = fork::fork(home.path(), "../x", &json!({}), "now").unwrap_err();
+    assert_eq!(error, "Invalid sessionId: ../x");
+}
+
+#[test]
+fn reads_what_a_subagent_said_as_node_does() {
+    let golden = golden();
+    let session = golden["session"].as_str().unwrap();
+    for case in golden["subagents"].as_array().unwrap() {
+        let home = tempfile::tempdir().unwrap();
+        let config = home.path().join("config");
+        write(config.join(format!("projects/-repo/{session}.jsonl")), "{}");
+        for (name, contents) in case["files"].as_object().unwrap() {
+            let text = contents.as_str().map(str::to_owned);
+            let text = text.unwrap_or_else(|| contents.to_string());
+            write(home.path().join(name), &text);
+        }
+        let messages = subagents::messages(&config, session, &case["options"]).unwrap();
+        assert_eq!(json!(messages), case["messages"], "{}", case["name"]);
+    }
+}
+
+/// Claude Code names its models once, in the folder of the server. A project with settings of its
+/// own for them does not take these names over.
+#[tokio::test]
+async fn the_names_of_models_follow_the_settings_of_a_project() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = |name: &str| {
+        let folder = home.path().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder.to_string_lossy().into_owned()
+    };
+    let (config, server, plain, own) = (
+        folder("config"),
+        folder("server"),
+        folder("plain"),
+        folder("own"),
+    );
+    let settings_of = |folder: &str| Path::new(folder).join(".claude/settings.json");
+    write(
+        settings_of(&plain),
+        r#"{ "permissions": { "allow": ["Read"] } }"#,
+    );
+    write(
+        settings_of(&own),
+        r#"{ "modelOverrides": { "sonnet": "company" } }"#,
+    );
+    let key: SettingsKey = Arc::new(move |cwd| {
+        let config = config.clone();
+        async move {
+            let resolve = |asked: ResolveSettingsOptions| {
+                let options = json!({ "cwd": asked.cwd, "settingSources": asked.setting_sources });
+                let resolved = settings::resolve(Path::new(&config), &options, Machine::default());
+                let resolved = resolved.map(|resolved| serde_json::from_value(resolved).unwrap());
+                std::future::ready(resolved.map_err(|cause| ClaudeModelSettingsReadError { cause }))
+            };
+            let sources = ["user", "project", "local"].map(str::to_owned);
+            resolve_claude_model_settings_key(resolve, &sources, cwd.as_deref()).await
+        }
+        .boxed()
+    });
+    let routes = make_claude_code_model_routes(key, server);
+    let model = json!({ "value": "sonnet", "resolvedModel": "claude-sonnet" });
+    let models: Vec<ReportedModel> = vec![serde_json::from_value(model).unwrap()];
+    routes.record(models.clone()).await;
+    routes.settle();
+    assert_eq!(routes.reported_for(Some(plain)).await, models);
+    assert!(routes.reported_for(Some(own)).await.is_empty());
 }
 
 #[test]

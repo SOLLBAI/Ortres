@@ -10,6 +10,7 @@ use std::io::{self, Read};
 
 use ortres_paths::{expand_home_path, is_network_path};
 
+use crate::collation::alone;
 use crate::metadata::{
     MetadataHost, is_node_absolute, is_sep, is_server_internal_path, is_within_root,
     namespaced_path, strip_verbatim, to_host_drive_path,
@@ -55,14 +56,26 @@ pub fn read_file(
     } else {
         to_host_drive_path(relative_path)
     };
-    // Node signs in to a network host to check these; the outcome is Node's to give.
-    if is_network_path(&host_path) {
-        return ReadFile::Defer(if is_network_path(cwd) {
-            ReadFailure::Unreadable
+    // Touching a network path signs in to its host, so only the workspace's own share is read, and
+    // by the resolved path that was compared.
+    let host_path = if is_network_path(&host_path) {
+        let resolved = resolve_absolute(&host_path);
+        let is_inside = if alone() {
+            is_within_root(&resolved, &resolve_absolute(cwd))
         } else {
-            ReadFailure::OutsideWorkspace
-        });
-    }
+            is_network_path(cwd)
+        };
+        if !is_inside {
+            return ReadFile::Defer(ReadFailure::OutsideWorkspace);
+        }
+        // With a Node behind this server, the outcome is Node's to give.
+        if !alone() {
+            return ReadFile::Defer(ReadFailure::Unreadable);
+        }
+        resolved
+    } else {
+        host_path
+    };
     let target = if is_node_absolute(&host_path) {
         match node_realpath(&host_path) {
             Ok(real) => Target::Exists {
@@ -111,15 +124,43 @@ pub fn resolve_absolute(path: &str) -> String {
     } else {
         ortres_paths::normalize_posix_path(path)
     };
-    let root = if cfg!(windows) { 3 } else { 1 };
+    let root = root_length(&resolved);
     while resolved.len() > root && resolved.ends_with(is_sep) {
         resolved.pop();
     }
     resolved
 }
 
-/// A root this port resolves exactly: `C:\...` on Windows, `/...` elsewhere.
+/// How much of a normalized absolute path `path.dirname` never takes away: `C:\`,
+/// `\\server\share\` or `/`.
+pub fn root_length(path: &str) -> usize {
+    if !cfg!(windows) {
+        return 1;
+    }
+    let Some(share) = path.strip_prefix(r"\\") else {
+        return 3;
+    };
+    let end_of_share = share.match_indices('\\').nth(1);
+    end_of_share.map_or(path.len(), |(index, _)| 2 + index + 1)
+}
+
+/// A root this port resolves exactly: `C:\...` on Windows, `/...` elsewhere. Without Node also a
+/// share, such as a WSL distribution's.
 pub fn is_plain_root(cwd: &str) -> bool {
+    is_local_root(cwd) || (cfg!(windows) && alone() && is_share_root(cwd))
+}
+
+/// `\\server\share...`, but not the device paths `\\?\` and `\\.\`.
+fn is_share_root(cwd: &str) -> bool {
+    let mut parts = cwd.split(is_sep);
+    let mut next = || parts.next().unwrap_or_default();
+    let (first, second, server, share) = (next(), next(), next(), next());
+    let is_name = |part: &str| !matches!(part, "" | "." | ".." | "?");
+    first.is_empty() && second.is_empty() && is_name(server) && is_name(share)
+}
+
+/// `C:\...` on Windows, `/...` elsewhere: opening it signs in to no other machine.
+pub fn is_local_root(cwd: &str) -> bool {
     if cfg!(windows) {
         let bytes = cwd.as_bytes();
         bytes.len() >= 3
@@ -210,8 +251,7 @@ fn resolve_in_root(
 /// `path.dirname` of a resolved absolute path.
 fn parent_of(path: &str) -> Option<String> {
     let index = path.rfind(is_sep)?;
-    let root = if cfg!(windows) { 3 } else { 1 };
-    Some(path[..index.max(root).min(path.len())].to_string())
+    Some(path[..index.max(root_length(path)).min(path.len())].to_string())
 }
 
 fn read_real_file(

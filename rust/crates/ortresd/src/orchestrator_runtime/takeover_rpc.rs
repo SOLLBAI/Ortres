@@ -17,6 +17,7 @@ use tokio::sync::Mutex;
 
 use super::takeover::{Ownership, Prepared, Refusal, prepare};
 use super::{node_mcp_sessions, node_threads, run};
+use crate::acp_registry_host::MakeSessionRuntimes;
 use crate::owned_tables::now_millis;
 use crate::provider::provider_auth_service::ProviderAuthService;
 
@@ -34,6 +35,7 @@ pub struct Alone {
     pub mcp_sessions: McpProviderSessions,
     pub continuation_requests: ProviderContinuationRequests,
     pub auth: ProviderAuthService,
+    pub session_runtimes: MakeSessionRuntimes,
 }
 
 /// What runs the threads needs the ownership for as long as it can write.

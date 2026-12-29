@@ -21,6 +21,7 @@ use ortres_provider::provider_acp::server_adapter::acp_negotiated_flag::acp_prov
 use ortres_provider::provider_acp::server_adapter::acp_session::{
     AcpSessionHost, T3AcpInstructionState,
 };
+use ortres_provider::provider_acp::server_adapter::acp_session_runtime_options::AcpSessionRuntimeLayer;
 use ortres_provider::provider_acp::server_adapter::acp_session_scope::{AcpScope, lock};
 use ortres_provider::provider_acp::server_adapter::make_acp_adapter_v2::{
     AcpAdapterV2, AcpAdapterV2Services,
@@ -66,6 +67,9 @@ use crate::provider::user_input_attachments::{ChatAttachment, resolve_attachment
 pub type AcpRegistrySession = Arc<dyn ProviderAdapterV2SessionRuntime>;
 pub type AcpRegistryInstance = ProviderDriverCreateInput<AcpRegistrySettings>;
 
+/// Starts the agents that `catalog` resolved, on the given host.
+pub type MakeSessionRuntimes = Arc<dyn Fn(AcpProcessHost) -> AcpSessionRuntimeLayer + Send + Sync>;
+
 /// What the adapters need and this process cannot know: Node owns the MCP sessions, the
 /// continuation requests, the native event log, the folders and the installed agents.
 pub struct AcpRegistryHostInput {
@@ -81,6 +85,8 @@ pub struct AcpRegistryHostInput {
     /// How to start Node's server, which has the `acp-mcp-bridge` commands.
     pub self_invocation: SelfInvocation,
     pub process: AcpProcessHost,
+    /// `None` when Node resolves the agents and keeps their files.
+    pub session_runtimes: Option<MakeSessionRuntimes>,
 }
 
 /// The services with which this process starts agents.
@@ -289,6 +295,9 @@ impl AcpRegistryHost {
             host: open_code_host(&input.paths),
             process: KiloProcess::live(&input.process),
         });
+        let session_runtime = input
+            .session_runtimes
+            .map(|make| make(input.process.clone()));
         let driver = acp_driver_services(
             input.paths,
             input.id_allocator,
@@ -302,7 +311,8 @@ impl AcpRegistryHost {
             services: AcpRegistryAdapterServices {
                 catalog: input.catalog,
                 runtime_coordinator: Some(input.runtime_coordinator),
-                session_runtime: Arc::clone(&driver.session_runtime),
+                session_runtime: session_runtime
+                    .unwrap_or_else(|| Arc::clone(&driver.session_runtime)),
                 kilo: KiloAcp::default(),
             },
             driver,

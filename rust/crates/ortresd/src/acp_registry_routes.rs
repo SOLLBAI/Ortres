@@ -534,6 +534,7 @@ impl Connection {
             native_events,
             self_invocation: payload.self_invocation.into(),
             process,
+            session_runtimes: None,
         });
         Self {
             host,

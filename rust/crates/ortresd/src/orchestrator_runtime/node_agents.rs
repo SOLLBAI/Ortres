@@ -31,7 +31,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
 use super::node_instances::MakeAdapter;
-use crate::acp_registry_host::{AcpRegistryHost, AcpRegistryHostInput};
+use crate::acp_registry_host::{AcpRegistryHost, AcpRegistryHostInput, MakeSessionRuntimes};
 use crate::acp_registry_routes::{ConnectPayload, watch_instance};
 use crate::node_calls::NodeCalls;
 use crate::provider::event_ndjson_logger::EventNdjsonLogger;
@@ -134,6 +134,7 @@ pub struct ThreadAgentsInput {
     /// The queue that the continuation worker takes from.
     pub continuation_requests: ProviderContinuationRequests,
     pub process: AcpProcessHost,
+    pub session_runtimes: Option<MakeSessionRuntimes>,
 }
 
 pub struct ThreadAgents {
@@ -179,6 +180,7 @@ impl ThreadAgents {
             native_events,
             self_invocation: input.host.self_invocation.into(),
             process: input.process,
+            session_runtimes: input.session_runtimes,
         });
         Arc::new(Self {
             host,

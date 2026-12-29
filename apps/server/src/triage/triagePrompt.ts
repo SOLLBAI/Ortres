@@ -78,8 +78,8 @@ different code depending on it:
 Then work from evidence, not assumption. In rough order of value:
 
 - The trace file (\`server.trace.ndjson\`) around the time of the problem, plus the
-  server log, service log or desktop backend logs from the context file if they
-  exist. Recent failures usually leave a trail here.
+  service log or desktop backend logs from the context file if they exist. Recent
+  failures usually leave a trail here.
 - The provider event log, for problems with claude/codex/cursor sessions.
 - The SQLite database. Read it freely, but only write when a write is necessary
   to fix the problem the user described, and get their explicit permission
@@ -226,7 +226,6 @@ export interface TriageContextInput {
     readonly dbPath: string;
     readonly settingsPath: string;
     readonly logsDir: string;
-    readonly serverLogPath: string;
     readonly serviceLogPath: string;
     readonly desktopBackendLogGlob: string;
     readonly relayClientLogPath: string;
@@ -312,7 +311,6 @@ ${input.entry.kind === "app" ? IN_APP_SECTION : ""}${input.sourceClone === undef
 - Database (SQLite; write only with the user's explicit permission): ${input.paths.dbPath}
 - Settings: ${input.paths.settingsPath}
 - Logs dir: ${input.paths.logsDir}
-- Server log (ndjson, with one rotated copy \`.1\`; written only when ortresd runs without Node): ${input.paths.serverLogPath}
 - Service log (systemd/launchd service installs only): ${input.paths.serviceLogPath}
 - Desktop backend logs (glob; one file per backend plus rotated copies; written only when a backend crashes or fails to start): ${input.paths.desktopBackendLogGlob}
 - Ortres Connect tunnel log (ndjson; what the server logged about its cloudflared connector, with rotated copies \`.1\` and \`.2\`): ${input.paths.relayClientLogPath}

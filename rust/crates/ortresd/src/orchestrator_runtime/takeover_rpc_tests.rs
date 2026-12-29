@@ -7,6 +7,7 @@ use crate::provider::provider_auth_service::{
     ProviderAuthInstance, ProviderAuthInstances, make_auth_service_before_sessions,
 };
 use ortres_provider::provider_core::server_provider_continuation_requests;
+use ortres_provider::server_acp_session_runtime::acp_session_runtime_layer;
 use ortres_provider::server_mcp_provider_sessions;
 use pretty_assertions::assert_eq;
 use rusqlite::Connection;
@@ -174,6 +175,7 @@ fn alone() -> Alone {
         mcp_sessions: server_mcp_provider_sessions::make(),
         continuation_requests: server_provider_continuation_requests::layer(),
         auth: make_auth_service_before_sessions(Arc::new(NoAccounts)),
+        session_runtimes: Arc::new(acp_session_runtime_layer),
     }
 }
 

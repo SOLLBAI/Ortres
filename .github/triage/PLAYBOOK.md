@@ -74,8 +74,8 @@ different code depending on it:
 Then work from evidence, not assumption. In rough order of value:
 
 - The trace file (`server.trace.ndjson`) around the time of the problem, plus the
-  server log, service log or desktop backend logs from the context file if they
-  exist. Recent failures usually leave a trail here.
+  service log or desktop backend logs from the context file if they exist. Recent
+  failures usually leave a trail here.
 - The provider event log, for problems with claude/codex/cursor sessions.
 - The SQLite database. Read it freely, but only write when a write is necessary
   to fix the problem the user described, and get their explicit permission

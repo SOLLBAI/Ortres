@@ -9,7 +9,29 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use ortres_protocol::frame::decode_frame;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
+
+/// Whether a line of this kind is a step of the conversation, not a note about it.
+pub(super) fn is_entry_kind(kind: &Value) -> bool {
+    let known = ["user", "assistant", "system", "attachment", "progress"];
+    kind.as_str().is_some_and(|kind| known.contains(&kind))
+}
+
+/// The steps in the file, in its order.
+pub(super) fn read_entries(path: &Path) -> io::Result<Vec<Value>> {
+    let mut entries = Vec::new();
+    for line in BufReader::new(File::open(path)?).split(b'\n') {
+        let line = line?;
+        let line = String::from_utf8_lossy(&line);
+        if !line.starts_with('{') {
+            continue;
+        }
+        // Claude Code can cut text inside an emoji, which only this decoder accepts.
+        let decoded = decode_frame(&line).ok().and_then(|mut values| values.pop());
+        entries.extend(decoded.filter(|value| is_entry_kind(&value["type"])));
+    }
+    Ok(entries)
+}
 
 struct Entry {
     uuid: String,
@@ -63,25 +85,14 @@ struct Transcript {
 impl Transcript {
     fn read(path: &Path) -> io::Result<Self> {
         let mut transcript = Self::default();
-        for line in BufReader::new(File::open(path)?).split(b'\n') {
-            transcript.add(&String::from_utf8_lossy(&line?));
+        for value in read_entries(path)? {
+            transcript.add(value);
         }
         Ok(transcript)
     }
 
-    fn add(&mut self, line: &str) {
-        // Claude Code can cut text inside an emoji, which only this decoder accepts.
-        let decoded = Some(line)
-            .filter(|line| line.starts_with('{'))
-            .and_then(|line| decode_frame(line).ok()?.pop());
-        let Some(value) = decoded else {
-            return;
-        };
-        let known = ["user", "assistant", "system", "attachment", "progress"];
-        let is_known = value["type"]
-            .as_str()
-            .is_some_and(|kind| known.contains(&kind));
-        let Some(uuid) = value["uuid"].as_str().filter(|_| is_known) else {
+    fn add(&mut self, value: Value) {
+        let Some(uuid) = value["uuid"].as_str() else {
             return;
         };
         let entry = Entry {
@@ -237,13 +248,13 @@ impl Transcript {
             .collect::<Vec<_>>();
         shown
             .into_iter()
-            .map(|index| message(self.entries[index].value.take()))
+            .map(|index| message(self.entries[index].value.take(), None, None))
             .collect()
     }
 }
 
-/// `SessionMessage`.
-fn message(mut entry: Value) -> Value {
+/// `SessionMessage`. `call` and `parent` started the subagent that it is from.
+pub(super) fn message(mut entry: Value, call: Option<&str>, parent: Option<&str>) -> Value {
     let mut message = Map::new();
     for (name, from) in [
         ("type", "type"),
@@ -255,8 +266,11 @@ fn message(mut entry: Value) -> Value {
             message.insert(name.to_owned(), value.take());
         }
     }
-    message.insert("parent_tool_use_id".to_owned(), Value::Null);
-    message.insert("parent_agent_id".to_owned(), Value::Null);
+    message.insert("parent_tool_use_id".to_owned(), json!(call));
+    message.insert("parent_agent_id".to_owned(), json!(parent));
+    if entry["isMeta"] == true {
+        message.insert("is_meta".to_owned(), json!(true));
+    }
     if let Some(timestamp) = entry.get_mut("timestamp") {
         message.insert("timestamp".to_owned(), timestamp.take());
     }
@@ -277,7 +291,7 @@ pub(super) fn project_folder(dir: &str) -> String {
 
 /// The file of the session in the folder of `dir`, else its newest copy in any folder: the SDK
 /// also looks in the other worktrees of a repository.
-fn find(config_dir: &Path, session_id: &str, dir: Option<&str>) -> Option<PathBuf> {
+pub(super) fn find(config_dir: &Path, session_id: &str, dir: Option<&str>) -> Option<PathBuf> {
     let projects = config_dir.join("projects");
     let name = format!("{session_id}.jsonl");
     let own = dir.map(|dir| projects.join(project_folder(dir)).join(&name));
@@ -294,14 +308,24 @@ fn find(config_dir: &Path, session_id: &str, dir: Option<&str>) -> Option<PathBu
         })
 }
 
+/// Anything else could name a file outside the folder.
+pub(super) fn is_session_id(id: &str) -> bool {
+    id.len() == 36 && uuid::Uuid::try_parse(id).is_ok()
+}
+
+pub(super) fn last_message_id(path: &Path) -> Option<String> {
+    let messages = Transcript::read(path).ok()?.into_messages();
+    messages.last()?["uuid"].as_str().map(str::to_owned)
+}
+
 pub(super) fn messages(
     config_dir: &Path,
     session_id: &str,
     dir: Option<&str>,
 ) -> io::Result<Vec<Value>> {
-    // Anything else could name a file outside the folder.
-    let is_id = session_id.len() == 36 && uuid::Uuid::try_parse(session_id).is_ok();
-    let path = is_id.then(|| find(config_dir, session_id, dir)).flatten();
+    let path = is_session_id(session_id)
+        .then(|| find(config_dir, session_id, dir))
+        .flatten();
     match path {
         Some(path) => Ok(Transcript::read(&path)?.into_messages()),
         None => Ok(Vec::new()),

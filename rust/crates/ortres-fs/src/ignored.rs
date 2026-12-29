@@ -28,7 +28,7 @@ pub const GIT_ARGS: &[&str] = &[
 ];
 
 /// `normalizeWorkspaceRoot` when it succeeds: an existing directory. Each of its
-/// errors, and a root that does not resolve to `C:\...` or `/...`, is `None`.
+/// errors, and a root that `is_plain_root` refuses, is `None`.
 pub fn workspace_root(cwd: &str, home: &str) -> Option<String> {
     let expanded = expand_home_path(cwd, home);
     if !is_plain_root(&expanded) {
