@@ -190,8 +190,8 @@ impl Definition for Def {
         &self.name
     }
 
-    fn version(&self) -> i64 {
-        self.version
+    fn version(&self) -> f64 {
+        self.version as f64
     }
 }
 

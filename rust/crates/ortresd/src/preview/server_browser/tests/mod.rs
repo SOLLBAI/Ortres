@@ -33,8 +33,10 @@ use crate::preview::manager::{
 };
 use crate::preview_agent_activity::PreviewAgentActivity;
 
+use crate::preview::reported_profiles::{
+    BrowserProfile, BrowserProfileKind, PreviewReportProfilesInput,
+};
 use fakes::*;
-use take_session_copies::{BrowserProfile, BrowserProfileKind, PreviewReportProfilesInput};
 
 const THREAD: &str = "browser-test-thread";
 const ENVIRONMENT: &str = "browser-test-environment";

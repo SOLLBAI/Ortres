@@ -1,0 +1,9 @@
+[
+  {"name": "normal", "method": "preview.clearProfile", "payload": {"profileId": "profile-work"}},
+  {"name": "no-data", "method": "preview.clearProfile", "payload": {"profileId": "profile-never-used"}},
+  {"name": "incognito", "method": "preview.clearProfile", "payload": {"profileId": "incognito"}},
+  {"name": "path-like", "method": "preview.clearProfile", "payload": {"profileId": ".."}},
+  {"name": "refused.blank", "method": "preview.clearProfile", "payload": {"profileId": "  "}},
+  {"name": "refused.control", "method": "preview.clearProfile", "payload": {"profileId": "a\u0000b"}},
+  {"name": "refused.too-long", "method": "preview.clearProfile", "payload": {"profileId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
+]

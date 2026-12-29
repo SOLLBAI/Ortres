@@ -80,7 +80,7 @@ fn run(run_id: &str, workflow: &str, key: &str) -> RunStarted {
     RunStarted {
         run_id: run_id.to_owned(),
         workflow: workflow.to_owned(),
-        version: 1,
+        version: 1.0,
         engine_tag: format!("{workflow}@1"),
         idempotency_key: key.to_owned(),
         input: json!({}),
@@ -226,7 +226,7 @@ async fn a_run_still_waits_while_one_of_the_things_it_started_side_by_side_is_ou
 #[tokio::test]
 async fn a_key_is_taken_by_the_first_run_started_under_it_whatever_its_version() {
     let Fixture { store, .. } = Fixture::new();
-    for version in [1, 2] {
+    for version in [1.0, 2.0] {
         store
             .run_started(&RunStarted {
                 version,

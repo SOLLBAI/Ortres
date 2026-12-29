@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use futures::FutureExt;
 use futures::future::BoxFuture;
-use ortres_orchestration::run_output::rejection_text;
 use ortres_provider::provider_failure::encode_uri_component;
 use serde_json::{Value, json};
 
@@ -59,12 +58,9 @@ impl Core {
     }
 
     /// Whether a wait for `value` takes it, or what it does not fit.
-    fn fits(&self, wait: &WaitRow, value_json: &str) -> Done<Result<(), String>> {
+    async fn fits(&self, wait: &WaitRow, value_json: &str) -> Done<Result<(), String>> {
         let schema = json_value(&wait.schema_json)?;
-        let checked = self.schemas.check_output(&schema, value_json);
-        Ok(checked
-            .map(|_| ())
-            .map_err(|rejection| rejection_text(&rejection)))
+        Ok(self.schemas.check(schema, value_json.to_owned()).await)
     }
 
     pub(super) async fn signal(
@@ -82,7 +78,7 @@ impl Core {
         let woke = json!({ "expired": false, "value": value });
         // One signal per wait: a wait another signal took first sends this one to the next.
         while let Some(wait) = self.store.wait_at(&address).await? {
-            if let Err(rejected) = self.fits(&wait, &value_json)? {
+            if let Err(rejected) = self.fits(&wait, &value_json).await? {
                 return Err(Fault::input(format!(
                     "The value does not fit what {} waits for. {rejected}",
                     wait.name
@@ -122,7 +118,7 @@ impl Core {
                 return Ok(SignalOutcome::Buffered);
             };
             // Kept for a wait it fits; this one, the oldest on the channel, is not it.
-            if self.fits(&late, &value_json)?.is_err() {
+            if self.fits(&late, &value_json).await?.is_err() {
                 return Ok(SignalOutcome::Buffered);
             }
             let delivered = (self.store).mail_deliver(id, &late.run_id, &late.name, &woke);
@@ -172,7 +168,7 @@ impl Core {
         let waits = (self.store).waits_on(&address.channel, address.workflow.as_deref());
         for wait in waits.await? {
             // A wait this value does not fit was not waiting for it; the others are still woken.
-            if self.fits(&wait, &value_json)?.is_err() {
+            if self.fits(&wait, &value_json).await?.is_err() {
                 continue;
             }
             let woke = json!({ "expired": false, "value": value });

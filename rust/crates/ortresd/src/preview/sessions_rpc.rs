@@ -2,6 +2,8 @@
 //! `subscribePreviewEvents`), and `internal.preview.*`, with which Node's `PreviewManager` reaches
 //! them (apps/server/src/ortresd/OrtresdPreviews.ts).
 //!
+//! `preview.reportProfiles` and `preview.clearProfile` are in `profiles_rpc`.
+//!
 //! ortresd alone holds the sessions. The browser that draws the server's tabs still runs in Node:
 //! it follows the events, reports its pages' status here, and unloads a page before its session goes.
 
@@ -20,6 +22,7 @@ use super::manager::{
     PreviewFileDownload, PreviewListInput, PreviewManager, PreviewNavStatus, PreviewOpenInput,
     PreviewReportStatusInput, PreviewResizeInput, PreviewSessionSnapshot, PreviewViewportSetting,
 };
+use super::profiles_rpc;
 use crate::methods::{HandBack, hand_back_because, is_untrimmed, require_scope};
 use crate::node_calls::NodeCalls;
 
@@ -352,13 +355,18 @@ fn read(tag: &str, payload: &Value) -> Option<Call> {
 
 /// Whether ortresd answers this client method.
 pub fn handles(tag: &str) -> bool {
-    tag == SUBSCRIBE_EVENTS || CLIENT_UNARY.iter().any(|(method, _)| *method == tag)
+    tag == SUBSCRIBE_EVENTS
+        || profiles_rpc::handles(tag)
+        || CLIENT_UNARY.iter().any(|(method, _)| *method == tag)
 }
 
 /// Node answers what this refuses, and reaches the same sessions for it.
 pub fn is_valid_input(tag: &str, payload: &Value) -> bool {
     if tag == SUBSCRIBE_EVENTS {
         return payload.is_object();
+    }
+    if profiles_rpc::handles(tag) {
+        return profiles_rpc::is_valid_input(tag, payload);
     }
     handles(tag) && read(tag, payload).is_some()
 }
@@ -452,8 +460,9 @@ fn client_routes_with(
 }
 
 /// The methods of one client connection, for a session with `scopes`.
-pub fn client_routes(router: Router, scopes: &Arc<Vec<String>>) -> Router {
-    client_routes_with(router, scopes, sessions)
+pub fn client_routes(router: Router, scopes: &Arc<Vec<String>>, node: &Arc<NodeCalls>) -> Router {
+    let router = client_routes_with(router, scopes, sessions);
+    profiles_rpc::client_routes(router, scopes, Arc::clone(node))
 }
 
 fn node_routes_with(
@@ -481,7 +490,7 @@ fn node_routes_with(
 
 /// The internal methods of Node's `PreviewManager`.
 pub fn node_routes(router: Router) -> Router {
-    node_routes_with(router, sessions)
+    profiles_rpc::node_routes(node_routes_with(router, sessions))
 }
 
 #[cfg(test)]

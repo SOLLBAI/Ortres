@@ -108,6 +108,16 @@ const parsed = (value) => {
   }
 };
 
+/** The stored workflow values, parsed, in key order. */
+export function workflowStore(home) {
+  return withDatabase(home, (database) =>
+    database
+      .prepare("SELECT key, value_json FROM workflow_store ORDER BY key")
+      .all()
+      .map(({ key, value_json: value }) => ({ key, value: parsed(value) })),
+  );
+}
+
 /** The rows of the threads and projects `owners`, as `{ kind, value }`, events in their order. */
 export function readRows(home, owners) {
   const rows = withDatabase(home, (database) =>
