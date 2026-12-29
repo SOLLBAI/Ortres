@@ -814,7 +814,6 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
 ).merge(
   OrtresdAcpRegistryRpcs,
   OrtresdResourceRpcs,
-  OrtresdDevicesRpcs,
   OrtresdInferenceRpcs,
   OrtresdSecretsRpcs,
   OrtresdUsageLimitsRpcs,
@@ -866,8 +865,11 @@ export const OrtresdInternalConfig = Config.all({
   secret: Config.Redacted("ORTRES_SIDECAR_SECRET"),
 }).pipe(Config.option);
 
-/** All that ortresd serves here. `toLayer` of the two groups in one is too much for TypeScript. */
-export class OrtresdServedRpcs extends OrtresdInternalRpcs.merge(OrtresdThreadsRpcs) {}
+/** All that ortresd serves here. `toLayer` of the groups in one is too much for TypeScript. */
+export class OrtresdServedRpcs extends OrtresdInternalRpcs.merge(
+  OrtresdThreadsRpcs,
+  OrtresdDevicesRpcs,
+) {}
 
 const makeClient = RpcClient.make(OrtresdInternalRpcs);
 
@@ -878,11 +880,19 @@ export class OrtresdInternal extends Context.Service<
 
 const makeThreadCalls = RpcClient.make(OrtresdThreadsRpcs);
 
-/** The other half of the client in `OrtresdInternal`. */
+/** Another part of the client in `OrtresdInternal`. */
 export class OrtresdThreadCalls extends Context.Service<
   OrtresdThreadCalls,
   Effect.Success<typeof makeThreadCalls>
 >()("ortres/ortresd/OrtresdInternal/OrtresdThreadCalls") {}
+
+const makeDeviceCalls = RpcClient.make(OrtresdDevicesRpcs);
+
+/** Another part of the client in `OrtresdInternal`. */
+export class OrtresdDeviceCalls extends Context.Service<
+  OrtresdDeviceCalls,
+  Effect.Success<typeof makeDeviceCalls>
+>()("ortres/ortresd/OrtresdInternal/OrtresdDeviceCalls") {}
 
 /** Same header as ortresd's forwarded requests (see `isSidecarRequest`). */
 const SIDECAR_HEADER = "x-ortres-sidecar";
@@ -961,7 +971,10 @@ export const layer = (options: {
         }),
         Effect.forkScoped,
       );
-      return Context.make(OrtresdInternal, client).pipe(Context.add(OrtresdThreadCalls, client));
+      return Context.make(OrtresdInternal, client).pipe(
+        Context.add(OrtresdThreadCalls, client),
+        Context.add(OrtresdDeviceCalls, client),
+      );
     }),
   ).pipe(
     Layer.provide(Layer.effect(RpcClient.Protocol, RpcClient.makeProtocolSocket())),
@@ -986,7 +999,7 @@ export const layerFromConfig = Layer.unwrap(
       onNone: () =>
         Layer.effectContext(
           Effect.die("ortresd did not start this server") as Effect.Effect<
-            Context.Context<OrtresdInternal | OrtresdThreadCalls>
+            Context.Context<OrtresdInternal | OrtresdThreadCalls | OrtresdDeviceCalls>
           >,
         ),
       onSome: layer,

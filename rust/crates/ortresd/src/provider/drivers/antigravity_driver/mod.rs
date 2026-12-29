@@ -12,7 +12,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use futures::FutureExt as _;
-use futures::future::BoxFuture;
+use futures::future::{BoxFuture, ready};
 use futures::stream::BoxStream;
 use ortres_provider::acp_session_config::AcpSessionModeState;
 use ortres_provider::provider_acp::server_adapter::acp_driver_services::AcpDriverServices;
@@ -20,7 +20,9 @@ use ortres_provider::provider_acp::server_adapter::acp_runtime::{
     AcpNotificationHandler, AcpPromptOptions, AcpRequestHandler, AcpRuntime, AcpRuntimeRef,
     AcpSessionActivationOptions, AcpSessionRuntimeEvent, AcpSetConfigOptionOptions,
 };
-use ortres_provider::provider_acp::server_adapter::acp_session_runtime_options::AcpSessionRuntimeOptions;
+use ortres_provider::provider_acp::server_adapter::acp_session_runtime_options::{
+    AcpSessionRuntimeLayer, AcpSessionRuntimeOptions,
+};
 use ortres_provider::provider_acp::server_adapter::acp_session_scope::AcpScope;
 use ortres_provider::provider_acp::server_adapter::{AcpCallback, AcpClientInfo};
 use ortres_provider::provider_acp_registry::server_acp_registry_support::with_cline_thinking::AcpSpawnInput;
@@ -56,7 +58,6 @@ use crate::provider::antigravity_adapter_v2::{
 use crate::provider::antigravity_installation::{
     AntigravityExecutable, AntigravityInstallationService, AntigravitySource,
 };
-use crate::provider::antigravity_provider::AntigravityProvider;
 use crate::provider::antigravity_usage_limits::{
     AntigravityUsageCommand, AntigravityUsageCommandOutput, AntigravityUsageProbeError,
 };
@@ -154,6 +155,24 @@ pub struct AntigravityDriverEnv {
     pub branch_names: Arc<dyn BranchNames>,
     /// Closes the instances that `ProviderDriver.create`, which gets no scope, has made.
     pub scope: Scope,
+}
+
+/// Finds the installations, which ortresd may still be taking over; `None` when it cannot.
+pub(crate) type InstallationSource = Arc<
+    dyn Fn() -> BoxFuture<'static, Option<Arc<dyn AntigravityInstallationService>>> + Send + Sync,
+>;
+
+pub(crate) fn installed(
+    installation: Arc<dyn AntigravityInstallationService>,
+) -> InstallationSource {
+    Arc::new(move || ready(Some(Arc::clone(&installation))).boxed())
+}
+
+/// What a launch reads, of the instance or of a sign-in alone.
+pub(crate) struct AntigravityLaunchServices {
+    pub(crate) installation: InstallationSource,
+    pub(crate) profile: AntigravityProfileServices,
+    pub(crate) session_runtime: AcpSessionRuntimeLayer,
 }
 
 /// The profile services of this process. `ortresd` is no Node, so Node comes from PATH, as it does
@@ -291,7 +310,7 @@ pub(crate) struct PreparedSpawn {
 
 /// What launching a runtime of the instance reads.
 pub(crate) struct AntigravityLaunch {
-    pub(crate) env: AntigravityDriverEnv,
+    pub(crate) services: AntigravityLaunchServices,
     pub(crate) instance_id: String,
     pub(crate) settings: AntigravityDriverSettings,
     pub(crate) auth: AntigravityAuthConfig,
@@ -341,9 +360,11 @@ impl AntigravityLaunch {
         if let Some(issue) = self.auth_config_issue {
             return Err(setup("configure", issue.to_owned()));
         }
-        let lease = self
-            .env
-            .installation
+        let installation = (self.services.installation)().await.ok_or_else(|| {
+            let detail = "Could not read provider installation settings.";
+            setup("resolve", detail.to_owned())
+        })?;
+        let lease = installation
             .acquire(
                 Some(&self.settings.binary_path),
                 Some(&self.process_environment),
@@ -361,7 +382,7 @@ impl AntigravityLaunch {
                 temp_directory: Some(self.directories.runtime_temp.clone()),
                 ..PrepareAntigravityProfileInput::default()
             },
-            &self.env.profile,
+            &self.services.profile,
         )
         .await
         .map_err(|error| {
@@ -427,7 +448,8 @@ pub(crate) enum RuntimeRequest {
 #[derive(Clone)]
 pub(crate) struct RuntimeFactory {
     pub(crate) launch: Arc<AntigravityLaunch>,
-    pub(crate) provider: Arc<AntigravityProvider>,
+    /// `provider.onAuthRequired`.
+    pub(crate) on_auth_required: Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>,
 }
 
 impl RuntimeFactory {
@@ -485,7 +507,7 @@ impl RuntimeFactory {
                 }
             }
         };
-        let inner = make_antigravity_acp_runtime(&launch.env.acp.session_runtime, input)
+        let inner = make_antigravity_acp_runtime(&launch.services.session_runtime, input)
             .await
             .map_err(AntigravityRuntimeError::Acp)?;
         let disposed = Arc::clone(&inner);
@@ -524,23 +546,29 @@ impl StartCheck {
             .pointer("/agentInfo/version")
             .and_then(Value::as_str)
             .filter(|version| !version.is_empty());
-        let refused = version.and_then(|version| {
-            let action = if self.executable.source == AntigravitySource::Managed {
-                "Update it in Antigravity setup".to_owned()
-            } else {
-                format!(
-                    "Update the Antigravity executable at {}",
-                    self.executable.executable_path
+        let installation = match version {
+            Some(_) => (launch.services.installation)().await,
+            None => None,
+        };
+        let refused = version
+            .zip(installation)
+            .and_then(|(version, installation)| {
+                let action = if self.executable.source == AntigravitySource::Managed {
+                    "Update it in Antigravity setup".to_owned()
+                } else {
+                    format!(
+                        "Update the Antigravity executable at {}",
+                        self.executable.executable_path
+                    )
+                };
+                broken_runtime_error(
+                    &launch.instance_id,
+                    "Antigravity",
+                    version,
+                    installation.compatibility(version).as_ref(),
+                    Some(&action),
                 )
-            };
-            broken_runtime_error(
-                &launch.instance_id,
-                "Antigravity",
-                version,
-                launch.env.installation.compatibility(version).as_ref(),
-                Some(&action),
-            )
-        });
+            });
         if let Some(refused) = refused {
             return Err(refused_by_setup(&refused.operation, &refused.detail));
         }
@@ -553,7 +581,7 @@ impl StartCheck {
             && !self.signs_in
             && is_antigravity_sign_in_required_error(&error_surface(cause))
         {
-            self.factory.provider.on_auth_required().await;
+            (self.factory.on_auth_required)().await;
         }
         started
     }
