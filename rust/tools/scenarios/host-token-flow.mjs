@@ -69,6 +69,19 @@ async function startBitbucket() {
   };
 }
 
+/**
+ * ortresd keeps the cause of a host's error as text, so the cause of that cause is not compared.
+ * The recorded cases of `sourceControl.*` leave it out as well.
+ */
+const comparable = (answer) =>
+  JSON.parse(
+    JSON.stringify(answer, (key, value) =>
+      key === "cause" && value?.name === "SourceControlProviderError"
+        ? { name: value.name, message: value.message }
+        : value,
+    ),
+  );
+
 const METHODS = ["server.discoverSourceControl", "sourceControl.lookupRepository"];
 
 export const hostTokenFlow = {
@@ -127,8 +140,8 @@ export const hostTokenFlow = {
         const found = discovery.sourceControlProviders.find(({ kind }) => kind === "bitbucket");
         record(`${step}: discover`, found);
         const answer = await lookup("project");
-        record(`${step}: look up`, answer);
-        record(`${step}: a repository that is not there`, await lookup("missing"));
+        record(`${step}: look up`, comparable(answer));
+        record(`${step}: a repository that is not there`, comparable(await lookup("missing")));
         const sent = [...new Set(bitbucket.asked.map(({ authorization }) => authorization))];
         record(`${step}: tokens sent`, sent);
         return {
