@@ -53,21 +53,10 @@ async function until(what, read) {
   }
 }
 
-/** How often each tool reached Node, as `noteNodeCalls` had it written down. */
-function ranInNode(file) {
-  const counts = {};
-  const lines = NodeFS.existsSync(file) ? NodeFS.readFileSync(file, "utf8").split("\n") : [];
-  for (const line of lines.filter(Boolean)) {
-    const name = line.slice(line.lastIndexOf(" ") + 1);
-    counts[name] = (counts[name] ?? 0) + 1;
-  }
-  return counts;
-}
-
 /**
  * The thread, delegation, queue, worktree and project tools of `/mcp`, called as a running agent,
  * as one with narrower modes and as outside clients, with what they wrote read back. ortresd
- * answers most of them itself; a witness in Node says which calls reached Node all the same.
+ * answers most of them itself; a witness in Node says call by call which ones reached Node.
  */
 export const mcpThreadToolsFlow = {
   name: "mcp-thread-tools",
@@ -113,22 +102,50 @@ export const mcpThreadToolsFlow = {
     const rpc = async (method, payload) =>
       unwrapExit(await client.request(method, payload), method);
     const mask = createPathMask([["TMP", server.tmp]]);
-    /** Calls per tool: all of them, and those ortresd has to leave to Node. */
-    const made = {};
-    const left = {};
+    /** The calls that did not go where they should. */
+    const misplaced = [];
+    // Node answers everything when it is the server, and when ortresd did not take the threads over.
+    const takenOver = server.backend !== "node" && taken;
     let requests = 0;
 
-    /** One `tools/call`. `node`: ortresd leaves it to Node. */
-    const ask = async (who, name, args, { node = false, as } = {}) => {
-      made[name] = (made[name] ?? 0) + 1;
-      if (node) left[name] = (left[name] ?? 0) + 1;
+    /**
+     * One `tools/call`. `node`: ortresd leaves it to Node, or `"either"`. `eitherTransfer`: the
+     * record leaves out `resultContextTransferId`, which the answer may or may not have yet.
+     */
+    const ask = async (who, name, args, { node = false, as, eitherTransfer = false } = {}) => {
       const id = ++requests;
       const answer = await who.session.post(call(id, name, args));
+      const reached =
+        NodeFS.existsSync(files.inNode) &&
+        NodeFS.readFileSync(files.inNode, "utf8").includes(`${who.session.id} ${id} `);
+      if (node !== "either" && reached !== (takenOver ? node : true)) {
+        misplaced.push(`${as ?? name} (${who.name}): answered by ${reached ? "Node" : "ortresd"}`);
+      }
       const body = answer.body.startsWith("{") ? JSON.parse(answer.body) : undefined;
       const result = body?.result ?? body?.error ?? answer.body;
-      if (as !== undefined) record(`${as} (${who.name})`, even({ status: answer.status, result }));
+      if (as !== undefined) {
+        let recorded = JSON.stringify({ status: answer.status, result });
+        if (eitherTransfer) {
+          // In the structured content and, escaped, in the text.
+          recorded = recorded.replace(
+            /(\\?"resultContextTransferId\\?":)\\?"context-transfer:[^"\\]*\\?"/gu,
+            "$1null",
+          );
+        }
+        record(`${as} (${who.name})`, even(JSON.parse(recorded)));
+      }
       return result.structuredContent;
     };
+    /**
+     * Waits until the caller's task has its result, which is written together with its transfer. A
+     * run ends a few milliseconds earlier, so a read in between has the status and no transfer.
+     */
+    const resultWritten = (threadId, taskId) =>
+      until(`the result of ${taskId}`, async () =>
+        (await getProjection(client, threadId)).subagents.some(
+          (task) => task.id === taskId && task.result !== null,
+        ),
+      );
     const stored = async (threadId) => {
       const { thread } = await getProjection(client, threadId);
       const { updatedAt: _, ...rest } = thread;
@@ -161,7 +178,6 @@ export const mcpThreadToolsFlow = {
       return threadId;
     };
 
-    let counts;
     try {
       const workspace = makeGitRepository(NodePath.join(server.tmp, "workspace-tools"));
       await createProject(client, ids, workspace, "MCP tools");
@@ -179,12 +195,14 @@ export const mcpThreadToolsFlow = {
       const clients = [full, readOnly];
 
       // orchestrator_capabilities
-      await ask(agent, "orchestrator_capabilities", {}, { as: "capabilities" });
+      // What a folder that nobody scanned adds only Node can list, so ortresd hands these over
+      // while the caller's folder has no snapshot. The outside clients below have no folder.
+      await ask(agent, "orchestrator_capabilities", {}, { node: "either", as: "capabilities" });
       await ask(
         agent,
         "orchestrator_capabilities",
         { search: "multi" },
-        { as: "capabilities.search" },
+        { node: "either", as: "capabilities.search" },
       );
       for (const who of clients) {
         await ask(who, "orchestrator_capabilities", {}, { as: "capabilities" });
@@ -224,7 +242,8 @@ export const mcpThreadToolsFlow = {
         agent,
         "create_threads",
         { threads: [{ title: "Unknown", target: { providerInstanceId: "nobody" } }] },
-        { as: "create_threads.unknownProvider" },
+        // ortresd cannot scan a folder, so a refusal that a scan could overturn is Node's.
+        { node: true, as: "create_threads.unknownProvider" },
       );
       await ask(
         agent,
@@ -443,8 +462,10 @@ export const mcpThreadToolsFlow = {
           timeoutMs: 30_000,
           clientRequestId: "quick",
         },
-        { as: "delegate.wait" },
+        // The wait ends with the run, which the result and its transfer may or may not follow.
+        { as: "delegate.wait", eitherTransfer: true },
       );
+      await resultWritten(own, done.taskId);
       await ask(agent, "task_status", { taskId: done.taskId }, { as: "task_status.done" });
       const slow = await ask(
         agent,
@@ -461,6 +482,7 @@ export const mcpThreadToolsFlow = {
         { as: "task_cancel" },
       );
       await waitForRun(client, slow.childThreadId, 1);
+      await resultWritten(own, slow.taskId);
       await ask(agent, "task_status", { taskId: slow.taskId }, { as: "task_status.cancelled" });
       await ask(agent, "task_cancel", { taskId: done.taskId }, { as: "task_cancel.done" });
       for (const who of clients) {
@@ -474,7 +496,7 @@ export const mcpThreadToolsFlow = {
         agent,
         "delegate_task",
         { task: "No", target: { providerInstanceId: "nobody" } },
-        { as: "delegate.unknownProvider" },
+        { node: true, as: "delegate.unknownProvider" },
       );
       await ask(
         agent,
@@ -739,7 +761,8 @@ export const mcpThreadToolsFlow = {
         clientRequestId: "launch",
       };
       await ask(readOnly, "t3_thread_launch", launch, { as: "launch" });
-      const launched = await ask(agent, "t3_thread_launch", launch, { as: "launch" });
+      // A new launch that names a model is Node's: ortresd does not check the model.
+      const launched = await ask(agent, "t3_thread_launch", launch, { node: true, as: "launch" });
       await waitForRun(client, launched.threadId, 1);
       record("launch.stored", await stored(launched.threadId));
       const idleLaunch = await ask(
@@ -794,7 +817,7 @@ export const mcpThreadToolsFlow = {
             required: ["done"],
           },
         },
-        { as: "launch.narrow" },
+        { node: true, as: "launch.narrow" },
       );
       const narrow = await arrived("narrow");
       await ask(
@@ -908,18 +931,12 @@ export const mcpThreadToolsFlow = {
       record("request.ping", (await agent.session.post(request(++requests, "ping"))).status);
     } finally {
       NodeFS.writeFileSync(files.release, "");
-      counts = ranInNode(files.inNode);
       await server.stop();
     }
-    const expected = server.backend === "node" || !taken ? made : left;
-    const unexpected = Object.keys(made)
-      .sort()
-      .filter((name) => (counts[name] ?? 0) !== (expected[name] ?? 0))
-      .map((name) => `${name}: ${counts[name] ?? 0} in Node, not ${expected[name] ?? 0}`);
     // Were the witness to see nothing, ortresd would seem to have answered everything.
-    if (server.backend === "node" && unexpected.length > 0) {
-      throw new Error(`The witness missed calls: ${unexpected.join("; ")}`);
+    if (server.backend === "node" && misplaced.length > 0) {
+      throw new Error(`The witness missed calls: ${misplaced.join("; ")}`);
     }
-    record("calls that ran in the wrong server", unexpected);
+    record("calls that ran in the wrong server", misplaced);
   },
 };
