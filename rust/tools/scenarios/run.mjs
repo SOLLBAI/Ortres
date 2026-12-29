@@ -12,6 +12,7 @@ import { codexFlow, codexLimitFlow } from "./codex-flow.mjs";
 import { flows as sharedFlows } from "./flows.mjs";
 import { forwardedFlows } from "./forwarded-flows.mjs";
 import { historyImportFlow } from "./history-import-flow.mjs";
+import { mcpHtmlToolsFlow } from "./mcp-html-tools-flow.mjs";
 import { previewProfilesFlow } from "./preview-profiles-flow.mjs";
 import {
   createNormalizer,
@@ -72,6 +73,7 @@ const flows = [
   desktopUpdateFlow,
   ...forwardedFlows,
   historyImportFlow,
+  mcpHtmlToolsFlow,
   previewProfilesFlow,
   hostTokenFlow,
   ...threadFlows,

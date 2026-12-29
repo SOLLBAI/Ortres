@@ -106,6 +106,8 @@ describe("publicProxy", () => {
         ipv4Target("127.0.0.1", 80),
         ipv4Target("10.1.2.3", 80),
         ipv4Target("169.254.169.254", 80),
+        ipv4Target("168.63.129.16", 80),
+        ipv6Target("fec0::1", 80),
         ipv4Target("198.18.0.1", 80),
         domainTarget("localhost", 80),
         ipv6Target("64:ff9b::7f00:1", 80),

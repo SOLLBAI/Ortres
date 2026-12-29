@@ -2,8 +2,9 @@
 
 use super::tool_handler::ToolHandler;
 use super::toolkits::{
-    attachment, device, environment, issues, message, orchestrator, preview, preview_controls,
-    project, pull_requests, tasks, team, theme, thread, tool_search, workflow, worktree,
+    attachment, device, environment, html, issues, message, orchestrator, preview,
+    preview_controls, project, pull_requests, tasks, team, theme, thread, tool_search, workflow,
+    worktree,
 };
 
 pub fn handler(tool: &str) -> Option<ToolHandler> {
@@ -11,6 +12,7 @@ pub fn handler(tool: &str) -> Option<ToolHandler> {
         attachment::handlers::handler,
         device::handlers::handler,
         environment::handlers::handler,
+        html::handlers::handler,
         issues::handlers::handler,
         message::handlers::handler,
         orchestrator::handlers::handler,

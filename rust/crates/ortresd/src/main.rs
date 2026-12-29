@@ -82,6 +82,9 @@ mod mcp {
         pub mod environment {
             pub mod handlers;
         }
+        pub mod html {
+            pub mod handlers;
+        }
         pub mod issues {
             pub mod handlers;
         }
@@ -272,6 +275,7 @@ mod guest_share_rpc;
 mod guest_share_service;
 #[path = "guest/guest_view.rs"]
 mod guest_view;
+mod html_render;
 mod http_cors;
 mod ignore_patterns;
 mod image_mime;
@@ -1079,6 +1083,37 @@ async fn attach_to_node() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `HtmlRender.layer`.
+fn html_render(listen: &sidecar::Listen) -> html_render::HtmlRender {
+    let state_dir = std::path::PathBuf::from(&listen.state_dir);
+    let browser = preview::preview_browser::make_preview_browser(
+        preview::preview_browser::PreviewBrowserOptions {
+            base_dir: state_dir.parent().unwrap_or(&state_dir).to_owned(),
+            release: None,
+            wait: None,
+        },
+    );
+    let environment = ortres_shared::host_process::environment()
+        .into_iter()
+        .filter_map(|(name, value)| Some((name, value?)))
+        .collect();
+    html_render::HtmlRender::new(html_render::HtmlRenderInput {
+        attachments_dir: state_dir.join("attachments"),
+        server_dirs: ortres_fs::metadata::ServerDirs {
+            secrets_dir: listen.secrets_dir.clone().into(),
+            mtls_dir: listen.mtls_dir.clone().into(),
+            state_dir,
+        },
+        no_sandbox: preview::preview_browser_host::sandbox_disabled(&environment),
+        installed: Arc::new(move || {
+            let browser = browser.clone();
+            Box::pin(async move { browser.installed().await })
+        }),
+        chrome: Arc::new(html_render::Chrome),
+        proxy_host: Arc::new(html_render::public_proxy::SystemProxyHost),
+    })
+}
+
 /// Everything after Node's listen line: point ortresd's methods at Node's
 /// paths and open the public listeners, which run on `prepared.servers`.
 /// Returns the addresses bound.
@@ -1288,6 +1323,7 @@ async fn serve(
             source_control: source_control.clone(),
             secrets_dir: Some(listen.secrets_dir.clone().into()),
             pull_requests: pull_requests.clone(),
+            html: Some(Arc::new(html_render(listen))),
         },
     ));
     let state = Arc::new(AppState {
