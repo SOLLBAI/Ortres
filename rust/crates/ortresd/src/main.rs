@@ -1206,7 +1206,7 @@ async fn serve(
         },
     ));
     let mcp = mcp::http_server::McpEndpoint::new(mcp::tool_handler::McpHost::new(
-        Arc::clone(vcs.node()),
+        vcs.node(),
         listen.state_dir.clone(),
     ));
     let state = Arc::new(AppState {
@@ -1272,9 +1272,11 @@ async fn serve(
             .servers
             .spawn(axum::serve(listener, app.clone()).into_future());
     }
-    // A listener for private networks takes no IPv6 loopback. Its agents ask Node, as before.
+    // Agents ask Node, as before, where this listens on no loopback address: their tokens stay on
+    // this machine. A listener for private networks takes no IPv6 loopback.
     if let Some(address) = addresses.first()
         && !listen.private_network_only
+        && (address.ip().is_loopback() || address.ip().is_unspecified())
     {
         let origin = net::resolve_local_origin(listen.host.as_deref(), address.port());
         let endpoint = origin + mcp::http_server::PATH;

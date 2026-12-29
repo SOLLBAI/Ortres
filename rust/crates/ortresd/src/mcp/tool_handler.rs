@@ -12,6 +12,10 @@ use crate::mcp_tools::{ListedTool, ToolExposure};
 use crate::node_calls::NodeCalls;
 use crate::orchestrator_runtime::run::{self, RunningThreads};
 
+/// How many calls to Node all requests to `/mcp` share. A client decides how many it sends, and
+/// the threads need Node meanwhile, also to revoke a credential.
+const MAX_NODE_CALLS: usize = 16;
+
 /// What the tools of one server share.
 pub struct McpHost {
     pub node: Arc<NodeCalls>,
@@ -21,9 +25,9 @@ pub struct McpHost {
 }
 
 impl McpHost {
-    pub fn new(node: Arc<NodeCalls>, state_dir: String) -> Self {
+    pub fn new(node: &NodeCalls, state_dir: String) -> Self {
         Self {
-            node,
+            node: node.limited(MAX_NODE_CALLS),
             state_dir,
             exposure: Mutex::default(),
             list_changes: AtomicU64::new(0),

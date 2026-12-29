@@ -151,7 +151,7 @@ impl Door {
         });
         let state_dir = folder.path().to_str().unwrap().to_owned();
         Self {
-            endpoint: McpEndpoint::new(McpHost::new(node, state_dir)),
+            endpoint: McpEndpoint::new(McpHost::new(&node, state_dir)),
             folder,
             held,
         }
@@ -478,6 +478,18 @@ async fn hands_every_other_request_to_node_as_it_came() {
     assert!(!session.post(&[], &progress, &unasked()).await.1);
 }
 
+#[test]
+fn a_repeated_header_is_nodes_to_judge() {
+    let mut headers = HeaderMap::new();
+    for (name, value) in [&PLAIN[..2], &[("content-length", "2")]].concat() {
+        headers.append(name, value.parse().unwrap());
+    }
+    headers.append(VERSION_HEADER, PROTOCOL_VERSION.parse().unwrap());
+    assert!(plain(&headers));
+    headers.append(VERSION_HEADER, "2020-01-01".parse().unwrap());
+    assert!(!plain(&headers));
+}
+
 #[tokio::test]
 async fn an_ended_session_is_nodes_to_refuse() {
     let door = Door::new();
@@ -565,6 +577,17 @@ async fn a_cancelled_or_ended_request_answers_nothing() {
         );
     }
 
+    // Also when Node does not say whose request that was.
+    let unknown = Session {
+        door: &door,
+        bearer: "Bearer not-a-token",
+        id: session.id.clone(),
+    };
+    let message = cancel(json!("wait"));
+    let cancelling = session.post(&[], &message, &node);
+    let (answer, _) = meanwhile(&unknown, json!("wait"), cancelling).await;
+    assert_eq!(answer, recorded("cancelled"));
+
     let end = [(SESSION_HEADER, session.id.as_str())];
     let node = empty(204);
     let ending = door.send(Method::DELETE, &end, "", &node);
@@ -647,7 +670,7 @@ fn records_what_a_threads_tool_did() {
 #[test]
 fn forgets_the_oldest_session_first() {
     let node = Arc::<NodeCalls>::default();
-    let endpoint = McpEndpoint::new(McpHost::new(node, String::new()));
+    let endpoint = McpEndpoint::new(McpHost::new(&node, String::new()));
     for session in 0..=MAX_SESSIONS {
         endpoint.adopt(&session.to_string());
     }
