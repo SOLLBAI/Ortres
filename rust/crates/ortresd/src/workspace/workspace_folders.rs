@@ -609,6 +609,18 @@ pub fn project_folders(
     )
 }
 
+/// `list`, for a project that was read.
+pub(crate) fn listed_folders(
+    file_system: &dyn FolderFileSystem,
+    home_directory: &str,
+    project: &ProjectFolders,
+) -> WorkspaceListFoldersResult {
+    let folders = project_folders(file_system, home_directory, project);
+    WorkspaceListFoldersResult {
+        folders: Probes { file_system }.classify_all(folders),
+    }
+}
+
 /// Whether two tracked lists name the same folders in the same order.
 pub fn same_project_folders(left: &[ProjectTrackedFolder], right: &[ProjectTrackedFolder]) -> bool {
     left.len() == right.len()
@@ -882,13 +894,7 @@ impl WorkspaceFolders {
         async move {
             let project = deps.read_project(project_id).await?;
             deps.walk(WorkspaceFoldersOperation::List, move |file_system, home| {
-                WorkspaceListFoldersResult {
-                    folders: Probes { file_system }.classify_all(project_folders(
-                        file_system,
-                        home,
-                        &project,
-                    )),
-                }
+                listed_folders(file_system, home, &project)
             })
             .await
         }

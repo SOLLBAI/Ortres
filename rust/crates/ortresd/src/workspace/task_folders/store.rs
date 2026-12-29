@@ -65,6 +65,14 @@ fn answered(mut answer: Option<Value>) -> Result<Option<TaskFolder>, TaskFolderE
     serde_json::from_value(folder.take()).map_err(failed)
 }
 
+/// The task folder recorded as one of `candidates`, as [`spellings`] gives them.
+pub(crate) fn find_among(
+    connection: &Connection,
+    candidates: &[String],
+) -> Result<Option<TaskFolder>, TaskFolderError> {
+    answered(task_folder_answer(connection, candidates))
+}
+
 fn put_row(
     connection: &Connection,
     task_folder: &TaskFolder,
@@ -166,7 +174,7 @@ fn ancestors(target: &str) -> impl Iterator<Item = String> {
 }
 
 /// What a folder that holds `target` can be recorded as: its ancestors, as named and as resolved.
-fn spellings(target: &str) -> Vec<String> {
+pub(crate) fn spellings(target: &str) -> Vec<String> {
     let named = path_resolve(&[target]);
     let mut spellings: Vec<String> = ancestors(&named).collect();
     for real in ancestors(&real_location(&named)) {

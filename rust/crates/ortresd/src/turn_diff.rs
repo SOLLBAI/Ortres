@@ -19,6 +19,9 @@
 
 use std::time::Duration;
 
+use ortres_fs::collation::alone;
+use ortres_protocol::Failure;
+use ortres_protocol::message::error_defect;
 use rusqlite::Connection;
 use serde_json::Value;
 
@@ -28,7 +31,7 @@ use crate::checkpoint_diff::{
     repository_diff_range, turn_diff_result, turn_start_args,
 };
 use crate::checkpoint_turn_range::{TurnRange, TurnRangeError, error_json, select_turn_range};
-use crate::methods::is_untrimmed;
+use crate::methods::{HandBack, hand_back_because, is_untrimmed};
 use crate::turn_diff_repositories::{RepositoryScope, nested_scope_paths, repository_diffs};
 
 /// `CHECKPOINT_DIFF_MAX_OUTPUT_BYTES`.
@@ -104,6 +107,18 @@ impl Request {
             ignore_whitespace: payload.get("ignoreWhitespace") != Some(&Value::Bool(false)),
             full_thread: true,
         })
+    }
+
+    /// The failure of a diff that is not read here, whose cause is Git's own in Node.
+    pub fn unread(&self) -> Failure {
+        if !alone() {
+            return hand_back_because(HandBack::Unsupported);
+        }
+        let unread = TurnRangeError::ThreadNotFound;
+        let mut error = error_json(&unread, &self.thread_id, self.full_thread);
+        let message = "Git could not compare the checkpoints of this thread.";
+        error["cause"] = error_defect("Error", message);
+        Failure::Fail(error)
     }
 
     fn empty(&self) -> Value {

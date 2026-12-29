@@ -41,6 +41,13 @@
       "missing": "Install the src CLI and run `src auth login --web`, save a TanStack Source token in Settings, or set SRC_TOKEN on the server.",
       "unauthenticated": "TanStack Source refused the server's credential. Run `src auth login --web` again, or replace the token saved in Settings."
     },
+    "readsPublicHostWithoutCheckout": true,
+    "servesHost": {
+      "bitbucket.org": false,
+      "git.example.test": false,
+      "github.com": false,
+      "source.tanstack.com": true
+    },
     "methods": [
       "changeRequestEvents",
       "comment",

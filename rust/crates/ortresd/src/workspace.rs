@@ -61,6 +61,8 @@ fn resolve_root(root: &str) -> Option<String> {
 }
 
 pub(crate) mod client_bounds;
+pub(crate) mod folder_answers;
+pub(crate) mod folder_failures;
 pub(crate) mod restore_missing_worktree;
 #[cfg(test)]
 mod runtime_policy_task_folder;

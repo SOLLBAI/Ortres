@@ -83,11 +83,19 @@ pub struct Options {
     pub opens_browser: bool,
     /// Of the server log.
     pub log_level: LevelFilter,
+    /// The launcher of the background service started it, and starts it again after it ended.
+    pub is_supervised: bool,
     /// Only from a bootstrap envelope.
     pub desktop_bootstrap: Option<DesktopBootstrap>,
 }
 
 impl Options {
+    /// Whether this server only has to end to be started again. The desktop app does so too, and
+    /// only that gives an envelope.
+    pub fn starts_again(&self) -> bool {
+        self.is_supervised || (self.mode == Mode::Desktop && self.desktop_bootstrap.is_some())
+    }
+
     /// Where a browser on this machine reaches this server.
     pub fn local_origin(&self, port: u16) -> String {
         let origin = resolve_local_origin(self.host.as_deref(), port);
@@ -105,7 +113,10 @@ enum Takes {
     Boolean,
 }
 
-const FLAGS: [(&str, Takes); 17] = [
+/// Not a variable, which every program that the server runs would inherit.
+pub const SUPERVISED: &str = "supervised";
+
+const FLAGS: [(&str, Takes); 18] = [
     ("auto-bootstrap-project-from-cwd", Takes::Boolean),
     ("base-dir", Takes::Text),
     ("bootstrap-fd", Takes::Text),
@@ -119,6 +130,7 @@ const FLAGS: [(&str, Takes); 17] = [
     ("no-browser", Takes::Boolean),
     ("port", Takes::Text),
     ("static-dir", Takes::Text),
+    (SUPERVISED, Takes::Boolean),
     ("tailscale-serve", Takes::Boolean),
     ("tailscale-serve-port", Takes::Text),
     ("tls-ca", Takes::Text),
@@ -357,6 +369,7 @@ impl Given {
             bootstraps_project: bootstraps_project.unwrap_or(false),
             opens_browser: no_browser == Some(false),
             log_level,
+            is_supervised: self.flag(SUPERVISED).and_then(boolean) == Some(true),
             desktop_bootstrap: envelope.bootstrap,
         })
     }

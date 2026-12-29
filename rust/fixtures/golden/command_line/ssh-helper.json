@@ -1,0 +1,118 @@
+{
+  "cases": [
+    {
+      "args": ["runtime-port", "<file>"],
+      "file": "{\"pid\":\"<self>\",\"port\":3773,\"origin\":\"http://127.0.0.1:3773\"}",
+      "code": 0,
+      "stdout": "<self> 3773"
+    },
+    {
+      "args": ["runtime-port", "<file>"],
+      "file": "{\"pid\":\"<self>\",\"port\":3773,\"origin\":\"http://localhost:3773\"}",
+      "code": 0,
+      "stdout": "<self> 3773"
+    },
+    {
+      "args": ["runtime-port", "<file>"],
+      "file": "{\"pid\":\"<self>\",\"port\":3773,\"origin\":\"https://127.0.0.1:3773\"}",
+      "code": 1,
+      "stdout": ""
+    },
+    {
+      "args": ["runtime-port", "<file>"],
+      "file": "{\"pid\":\"<self>\",\"port\":3773,\"origin\":\"http://192.0.2.1:3773\"}",
+      "code": 1,
+      "stdout": ""
+    },
+    {
+      "args": ["runtime-port", "<file>"],
+      "file": "{\"pid\":\"<self>\",\"port\":3773,\"origin\":\"nowhere\"}",
+      "code": 1,
+      "stdout": ""
+    },
+    {
+      "args": ["runtime-port", "<file>"],
+      "file": "{\"pid\":\"<self>\",\"port\":3773}",
+      "code": 1,
+      "stdout": ""
+    },
+    {
+      "args": ["runtime-port", "<file>"],
+      "file": "{\"pid\":\"<self>\",\"port\":37.5,\"origin\":\"http://127.0.0.1:3773\"}",
+      "code": 1,
+      "stdout": ""
+    },
+    {
+      "args": ["runtime-port", "<file>"],
+      "file": "{\"pid\":\"<self>\",\"origin\":\"http://127.0.0.1:3773\"}",
+      "code": 1,
+      "stdout": ""
+    },
+    {
+      "args": ["runtime-port", "<file>"],
+      "file": "{\"pid\":0,\"port\":3773,\"origin\":\"http://127.0.0.1:3773\"}",
+      "code": 1,
+      "stdout": ""
+    },
+    {
+      "args": ["runtime-port", "<file>"],
+      "file": "{\"pid\":-1,\"port\":3773,\"origin\":\"http://127.0.0.1:3773\"}",
+      "code": 1,
+      "stdout": ""
+    },
+    {
+      "args": ["runtime-port", "<file>"],
+      "file": "{\"pid\":2147483646,\"port\":3773,\"origin\":\"http://127.0.0.1:3773\"}",
+      "code": 1,
+      "stdout": ""
+    },
+    {
+      "args": ["runtime-port", "<file>"],
+      "file": "[]",
+      "code": 1,
+      "stdout": ""
+    },
+    {
+      "args": ["keep-server", "<file>", "4242"],
+      "file": "{\"pid\":4242,\"serverVersion\":\"999.0.0\"}",
+      "code": 0,
+      "stdout": ""
+    },
+    {
+      "args": ["keep-server", "<file>", "4242"],
+      "file": "{\"pid\":4242,\"serverVersion\":\"0.0.1\"}",
+      "code": 1,
+      "stdout": ""
+    },
+    {
+      "args": ["keep-server", "<file>", "4242"],
+      "file": "{\"pid\":4243,\"serverVersion\":\"999.0.0\"}",
+      "code": 1,
+      "stdout": ""
+    },
+    {
+      "args": ["keep-server", "<file>", "4242"],
+      "file": "{\"pid\":4242,\"serverVersion\":\"latest\"}",
+      "code": 1,
+      "stdout": ""
+    },
+    {
+      "args": ["keep-server", "<file>", "4242"],
+      "file": "{\"pid\":4242}",
+      "code": 1,
+      "stdout": ""
+    },
+    {
+      "args": ["keep-server", "<file>", "4242"],
+      "file": "{\"pid\":\"4242\",\"serverVersion\":\"999.0.0\"}",
+      "code": 1,
+      "stdout": ""
+    },
+    {
+      "args": ["update-remaining", "<file>"],
+      "file": "{\"startedAt\":0,\"expiresAt\":1}",
+      "code": 0,
+      "stdout": ""
+    }
+  ]
+}
