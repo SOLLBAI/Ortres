@@ -47,6 +47,26 @@ pub trait ThreadAccessReads: Send + Sync {
     ) -> BoxFuture<'a, Result<ThreadRecords, ThreadManagementError>>;
 }
 
+/// The same reads of the service without its layer scope.
+impl ThreadAccessReads for thread_management_service::ThreadManagement {
+    fn get_thread_shell<'a>(
+        &'a self,
+        thread_id: &'a str,
+    ) -> BoxFuture<'a, Result<Option<Value>, OrchestratorError>> {
+        self.get_thread_shell(thread_id).boxed()
+    }
+
+    fn get_project_thread_records<'a>(
+        &'a self,
+        input: ProjectThread<'a>,
+        fields: &'a [ProjectionRecordField],
+        filter: ProjectionRecordFilter,
+    ) -> BoxFuture<'a, Result<ThreadRecords, ThreadManagementError>> {
+        self.get_project_thread_records(input, fields, filter)
+            .boxed()
+    }
+}
+
 impl ThreadAccessReads for ThreadManagementService {
     fn get_thread_shell<'a>(
         &'a self,

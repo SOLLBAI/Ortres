@@ -62,6 +62,7 @@ mod mcp {
     pub mod mcp_session_registry;
     pub mod mcp_tool_access;
     pub mod mcp_webhook_transport;
+    pub mod orchestrator_mcp_service;
     pub mod preview_automation_broker;
     pub mod teammate_send;
     pub mod thread_access;
@@ -69,6 +70,9 @@ mod mcp {
     pub mod tool_listing;
     pub mod tool_table;
     pub mod toolkits {
+        pub mod orchestrator {
+            pub mod handlers;
+        }
         pub mod project {
             pub mod tools;
         }
