@@ -1,42 +1,75 @@
 //! Port of `apps/server/src/mcp/toolkits/worktree/handlers.ts`.
 
-#![allow(dead_code)]
-
 use std::sync::Arc;
 
-use futures::future::BoxFuture;
+use futures::FutureExt as _;
+use ortres_store::thread_records::ProjectionRecordFilter;
 use serde_json::{Map, Value, json};
 
 use crate::mcp::mcp_invocation_context::{
     McpCapability, McpInvocationScope, OrchestratorMcpFailure,
 };
+use crate::mcp::mcp_tool_access::{Access, check_here};
+use crate::mcp::thread_access::{ThreadAccessReads, read_thread, unavailable};
+use crate::mcp::tool_handler::{ToolCall, ToolHandler, ToolOutcome};
 use crate::mcp::worktree_mcp_service::{
     ListRefsError, WorktreeMcpError, WorktreeMcpFailure, WorktreeMcpHandoffInput,
     WorktreeMcpService, WorktreeProjects,
 };
 use ortres_shared::js_text::js_trim;
 
-/// The `McpToolAccess` rules and the `threadAccess` read that these handlers start with.
-pub trait WorktreeToolAccess: Send + Sync {
-    /// The check of `actsAsCaller`.
-    fn acts_as_caller<'a>(
-        &'a self,
-        scope: &'a McpInvocationScope,
-    ) -> BoxFuture<'a, Result<(), OrchestratorMcpFailure>>;
-
-    /// The check of `readsAsCaller`.
-    fn reads_as_caller(&self, scope: &McpInvocationScope) -> Result<(), OrchestratorMcpFailure>;
-
-    /// The thread record of `readThread(threadId)`.
-    fn read_thread<'a>(
-        &'a self,
-        scope: &'a McpInvocationScope,
-        thread_id: Option<&'a str>,
-    ) -> BoxFuture<'a, Result<Value, OrchestratorMcpFailure>>;
+pub fn handler(tool: &str) -> Option<ToolHandler> {
+    match tool {
+        "t3_worktree_handoff" => Some(|call| answer(Tool::Handoff, call).boxed()),
+        "t3_worktree_list" => Some(|call| answer(Tool::List, call).boxed()),
+        "t3_worktree_status" => Some(|call| answer(Tool::Status, call).boxed()),
+        _ => None,
+    }
 }
 
-pub struct WorktreeTools {
-    pub access: Arc<dyn WorktreeToolAccess>,
+#[derive(Clone, Copy)]
+enum Tool {
+    Handoff,
+    List,
+    Status,
+}
+
+async fn answer(tool: Tool, call: ToolCall) -> ToolOutcome {
+    let Some(running) = call.host.threads() else {
+        return ToolOutcome::ToNode;
+    };
+    let tools = WorktreeTools {
+        threads: running.runtime.threads.as_ref(),
+        service: Arc::clone(&running.worktrees),
+        projects: running.projects.clone(),
+    };
+    let (scope, arguments) = (&call.scope, &call.arguments);
+    let result = match tool {
+        Tool::Handoff => t3_worktree_handoff(&tools, scope, arguments).await,
+        Tool::List => t3_worktree_list(&tools, scope, arguments).await,
+        Tool::Status => t3_worktree_status(&tools, scope, arguments).await,
+    };
+    outcome(result)
+}
+
+fn outcome(result: Result<Value, WorktreeToolError>) -> ToolOutcome {
+    let failure = match result {
+        Ok(value) => return ToolOutcome::Success(value),
+        Err(WorktreeToolError::ToNode) => return ToolOutcome::ToNode,
+        Err(WorktreeToolError::Failure(failure)) => serde_json::to_value(failure),
+        Err(WorktreeToolError::Refused(failure)) => serde_json::to_value(failure),
+    };
+    failure.map_or_else(
+        |error| {
+            tracing::error!(%error, "a worktree tool could not encode its failure");
+            ToolOutcome::Defect
+        },
+        ToolOutcome::Failure,
+    )
+}
+
+pub struct WorktreeTools<'a> {
+    pub threads: &'a dyn ThreadAccessReads,
     pub service: Arc<WorktreeMcpService>,
     pub projects: Arc<dyn WorktreeProjects>,
 }
@@ -47,17 +80,6 @@ pub enum WorktreeToolError {
     Refused(OrchestratorMcpFailure),
     /// Only before the first write.
     ToNode,
-}
-
-impl WorktreeToolError {
-    /// The declared failure, encoded with its `_tag`.
-    pub fn to_value(&self) -> Option<Value> {
-        match self {
-            Self::Failure(failure) => serde_json::to_value(failure).ok(),
-            Self::Refused(failure) => serde_json::to_value(failure).ok(),
-            Self::ToNode => None,
-        }
-    }
 }
 
 impl From<WorktreeMcpFailure> for WorktreeToolError {
@@ -86,20 +108,6 @@ fn encoded(result: impl serde::Serialize) -> Result<Value, WorktreeToolError> {
     serde_json::to_value(result).map_err(|_| unavailable().into())
 }
 
-fn unavailable() -> OrchestratorMcpFailure {
-    OrchestratorMcpFailure {
-        code: "orchestration_error",
-        message: "The operation could not be completed.".to_owned(),
-    }
-}
-
-/// A name the tool does not declare is Node's to refuse.
-fn takes_only(arguments: &Map<String, Value>, declared: &[&str]) -> bool {
-    arguments
-        .keys()
-        .all(|name| declared.contains(&name.as_str()))
-}
-
 const HANDOFF_ARGUMENTS: [&str; 5] = [
     "branch",
     "baseRef",
@@ -116,6 +124,13 @@ const LIST_ARGUMENTS: [&str; 7] = [
     "refKind",
     "includeMatchingRemoteRefs",
 ];
+
+/// A name the tool does not declare is Node's to refuse.
+fn takes_only(arguments: &Map<String, Value>, declared: &[&str]) -> bool {
+    arguments
+        .keys()
+        .all(|name| declared.contains(&name.as_str()))
+}
 
 /// `VcsListRefsInput.query`.
 const QUERY_MAX_LENGTH: usize = 256;
@@ -163,13 +178,15 @@ fn decode_list(arguments: &Map<String, Value>) -> Option<(Option<String>, Map<St
 }
 
 pub async fn t3_worktree_list(
-    tools: &WorktreeTools,
+    tools: &WorktreeTools<'_>,
     scope: &McpInvocationScope,
     arguments: &Map<String, Value>,
 ) -> Result<Value, WorktreeToolError> {
-    let here = arguments
-        .get("environmentId")
-        .is_none_or(|id| id.as_str() == Some(scope.environment_id.as_str()));
+    // `takeEnvironmentId`: a linked environment's list is Node's to forward.
+    let here = arguments.get("environmentId").is_none_or(|id| {
+        id.as_str()
+            .is_some_and(|id| js_trim(id) == scope.environment_id)
+    });
     let decoded = decode_list(arguments).filter(|_| here && takes_only(arguments, &LIST_ARGUMENTS));
     let Some((thread_id, refs)) = decoded else {
         return Err(WorktreeToolError::ToNode);
@@ -181,10 +198,15 @@ pub async fn t3_worktree_list(
         }
         .into());
     }
-    let thread = tools
-        .access
-        .read_thread(scope, thread_id.as_deref())
-        .await?;
+    let (_, records) = read_thread(
+        scope,
+        tools.threads,
+        thread_id.as_deref(),
+        &[],
+        ProjectionRecordFilter::default(),
+    )
+    .await?;
+    let thread = records.thread;
     let project_id = thread["projectId"].as_str().unwrap_or_default();
     let project = tools.projects.get_by_id(project_id).await;
     let Some(project) = project.map_err(|_| unavailable())? else {
@@ -209,7 +231,7 @@ pub async fn t3_worktree_list(
 }
 
 pub async fn t3_worktree_handoff(
-    tools: &WorktreeTools,
+    tools: &WorktreeTools<'_>,
     scope: &McpInvocationScope,
     arguments: &Map<String, Value>,
 ) -> Result<Value, WorktreeToolError> {
@@ -218,19 +240,19 @@ pub async fn t3_worktree_handoff(
     let Some(input) = input else {
         return Err(WorktreeToolError::ToNode);
     };
-    tools.access.acts_as_caller(scope).await?;
+    check_here(&Access::ActsAsCaller, scope, tools.threads).await?;
     encoded(tools.service.handoff(scope, input).await?)
 }
 
 pub async fn t3_worktree_status(
-    tools: &WorktreeTools,
+    tools: &WorktreeTools<'_>,
     scope: &McpInvocationScope,
     arguments: &Map<String, Value>,
 ) -> Result<Value, WorktreeToolError> {
     if !takes_only(arguments, &[]) {
         return Err(WorktreeToolError::ToNode);
     }
-    tools.access.reads_as_caller(scope)?;
+    check_here(&Access::ReadsAsCaller, scope, tools.threads).await?;
     encoded(tools.service.status(scope).await?)
 }
 

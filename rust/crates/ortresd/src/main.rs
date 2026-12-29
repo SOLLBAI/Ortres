@@ -52,11 +52,19 @@ mod policy {
     pub mod managed_providers;
 }
 mod mcp {
+    pub mod advertised_json_schema;
     pub mod caller;
+    pub mod delegated_task_modes;
     pub mod http_server;
+    pub mod link_origin;
     pub mod mcp_invocation_context;
+    pub mod mcp_server_instructions;
     pub mod mcp_session_registry;
+    pub mod mcp_tool_access;
+    pub mod mcp_webhook_transport;
     pub mod preview_automation_broker;
+    pub mod teammate_send;
+    pub mod thread_access;
     pub mod thread_metadata_mcp_service;
     pub mod tool_handler;
     pub mod tool_listing;

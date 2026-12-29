@@ -4,41 +4,21 @@
 
 use std::path::Path;
 
-use futures::FutureExt as _;
+use futures::future::BoxFuture;
 use ortres_orchestration::dispatch_mode_limit::RuntimeMode;
 use pretty_assertions::assert_eq;
 
 use super::*;
+use crate::mcp::thread_access::tests::{Threads, live_thread_shell};
 use crate::mcp::worktree_mcp_service::tests::{Mocks, deps, project, scope, thread};
 use crate::workspace::task_folders::testkit::{PROJECT, World};
-
-struct Allowed;
-
-impl WorktreeToolAccess for Allowed {
-    fn acts_as_caller<'a>(
-        &'a self,
-        _scope: &'a McpInvocationScope,
-    ) -> BoxFuture<'a, Result<(), OrchestratorMcpFailure>> {
-        futures::future::ready(Ok(())).boxed()
-    }
-
-    fn reads_as_caller(&self, _scope: &McpInvocationScope) -> Result<(), OrchestratorMcpFailure> {
-        Ok(())
-    }
-
-    fn read_thread<'a>(
-        &'a self,
-        _scope: &'a McpInvocationScope,
-        _thread_id: Option<&'a str>,
-    ) -> BoxFuture<'a, Result<Value, OrchestratorMcpFailure>> {
-        futures::future::ready(Ok(thread(&json!({ "projectId": PROJECT })))).boxed()
-    }
-}
 
 struct Handoff {
     world: World,
     mocks: Arc<Mocks>,
-    tools: WorktreeTools,
+    threads: Threads,
+    service: Arc<WorktreeMcpService>,
+    projects: Arc<dyn WorktreeProjects>,
     marker: String,
 }
 
@@ -63,12 +43,16 @@ async fn handoff_from(runtime: &str, interaction: &str, limit: Option<RuntimeMod
     services.task_folders = Arc::new(Arc::clone(&world.service));
     services.max_runtime_mode = limit;
     let marker = world.path("ran");
+    // The caller `actsAsCaller` sees: live, in the same modes.
+    let caller = scope(&[McpCapability::Worktree]).thread.unwrap();
+    let mut shell = live_thread_shell(&caller.thread_id);
+    shell["providerInstanceId"] = json!(caller.provider_instance_id);
+    shell["runtimeMode"] = json!(runtime);
+    shell["interactionMode"] = json!(interaction);
     Handoff {
-        tools: WorktreeTools {
-            access: Arc::new(Allowed),
-            service: Arc::new(WorktreeMcpService::new(services)),
-            projects,
-        },
+        service: Arc::new(WorktreeMcpService::new(services)),
+        projects,
+        threads: Threads::of([shell]),
         mocks,
         world,
         marker,
@@ -87,6 +71,14 @@ impl WorktreeProjects for Found {
 }
 
 impl Handoff {
+    fn tools(&self) -> WorktreeTools<'_> {
+        WorktreeTools {
+            threads: &self.threads,
+            service: Arc::clone(&self.service),
+            projects: Arc::clone(&self.projects),
+        }
+    }
+
     fn write_layout(&self) {
         let create = format!(
             "touch \"{}\" && git worktree add -q -b \"$T3_WORKTREE_BRANCH\" \"$T3_WORKTREE_PROJECT_PATH\"",
@@ -99,7 +91,7 @@ impl Handoff {
         let arguments = json!({ "branch": "handed-off", "startFromOrigin": false });
         let capabilities = [McpCapability::Worktree];
         t3_worktree_handoff(
-            &self.tools,
+            &self.tools(),
             &scope(&capabilities),
             arguments.as_object().unwrap(),
         )
@@ -217,23 +209,50 @@ async fn hands_to_node_what_it_cannot_decode_before_anything_is_checked() {
         json!({ "branch": "topic", "path": "/elsewhere" }),
     ] {
         let arguments = arguments.as_object().unwrap();
-        let answered = t3_worktree_handoff(&handoff.tools, &here, arguments).await;
+        let answered = t3_worktree_handoff(&handoff.tools(), &here, arguments).await;
         assert_eq!(answered, Err(WorktreeToolError::ToNode));
     }
     let extra = json!({ "branch": "topic" });
-    let answered = t3_worktree_status(&handoff.tools, &here, extra.as_object().unwrap()).await;
+    let answered = t3_worktree_status(&handoff.tools(), &here, extra.as_object().unwrap()).await;
     assert_eq!(answered, Err(WorktreeToolError::ToNode));
     let elsewhere = json!({ "environmentId": "linked" });
     let elsewhere = elsewhere.as_object().unwrap();
-    let answered = t3_worktree_list(&handoff.tools, &here, elsewhere).await;
+    let answered = t3_worktree_list(&handoff.tools(), &here, elsewhere).await;
     assert_eq!(answered, Err(WorktreeToolError::ToNode));
-    let refused = t3_worktree_list(&handoff.tools, &scope(&[]), &Map::new()).await;
+    let refused = t3_worktree_list(&handoff.tools(), &scope(&[]), &Map::new()).await;
+    let ToolOutcome::Failure(refused) = outcome(refused) else {
+        panic!("expected a declared failure");
+    };
     assert_eq!(
-        refused.unwrap_err().to_value().unwrap(),
+        refused,
         json!({
             "_tag": "OrchestratorMcpFailure",
             "code": "capability_denied",
             "message": "This credential cannot inspect worktrees.",
         })
     );
+}
+
+#[tokio::test]
+async fn t3_worktree_handoff_refuses_a_caller_without_a_live_run_before_any_write() {
+    let mut handoff = handoff_from("full-access", "default", None).await;
+    for shell in handoff.threads.shells.values_mut() {
+        shell["activeRunId"] = Value::Null;
+    }
+    match handoff.run().await {
+        Err(WorktreeToolError::Refused(refused)) => assert_eq!(refused.code, "parent_not_active"),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    assert!(handoff.mocks.setup_runs.lock().unwrap().is_empty());
+}
+
+#[test]
+fn every_worktree_tool_runs_here() {
+    for tool in [
+        "t3_worktree_handoff",
+        "t3_worktree_list",
+        "t3_worktree_status",
+    ] {
+        assert!(crate::mcp::tool_table::handler(tool).is_some(), "{tool}");
+    }
 }
