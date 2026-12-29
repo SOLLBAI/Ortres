@@ -3,13 +3,15 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { AuthOwner, layerOnlyByOwner } from "../auth/AuthOwner.ts";
+import { AuthOwner, layerByOwner } from "../auth/AuthOwner.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import { BUILD_MIGRATION_HEAD } from "../persistence/databaseMigrationHead.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -211,22 +213,51 @@ describe("ORTRES_RUST_AUTH", () => {
   );
 });
 
-it.effect("builds sign-in only while this server owns it", () =>
+it.effect("builds the sign-in of the process that owns it", () =>
   Effect.gen(function* () {
-    let built = 0;
-    const layer = layerOnlyByOwner(
-      Layer.effectDiscard(
-        Effect.sync(() => {
-          built += 1;
-        }),
+    const built: Array<string> = [];
+    const layerOf = (owner: string) =>
+      Layer.effectDiscard(Effect.sync(() => void built.push(owner)));
+    const layer = layerByOwner(layerOf("node"), layerOf("ortresd"));
+    yield* Layer.build(layer);
+    yield* Layer.build(layer).pipe(Effect.provideService(AuthOwner, "ortresd"));
+    assert.deepStrictEqual(built, ["node", "ortresd"]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("keeps this server from the signing key and the DPoP markers once ortresd has them", () =>
+  Effect.gen(function* () {
+    const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "ortresd-auth-" });
+    const services = yield* Layer.build(
+      ServerSecretStore.layer.pipe(
+        Layer.provideMerge(Layer.merge(layerConfig, SecureRandom.layerWebCrypto)),
+        Layer.provideMerge(NodeServices.layer),
       ),
     );
-    yield* Layer.build(layer);
-    const ended = yield* Layer.build(layer).pipe(
-      Effect.provideService(AuthOwner, "ortresd"),
-      Effect.exit,
+    const secrets = Context.get(services, ServerSecretStore.ServerSecretStore);
+    const { secretsDir } = Context.get(services, ServerConfig.ServerConfig);
+    const value = new Uint8Array([1, 2, 3]);
+    yield* secrets.set("server-signing-key", value);
+
+    // The store was built before it was settled who owns sign-in.
+    yield* OrtresdAuth.leaveSecrets(secretsDir);
+    const refused = yield* Effect.all([
+      Effect.flip(secrets.set("server-signing-key", value)),
+      Effect.flip(secrets.create("dpop-proof-a", value)),
+      Effect.flip(secrets.remove("server-signing-key")),
+      Effect.flip(secrets.getOrCreateRandom("dpop-proof-b", 32)),
+    ]);
+    assert.deepStrictEqual(
+      refused.map((error) => error._tag),
+      [
+        "SecretStorePersistError",
+        "SecretStorePersistError",
+        "SecretStoreRemoveError",
+        "SecretStorePersistError",
+      ],
     );
-    assert.isTrue(Exit.isFailure(ended));
-    assert.strictEqual(built, 1);
+    assert.deepStrictEqual(yield* secrets.getOrCreateRandom("server-signing-key", 32), value);
+    yield* secrets.create("cloud-mint-jti-a", value);
+    yield* secrets.set("mcp-oauth-signing-key", value);
   }).pipe(Effect.scoped),
 );

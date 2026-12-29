@@ -812,6 +812,14 @@ function isBrowserOriginAllowed(
   );
 }
 
+export const startupPairingUrl = (baseUrl: string, credential: string): string => {
+  const url = new URL(baseUrl);
+  url.pathname = "/pair";
+  url.searchParams.delete("token");
+  url.hash = new URLSearchParams([["token", credential]]).toString();
+  return url.toString();
+};
+
 /** @public */
 export const make = Effect.gen(function* () {
   const policy = yield* EnvironmentAuthPolicy.EnvironmentAuthPolicy;
@@ -1533,13 +1541,7 @@ export const make = Effect.gen(function* () {
 
   const issueStartupPairingUrl: EnvironmentAuth["Service"]["issueStartupPairingUrl"] = (baseUrl) =>
     issueStartupPairingCredential().pipe(
-      Effect.map((issued) => {
-        const url = new URL(baseUrl);
-        url.pathname = "/pair";
-        url.searchParams.delete("token");
-        url.hash = new URLSearchParams([["token", issued.credential]]).toString();
-        return url.toString();
-      }),
+      Effect.map((issued) => startupPairingUrl(baseUrl, issued.credential)),
       Effect.withSpan("EnvironmentAuth.issueStartupPairingUrl"),
     );
 

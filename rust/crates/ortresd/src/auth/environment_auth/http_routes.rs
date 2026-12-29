@@ -640,6 +640,10 @@ impl AuthRoutes {
         }
     }
 
+    pub fn auth(&self) -> &EnvironmentAuth {
+        &self.auth
+    }
+
     /// Answers any request whose path [`covers`] accepts. `peer` is the connection's address.
     pub async fn serve(&self, parts: Parts, body: Body, peer: IpAddr) -> Response<Body> {
         if parts.method == Method::OPTIONS {

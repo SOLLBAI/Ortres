@@ -63,6 +63,11 @@ model.
   credential.** ortresd holds no copy of one: it asks Node whose each request is, and hands over any
   request it does not know how to read, so there is one place that refuses. A tool that moves to
   ortresd must bring its access rule along.
+- **One process owns sign-in for a whole run.** That process alone writes the auth tables, the
+  signing key, and the DPoP replay markers. When it is ortresd, Node keeps no copy of a session or a
+  key: it asks for every check and change, never asks twice, and refuses the client when no usable
+  answer comes. Each live Node socket waits on ortresd for its session to end, so losing that
+  connection closes them all; a revocation could no longer reach them.
 - **A project's worktree layout commands run only as a person approved them.** The commands come
   from the project folder's `t3.json` and run as the server's OS user, so each runs only after a
   client session holding `terminal:operate` approved its exact text for that project.

@@ -5,6 +5,9 @@ import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { AuthOwner } from "../auth/AuthOwner.ts";
+import { DPOP_REPLAY_MARKER_PREFIX } from "../auth/dpop.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { SIGNING_SECRET_NAME } from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { BUILD_MIGRATION_HEAD } from "../persistence/databaseMigrationHead.ts";
@@ -48,6 +51,13 @@ const refuseWrites = Effect.gen(function* () {
   }
 });
 
+/** Not the markers of cloud proofs, which this server still checks. */
+export const leaveSecrets = (secretsDir: string) =>
+  ServerSecretStore.refuseWrites(
+    secretsDir,
+    (name) => name === SIGNING_SECRET_NAME || name.startsWith(DPOP_REPLAY_MARKER_PREFIX),
+  );
+
 /**
  * Sign-in stays here only when ortresd says so. A lost answer ends this server, since ortresd may
  * own it by then; a server that ends before it confirms leaves nobody who writes.
@@ -71,6 +81,7 @@ const askOrtresd = Effect.gen(function* () {
   if (keepReason !== null) return yield* Effect.die("ortresd took sign-in without being asked");
   const { getEnvironmentId } = yield* ServerEnvironment.ServerEnvironmentIdentity;
   yield* refuseWrites.pipe(Effect.orDie);
+  yield* leaveSecrets(config.secretsDir);
   yield* ortresd["internal.auth.begin"]({
     environmentId: yield* getEnvironmentId,
     mode: config.mode,

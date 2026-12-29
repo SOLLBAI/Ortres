@@ -2,6 +2,7 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use axum::body::{Body, to_bytes};
 use axum::http::Request;
+use ortres_protocol::{Exit, FromServer, Session};
 use ortres_store::migrations::{RunMigrationsOptions, run_migration_module, run_migrations};
 use pretty_assertions::assert_eq;
 
@@ -62,6 +63,8 @@ impl Home {
         let mut names: Vec<String> = entries
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .filter(|name| !name.starts_with("statev2.sqlite-"))
+            // SQLite keeps one beside the lock while it is held, on some systems.
+            .filter(|name| *name != format!("{LOCK_FILE}-journal"))
             .collect();
         names.sort();
         names
@@ -339,4 +342,43 @@ fn leaves_every_other_path_to_node() {
     for path in ["/", "/ws", "/oauth/mcp/token", "/api/projects"] {
         assert!(matches!(answering(path), Answering::Node), "{path}");
     }
+}
+
+#[tokio::test]
+async fn node_asks_only_the_ortresd_that_owns_sign_in() {
+    let home = home();
+    let owner = Arc::new(AuthOwner::new(true, Some(open)));
+    let router = Arc::new(routes_of(Router::new(), &owner));
+    let ask = |id: u32, call: &str, payload: Value| {
+        let mut session = Session::new(Arc::clone(&router), Vec::new());
+        let request = json!({
+            "_tag": "Request",
+            "id": id.to_string(),
+            "tag": format!("internal.auth.{call}"),
+            "payload": payload,
+            "headers": [],
+        });
+        async move {
+            assert_eq!(session.handle_value(&request), Vec::new());
+            match session.next().await {
+                FromServer::Exit { exit, .. } => exit,
+                _ => panic!("not an answer"),
+            }
+        }
+    };
+    let count = "otherSessionRevocationCount";
+    let is_refused = |exit: &Exit| matches!(exit, Exit::Failure(_));
+    assert!(is_refused(&ask(1, count, Value::Null).await));
+
+    owner.take_over(&home.request()).await.unwrap();
+    assert!(is_refused(&ask(2, count, Value::Null).await));
+    owner.begin(home.server()).await.unwrap();
+    assert_eq!(ask(3, count, Value::Null).await, Exit::Success(json!(0)));
+    assert!(matches!(
+        ask(4, "issueStartupPairingCredential", Value::Null).await,
+        Exit::Success(_)
+    ));
+    let unreadable = ask(5, "revokeMcpClientToken", json!({ "token": ["s3cret"] })).await;
+    assert!(is_refused(&unreadable));
+    assert!(!format!("{unreadable:?}").contains("s3cret"));
 }

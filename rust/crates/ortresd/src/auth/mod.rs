@@ -6,6 +6,7 @@ pub mod cli_channel;
 pub mod environment_auth;
 pub mod environment_auth_policy;
 pub mod mtls_server;
+pub mod node_calls;
 pub mod node_request;
 pub mod owner;
 pub mod pairing_grant_store;

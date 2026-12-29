@@ -291,6 +291,28 @@ const threadsDeferrals = {
   "internal.orchestration.acceptUrlAuthentication": () => Effect.die(deferral),
 };
 
+const authDeferrals = {
+  "internal.auth.takeOver": () => Effect.die(deferral),
+  "internal.auth.begin": () => Effect.die(deferral),
+  "internal.auth.authenticate": () => Effect.die(deferral),
+  "internal.auth.authenticateMcpClient": () => Effect.die(deferral),
+  "internal.auth.awaitInvalidation": () => Effect.die(deferral),
+  "internal.auth.connected": () => Stream.die(deferral),
+  "internal.auth.changes": () => Stream.die(deferral),
+  "internal.auth.listPairingLinks": () => Effect.die(deferral),
+  "internal.auth.listSessions": () => Effect.die(deferral),
+  "internal.auth.listClientSessions": () => Effect.die(deferral),
+  "internal.auth.listConnectDevices": () => Effect.die(deferral),
+  "internal.auth.createPairingLink": () => Effect.die(deferral),
+  "internal.auth.issuePairingCredential": () => Effect.die(deferral),
+  "internal.auth.issueStartupPairingCredential": () => Effect.die(deferral),
+  "internal.auth.issueConnectCredential": () => Effect.die(deferral),
+  "internal.auth.issueMcpClientSession": () => Effect.die(deferral),
+  "internal.auth.consumeMcpApprovalCode": () => Effect.die(deferral),
+  "internal.auth.revokeMcpClientToken": () => Effect.die(deferral),
+  "internal.auth.otherSessionRevocationCount": () => Effect.die(deferral),
+};
+
 const SECRET = "sidecar-secret";
 type Handlers<Group> = {
   readonly [Current in RpcGroup.Rpcs<Group> as Current["_tag"]]?: Rpc.ToHandlerFn<Current, never>;
@@ -300,6 +322,7 @@ type Handlers<Group> = {
 export const serveFake = Effect.fn("OrtresdInternalTestkit.serveFake")(function* (
   handlers: Handlers<typeof OrtresdInternal.OrtresdInternalRpcs>,
   threads: Handlers<typeof OrtresdThreadsRpcs> = {},
+  auth: Handlers<typeof OrtresdAuthRpcs> = {},
 ) {
   let sockets = 0;
   const layerHandlers = OrtresdInternal.OrtresdInternalRpcs.toLayer({
@@ -309,10 +332,7 @@ export const serveFake = Effect.fn("OrtresdInternalTestkit.serveFake")(function*
   });
   const layerThreads = OrtresdThreadsRpcs.toLayer({ ...threadsDeferrals, ...threads });
   const layerDevices = OrtresdDevicesRpcs.toLayer(devicesDeferrals);
-  const layerAuth = OrtresdAuthRpcs.toLayer({
-    "internal.auth.takeOver": () => Effect.die(deferral),
-    "internal.auth.begin": () => Effect.die(deferral),
-  });
+  const layerAuth = OrtresdAuthRpcs.toLayer({ ...authDeferrals, ...auth });
   const services = yield* Layer.build(
     HttpRouter.serve(
       HttpRouter.add(

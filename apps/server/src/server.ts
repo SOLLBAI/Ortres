@@ -190,6 +190,7 @@ import * as OrtresdProviderRefresh from "./ortresd/OrtresdProviderRefresh.ts";
 import * as OrtresdTerminals from "./ortresd/OrtresdTerminals.ts";
 import * as OrtresdThreadCleanup from "./ortresd/OrtresdThreadCleanup.ts";
 import * as OrtresdThreadCredentials from "./ortresd/OrtresdThreadCredentials.ts";
+import * as OrtresdSignIn from "./ortresd/OrtresdSignIn.ts";
 import * as OrtresdThreadAgents from "./ortresd/OrtresdThreadAgents.ts";
 import * as OrtresdThreadTitles from "./ortresd/OrtresdThreadTitles.ts";
 import * as OrtresdTriage from "./ortresd/OrtresdTriage.ts";
@@ -766,7 +767,7 @@ const layerProjectFaviconResolver = ProjectFaviconResolver.layer.pipe(
 
 const layerServerEnvironment = ServerEnvironment.layer.pipe(Layer.provide(ServerSecretStore.layer));
 
-const layerAuth = AuthOwner.layerOnlyByOwner(EnvironmentAuth.layer).pipe(
+const layerAuth = AuthOwner.layerByOwner(EnvironmentAuth.layer, OrtresdSignIn.layer).pipe(
   Layer.provideMerge(layerPersistence),
   Layer.provide(layerServerEnvironment),
   Layer.provide(ServerSecretStore.layer),
@@ -944,7 +945,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ),
   // Gives ortresd the checks, holds and refreshes around its runtime installs.
   OrtresdInstallation.layerRegister.pipe(Layer.provide(ProviderInstallation.layer)),
-  AuthOwner.layerOnlyByOwner(ReplayMarkers.layer),
+  // ortresd prunes them while it owns sign-in.
+  AuthOwner.layerByOwner(ReplayMarkers.layer, Layer.empty),
 )
   .pipe(
     Layer.provideMerge(layerOrchestrationApplication),

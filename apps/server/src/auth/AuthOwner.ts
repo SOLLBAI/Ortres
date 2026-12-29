@@ -10,15 +10,13 @@ export const AuthOwner = Context.Reference<"node" | "ortresd">("ortres/auth/Auth
   defaultValue: () => "node",
 });
 
-/**
- * What signs in or writes for it, built only while this server owns that. It cannot ask ortresd
- * yet, so a server without sign-in of its own ends instead of becoming a second writer.
- */
-export const layerOnlyByOwner = <A, E, R>(layer: Layer.Layer<A, E, R>): Layer.Layer<A, E, R> =>
+/** `node` as it is, or `ortresd` when ortresd owns sign-in. */
+export const layerByOwner = <A, E, R, E2, R2>(
+  node: Layer.Layer<A, E, R>,
+  ortresd: Layer.Layer<A, E2, R2>,
+): Layer.Layer<A, E | E2, R | R2> =>
   Layer.unwrap(
-    Effect.flatMap(AuthOwner, (owner) =>
-      owner === "node"
-        ? Effect.succeed(layer)
-        : Effect.die("ortresd owns sign-in, and this server cannot ask it yet"),
+    Effect.map(AuthOwner, (owner): Layer.Layer<A, E | E2, R | R2> =>
+      owner === "node" ? node : ortresd,
     ),
   );

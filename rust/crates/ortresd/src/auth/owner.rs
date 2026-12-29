@@ -25,7 +25,9 @@ use super::cli_channel;
 use super::environment_auth;
 use super::environment_auth::http_routes::{AuthRoutes, covers, transport_policy_in};
 use super::environment_auth::renew_peer_link_session::EnvironmentAuthLayerConfig;
+use super::node_calls;
 use super::upgrade_shadow::is_enabled;
+use crate::auth_replay_markers;
 use crate::auth_server_secret_store::ServerSecretStore;
 use crate::forge::source_control_github::server_git_hub_credentials::Redacted;
 use crate::policy::managed_limits::PolicyDocument;
@@ -38,8 +40,8 @@ const LOCK_FILE: &str = "auth-owner.sqlite";
 /// A server that starts looks at the lock for a moment.
 const LOCK_WAIT: Duration = Duration::from_millis(250);
 
-/// `None` until Node's other routes and its `/ws` can ask ortresd, as the `t3` commands do
-/// (`cli_channel.rs`). With an opener before that, they would be locked out.
+/// `None` until sign-in here has run as a whole beside a real Node, which asks through
+/// `node_calls.rs`, and the `t3` commands through `cli_channel.rs`.
 const OPENER: Option<OpenAuth> = None;
 
 static OWNER: LazyLock<Arc<AuthOwner>> = LazyLock::new(|| {
@@ -276,6 +278,7 @@ pub fn open(granted: Granted) -> BoxFuture<'static, Result<AuthRoutes, String>> 
         };
         let transport_policy = transport_policy_in(needed("settingsPath")?.into());
         let secrets_dir = needed("secretsDir")?;
+        let markers_dir = PathBuf::from(&secrets_dir);
         let secrets = tokio::task::spawn_blocking(move || ServerSecretStore::open(secrets_dir))
             .await
             .map_err(|error| error.to_string())?
@@ -289,6 +292,7 @@ pub fn open(granted: Granted) -> BoxFuture<'static, Result<AuthRoutes, String>> 
         )
         .await
         .map_err(|error| error.to_string())?;
+        auth_replay_markers::prune_hourly(markers_dir);
         // Without the channel the `t3` commands refuse to change sign-in, and clients still sign in.
         let served = auth.clone();
         let opened = tokio::task::spawn_blocking(move || cli_channel::open(served, secrets)).await;
@@ -306,7 +310,7 @@ pub fn routes(router: Router) -> Router {
 
 fn routes_of(router: Router, owner: &Arc<AuthOwner>) -> Router {
     let (asked, confirmed) = (Arc::clone(owner), Arc::clone(owner));
-    router
+    node_calls::routes(router, owner)
         .unary(TAKE_OVER, move |payload, _| {
             let owner = Arc::clone(&asked);
             async move { owner.take_over(&payload).await }.boxed()
