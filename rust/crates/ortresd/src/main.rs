@@ -55,11 +55,16 @@ mod mcp {
     pub mod mcp_invocation_context;
     pub mod mcp_session_registry;
     pub mod preview_automation_broker;
+    pub mod thread_metadata_mcp_service;
     pub mod toolkits {
         pub mod project {
             pub mod tools;
         }
+        pub mod worktree {
+            pub mod handlers;
+        }
     }
+    pub mod worktree_mcp_service;
 }
 mod environment {
     pub mod remote_open_targets;
