@@ -379,11 +379,14 @@ impl NodeSignIn {
     }
 
     /// How often Node stopped the sessions for a change so far, or why none may start.
-    async fn settled(&self) -> Result<u64, SessionOpenRefusal> {
+    async fn settled(&self, started: bool) -> Result<u64, SessionOpenRefusal> {
         let request = json!({ "instanceId": self.instance_id });
         let answer = self.node.call(SIGN_IN_CHANGING, request, SIGN_IN_TIMEOUT);
         let answer = answer.await.unwrap_or_default();
+        // Before the start the adapter says it itself, as Antigravity's does.
+        let refuses = started && answer["refusesProcesses"] == true;
         match (answer["changing"].as_bool(), answer["stops"].as_u64()) {
+            (Some(false), Some(_)) if refuses => Err(self.refused(CHANGING)),
             (Some(false), Some(stops)) => Ok(stops),
             (Some(true), _) => Err(self.refused(CHANGING)),
             _ => Err(self.refused(
@@ -406,9 +409,9 @@ impl ProviderAdapterAuth for NodeSignIn {
     fn with_access(self: Arc<Self>, start: SessionStart) -> SessionStart {
         Box::new(move |scope| {
             async move {
-                let before = self.settled().await?;
+                let before = self.settled(false).await?;
                 let session = start(scope).await?;
-                let after = self.settled().await.and_then(|after| {
+                let after = self.settled(true).await.and_then(|after| {
                     let unchanged = (after == before).then_some(());
                     unchanged.ok_or_else(|| self.refused(CHANGING))
                 });

@@ -1,5 +1,6 @@
-//! OpenCode, Kiro, Grok, fx, Pi, OMP, Cursor and Muse for the threads ortresd runs. Node keeps their
-//! instances, statuses and text generation, so only their sessions start here (`OrtresdProviderInstances.ts`).
+//! OpenCode, Kiro, Grok, fx, Pi, OMP, Cursor, Muse and Antigravity for the threads ortresd runs.
+//! Node keeps their instances, statuses and text generation, so only their sessions start here
+//! (`OrtresdProviderInstances.ts`).
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -49,6 +50,7 @@ use ortres_shared::shell::resolve_command_path::{SpawnCommandOptions, resolve_sp
 use serde_json::Value;
 use tokio::sync::{Mutex, OnceCell};
 
+use super::node_antigravity::make_antigravity;
 use super::node_cursor::{CursorRunner, make_cursor, make_runner};
 use super::node_instances::{KnownInstances, MakeAdapter};
 use super::node_muse::{MuseWorkers, make_muse, make_workers};
@@ -112,6 +114,9 @@ pub fn make_adapters(input: NodeDriversInput) -> [(String, MakeAdapter); 8] {
             let workers = shared.muse.get_or_init(|| make_workers(&shared.input));
             let input = with_config(input, decode_config);
             ready(input.map(|input| make_muse(&shared.input, workers, input))).boxed()
+        }),
+        driver("antigravity", |shared, input| {
+            async move { make_antigravity(&shared.input, input.instance_id).await }.boxed()
         }),
     ]
 }

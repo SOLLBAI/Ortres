@@ -151,7 +151,20 @@ fn stored_payload(
 
 /// The stored item as `projectTurnItemForDetail` sends it.
 fn detail(stored: &Value) -> Option<Value> {
-    rebuild(stored, COMMAND_EXECUTION).map(Value::Object)
+    let rebuilt = rebuild(stored, COMMAND_EXECUTION)?;
+    if rebuilt.contains_key("output") {
+        return Some(Value::Object(rebuilt));
+    }
+    // Node sets `output` in any case, and an undefined one is encoded as null.
+    let mut item = Map::new();
+    for (key, value) in rebuilt {
+        let is_input = key == "input";
+        item.insert(key, value);
+        if is_input {
+            item.insert("output".to_owned(), Value::Null);
+        }
+    }
+    Some(Value::Object(item))
 }
 
 /// The object with its keys in `fields` order, as Effect Schema encodes a struct.
@@ -290,7 +303,7 @@ mod tests {
         assert_eq!(
             answer_text(&connection, "t-1", "item-1"),
             Some(
-                r#"{"item":{"id":"item-1","threadId":"t-1","runId":null,"nodeId":null,"providerThreadId":null,"providerTurnId":null,"nativeItemRef":{"driver":"acpRegistry","nativeId":null,"strength":"weak"},"parentItemId":null,"ordinal":0,"status":"running","title":null,"startedAt":null,"completedAt":null,"updatedAt":"2026-01-02T03:04:06.000Z","type":"command_execution","input":"ls"}}"#
+                r#"{"item":{"id":"item-1","threadId":"t-1","runId":null,"nodeId":null,"providerThreadId":null,"providerTurnId":null,"nativeItemRef":{"driver":"acpRegistry","nativeId":null,"strength":"weak"},"parentItemId":null,"ordinal":0,"status":"running","title":null,"startedAt":null,"completedAt":null,"updatedAt":"2026-01-02T03:04:06.000Z","type":"command_execution","input":"ls","output":null}}"#
                     .to_owned()
             )
         );

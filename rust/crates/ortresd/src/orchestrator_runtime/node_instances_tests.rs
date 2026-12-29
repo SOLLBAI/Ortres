@@ -264,6 +264,22 @@ async fn closes_a_session_that_opened_across_a_change() {
     }
 }
 
+#[tokio::test]
+async fn an_adapter_that_refuses_processes_itself_is_only_checked_after_the_start() {
+    let fixture = fixture();
+    fixture.send(1, &[instance("replay", "acpRegistry", &json!({}))]);
+    let refusing = json!({ "changing": false, "refusesProcesses": true, "stops": 0 });
+    assert!(
+        fixture
+            .open_with(vec![refusing.clone(), settled(0)])
+            .await
+            .is_ok()
+    );
+    assert_eq!(fixture.counts(), (1, 0));
+    assert!(fixture.open_with(vec![settled(0), refusing]).await.is_err());
+    assert_eq!(fixture.counts(), (2, 1));
+}
+
 #[tokio::test(start_paused = true)]
 async fn starts_no_session_without_nodes_answer() {
     let fixture = fixture();

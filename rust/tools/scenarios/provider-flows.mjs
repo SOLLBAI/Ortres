@@ -6,7 +6,8 @@ import * as NodePath from "node:path";
 import { createPathMask, sleep, unwrapExit } from "./harness.mjs";
 import { expectEqual, Flow } from "./thread-flows.mjs";
 
-const ENDPOINT_VARIABLES = /^(KIRO|GROK|XAI|OPENCODE|FX|PI|OMP|AI_GATEWAY|CURSOR|MUSE|META)_/i;
+const ENDPOINT_VARIABLES =
+  /^(KIRO|GROK|XAI|OPENCODE|FX|PI|OMP|AI_GATEWAY|CURSOR|MUSE|META|AGY|ANTIGRAVITY|GEMINI|GOOGLE)_/i;
 
 function writeProgram(folder, name, script, args) {
   NodeFS.mkdirSync(folder, { recursive: true });
@@ -26,7 +27,7 @@ function writeProgram(folder, name, script, args) {
  * Keeps the machine's own agent out: the user's home is an empty folder, no variable of the agent
  * is passed on, and the scenario program is the first of its name on PATH.
  */
-function isolate(
+export function isolate(
   tmp,
   repoRoot,
   { program: name, script, kind, variables, folder = "agent", bin = "bin" },
