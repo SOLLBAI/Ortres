@@ -51,6 +51,7 @@ import { mcpWorkflowToolsFlow } from "./mcp-workflow-tools-flow.mjs";
 import { projectDoorsFlow } from "./project-doors-flow.mjs";
 import { providerFlows } from "./provider-flows.mjs";
 import { scheduledFlow } from "./scheduled-flow.mjs";
+import { settingsOwnersFlows } from "./settings-owners-flow.mjs";
 import { desktopUpdateFlow, serviceUpdateFlow } from "./self-update-flow.mjs";
 import { smokeFlows } from "./smoke-flow.mjs";
 import { socketE2eeFlow } from "./socket-e2ee-flow.mjs";
@@ -94,6 +95,7 @@ const flows = [
   connectLinkFlow,
   socketE2eeFlow,
   scheduledFlow,
+  ...settingsOwnersFlows,
   serviceUpdateFlow,
   desktopUpdateFlow,
   ...forwardedFlows,

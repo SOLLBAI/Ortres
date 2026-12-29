@@ -96,6 +96,7 @@ export const WITHOUT_NODE_STATES = {
   "thread-methods": runs,
   "thread-launch": runs,
   "thread-owners": runs,
+  "settings-owners": runs,
   "workflow-flow": fails(JAVASCRIPT_BODIES, /the workflow definition to load/),
   "workflow-definitions": fails(JAVASCRIPT_BODIES, /workflows\.|definition/),
   "tasks-and-team": runs,
