@@ -118,9 +118,13 @@ export const homeMoveFlow = {
 
       const list = ["thread", "list", "--project", folder, "--json"];
       const listed = await t3.json(list);
+      // The startup migration refreshes every thread's updatedAt concurrently, so the
+      // newest-first order of equally fresh threads is not stable; compare the set by title.
       record(
         "threads",
-        listed.map(({ title, status }) => ({ title, status })),
+        listed
+          .map(({ title, status }) => ({ title, status }))
+          .toSorted((left, right) => left.title.localeCompare(right.title)),
       );
       expectEqual(await t3.json(list, { named: legacy }), listed, "The threads by the old path");
       const { threadId } = listed.find(({ title }) => title === TITLES[0]);
