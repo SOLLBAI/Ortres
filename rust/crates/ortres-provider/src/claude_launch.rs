@@ -11,11 +11,16 @@
 //! and it registers MCP servers with `setMcpServers` after `initialize`, so `--mcp-config` is never
 //! built here either.
 
+use ortres_shared::host_process;
+use ortres_shared::shell::resolve_command_path_on;
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Number, Value};
 
 /// The SDK version `query()` writes into the CLI environment.
 pub const CLAUDE_AGENT_SDK_VERSION: &str = "0.3.321";
+
+/// What runs a Claude Code that is a script.
+const NODE: &str = "node";
 
 /// The first argv entries of every launch.
 const BASE_ARGS: [&str; 5] = [
@@ -180,6 +185,23 @@ pub enum ClaudeLaunchError {
     /// Inline settings hold a number `JSON.stringify` would write differently from serde_json.
     #[error("inline Claude settings hold a number this port cannot serialise like JSON.stringify")]
     UnsupportedSettingsNumber,
+    #[error(
+        "This Claude Code is a script that runs in Node.js, and node is not on PATH. Install the native Claude Code program or Node.js, then retry."
+    )]
+    NodeMissing,
+}
+
+impl ClaudeLaunch {
+    /// Fails if this starts a script and the environment's PATH has no Node for it.
+    pub fn with_its_node(self) -> Result<Self, ClaudeLaunchError> {
+        let has_path = |(name, _): &(String, String)| name.eq_ignore_ascii_case("PATH");
+        if self.command == NODE && self.env.iter().any(has_path) {
+            let env = self.env.iter().cloned().collect();
+            resolve_command_path_on(host_process::platform(), NODE, &env)
+                .ok_or(ClaudeLaunchError::NodeMissing)?;
+        }
+        Ok(self)
+    }
 }
 
 /// `query()` up to the spawn and the first `initialize` write.
@@ -209,7 +231,7 @@ pub fn build_claude_launch(
             options
                 .executable
                 .clone()
-                .unwrap_or_else(|| "node".to_owned()),
+                .unwrap_or_else(|| NODE.to_owned()),
             all,
         )
     };

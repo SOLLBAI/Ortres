@@ -206,7 +206,7 @@ fn js_safe_integer(value: f64) -> Option<i64> {
 }
 
 #[cfg(windows)]
-fn process_alive(pid: u32) -> io::Result<bool> {
+pub(crate) fn process_alive(pid: u32) -> io::Result<bool> {
     use std::process::Command;
     if pid == std::process::id() {
         return Ok(true);
@@ -301,12 +301,12 @@ fn process_probe_by_kill(pid: u32) -> ProcessProbe {
 }
 
 #[cfg(target_os = "linux")]
-fn process_alive(pid: u32) -> io::Result<bool> {
+pub(crate) fn process_alive(pid: u32) -> io::Result<bool> {
     process_alive_in_proc_with(Path::new("/proc"), pid, process_probe_by_kill)
 }
 
 #[cfg(all(unix, not(target_os = "linux")))]
-fn process_alive(pid: u32) -> io::Result<bool> {
+pub(crate) fn process_alive(pid: u32) -> io::Result<bool> {
     use std::process::{Command, Stdio};
     if pid == std::process::id() {
         return Ok(true);

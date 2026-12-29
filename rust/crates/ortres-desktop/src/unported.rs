@@ -1,8 +1,8 @@
 //! Opens screens the native desktop app does not render yet in the web UI (B13, #1468).
 //!
 //! The native app only owns the core screens. Everything else keeps working by opening the web
-//! app, signed in and on the matching page. Until B1 (#1456) lands there is no native credential
-//! to hand over, so callers pass `None` and the web UI asks to pair.
+//! app on the matching page. ortresd alone hands out a credential that signs the browser in; with any
+//! other server callers pass `None`, and the web UI asks to pair.
 
 use std::process::{Command, Stdio};
 
@@ -158,7 +158,9 @@ pub fn web_path(screen: &Screen) -> String {
             encode_path_segment(linked_environment_id),
             encode_path_segment(linked_thread_id)
         ),
-        Screen::NewThread => "/new".to_string(),
+        // `/new` only opens links that bring a prompt. The start page opens a new thread, or offers to
+        // add the first project.
+        Screen::NewThread => "/".to_string(),
         Screen::Draft { draft_id } => format!("/draft/{}", encode_path_segment(draft_id)),
         Screen::Project { project_key } => {
             format!("/projects/{}", encode_path_segment(project_key))
@@ -323,7 +325,7 @@ mod tests {
     fn web_paths_match_web_routes() {
         assert_eq!(web_path(&Screen::Home), "/");
         assert_eq!(web_path(&thread()), "/env-1/thread-2");
-        assert_eq!(web_path(&Screen::NewThread), "/new");
+        assert_eq!(web_path(&Screen::NewThread), "/");
         assert_eq!(
             web_path(&Screen::Draft {
                 draft_id: "draft-1".to_string()

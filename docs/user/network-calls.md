@@ -33,6 +33,9 @@ you or your tools explicitly initiate:
   that page are run by T3 Tools, Inc. (upstream), not by Ortres, under their own privacy policy.
   Connections you add with a pairing code on a local network or Tailscale, and SSH connections, do
   not use them. To use other servers, see [your own relay and pairing page](./own-relay.md).
+- **Headless browser**: the first time an agent needs a picture of a page or a browser on the
+  server, Ortres downloads one version of Chrome's headless shell from `storage.googleapis.com`,
+  checks its size and SHA-256, and keeps it in the `tools` folder of the Ortres home.
 - **Desktop app updates**: packaged builds from this fork embed no update feed; set
   `ORTRES_DISABLE_AUTO_UPDATE=1` to guarantee auto-update checks stay off even with a custom feed.
 - **Native Windows app updates**: a build that embeds an update feed asks that feed for a newer

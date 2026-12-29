@@ -50,7 +50,7 @@ const EXIT_HOME_TAKEN: i32 = 78;
 
 /// Variables that would change what this app decided, under both names the servers read. The first
 /// ones are the Electron app's list (`DESKTOP_BACKEND_ENV_NAMES`).
-const DROPPED_VARIABLES: [&str; 20] = [
+const DROPPED_VARIABLES: [&str; 23] = [
     "PORT",
     "MODE",
     "NO_BROWSER",
@@ -63,6 +63,10 @@ const DROPPED_VARIABLES: [&str; 20] = [
     "HOME",
     "LAN",
     "MTLS",
+    // Any of these turns mTLS on, and this app speaks plain HTTP to its own server.
+    "TLS_CERT",
+    "TLS_KEY",
+    "TLS_CA",
     "BOOTSTRAP_FD",
     "ORTRESD",
     "ORTRESD_URL",
@@ -85,8 +89,10 @@ enum Said {
     Listening,
     /// The public port of ortresd in front of Node.
     FrontReady(u16),
-    /// ortresd alone serves.
+    /// ortresd alone listens. Its providers start before anybody can sign in.
     Serving,
+    /// ortresd alone runs, and this version of it signs nobody in.
+    NobodySignsIn,
     Migrating(bool),
 }
 
@@ -591,6 +597,10 @@ impl Keeper {
         std::env::vars_os()
             .filter(|(name, _)| {
                 let name = name.to_string_lossy().to_uppercase();
+                // Asks for a server of web app sources.
+                if name == "VITE_DEV_SERVER_URL" {
+                    return false;
+                }
                 let name = name
                     .strip_prefix("ORTRES_")
                     .or_else(|| name.strip_prefix("T3CODE_"));
@@ -682,7 +692,17 @@ impl Keeper {
                     }
                     front_ready = true;
                 }
-                Some(Said::Serving) => serving = true,
+                Some(Said::Serving) => {
+                    serving = true;
+                    migrating = false;
+                    deadline = Instant::now() + READY_TIMEOUT;
+                }
+                Some(Said::NobodySignsIn) => {
+                    return Err(Ended::ForGood(
+                        "This version of the server cannot sign this app in without Node"
+                            .to_owned(),
+                    ));
+                }
                 Some(Said::Migrating(now)) => {
                     migrating = now;
                     deadline = Instant::now() + READY_TIMEOUT;
@@ -703,9 +723,8 @@ impl Keeper {
                     return Err(Ended::FrontFailed("it did not serve in time".to_owned()));
                 }
             }
-            // ortresd alone does not answer the proof; its line comes over this keeper's pipe.
             let ready = if self.start.without_node {
-                serving
+                serving && proof.is_given() && proof.sign_in_is_open()
             } else {
                 front_ready && proof.is_given()
             };
@@ -781,12 +800,17 @@ fn understand(line: &str) -> Option<Said> {
     if line.starts_with("Serving the web app at ") {
         return Some(Said::Serving);
     }
+    if line.starts_with("Nobody can sign in here yet") {
+        return Some(Said::NobodySignsIn);
+    }
     if line.contains(DATABASE_MIGRATIONS_FINISHED_MESSAGE) {
         return Some(Said::Migrating(false));
     }
     [
         DATABASE_MIGRATIONS_STARTED_MESSAGE,
         DATABASE_MIGRATION_PROGRESS_MESSAGE,
+        // Of ortresd alone, which says no end of it.
+        "Reclaiming database space",
     ]
     .iter()
     .any(|start| line.contains(start))
@@ -813,6 +837,14 @@ mod tests {
         assert!(matches!(
             understand("Serving the web app at http://127.0.0.1:1 without Node."),
             Some(Said::Serving)
+        ));
+        assert!(matches!(
+            understand("Nobody can sign in here yet, so only the web page itself loads."),
+            Some(Said::NobodySignsIn)
+        ));
+        assert!(matches!(
+            understand("Reclaiming database space. This can take minutes."),
+            Some(Said::Migrating(true))
         ));
         assert!(matches!(
             understand("INFO Running database migrations"),

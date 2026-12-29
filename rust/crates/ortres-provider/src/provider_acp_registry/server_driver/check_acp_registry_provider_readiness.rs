@@ -492,34 +492,32 @@ async fn publish_enrichment(
     let probe = configuration_probe(state.probe_services());
     let enrichment = {
         let (state, publish) = (Arc::clone(&state), Arc::clone(&publish));
-        move || async move {
-            Ok::<_, Infallible>(
-                state
-                    .enrich_provider_cached(&snapshot, &publish, &probe)
-                    .await,
-            )
+        move || {
+            let (state, publish) = (Arc::clone(&state), Arc::clone(&publish));
+            let (snapshot, probe) = (snapshot.clone(), Arc::clone(&probe));
+            async move {
+                Ok::<_, Infallible>(
+                    state
+                        .enrich_provider_cached(&snapshot, &publish, &probe)
+                        .await,
+                )
+            }
         }
     };
-    let enriched = match &state.env.runtime_coordinator {
+    let Ok((provider, generation)) = match &state.env.runtime_coordinator {
         Some(coordinator) => {
             let agent_id = if is_local_acp_source(&state.settings.source) {
                 format!("local:{}", state.instance_id)
             } else {
                 state.settings.agent_id.clone()
             };
-            let Ok(enriched) = coordinator
-                .run_background_probe(&agent_id, enrichment)
-                .await;
-            enriched
+            coordinator
+                .run_background_probe_between_startups(&agent_id, enrichment)
+                .await
         }
-        None => {
-            let Ok(enriched) = enrichment().await;
-            Some(enriched)
-        }
+        None => enrichment().await,
     };
-    if let Some((provider, generation)) = enriched {
-        publish(provider, generation).await;
-    }
+    publish(provider, generation).await;
 }
 
 type LiveChange = Arc<dyn Fn(&InstanceState, Provider) -> Provider + Send + Sync>;

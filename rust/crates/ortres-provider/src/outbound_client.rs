@@ -4,7 +4,7 @@
 //! from [`trusting`].
 
 use std::ffi::OsStr;
-use std::sync::{Arc, LazyLock, PoisonError, RwLock};
+use std::sync::{Arc, LazyLock, Once, PoisonError, RwLock};
 
 use ortres_shared::outbound_proxy::{
     environment_proxy, node_uses_environment_proxy, proxy_unless_this_machine,
@@ -113,8 +113,23 @@ pub fn extra_certificates() -> Arc<str> {
     extra().pem
 }
 
+/// Whether Node was told to accept every certificate. No client here ever does.
+pub fn node_accepts_every_certificate(variable: impl Fn(&str) -> Option<String>) -> bool {
+    variable("NODE_TLS_REJECT_UNAUTHORIZED").as_deref() == Some("0")
+}
+
+const STILL_CHECKED: &str = "NODE_TLS_REJECT_UNAUTHORIZED=0 makes Node accept every certificate. \
+    ortresd does not follow it and still checks them. To trust a private authority, set \
+    NODE_EXTRA_CA_CERTS to its PEM file.";
+
 /// Adds what is trusted beside the built-in authorities. Nothing that is checked is left out.
 pub fn trusting(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    static WARNED: Once = Once::new();
+    WARNED.call_once(|| {
+        if node_accepts_every_certificate(variable) {
+            eprintln!("Warning: {STILL_CHECKED}");
+        }
+    });
     with_roots(builder, &extra().roots)
 }
 
@@ -242,6 +257,23 @@ G7nKpSPU4GY6p5bTCAIgeJumkVJLAf/0WjiXnjC7K3C+t/nOK3A16vB7P1l+hXM=
         let (extra, unusable) = parse_extra(&format!("{COMPANY}{broken}{COMPANY}{cut}"));
         assert_eq!((extra.roots.len(), unusable), (2, 2));
         assert!(are_usable(&extra.roots));
+    }
+
+    #[test]
+    fn only_a_zero_tells_node_to_accept_every_certificate() {
+        for (value, accepts) in [
+            (Some("0"), true),
+            (Some("1"), false),
+            (Some("false"), false),
+            (Some(""), false),
+            (None, false),
+        ] {
+            let told = node_accepts_every_certificate(|name| {
+                assert_eq!(name, "NODE_TLS_REJECT_UNAUTHORIZED");
+                value.map(str::to_owned)
+            });
+            assert_eq!(told, accepts, "{value:?}");
+        }
     }
 
     #[test]

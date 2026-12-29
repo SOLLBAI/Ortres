@@ -90,7 +90,6 @@ import {
   usePreviewTabAsleep,
   wakePreviewTab,
 } from "~/browser/previewSleepStore";
-import { isBrowserSettingsReadError } from "~/browser/openFileInPreview";
 import { PreviewFileNotShown, PreviewUnreachable } from "./PreviewUnreachable";
 import type { MessageResolver } from "~/i18n/messages";
 import { revealInFileExplorerLabel } from "./fileExplorerLabel";
@@ -304,13 +303,11 @@ export function PreviewView({
     const result = await openPreviewSession({ openPreview: open, threadRef, url: resolvedUrl });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
-      if (isBrowserSettingsReadError(error)) {
-        toastManager.add({
-          type: "error",
-          title: gt("Unable to open browser"),
-          description: error.message,
-        });
-      }
+      toastManager.add({
+        type: "error",
+        title: gt("Unable to open browser"),
+        description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+      });
     }
     return result._tag === "Success"
       ? (result.value.profileId ?? DEFAULT_BROWSER_PROFILE_ID)

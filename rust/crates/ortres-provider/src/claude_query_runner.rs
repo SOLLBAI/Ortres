@@ -603,7 +603,7 @@ pub fn claude_query_launch(
     }
     let parsed: ClaudeQueryOptions = serde_json::from_value(Value::Object(options))
         .map_err(|error| ClaudeQueryOpenError::Options(error.to_string()))?;
-    let launch = build_claude_launch(&parsed)?;
+    let launch = build_claude_launch(&parsed)?.with_its_node()?;
     let callbacks = ClaudeCallbacks {
         elicitation: parsed.on_elicitation,
         user_dialog: parsed.on_user_dialog,

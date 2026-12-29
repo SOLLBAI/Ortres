@@ -61,14 +61,14 @@ pub struct CliChannel {
 }
 
 /// Exactly what the commands need. No `Debug`, as a label or an id is the user's.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(
     tag = "call",
     content = "input",
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-enum CliCall {
+pub(crate) enum CliCall {
     CreatePairingLink {
         scopes: Vec<String>,
         label: Option<String>,
@@ -111,7 +111,7 @@ enum CliCall {
     },
 }
 
-enum CallError {
+pub(crate) enum CallError {
     Invalid,
     Failed(String),
 }
@@ -163,7 +163,7 @@ fn checked_ttl(ttl_ms: Option<u64>) -> Result<Option<Duration>, CallError> {
     }
 }
 
-async fn run(auth: &EnvironmentAuth, call: CliCall) -> Result<Value, CallError> {
+pub(crate) async fn run(auth: &EnvironmentAuth, call: CliCall) -> Result<Value, CallError> {
     match call {
         CliCall::CreatePairingLink {
             scopes,

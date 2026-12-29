@@ -50,6 +50,11 @@ impl Programs {
         .then_some(programs)
     }
 
+    /// `false` in a package without the Node server, where ortresd runs alone.
+    pub fn have_node(&self) -> bool {
+        self.node_server().is_file()
+    }
+
     fn keeper(&self) -> PathBuf {
         executable(&self.0, "ortres-launcher")
     }
@@ -101,6 +106,8 @@ pub enum Status {
 
 struct Shared {
     status: Mutex<Status>,
+    /// Why the last page did not open in the browser.
+    page_error: Mutex<Option<String>>,
     changed: Box<dyn Fn() + Send + Sync>,
 }
 
@@ -129,6 +136,7 @@ pub struct LocalServer {
     secrets: Secrets,
     shared: Arc<Shared>,
     renewed: Option<Instant>,
+    without_node: bool,
 }
 
 impl LocalServer {
@@ -148,9 +156,11 @@ impl LocalServer {
             secrets: secrets.clone(),
             shared: Arc::new(Shared {
                 status: Mutex::new(Status::Starting),
+                page_error: Mutex::default(),
                 changed: Box::new(changed),
             }),
             renewed: None,
+            without_node: plan.without_node,
         };
         let (Some(owner), Some(events)) = (&mut server.owner, events) else {
             return Err(std::io::Error::other("the keeper has no pipes"));
@@ -195,6 +205,38 @@ impl LocalServer {
         if let Err(error) = renewal {
             eprintln!("Could not sign in again: {error}");
         }
+    }
+
+    /// Runs `open` on another thread with the server's address and what signs a browser in there.
+    /// `false` when this server signs no browser in.
+    pub fn open_page(
+        &self,
+        open: impl FnOnce(&str, Option<&str>) -> Result<(), String> + Send + 'static,
+    ) -> bool {
+        let Status::Ready { address, token } = self.status() else {
+            return false;
+        };
+        if !self.without_node {
+            return false;
+        }
+        let shared = Arc::clone(&self.shared);
+        std::thread::Builder::new()
+            .name("open page".to_owned())
+            .spawn(move || {
+                // Without one the page still opens, and asks to pair.
+                let credential = sign_in::browser_credential(&address, &token)
+                    .inspect_err(|error| eprintln!("Could not sign the browser in: {error}"))
+                    .ok();
+                if let Err(error) = open(&address, credential.as_deref()) {
+                    *lock(&shared.page_error) = Some(error);
+                    (shared.changed)();
+                }
+            })
+            .is_ok()
+    }
+
+    pub fn take_page_error(&self) -> Option<String> {
+        lock(&self.shared.page_error).take()
     }
 
     /// The keeper's process.

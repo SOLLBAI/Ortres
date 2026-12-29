@@ -26,7 +26,6 @@ import {
 } from "../../rightPanelStore";
 import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { setActivePreviewTab } from "../../previewStateStore";
-import { isBrowserSettingsReadError } from "../../browser/openFileInPreview";
 import { addBrowserSurface } from "../preview/addBrowserSurface";
 import { focusActivePanelTerminal, focusTerminal } from "../../lib/terminalFocus";
 import { subscribePreviewAction } from "../preview/previewActionBus";
@@ -123,15 +122,13 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     }).then((result) => {
       if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
       const error = squashAtomCommandFailure(result);
-      if (isBrowserSettingsReadError(error)) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: m(msg("Unable to open browser")),
-            description: errorDisplayMessage(error, m) ?? error.message,
-          }),
-        );
-      }
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: m(msg("Unable to open browser")),
+          description: errorDisplayMessage(error, m) ?? m(msg("An error occurred.")),
+        }),
+      );
     });
   };
   const duplicateBrowserSurface = (surface: RightPanelSurface) => {

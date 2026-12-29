@@ -693,6 +693,11 @@ fn cookie_failed() -> Box<Reply> {
 pub struct Caller(Vec<String>);
 
 impl Caller {
+    /// For a route that signs its requests in otherwise.
+    pub fn of(session: &AuthenticatedSession) -> Self {
+        Self(session.scopes.clone())
+    }
+
     /// `requireEnvironmentScope`.
     pub fn require(&self, scope: &str) -> Result<(), Box<Response<Body>>> {
         if self.0.iter().any(|held| held == scope) {
