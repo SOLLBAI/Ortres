@@ -197,9 +197,12 @@ impl Owner {
                 return Ok(());
             }
             let (mut missing, late) = missing_defaults(&custom, &pending);
+            let defaults = missing.len();
             missing.extend(late);
             let room = MAX_KEYBINDINGS_COUNT.saturating_sub(custom.len());
-            skipped = missing.split_off(room.min(missing.len()));
+            // An equal rule among the plain defaults does not keep a late one open.
+            skipped = missing.split_off(room.clamp(defaults, missing.len()));
+            missing.truncate(room);
             if !missing.is_empty() {
                 // Before the rules of the user, so that those win where conditions overlap.
                 self.write(missing.iter().chain(&custom).map(rule_json).collect())?;

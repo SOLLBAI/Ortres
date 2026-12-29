@@ -419,7 +419,7 @@ pub async fn layer(
     layer_with_drivers(env, drivers, scope).await
 }
 
-async fn layer_with_drivers(
+pub(crate) async fn layer_with_drivers(
     env: ProviderInstanceRegistryHydrationEnv,
     drivers: impl FnOnce(ProviderHostEnvironment) -> Vec<Arc<dyn AnyProviderDriver>> + Send,
     scope: &Scope,

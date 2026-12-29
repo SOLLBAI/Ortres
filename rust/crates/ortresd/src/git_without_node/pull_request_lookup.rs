@@ -8,7 +8,6 @@ use std::time::Duration;
 use futures::future::join_all;
 use indexmap::IndexMap;
 
-use crate::forge::source_control_core::server_pull_request_utils::to_iso_utc;
 use crate::git_execute::GitRun;
 use crate::git_run_stacked_action::StepError;
 use crate::git_stacked_pull_request::{HeadContext, HeadOf, PullRequests, is_from};
@@ -17,6 +16,7 @@ use crate::list_refs::trim_ascii;
 use crate::server_source_control_provider::{
     ChangeRequest, HeadBranchProbeInput, HeadBranchProbeResult, ListChangeRequestsInput,
 };
+use ortres_forge::server_pull_request_utils::to_iso_utc;
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(5);
 const PAGE: usize = 20;
@@ -141,7 +141,11 @@ impl PullRequests {
     }
 
     /// `findRemoteTrackingRemote`.
-    async fn tracking_remote(&self, branch: &str, preferred: Option<&str>) -> Found<Option<String>> {
+    async fn tracking_remote(
+        &self,
+        branch: &str,
+        preferred: Option<&str>,
+    ) -> Found<Option<String>> {
         let operation = "GitManager.findRemoteTrackingRemote";
         let remotes = self.remote_names(operation).await?;
         if remotes.is_empty() {
@@ -200,7 +204,12 @@ impl PullRequests {
             [remote] => (*remote).clone(),
             [] => {
                 let probes = published.iter().map(|(remote, commit)| async move {
-                    let args = ["merge-base", "--is-ancestor", commit.as_str(), local.as_str()];
+                    let args = [
+                        "merge-base",
+                        "--is-ancestor",
+                        commit.as_str(),
+                        local.as_str(),
+                    ];
                     let args = args.map(str::to_owned).to_vec();
                     let mut run = GitRun::new(ANCESTOR, &self.git.cwd, args);
                     run.allow_non_zero_exit = true;
@@ -280,9 +289,16 @@ impl PullRequests {
             if remote.is_some_and(|remote| remote != ".") && merge.is_some() {
                 return Ok(false);
             }
-            let args = ["for-each-ref", "--count=1", "--format=%(refname)", "refs/remotes"];
+            let args = [
+                "for-each-ref",
+                "--count=1",
+                "--format=%(refname)",
+                "refs/remotes",
+            ];
             let tracks_any = !self.git_lines(OPERATION, &args).await?.is_empty();
-            Ok::<_, StepError>(tracks_any && self.tracking_remote(head_branch, None).await?.is_none())
+            Ok::<_, StepError>(
+                tracks_any && self.tracking_remote(head_branch, None).await?.is_none(),
+            )
         };
         checked.await.unwrap_or(false)
     }
@@ -391,8 +407,8 @@ impl PullRequests {
     /// What `prLookupCache` keeps.
     pub async fn look_up(&self, asked: &Asked) -> Found<Lookup> {
         let (head, has_head) = self.lookup_head(asked).await?;
-        let may_be_unpublished = asked.is_local
-            && (asked.upstream_ref.is_none() || head.context.remote_name.is_none());
+        let may_be_unpublished =
+            asked.is_local && (asked.upstream_ref.is_none() || head.context.remote_name.is_none());
         if !has_head || (may_be_unpublished && self.is_unpublished(&head).await) {
             return Ok(Lookup { latest: None, head });
         }
@@ -411,7 +427,13 @@ mod tests {
         for branch in ["t3code/pr-12/topic", "ortres-pr-1-x", "ortres/pr-7-a/b"] {
             assert!(is_made_for_a_pull_request(branch), "{branch}");
         }
-        for branch in ["ortres/pr-/x", "ortres/pr-12", "pr-12/x", "xortres/pr-1/x", "ortrespr-1/x"] {
+        for branch in [
+            "ortres/pr-/x",
+            "ortres/pr-12",
+            "pr-12/x",
+            "xortres/pr-1/x",
+            "ortrespr-1/x",
+        ] {
             assert!(!is_made_for_a_pull_request(branch), "{branch}");
         }
     }

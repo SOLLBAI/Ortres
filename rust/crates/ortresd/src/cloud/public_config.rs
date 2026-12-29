@@ -1,14 +1,27 @@
 //! The part of `apps/server/src/cloud/publicConfig.ts` that the server itself needs: where the
 //! relay is, and where the sign-in of the `t3` commands is renewed.
 
+use ortres_shared::connect_auth::DEFAULT_HOSTED_APP_URL;
 use ortres_shared::js_text::js_trim;
+use reqwest::Url;
 
 use super::link_state::normalize_secure_relay_url;
 use crate::auth_utils::base64_url_decode;
+use crate::usage_instances::node_environment;
 
 const RELAY_URL: &str = "ORTRES_RELAY_URL";
 const CLERK_KEY: &str = "ORTRES_CLERK_PUBLISHABLE_KEY";
 const CLERK_CLIENT_ID: &str = "ORTRES_CLERK_CLI_OAUTH_CLIENT_ID";
+const HOSTED_APP_URL: &str = "ORTRES_HOSTED_APP_URL";
+const NIGHTLY_HOSTED_APP_URL: &str = "https://nightly.app.t3.codes";
+
+/// Node hands its variables on by their new names; without Node an old name may be all there is.
+fn variable(name: &str) -> Option<String> {
+    std::env::var(name).ok().or_else(|| {
+        let mut variables = node_environment()?.into_iter();
+        variables.find_map(|(key, value)| (key == name).then_some(value))
+    })
+}
 
 /// The values that the build had, as `vite.config.ts` puts them into Node's bundle.
 fn built_in(name: &str) -> Option<&'static str> {
@@ -38,7 +51,7 @@ pub struct PublicConfig {
 
 impl PublicConfig {
     pub fn of_server() -> Self {
-        Self::read(|name| std::env::var(name).ok(), built_in)
+        Self::read(variable, built_in)
     }
 
     fn read(
@@ -75,6 +88,58 @@ impl PublicConfig {
             }),
         }
     }
+}
+
+/// The hosted web apps that sign-in names, with the defaults of OrtresdAuth.ts.
+#[derive(Debug, PartialEq, Eq)]
+pub struct HostedApps {
+    /// `hostedAppUrlConfig`.
+    pub app: String,
+    /// `agentApprovalAppUrlConfig`.
+    pub agent_approval: String,
+}
+
+impl HostedApps {
+    /// `version` is that of `apps/server/package.json`.
+    pub fn of_server(version: &str) -> Self {
+        Self::read(variable(HOSTED_APP_URL).as_deref(), version)
+    }
+
+    fn read(given: Option<&str>, version: &str) -> Self {
+        let app = given
+            .and_then(|url| hosted_app_origin(js_trim(url)))
+            .unwrap_or_else(|| DEFAULT_HOSTED_APP_URL.to_owned());
+        let agent_approval = if given.is_none() && is_nightly(version) {
+            NIGHTLY_HOSTED_APP_URL.to_owned()
+        } else {
+            app.clone()
+        };
+        Self {
+            app,
+            agent_approval,
+        }
+    }
+}
+
+/// `cliBuildChannel` of vite.config.ts.
+fn is_nightly(version: &str) -> bool {
+    version.split_once('-').is_some_and(|(release, channel)| {
+        !release.is_empty()
+            && !release.contains('+')
+            && (channel.starts_with("nightly.") || channel.starts_with("preview."))
+    })
+}
+
+/// `validateHostedAppUrl`.
+fn hosted_app_origin(url: &str) -> Option<String> {
+    let url = Url::parse(url).ok()?;
+    let is_loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    let is_empty = |part: Option<&str>| part.is_none_or(str::is_empty);
+    let is_usable = (url.scheme() == "https" || (url.scheme() == "http" && is_loopback))
+        && url.path() == "/"
+        && is_empty(url.query())
+        && is_empty(url.fragment());
+    is_usable.then(|| url.origin().ascii_serialization())
 }
 
 /// `clerkFrontendApiUrlFromPublishableKey`.
@@ -137,6 +202,40 @@ mod tests {
         // As in Node, one that is wrong leaves no relay to ask.
         let config = read(&[(RELAY_URL, "http://relay.example.test")], &built);
         assert_eq!(config.relay_url, None);
+    }
+
+    #[test]
+    fn names_the_hosted_apps_as_node_does() {
+        const NODE: &str =
+            include_str!("../../../../fixtures/golden/sign_in_without_node/node.json");
+        let node: serde_json::Value = serde_json::from_str(NODE).unwrap();
+        let cases = node["hostedApps"].as_array().unwrap();
+        assert!(cases.len() > 10);
+        for case in cases {
+            let apps = HostedApps::read(case["given"].as_str(), "0.0.1");
+            assert_eq!(apps.app, case["app"], "{case}");
+            assert_eq!(apps.agent_approval, case["agentApproval"], "{case}");
+        }
+    }
+
+    #[test]
+    fn only_a_nightly_build_has_agents_approved_in_the_nightly_app() {
+        for version in ["1.2.3-nightly.4", "1.2.3-preview.20260101"] {
+            let apps = HostedApps::read(None, version);
+            assert_eq!(apps.app, DEFAULT_HOSTED_APP_URL);
+            assert_eq!(apps.agent_approval, NIGHTLY_HOSTED_APP_URL);
+            let given = HostedApps::read(Some("https://app.example.test"), version);
+            assert_eq!(given.agent_approval, "https://app.example.test");
+        }
+        for version in [
+            "1.2.3",
+            "1.2.3-beta.1",
+            "1.2.3+a-nightly.1",
+            "1.2.3-nightly",
+        ] {
+            let apps = HostedApps::read(None, version);
+            assert_eq!(apps.agent_approval, DEFAULT_HOSTED_APP_URL, "{version}");
+        }
     }
 
     #[test]

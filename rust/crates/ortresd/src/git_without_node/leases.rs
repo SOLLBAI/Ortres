@@ -223,7 +223,12 @@ impl WriteLeases {
     }
 
     /// Succeeds once the lock is held. Otherwise, and when dropped before that, nothing is held.
-    pub async fn acquire(self: &Arc<Self>, id: &str, cwd: &str, wanted: Lock) -> Result<(), String> {
+    pub async fn acquire(
+        self: &Arc<Self>,
+        id: &str,
+        cwd: &str,
+        wanted: Lock,
+    ) -> Result<(), String> {
         let taken = || format!("Write lease {id} is already taken");
         let given_back = || format!("Write lease {id} was given back before it was held");
         if lock(&self.known).leases.contains_key(id) {

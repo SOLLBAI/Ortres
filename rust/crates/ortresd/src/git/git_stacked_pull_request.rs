@@ -112,7 +112,7 @@ fn branch_of_remote_ref(reference: &str, remote: Option<&str>) -> String {
 }
 
 /// `matchesBranchHeadContext`.
-fn is_from(pr: &ChangeRequest, head: &HeadContext) -> bool {
+pub(crate) fn is_from(pr: &ChangeRequest, head: &HeadContext) -> bool {
     if pr.head_ref_name != head.head_branch {
         return false;
     }
@@ -241,7 +241,7 @@ impl PullRequests {
     }
 
     /// `readRemoteUrl`: Git fetches from a remote's first URL.
-    async fn remote_url(&self, remote: &str) -> Option<String> {
+    pub(crate) async fn remote_url(&self, remote: &str) -> Option<String> {
         let key = format!("remote.{remote}.url");
         let args = ["config", "--get-all", &key];
         let urls = self.git.read("GitManager.readRemoteUrl", &args, true).await;

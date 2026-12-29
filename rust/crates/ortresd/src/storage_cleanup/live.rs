@@ -108,7 +108,8 @@ pub async fn cleanup(
             vcs: Arc::clone(vcs),
             tables: Arc::clone(tables),
             git: git.clone(),
-            host: HostGit::new(git.clone(), Arc::new(definitions)),
+            host: HostGit::new(git.clone(), Arc::new(definitions))
+                .locked_by(Arc::clone(vcs.node())),
             sql: sql.clone(),
         });
         // Without the terminals here a shell in a worktree could not be seen.

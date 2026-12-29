@@ -131,11 +131,13 @@ impl LiveTaskFolders {
             .map_err(|_| hand_back_because(HandBack::Unsupported))?;
         let server_settings: Arc<dyn ServerSettingsService> =
             Arc::new(ContextSettings(context.settings));
+        let host = HostGit::new(self.git.clone(), Arc::new(definitions))
+            .locked_by(Arc::clone(self.vcs.node()));
         let git = ServerGitWorkflow {
             vcs: Arc::clone(&self.vcs),
             registry: Arc::new(vcs_driver_registry::layer()),
             git: self.git.clone(),
-            host: Arc::new(HostGit::new(self.git.clone(), Arc::new(definitions))),
+            host: Arc::new(host),
             sql: self.sql.clone(),
             server_settings: Arc::clone(&server_settings),
             worktrees_dir: context.worktrees_dir.clone(),

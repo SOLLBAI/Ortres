@@ -2,6 +2,7 @@
 //! that `host_events::follow` gives them. A topic nothing here knows stays unanswered.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use futures::stream::BoxStream;
@@ -42,10 +43,10 @@ pub fn answer_here(open: Open) -> AnswerHere {
                 let id = id?.to_owned();
                 // Held until the task is in it, which removes itself at its end.
                 let mut ids = locked(&followed);
-                if !ids.contains_key(&id) {
+                if let Entry::Vacant(new) = ids.entry(id.clone()) {
                     let events = open(&payload["feed"])?;
-                    let telling = tokio::spawn(tell(id.clone(), events, Arc::clone(&followed)));
-                    ids.insert(id, telling.abort_handle());
+                    let telling = tokio::spawn(tell(id, events, Arc::clone(&followed)));
+                    new.insert(telling.abort_handle());
                 }
             }
             UNFOLLOW => locked(&followed).remove(id?)?.abort(),
@@ -98,6 +99,10 @@ mod tests {
         assert_eq!(events.next().await, None);
 
         let unknown = json!({ "id": "a", "feed": { "topic": "merges" } });
-        assert!(node.call(FOLLOW, unknown, Duration::from_secs(30)).await.is_err());
+        assert!(
+            node.call(FOLLOW, unknown, Duration::from_secs(30))
+                .await
+                .is_err()
+        );
     }
 }

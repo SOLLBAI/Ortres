@@ -63,6 +63,10 @@ impl PreparePullRequestInputs for NodePullRequestInputs {
             let payload = json!({ "operation": operation, "cwd": cwd });
             match self.node().call(CHECKOUT_IDLE, payload, ASK_TIMEOUT).await {
                 Ok(Value::Bool(true)) => Ok(()),
+                // Without Node a busy checkout is refused here.
+                Ok(mut answer) if answer.get("error").is_some() => {
+                    Err(Failure::Fail(answer["error"].take()))
+                }
                 // Node refuses a busy checkout in its own words.
                 _ => Err(hand_back_because(HandBack::NodeCall)),
             }
@@ -103,7 +107,7 @@ impl PreparePullRequestInputs for NodePullRequestInputs {
     ) -> BoxFuture<'a, Result<PullRequestWorktreePlan, Failure>> {
         Box::pin(async move {
             if thread_id.is_some() {
-                crate::node_dispatch::ready(self.node()).await?;
+                crate::node_dispatch::ready_for_git(self.node()).await?;
             }
             // Node decodes a `VcsCreateWorktreeInput`; the ref plays no part in the settings.
             let mut payload = json!({ "cwd": cwd, "refName": "HEAD", "path": null });

@@ -15,7 +15,7 @@ use axum::body::Body;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::request::Parts;
 use axum::http::{HeaderValue, Response, StatusCode, header};
-use futures::{Sink, Stream};
+use futures::{FutureExt as _, Sink, Stream};
 use ortres_protocol::frame::{FRAME_PARTS_QUERY_PARAM, decode_frame};
 use ortres_protocol::message::error_defect;
 use ortres_protocol::{Exit, Failure, FromServer, RequestId, Router, Session, encode_frames};
@@ -46,9 +46,11 @@ use crate::rpc_call_scopes::required_scopes;
 use crate::rpc_log::{self, Outcome};
 use crate::server_settings::SettingsClient;
 use crate::socket_e2ee::{self, ClientSocket, MAX_FRAME_BYTES, ServerIdentity, text_of};
+use crate::vcs_branch::{self, VcsState};
 
 /// `SOCKET_HEARTBEAT_INTERVAL`.
 const HEARTBEAT: Duration = Duration::from_secs(20);
+const REFRESH_BRANCH: &str = "vcs.refreshBranch";
 /// Their services start with the settings that Node sends, and they wait half a minute for that.
 const WAIT_FOR_NODE: [&str; 2] = [
     "server.checkInferenceModelImages",
@@ -69,7 +71,25 @@ pub(super) async fn handle(
     };
     let router = super::client_router(&state, &admitted.client, admitted.settings_client);
     let router = access::routes(router, &admitted.client, &admitted.auth);
+    let router = refresh_branch(router, &admitted.client, state.vcs.clone());
     admitted.open(&parts, upgrade, router).await
+}
+
+/// `vcs.refreshBranch`, which beside Node is always Node's.
+fn refresh_branch(router: Router, client: &SessionClient, vcs: Arc<VcsState>) -> Router {
+    let scopes = Arc::clone(&client.scopes);
+    router.unary(REFRESH_BRANCH, move |payload, _| {
+        let cwd = methods::require_scope(&scopes, "orchestration:read").and_then(|()| {
+            let cwd = payload["cwd"].as_str().map(str::to_owned);
+            cwd.ok_or_else(methods::hand_back)
+        });
+        let vcs = Arc::clone(&vcs);
+        async move {
+            vcs_branch::refresh_branch(vcs, cwd?).await?;
+            Ok(Value::Null)
+        }
+        .boxed()
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -441,6 +461,9 @@ fn is_answered(message: &Value, session: &Session) -> bool {
         return true;
     }
     let waits = WAIT_FOR_NODE.iter().any(|tag| message["tag"] == *tag);
+    if message["tag"] == REFRESH_BRANCH && methods::is_valid_vcs_status_input(&message["payload"]) {
+        return true;
+    }
     if message["isNotification"] == true {
         let mut request = message.clone();
         request["isNotification"] = json!(false);

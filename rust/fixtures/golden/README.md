@@ -325,6 +325,19 @@ node scripts/rust-settings-golden.ts ../../rust/fixtures/golden/settings_owner/n
 node scripts/rust-keybindings-golden.ts ../../rust/fixtures/golden/keybindings_owner/node.json
 ```
 
+## `provider_answers`
+
+`node.json` holds what Node answers ortresd about made-up providers: each kind of refresh with the
+calls it makes of the registry, the config feed of each kind of client after each change, and what
+`spawnAndCollect` makes of small programs in a temporary folder. A probe holds its program for
+`/bin/sh` and for `cmd.exe`; the fixture was recorded on Windows, where an argument is printed with
+its quotes. `without_node::provider_answers::tests` and `without_node::probe_commands::tests` in
+ortresd repeat them. Record it again from `apps/server` with:
+
+```sh
+node scripts/rust-provider-answers-golden.ts ../../rust/fixtures/golden/provider_answers/node.json
+```
+
 ## `socket_e2ee`
 
 `node.json` holds what the real client and server of `packages/shared/src/socketE2ee.ts` write to
@@ -345,6 +358,29 @@ it on the route it serves without Node. Record it again from the repository root
 
 ```sh
 node rust/fixtures/golden/socket_route/record.mjs
+```
+
+## `sign_in_without_node`
+
+What Node's server leaves around sign-in when it starts: the hosted apps that it names for each
+`ORTRES_HOSTED_APP_URL`, and for each host the record in `server-runtime.json` and the address of
+the pairing link. `without_node::sign_in::tests` and `cloud::public_config::tests` in ortresd repeat
+them. Record it again from `apps/server` with:
+
+```sh
+node scripts/rust-sign-in-without-node-golden.ts ../../rust/fixtures/golden/sign_in_without_node/node.json
+```
+
+## `git_without_node`
+
+`node.json` holds what Node's Git services answer ortresd in temporary repositories: status fetches
+and pulls, pull requests from a made-up host, write leases, worktree plans and busy checkouts. `$`
+stands for the temporary folder, and `setup` makes the repositories before each case.
+`git_without_node::tests` in ortresd repeats the steps on its own answers. Record it again, which
+takes some minutes, from `apps/server` with:
+
+```sh
+node scripts/rust-git-without-node-golden.ts ../../rust/fixtures/golden/git_without_node/node.json
 ```
 
 ## `mcp_oauth`

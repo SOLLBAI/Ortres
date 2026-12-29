@@ -4,8 +4,9 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use futures::FutureExt as _;
-use futures::future::BoxFuture;
+use futures::future::{BoxFuture, ready};
+use futures::stream;
+use futures::{FutureExt as _, StreamExt as _};
 use ortres_protocol::CauseReason;
 use ortres_shared::host_process;
 use ortres_shared::server_settings_pick_override_keys::resolve_background_activity;
@@ -21,8 +22,8 @@ use crate::server_settings_codec::{
     decode_inference_server, encode_server_settings, is_instance_id,
 };
 use crate::server_update_settings::Update;
-use crate::settings_secret_value::is_secret_reference;
 use crate::usage::usage_limit_sources_host::USAGE_LIMIT_SOURCES;
+use crate::without_node::feeds::Events;
 
 const RETRY: Duration = Duration::from_secs(30);
 
@@ -90,17 +91,6 @@ pub(super) fn answer(
             )))
         }
         .boxed(),
-        // The provider instances a changed secret concerns are not built here yet (#1454).
-        "applySecret" => async move {
-            let valid = is_secret_reference(&payload["reference"]).is_some()
-                && payload["value"].is_string();
-            Err(if valid {
-                "No provider instances are registered yet"
-            } else {
-                "Invalid applySecret payload"
-            })
-        }
-        .boxed(),
         _ => return None,
     })
 }
@@ -119,6 +109,18 @@ async fn update(
 /// Null when they cannot be read, which is not the same as none.
 fn or_null(settings: Result<Settings, SettingsError>, part: fn(&Value) -> Value) -> Value {
     settings.map_or(Value::Null, |settings| part(&settings))
+}
+
+/// The `settings` feed of OrtresdHostFeeds.ts.
+pub fn changes(service: &SettingsService) -> Events {
+    let changes = stream::unfold(service.changes(), |mut changes| async move {
+        changes.changed().await.ok()?;
+        let settings = changes.borrow_and_update().clone();
+        Some((settings, changes))
+    });
+    changes
+        .filter_map(|settings| ready(settings.and_then(|settings| shown_whole(&settings))))
+        .boxed()
 }
 
 fn shown_whole(settings: &Value) -> Option<Value> {

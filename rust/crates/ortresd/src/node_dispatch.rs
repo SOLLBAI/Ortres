@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use crate::methods::{HandBack, hand_back_because};
 use crate::node_calls::{NodeCallError, NodeCalls};
 
-const TAG: &str = "orchestrationDispatch";
+pub const TAG: &str = "orchestrationDispatch";
 const READY_TIMEOUT: Duration = Duration::from_secs(10);
 const DISPATCH_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -99,6 +99,23 @@ pub async fn ready(node: &NodeCalls) -> Result<(), Failure> {
         Ok(answer) if answer.get("ok").is_some() => Ok(()),
         _ => Err(hand_back_because(HandBack::NodeCall)),
     }
+}
+
+/// [`ready`] for a method that writes with Git alone. A server without Node has no dispatcher, and
+/// lets these go on.
+pub async fn ready_for_git(node: &NodeCalls) -> Result<(), Failure> {
+    let asked = json!({ "op": "ready", "for": "git" });
+    if let Some(answer) = node.ask_here(TAG, &asked)
+        && answer.await.is_ok_and(|answer| answer.get("ok").is_some())
+    {
+        return Ok(());
+    }
+    ready(node).await
+}
+
+/// Whether `payload` is the question of [`ready_for_git`].
+pub fn is_ready_for_git(payload: &Value) -> bool {
+    payload["op"] == "ready" && payload["for"] == "git"
 }
 
 #[cfg(test)]

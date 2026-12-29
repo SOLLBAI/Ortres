@@ -8,7 +8,7 @@ use std::task::{Context, Poll};
 
 use axum::extract::{ConnectInfo, FromRequestParts as _, Request, State};
 use futures::channel::mpsc;
-use futures::{FutureExt as _, StreamExt as _, stream};
+use futures::{StreamExt as _, stream};
 use pretty_assertions::assert_eq;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
@@ -17,6 +17,8 @@ use tokio::time::timeout;
 use super::*;
 use crate::auth::environment_auth::IssueBearerSessionInput;
 use crate::auth::environment_auth::http_routes::tests::server;
+use crate::project::project_service::test_fixture::{git, temp_directory};
+use crate::server_git_workflow::testkit::vcs_state;
 
 static GOLDEN: LazyLock<Value> = LazyLock::new(|| {
     let path =
@@ -40,6 +42,7 @@ struct Door {
     sign_in: Answering,
     settings: SettingsSource,
     has_identity: bool,
+    vcs: Arc<VcsState>,
 }
 
 /// Methods that hand back, at once and midway, one that waits, and one that takes other payloads.
@@ -73,6 +76,7 @@ async fn answer(
     match admit(&door.sign_in, &door.settings, identity, peer, &parts).await {
         Ok(admitted) => {
             let router = access::routes(router(), &admitted.client, &admitted.auth);
+            let router = refresh_branch(router, &admitted.client, Arc::clone(&door.vcs));
             admitted.open(&parts, upgrade, router).await
         }
         Err(refusal) => *refusal,
@@ -119,6 +123,7 @@ impl Host {
                 managed_policy,
             },
             has_identity,
+            vcs: vcs_state(),
         };
         let app = axum::Router::new()
             .fallback(answer)
@@ -524,14 +529,42 @@ async fn fails_at_once_where_node_would_have_answered() {
     // A payload the port does not take, and a method with no port.
     socket.text(&request("3", "projects.readFile")).await;
     assert_eq!(socket.message().await, died("3", &without_node));
-    socket.text(&request("4", "vcs.refreshBranch")).await;
-    let unknown = json!("Unknown request tag: vcs.refreshBranch");
+    socket.text(&request("4", "review.unknown")).await;
+    let unknown = json!("Unknown request tag: review.unknown");
     assert_eq!(socket.message().await, died("4", &unknown));
 
     // A method that would wait for Node.
     let waiting = "server.refreshInferenceServers";
     socket.text(&request("5", waiting)).await;
     assert_eq!(socket.message().await, died("5", &without_node));
+}
+
+#[tokio::test]
+async fn refreshes_a_branch_that_node_would_refresh() {
+    let host = Host::open().await;
+    let (_folder, cwd) = temp_directory("refresh-branch-");
+    git(&cwd, &["init", "-q", "-b", "main"]);
+    let refresh = |id: &str, payload: Value| {
+        let mut request = request(id, REFRESH_BRANCH);
+        request["payload"] = payload;
+        request
+    };
+
+    let client = host.client(None, None).await;
+    let mut socket = host.socket(&client, "").await;
+    socket.text(&refresh("1", json!({ "cwd": cwd }))).await;
+    let exit = json!({ "_tag": "Success", "value": null });
+    let refreshed = json!({ "_tag": "Exit", "requestId": "1", "exit": exit });
+    assert_eq!(socket.message().await, refreshed);
+    socket.text(&refresh("2", json!({ "cwd": "" }))).await;
+    let without_node = error_defect("Error", WITHOUT_NODE);
+    assert_eq!(socket.message().await, died("2", &without_node));
+
+    let client = host.client(Some(&["access:read"]), None).await;
+    let mut socket = host.socket(&client, "").await;
+    socket.text(&refresh("3", json!({ "cwd": cwd }))).await;
+    let refused = socket.message().await;
+    assert_eq!(refused["exit"]["cause"][0]["_tag"], "Fail", "{refused}");
 }
 
 /// A socket in memory that nobody writes to, with when it was written to.

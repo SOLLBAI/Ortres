@@ -84,7 +84,7 @@ pub fn make_node_claude_adapter(host: NodeClaudeHost) -> MakeAdapter {
     make_adapters(node, driver_env(host))
 }
 
-fn driver_env(host: NodeClaudeHost) -> ClaudeAdapterV2DriverEnv {
+pub(crate) fn driver_env(host: NodeClaudeHost) -> ClaudeAdapterV2DriverEnv {
     let process = host.process;
     let host_environment: Vec<(String, String)> = process.environment.into_iter().collect();
     let history: Arc<dyn ClaudeHistory> =

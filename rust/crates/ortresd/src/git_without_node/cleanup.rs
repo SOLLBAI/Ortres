@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use ortres_orchestration::provider_session_manager::ProviderSessionManagerV2Shape as _;
 use ortres_orchestration::worktree_branch_sync::WorktreeBranchSync;
 use serde_json::{Value, json};
 

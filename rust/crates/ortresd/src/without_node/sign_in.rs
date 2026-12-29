@@ -1,0 +1,198 @@
+//! Sign-in of a server without Node. `auth/owner.rs` opens it, or says that this version cannot
+//! yet; what is here is what Node's server does around it: the first administrator's pairing link,
+//! the record that the `t3` commands look for, and Ortres Connect once this server listens.
+
+use std::path::Path;
+
+use anyhow::{Context, anyhow};
+use serde_json::{Value, json};
+
+use super::options::{Mode, Options};
+use super::text;
+use crate::auth::owner;
+use crate::cloud::public_config::HostedApps;
+use crate::environment::server_environment::make_identity;
+use crate::net::resolve_local_origin;
+use crate::server_ownership::ServerOwnership;
+use crate::server_runtime_state::{
+    MakePersistedServerRuntimeStateInput, PersistedServerRuntimeState, RuntimeStateConfig,
+    make_persisted_server_runtime_state,
+};
+use crate::sidecar::Listen;
+
+fn version(listen: &Listen) -> &str {
+    let facts = listen.server_facts.as_ref();
+    facts
+        .and_then(|facts| facts["version"].as_str())
+        .unwrap_or_default()
+}
+
+/// What Node says of its server in `internal.auth.begin`.
+fn server(options: &Options, listen: &Listen, port: u16) -> anyhow::Result<Value> {
+    let state_dir = Path::new(&listen.state_dir);
+    let identity = make_identity(state_dir, &state_dir.join("environment-id"))
+        .map_err(|_| anyhow!("the id of this environment cannot be read"))?;
+    let hosted = HostedApps::of_server(version(listen));
+    Ok(json!({
+        "environmentId": identity.get_environment_id(),
+        "mode": options.mode.name(),
+        "host": options.host,
+        "port": port,
+        "baseDir": text(&options.base_dir)?,
+        "stateDir": listen.state_dir,
+        "logsDir": text(&state_dir.join("logs"))?,
+        "secretsDir": listen.secrets_dir,
+        "settingsPath": text(&state_dir.join("settings.json"))?,
+        "hostedAppUrl": hosted.app,
+        "agentApprovalAppUrl": hosted.agent_approval,
+    }))
+}
+
+fn runtime_state(options: &Options, listen: &Listen, port: u16) -> PersistedServerRuntimeState {
+    make_persisted_server_runtime_state(MakePersistedServerRuntimeStateInput {
+        config: &RuntimeStateConfig {
+            host: options.host.clone(),
+            private_network_only: options.private_network_only,
+            ..RuntimeStateConfig::default()
+        },
+        port,
+        server_version: version(listen).to_owned(),
+        service_managed: false,
+        // `prepare_home` refused every policy.
+        managed_policy: Some(None),
+    })
+}
+
+/// Call it once the public listener is open on `port`. `false` while nobody can sign in here.
+pub async fn start(
+    options: &Options,
+    listen: &Listen,
+    held: Option<&ServerOwnership>,
+    port: u16,
+) -> anyhow::Result<bool> {
+    // It signs in with the secrets in its bootstrap envelope, which `options.rs` lets go.
+    if options.mode == Mode::Desktop {
+        return Ok(false);
+    }
+    let database = Path::new(&listen.db_path);
+    let server = server(options, listen, port)?;
+    let opened = owner::own_alone(database, listen.migration_head, server).await;
+    let Some(routes) = opened
+        .map_err(|error| anyhow!(error))
+        .context("sign-in did not open")?
+    else {
+        return Ok(false);
+    };
+    let state = runtime_state(options, listen, port);
+    if let Some(Err(error)) = held.map(|held| held.publish(&state)) {
+        tracing::warn!(%error, "Failed to persist server runtime state");
+    }
+    routes.connect().start(state.origin);
+    let origin = resolve_local_origin(options.host.as_deref(), port);
+    let link = routes.auth().issue_startup_pairing_url(&origin).await;
+    let link = link.map_err(|error| anyhow!("{error}"))?;
+    // The link is a credential, so it goes to stdout only and never to a log.
+    println!("Authentication required. Open Ortres using the pairing URL.");
+    println!("  pairingUrl: {link}");
+    Ok(true)
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod tests {
+    use std::path::PathBuf;
+
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+
+    const NODE: &str = include_str!("../../../../fixtures/golden/sign_in_without_node/node.json");
+
+    fn options(host: Option<&str>, private_network_only: bool) -> Options {
+        Options {
+            mode: Mode::Web,
+            base_dir: PathBuf::from("/base"),
+            cwd: PathBuf::from("/work"),
+            host: host.map(str::to_owned),
+            private_network_only,
+            port: Some(3773),
+            static_dir: None,
+            desktop_bootstrap: None,
+        }
+    }
+
+    fn listen(state_dir: &Path) -> Listen {
+        let line = json!({
+            "host": "127.0.0.1",
+            "port": 3773,
+            "privateNetworkOnly": false,
+            "mtls": false,
+            "homeDir": "/home",
+            "stateDir": state_dir,
+            "secretsDir": state_dir.join("secrets"),
+            "mtlsDir": state_dir.join("mtls"),
+            "dbPath": state_dir.join("statev2.sqlite"),
+            "migrationHead": 1,
+            "gitCommand": null,
+            "collationLocale": "en-US",
+            "managedPolicy": false,
+            "marketplaceLibraryDir": "/base/library",
+            "marketplaceCatalog": null,
+            "cwd": "/work",
+            "serverSelfUpdate": null,
+            "serverFacts": { "version": "1.2.3-nightly.4" },
+        });
+        Listen::parse(&format!("ORTRES_SIDECAR_LISTEN {line}")).unwrap()
+    }
+
+    #[test]
+    fn leaves_the_record_that_node_leaves() {
+        let node: Value = serde_json::from_str(NODE).unwrap();
+        let cases = node["runtimeStates"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        let home = tempfile::tempdir().unwrap();
+        for case in cases {
+            let options = options(
+                case["host"].as_str(),
+                case["privateNetworkOnly"].as_bool().unwrap(),
+            );
+            let state = runtime_state(&options, &listen(home.path()), 3773);
+            let mut state = serde_json::to_value(state).unwrap();
+            assert_eq!(state["pid"], std::process::id());
+            for masked in ["pid", "startedAt", "serverVersion"] {
+                state[masked] = json!("masked");
+            }
+            assert_eq!(state, case["state"], "{case}");
+        }
+    }
+
+    #[test]
+    fn prints_the_address_that_node_prints() {
+        let node: Value = serde_json::from_str(NODE).unwrap();
+        for case in node["runtimeStates"].as_array().unwrap() {
+            let origin = resolve_local_origin(case["host"].as_str(), 3773);
+            assert_eq!(json!(origin), case["pairingOrigin"], "{case}");
+        }
+    }
+
+    #[test]
+    fn says_of_this_server_what_node_would() {
+        let home = tempfile::tempdir().unwrap();
+        let said = server(&options(None, false), &listen(home.path()), 3774).unwrap();
+        let id = std::fs::read_to_string(home.path().join("environment-id")).unwrap();
+        assert_eq!(said["environmentId"], id.trim());
+        assert_eq!(said["host"], Value::Null);
+        assert_eq!(said["port"], 3774);
+        assert_eq!(said["mode"], "web");
+    }
+
+    #[tokio::test]
+    async fn this_version_opens_nothing() {
+        let home = tempfile::tempdir().unwrap();
+        let listen = listen(home.path());
+        let started = start(&options(None, false), &listen, None, 3773).await;
+        assert!(!started.unwrap());
+        assert!(!home.path().join("auth-owner.sqlite").exists());
+        assert!(!home.path().join("secrets").exists());
+    }
+}

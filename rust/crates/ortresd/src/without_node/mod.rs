@@ -6,11 +6,16 @@
 //! other program can take that port and read the secret in those requests.
 
 mod facts;
+mod feeds;
 mod identity_seed;
 mod keybindings;
 mod new_database;
 mod options;
+mod probe_commands;
+mod provider_answers;
+mod provider_services;
 mod settings;
+mod sign_in;
 mod upgrade;
 mod web_app;
 
@@ -18,34 +23,44 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, bail};
 use axum::Router;
+use futures::StreamExt as _;
+use futures::stream;
+use ortres_provider::provider_core::server_provider_host::ProviderHostPaths;
 use ortres_shared::host_process;
 #[cfg(not(windows))]
 use ortres_shared::managed_policy_file::run::RegistryKey;
 use ortres_shared::managed_policy_file::run::{CommandOutput, PlatformPolicyDeps, decode_text};
 use ortres_shared::shell::resolve_command_path::{SpawnCommandOptions, resolve_spawn_command};
 use ortres_store::migrations::LATEST_MIGRATION_ID;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 
 use self::keybindings::Keybindings;
 use self::options::{DEFAULT_PORT, Given, Options};
+use self::provider_answers::{Providers, Registered};
 use self::settings::SettingsService;
 use crate::auth_server_secret_store::{ServerSecretStore, chmod};
 use crate::no_copy_on_write::mark_no_copy_on_write;
 use crate::policy::managed_policy;
 use crate::process::node_child_process_spawner::NodeChildProcessSpawner;
+use crate::provider::provider_instance_registry::Scope;
 use crate::server_ownership::{
     AcquireServerOwnershipError, OwnershipHostProcess, ServerOwnership, acquire_server_ownership,
 };
 use crate::sidecar::Listen;
+use crate::subscribe_server_config::{KEYBINDINGS_CHANGES, SETTINGS_CHANGES};
 use crate::watch_directory_replacements::AbortOnDrop;
-use crate::{process_runner, shutdown};
+use crate::{git_without_node, process_runner, shutdown};
 
 /// Has to come first, so that no command of Node's can carry it by chance.
 pub const ARGUMENT: &str = "--without-node";
+/// For the providers' programs to end.
+const CLOSE_WAIT: Duration = Duration::from_secs(5);
 
 /// `argv` starts with [`ARGUMENT`]. Returns the exit code.
 pub fn main(argv: Vec<String>) -> i32 {
@@ -70,32 +85,57 @@ pub fn main(argv: Vec<String>) -> i32 {
 
 async fn run(given: &Given, held: &mut Option<ServerOwnership>) -> anyhow::Result<()> {
     let mut stop = shutdown::StopRequests::new()?;
+    let agents = Scope::default();
     let ended = tokio::select! {
-        ended = Box::pin(serve_home(given, held)) => ended,
+        ended = Box::pin(serve_home(given, held, &agents)) => ended,
         () = stop.next() => Ok(()),
     };
     crate::auth::cli_channel::close();
+    crate::auth::owner::begin_stop();
+    if tokio::time::timeout(CLOSE_WAIT, agents.close())
+        .await
+        .is_err()
+    {
+        tracing::warn!("the providers were still closing when ortresd stopped");
+    }
     stop.exit_when_asked_again(crate::terminal_rpc::TERMINALS.stop_now());
+    crate::auth::owner::stop_alone().await;
     ended
 }
 
 /// Serves until a listener fails.
-async fn serve_home(given: &Given, held: &mut Option<ServerOwnership>) -> anyhow::Result<()> {
+async fn serve_home(
+    given: &Given,
+    held: &mut Option<ServerOwnership>,
+    agents: &Scope,
+) -> anyhow::Result<()> {
     let options = options::read(given).await?;
     let listen = prepare_home(&options, held).await?;
     let mut prepared = crate::prepare().await?;
-    let (settings, _watches) = own_settings(&options, &prepared).await?;
+    let (registered, registration) = watch::channel(None);
+    let (settings, _watches) = own_settings(&options, &prepared, registration).await?;
     let port = serve(&listen, options.static_dir.clone(), &mut prepared).await?;
     let origin = crate::net::resolve_local_origin(listen.host.as_deref(), port);
     println!("Serving the web app at {origin} without Node.");
-    println!("Nobody can sign in here yet, so only the web page itself loads.");
     if let Some(parts) = crate::server_get_config::parts().await {
         parts.set_interfaces(tokio::task::spawn_blocking(facts::network_interfaces).await?);
     }
+    if !sign_in::start(&options, &listen, held.as_ref(), port).await? {
+        println!("Nobody can sign in here yet, so only the web page itself loads.");
+    }
     let caches = options.base_dir.join("caches");
+    let mut servers = std::mem::take(&mut prepared.servers);
+    let providers = async {
+        registered.send_replace(Some(
+            start_providers(&options, &prepared, settings.clone(), agents).await?,
+        ));
+        std::future::pending::<anyhow::Result<()>>().await
+    };
+    let telling = settings::answers::tell_followers(settings.clone(), caches);
     tokio::select! {
-        () = settings::answers::tell_followers(settings, caches) => {}
-        ended = prepared.servers.join_next() => {
+        failed = Box::pin(providers) => failed.context("the providers did not start")?,
+        () = telling => {}
+        ended = servers.join_next() => {
             if let Some(ended) = ended {
                 ended??;
             }
@@ -104,23 +144,93 @@ async fn serve_home(given: &Given, held: &mut Option<ServerOwnership>) -> anyhow
     bail!("a listener stopped")
 }
 
-/// Makes this process the owner of the settings and the keybindings, for every part that asks Node
-/// about them.
+/// After [`crate::serve`], which makes the services that this takes from it.
+async fn start_providers(
+    options: &Options,
+    prepared: &crate::Prepared,
+    settings: SettingsService,
+    agents: &Scope,
+) -> anyhow::Result<Arc<Providers>> {
+    let state_dir = options.base_dir.join("userdata");
+    let secrets = crate::secrets::secret_host::SECRETS.get();
+    let ports = crate::preview::port_scanner::rpc::PORT_DISCOVERY.get();
+    let inputs = provider_services::Inputs {
+        node: Arc::clone(prepared.vcs.node()),
+        settings,
+        secrets: secrets.context("no secrets")?.resolver(),
+        ports: Arc::clone(ports.context("no port discovery")?),
+        should_run_scope_work: prepared.background.should_run_scope_work(),
+        paths: ProviderHostPaths {
+            cwd: text(&options.cwd)?.to_owned(),
+            base_dir: text(&options.base_dir)?.to_owned(),
+            provider_status_cache_dir: text(&options.base_dir.join("caches"))?.to_owned(),
+            attachments_dir: text(&state_dir.join("attachments"))?.to_owned(),
+            state_dir: text(&state_dir)?.to_owned(),
+        },
+        environment: provider_services::repaired().await?,
+        home: host_process::home_directory(),
+    };
+    provider_services::start(inputs, agents).await
+}
+
+/// That something is there to read now, then each change of it.
+fn told<T: Clone + Send + Sync + 'static>(changes: watch::Receiver<T>) -> feeds::Events {
+    let later = stream::unfold(changes, |mut changes| async move {
+        changes.changed().await.ok()?;
+        Some((Value::Null, changes))
+    });
+    stream::iter([Value::Null]).chain(later).boxed()
+}
+
+/// Makes this process the owner of the settings, the keybindings and the providers, for every part
+/// that asks Node about them.
 async fn own_settings(
     options: &Options,
     prepared: &crate::Prepared,
+    providers: Registered,
 ) -> anyhow::Result<(SettingsService, [AbortOnDrop; 2])> {
     let state_dir = options.base_dir.join("userdata");
     let settings = SettingsService::open(&state_dir, state_dir.join("statev2.sqlite"))?;
     let keybindings = Keybindings::of(state_dir.join("keybindings.json"));
     let watches = [settings.start().await?, keybindings.start().await?];
     let about_settings = settings::answers::answer_here(settings.clone());
+    let of_clients = settings::clients::answer_here(settings.clone());
     let about_keybindings = keybindings.answer_here();
+    let about_providers = provider_answers::answer_here(providers.clone());
+    let told_settings = settings.clone();
+    let about_feeds = feeds::answer_here(Box::new(move |feed| match feed["topic"].as_str()? {
+        "settings" => Some(settings::answers::changes(&told_settings)),
+        SETTINGS_CHANGES => Some(told(told_settings.changes())),
+        KEYBINDINGS_CHANGES => Some(told(keybindings.changes())),
+        "serverConfig" => Some(provider_answers::feed(
+            providers.clone(),
+            feed["options"].clone(),
+        )),
+        _ => None,
+    }));
+    let followed = settings.clone();
+    let about_git = git_without_node::answer_here(git_without_node::Inputs {
+        vcs: Arc::clone(&prepared.vcs),
+        tables: Arc::clone(&prepared.tables),
+        settings: Arc::new(move || {
+            let settings = followed.clone();
+            Box::pin(async move { settings.get().await.ok() })
+        }),
+        should_run_scope_work: prepared.background.should_run_scope_work(),
+        hosts: Arc::new(git_without_node::made_hosts),
+        base_dir: text(&options.base_dir)?.to_owned(),
+        home: host_process::home_directory(),
+    });
     prepared
         .vcs
         .node()
         .answer_here(Box::new(move |tag, payload| {
-            about_settings(tag, payload).or_else(|| about_keybindings(tag, payload))
+            about_settings(tag, payload)
+                .or_else(|| of_clients(tag, payload))
+                .or_else(|| about_keybindings(tag, payload))
+                .or_else(|| about_providers(tag, payload))
+                .or_else(|| about_feeds(tag, payload))
+                .or_else(|| about_git(tag, payload))
         }));
     Ok((settings, watches))
 }
@@ -303,7 +413,6 @@ mod tests {
     use super::options::Mode;
     use super::*;
     use crate::node_calls::NodeCallError;
-    use std::time::Duration;
 
     fn options(home: &Path, static_dir: Option<PathBuf>) -> Options {
         Options {
@@ -314,6 +423,7 @@ mod tests {
             private_network_only: false,
             port: Some(0),
             static_dir,
+            desktop_bootstrap: None,
         }
     }
 
@@ -350,7 +460,11 @@ mod tests {
         listen.git_command = None;
         listen.server_facts = None;
         let mut prepared = crate::prepare().await.unwrap();
-        let _settings = own_settings(&options, &prepared).await.unwrap();
+        // Nothing registers providers, so that no program of this machine is started.
+        let (_registered, registration) = watch::channel(None);
+        let _settings = own_settings(&options, &prepared, registration)
+            .await
+            .unwrap();
         let ask = |tag: &'static str| {
             let node = prepared.vcs.node().clone();
             async move { node.call(tag, json!({}), Duration::from_secs(30)).await }

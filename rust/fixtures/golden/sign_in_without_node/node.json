@@ -1,0 +1,206 @@
+{
+  "hostedApps": [
+    {
+      "given": null,
+      "app": "https://app.t3.codes",
+      "agentApproval": "https://app.t3.codes"
+    },
+    {
+      "given": "",
+      "app": "https://app.t3.codes",
+      "agentApproval": "https://app.t3.codes"
+    },
+    {
+      "given": " ",
+      "app": "https://app.t3.codes",
+      "agentApproval": "https://app.t3.codes"
+    },
+    {
+      "given": "https://app.example.test",
+      "app": "https://app.example.test",
+      "agentApproval": "https://app.example.test"
+    },
+    {
+      "given": " https://app.example.test/ ",
+      "app": "https://app.example.test",
+      "agentApproval": "https://app.example.test"
+    },
+    {
+      "given": "https://APP.example.test:443",
+      "app": "https://app.example.test",
+      "agentApproval": "https://app.example.test"
+    },
+    {
+      "given": "https://app.example.test:8443/",
+      "app": "https://app.example.test:8443",
+      "agentApproval": "https://app.example.test:8443"
+    },
+    {
+      "given": "https://user@app.example.test",
+      "app": "https://app.example.test",
+      "agentApproval": "https://app.example.test"
+    },
+    {
+      "given": "https://app.example.test?",
+      "app": "https://app.example.test",
+      "agentApproval": "https://app.example.test"
+    },
+    {
+      "given": "https://app.example.test#",
+      "app": "https://app.example.test",
+      "agentApproval": "https://app.example.test"
+    },
+    {
+      "given": "https://app.example.test?alias=true",
+      "app": "https://app.t3.codes",
+      "agentApproval": "https://app.t3.codes"
+    },
+    {
+      "given": "https://app.example.test/nested",
+      "app": "https://app.t3.codes",
+      "agentApproval": "https://app.t3.codes"
+    },
+    {
+      "given": "http://app.example.test",
+      "app": "https://app.t3.codes",
+      "agentApproval": "https://app.t3.codes"
+    },
+    {
+      "given": "http://localhost:5733",
+      "app": "http://localhost:5733",
+      "agentApproval": "http://localhost:5733"
+    },
+    {
+      "given": "http://127.0.0.1:5733/",
+      "app": "http://127.0.0.1:5733",
+      "agentApproval": "http://127.0.0.1:5733"
+    },
+    {
+      "given": "http://[::1]:5733",
+      "app": "http://[::1]:5733",
+      "agentApproval": "http://[::1]:5733"
+    },
+    {
+      "given": "http://127.0.0.2:5733",
+      "app": "https://app.t3.codes",
+      "agentApproval": "https://app.t3.codes"
+    },
+    {
+      "given": "ftp://localhost",
+      "app": "https://app.t3.codes",
+      "agentApproval": "https://app.t3.codes"
+    },
+    {
+      "given": "app.example.test",
+      "app": "https://app.t3.codes",
+      "agentApproval": "https://app.t3.codes"
+    }
+  ],
+  "runtimeStates": [
+    {
+      "host": null,
+      "privateNetworkOnly": false,
+      "pairingOrigin": "http://127.0.0.1:3773",
+      "state": {
+        "version": 1,
+        "pid": "masked",
+        "port": 3773,
+        "origin": "http://127.0.0.1:3773",
+        "startedAt": "masked",
+        "serverVersion": "masked",
+        "managedPolicy": null
+      }
+    },
+    {
+      "host": "127.0.0.1",
+      "privateNetworkOnly": false,
+      "pairingOrigin": "http://127.0.0.1:3773",
+      "state": {
+        "version": 1,
+        "pid": "masked",
+        "host": "127.0.0.1",
+        "port": 3773,
+        "origin": "http://127.0.0.1:3773",
+        "startedAt": "masked",
+        "serverVersion": "masked",
+        "managedPolicy": null
+      }
+    },
+    {
+      "host": "localhost",
+      "privateNetworkOnly": false,
+      "pairingOrigin": "http://localhost:3773",
+      "state": {
+        "version": 1,
+        "pid": "masked",
+        "host": "localhost",
+        "port": 3773,
+        "origin": "http://localhost:3773",
+        "startedAt": "masked",
+        "serverVersion": "masked",
+        "managedPolicy": null
+      }
+    },
+    {
+      "host": "0.0.0.0",
+      "privateNetworkOnly": true,
+      "pairingOrigin": "http://127.0.0.1:3773",
+      "state": {
+        "version": 1,
+        "pid": "masked",
+        "host": "0.0.0.0",
+        "privateNetworkOnly": true,
+        "port": 3773,
+        "origin": "http://127.0.0.1:3773",
+        "startedAt": "masked",
+        "serverVersion": "masked",
+        "managedPolicy": null
+      }
+    },
+    {
+      "host": "::",
+      "privateNetworkOnly": false,
+      "pairingOrigin": "http://[::1]:3773",
+      "state": {
+        "version": 1,
+        "pid": "masked",
+        "host": "::",
+        "port": 3773,
+        "origin": "http://127.0.0.1:3773",
+        "startedAt": "masked",
+        "serverVersion": "masked",
+        "managedPolicy": null
+      }
+    },
+    {
+      "host": "::1",
+      "privateNetworkOnly": false,
+      "pairingOrigin": "http://[::1]:3773",
+      "state": {
+        "version": 1,
+        "pid": "masked",
+        "host": "::1",
+        "port": 3773,
+        "origin": "http://[::1]:3773",
+        "startedAt": "masked",
+        "serverVersion": "masked",
+        "managedPolicy": null
+      }
+    },
+    {
+      "host": "192.168.1.20",
+      "privateNetworkOnly": false,
+      "pairingOrigin": "http://192.168.1.20:3773",
+      "state": {
+        "version": 1,
+        "pid": "masked",
+        "host": "192.168.1.20",
+        "port": 3773,
+        "origin": "http://192.168.1.20:3773",
+        "startedAt": "masked",
+        "serverVersion": "masked",
+        "managedPolicy": null
+      }
+    }
+  ]
+}

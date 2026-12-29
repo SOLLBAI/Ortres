@@ -161,7 +161,12 @@ impl StatusFetches {
     pub async fn refresh(self: &Arc<Self>, common_dir: String, remote: String) {
         let key = (common_dir, remote);
         let now = Instant::now();
-        let is_fresh = |state: &State| state.fresh_until.get(&key).is_some_and(|until| now < *until);
+        let is_fresh = |state: &State| {
+            state
+                .fresh_until
+                .get(&key)
+                .is_some_and(|until| now < *until)
+        };
         if is_fresh(&self.state()) {
             return;
         }
@@ -170,7 +175,12 @@ impl StatusFetches {
         let lasts = if succeeded {
             FRESH_FOR
         } else {
-            cooldown(state.failures.get(&key).map_or(1, |failures| failures.count))
+            cooldown(
+                state
+                    .failures
+                    .get(&key)
+                    .map_or(1, |failures| failures.count),
+            )
         };
         put(&mut state.fresh_until, key, Instant::now() + lasts);
     }
@@ -217,7 +227,11 @@ impl StatusFetches {
         };
         let count = state.failures.get(key).map_or(0, |failures| failures.count) + 1;
         let retry_at = Instant::now() + cooldown(count);
-        put(&mut state.failures, key.clone(), Failures { count, retry_at });
+        put(
+            &mut state.failures,
+            key.clone(),
+            Failures { count, retry_at },
+        );
         drop(state);
         tracing::warn!(error, "a background Git fetch failed");
         false

@@ -85,7 +85,7 @@ fn execute_with(git: HostGit) -> GitExecuteFn {
     })
 }
 
-async fn make(node: &NodeCalls, git: &str) -> Result<TriageService, Failure> {
+async fn make(node: &Arc<NodeCalls>, git: &str) -> Result<TriageService, Failure> {
     let unavailable = || hand_back_because(HandBack::NodeCall);
     let answer = node.call(HOST, json!({}), HOST_TIMEOUT).await;
     let host: NodeHost =
@@ -106,7 +106,9 @@ async fn make(node: &NodeCalls, git: &str) -> Result<TriageService, Failure> {
         },
     };
     let services = TriageServiceHost {
-        execute_git: execute_with(HostGit::new(git.to_owned(), Arc::new(definitions))),
+        execute_git: execute_with(
+            HostGit::new(git.to_owned(), Arc::new(definitions)).locked_by(Arc::clone(node)),
+        ),
         server_version: host.server_version,
         node_version: host.node_version,
         pid: host.pid,
@@ -116,7 +118,7 @@ async fn make(node: &NodeCalls, git: &str) -> Result<TriageService, Failure> {
 
 /// `git` is the executable Node resolved.
 pub async fn handler(
-    node: &NodeCalls,
+    node: &Arc<NodeCalls>,
     git: Option<&str>,
     payload: &Value,
 ) -> Result<Value, Failure> {

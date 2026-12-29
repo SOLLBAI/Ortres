@@ -668,27 +668,37 @@ pub async fn remove_worktree(
 
 /// `assertCheckoutIdle`, asked of Node before anything runs: only a clear `true` goes on.
 /// A busy checkout, a guard not registered yet, or no Node hands the request back, and Node
-/// answers it (with its own "still working in this checkout" error when busy).
-async fn checkout_is_idle(node: &Arc<NodeCalls>, operation: &str, cwd: &str) -> bool {
+/// answers it (with its own "still working in this checkout" error when busy). Without Node the
+/// answer for a busy checkout is that error.
+async fn checkout_is_idle(
+    node: &Arc<NodeCalls>,
+    operation: &str,
+    cwd: &str,
+) -> Result<(), Failure> {
     let payload = json!({ "operation": operation, "cwd": cwd });
-    node.call(CHECKOUT_IDLE, payload, ACQUIRE_TIMEOUT).await == Ok(Value::Bool(true))
+    match node.call(CHECKOUT_IDLE, payload, ACQUIRE_TIMEOUT).await {
+        Ok(Value::Bool(true)) => Ok(()),
+        Ok(mut answer) if answer.get("error").is_some() => {
+            Err(Failure::Fail(answer["error"].take()))
+        }
+        _ => Err(lease_refused()),
+    }
 }
 
 /// The idle check, then the checkout lease for the whole switch, then the switch.
-/// `None`: handed back, nothing written.
+/// Fails with a hand-back or a busy checkout, nothing written.
 async fn under_checkout_lease<T>(
     node: &Arc<NodeCalls>,
     operation: &str,
     cwd: &str,
     write: impl Future<Output = T>,
-) -> Option<T> {
-    if !checkout_is_idle(node, operation, cwd).await {
-        return None;
-    }
-    let lease = WriteLease::acquire(node, cwd, WriteLock::Checkout).await?;
+) -> Result<T, Failure> {
+    checkout_is_idle(node, operation, cwd).await?;
+    let lease = WriteLease::acquire(node, cwd, WriteLock::Checkout).await;
+    let lease = lease.ok_or_else(lease_refused)?;
     let result = write.await;
     lease.release().await;
-    Some(result)
+    Ok(result)
 }
 
 /// What `ws.ts` runs after a successful switch: `refreshAfterCheckout(cwd)`, which returns once
@@ -713,9 +723,7 @@ pub async fn switch_ref(vcs: &Arc<VcsState>, git: &str, payload: &Value) -> Resu
     let node = vcs.node();
     let config = LeasedConfigLock { node, cwd };
     let write = crate::git_switch_ref_run::switch_ref_locked(git, cwd, ref_name, &config, false);
-    let result = under_checkout_lease(node, "GitWorkflowService.switchRef", cwd, write)
-        .await
-        .ok_or_else(lease_refused)?;
+    let result = under_checkout_lease(node, "GitWorkflowService.switchRef", cwd, write).await?;
     let value = result.map_err(failure)?;
     refresh_after_checkout(vcs, cwd).await;
     Ok(value)
@@ -749,9 +757,7 @@ async fn create_and_switch_ref(
         }
         result
     };
-    let result = under_checkout_lease(node, "GitWorkflowService.createRef", cwd, write)
-        .await
-        .ok_or_else(lease_refused)?;
+    let result = under_checkout_lease(node, "GitWorkflowService.createRef", cwd, write).await?;
     let value = result.map_err(failure)?;
     refresh_after_checkout(vcs, cwd).await;
     Ok(value)

@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use super::pull_request_lookup::{Asked, Lookup, RepositoryKeys, state_of};
 use super::pull_request_status::real_path;
 use super::{Answer, Server};
+use crate::git_run_stacked_action::StepError;
 use crate::git_stacked_pull_request::PullRequests;
 use crate::git_worktree_base_run::resolve_default_branch_name;
 use crate::list_refs::trim_ascii;
@@ -17,10 +18,16 @@ fn message(error: &Value) -> String {
     crate::git_command_error::message_of(error)
 }
 
+fn uncertain(cwd: &str, detail: &str) -> String {
+    StepError::manager("branchPullRequest", cwd, detail).message
+}
+
 impl PullRequests {
     /// The branch as this repository knows it; `None` without any remote.
     async fn asked_for(&self, branch: &str) -> Result<Option<Asked>, String> {
-        let remotes = self.remote_names("GitManager.branchPullRequest.remotes").await;
+        let remotes = self
+            .remote_names("GitManager.branchPullRequest.remotes")
+            .await;
         let remotes = remotes.map_err(|error| error.message)?;
         let Some(first) = remotes.first() else {
             return Ok(None);
@@ -42,7 +49,8 @@ impl PullRequests {
         if let Some([_, upstream, remote, remote_ref, ..]) = fields.as_deref() {
             if !upstream.is_empty() {
                 if remote.is_empty() || remote_ref.is_empty() {
-                    return Err(format!("Saved upstream for {branch} is incomplete."));
+                    let detail = format!("Saved upstream for {branch} is incomplete.");
+                    return Err(uncertain(&self.git.cwd, &detail));
                 }
                 let of_remote = remote_ref.strip_prefix("refs/heads/");
                 let of_remote = of_remote.unwrap_or(remote_ref);
@@ -61,9 +69,9 @@ impl PullRequests {
             let mut tracking = remotes.iter().filter(tracking);
             remote_name = tracking.next().cloned();
             if tracking.next().is_some() {
-                return Err(format!(
-                    "Multiple remotes track {branch}. Its pull request is ambiguous."
-                ));
+                let detail =
+                    format!("Multiple remotes track {branch}. Its pull request is ambiguous.");
+                return Err(uncertain(&self.git.cwd, &detail));
             }
             upstream_ref = (remote_name.as_ref()).map(|remote| format!("{remote}/{branch}"));
         }
@@ -105,20 +113,24 @@ impl Server {
         let Some(asked) = checkout.asked_for(branch).await? else {
             return Ok(Value::Null);
         };
-        let look_up = || async { checkout.look_up(&asked).await.map_err(|error| error.message) };
+        let look_up = || async {
+            checkout
+                .look_up(&asked)
+                .await
+                .map_err(|error| error.message)
+        };
         let mut lookup = look_up().await?;
         let now = checkout.keys_now(&asked, &lookup).await;
         if !can_verify(&lookup.head.keys, &now) {
-            return Err(format!(
-                "Repository identity for {branch} could not be verified."
-            ));
+            let detail = format!("Repository identity for {branch} could not be verified.");
+            return Err(uncertain(&checkout.git.cwd, &detail));
         }
         if lookup.head.keys != now {
             lookup = look_up().await?;
             if lookup.head.keys != checkout.keys_now(&asked, &lookup).await {
-                return Err(format!(
-                    "Repository identity for {branch} changed during pull request lookup."
-                ));
+                let detail =
+                    format!("Repository identity for {branch} changed during pull request lookup.");
+                return Err(uncertain(&checkout.git.cwd, &detail));
             }
         }
         let latest = match lookup.latest {
