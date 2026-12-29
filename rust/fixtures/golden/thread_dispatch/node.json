@@ -1,0 +1,514 @@
+{
+  "thread": {
+    "type": "thread.create",
+    "commandId": "command:create",
+    "threadId": "a",
+    "projectId": "p",
+    "title": "Thread",
+    "modelSelection": {
+      "instanceId": "codex",
+      "model": "gpt-5.4"
+    },
+    "runtimeMode": "full-access",
+    "interactionMode": "default",
+    "branch": null,
+    "worktreePath": null,
+    "createdBy": "user",
+    "creationSource": "web"
+  },
+  "projects": [
+    {
+      "name": "create",
+      "payload": {
+        "op": "projectCreate",
+        "input": {
+          "commandId": "command:p1",
+          "projectId": "p1",
+          "title": "Repo",
+          "workspaceRoot": "/work/repo"
+        }
+      },
+      "answer": {
+        "ok": {
+          "projectId": "p1"
+        }
+      }
+    },
+    {
+      "name": "create again",
+      "payload": {
+        "op": "projectCreate",
+        "input": {
+          "commandId": "command:p1",
+          "projectId": "p1",
+          "title": "Repo",
+          "workspaceRoot": "/work/repo"
+        }
+      },
+      "answer": {
+        "ok": {
+          "projectId": "p1"
+        }
+      }
+    },
+    {
+      "name": "create where another is",
+      "payload": {
+        "op": "projectCreate",
+        "input": {
+          "commandId": "command:p2",
+          "projectId": "p2",
+          "title": "Repo",
+          "workspaceRoot": "/work/repo"
+        }
+      },
+      "answer": {
+        "error": {
+          "message": "Workspace /work/repo already belongs to project p1.",
+          "defect": {
+            "name": "ProjectConflictError",
+            "message": "Workspace /work/repo already belongs to project p1."
+          },
+          "conflictingProjectId": "p1"
+        }
+      }
+    },
+    {
+      "name": "create with a used command",
+      "payload": {
+        "op": "projectCreate",
+        "input": {
+          "commandId": "command:p1",
+          "projectId": "p3",
+          "title": "Repo",
+          "workspaceRoot": "/work/none"
+        }
+      },
+      "answer": {
+        "error": {
+          "message": "Project operation 'dispatch-project-command' failed for p3.",
+          "defect": {
+            "name": "ProjectOperationError",
+            "message": "Project operation 'dispatch-project-command' failed for p3.",
+            "cause": "Command command:p1 was already used by project.create for p1."
+          }
+        }
+      }
+    },
+    {
+      "name": "create malformed",
+      "payload": {
+        "op": "projectCreate",
+        "input": {
+          "projectId": "p3"
+        }
+      }
+    },
+    {
+      "name": "create without a title",
+      "payload": {
+        "op": "projectCreate",
+        "input": {
+          "commandId": "command:p3",
+          "projectId": "p3",
+          "title": "",
+          "workspaceRoot": "/work/none"
+        }
+      },
+      "answer": {
+        "error": {
+          "message": "Project operation 'dispatch-project-command' failed for p3.",
+          "defect": {
+            "name": "ProjectOperationError",
+            "message": "Project operation 'dispatch-project-command' failed for p3.",
+            "cause": {
+              "name": "EventSinkWriteError",
+              "message": "Failed to write 1 orchestration V2 event(s).",
+              "cause": {
+                "name": "EventStoreAppendEventsError",
+                "message": "Failed to append 1 agent orchestration event(s).",
+                "cause": {
+                  "name": "PersistenceDecodeError",
+                  "message": "Decode error in OrchestrationEventStore.appendProjectEvent:decode: AnyOf(Composite(Pointer(Composite(Pointer(Composite(Filter(InvalidValue)))))))",
+                  "cause": {
+                    "name": "SchemaError",
+                    "message": "Expected a non-blank string\n  at [\"payload\"][\"title\"]"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "create with a blank title",
+      "payload": {
+        "op": "projectCreate",
+        "input": {
+          "commandId": "command:p3",
+          "projectId": "p3",
+          "title": " \t",
+          "workspaceRoot": "/work/none"
+        }
+      },
+      "answer": {
+        "error": {
+          "message": "Project operation 'dispatch-project-command' failed for p3.",
+          "defect": {
+            "name": "ProjectOperationError",
+            "message": "Project operation 'dispatch-project-command' failed for p3.",
+            "cause": {
+              "name": "EventSinkWriteError",
+              "message": "Failed to write 1 orchestration V2 event(s).",
+              "cause": {
+                "name": "EventStoreAppendEventsError",
+                "message": "Failed to append 1 agent orchestration event(s).",
+                "cause": {
+                  "name": "PersistenceDecodeError",
+                  "message": "Decode error in OrchestrationEventStore.appendProjectEvent:decode: AnyOf(Composite(Pointer(Composite(Pointer(Composite(Filter(InvalidValue)))))))",
+                  "cause": {
+                    "name": "SchemaError",
+                    "message": "Expected a non-blank string\n  at [\"payload\"][\"title\"]"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "create with space around the title",
+      "payload": {
+        "op": "projectCreate",
+        "input": {
+          "commandId": "command:p6",
+          "projectId": "p6",
+          "title": " Six ",
+          "workspaceRoot": "/work/six"
+        }
+      },
+      "answer": {
+        "ok": {
+          "projectId": "p6"
+        }
+      }
+    },
+    {
+      "name": "bootstrap without a title",
+      "payload": {
+        "op": "projectBootstrap",
+        "input": {
+          "commandId": "command:p3",
+          "projectId": "p3",
+          "title": "",
+          "workspaceRoot": "/work/none"
+        }
+      },
+      "answer": {
+        "error": {
+          "message": "Project operation 'dispatch-project-command' failed for p3.",
+          "defect": {
+            "name": "ProjectOperationError",
+            "message": "Project operation 'dispatch-project-command' failed for p3.",
+            "cause": {
+              "name": "EventSinkWriteError",
+              "message": "Failed to write 1 orchestration V2 event(s).",
+              "cause": {
+                "name": "EventStoreAppendEventsError",
+                "message": "Failed to append 1 agent orchestration event(s).",
+                "cause": {
+                  "name": "PersistenceDecodeError",
+                  "message": "Decode error in OrchestrationEventStore.appendProjectEvent:decode: AnyOf(Composite(Pointer(Composite(Pointer(Composite(Filter(InvalidValue)))))))",
+                  "cause": {
+                    "name": "SchemaError",
+                    "message": "Expected a non-blank string\n  at [\"payload\"][\"title\"]"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "bootstrap where one is",
+      "payload": {
+        "op": "projectBootstrap",
+        "input": {
+          "commandId": "command:p4",
+          "projectId": "p4",
+          "title": "Repo",
+          "workspaceRoot": "/work/repo"
+        }
+      },
+      "answer": {
+        "ok": {
+          "projectId": "p1",
+          "created": false
+        }
+      }
+    },
+    {
+      "name": "bootstrap a new one",
+      "payload": {
+        "op": "projectBootstrap",
+        "input": {
+          "commandId": "command:p5",
+          "projectId": "p5",
+          "title": "Repo",
+          "workspaceRoot": "/work/new"
+        }
+      },
+      "answer": {
+        "ok": {
+          "projectId": "p5",
+          "created": true
+        }
+      }
+    },
+    {
+      "name": "update the icon",
+      "payload": {
+        "op": "projectUpdate",
+        "input": {
+          "commandId": "command:icon",
+          "projectId": "p1",
+          "projectIcon": {
+            "kind": "emoji",
+            "emoji": "🚀"
+          }
+        }
+      },
+      "answer": {
+        "ok": null
+      }
+    },
+    {
+      "name": "update nothing",
+      "payload": {
+        "op": "projectUpdate",
+        "input": {
+          "commandId": "command:nothing",
+          "projectId": "p1"
+        }
+      },
+      "answer": {
+        "ok": null
+      }
+    },
+    {
+      "name": "update an unknown one",
+      "payload": {
+        "op": "projectUpdate",
+        "input": {
+          "commandId": "command:unknown",
+          "projectId": "p9"
+        }
+      },
+      "answer": {
+        "error": {
+          "message": "Project p9 was not found.",
+          "defect": {
+            "name": "ProjectNotFoundError",
+            "message": "Project p9 was not found."
+          }
+        }
+      }
+    },
+    {
+      "name": "update malformed",
+      "payload": {
+        "op": "projectUpdate",
+        "input": {
+          "projectId": "p1"
+        }
+      }
+    }
+  ],
+  "threads": [
+    {
+      "name": "share",
+      "payload": {
+        "op": "guestShareOpen",
+        "input": {
+          "commandId": "command:share",
+          "threadId": "a",
+          "shareId": "share-1",
+          "host": "env.t3.test",
+          "expiresAt": "2026-05-02T00:00:00.000Z"
+        }
+      },
+      "answer": {
+        "ok": {
+          "sequence": 2
+        }
+      }
+    },
+    {
+      "name": "share again",
+      "payload": {
+        "op": "guestShareOpen",
+        "input": {
+          "commandId": "command:share",
+          "threadId": "a",
+          "shareId": "share-1",
+          "host": "env.t3.test",
+          "expiresAt": "2026-05-02T00:00:00.000Z"
+        }
+      },
+      "answer": {
+        "ok": {
+          "sequence": 2
+        }
+      }
+    },
+    {
+      "name": "share an unknown thread",
+      "payload": {
+        "op": "guestShareOpen",
+        "input": {
+          "commandId": "command:share-none",
+          "threadId": "none",
+          "shareId": "s",
+          "host": "env.t3.test",
+          "expiresAt": "2026-05-02T00:00:00.000Z"
+        }
+      },
+      "answer": {
+        "error": {
+          "message": "Failed to load orchestration projection for thread none.",
+          "defect": {
+            "name": "OrchestratorProjectionError",
+            "message": "Failed to load orchestration projection for thread none.",
+            "cause": {
+              "name": "ProjectionStoreThreadNotFoundError",
+              "message": "No orchestration projection exists for thread none."
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "a card of an unknown run",
+      "payload": {
+        "op": "linkRequestRecord",
+        "input": {
+          "type": "link_request.record",
+          "commandId": "command:card",
+          "threadId": "a",
+          "runId": "run",
+          "nodeId": "node",
+          "turnItemId": "item",
+          "reason": "To run the tests there",
+          "linkStatus": "pending"
+        }
+      },
+      "answer": {
+        "error": {
+          "message": "Failed to dispatch orchestration command link_request.record (command:card).",
+          "defect": {
+            "name": "OrchestratorDispatchError",
+            "message": "Failed to dispatch orchestration command link_request.record (command:card).",
+            "cause": "Run run was not found."
+          }
+        }
+      }
+    },
+    {
+      "name": "a card of an unknown thread",
+      "payload": {
+        "op": "linkRequestRecord",
+        "input": {
+          "type": "link_request.record",
+          "commandId": "command:card-none",
+          "threadId": "none",
+          "runId": "run",
+          "nodeId": "node",
+          "turnItemId": "item",
+          "reason": "To run the tests there",
+          "linkStatus": "pending"
+        }
+      },
+      "answer": {
+        "error": {
+          "message": "Failed to load orchestration projection for thread none.",
+          "defect": {
+            "name": "OrchestratorProjectionError",
+            "message": "Failed to load orchestration projection for thread none.",
+            "cause": {
+              "name": "ProjectionStoreThreadNotFoundError",
+              "message": "No orchestration projection exists for thread none."
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "adopt the folder of an unknown thread",
+      "payload": {
+        "op": "adoptFolder",
+        "input": {
+          "commandId": "command:adopt-none",
+          "threadId": "none",
+          "projectId": "p"
+        }
+      },
+      "answer": {
+        "error": {
+          "message": "Failed to load orchestration projection for thread none.",
+          "defect": {
+            "name": "OrchestratorProjectionError",
+            "message": "Failed to load orchestration projection for thread none.",
+            "cause": {
+              "name": "ProjectionStoreThreadNotFoundError",
+              "message": "No orchestration projection exists for thread none."
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "adopt a command that another thread sent",
+      "payload": {
+        "op": "adoptFolder",
+        "input": {
+          "commandId": "command:share",
+          "threadId": "none",
+          "projectId": "p"
+        }
+      },
+      "answer": {
+        "error": {
+          "message": "Command command:share was already handled for thread a and cannot be replayed for none.",
+          "defect": {
+            "name": "OrchestratorCommandIdConflictError",
+            "message": "Command command:share was already handled for thread a and cannot be replayed for none."
+          }
+        }
+      }
+    },
+    {
+      "name": "adopt into the same project",
+      "payload": {
+        "op": "adoptFolder",
+        "input": {
+          "commandId": "command:adopt",
+          "threadId": "a",
+          "projectId": "p"
+        }
+      },
+      "answer": {
+        "error": {
+          "message": "Failed to dispatch orchestration command thread.project.adopt-folder (command:adopt).",
+          "defect": {
+            "name": "OrchestratorDispatchError",
+            "message": "Failed to dispatch orchestration command thread.project.adopt-folder (command:adopt).",
+            "cause": "Thread a cannot move to missing project p."
+          }
+        }
+      }
+    }
+  ]
+}

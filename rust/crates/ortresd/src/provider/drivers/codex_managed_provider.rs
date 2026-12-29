@@ -11,8 +11,8 @@ use futures::future::BoxFuture;
 use futures::{FutureExt as _, StreamExt as _};
 use ortres_provider::provider_core::server_driver::{ProviderDriverCreateInput, ProviderInstance};
 use ortres_provider::provider_core::server_driver_snapshot::{
-    DriverIdentity, DriverSnapshot, DriverSnapshotHooks, DriverSnapshotInput,
-    make_driver_snapshot_with, manual_only_maintenance, snapshot_json,
+    DriverIdentity, DriverSnapshotHooks, DriverSnapshotInput, make_driver_snapshot_with,
+    manual_only_maintenance, snapshot_json,
 };
 use ortres_provider::provider_core::server_errors::ProviderDriverError;
 use ortres_provider::provider_core::server_provider_auth_flow::{
@@ -27,8 +27,8 @@ use ortres_shared::js_text::js_trim;
 use serde_json::{Map, Value, json};
 
 use super::codex_driver::{
-    AbortOnDrop, CodexAdapterV2Options, CodexDriverEnv, DRIVER_KIND, apply_usage_limits,
-    snapshot_models, text_generation_settings,
+    AbortOnDrop, CodexAdapterV2Options, CodexDriverEnv, CodexDriverInstance, DRIVER_KIND,
+    apply_usage_limits, snapshot_models, text_generation_settings,
 };
 use super::codex_home_layout::ensure_shadow_auth_is_private::codex_continuation_identity;
 use super::codex_home_layout::{CodexHomeLayout, CodexHomeMode};
@@ -388,12 +388,11 @@ fn protect(native: ProviderTextGeneration, controller: Controller) -> ProviderTe
     })
 }
 
-/// `makeManagedCodexProvider`, with the live snapshot that `ProviderInstance.snapshot` cannot
-/// hold.
-pub async fn make_managed_codex_provider(
+/// `makeManagedCodexProvider`.
+pub async fn make_managed_codex_instance(
     input: ProviderDriverCreateInput<CodexSettings>,
     env: CodexDriverEnv,
-) -> Result<(ProviderInstance, DriverSnapshot<CodexSettings>), ProviderDriverError> {
+) -> Result<CodexDriverInstance, ProviderDriverError> {
     let instance_id = input.instance_id.clone();
     let failure = {
         let instance_id = instance_id.clone();
@@ -510,6 +509,7 @@ pub async fn make_managed_codex_provider(
         env.text_generation.clone(),
     );
 
+    let managed_runtime = Arc::clone(&runtime.resolve);
     let machine_snapshot = Arc::clone(&snapshot);
     let enabled = input.enabled;
     let codex = env.codex.clone();
@@ -573,7 +573,12 @@ pub async fn make_managed_codex_provider(
         auth: Some(Box::new(controller)),
         acp_session_management: None,
     };
-    Ok((instance, snapshot))
+    Ok(CodexDriverInstance {
+        instance,
+        snapshot,
+        managed_runtime: Some(managed_runtime),
+        reset_credit: None,
+    })
 }
 
 #[cfg(test)]

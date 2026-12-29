@@ -6,7 +6,7 @@ use serde_json::json;
 use super::{World, WorldOptions};
 use crate::orchestrator::closure::{REACHED, Reached, unported_system};
 use crate::orchestrator::helpers::legacy_pull_request_link;
-use crate::orchestrator::recorded::{Outcome, Sequence, Waits, replay, sequences};
+use crate::orchestrator::recorded::{Outcome, Sequence, Waits, recoveries, replay, sequences};
 
 /// The services that a pull request command and a checkpoint rollback take.
 #[tokio::test]
@@ -60,6 +60,27 @@ async fn recorded_sequences_do_what_node_did() {
 #[tokio::test]
 async fn recorded_sequences_do_what_node_did_when_reads_have_their_own_connection() {
     replay_all(true).await;
+}
+
+/// A new server does with the threads of the one before it what Node's did.
+#[tokio::test]
+async fn recorded_recoveries_do_what_node_did() {
+    let mut different = Vec::new();
+    for reader in [false, true] {
+        for sequence in &recoveries().sequences {
+            let world = World::with(WorldOptions {
+                reader,
+                ..options(sequence)
+            })
+            .await;
+            match replay(sequence, &world).await {
+                Outcome::Same => {}
+                Outcome::Waits(waits) => different.push(format!("{}: {waits:?}", sequence.name)),
+                Outcome::Differs(found) => different.push(found),
+            }
+        }
+    }
+    assert!(different.is_empty(), "{}", different.join("\n\n"));
 }
 
 async fn replay_all(reader: bool) {

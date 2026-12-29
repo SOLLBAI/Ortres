@@ -93,8 +93,8 @@ fn reply(state: &ChatGptHandoffState) -> Result<Vec<Value>, Failure> {
     }
 }
 
-/// `None` when Node trusts certificates that `outbound_client` does not know of, so that only Node
-/// may reach OpenAI.
+/// `None` when Node was told of more certificates. OpenSSL accepts some that rustls does not, so
+/// Node reaches OpenAI then.
 pub fn live_client(extra_certificates: Option<&OsStr>) -> Option<ChatGptAuthClient> {
     extra_certificates
         .is_none_or(OsStr::is_empty)
@@ -105,8 +105,10 @@ fn hand_over(reason: HandBack) -> ChunkStream {
     stream::once(async move { Err(hand_back_because(reason)) }).boxed()
 }
 
-pub fn subscribe(payload: &Value) -> ChunkStream {
-    match live_client(std::env::var_os("NODE_EXTRA_CA_CERTS").as_deref()) {
+/// `is_alone`: whether there is no Node to hand over to.
+pub fn subscribe(payload: &Value, is_alone: bool) -> ChunkStream {
+    let extra = std::env::var_os("NODE_EXTRA_CA_CERTS").filter(|_| !is_alone);
+    match live_client(extra.as_deref()) {
         Some(client) => answer(payload, None, client),
         None => hand_over(HandBack::Unsupported),
     }

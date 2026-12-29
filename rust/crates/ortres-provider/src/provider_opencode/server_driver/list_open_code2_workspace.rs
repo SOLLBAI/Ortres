@@ -614,6 +614,10 @@ pub async fn create_open_code_provider_instance(
             known_runtime: None,
         },
     );
+    (env.keep_owner)(&server_owner);
+    if let Some(owner) = open_code2.owner() {
+        (env.keep_owner)(owner);
+    }
     let identity = DriverIdentity::new(driver, &input);
     // The limits and compatibility notes belong to OpenCode itself, which a fork is not.
     let is_open_code = driver == "opencode";

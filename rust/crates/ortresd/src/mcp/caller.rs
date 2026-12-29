@@ -20,7 +20,7 @@ use crate::net::{SIDECAR_HEADER, upstream_headers};
 use crate::node_calls::NodeCalls;
 use crate::proxy::status;
 
-const CALLER: &str = "mcpCaller";
+pub const CALLER: &str = "mcpCaller";
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 pub enum Caller {
@@ -36,6 +36,37 @@ impl Caller {
             Self::Asked(peer) => ask(node, &parts.method, &parts.headers, *peer).await,
             Self::Known(scope) => Some((**scope).clone()),
         }
+    }
+
+    /// Without Node nobody else could word the refusal, so the caller is settled here at once.
+    pub async fn without_node(
+        self,
+        node: &NodeCalls,
+        parts: &Parts,
+    ) -> Result<Self, Box<Response<Body>>> {
+        let Self::Asked(peer) = self else {
+            return Ok(self);
+        };
+        if !node.answers_here() {
+            return Ok(self);
+        }
+        if let Some(scope) = self.scope(node, parts).await {
+            return Ok(Self::Known(Box::new(scope)));
+        }
+        let request = node_request(parts, peer, false).ok();
+        let presented = request.as_ref().and_then(parse_bearer_token).is_some();
+        tracing::warn!(
+            presented,
+            "rejected MCP request with an unusable credential"
+        );
+        // No OAuth is offered to an agent: that would outlive its session.
+        let challenge = if presented {
+            r#"Bearer error="invalid_token""#
+        } else {
+            "Bearer"
+        };
+        let refusal = McpRefusal::Credential(challenge.to_owned());
+        Err(Box::new(refused(refusal, &parts.headers).await))
     }
 }
 

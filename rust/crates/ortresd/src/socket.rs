@@ -3,7 +3,7 @@
 //! requests for methods ported to Rust are answered here instead. With no Node there, `direct`
 //! serves that socket alone.
 
-mod direct;
+pub mod direct;
 
 use crate::auth::upgrade_shadow::WatchedUpgrade;
 use crate::methods;

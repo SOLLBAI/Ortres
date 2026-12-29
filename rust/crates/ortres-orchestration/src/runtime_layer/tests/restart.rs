@@ -405,3 +405,55 @@ async fn restarts_a_continuation_that_failed_before_its_prompt_unless_stopped() 
         assert_eq!(world.provider.prompts().len(), expected);
     }
 }
+
+/// The notices of thread `a`: run and message.
+async fn notices(world: &World) -> Vec<(String, String)> {
+    let read = |connection: &rusqlite::Connection| {
+        let mut statement = connection.prepare(
+            "SELECT run_id, json_extract(payload_json, '$.message')
+             FROM orchestration_v2_projection_turn_items
+             WHERE thread_id = 'a' AND type = 'system_notice'",
+        )?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+    };
+    world.runtime.stores.sql.run(read).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_thread_that_cannot_be_recovered_says_so_once_in_its_cut_turn() {
+    let world = World::new().await;
+    world.provider.hold_turns();
+    world.dispatch(create("a", json!({}))).await;
+    world.dispatch(message("a", "1", json!({}))).await;
+    world.work().await;
+    let run = world.run_of("a", "1").await;
+    // Deeper than serde_json reads.
+    let nested = format!("{}{}", "[".repeat(200), "]".repeat(200));
+    let sql = &world.runtime.stores.sql;
+    let broken = sql
+        .run(|connection| {
+            connection.execute(
+                "UPDATE orchestration_v2_projection_provider_threads
+                 SET payload_json = json_set(payload_json, '$.nested', json(?1))
+                 WHERE thread_id = 'a'",
+                [&nested],
+            )
+        })
+        .await;
+    assert_eq!(broken.unwrap(), 1);
+
+    let mut world = world;
+    for _ in 0..2 {
+        world = world.restarted().await;
+        let (workers, recovered) = world.runtime.start().await.unwrap();
+        drop(workers);
+        assert_eq!(recovered.skipped_threads, ["a"]);
+        let told = notices(&world).await;
+        let [(run_id, message)] = told.as_slice() else {
+            panic!("{told:?}");
+        };
+        assert_eq!(Some(run_id.as_str()), text(&run, "id"));
+        assert!(message.starts_with("This thread could not be recovered"));
+    }
+}

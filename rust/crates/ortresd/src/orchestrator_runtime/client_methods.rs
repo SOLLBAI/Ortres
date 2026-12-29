@@ -198,6 +198,15 @@ impl ShellProjects for Projects {
     }
 }
 
+/// `GET /api/orchestration/shell`.
+pub async fn shell_snapshot(
+    threads: &RunningThreads,
+    input: ShellSubscription,
+) -> Result<Value, Value> {
+    let projects = Arc::new(Projects(Arc::clone(&threads.project_enrichment)));
+    threads.runtime.shell_snapshot(input, projects).await
+}
+
 fn follow(threads: &RunningThreads, tag: &str, payload: &Value) -> Option<ChunkStream> {
     let runtime = &threads.runtime;
     match tag {

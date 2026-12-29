@@ -58,6 +58,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use super::codex_provider::{CodexSettings, CodexSetupMode};
 use super::drivers::antigravity_driver::code::create_antigravity_provider_instance;
 use super::drivers::antigravity_driver::{
     AntigravityDriverEnv, AntigravityDriverSettings, DRIVER_KIND as ANTIGRAVITY_DRIVER_KIND,
@@ -66,12 +67,14 @@ use super::drivers::claude_driver::{
     ClaudeDriverEnv, ClaudeDriverSettings, DRIVER_KIND as CLAUDE_DRIVER_KIND,
     create_claude_provider_instance,
 };
-use super::drivers::codex_driver::{CodexDriverEnv, create_codex_provider_instance};
+use super::drivers::codex_driver::{CodexDriverEnv, create_codex_instance};
 use super::errors::ProviderDriverError;
 use super::provider_instance_registry::{
     AnyProviderDriver, ManagedServerProvider, PresentationField, ProviderDriverCreateInput,
     ProviderInstance, Scope, WorkspaceRescans,
 };
+use super::session_members::SessionMembers;
+use crate::provider_sign_in::own_chat_gpt::OwnChatGpt;
 use crate::server_settings_codec::schema::Schema;
 use crate::server_settings_codec::{array, defaulted, flag, object, secret, text, trimmed};
 use crate::settings_secret_value::SecretReferenceField;
@@ -116,7 +119,9 @@ const fn built_in(
     }
 }
 
-const CODEX: BuiltInDriver = built_in(CODEX_DRIVER_KIND, |env| Arc::new(codex_driver(&env.codex)));
+const CODEX: BuiltInDriver = built_in(CODEX_DRIVER_KIND, |env| {
+    Arc::new(codex_driver(&env.codex, None))
+});
 const CLAUDE: BuiltInDriver = built_in(CLAUDE_DRIVER_KIND, |env| {
     Arc::new(claude_driver(&env.claude))
 });
@@ -210,17 +215,23 @@ pub fn built_in_drivers(env: &BuiltInDriversEnv) -> Vec<Arc<dyn AnyProviderDrive
 #[derive(Clone)]
 pub struct DriversWithoutNodeEnv {
     pub codex: CodexDriverEnv,
+    /// Its owners are those of `codex`.
+    pub chat_gpt: OwnChatGpt,
     pub claude: ClaudeDriverEnv,
     pub grok: GrokDriverEnv,
     pub fx: FxDriverEnv,
+    pub open_code: OpenCodeDriverEnv,
+    pub antigravity: AntigravityDriverEnv,
     pub kiro: KiroDriverEnv,
     pub pi: PiDriverEnv,
     pub omp: OmpDriverEnv,
+    pub no_name: NoNameDriverEnv,
+    pub acp_registry: AcpRegistryDriverEnv,
 }
 
 pub fn drivers_without_node(env: &DriversWithoutNodeEnv) -> Vec<Arc<dyn AnyProviderDriver>> {
     vec![
-        Arc::new(codex_driver(&env.codex)),
+        Arc::new(codex_driver(&env.codex, Some(&env.chat_gpt))),
         Arc::new(claude_driver(&env.claude)),
         Arc::new(driver(
             GROK_DRIVER_KIND,
@@ -228,6 +239,8 @@ pub fn drivers_without_node(env: &DriversWithoutNodeEnv) -> Vec<Arc<dyn AnyProvi
             create_grok_provider_instance,
         )),
         Arc::new(driver(FX_DRIVER_KIND, &env.fx, create_fx_provider_instance)),
+        Arc::new(open_code_driver(&env.open_code)),
+        Arc::new(antigravity_driver(&env.antigravity)),
         Arc::new(driver(
             KIRO_PROVIDER,
             &env.kiro,
@@ -237,6 +250,8 @@ pub fn drivers_without_node(env: &DriversWithoutNodeEnv) -> Vec<Arc<dyn AnyProvi
             create_pi_provider_instance(PI_FLAVOR, input, env)
         })),
         Arc::new(omp_driver(&env.omp)),
+        Arc::new(no_name_driver(&env.no_name)),
+        Arc::new(acp_registry_driver(&env.acp_registry)),
     ]
 }
 
@@ -257,6 +272,7 @@ pub struct BuiltInDriverMembers {
     pub consume_reset_credit: Option<ConsumeResetCredit>,
     /// `snapshot.refreshUsage`; `None` where the provider has none.
     pub refresh_usage: RefreshUsage,
+    pub sessions: SessionMembers,
 }
 
 /// What a driver made for one instance.
@@ -265,6 +281,7 @@ struct Created {
     snapshot: ManagedServerProvider,
     refresh_usage: RefreshUsage,
     acp_session_management: Option<AcpRegistrySessionManagementService>,
+    sessions: SessionMembers,
     /// Ends the snapshot's background work and its change streams.
     close: Box<dyn FnOnce() + Send>,
 }
@@ -280,6 +297,7 @@ impl Created {
         let awaiting = Arc::clone(managed);
         let maintenance = Arc::clone(managed);
         let usage = Arc::clone(managed);
+        let applying = Arc::clone(managed);
         let closing = Arc::clone(managed);
         Self {
             instance,
@@ -309,6 +327,13 @@ impl Created {
                 async move { managed.refresh_usage().await }.boxed()
             }),
             acp_session_management: None,
+            sessions: SessionMembers {
+                apply_usage_limits: Some(Arc::new(move |report| {
+                    let managed = Arc::clone(&applying);
+                    async move { managed.apply_usage_limits(report).await }.boxed()
+                })),
+                ..SessionMembers::default()
+            },
             close: Box::new(move || closing.close()),
         }
     }
@@ -459,6 +484,7 @@ where
                         }) as _
                     }),
                     refresh_usage: created.refresh_usage,
+                    sessions: created.sessions,
                 }),
             })
         }
@@ -525,10 +551,40 @@ fn decode_contract<Config: DeserializeOwned>(
     decode_config(&decoded)
 }
 
+/// `chat_gpt` where this process keeps the connection of a managed instance itself.
 fn codex_driver(
     env: &CodexDriverEnv,
-) -> BuiltInProviderDriver<super::codex_provider::CodexSettings> {
-    driver(CODEX_DRIVER_KIND, env, create_codex_provider_instance)
+    chat_gpt: Option<&OwnChatGpt>,
+) -> BuiltInProviderDriver<CodexSettings> {
+    let (env, chat_gpt) = (env.clone(), chat_gpt.cloned());
+    BuiltInProviderDriver {
+        driver_kind: CODEX_DRIVER_KIND,
+        secret_reference_fields: Vec::new(),
+        default_config: Default::default,
+        decode: decode_config,
+        from_decoded: decode_config,
+        create: Box::new(move |input, scope| {
+            let (env, chat_gpt) = (env.clone(), chat_gpt.clone());
+            async move {
+                let is_managed = input.config.setup_mode == Some(CodexSetupMode::Managed);
+                if let Some(chat_gpt) = chat_gpt.filter(|_| is_managed) {
+                    let kept = chat_gpt.keep(&input.instance_id, &scope).await;
+                    kept.map_err(|cause| core_errors::ProviderDriverError {
+                        driver: CODEX_DRIVER_KIND.to_owned(),
+                        instance_id: input.instance_id.clone(),
+                        detail: "Could not prepare managed Codex.".to_owned(),
+                        cause: Some(cause),
+                    })?;
+                }
+                let made = create_codex_instance(input, env).await?;
+                let mut created = Created::new(made.instance, &made.snapshot);
+                created.sessions.managed_runtime = made.managed_runtime;
+                created.sessions.reset_credit = made.reset_credit;
+                Ok(created)
+            }
+            .boxed()
+        }),
+    }
 }
 
 /// `CLAUDE_AUTO_COMPACT_WINDOW_PATTERN`.
@@ -564,12 +620,24 @@ pub(crate) fn decode_claude_settings(config: &Value) -> Result<ClaudeDriverSetti
 }
 
 fn claude_driver(env: &ClaudeDriverEnv) -> BuiltInProviderDriver<ClaudeDriverSettings> {
+    let env = env.clone();
     BuiltInProviderDriver {
+        driver_kind: CLAUDE_DRIVER_KIND,
+        secret_reference_fields: Vec::new(),
+        default_config: Default::default,
         decode: decode_claude_settings,
-        ..driver(CLAUDE_DRIVER_KIND, env, |input, env| async move {
-            let made = create_claude_provider_instance(input, env).await?;
-            Ok((made.instance, made.snapshot))
-        })
+        from_decoded: decode_config,
+        create: Box::new(move |input, _scope| {
+            let env = env.clone();
+            async move {
+                let made = create_claude_provider_instance(input, env).await?;
+                let mut created = Created::new(made.instance, &made.snapshot);
+                created.sessions.claude = Some(made.claude_sessions);
+                created.sessions.reset_credit = Some(made.reset_credit);
+                Ok(created)
+            }
+            .boxed()
+        }),
     }
 }
 

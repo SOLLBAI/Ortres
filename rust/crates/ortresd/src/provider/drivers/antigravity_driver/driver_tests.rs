@@ -758,6 +758,7 @@ impl Fixture {
                 platform: host_process::platform().to_owned(),
                 environment: HashMap::new(),
             },
+            own_browser_helper: false,
             home_directory: self.folder("home"),
             exists: Arc::new(|_| false),
             run_browser_preflight: Arc::new(move |command| {
@@ -782,7 +783,7 @@ impl Fixture {
         let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
         let now_ms = i64::try_from(now_ms.as_millis()).unwrap();
         AntigravityDriverEnv {
-            installation: Arc::clone(&self.installation) as Arc<dyn AntigravityInstallationService>,
+            installation: installed(Arc::clone(&self.installation) as _),
             acp: self.acp(),
             snapshot: DriverSnapshotServices {
                 get_settings: Arc::new(|| Ok(json!({}))),

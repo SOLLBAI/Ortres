@@ -9,6 +9,7 @@ use sysinfo::Networks;
 
 use super::options::Options;
 use crate::direct_endpoints::{NetworkInterfaceInfo, NetworkInterfacesMap};
+use crate::forge::tailscale::tailscale::DEFAULT_TAILSCALE_SERVE_PORT;
 
 /// Releases write the version of the app there.
 const PACKAGE: &str = include_str!("../../../../../apps/server/package.json");
@@ -24,8 +25,8 @@ pub fn server_facts(options: &Options) -> Value {
     json!({
         "mode": options.mode.name(),
         "development": false,
-        "tailscaleServeEnabled": false,
-        "tailscaleServePort": 443,
+        "tailscaleServeEnabled": options.tailscale_serve_port.is_some(),
+        "tailscaleServePort": options.tailscale_serve_port.unwrap_or(DEFAULT_TAILSCALE_SERVE_PORT),
         // The channel to the desktop app that an update needs is not here.
         "desktopAppUpdate": false,
         "version": app_version(),

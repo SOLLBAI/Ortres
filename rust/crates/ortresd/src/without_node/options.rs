@@ -13,10 +13,14 @@ use ortres_shared::host_process;
 use ortres_shared::ortres_env::{EnvList, apply_ortres_env_aliases};
 use serde_json::{Map, Value};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, BufReader};
+use tracing::level_filters::LevelFilter;
 
-use super::ARGUMENT;
+use super::{ARGUMENT, text};
 use crate::forge::source_control_github::server_git_hub_credentials::Redacted;
+use crate::forge::tailscale::tailscale::DEFAULT_TAILSCALE_SERVE_PORT;
+use crate::net::resolve_local_origin;
 use crate::resource_monitor::desktop_host_channel::host_descriptor::open_desktop_host;
+use crate::sidecar::TlsFiles;
 
 /// `DEFAULT_PORT` of config.ts.
 pub const DEFAULT_PORT: u16 = 3773;
@@ -45,12 +49,15 @@ impl Mode {
     }
 }
 
-/// What the desktop app signs its windows in with.
+/// What only the desktop app gives: the secrets its windows sign in with, and its host channel.
 #[derive(Debug, PartialEq, Eq)]
-#[allow(dead_code)] // Until sign_in.rs starts for the desktop app.
 pub struct DesktopBootstrap {
     pub token: Redacted,
     pub secret: Option<Redacted>,
+    /// Proves to the app that this is the server it started.
+    pub readiness: Option<Redacted>,
+    pub host_fd: Option<i64>,
+    pub host_control_fd: Option<i64>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -64,9 +71,26 @@ pub struct Options {
     /// `None` takes [`DEFAULT_PORT`], or another one when that is in use.
     pub port: Option<u16>,
     pub static_dir: Option<PathBuf>,
+    /// `None` without local mTLS; no files at all stand for the certificates of this home.
+    pub mtls: Option<TlsFiles>,
+    /// The port of Tailscale Serve, `None` while that is not asked for.
+    pub tailscale_serve_port: Option<u16>,
+    /// Of the server log.
+    pub log_level: LevelFilter,
     /// Only from a bootstrap envelope.
-    #[allow(dead_code)]
     pub desktop_bootstrap: Option<DesktopBootstrap>,
+}
+
+impl Options {
+    /// Where a browser on this machine reaches this server.
+    pub fn local_origin(&self, port: u16) -> String {
+        let origin = resolve_local_origin(self.host.as_deref(), port);
+        if self.mtls.is_some() {
+            origin.replacen("http:", "https:", 1)
+        } else {
+            origin
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,20 +99,32 @@ enum Takes {
     Boolean,
 }
 
-const FLAGS: [(&str, Takes); 8] = [
+const FLAGS: [(&str, Takes); 16] = [
     ("base-dir", Takes::Text),
     ("bootstrap-fd", Takes::Text),
     ("host", Takes::Text),
     ("lan", Takes::Boolean),
+    ("log-level", Takes::Text),
+    // Each call is always in `ortresd-rpc.ndjson`.
+    ("log-websocket-events", Takes::Boolean),
     ("mode", Takes::Text),
+    ("mtls", Takes::Boolean),
     // Nothing here opens a browser.
     ("no-browser", Takes::Boolean),
     ("port", Takes::Text),
     ("static-dir", Takes::Text),
+    ("tailscale-serve", Takes::Boolean),
+    ("tailscale-serve-port", Takes::Text),
+    ("tls-ca", Takes::Text),
+    ("tls-cert", Takes::Text),
+    ("tls-key", Takes::Text),
 ];
 
-/// What would change who reaches this server, or what it serves, and is not here.
-const REFUSED_VARIABLES: [&str; 2] = ["ORTRES_MTLS", "ORTRES_TAILSCALE_SERVE"];
+/// Those of `t3 serve` that are not here, and why.
+const REFUSED_FLAGS: [(&str, &str); 1] = [(
+    "dev-url",
+    "only the Node server works with a Vite dev server",
+)];
 
 fn takes(name: &str) -> Option<Takes> {
     let flag = FLAGS.iter().find(|(flag, _)| *flag == name)?;
@@ -128,6 +164,13 @@ impl Given {
             let (name, inline) = match long.split_once('=') {
                 Some((name, value)) => (name, Some(value.to_owned())),
                 None => (long, None),
+            };
+            if let Some((_, reason)) = REFUSED_FLAGS.iter().find(|(flag, _)| *flag == name) {
+                bail!("{ARGUMENT} cannot do what --{name} asks for: {reason}");
+            }
+            let name = match name {
+                "log-ws-events" => "log-websocket-events",
+                name => name,
             };
             let (name, value) = if let Some(takes) = takes(name) {
                 let value = match (inline, takes) {
@@ -222,11 +265,6 @@ impl Given {
             Some(line) => Envelope::parse(line)?,
             None => Envelope::default(),
         };
-        for name in REFUSED_VARIABLES {
-            if self.read("", name, boolean)? == Some(true) {
-                bail!("{ARGUMENT} cannot do what {name} asks for");
-            }
-        }
         if self.variable("VITE_DEV_SERVER_URL").is_some() {
             bail!("{ARGUMENT} cannot do what VITE_DEV_SERVER_URL asks for");
         }
@@ -257,10 +295,43 @@ impl Given {
             Mode::Web => None,
         };
         let port = self
-            .read("port", "ORTRES_PORT", port)?
+            .read("port", "ORTRES_PORT", port_in)?
             .or(envelope.port)
             .or((mode == Mode::Desktop).then_some(DEFAULT_PORT));
         let static_dir = self.flag("static-dir").map(folder);
+        let by_variable = self.read("", "ORTRES_LOG_LEVEL", level_of_variable)?;
+        // Node's own level is Info. These are the lines that a fault is found with.
+        let log_level = self
+            .read("log-level", "", level_of_flag)?
+            .or(by_variable)
+            .unwrap_or(LevelFilter::WARN);
+        // Only checked, as Node does.
+        self.read("log-websocket-events", "ORTRES_LOG_WS_EVENTS", boolean)?;
+        let file = |flag: &str, variable: &str| {
+            self.flag(flag)
+                .or_else(|| self.variable(variable))
+                .filter(|path| !path.trim().is_empty())
+                .map(|path| text(&folder(path)).map(str::to_owned))
+                .transpose()
+        };
+        let files = TlsFiles {
+            cert_path: file("tls-cert", "ORTRES_TLS_CERT")?,
+            key_path: file("tls-key", "ORTRES_TLS_KEY")?,
+            ca_path: file("tls-ca", "ORTRES_TLS_CA")?,
+        };
+        let mtls = self.read("mtls", "ORTRES_MTLS", boolean)? == Some(true)
+            || files != TlsFiles::default();
+        let tailscale_serve = self
+            .read("tailscale-serve", "ORTRES_TAILSCALE_SERVE", boolean)?
+            .unwrap_or(envelope.tailscale_serve);
+        let serve_port = self
+            .read(
+                "tailscale-serve-port",
+                "ORTRES_TAILSCALE_SERVE_PORT",
+                port_in,
+            )?
+            .or(envelope.tailscale_serve_port)
+            .unwrap_or(DEFAULT_TAILSCALE_SERVE_PORT);
         Ok(Options {
             mode,
             base_dir: folder(base_dir),
@@ -269,6 +340,9 @@ impl Given {
             private_network_only,
             port,
             static_dir: static_dir.or_else(installed_web_app),
+            mtls: mtls.then_some(files),
+            tailscale_serve_port: tailscale_serve.then_some(serve_port),
+            log_level,
             desktop_bootstrap: envelope.bootstrap,
         })
     }
@@ -291,6 +365,8 @@ struct Envelope {
     port: Option<u16>,
     host: Option<String>,
     home: Option<String>,
+    tailscale_serve: bool,
+    tailscale_serve_port: Option<u16>,
     bootstrap: Option<DesktopBootstrap>,
 }
 
@@ -329,18 +405,20 @@ impl Envelope {
         check("resourceMonitorPath", false, |path| {
             path.as_str().is_some_and(|path| !path.trim().is_empty())
         })?;
-        if fields["tailscaleServeEnabled"] == true {
-            bail!("{ARGUMENT} cannot turn on Tailscale Serve");
-        }
         let text = |name: &str| fields.get(name).and_then(Value::as_str).map(str::to_owned);
         Ok(Self {
             mode: Some(Mode::Desktop),
             port: fields.get("port").and_then(port_of),
             host: text("host"),
             home: text("t3Home"),
+            tailscale_serve: fields["tailscaleServeEnabled"] == true,
+            tailscale_serve_port: fields.get("tailscaleServePort").and_then(port_of),
             bootstrap: text("desktopBootstrapToken").map(|token| DesktopBootstrap {
                 token: Redacted::make(token),
                 secret: text("desktopBootstrapSecret").map(Redacted::make),
+                readiness: text("desktopReadinessSecret").map(Redacted::make),
+                host_fd: fields.get("desktopHostFd").and_then(whole),
+                host_control_fd: fields.get("desktopHostControlFd").and_then(whole),
             }),
         })
     }
@@ -360,7 +438,7 @@ fn port_of(value: &Value) -> Option<u16> {
     u16::try_from(whole(value)?).ok().filter(|port| *port > 0)
 }
 
-fn port(text: &str) -> Option<u16> {
+fn port_in(text: &str) -> Option<u16> {
     u16::try_from(integer(text)?).ok().filter(|port| *port > 0)
 }
 
@@ -382,6 +460,28 @@ fn boolean(text: &str) -> Option<bool> {
         "false" | "no" | "off" | "0" | "n" => Some(false),
         _ => None,
     }
+}
+
+fn level_of_flag(text: &str) -> Option<LevelFilter> {
+    Some(match text {
+        "all" | "trace" => LevelFilter::TRACE,
+        "debug" => LevelFilter::DEBUG,
+        "info" => LevelFilter::INFO,
+        "warn" | "warning" => LevelFilter::WARN,
+        "error" => LevelFilter::ERROR,
+        // Nothing here is worse than an error.
+        "fatal" | "none" => LevelFilter::OFF,
+        _ => return None,
+    })
+}
+
+/// Node reads the variable in this one spelling and the flag in the other.
+fn level_of_variable(text: &str) -> Option<LevelFilter> {
+    let known = [
+        "All", "Trace", "Debug", "Info", "Warn", "Error", "Fatal", "None",
+    ];
+    let name = known.contains(&text).then(|| text.to_ascii_lowercase())?;
+    level_of_flag(&name)
 }
 
 /// `-3` is a value and `-` one too.

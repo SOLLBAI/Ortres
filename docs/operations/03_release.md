@@ -22,6 +22,19 @@ This fork (`SOLLBAI/Ortres`) releases through one workflow, `.github/workflows/r
 - Windows x64 only. There is no macOS, Linux, npm, hosted web, or relay release here.
 - Releases through `v0.1.2-beta.1` were uploaded by hand; the workflow was added later (#617).
 
+## Native app installer (not released)
+
+`.github/workflows/native-installer.yml`, started by hand, builds the Windows installer of the Rust app as an artifact of the run and installs, runs, updates and uninstalls it on the runner. It signs and publishes nothing. The constraints behind it:
+
+- **It lives beside the Electron app.** Its name, app ID, folder, uninstall entry and shortcut are its own, and it registers no links or autostart: Windows gives those to whichever app asked last.
+- **An update never replaces files in use.** Each version has its own folder and `state.json` names the one the launcher starts, so the swap is one rename, and running agents go on until the user quits the app. Windows does let a folder be renamed while a program runs from it; only opening the program for writing shows that it is in use.
+- **A new version is on trial until it has drawn its window.** The launcher goes back to the last one otherwise. The app starts its server, and with it any migration, only after that point, because going back does not undo migrations. A start that an app already running took over (exit code 75) judges nothing.
+- **A second process keeps the server.** Windows does not end a child with its parent, and Node there does not notice that its parent is gone. So the app starts `ortres-launcher --keep-server`, which starts ortresd and Node and ends them when its stdin closes; the system closes that pipe for a crashed app too. Killing the keeper itself still leaves Node behind: only a job object would prevent that.
+- **Its data is its own.** The default is `~/.ortres-native`, and `~/.ortres` and `~/.t3` are refused, so it can run beside the Electron app and cannot migrate its database.
+- **An update is downloaded only after a click** on its entry in the tray menu.
+- **An unsigned build has no update feed.** The updater trusts the certificate's publisher, not the feed. The feed files are `native-latest.yml` and `native-nightly.yml`, so neither app takes the other's installer.
+- **The Node server is one line in `NATIVE_PARTS`** (`scripts/lib/native-package.ts`), to be removed once ortresd runs alone.
+
 ## Inherited upstream workflows
 
 These workflows belong to the upstream project, are gated on `github.repository == 'pingdotgg/t3code'`, and skip on this fork. Keep them only as reference; do not expect them to release anything here.

@@ -8,7 +8,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -20,7 +23,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -32,7 +38,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -47,7 +56,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -62,7 +74,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -77,7 +92,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -89,7 +107,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -101,7 +122,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -125,7 +149,10 @@
       "cwd": "work",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -137,7 +164,10 @@
       "cwd": "work",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -149,7 +179,10 @@
       "cwd": "work",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -165,7 +198,10 @@
       "cwd": "work",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -177,7 +213,10 @@
       "cwd": "",
       "host": "0.0.0.0",
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -189,7 +228,10 @@
       "cwd": "",
       "host": "::1",
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -204,7 +246,10 @@
       "cwd": "",
       "host": "127.0.0.1",
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -219,7 +264,10 @@
       "cwd": "",
       "host": "192.168.1.5",
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -234,7 +282,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -250,7 +301,10 @@
       "cwd": "",
       "host": "127.0.0.1",
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -262,7 +316,10 @@
       "cwd": "",
       "host": "0.0.0.0",
       "privateNetworkOnly": true,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -274,7 +331,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -289,7 +349,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -309,7 +372,10 @@
       "cwd": "work",
       "host": "0.0.0.0",
       "privateNetworkOnly": true,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -325,7 +391,10 @@
       "cwd": "",
       "host": "127.0.0.1",
       "privateNetworkOnly": false,
-      "port": 3773
+      "port": 3773,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -340,7 +409,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -356,7 +428,10 @@
       "cwd": "",
       "host": "127.0.0.1",
       "privateNetworkOnly": false,
-      "port": 3773
+      "port": 3773,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -371,7 +446,10 @@
       "cwd": "",
       "host": "127.0.0.1",
       "privateNetworkOnly": false,
-      "port": 3773
+      "port": 3773,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -390,7 +468,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -405,7 +486,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": 4000
+      "port": 4000,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -417,7 +501,10 @@
       "cwd": "",
       "host": "0.0.0.0",
       "privateNetworkOnly": true,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -429,7 +516,10 @@
       "cwd": "",
       "host": "0.0.0.0",
       "privateNetworkOnly": true,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -444,7 +534,10 @@
       "cwd": "",
       "host": "0.0.0.0",
       "privateNetworkOnly": true,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -456,7 +549,10 @@
       "cwd": "",
       "host": "0.0.0.0",
       "privateNetworkOnly": true,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -468,7 +564,10 @@
       "cwd": "",
       "host": "0.0.0.0",
       "privateNetworkOnly": true,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -483,7 +582,10 @@
       "cwd": "",
       "host": "0.0.0.0",
       "privateNetworkOnly": true,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -495,7 +597,10 @@
       "cwd": "",
       "host": "0.0.0.0",
       "privateNetworkOnly": true,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -507,7 +612,10 @@
       "cwd": "",
       "host": "0.0.0.0",
       "privateNetworkOnly": true,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -522,7 +630,10 @@
       "cwd": "",
       "host": "0.0.0.0",
       "privateNetworkOnly": true,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -534,7 +645,10 @@
       "cwd": "",
       "host": "0.0.0.0",
       "privateNetworkOnly": true,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -546,7 +660,10 @@
       "cwd": "",
       "host": "0.0.0.0",
       "privateNetworkOnly": true,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -561,7 +678,10 @@
       "cwd": "",
       "host": "0.0.0.0",
       "privateNetworkOnly": true,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -573,7 +693,10 @@
       "cwd": "",
       "host": "0.0.0.0",
       "privateNetworkOnly": true,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -585,7 +708,10 @@
       "cwd": "",
       "host": "0.0.0.0",
       "privateNetworkOnly": true,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -600,7 +726,10 @@
       "cwd": "",
       "host": "0.0.0.0",
       "privateNetworkOnly": true,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -612,7 +741,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -624,7 +756,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -639,7 +774,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -651,7 +789,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -663,7 +804,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -678,7 +822,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -690,7 +837,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -702,7 +852,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -717,7 +870,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -729,7 +885,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -741,7 +900,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -756,7 +918,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -768,7 +933,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -780,7 +948,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -795,7 +966,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -811,7 +985,10 @@
       "cwd": "TRUE",
       "host": "0.0.0.0",
       "privateNetworkOnly": true,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -834,7 +1011,10 @@
       "cwd": "maybe",
       "host": "0.0.0.0",
       "privateNetworkOnly": true,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -857,7 +1037,10 @@
       "cwd": "",
       "host": "0.0.0.0",
       "privateNetworkOnly": true,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -872,7 +1055,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -884,7 +1070,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": 1
+      "port": 1,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -896,7 +1085,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": 1
+      "port": 1,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -911,7 +1103,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": 1
+      "port": 1,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -923,7 +1118,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": 65535
+      "port": 65535,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -935,7 +1133,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": 65535
+      "port": 65535,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -950,7 +1151,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": 65535
+      "port": 65535,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -1033,7 +1237,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -1075,7 +1282,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": 80
+      "port": 80,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -1087,7 +1297,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": 80
+      "port": 80,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -1102,7 +1315,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": 80
+      "port": 80,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -1129,7 +1345,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": 80
+      "port": 80,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -1141,7 +1360,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": 80
+      "port": 80,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -1156,7 +1378,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": 80
+      "port": 80,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -1168,7 +1393,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": 1000
+      "port": 1000,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -1180,7 +1408,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": 1000
+      "port": 1000,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -1195,7 +1426,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": 1000
+      "port": 1000,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -1222,7 +1456,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": 80
+      "port": 80,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -1234,7 +1471,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": 80
+      "port": 80,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -1249,7 +1489,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": 80
+      "port": 80,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -1261,7 +1504,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": 80
+      "port": 80,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -1273,7 +1519,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": 80
+      "port": 80,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -1288,7 +1537,908 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": 80
+      "port": 80,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home", "--mtls"],
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": {
+        "certPath": null,
+        "keyPath": null,
+        "caPath": null
+      },
+      "logLevel": "Info",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home", "--mtls"],
+    "env": {
+      "ORTRES_MTLS": "false"
+    },
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": {
+        "certPath": null,
+        "keyPath": null,
+        "caPath": null
+      },
+      "logLevel": "Info",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home", "--no-mtls"],
+    "env": {
+      "ORTRES_MTLS": "true"
+    },
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home"],
+    "env": {
+      "ORTRES_MTLS": "yes"
+    },
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": {
+        "certPath": null,
+        "keyPath": null,
+        "caPath": null
+      },
+      "logLevel": "Info",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home"],
+    "env": {
+      "ORTRES_MTLS": "maybe"
+    },
+    "resolved": null
+  },
+  {
+    "args": [
+      "--base-dir",
+      "home",
+      "--tls-cert",
+      "cert.pem",
+      "--tls-key",
+      "~/key.pem",
+      "--tls-ca",
+      "ca.pem"
+    ],
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": {
+        "certPath": "cert.pem",
+        "keyPath": "user/key.pem",
+        "caPath": "ca.pem"
+      },
+      "logLevel": "Info",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": [
+      "--base-dir",
+      "home",
+      "--no-mtls",
+      "--tls-cert",
+      "cert.pem",
+      "--tls-key",
+      "~/key.pem",
+      "--tls-ca",
+      "ca.pem"
+    ],
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": {
+        "certPath": "cert.pem",
+        "keyPath": "user/key.pem",
+        "caPath": "ca.pem"
+      },
+      "logLevel": "Info",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home", "--tls-cert", " cert.pem "],
+    "env": {
+      "ORTRES_TLS_CERT": "other.pem"
+    },
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": {
+        "certPath": "cert.pem",
+        "keyPath": null,
+        "caPath": null
+      },
+      "logLevel": "Info",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home", "--tls-cert", " "],
+    "env": {
+      "ORTRES_TLS_CERT": "other.pem"
+    },
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home", "--tls-key"],
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home"],
+    "env": {
+      "ORTRES_TLS_CERT": "cert.pem",
+      "ORTRES_TLS_KEY": "~/key.pem",
+      "ORTRES_TLS_CA": "ca.pem"
+    },
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": {
+        "certPath": "cert.pem",
+        "keyPath": "user/key.pem",
+        "caPath": "ca.pem"
+      },
+      "logLevel": "Info",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home", "--tailscale-serve"],
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": 443
+    }
+  },
+  {
+    "args": ["--base-dir", "home", "--tailscale-serve", "--tailscale-serve-port", "8443"],
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": 8443
+    }
+  },
+  {
+    "args": ["--base-dir", "home", "--tailscale-serve-port", "8443"],
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home", "--tailscale-serve-port", "0"],
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home", "--tailscale-serve", "--tailscale-serve-port", "65536"],
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home", "--no-tailscale-serve"],
+    "env": {
+      "ORTRES_TAILSCALE_SERVE": "1"
+    },
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home"],
+    "env": {
+      "ORTRES_TAILSCALE_SERVE": "1",
+      "ORTRES_TAILSCALE_SERVE_PORT": "8443"
+    },
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": 8443
+    }
+  },
+  {
+    "args": ["--base-dir", "home"],
+    "env": {
+      "ORTRES_TAILSCALE_SERVE": "maybe"
+    },
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home"],
+    "env": {
+      "ORTRES_TAILSCALE_SERVE_PORT": "70000"
+    },
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home", "--log-level", "all"],
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": null,
+      "logLevel": "All",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home"],
+    "env": {
+      "ORTRES_LOG_LEVEL": "all"
+    },
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home", "--log-level", "trace"],
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": null,
+      "logLevel": "Trace",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home"],
+    "env": {
+      "ORTRES_LOG_LEVEL": "trace"
+    },
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home", "--log-level", "debug"],
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": null,
+      "logLevel": "Debug",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home"],
+    "env": {
+      "ORTRES_LOG_LEVEL": "debug"
+    },
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home", "--log-level", "info"],
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home"],
+    "env": {
+      "ORTRES_LOG_LEVEL": "info"
+    },
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home", "--log-level", "warn"],
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": null,
+      "logLevel": "Warn",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home"],
+    "env": {
+      "ORTRES_LOG_LEVEL": "warn"
+    },
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home", "--log-level", "warning"],
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": null,
+      "logLevel": "Warn",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home"],
+    "env": {
+      "ORTRES_LOG_LEVEL": "warning"
+    },
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home", "--log-level", "error"],
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": null,
+      "logLevel": "Error",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home"],
+    "env": {
+      "ORTRES_LOG_LEVEL": "error"
+    },
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home", "--log-level", "fatal"],
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": null,
+      "logLevel": "Fatal",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home"],
+    "env": {
+      "ORTRES_LOG_LEVEL": "fatal"
+    },
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home", "--log-level", "none"],
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": null,
+      "logLevel": "None",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home"],
+    "env": {
+      "ORTRES_LOG_LEVEL": "none"
+    },
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home", "--log-level", "All"],
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home"],
+    "env": {
+      "ORTRES_LOG_LEVEL": "All"
+    },
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": null,
+      "logLevel": "All",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home", "--log-level", "Trace"],
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home"],
+    "env": {
+      "ORTRES_LOG_LEVEL": "Trace"
+    },
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": null,
+      "logLevel": "Trace",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home", "--log-level", "Debug"],
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home"],
+    "env": {
+      "ORTRES_LOG_LEVEL": "Debug"
+    },
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": null,
+      "logLevel": "Debug",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home", "--log-level", "Info"],
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home"],
+    "env": {
+      "ORTRES_LOG_LEVEL": "Info"
+    },
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home", "--log-level", "Warn"],
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home"],
+    "env": {
+      "ORTRES_LOG_LEVEL": "Warn"
+    },
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": null,
+      "logLevel": "Warn",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home", "--log-level", "Warning"],
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home"],
+    "env": {
+      "ORTRES_LOG_LEVEL": "Warning"
+    },
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home", "--log-level", "Error"],
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home"],
+    "env": {
+      "ORTRES_LOG_LEVEL": "Error"
+    },
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": null,
+      "logLevel": "Error",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home", "--log-level", "Fatal"],
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home"],
+    "env": {
+      "ORTRES_LOG_LEVEL": "Fatal"
+    },
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": null,
+      "logLevel": "Fatal",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home", "--log-level", "None"],
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home"],
+    "env": {
+      "ORTRES_LOG_LEVEL": "None"
+    },
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": null,
+      "logLevel": "None",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home", "--log-level", "DEBUG"],
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home"],
+    "env": {
+      "ORTRES_LOG_LEVEL": "DEBUG"
+    },
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home", "--log-level", "loud"],
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home"],
+    "env": {
+      "ORTRES_LOG_LEVEL": "loud"
+    },
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home", "--log-level", " debug "],
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home"],
+    "env": {
+      "ORTRES_LOG_LEVEL": " debug "
+    },
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home", "--log-level", "debug"],
+    "env": {
+      "ORTRES_LOG_LEVEL": "Error"
+    },
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": null,
+      "logLevel": "Debug",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home", "--log-level", "debug"],
+    "env": {
+      "ORTRES_LOG_LEVEL": "loud"
+    },
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home", "--log-level"],
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home", "--log-level", "debug", "--log-level", "info"],
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home", "--log-websocket-events"],
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home", "--log-ws-events", "work"],
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "work",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home", "--log-ws-events", "--log-websocket-events"],
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home", "--no-log-websocket-events"],
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home", "--no-log-ws-events"],
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home", "--log-ws-events=maybe"],
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home"],
+    "env": {
+      "ORTRES_LOG_WS_EVENTS": "true"
+    },
+    "resolved": {
+      "mode": "web",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": null,
+      "privateNetworkOnly": false,
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home"],
+    "env": {
+      "ORTRES_LOG_WS_EVENTS": "maybe"
+    },
+    "resolved": null
+  },
+  {
+    "args": ["--base-dir", "home", "--bootstrap-fd", "{fd}"],
+    "envelope": "{\"mode\":\"desktop\",\"noBrowser\":true,\"port\":4001,\"t3Home\":\"desktop-home\",\"host\":\"127.0.0.1\",\"desktopBootstrapToken\":\"made-up-token\",\"tailscaleServeEnabled\":true,\"tailscaleServePort\":8443}",
+    "resolved": {
+      "mode": "desktop",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": "127.0.0.1",
+      "privateNetworkOnly": false,
+      "port": 4001,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": 8443
+    }
+  },
+  {
+    "args": ["--base-dir", "home", "--bootstrap-fd", "{fd}", "--no-tailscale-serve"],
+    "envelope": "{\"mode\":\"desktop\",\"noBrowser\":true,\"port\":4001,\"t3Home\":\"desktop-home\",\"host\":\"127.0.0.1\",\"desktopBootstrapToken\":\"made-up-token\",\"tailscaleServeEnabled\":true,\"tailscaleServePort\":443}",
+    "resolved": {
+      "mode": "desktop",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": "127.0.0.1",
+      "privateNetworkOnly": false,
+      "port": 4001,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
+    }
+  },
+  {
+    "args": ["--base-dir", "home", "--bootstrap-fd", "{fd}", "--tailscale-serve-port", "10000"],
+    "envelope": "{\"mode\":\"desktop\",\"noBrowser\":true,\"port\":4001,\"t3Home\":\"desktop-home\",\"host\":\"127.0.0.1\",\"desktopBootstrapToken\":\"made-up-token\",\"tailscaleServeEnabled\":true,\"tailscaleServePort\":443}",
+    "resolved": {
+      "mode": "desktop",
+      "baseDir": "home",
+      "stateDir": "home/userdata",
+      "cwd": "",
+      "host": "127.0.0.1",
+      "privateNetworkOnly": false,
+      "port": 4001,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": 10000
     }
   },
   {
@@ -1301,7 +2451,10 @@
       "cwd": "",
       "host": "127.0.0.1",
       "privateNetworkOnly": false,
-      "port": 4001
+      "port": 4001,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -1317,7 +2470,10 @@
       "cwd": "",
       "host": "127.0.0.1",
       "privateNetworkOnly": false,
-      "port": 4001
+      "port": 4001,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -1330,7 +2486,10 @@
       "cwd": "",
       "host": "0.0.0.0",
       "privateNetworkOnly": false,
-      "port": 4001
+      "port": 4001,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -1346,7 +2505,10 @@
       "cwd": "",
       "host": "127.0.0.1",
       "privateNetworkOnly": false,
-      "port": 4001
+      "port": 4001,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -1359,7 +2521,10 @@
       "cwd": "",
       "host": "::1",
       "privateNetworkOnly": false,
-      "port": 4000
+      "port": 4000,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -1372,7 +2537,10 @@
       "cwd": "",
       "host": "127.0.0.1",
       "privateNetworkOnly": false,
-      "port": 4001
+      "port": 4001,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -1385,7 +2553,10 @@
       "cwd": "",
       "host": "127.0.0.1",
       "privateNetworkOnly": false,
-      "port": 4001
+      "port": 4001,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -1398,7 +2569,10 @@
       "cwd": "",
       "host": "127.0.0.1",
       "privateNetworkOnly": false,
-      "port": 4001
+      "port": 4001,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -1411,7 +2585,10 @@
       "cwd": "",
       "host": "127.0.0.1",
       "privateNetworkOnly": false,
-      "port": 4001
+      "port": 4001,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -1424,7 +2601,10 @@
       "cwd": "",
       "host": null,
       "privateNetworkOnly": false,
-      "port": null
+      "port": null,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -1472,7 +2652,10 @@
       "cwd": "",
       "host": "",
       "privateNetworkOnly": false,
-      "port": 4001
+      "port": 4001,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -1530,7 +2713,10 @@
       "cwd": "",
       "host": "127.0.0.1",
       "privateNetworkOnly": false,
-      "port": 4001
+      "port": 4001,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   },
   {
@@ -1563,7 +2749,10 @@
       "cwd": "",
       "host": "127.0.0.1",
       "privateNetworkOnly": false,
-      "port": 4001
+      "port": 4001,
+      "mtls": null,
+      "logLevel": "Info",
+      "tailscaleServePort": null
     }
   }
 ]

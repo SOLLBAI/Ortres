@@ -88,7 +88,7 @@ impl Terminals {
 
     /// `internal.terminal.start`, before Node takes any request. The answer says whether the
     /// terminals are here; they stay when Node asks again.
-    fn start(
+    pub fn start(
         &self,
         node: &Arc<NodeCalls>,
         pty: Option<Arc<dyn PtyAdapter>>,

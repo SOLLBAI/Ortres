@@ -40,6 +40,7 @@ use crate::provider_opencode::server_adapter::input_provider_session_id::OpenCod
 use crate::provider_opencode::server_open_code_runtime::resolve_open_code_variant::{
     OpenCodeRuntime, RunOpenCodeCommandInput,
 };
+use crate::provider_opencode::server_open_code_server_owner::OpenCodeServerOwner;
 use crate::provider_opencode::server_usage::OpenCodeUsageReader;
 use crate::provider_opencode::server_v2_open_code2_client::OpenCode2Client;
 use crate::provider_opencode::server_v2_open_code2_server::OpenCode2Server;
@@ -60,6 +61,8 @@ pub type OpenCode2AdapterFactory =
 /// What a status check in another process found last. `None` before its first check.
 pub type KnownRuntimeFn = Arc<dyn Fn() -> Option<ProbedOpenCode> + Send + Sync>;
 
+pub type KeepOwnerFn = Arc<dyn Fn(&Arc<OpenCodeServerOwner>) + Send + Sync>;
+
 /// The services `create` reads (`OpenCodeDriverEnv`).
 #[derive(Clone)]
 pub struct OpenCodeDriverEnv {
@@ -78,6 +81,8 @@ pub struct OpenCodeDriverEnv {
     /// `OPENCODE_GO_USAGE_URL`.
     pub go_usage_url: String,
     pub sleep: Sleep,
+    /// Told of each instance's server owners, so that the end of the process can stop them.
+    pub keep_owner: KeepOwnerFn,
 }
 
 /// `makeOpenCodeDriver`: OpenCode, or a 1.x fork whose instances belong to another driver.

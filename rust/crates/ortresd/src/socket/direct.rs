@@ -19,6 +19,7 @@ use futures::{FutureExt as _, Sink, Stream};
 use ortres_protocol::frame::{FRAME_PARTS_QUERY_PARAM, decode_frame};
 use ortres_protocol::message::error_defect;
 use ortres_protocol::{Exit, Failure, FromServer, RequestId, Router, Session, encode_frames};
+use ortres_shared::js_text::js_trim;
 use reqwest::Url;
 use serde_json::{Map, Value, json};
 use tokio::sync::oneshot;
@@ -51,11 +52,7 @@ use crate::vcs_branch::{self, VcsState};
 /// `SOCKET_HEARTBEAT_INTERVAL`.
 const HEARTBEAT: Duration = Duration::from_secs(20);
 const REFRESH_BRANCH: &str = "vcs.refreshBranch";
-/// Their services start with the settings that Node sends, and they wait half a minute for that.
-const WAIT_FOR_NODE: [&str; 2] = [
-    "server.checkInferenceModelImages",
-    "server.refreshInferenceServers",
-];
+const INFERENCE_STOP: &str = "server.getThreadInferenceStop";
 
 pub(super) async fn handle(
     state: Arc<AppState>,
@@ -69,10 +66,34 @@ pub(super) async fn handle(
         Ok(admitted) => admitted,
         Err(refusal) => return *refusal,
     };
-    let router = super::client_router(&state, &admitted.client, admitted.settings_client);
+    let router = client_router(&state, &admitted.client, admitted.settings_client);
     let router = access::routes(router, &admitted.client, &admitted.auth);
-    let router = refresh_branch(router, &admitted.client, state.vcs.clone());
     admitted.open(&parts, upgrade, router).await
+}
+
+/// The methods of a client, but for `subscribeAuthAccess` from this process's own sign-in.
+pub fn client_router(
+    state: &AppState,
+    client: &SessionClient,
+    settings_client: SettingsClient,
+) -> Router {
+    let router = super::client_router(state, client, settings_client);
+    inference_stop(refresh_branch(router, client, state.vcs.clone()), client)
+}
+
+/// Only the inference gateway stops a run, and there is none without Node (`inference_links.rs`).
+fn inference_stop(router: Router, client: &SessionClient) -> Router {
+    let scopes = Arc::clone(&client.scopes);
+    router.unary(INFERENCE_STOP, move |_, _| {
+        let allowed = methods::require_scope(&scopes, "orchestration:read");
+        std::future::ready(allowed.map(|()| json!({ "stop": null }))).boxed()
+    })
+}
+
+fn names_a_thread(payload: &Value) -> bool {
+    payload["threadId"]
+        .as_str()
+        .is_some_and(|id| !js_trim(id).is_empty())
 }
 
 /// `vcs.refreshBranch`, which beside Node is always Node's.
@@ -456,20 +477,22 @@ fn take(
 }
 
 /// Everything but a request that no handler here takes. A request without an id never runs.
-fn is_answered(message: &Value, session: &Session) -> bool {
+pub fn is_answered(message: &Value, session: &Session) -> bool {
     if message["_tag"] != "Request" {
         return true;
     }
-    let waits = WAIT_FOR_NODE.iter().any(|tag| message["tag"] == *tag);
     if message["tag"] == REFRESH_BRANCH && methods::is_valid_vcs_status_input(&message["payload"]) {
+        return true;
+    }
+    if message["tag"] == INFERENCE_STOP && names_a_thread(&message["payload"]) {
         return true;
     }
     if message["isNotification"] == true {
         let mut request = message.clone();
         request["isNotification"] = json!(false);
-        return !waits && methods::is_local(&request, session);
+        return methods::is_local(&request, session);
     }
-    if !waits && methods::is_local(message, session) {
+    if methods::is_local(message, session) {
         return true;
     }
     message.get("id").and_then(RequestId::from_value).is_none()

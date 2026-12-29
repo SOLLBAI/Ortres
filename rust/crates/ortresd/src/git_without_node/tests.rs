@@ -28,6 +28,7 @@ use crate::server_source_control_provider::{
     ListChangeRequestsInput, SourceControlProvider, SourceControlProviderError,
     SourceControlRepositoryCloneUrls,
 };
+use crate::source_control::server_source_control_host::git::HostGit;
 use crate::source_control::source_control_provider_registry::{
     SourceControlProviderRegistration, SourceControlProviderRegistryServices,
 };
@@ -373,13 +374,14 @@ impl Leases {
 
 /// Only what fails for the client's sake has the words of Node.
 fn has_the_words_of_node(tag: &str) -> bool {
-    tag == "storageCleanupPullRequest"
+    matches!(tag, "storageCleanupPullRequest" | BRANCH_PULL_REQUEST)
 }
 
 async fn repeat(case: &Value) {
     let name = case["name"].as_str().unwrap();
     let made = Made::new();
     let mut leases = Leases::default();
+    let mut states = made.server.feed("gitPullRequestStates").unwrap();
     let mut results = case["results"].as_array().unwrap().iter();
     for (index, step) in case["steps"].as_array().unwrap().iter().enumerate() {
         let place = format!("{name}, step {index}");
@@ -413,6 +415,12 @@ async fn repeat(case: &Value) {
             let listed = std::mem::take(&mut *made.github.listed.lock().unwrap());
             let expected_lists = expected["listed"].as_array().cloned().unwrap_or_default();
             assert_eq!(listed, expected_lists, "{place}");
+            let mut announced = Vec::new();
+            while let Some(Some(change)) = states.next().now_or_never() {
+                announced.push(change);
+            }
+            let expected_changes = expected["announced"].as_array().cloned();
+            assert_eq!(announced, expected_changes.unwrap_or_default(), "{place}");
             if expected.get("waiting").is_some() {
                 leases.come_to(expected, &place).await;
             }
@@ -457,8 +465,44 @@ async fn finds_the_pull_request_of_a_status_as_node_does() {
 }
 
 #[tokio::test]
+async fn forgets_the_pull_request_of_a_folder_with_another_spelling() {
+    let cases = golden()["cases"].as_array().unwrap();
+    let is_kept = |case: &&Value| case["name"] == "an open one, kept until it is forgotten";
+    let mut case = cases.iter().find(is_kept).unwrap().clone();
+    let mut asked = 0;
+    for step in case["steps"].as_array_mut().unwrap() {
+        if step["ask"] == "pullRequestStatus" {
+            step["payload"]["cwd"] = json!("$/work/../work");
+            asked += 1;
+        }
+    }
+    assert_eq!(asked, 3);
+    repeat(&case).await;
+}
+
+#[tokio::test]
 async fn finds_the_pull_request_of_a_branch_to_clean_up_as_node_does() {
     repeat_all("storageCleanupPullRequest").await;
+}
+
+#[tokio::test]
+async fn finds_the_pull_request_of_a_thread_as_node_does() {
+    repeat_all(BRANCH_PULL_REQUEST).await;
+}
+
+#[tokio::test]
+async fn a_host_writes_no_config_while_another_writer_holds_it() {
+    let made = Made::new();
+    let work = made.at("work");
+    let node = made.vcs.node();
+    let definitions = Arc::new(built_in_source_control_definitions().unwrap());
+    let host = HostGit::new("git".to_owned(), definitions).locked_by(Arc::clone(node));
+    let held = WriteLease::acquire(node, &work, WriteLock::SharedConfig).await;
+    let mut write = std::pin::pin!(host.write_config_value(&work, "made.up", "value"));
+    assert!(timeout(QUIET * 5, &mut write).await.is_err());
+    held.unwrap().release().await;
+    timeout(LIMIT, write).await.unwrap().unwrap();
+    assert_eq!(git(&work, &["config", "made.up"]), "value");
 }
 
 #[tokio::test]

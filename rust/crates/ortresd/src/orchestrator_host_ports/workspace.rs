@@ -66,8 +66,8 @@ use crate::terminal_session::{OpenInput, TerminalError, WriteInput};
 use crate::vcs_branch::VcsState;
 use crate::vcs_checkpoint_store::VcsCheckpointStore;
 use crate::workspace::restore_missing_worktree::{
-    GetThreadShell, RestoreMissingWorktreeDeps, WorktreeThread, layer_thread_worktree_restore,
-    make_restore_missing_worktree,
+    GetThreadShell, PrepareTerminalLaunch, RestoreMissingWorktreeDeps, WorktreeThread,
+    layer_thread_worktree_restore, make_prepare_terminal_launch, make_restore_missing_worktree,
 };
 use crate::workspace::task_folders::store::TaskFolderStore;
 use crate::workspace::task_folders::{TaskFolderService, TaskFolderServiceDeps};
@@ -114,6 +114,7 @@ pub struct WorkspacePorts {
     pub task_folders: Arc<dyn TaskFolders>,
     pub launch: LaunchPorts,
     pub worktree_tools: WorktreeToolParts,
+    pub terminal_launches: Arc<PrepareTerminalLaunch>,
     /// The one the launches use.
     pub managed_folders: Arc<ManagedProjectFolders>,
 }
@@ -324,6 +325,10 @@ pub fn workspace_ports(inputs: WorkspaceInputs) -> WorkspacePorts {
         worktrees_dir: worktrees_dir.clone(),
         home_directory: home_directory.clone(),
     }));
+    let terminal_launches = Arc::new(make_prepare_terminal_launch(
+        Arc::clone(&missing),
+        thread_shells(sql.clone()),
+    ));
     let worktrees = Arc::new(Worktrees {
         before_send: Arc::new(layer_thread_worktree_restore(Arc::clone(&missing))),
         missing,
@@ -402,6 +407,7 @@ pub fn workspace_ports(inputs: WorkspaceInputs) -> WorkspacePorts {
         task_folders,
         launch,
         worktree_tools,
+        terminal_launches,
     }
 }
 

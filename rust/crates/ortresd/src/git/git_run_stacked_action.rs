@@ -359,8 +359,10 @@ impl Published {
         crate::node_dispatch::ready_for_git(vcs.node()).await?;
         let handle = services.providers.resolve_handle(cwd, None).await;
         let handle = handle.map_err(|_| unsupported())?;
-        // A rescan of the hosts may still name it, and Node answers those.
-        if (handle.context.as_ref()).is_some_and(|context| context.provider.kind == "unknown") {
+        // A rescan of the hosts may still name it, and Node, if there is one, answers those.
+        if !vcs.node().answers_here()
+            && (handle.context.as_ref()).is_some_and(|context| context.provider.kind == "unknown")
+        {
             return Err(unsupported());
         }
         let host = HostGit::new(git.to_owned(), Arc::clone(&services.definitions))
@@ -407,7 +409,7 @@ async fn needs_push(git: &StackedGit, details: &Details) -> bool {
 }
 
 /// `limitContext`.
-fn limited(text: &str, max: usize) -> String {
+pub(crate) fn limited(text: &str, max: usize) -> String {
     if utf16_len(text) <= max {
         return text.to_owned();
     }

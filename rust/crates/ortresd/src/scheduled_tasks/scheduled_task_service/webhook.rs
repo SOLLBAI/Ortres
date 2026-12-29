@@ -69,6 +69,8 @@ pub enum WebhookTriggerResult {
         delivery_id: String,
         outcome: &'static str,
     },
+    /// The threads do not run yet. Nothing was looked up or recorded.
+    NotReady,
     NotFound,
     RejectedSignature,
     Disabled,
@@ -415,6 +417,10 @@ impl Inner {
         // Refused before any lookup or log, so a blocked hook neither runs nor records.
         if self.webhook_policy_block.is_some() {
             return Ok(WebhookTriggerResult::BlockedByPolicy);
+        }
+        // An accepted delivery whose run cannot start would be lost.
+        if !self.services.threads.are_ready() {
+            return Ok(WebhookTriggerResult::NotReady);
         }
         let hook = js_trim(&request.hook_id).to_owned();
         if hook.is_empty() {

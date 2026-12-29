@@ -10,7 +10,7 @@ use ortres_paths::{expand_home_path, is_explicit_relative_path, is_windows_absol
 use serde_json::{Map, Value};
 
 use crate::metadata::{is_sep, namespaced_path};
-use crate::read_file::{is_plain_root, resolve_absolute, separator};
+use crate::read_file::{is_plain_root, resolve_absolute, root_length, separator};
 
 pub use crate::collation::COLLATOR;
 use crate::collation::Unsortable;
@@ -85,16 +85,16 @@ fn resolve_target(partial_path: &str, cwd: Option<&str>, home: &str) -> Option<S
     } else {
         expand_home_path(partial_path, home)
     };
-    // `C:foo`, UNC shares and bare names resolve in ways not ported here.
+    // `C:foo` and bare names resolve in ways not ported here.
     is_plain_root(&absolute).then(|| resolve_absolute(&absolute))
 }
 
 /// `path.dirname` and `path.basename` of a resolved path.
 fn split_last(resolved: &str) -> (String, String) {
-    let root = if cfg!(windows) { 3 } else { 1 };
+    let root = root_length(resolved);
     match resolved.rfind(is_sep) {
         Some(index) if resolved.len() > root => {
-            // The parent keeps the root's separator: `C:\`, `/`.
+            // The parent keeps the root's separator: `C:\`, `\\server\share\`, `/`.
             let parent = &resolved[..index.max(root)];
             (parent.to_string(), resolved[index + 1..].to_string())
         }

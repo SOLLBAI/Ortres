@@ -1062,7 +1062,8 @@ fn background_activity_json(activity: &BackgroundActivitySettings) -> Value {
     Value::Object(out)
 }
 
-fn background_activity_settings(current: &Map<String, Value>) -> ServerSettings {
+/// The part of decoded settings that the background activity helpers read.
+pub fn background_activity_settings(current: &Map<String, Value>) -> ServerSettings {
     ServerSettings {
         background_activity: read_background_activity(current.get("backgroundActivity")),
         background_activity_profile: read_profile(current.get("backgroundActivityProfile"))

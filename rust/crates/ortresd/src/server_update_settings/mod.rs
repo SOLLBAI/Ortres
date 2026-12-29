@@ -51,14 +51,6 @@ impl Update {
             return None;
         }
         let patch = decode_client_patch(payload.get("patch")?)?;
-        // Node drops the hosts that are this machine, which takes `ssh -G` and DNS.
-        if patch
-            .get("deviceHosts")
-            .and_then(Value::as_array)
-            .is_some_and(|hosts| !hosts.is_empty())
-        {
-            return None;
-        }
         Some(Self {
             patch,
             instance_mutation: match payload.get("providerInstanceMutation") {
@@ -66,6 +58,13 @@ impl Update {
                 Some(mutation) => Some(decode_instance_mutation(mutation)?),
             },
         })
+    }
+
+    /// The owner of the settings drops the hosts that are this machine, which takes `ssh -G` and
+    /// DNS.
+    fn names_device_hosts(&self) -> bool {
+        let hosts = self.patch.get("deviceHosts").and_then(Value::as_array);
+        hosts.is_some_and(|hosts| !hosts.is_empty())
     }
 }
 
@@ -79,7 +78,8 @@ fn holds_reordered_key(value: &Value) -> bool {
     }
 }
 
-/// A request this module can answer; any other goes to Node.
+/// A request this module can answer; any other goes to Node, and so does one with device hosts
+/// while there is a Node.
 pub fn is_valid_input(payload: &Value) -> bool {
     Update::read(payload).is_some()
 }
@@ -105,7 +105,9 @@ pub fn route(
         client,
     };
     router.unary(UPDATE_SETTINGS, move |payload, _| {
-        let update = Update::read(&payload).ok_or_else(|| hand_back_because(HandBack::Gate));
+        let update = Update::read(&payload)
+            .filter(|update| node.answers_here() || !update.names_device_hosts())
+            .ok_or_else(|| hand_back_because(HandBack::Gate));
         let update = update.and_then(|update| {
             for scope in scopes::required(&update.patch, update.instance_mutation.is_some()) {
                 require_scope(&scopes, scope)?;

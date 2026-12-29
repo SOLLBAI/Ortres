@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use ortres_paths::{expand_home_path, is_network_path};
 
 use crate::mime::file_header_mime_type;
+use crate::read_file::root_length;
 
 /// One entry of `FilesystemGetMetadataResult`; `None` in the result means missing or refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -255,9 +256,16 @@ pub fn is_within_root(candidate: &str, root: &str) -> bool {
 pub fn is_server_internal_path(path: &Path, dirs: &ServerDirs) -> bool {
     let file = real_path(path);
     let state_dir = real_path(&dirs.state_dir);
-    let parent_and_name = file
-        .rfind(is_sep)
-        .map(|index| (&file[..index.max(root_len(&file))], &file[index + 1..]));
+    let parent_and_name = file.rfind(is_sep).map(|index| {
+        (
+            &file[..index.max(root_length(&file).min(file.len()))],
+            &file[index + 1..],
+        )
+    });
+    // The same folders have other names on a share of this machine, which Node does not notice.
+    if is_network_path(&file) && is_shared_state(&file, dirs) {
+        return true;
+    }
     is_within_root(&file, &real_path(&dirs.secrets_dir))
         || is_within_root(&file, &real_path(&dirs.mtls_dir))
         || parent_and_name
@@ -266,14 +274,39 @@ pub fn is_server_internal_path(path: &Path, dirs: &ServerDirs) -> bool {
         || is_within_root(&file, &real_path(Path::new("/dev/fd")))
 }
 
-/// Length of the root kept by `path.dirname` (`/` or `C:\`), so `dirname("C:\x")` is `C:\`.
-fn root_len(path: &str) -> usize {
-    let bytes = path.as_bytes();
-    if cfg!(windows) && bytes.len() >= 3 && bytes[1] == b':' {
-        3
-    } else {
-        usize::from(path.starts_with(is_sep))
-    }
+/// Whether `file`, a path on a share, is one of the server's own state files. A share does not say
+/// which local folder it is, so a folder is known by its name and when it was made; the root of a
+/// share, which may be named anything, by the second alone.
+#[cfg(windows)]
+fn is_shared_state(file: &str, dirs: &ServerDirs) -> bool {
+    use std::os::windows::fs::MetadataExt;
+
+    let created = |folder: &Path| {
+        let stat = fs::metadata(folder).ok().filter(fs::Metadata::is_dir)?;
+        Some(stat.creation_time()).filter(|created| *created != 0)
+    };
+    let is_same = |folder: &Path, own: &Path| {
+        let name = folder.file_name();
+        name.is_none_or(|name| {
+            own.file_name()
+                .is_some_and(|own| own.eq_ignore_ascii_case(name))
+        }) && created(own)
+            .is_some_and(|made| created(&namespaced_path(&folder.to_string_lossy())) == Some(made))
+    };
+    let is_database = file.rsplit('\\').next().unwrap_or(file).contains(".sqlite");
+    let mut folders = Path::new(file).ancestors().skip(1);
+    let holds_databases = folders
+        .clone()
+        .next()
+        .is_some_and(|folder| is_database && is_same(folder, &dirs.state_dir));
+    holds_databases
+        || folders
+            .any(|folder| is_same(folder, &dirs.secrets_dir) || is_same(folder, &dirs.mtls_dir))
+}
+
+#[cfg(not(windows))]
+fn is_shared_state(_file: &str, _dirs: &ServerDirs) -> bool {
+    false
 }
 
 #[cfg(test)]

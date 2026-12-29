@@ -35,6 +35,11 @@ you or your tools explicitly initiate:
   not use them. To use other servers, see [your own relay and pairing page](./own-relay.md).
 - **Desktop app updates**: packaged builds from this fork embed no update feed; set
   `ORTRES_DISABLE_AUTO_UPDATE=1` to guarantee auto-update checks stay off even with a custom feed.
+- **Native Windows app updates**: a build that embeds an update feed asks that feed for a newer
+  version 15 seconds after it starts and every 4 hours. It downloads the installer from there only
+  after you choose the update in the tray menu. No published build embeds a feed.
+  `ORTRES_DISABLE_AUTO_UPDATE=1`, and any policy an administrator has set on the machine, turn this
+  off.
 
 Diagnostics such as process CPU and memory history, server logs, and local crash logs stay on your
 devices until you copy or share them yourself.

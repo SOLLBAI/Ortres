@@ -12,7 +12,6 @@ use super::text;
 use crate::auth::owner;
 use crate::cloud::public_config::HostedApps;
 use crate::environment::server_environment::make_identity;
-use crate::net::resolve_local_origin;
 use crate::server_ownership::ServerOwnership;
 use crate::server_runtime_state::{
     MakePersistedServerRuntimeStateInput, PersistedServerRuntimeState, RuntimeStateConfig,
@@ -27,12 +26,15 @@ fn version(listen: &Listen) -> &str {
         .unwrap_or_default()
 }
 
-/// What Node says of its server in `internal.auth.begin`.
+/// What Node says of its server in `internal.auth.begin`. Never log it: it can hold the secrets of
+/// the desktop app.
 fn server(options: &Options, listen: &Listen, port: u16) -> anyhow::Result<Value> {
     let state_dir = Path::new(&listen.state_dir);
     let identity = make_identity(state_dir, &state_dir.join("environment-id"))
         .map_err(|_| anyhow!("the id of this environment cannot be read"))?;
     let hosted = HostedApps::of_server(version(listen));
+    let desktop = options.desktop_bootstrap.as_ref();
+    let secret = desktop.and_then(|desktop| desktop.secret.as_ref());
     Ok(json!({
         "environmentId": identity.get_environment_id(),
         "mode": options.mode.name(),
@@ -45,14 +47,21 @@ fn server(options: &Options, listen: &Listen, port: u16) -> anyhow::Result<Value
         "settingsPath": text(&state_dir.join("settings.json"))?,
         "hostedAppUrl": hosted.app,
         "agentApprovalAppUrl": hosted.agent_approval,
+        "desktopBootstrapToken": desktop.map(|desktop| desktop.token.value()),
+        "desktopBootstrapSecret": secret.map(|secret| secret.value()),
     }))
 }
 
 fn runtime_state(options: &Options, listen: &Listen, port: u16) -> PersistedServerRuntimeState {
+    let files = options.mtls.clone().unwrap_or_default();
     make_persisted_server_runtime_state(MakePersistedServerRuntimeStateInput {
         config: &RuntimeStateConfig {
             host: options.host.clone(),
             private_network_only: options.private_network_only,
+            mtls_enabled: Some(options.mtls.is_some()),
+            tls_cert_path: files.cert_path,
+            tls_key_path: files.key_path,
+            tls_ca_path: files.ca_path,
             ..RuntimeStateConfig::default()
         },
         port,
@@ -70,10 +79,6 @@ pub async fn start(
     held: Option<&ServerOwnership>,
     port: u16,
 ) -> anyhow::Result<bool> {
-    // It signs in with the secrets in its bootstrap envelope, which `options.rs` lets go.
-    if options.mode == Mode::Desktop {
-        return Ok(false);
-    }
     let database = Path::new(&listen.db_path);
     let server = server(options, listen, port)?;
     let opened = owner::own_alone(database, listen.migration_head, server).await;
@@ -88,12 +93,22 @@ pub async fn start(
         tracing::warn!(%error, "Failed to persist server runtime state");
     }
     routes.connect().start(state.origin);
-    let origin = resolve_local_origin(options.host.as_deref(), port);
+    // The app signs its own windows in, with what its envelope said.
+    if options.mode == Mode::Desktop {
+        return Ok(true);
+    }
+    let origin = options.local_origin(port);
     let link = routes.auth().issue_startup_pairing_url(&origin).await;
     let link = link.map_err(|error| anyhow!("{error}"))?;
     // The link is a credential, so it goes to stdout only and never to a log.
     println!("Authentication required. Open Ortres using the pairing URL.");
     println!("  pairingUrl: {link}");
+    if options.mtls.is_some() {
+        println!(
+            "Transport: local mTLS (TLS 1.3 mutual authentication). Issue client certs with \
+             `t3 auth mtls issue`."
+        );
+    }
     Ok(true)
 }
 
@@ -104,7 +119,10 @@ mod tests {
 
     use pretty_assertions::assert_eq;
 
+    use super::super::options::DesktopBootstrap;
     use super::*;
+    use crate::forge::source_control_github::server_git_hub_credentials::Redacted;
+    use crate::sidecar::TlsFiles;
 
     const NODE: &str = include_str!("../../../../fixtures/golden/sign_in_without_node/node.json");
 
@@ -117,6 +135,9 @@ mod tests {
             private_network_only,
             port: Some(3773),
             static_dir: None,
+            mtls: None,
+            tailscale_serve_port: None,
+            log_level: tracing::level_filters::LevelFilter::WARN,
             desktop_bootstrap: None,
         }
     }
@@ -167,10 +188,19 @@ mod tests {
     }
 
     #[test]
+    fn records_an_https_address_with_mtls() {
+        let home = tempfile::tempdir().unwrap();
+        let mut options = options(None, false);
+        options.mtls = Some(TlsFiles::default());
+        let state = runtime_state(&options, &listen(home.path()), 3773);
+        assert_eq!(state.origin, "https://127.0.0.1:3773");
+    }
+
+    #[test]
     fn prints_the_address_that_node_prints() {
         let node: Value = serde_json::from_str(NODE).unwrap();
         for case in node["runtimeStates"].as_array().unwrap() {
-            let origin = resolve_local_origin(case["host"].as_str(), 3773);
+            let origin = options(case["host"].as_str(), false).local_origin(3773);
             assert_eq!(json!(origin), case["pairingOrigin"], "{case}");
         }
     }
@@ -184,6 +214,26 @@ mod tests {
         assert_eq!(said["host"], Value::Null);
         assert_eq!(said["port"], 3774);
         assert_eq!(said["mode"], "web");
+        assert_eq!(said["desktopBootstrapToken"], Value::Null);
+        assert_eq!(said["desktopBootstrapSecret"], Value::Null);
+    }
+
+    #[test]
+    fn hands_the_secrets_of_the_desktop_app_on() {
+        let home = tempfile::tempdir().unwrap();
+        let mut options = options(None, false);
+        options.mode = Mode::Desktop;
+        options.desktop_bootstrap = Some(DesktopBootstrap {
+            token: Redacted::make("token".to_owned()),
+            secret: Some(Redacted::make("secret".to_owned())),
+            readiness: None,
+            host_fd: None,
+            host_control_fd: None,
+        });
+        let said = server(&options, &listen(home.path()), 3774).unwrap();
+        assert_eq!(said["mode"], "desktop");
+        assert_eq!(said["desktopBootstrapToken"], "token");
+        assert_eq!(said["desktopBootstrapSecret"], "secret");
     }
 
     #[tokio::test]

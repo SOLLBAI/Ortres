@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ortres_fs::metadata::{MetadataHost, ServerDirs};
-use ortres_fs::read_file::{ReadFile, read_file};
+use ortres_fs::read_file::{ReadFailure, ReadFile, read_file};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -68,7 +68,7 @@ fn to_json(answer: &ReadFile, long_as_hash: bool) -> Value {
             "truncated": false,
             "exists": false,
         }),
-        ReadFile::Defer => json!("defer"),
+        ReadFile::Defer(_) => json!("defer"),
     }
 }
 
@@ -131,7 +131,7 @@ fn matches_node() {
         );
         match case["exit"].get("ok") {
             Some(_) if DEFERRED_ON_PURPOSE.contains(&name) => {
-                assert_eq!(answer, ReadFile::Defer, "{name}");
+                assert!(matches!(answer, ReadFile::Defer(_)), "{name}");
             }
             Some(expected) => {
                 let mut expected = expected.clone();
@@ -142,7 +142,21 @@ fn matches_node() {
                 assert_eq!(got, expected, "{name}");
                 answered += 1;
             }
-            None => assert_eq!(answer, ReadFile::Defer, "{name} fails in Node"),
+            None => {
+                let ReadFile::Defer(failure) = answer else {
+                    panic!("{name} fails in Node");
+                };
+                let kind = match failure {
+                    ReadFailure::OutsideWorkspace => "workspace_path_outside_root",
+                    ReadFailure::ResolvesOutsideWorkspace => "resolved_path_outside_root",
+                    ReadFailure::NotAFile => "path_not_file",
+                    ReadFailure::Binary => "binary_file",
+                    ReadFailure::WorkspaceUnreadable | ReadFailure::Unreadable => {
+                        "operation_failed"
+                    }
+                };
+                assert_eq!(case["exit"]["err"]["failure"], kind, "{name}");
+            }
         }
     }
     assert_eq!(answered, 27);

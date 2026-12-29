@@ -11,24 +11,24 @@ use super::*;
 use crate::acp_registry_host::tests::test_process_host;
 use crate::methods::{is_local, may_hand_back};
 
-const FIXTURE: &str = "server.acpRegistryManagement";
-const SCOPES: [&str; 3] = [
+pub(crate) const FIXTURE: &str = "server.acpRegistryManagement";
+pub(crate) const SCOPES: [&str; 3] = [
     "orchestration:read",
     "orchestration:operate",
     "providers:manage",
 ];
 
-fn golden(name: &str) -> String {
+pub(crate) fn golden(name: &str) -> String {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/golden");
     std::fs::read_to_string(folder.join(name)).unwrap()
 }
 
-fn request(tag: &str, payload: &Value) -> Value {
+pub(crate) fn request(tag: &str, payload: &Value) -> Value {
     json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [] })
 }
 
 /// `process.execPath`.
-fn node_program() -> Option<String> {
+pub(crate) fn node_program() -> Option<String> {
     let output = std::process::Command::new("node")
         .args(["-p", "process.execPath"])
         .output();
@@ -319,6 +319,18 @@ async fn hands_back_while_node_is_not_connected() {
         assert_eq!(exit["cause"][0]["defect"], defect, "{tag}");
         assert!(may_hand_back(tag), "{tag}");
     }
+}
+
+#[test]
+fn says_that_a_change_got_no_turn_where_nobody_else_can_wait_for_it() {
+    let node = NodeCalls::default();
+    let with_node = no_turn(&node, "session_delete_failed");
+    assert_eq!(with_node, hand_back_because(HandBack::Lease));
+    node.answer_here(Box::new(|_, _| None));
+    let Failure::Fail(alone) = no_turn(&node, "session_delete_failed") else {
+        panic!("it is worded here");
+    };
+    assert_eq!(alone["reason"], "session_delete_failed");
 }
 
 #[tokio::test]

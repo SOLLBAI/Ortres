@@ -99,6 +99,7 @@ pub(super) async fn trigger(
 pub(super) fn tag(result: &WebhookTriggerResult) -> &'static str {
     match result {
         WebhookTriggerResult::Accepted { .. } => "accepted",
+        WebhookTriggerResult::NotReady => "not_ready",
         WebhookTriggerResult::NotFound => "not_found",
         WebhookTriggerResult::RejectedSignature => "rejected_signature",
         WebhookTriggerResult::Disabled => "disabled",

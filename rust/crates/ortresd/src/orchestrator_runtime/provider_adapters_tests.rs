@@ -101,6 +101,7 @@ fn instance(
             acp_session_management: None,
             consume_reset_credit: None,
             refresh_usage: Arc::new(|| std::future::ready(None).boxed()),
+            sessions: crate::provider::session_members::SessionMembers::default(),
         }),
     }
 }

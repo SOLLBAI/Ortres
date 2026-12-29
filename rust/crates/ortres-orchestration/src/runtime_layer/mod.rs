@@ -90,6 +90,7 @@ mod client_message_fields;
 mod client_shell;
 mod client_thread;
 mod lifecycle;
+mod skipped_threads;
 #[cfg(test)]
 mod tests;
 

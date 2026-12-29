@@ -782,6 +782,27 @@ impl GitHubAppSignIn {
         }
     }
 
+    /// Saves an encoded session that another process got, or drops it for `None`.
+    pub async fn save(&self, raw_host: &str, encoded: Option<&str>) -> Outcome {
+        let refused =
+            |detail: &str| sign_in_error(raw_host, SourceControlSignInFailure::Failed, detail);
+        let session = match encoded {
+            None => None,
+            // Never the value: it holds tokens.
+            Some(encoded) => Some(
+                decode_session(encoded)
+                    .ok_or_else(|| refused("The app sign-in session did not decode."))?,
+            ),
+        };
+        let host = normalized(raw_host);
+        let written = self.make.write_session(&host, session.as_ref()).await;
+        written.map_err(|_| refused("The server could not save the sign-in."))?;
+        if session.is_some() {
+            lock(&self.make.refused).clear();
+        }
+        Ok(())
+    }
+
     pub async fn start(
         &self,
         raw_host: &str,

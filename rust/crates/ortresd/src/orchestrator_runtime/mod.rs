@@ -26,5 +26,6 @@ pub mod project_methods;
 pub mod provider_adapters;
 pub mod run;
 pub mod runtime_sources;
+mod start_gate;
 pub mod takeover;
 pub mod takeover_rpc;

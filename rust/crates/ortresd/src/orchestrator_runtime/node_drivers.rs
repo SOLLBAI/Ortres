@@ -397,7 +397,7 @@ fn known_runtime(status: &Value, is_kilo: bool) -> Option<ProbedOpenCode> {
     Some(probed)
 }
 
-fn http_get(client: reqwest::Client) -> HttpGetFn {
+pub(crate) fn http_get(client: reqwest::Client) -> HttpGetFn {
     Arc::new(move |url, authorization| {
         let mut request = client.get(url);
         if let Some(authorization) = authorization {

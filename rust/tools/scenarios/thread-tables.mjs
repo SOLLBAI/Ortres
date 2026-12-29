@@ -1,4 +1,5 @@
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
@@ -85,6 +86,29 @@ export function unfinishedEffects(home) {
       .all()
       .map((row) => JSON.stringify(row)),
   );
+}
+
+/** What the threads of an `ortresd --without-node` could not do from `since` on, for want of Node. */
+export function threadRefusals(home, since) {
+  if (!NodeFS.existsSync(NodePath.join(home, "userdata", "statev2.sqlite"))) return [];
+  return withDatabase(home, (database) => {
+    const exists = database.prepare("SELECT 1 FROM sqlite_master WHERE name = ?");
+    if (exists.get("orchestration_v2_effect_outbox") === undefined) return [];
+    const from = new Date(since).toISOString();
+    const texts = [
+      ...database
+        .prepare("SELECT payload_json AS text FROM orchestration_events WHERE occurred_at >= ?")
+        .all(from),
+      ...database
+        .prepare(
+          "SELECT last_error AS text FROM orchestration_v2_effect_outbox WHERE updated_at >= ?",
+        )
+        .all(from),
+    ];
+    const refusal =
+      /[^"\\]*(?:without Node|not registered in this build|provider instance is unavailable)[^"\\]*/g;
+    return [...new Set(texts.flatMap(({ text }) => text?.match(refusal) ?? []))];
+  });
 }
 
 /** Whether the worker has nothing left to do for the threads. */

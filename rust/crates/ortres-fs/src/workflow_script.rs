@@ -9,14 +9,16 @@ use std::io::Read;
 use serde_json::{Value, json};
 
 use crate::metadata::{is_sep, namespaced_path};
-use crate::read_file::{is_plain_root, node_realpath, resolve_absolute, separator};
+use crate::read_file::{is_local_root, is_plain_root, node_realpath, resolve_absolute, separator};
 
 const BYTE_CAP: u64 = 256 * 1024;
 const EXTENSION: &str = ".js";
 
 /// The `{ scriptPath, contents, truncated }` answer for `script_path`.
 pub fn read_workflow_script(script_path: &str, home: &str) -> Option<Value> {
-    if !is_plain_root(script_path) || !has_js_extension(script_path) {
+    // A share is only asked for a script when the scripts are on one.
+    let is_root = is_local_root(script_path) || (is_plain_root(home) && !is_local_root(home));
+    if !is_root || !is_plain_root(script_path) || !has_js_extension(script_path) {
         return None;
     }
     let sep = separator();

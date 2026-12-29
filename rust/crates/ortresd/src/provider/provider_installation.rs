@@ -150,6 +150,27 @@ struct Managed {
     driver: &'static str,
 }
 
+/// What an install request is checked against, without the installations themselves.
+#[derive(Clone)]
+pub struct InstallationChecks {
+    pub instances: Arc<dyn ProviderInstanceRegistry>,
+    pub providers: Arc<dyn ProviderRegistry>,
+    pub settings: Arc<dyn ServerSettingsService>,
+    /// As in [`ProviderInstallationServices`].
+    pub host_environment: Arc<Mutex<HashMap<String, String>>>,
+    pub platform: String,
+    pub home: String,
+}
+
+/// `ProviderInstallPlan`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ProviderInstallPlan {
+    pub driver: &'static str,
+    /// Executables a removal must not delete; only filled for `remove-install`.
+    pub protected_paths: Vec<String>,
+    pub update_checks: bool,
+}
+
 fn setup_error(instance_id: &str, operation: &str, detail: &str) -> ProviderSetupError {
     ProviderSetupError {
         instance_id: instance_id.to_owned(),
@@ -176,6 +197,39 @@ fn lock<T>(value: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl ProviderInstallationServices {
+    fn checks(&self) -> InstallationChecks {
+        InstallationChecks {
+            instances: Arc::clone(&self.instances),
+            providers: Arc::clone(&self.providers),
+            settings: Arc::clone(&self.settings),
+            host_environment: Arc::clone(&self.host_environment),
+            platform: self.platform.clone(),
+            home: self.home.clone(),
+        }
+    }
+
+    async fn require_instance(
+        &self,
+        instance_id: &str,
+        operation: &str,
+        managed_only: bool,
+    ) -> Result<Managed, ProviderSetupError> {
+        let checks = self.checks();
+        let driver = checks.require_driver(instance_id, operation, managed_only);
+        let driver = driver.await?;
+        let installation = if driver == CODEX {
+            &self.codex_installation
+        } else {
+            &self.antigravity_installation
+        };
+        Ok(Managed {
+            installation: Arc::clone(installation),
+            driver,
+        })
+    }
+}
+
+impl InstallationChecks {
     async fn read_entries(
         &self,
         instance_id: &str,
@@ -188,23 +242,18 @@ impl ProviderInstallationServices {
         Ok(derive_provider_instance_config_map(&current))
     }
 
-    async fn require_instance(
+    /// The driver of an instance whose installation Ortres manages.
+    async fn require_driver(
         &self,
         instance_id: &str,
         operation: &str,
         managed_only: bool,
-    ) -> Result<Managed, ProviderSetupError> {
+    ) -> Result<&'static str, ProviderSetupError> {
         let refuse = |detail| Err(setup_error(instance_id, operation, detail));
         let instance = self.instances.get_instance(instance_id);
-        let managed = match instance.map(|instance| instance.driver_kind).as_deref() {
-            Some(CODEX) => Managed {
-                installation: Arc::clone(&self.codex_installation),
-                driver: CODEX,
-            },
-            Some(ANTIGRAVITY) => Managed {
-                installation: Arc::clone(&self.antigravity_installation),
-                driver: ANTIGRAVITY,
-            },
+        let driver = match instance.map(|instance| instance.driver_kind).as_deref() {
+            Some(CODEX) => CODEX,
+            Some(ANTIGRAVITY) => ANTIGRAVITY,
             _ => {
                 return refuse("Managed installation is not available for this provider instance.");
             }
@@ -212,7 +261,7 @@ impl ProviderInstallationServices {
         let entries = self.read_entries(instance_id, operation).await?;
         let config = config_of(&entries, instance_id);
         let invalid = "The provider instance configuration is invalid.";
-        let has_custom_executable = if managed.driver == CODEX {
+        let has_custom_executable = if driver == CODEX {
             let Ok(config) = decode_config::<CodexSettings>(&config) else {
                 return refuse(invalid);
             };
@@ -231,7 +280,54 @@ impl ProviderInstallationServices {
                 "This instance uses a custom executable. Clear its binary path to manage installation in Ortres.",
             );
         }
-        Ok(managed)
+        Ok(driver)
+    }
+
+    /// `plan`.
+    pub async fn plan(
+        &self,
+        instance_id: &str,
+        operation: &str,
+    ) -> Result<ProviderInstallPlan, ProviderSetupError> {
+        let removes = operation == "remove-install";
+        let managed_only = removes || operation == "install";
+        let driver = self.require_driver(instance_id, operation, managed_only);
+        let driver = driver.await?;
+        let protected_paths = if removes {
+            let entries = self.read_entries(instance_id, operation).await?;
+            self.protected_paths(&entries)
+        } else {
+            Vec::new()
+        };
+        let settings = self.settings.get_settings().await;
+        Ok(ProviderInstallPlan {
+            driver,
+            protected_paths,
+            update_checks: settings.is_ok_and(|now| now["enableProviderUpdateChecks"] == true),
+        })
+    }
+
+    /// `changed`: takes up a change of the managed runtime on disk.
+    pub async fn changed(&self, driver: &str, installed: bool) -> Result<(), ProviderSetupError> {
+        let first = self.refresh_driver_instances(driver).await;
+        match first {
+            Some(first) if installed && driver == ANTIGRAVITY => {
+                self.check_managed_runtime_instances(&first).await
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Returns the first of them.
+    async fn refresh_driver_instances(&self, driver: &str) -> Option<String> {
+        let mut first = None;
+        for instance in self.instances.list_instances() {
+            if instance.driver_kind == driver {
+                self.providers.refresh_instance(&instance.instance_id).await;
+                first.get_or_insert(instance.instance_id);
+            }
+        }
+        first
     }
 
     /// `checkManagedRuntimeInstances`.
@@ -376,7 +472,9 @@ impl ProviderInstallation {
             if !succeeds(changes, &operation_id).await {
                 return;
             }
-            if let Err(error) = services.check_managed_runtime_instances(&instance_id).await {
+            let checked = services.checks();
+            let checked = checked.check_managed_runtime_instances(&instance_id);
+            if let Err(error) = checked.await {
                 tracing::info!(%error, "Accounts could not be checked after an installation");
             }
         };
@@ -431,18 +529,12 @@ impl ProviderInstallation {
         let managed = services
             .require_instance(instance_id, "remove-install", true)
             .await?;
-        let entries = services.read_entries(instance_id, "remove-install").await?;
-        let protected_paths = services.protected_paths(&entries);
+        let checks = services.checks();
+        let entries = checks.read_entries(instance_id, "remove-install").await?;
+        let protected_paths = checks.protected_paths(&entries);
         let removed = managed.installation.remove(&protected_paths).await;
         removed.map_err(failure(instance_id))?;
-        for instance in services.instances.list_instances() {
-            if instance.driver_kind == managed.driver {
-                services
-                    .providers
-                    .refresh_instance(&instance.instance_id)
-                    .await;
-            }
-        }
+        checks.refresh_driver_instances(managed.driver).await;
         Ok(managed.installation.state())
     }
 }

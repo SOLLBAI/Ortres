@@ -689,6 +689,25 @@ fn cookie_failed() -> Box<Reply> {
     )
 }
 
+/// The scopes of a request that [`AuthRoutes::admit`] let in.
+pub struct Caller(Vec<String>);
+
+impl Caller {
+    /// `requireEnvironmentScope`.
+    pub fn require(&self, scope: &str) -> Result<(), Box<Response<Body>>> {
+        if self.0.iter().any(|held| held == scope) {
+            Ok(())
+        } else {
+            Err(Box::new(scope_required(scope).into_response()))
+        }
+    }
+}
+
+/// A tagged error of `packages/contracts/src/environmentHttp.ts` with a `reason`.
+pub fn tagged_failure(status: StatusCode, tag: &str, code: &str, reason: &str) -> Response<Body> {
+    failure(status, tag, code, &[("reason", reason)]).into_response()
+}
+
 /// The auth routes, over the one [`EnvironmentAuth`] that writes.
 pub struct AuthRoutes {
     auth: EnvironmentAuth,
@@ -721,6 +740,24 @@ impl AuthRoutes {
 
     pub fn connect(&self) -> &Arc<ConnectOwner> {
         &self.connect
+    }
+
+    /// `EnvironmentAuthenticatedAuth` for a route that is served elsewhere. `path` is the
+    /// request's, and `request` what `node_request` read of it.
+    pub async fn admit(
+        &self,
+        headers: HeaderMap,
+        path: &str,
+        request: Value,
+    ) -> Result<Caller, Box<Response<Body>>> {
+        let call = Call {
+            headers,
+            path: path.to_owned(),
+            request,
+        };
+        let session = self.authenticate(&call).await;
+        let session = session.map_err(|reply| Box::new(reply.into_response()))?;
+        Ok(Caller(session.scopes))
     }
 
     /// Answers any request whose path [`covers`] accepts. `peer` is the connection's address.

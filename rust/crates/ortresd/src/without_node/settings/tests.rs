@@ -12,6 +12,8 @@ use super::home::ProjectRow;
 use super::view::for_client;
 use super::*;
 use crate::auth_server_secret_store::SecretStoreError;
+use crate::device_test_host::DeviceTestHost;
+use crate::device_test_host::tests::{REMOTE, THIS_MACHINE, host};
 use crate::provider::built_in_drivers::tests::no_name;
 use crate::provider::drivers::antigravity_driver::driver_tests::{Fixture, soon};
 use crate::provider::provider_instance_registry_hydration::tests::hydrate_from;
@@ -439,6 +441,29 @@ fn leaves_what_is_not_about_the_settings_to_others() {
     }
 }
 
+#[tokio::test]
+async fn keeps_only_the_device_hosts_that_are_other_machines() {
+    let home = tempfile::tempdir().unwrap();
+    write_home(home.path(), &json!({}));
+    let database = home.path().join("statev2.sqlite");
+    write_database(&database, &json!({}));
+    let service = SettingsService::open(home.path(), database).unwrap();
+    let added = json!({ "kind": "ssh", "id": "lab", "label": "Lab", "target": "me@lab.test" });
+    for (config, kept) in [(REMOTE, vec!["me@lab.test"]), (THIS_MACHINE, Vec::new())] {
+        let (device_hosts, _) = host(config, Value::Null, home.path());
+        let about = clients::answer_here(service.clone(), Arc::new(device_hosts));
+        let input = json!({ "patch": { "deviceHosts": [added] } });
+        let saved = about(UPDATE_SETTINGS, &json!({ "input": input })).unwrap();
+        let saved = saved.await.unwrap();
+        let hosts = saved["deviceHosts"].as_array().unwrap();
+        let targets: Vec<_> = hosts
+            .iter()
+            .map(|host| host["target"].as_str().unwrap())
+            .collect();
+        assert_eq!(targets, kept, "{config}");
+    }
+}
+
 /// What a client is shown of each kind of setting is among the golden cases.
 #[tokio::test]
 async fn answers_a_client_that_reads_after_a_write() {
@@ -448,7 +473,8 @@ async fn answers_a_client_that_reads_after_a_write() {
     write_database(&database, &json!({}));
     let service = SettingsService::open(home.path(), database).unwrap();
     let mut changes = service.changes();
-    let about = clients::answer_here(service);
+    let device_hosts = Arc::new(DeviceTestHost::new(home.path()));
+    let about = clients::answer_here(service, device_hosts);
     let ask = |tag: &str, input: Value| {
         let client = json!({
             "secretReferences": true,

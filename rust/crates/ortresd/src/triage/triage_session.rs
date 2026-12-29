@@ -26,6 +26,8 @@ pub struct ServerDerivedPaths {
     pub db_path: String,
     pub settings_path: String,
     pub logs_dir: String,
+    /// Not of Node: the log of a server without it.
+    pub server_log_path: Option<String>,
     pub provider_event_log_path: String,
     pub terminal_logs_dir: String,
     pub provider_status_cache_dir: String,
@@ -118,6 +120,7 @@ pub fn write_triage_session(
             db_path: input.paths.db_path.clone(),
             settings_path: input.paths.settings_path.clone(),
             logs_dir: input.paths.logs_dir.clone(),
+            server_log_path: input.paths.server_log_path.clone(),
             service_log_path: join(&input.paths.logs_dir, BOOT_SERVICE_LOG_FILE),
             desktop_backend_log_glob: join(&input.paths.logs_dir, "server-child*.log*"),
             relay_client_log_path: join(&input.paths.logs_dir, RELAY_CLIENT_LOG_FILE),

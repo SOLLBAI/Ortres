@@ -37,6 +37,8 @@ struct NodeHost {
     db_path: String,
     settings_path: String,
     logs_dir: String,
+    /// Only from a server without Node.
+    server_log_path: Option<String>,
     provider_event_log_path: String,
     terminal_logs_dir: String,
     provider_status_cache_dir: String,
@@ -99,6 +101,7 @@ async fn make(node: &Arc<NodeCalls>, git: &str) -> Result<TriageService, Failure
             db_path: host.db_path,
             settings_path: host.settings_path,
             logs_dir: host.logs_dir,
+            server_log_path: host.server_log_path,
             provider_event_log_path: host.provider_event_log_path,
             terminal_logs_dir: host.terminal_logs_dir,
             provider_status_cache_dir: host.provider_status_cache_dir,

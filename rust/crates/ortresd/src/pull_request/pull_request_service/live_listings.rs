@@ -64,6 +64,10 @@ impl Listed {
 impl PullRequestLive {
     /// Hands back, before any host is asked, what a project on a host only Node serves is part of.
     async fn only_git_hub(&self, method: &str, input: &Value) -> Result<(), Failure> {
+        // Without a Node, the service names the hosts that nobody reads.
+        if self.node.answers_here() {
+            return Ok(());
+        }
         let filter = if method == ROUTING_IDENTITY {
             ProjectFilter::host(&text(input, "host").to_lowercase())
         } else {
@@ -94,15 +98,7 @@ impl PullRequestLive {
     async fn listed_references(&self, input: &Value) -> Result<Vec<Value>, Failure> {
         let mut references = Vec::new();
         for wanted in input["refs"].as_array().into_iter().flatten() {
-            let project = self
-                .rpc
-                .pull_requests
-                .require_project(wanted)
-                .await
-                .map_err(|_| hand_back())?;
-            if project.kind != "github" {
-                return Err(hand_back());
-            }
+            let project = self.served_project(wanted).await?;
             references.push(reference_in(&project, &wanted["number"]));
         }
         Ok(references)

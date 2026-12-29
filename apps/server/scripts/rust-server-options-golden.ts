@@ -12,9 +12,10 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Command from "effect/cli/Command";
+import * as GlobalFlag from "effect/cli/GlobalFlag";
 
+import { isMtlsEnabled } from "../src/auth/MtlsServer.ts";
 import { resolveServerConfig, sharedServerCommandFlags } from "../src/cli/config.ts";
 import type * as ServerConfig from "../src/config.ts";
 
@@ -62,6 +63,17 @@ const numbers = [
   "080",
 ];
 const words = ["true", "yes", "on", "1", "y", "false", "no", "off", "0", "n", "TRUE", "maybe", ""];
+
+const certificates = ["--tls-cert", "cert.pem", "--tls-key", "~/key.pem", "--tls-ca", "ca.pem"];
+
+const levelNames = ["all", "trace", "debug", "info", "warn", "warning", "error", "fatal", "none"];
+const levels = [
+  ...levelNames,
+  ...levelNames.map((name) => `${name.charAt(0).toUpperCase()}${name.slice(1)}`),
+  "DEBUG",
+  "loud",
+  " debug ",
+];
 
 const cases: ReadonlyArray<Case> = [
   { args: home },
@@ -112,6 +124,57 @@ const cases: ReadonlyArray<Case> = [
     { args: [...home, `--port=${number}`] },
     { args: home, env: { ORTRES_PORT: number } },
   ]),
+  { args: [...home, "--mtls"] },
+  { args: [...home, "--mtls"], env: { ORTRES_MTLS: "false" } },
+  { args: [...home, "--no-mtls"], env: { ORTRES_MTLS: "true" } },
+  { args: home, env: { ORTRES_MTLS: "yes" } },
+  { args: home, env: { ORTRES_MTLS: "maybe" } },
+  { args: [...home, ...certificates] },
+  { args: [...home, "--no-mtls", ...certificates] },
+  { args: [...home, "--tls-cert", " cert.pem "], env: { ORTRES_TLS_CERT: "other.pem" } },
+  { args: [...home, "--tls-cert", " "], env: { ORTRES_TLS_CERT: "other.pem" } },
+  { args: [...home, "--tls-key"] },
+  {
+    args: home,
+    env: { ORTRES_TLS_CERT: "cert.pem", ORTRES_TLS_KEY: "~/key.pem", ORTRES_TLS_CA: "ca.pem" },
+  },
+  { args: [...home, "--tailscale-serve"] },
+  { args: [...home, "--tailscale-serve", "--tailscale-serve-port", "8443"] },
+  { args: [...home, "--tailscale-serve-port", "8443"] },
+  { args: [...home, "--tailscale-serve-port", "0"] },
+  { args: [...home, "--tailscale-serve", "--tailscale-serve-port", "65536"] },
+  { args: [...home, "--no-tailscale-serve"], env: { ORTRES_TAILSCALE_SERVE: "1" } },
+  { args: home, env: { ORTRES_TAILSCALE_SERVE: "1", ORTRES_TAILSCALE_SERVE_PORT: "8443" } },
+  { args: home, env: { ORTRES_TAILSCALE_SERVE: "maybe" } },
+  { args: home, env: { ORTRES_TAILSCALE_SERVE_PORT: "70000" } },
+  ...levels.flatMap((level): ReadonlyArray<Case> => [
+    { args: [...home, "--log-level", level] },
+    { args: home, env: { ORTRES_LOG_LEVEL: level } },
+  ]),
+  { args: [...home, "--log-level", "debug"], env: { ORTRES_LOG_LEVEL: "Error" } },
+  { args: [...home, "--log-level", "debug"], env: { ORTRES_LOG_LEVEL: "loud" } },
+  { args: [...home, "--log-level"] },
+  { args: [...home, "--log-level", "debug", "--log-level", "info"] },
+  { args: [...home, "--log-websocket-events"] },
+  { args: [...home, "--log-ws-events", "work"] },
+  { args: [...home, "--log-ws-events", "--log-websocket-events"] },
+  { args: [...home, "--no-log-websocket-events"] },
+  { args: [...home, "--no-log-ws-events"] },
+  { args: [...home, "--log-ws-events=maybe"] },
+  { args: home, env: { ORTRES_LOG_WS_EVENTS: "true" } },
+  { args: home, env: { ORTRES_LOG_WS_EVENTS: "maybe" } },
+  {
+    args: [...home, "--bootstrap-fd", "{fd}"],
+    envelope: sent({ tailscaleServeEnabled: true, tailscaleServePort: 8443 }),
+  },
+  {
+    args: [...home, "--bootstrap-fd", "{fd}", "--no-tailscale-serve"],
+    envelope: sent({ tailscaleServeEnabled: true }),
+  },
+  {
+    args: [...home, "--bootstrap-fd", "{fd}", "--tailscale-serve-port", "10000"],
+    envelope: sent({ tailscaleServeEnabled: true }),
+  },
   { args: ["--bootstrap-fd", "{fd}"], envelope: sent({}) },
   { args: [], env: { ORTRES_BOOTSTRAP_FD: "{fd}" }, envelope: sent({}) },
   { args: [...home, "--bootstrap-fd", "{fd}"], envelope: sent({ host: "0.0.0.0" }) },
@@ -178,6 +241,8 @@ const layerFiles = Layer.effect(
   ),
 ).pipe(Layer.provideMerge(NodeServices.layer));
 
+const file = (path: string | undefined) => (path === undefined ? null : relative(path));
+
 const answer = (config: ServerConfig.ServerConfig["Service"], automatic: boolean) => ({
   mode: config.mode,
   baseDir: relative(config.baseDir),
@@ -186,6 +251,15 @@ const answer = (config: ServerConfig.ServerConfig["Service"], automatic: boolean
   host: config.host ?? null,
   privateNetworkOnly: config.privateNetworkOnly === true,
   port: automatic ? null : config.port,
+  mtls: isMtlsEnabled(config)
+    ? {
+        certPath: file(config.tlsCertPath),
+        keyPath: file(config.tlsKeyPath),
+        caPath: file(config.tlsCaPath),
+      }
+    : null,
+  logLevel: config.logLevel,
+  tailscaleServePort: config.tailscaleServeEnabled ? config.tailscaleServePort : null,
 });
 
 const record = async (entry: Case, index: number) => {
@@ -197,13 +271,16 @@ const record = async (entry: Case, index: number) => {
   let resolved: ServerConfig.ServerConfig["Service"] | undefined;
   const command = Command.make("ortres", sharedServerCommandFlags).pipe(
     Command.withHandler((flags) =>
-      resolveServerConfig(flags, Option.none(), {
-        selectAutomaticPort: (preferred) =>
-          Effect.sync(() => {
-            automatic = true;
-            return preferred;
+      GlobalFlag.LogLevel.pipe(
+        Effect.flatMap((level) =>
+          resolveServerConfig(flags, level, {
+            selectAutomaticPort: (preferred) =>
+              Effect.sync(() => {
+                automatic = true;
+                return preferred;
+              }),
           }),
-      }).pipe(
+        ),
         Effect.map((config) => {
           resolved = config;
         }),

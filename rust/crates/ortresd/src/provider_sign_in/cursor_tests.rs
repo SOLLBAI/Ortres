@@ -66,7 +66,7 @@ impl Node {
     fn call(&self, tag: &'static str, payload: Value) -> tokio::task::JoinHandle<Value> {
         let sign_ins = self.sign_ins.clone();
         tokio::spawn(async move {
-            match sign_ins.answer(tag, &payload, SESSION).await {
+            match SignIns::answer(&sign_ins.service, tag, &payload, SESSION).await {
                 Ok(value) => value,
                 Err(failure) => json!({ "failed": format!("{failure:?}") }),
             }

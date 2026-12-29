@@ -45,7 +45,7 @@ struct Door {
     vcs: Arc<VcsState>,
 }
 
-/// Methods that hand back, at once and midway, one that waits, and one that takes other payloads.
+/// Methods that hand back, at once and midway, and one that takes other payloads.
 fn router() -> Router {
     Router::new()
         .unary("server.getSettings", |_, _| {
@@ -53,9 +53,6 @@ fn router() -> Router {
         })
         .stream("subscribeServerLifecycle", |_, _| {
             stream::iter([Ok(vec![json!(1)]), Err(methods::hand_back())]).boxed()
-        })
-        .unary("server.refreshInferenceServers", |_, _| {
-            futures::future::pending().boxed()
         })
         .unary("projects.readFile", |_, _| async { Ok(json!(1)) }.boxed())
 }
@@ -532,11 +529,6 @@ async fn fails_at_once_where_node_would_have_answered() {
     socket.text(&request("4", "review.unknown")).await;
     let unknown = json!("Unknown request tag: review.unknown");
     assert_eq!(socket.message().await, died("4", &unknown));
-
-    // A method that would wait for Node.
-    let waiting = "server.refreshInferenceServers";
-    socket.text(&request("5", waiting)).await;
-    assert_eq!(socket.message().await, died("5", &without_node));
 }
 
 #[tokio::test]

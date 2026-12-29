@@ -16,9 +16,10 @@ use ortres_orchestration::provider_continuation_service::ProviderContinuationSer
 use ortres_orchestration::provider_session_manager::{
     ProviderSessionManagerV2LayerOptions, RuntimeClock,
 };
+use ortres_orchestration::provider_turn_start_service::ProviderTurnStartAuth;
 use ortres_orchestration::run_output_schemas::JsonOutputSchemas;
 use ortres_orchestration::runtime_layer::{
-    HostPorts, OrchestrationRuntime, RunningWorkers, RuntimeStores, layer,
+    HostPorts, MakeProviderAuth, OrchestrationRuntime, RunningWorkers, RuntimeStores, layer,
 };
 use ortres_orchestration::sql_client::SqlClient;
 use ortres_orchestration::thread_launch_service::ThreadLaunchInput;
@@ -52,8 +53,9 @@ use super::node_launches::NodeLaunches;
 use super::node_settings::NodeServerSettings;
 use super::node_work::{NodeCaches, NodeTitles};
 use super::runtime_sources::{ModelServers, PolicySources, Teams};
+use super::start_gate::StartGate;
 use super::takeover::Ownership;
-use super::takeover_rpc::{Granted, RunThreads};
+use super::takeover_rpc::{Alone, Granted, RunThreads};
 use crate::acp_registry_host::agent_process_host;
 use crate::acp_registry_host::kilo_serve_host::KiloProcess;
 use crate::acp_registry_routes::ConnectPayload;
@@ -75,8 +77,10 @@ use crate::process::agent_scope;
 use crate::project::managed_project_folders::ManagedProjectFolders;
 use crate::project::project_enrichment_service::ProjectEnrichmentService;
 use crate::project::project_service::ProjectService;
+use crate::project::project_setup_script_runner::ProjectSetupScriptRunner;
 use crate::provider::claude_adapter_v2::node_host::{NodeClaudeHost, make_node_claude_adapter};
 use crate::provider::model_manifest::{BUNDLED_MODEL_MANIFEST, provider_compatibility};
+use crate::provider::provider_turn_start_auth::make_provider_auth;
 use crate::provider_installation_gate::NodeInstallationGate;
 use crate::pull_request::pull_request_service::live::PullRequestLive;
 use crate::resource_monitor::host_resources::{self, HostResourcesInput};
@@ -85,6 +89,7 @@ use crate::scheduled_tasks::scheduled_task_service::{SendFailure, send_failure};
 use crate::source_control::source_control_services::SourceControlServices;
 use crate::source_control::thread_pull_requests;
 use crate::vcs_branch::VcsState;
+use crate::workspace::restore_missing_worktree::PrepareTerminalLaunch;
 
 /// How long `begin` waits for the services that ortresd makes once Node listens.
 const SERVICES_TIMEOUT: Duration = Duration::from_secs(60);
@@ -162,6 +167,8 @@ pub struct RunningThreads {
     pub provider_adapters: Arc<dyn ProviderAdapterRegistryV2>,
     pub files: ClientFiles,
     pub tools: ToolServices,
+    /// Brings back the worktree that a terminal is to open in.
+    pub terminal_launches: Arc<PrepareTerminalLaunch>,
     /// Empty once the threads were stopped.
     work: Mutex<Option<Work>>,
     /// Held for the life of the process, as `runtime` can write that long. Its connection is not
@@ -186,6 +193,14 @@ impl RunningThreads {
     /// The Git and forge services that the threads run over.
     pub fn source_control(&self) -> &Arc<SourceControlServices> {
         &self.reactor_inputs.source_control
+    }
+
+    pub fn pull_requests(&self) -> &Arc<PullRequestLive> {
+        &self.reactor_inputs.pull_requests
+    }
+
+    pub fn setup_script_runner(&self) -> &Arc<ProjectSetupScriptRunner> {
+        &self.reactor_inputs.setup_script_runner
     }
 
     /// Has a pull request read soon. Before the start nobody has to: the first sweep reads it.
@@ -239,6 +254,7 @@ impl LocalThreads for RunningThreads {
 /// Leaves each live run its continuation and ends every agent. It runs once: Node asks for it
 /// while it still answers, and `main.rs` on every way out of ortresd.
 pub async fn stop() {
+    ALONE.settled().await;
     let Some(threads) = RUNNING.get() else {
         return;
     };
@@ -259,6 +275,15 @@ pub async fn stop() {
     }
 }
 
+/// Only a server without Node goes through it: a Node that restarts can begin after a stop.
+static ALONE: LazyLock<StartGate> = LazyLock::new(StartGate::default);
+
+/// On the way out of a server without Node: no start goes on that has written nothing yet, and
+/// [`stop`] waits for one that has.
+pub fn begin_stop() {
+    ALONE.close();
+}
+
 pub fn run_threads() -> RunThreads {
     Arc::new(|granted| start(granted).boxed())
 }
@@ -266,7 +291,14 @@ pub fn run_threads() -> RunThreads {
 async fn start(granted: Granted) -> Result<(), String> {
     let server: Server = serde_json::from_value(granted.server)
         .map_err(|error| format!("Node's description of its server cannot be read: {error}"))?;
-    let services = services().await?;
+    // Until `RUNNING` is set, which is what a stop looks at.
+    let (services, _starting) = if granted.alone.is_some() {
+        let starting = ALONE.enter().await?;
+        (ALONE.unless_closed(services()).await?, Some(starting))
+    } else {
+        (services().await?, None)
+    };
+    let is_alone = granted.alone.is_some();
     let node = Arc::clone(services.vcs.node());
 
     let mut sql = SqlClient::new(granted.database.into_connection());
@@ -281,8 +313,25 @@ async fn start(granted: Granted) -> Result<(), String> {
     let stores = RuntimeStores::open(sql.clone(), hosts, clock.clone(), batches);
 
     let uploads = server.agents.paths.attachments_dir.clone();
-    let mcp_sessions = make_mcp_sessions();
-    let continuation_requests = server_provider_continuation_requests::layer();
+    let (mcp_sessions, continuation_requests, own_auth, session_runtimes) = match granted.alone {
+        Some(Alone {
+            mcp_sessions,
+            continuation_requests,
+            auth,
+            session_runtimes,
+        }) => (
+            mcp_sessions,
+            continuation_requests,
+            Some(auth),
+            Some(session_runtimes),
+        ),
+        None => (
+            make_mcp_sessions(),
+            server_provider_continuation_requests::layer(),
+            None,
+            None,
+        ),
+    };
     let (cwd, base_dir) = (
         server.agents.paths.cwd.clone(),
         server.agents.paths.base_dir.clone(),
@@ -303,6 +352,7 @@ async fn start(granted: Granted) -> Result<(), String> {
         mcp_sessions: mcp_sessions.clone(),
         continuation_requests: continuation_requests.clone(),
         process: process.clone(),
+        session_runtimes,
     });
     let codex = node_codex::make_adapter(NodeCodexInput {
         node: Arc::clone(&node),
@@ -378,7 +428,13 @@ async fn start(granted: Granted) -> Result<(), String> {
     let profiles = services.agent_profiles.service().await;
     let profiles = profiles.map_err(|error| format!("The agent profiles: {error}"))?;
     let credentials = Arc::new(NodeCredentials(Arc::clone(&node)));
-    let auth = Arc::new(instances.clone());
+    let provider_auth: MakeProviderAuth = match own_auth {
+        Some(auth) => make_provider_auth(auth, sql.clone()),
+        None => {
+            let auth: Arc<dyn ProviderTurnStartAuth> = Arc::new(instances.clone());
+            Box::new(move |_| auth)
+        }
+    };
     let tools = ToolServices {
         agent_profiles: Arc::clone(&profiles),
         managed_folders: Arc::clone(&workspace.managed_folders),
@@ -395,7 +451,7 @@ async fn start(granted: Granted) -> Result<(), String> {
         ),
         get_provider_instance: instances.get_instance_snapshot(),
         provider_registry: Arc::new(instances.clone()),
-        make_provider_auth: Box::new(move |_| auth),
+        make_provider_auth: provider_auth,
         installation_gate: Arc::new(InstallationGate(Arc::new(NodeInstallationGate(
             Arc::clone(&node),
         )))),
@@ -456,13 +512,17 @@ async fn start(granted: Granted) -> Result<(), String> {
         worker_id: format!("orchestration-v2:ortresd:{}", std::process::id()),
     };
     let provider_adapters = Arc::clone(&ports.provider_adapters);
+    // From here on the start writes, and runs to its end.
+    if is_alone {
+        ALONE.check()?;
+    }
     let runtime = layer(stores, ports).await;
     let runtime = runtime.map_err(|error| format!("The orchestrator did not start: {error}"))?;
     let (workers, recovered) = runtime.start().await.map_err(|error| error.to_string())?;
     if !recovered.skipped_threads.is_empty() {
         tracing::error!(
             threads = ?recovered.skipped_threads,
-            "Some threads could not be recovered; their last runs may show as running"
+            "Some threads could not be recovered; each has a notice, unless an error above says why not"
         );
     }
     let launches = NodeLaunches::new(&runtime, launch_ports, launch_providers, launch_node);
@@ -493,6 +553,7 @@ async fn start(granted: Granted) -> Result<(), String> {
         provider_adapters,
         files,
         tools,
+        terminal_launches: workspace.terminal_launches,
         work: Mutex::new(Some(Work {
             reactors: None,
             workers,

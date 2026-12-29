@@ -8,13 +8,16 @@ use eframe::egui::{
     Memory, Panel, RichText, Stroke, ViewportBuilder, Visuals,
 };
 
-use ortres_client::connection::ConnectionStatus;
+use ortres_client::connection::{AccessToken, ConnectionStatus};
 
-use crate::i18n::{I18n, system_locales};
+use crate::i18n::{I18n, msg, system_locales};
+use crate::instance::{Instance, Request};
+use crate::local_server::{LocalServer, Plan, Status};
 use crate::server::{Server, ServerError, ServerTarget};
 use crate::shortcuts::{Shortcuts, WindowState};
-use crate::tray::{self, Labels, Repaint, RunError};
+use crate::tray::{self, Ending, Labels, Repaint, RunError, TrayCommand, TraySender, UpdateLabel};
 use crate::unported::{Screen, SettingsSection, open_unported};
+use crate::update::{Phase, Updates};
 use crate::views::changes::{Changes, Selection};
 use crate::views::composer::Composer;
 use crate::views::palette::Palette;
@@ -39,7 +42,28 @@ const MONO_FONTS: &[&str] = &[
     "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
 ];
 
-pub fn run(target: Option<ServerTarget>) -> Result<(), RunError> {
+/// What the app starts with.
+#[derive(Default)]
+pub struct Setup {
+    /// A server that runs already.
+    pub target: Option<ServerTarget>,
+    /// The server to start, once the first window is there.
+    pub plan: Option<Plan>,
+    /// Off in a build that is not installed or has no feed.
+    pub updates: Option<Arc<Updates>>,
+    /// Without a window until something asks for one.
+    pub background: bool,
+}
+
+/// Runs until the user quits. `instance` brings the requests of later starts.
+pub fn run(setup: Setup, instance: Option<&mut Instance>) -> Result<Ending, RunError> {
+    let Setup {
+        target,
+        plan,
+        updates,
+        background,
+    } = setup;
+    let offered = updates.clone();
     let options = || eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_title(APP_NAME)
@@ -50,16 +74,42 @@ pub fn run(target: Option<ServerTarget>) -> Result<(), RunError> {
     };
     tray::run(
         options,
-        Box::new(move |creation| {
-            let mut app = App::new(&creation.egui_ctx);
-            if let Some(path) = settings::default_path(|name| std::env::var(name).ok()) {
-                app.load_preferences(path, &creation.egui_ctx);
+        |send| {
+            let send = Arc::clone(send);
+            Box::new(move |ctx: &egui::Context| {
+                let mut app = App::new(ctx);
+                app.updates = updates;
+                app.plan = plan.map(|plan| (plan, send));
+                if let Some(path) = settings::default_path(|name| std::env::var(name).ok()) {
+                    app.load_preferences(path, ctx);
+                }
+                if let Some(target) = target {
+                    app.connect(target, ctx);
+                }
+                app
+            })
+        },
+        |send| {
+            if let Some(updates) = offered {
+                let send = Arc::clone(&send);
+                updates.on_change(move || {
+                    send(TrayCommand::Refresh);
+                });
             }
-            if let Some(target) = target {
-                app.connect(target, &creation.egui_ctx);
+            let listening = instance.map(|instance| {
+                instance.listen(move |request| {
+                    send(match request {
+                        Request::Open => TrayCommand::Open,
+                        Request::Stay => TrayCommand::Refresh,
+                        Request::Quit => TrayCommand::Quit,
+                    })
+                })
+            });
+            if let Some(Err(error)) = listening {
+                eprintln!("Another start will not find this one: {error}");
             }
-            app
-        }),
+        },
+        background,
     )
 }
 
@@ -104,8 +154,18 @@ fn egui_theme(theme: Theme) -> egui::Theme {
 pub struct App {
     shell: WindowShell,
     right_panel_open: bool,
-    target: Option<ServerTarget>,
+    /// The server's address.
+    address: Option<String>,
     server: Option<Server>,
+    /// After the connection, which stops first.
+    local_server: Option<LocalServer>,
+    /// Taken when the server starts.
+    plan: Option<(Plan, TraySender)>,
+    /// Why the app's own server does not run.
+    local_failure: Option<String>,
+    /// The token of the app's own server.
+    session: Option<String>,
+    updates: Option<Arc<Updates>>,
     repaint: Repaint,
     /// Shown until the next action.
     error: Option<String>,
@@ -132,8 +192,13 @@ impl App {
         let mut app = Self {
             shell,
             right_panel_open: false,
-            target: None,
+            address: None,
             server: None,
+            local_server: None,
+            plan: None,
+            local_failure: None,
+            session: None,
+            updates: None,
             repaint: Repaint::default(),
             error: None,
             screen: Screen::Home,
@@ -180,17 +245,101 @@ impl App {
         let vars = [("app", APP_NAME)];
         Labels {
             open: self.i18n.with("Open {app}", &vars),
+            update: self.update_label(),
             quit: self.i18n.with("Quit {app}", &vars),
         }
     }
 
+    fn update_label(&self) -> Option<UpdateLabel> {
+        let (text, version, enabled) = match self.updates.as_ref()?.phase() {
+            Phase::Nothing => return None,
+            Phase::Available(version) => (msg("Update to {version}"), version, true),
+            Phase::Installing(version) => (msg("Downloading update {version}"), version, false),
+            Phase::Installed => (msg("Restart to update"), String::new(), true),
+            Phase::Failed(version) => (msg("Retry update"), version, true),
+        };
+        Some(UpdateLabel {
+            text: self.i18n.with(text, &[("version", &version)]),
+            enabled,
+        })
+    }
+
+    /// Goes on with the update; whether the app has to start again for it.
+    pub fn click_update(&self) -> bool {
+        self.updates.as_ref().is_some_and(|updates| updates.click())
+    }
+
     pub fn connect(&mut self, target: ServerTarget, ctx: &egui::Context) {
         self.repaint.attach(ctx);
-        let opened: Result<Server, ServerError> = Server::open(&target, self.repaint.clone());
-        self.target = Some(target);
+        let opened = Server::open(&target, self.repaint.clone());
+        self.take_server(target.address, opened);
+    }
+
+    fn take_server(&mut self, address: String, opened: Result<Server, ServerError>) {
+        self.address = Some(address);
         match opened {
             Ok(server) => self.server = Some(server),
             Err(error) => self.error = Some(error.to_string()),
+        }
+    }
+
+    /// Starts this app's own server, the first time it is called.
+    pub fn start_server(&mut self) {
+        let Some((plan, send)) = self.plan.take() else {
+            return;
+        };
+        let changed = move || {
+            send(TrayCommand::Refresh);
+        };
+        match LocalServer::start(&plan, changed) {
+            Ok(server) => self.local_server = Some(server),
+            Err(error) => self.local_failure = Some(error.to_string()),
+        }
+        self.repaint.request();
+    }
+
+    /// Takes in what happened to this app's own server.
+    pub fn refresh(&mut self) {
+        match self.local_server.as_ref().map(LocalServer::status) {
+            None | Some(Status::Starting) => {}
+            Some(Status::Failed(reason)) => self.local_failure = Some(reason),
+            Some(Status::Ready { address, token }) => {
+                self.local_failure = None;
+                self.use_session(address, token);
+            }
+        }
+        self.repaint.request();
+    }
+
+    fn use_session(&mut self, address: String, token: String) {
+        if let Some(server) = &self.server
+            && self.address.as_ref() == Some(&address)
+        {
+            if self.session.as_ref() != Some(&token) {
+                server.connection.set_token(AccessToken::new(token.clone()));
+                self.session = Some(token);
+            }
+            return;
+        }
+        if self.server.is_some() {
+            // Its threads were read over a connection that is going away.
+            self.open_screen(Screen::Home);
+        }
+        self.session = Some(token.clone());
+        let opened = Server::open_with_token(&address, token, self.repaint.clone());
+        self.take_server(address, opened);
+    }
+
+    /// A session ends some day, and the app's own server gives it another.
+    fn renew_session(&mut self) {
+        let refused = self.server.as_ref().is_some_and(|server| {
+            matches!(
+                server.connection.status(),
+                ConnectionStatus::AuthenticationNeeded { .. }
+            )
+        });
+        if refused && let Some(server) = &mut self.local_server {
+            server.renew();
         }
     }
 
@@ -296,21 +445,23 @@ impl App {
                 screen @ (Screen::Home
                 | Screen::Thread { .. }
                 | Screen::Settings(SettingsSection::Root)),
-            ) => {
-                if !matches!(screen, Screen::Thread { .. }) {
-                    self.timeline.close();
-                    self.composer.leave_thread();
-                }
-                self.changes.close();
-                self.screen = screen;
-            }
+            ) => self.open_screen(screen),
             Action::Open(screen) => {
-                let Some(target) = &self.target else { return };
-                if let Err(error) = open_unported(&target.address, &screen, None) {
+                let Some(address) = &self.address else { return };
+                if let Err(error) = open_unported(address, &screen, None) {
                     self.error = Some(error.to_string());
                 }
             }
         }
+    }
+
+    fn open_screen(&mut self, screen: Screen) {
+        if !matches!(screen, Screen::Thread { .. }) {
+            self.timeline.close();
+            self.composer.leave_thread();
+        }
+        self.changes.close();
+        self.screen = screen;
     }
 
     /// What the content area says when there is no screen to draw.
@@ -318,11 +469,17 @@ impl App {
         if let Some(error) = &self.error {
             return self.i18n.t(error);
         }
+        if let Some(reason) = &self.local_failure {
+            return format!("{}\n{reason}", self.i18n.t("Ortres could not start"));
+        }
         match self
             .server
             .as_ref()
             .map(|server| server.connection.status())
         {
+            None if self.local_server.is_some() || self.plan.is_some() => {
+                self.i18n.t("Connecting…")
+            }
             None => self.i18n.t("Not connected"),
             Some(ConnectionStatus::Connected) => self.i18n.t("Choose a thread"),
             Some(ConnectionStatus::Connecting { .. }) => self.i18n.t("Connecting…"),
@@ -369,6 +526,7 @@ impl App {
             self.shell.set_system_theme(system == egui::Theme::Dark);
             ui.ctx().set_theme(egui_theme(self.shell.theme()));
         }
+        self.renew_session();
         self.read_keys(ui.ctx());
         let size = ui.max_rect().size();
         self.shell.resize(size.x, size.y);
@@ -643,6 +801,7 @@ mod tests {
     fn the_tray_menu_names_the_app() {
         let app = App::new(&egui::Context::default());
         let labels = app.tray_labels();
+        assert_eq!(labels.update, None);
         assert_eq!(
             (labels.open.as_str(), labels.quit.as_str()),
             ("Open Ortres", "Quit Ortres")

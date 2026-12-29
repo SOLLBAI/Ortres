@@ -5,17 +5,21 @@ use std::sync::Mutex;
 use futures::stream::BoxStream;
 use ortres_orchestration::provider_session_manager::{
     DetachProviderSessionInput, ForgetLoadedProviderThreadInput, OpenProviderSessionInput,
-    ProviderSessionManagerV2Result, ReleaseProviderSessionInput, ReleaseUnlessBusyInput,
+    ProviderSessionManagerV2Result, ProviderSessionManagerV2Shape, ReleaseProviderSessionInput,
+    ReleaseUnlessBusyInput,
 };
 use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2SessionRuntime;
 use pretty_assertions::assert_eq;
 use rusqlite::{Connection, params};
 use serde_json::json;
 
+use super::super::built_in_auth::BuiltInAuthInstances;
 use super::super::built_in_drivers::tests::{antigravity, registry};
 use super::super::claude_adapter_v2::claude_provider_capabilities_v2;
 use super::super::drivers::antigravity_driver::driver_tests::{Fixture, soon};
-use super::super::provider_auth_service::ProviderAuthInstances;
+use super::super::provider_auth_service::{
+    ProviderAuthInstances, make_auth_service_before_sessions,
+};
 use super::super::provider_instance_registry_mutator::ProviderInstanceConfigMap;
 use super::*;
 use crate::project::project_service::test_fixture::{database, native_thread_created};
@@ -157,18 +161,17 @@ async fn a_logout_message_stops_the_sessions_of_the_account_before_it_signs_out(
     let fixture = Fixture::new();
     let (services, _scope) = registry(antigravity(&fixture), disabled()).await;
     let sessions = Arc::new(Sessions::default());
-    let built = Arc::new(OnceLock::new());
+    let service =
+        make_auth_service_before_sessions(Arc::new(BuiltInAuthInstances::new(services.registry)));
     let make = make_provider_auth(
-        services.registry,
+        service.clone(),
         store(&[
             ("running", "lab", "running"),
             ("ended", "lab", "stopped"),
             ("of-another", "codex", "running"),
         ]),
-        Arc::clone(&built),
     );
     let auth = make(Arc::clone(&sessions) as Arc<dyn ProviderSessionManagerV2Shape>);
-    assert!(built.get().is_some());
 
     let prompt = auth.try_handle_prompt_command(message("Log me out, please", true));
     assert_eq!(soon(prompt).await, Ok(false));
@@ -178,6 +181,7 @@ async fn a_logout_message_stops_the_sessions_of_the_account_before_it_signs_out(
         "Only a person can sign out of a provider from chat. Sign out in Settings."
     );
     assert_eq!(sessions.stopped(), Vec::<String>::new());
+    assert_eq!(service.session_stops("lab"), 0);
 
     // The fixture's agent is asked, and has no sign-out.
     let logout = auth.try_handle_prompt_command(message(" /logout ", true));
@@ -186,6 +190,7 @@ async fn a_logout_message_stops_the_sessions_of_the_account_before_it_signs_out(
         "This Antigravity version does not support sign-out. Update the provider."
     );
     assert_eq!(sessions.stopped(), ["running", "instance lab"]);
+    assert_eq!(service.session_stops("lab"), 1);
 }
 
 #[tokio::test]

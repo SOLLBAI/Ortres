@@ -49,7 +49,8 @@ fn parse_input(payload: &Value) -> Option<AttachmentCreateUploadUrlInput> {
         && name.encode_utf16().count() <= NAME_MAX_LENGTH
         // Node reads the extension with the host's path rules, which differ from Rust's
         // once the name has a separator or a drive colon.
-        && !name.contains(['/', '\\', ':']);
+        && !name.contains('/')
+        && !(cfg!(windows) && name.contains(['\\', ':']));
     let (valid_mime_type, max_bytes) = if kind == Some(AttachmentUploadType::File) {
         // ASCII only: JavaScript and Rust trim different characters around the `;`.
         let valid = !mime_type.is_empty()
@@ -209,14 +210,16 @@ mod tests {
             with(&image, "name", json!(" a.png")),
             with(&image, "name", json!("a".repeat(256))),
             with(&file, "name", json!("../a.pdf")),
-            with(&file, "name", json!("..\\a.pdf")),
-            with(&file, "name", json!("C:a.pdf")),
             with(&file, "mimeType", json!("")),
             with(&file, "mimeType", json!("a/b ")),
             with(&file, "mimeType", json!("image/svg+xml\u{85};x")),
             with(&file, "mimeType", json!("a".repeat(101))),
         ] {
             assert!(!is_local(payload.clone()), "{payload}");
+        }
+        for name in ["..\\a.pdf", "10:30.pdf"] {
+            let payload = with(&file, "name", json!(name));
+            assert_eq!(is_local(payload), !cfg!(windows), "{name}");
         }
         assert!(crate::methods::may_hand_back("attachments.createUploadUrl"));
     }

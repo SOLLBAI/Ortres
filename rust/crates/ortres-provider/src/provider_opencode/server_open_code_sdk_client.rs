@@ -273,7 +273,7 @@ fn unsent_request_code(error: &reqwest::Error) -> Option<&'static str> {
 /// Node reaches a server directly unless it was started to use the environment's proxy. A server
 /// on this machine is always reached directly: its password and the prompts must not leave it.
 fn client_builder(url: &str) -> reqwest::ClientBuilder {
-    let builder = reqwest::Client::builder();
+    let builder = crate::outbound_client::trusting(reqwest::Client::builder());
     if uses_environment_proxy(url, |name| std::env::var(name).ok()) {
         builder
     } else {

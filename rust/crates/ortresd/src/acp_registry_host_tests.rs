@@ -172,6 +172,7 @@ fn fixture() -> Fixture {
             entrypoint: None,
         },
         process,
+        session_runtimes: None,
     });
     Fixture { host, folder }
 }

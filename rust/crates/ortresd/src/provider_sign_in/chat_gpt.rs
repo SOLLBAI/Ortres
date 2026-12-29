@@ -13,14 +13,14 @@ use futures::future::FutureExt as _;
 use futures::stream::{self, StreamExt as _};
 use ortres_protocol::server::ChunkStream;
 use ortres_protocol::{Failure, Router};
-use ortres_provider::provider_core::server_provider_auth_flow::ProviderAuthScope;
+use ortres_provider::provider_core::server_provider_auth_flow::{
+    ProviderAuthScope, ProviderSetupError,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use super::{
-    Gate, Link, Registration, RemoteSessionsAuth, SIGN_INS, SignIns, decode, failed, lock,
-};
+use super::{Gate, Link, Registration, RemoteSessionsAuth, SignIns, decode, failed};
 use crate::auth_server_secret_store::ServerSecretStore;
 use crate::methods::setup_failure;
 use crate::provider::codex_chat_gpt_auth::address::{ChatGptAuth, make_codex_chat_gpt_auth_at};
@@ -61,18 +61,18 @@ struct ConnectionPayload {
 
 /// Where OpenAI's identity service is, when it is not the real one.
 #[derive(Clone, Default)]
-struct Endpoints {
-    discovery_url: Option<String>,
-    resource: Option<String>,
+pub(super) struct Endpoints {
+    pub(super) discovery_url: Option<String>,
+    pub(super) resource: Option<String>,
 }
 
 #[cfg(not(feature = "fake-openai"))]
-fn endpoints() -> Result<Endpoints, Failure> {
+pub(super) fn endpoints() -> Result<Endpoints, Failure> {
     Ok(Endpoints::default())
 }
 
 #[cfg(feature = "fake-openai")]
-fn endpoints() -> Result<Endpoints, Failure> {
+pub(super) fn endpoints() -> Result<Endpoints, Failure> {
     let origin = std::env::var(fake_openai::ORIGIN_ENV).ok();
     let discovery_url = origin.as_deref().and_then(fake_openai::discovery_url);
     let refused = || Failure::Die(json!("This build signs in only at a fake OpenAI"));
@@ -115,6 +115,32 @@ fn register_with(
     .boxed()
 }
 
+/// Whose connection it is, and the records and the server it belongs to.
+pub(super) struct Kept<'a> {
+    pub(super) instance_id: &'a str,
+    pub(super) secrets: Arc<ServerSecretStore>,
+    pub(super) environment_id: &'a str,
+    pub(super) return_url: String,
+}
+
+/// Closing `scope` ends a running sign-in.
+pub(super) async fn keep(
+    kept: Kept<'_>,
+    client: ChatGptAuthClient,
+    endpoints: Endpoints,
+    scope: &ProviderAuthScope,
+) -> Result<ChatGptAuth, ProviderSetupError> {
+    let options = CodexChatGptAuthOptions {
+        instance_id: kept.instance_id.to_owned(),
+        discovery_url: endpoints.discovery_url,
+        resource: endpoints.resource,
+        default_return_url: Some(kept.return_url),
+        reconnect_profile: None,
+        expected_profile_key: None,
+    };
+    make_codex_chat_gpt_auth_at(options, client, kept.secrets, kept.environment_id, scope).await
+}
+
 async fn registration(
     payload: RegisterPayload,
     client: ChatGptAuthClient,
@@ -126,18 +152,14 @@ async fn registration(
         return Err(unreadable());
     }
     let secrets = ServerSecretStore::open(&payload.secrets_directory).map_err(|_| unreadable())?;
-    let options = CodexChatGptAuthOptions {
-        instance_id: payload.instance_id.clone(),
-        discovery_url: endpoints.discovery_url,
-        resource: endpoints.resource,
-        default_return_url: Some(payload.default_return_url),
-        reconnect_profile: None,
-        expected_profile_key: None,
+    let kept = Kept {
+        instance_id: &payload.instance_id,
+        secrets: Arc::new(secrets),
+        environment_id: &payload.environment_id,
+        return_url: payload.default_return_url,
     };
     let scope = ProviderAuthScope::make();
-    let secrets = Arc::new(secrets);
-    let environment_id = &payload.environment_id;
-    let auth = make_codex_chat_gpt_auth_at(options, client, secrets, environment_id, &scope)
+    let auth = keep(kept, client, endpoints, &scope)
         .await
         .map_err(|error| setup_failure(&error))?;
     let link = Link::new(requests);
@@ -163,23 +185,17 @@ async fn registration(
 /// Node registers an instance again when its settings change.
 pub type ChatGptOwners = Arc<dyn Fn(&str) -> Option<ChatGptAuth> + Send + Sync>;
 
+#[cfg(test)]
 fn owners_among(sign_ins: &SignIns) -> ChatGptOwners {
     let sign_ins = sign_ins.clone();
     Arc::new(move |instance_id| {
-        let table = lock(&sign_ins.instances.table);
+        let table = super::lock(&sign_ins.instances.table);
         table.of_instance(instance_id)?.chat_gpt.clone()
     })
 }
 
-// ortresd runs no managed Codex yet.
-#[allow(dead_code)]
-pub fn chat_gpt_owners() -> ChatGptOwners {
-    owners_among(&SIGN_INS)
-}
-
 /// What `CodexManagedTokenBroker` does for each request: the token of the connection the session
 /// was started with, from whoever keeps it.
-#[allow(dead_code)]
 pub fn owned_chat_gpt_access(owners: ChatGptOwners) -> CodexChatGptAuthAccess {
     Arc::new(move |input| {
         let owner = owners(&input.instance_id);

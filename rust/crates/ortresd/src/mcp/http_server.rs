@@ -346,6 +346,10 @@ impl McpEndpoint {
             return status(StatusCode::FORBIDDEN);
         }
         let caller = match identify(sign_in, peer, &parts).await {
+            Ok(caller) => caller.without_node(&self.host.node, &parts).await,
+            Err(refusal) => Err(refusal),
+        };
+        let caller = match caller {
             Ok(caller) => caller,
             Err(refusal) => return *refusal,
         };

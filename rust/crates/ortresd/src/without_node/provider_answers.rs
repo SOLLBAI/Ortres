@@ -14,7 +14,9 @@ use tokio::sync::watch;
 
 use super::facts;
 use super::feeds::Events;
+use super::upkeep_answers::Upkeep;
 use crate::node_calls::AnswerHere;
+use crate::provider::provider_auth_service::ProviderAuthService;
 use crate::provider::provider_instance_registry::ProviderInstanceRegistry;
 use crate::provider::provider_registry::{
     InvalidateModelCachesInput, ProviderRegistry, RefreshWorkspaceSnapshotInput,
@@ -28,6 +30,11 @@ use crate::settings_secret_value::is_secret_reference;
 pub struct Providers {
     pub registry: Arc<dyn ProviderRegistry>,
     pub instances: Arc<dyn ProviderInstanceRegistry>,
+    /// The one of this process, over `instances`. Whatever runs their sessions says so with
+    /// [`ProviderAuthService::run_sessions`] before it starts any.
+    #[allow(dead_code)]
+    pub auth: ProviderAuthService,
+    pub upkeep: Upkeep,
     /// `invalidateSettingsSecrets`.
     pub forget_secrets: Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>,
     pub workspace_scan_directory: Arc<dyn Fn(String) -> BoxFuture<'static, String> + Send + Sync>,
@@ -354,4 +361,4 @@ fn composed(host: &Providers, providers: &[Value], sources: &[Value], options: &
 
 #[cfg(test)]
 #[path = "provider_answers_tests.rs"]
-mod tests;
+pub(super) mod tests;

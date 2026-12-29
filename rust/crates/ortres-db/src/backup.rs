@@ -47,13 +47,13 @@ pub fn back_up(
     let database = Database::open(source, expected_head)?;
     fs::create_dir_all(folder)?;
     let unfinished = folder.join(UNFINISHED);
-    remove_unfinished(&unfinished)?;
+    remove_copy(&unfinished)?;
     let copied = copy(&database, source, expected_head, &unfinished)
         .and_then(|()| Ok(fs::rename(&unfinished, &finished)?))
         .and_then(|()| Ok(sync_folder(folder)?));
     if let Err(error) = copied {
         // The first error says more than a failure to clean up, which the next backup repeats.
-        let _ = remove_unfinished(&unfinished);
+        let _ = remove_copy(&unfinished);
         return Err(error);
     }
     Ok(finished)
@@ -103,7 +103,14 @@ fn copy(
     Ok(())
 }
 
-fn remove_unfinished(path: &Path) -> io::Result<()> {
+/// Removes what a [`back_up`] that was cut off left in `folder`. A backup has another name from the
+/// moment it is complete, so this never touches one. The caller must be the only one that writes to
+/// `folder`.
+pub fn remove_unfinished(folder: &Path) -> io::Result<()> {
+    remove_copy(&folder.join(UNFINISHED))
+}
+
+fn remove_copy(path: &Path) -> io::Result<()> {
     for suffix in ["", "-journal", "-wal", "-shm"] {
         let mut file = path.as_os_str().to_owned();
         file.push(suffix);
@@ -209,6 +216,22 @@ mod tests {
         fs::write(folder.join(format!("{UNFINISHED}-journal")), "log").expect("file");
         back_up(&path, HEAD, &folder, "one.sqlite").expect("backup");
         assert_eq!(files(&folder), ["one.sqlite"]);
+    }
+
+    #[test]
+    fn removes_only_the_unfinished_copy() {
+        let dir = tempfile::tempdir().expect("dir");
+        let folder = dir.path().join("backups");
+        remove_unfinished(&folder).expect("no folder");
+        assert!(!folder.exists());
+        fs::create_dir(&folder).expect("folder");
+        let left = ["", "-journal", "-wal", "-shm"].map(|suffix| format!("{UNFINISHED}{suffix}"));
+        let others = ["current.json", "my-unfinished.sqlite", "statev2-1.sqlite"];
+        for name in left.iter().map(String::as_str).chain(others) {
+            fs::write(folder.join(name), name).expect("file");
+        }
+        remove_unfinished(&folder).expect("remove");
+        assert_eq!(files(&folder), others);
     }
 
     #[test]

@@ -1,0 +1,249 @@
+//! The real start on a temporary home. It fills what one process has only once, so it runs in a
+//! process of its own.
+
+use std::process::Command;
+use std::time::Duration;
+
+use futures::StreamExt as _;
+use ortres_provider::provider_core::server_provider_continuation_requests;
+use ortres_provider::server_acp_session_runtime::acp_session_runtime_layer;
+use ortres_provider::server_mcp_provider_sessions;
+use ortres_store::migrations::LATEST_MIGRATION_ID;
+use pretty_assertions::assert_eq;
+use serde_json::Value;
+use tokio::sync::watch;
+
+use super::super::acp_registry_catalog::Catalog;
+use super::super::options::Mode;
+use super::super::threads::{self, Home};
+use super::super::{facts, make_coordinator, own_settings, prepare_home, serve};
+use super::*;
+use crate::node_calls::NodeCallError;
+use crate::orchestrator_runtime::takeover_rpc::Alone;
+use crate::project::project_service::ProjectCreateInput;
+use crate::provider::built_in_drivers::tests::{no_name, registry};
+use crate::provider::drivers::antigravity_driver::driver_tests::{Fixture, soon};
+use crate::server_settings_codec::patch::decode_server_patch;
+use crate::server_update_settings::Update;
+use crate::watch_directory_replacements::AbortOnDrop;
+use crate::without_node::session_instances::tests::providers;
+use crate::workflows::workflows::WorkflowsService as _;
+
+const CHILD_HOME: &str = "ORTRES_TEST_WORK_START_HOME";
+const DONE: &str = "<the start was walked through>";
+const LIMIT: Duration = Duration::from_secs(180);
+
+/// Stands in for the server: the test below runs it alone in a second process.
+#[test]
+fn server_child() {
+    let Some(home) = std::env::var_os(CHILD_HOME) else {
+        return;
+    };
+    let runtime = crate::runtime().unwrap();
+    let walked = async { tokio::time::timeout(LIMIT, walk(Path::new(&home))).await };
+    runtime.block_on(walked).expect("the start hung");
+    println!("{DONE}");
+    runtime.shutdown_background();
+}
+
+#[test]
+fn starts_the_services_of_a_home_and_answers_once_the_threads_run() {
+    let home = tempfile::tempdir().unwrap();
+    let module = module_path!().split_once("::").unwrap().1;
+    let mut child = Command::new(std::env::current_exe().unwrap());
+    child.args(["--exact", "--nocapture", &format!("{module}::server_child")]);
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("ORTRES_") {
+            child.env_remove(name);
+        }
+    }
+    // Nothing outside this machine answers, and the user's own files stay out of it.
+    for name in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] {
+        child.env(name, "http://127.0.0.1:9");
+    }
+    let output = child
+        .env("NO_PROXY", "127.0.0.1,localhost")
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .env("RUST_MIN_STACK", "16777216")
+        .env(CHILD_HOME, home.path())
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&output.stdout);
+    let failed = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && said.contains(DONE),
+        "{said}\n{failed}"
+    );
+}
+
+/// The status and the error of a delivery to a hook that does not exist.
+async fn deliver(origin: &str, bytes: usize) -> (u16, Value) {
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let sent = client
+        .post(format!("{origin}/api/hooks/none/none"))
+        .body(vec![b'a'; bytes])
+        .send();
+    let answer = sent.await.unwrap();
+    let status = answer.status().as_u16();
+    let body: Value = serde_json::from_slice(&answer.bytes().await.unwrap()).unwrap();
+    (status, body["error"].clone())
+}
+
+/// Only while they are off do the workflows refuse to list their runs.
+async fn are_on() -> bool {
+    let hosted = WORKFLOWS.get().unwrap();
+    let listed = hosted.run(async move |gate| gate.list(None).await.is_ok());
+    listed.await.unwrap()
+}
+
+async fn turned(on: bool) {
+    let hosted = WORKFLOWS.get().unwrap();
+    // Each turn tells the counts again.
+    let turned = hosted.run(async move |gate| {
+        let mut counts = gate.counts();
+        while gate.list(None).await.is_ok() != on {
+            counts.next().await;
+        }
+    });
+    soon(turned).await.unwrap();
+}
+
+async fn set_workflows(settings: &SettingsService, on: bool) {
+    let update = Update {
+        patch: decode_server_patch(&json!({ "workflowsEnabled": on })).unwrap(),
+        instance_mutation: None,
+    };
+    settings.update(update).await.unwrap();
+}
+
+async fn walk(home: &Path) {
+    let options = Options {
+        mode: Mode::Web,
+        base_dir: home.join("base"),
+        cwd: home.join("work"),
+        host: None,
+        private_network_only: false,
+        port: Some(0),
+        static_dir: None,
+        mtls: None,
+        tailscale_serve_port: None,
+        log_level: tracing::level_filters::LevelFilter::OFF,
+        desktop_bootstrap: None,
+    };
+    let mut held = None;
+    let listen = prepare_home(&options, &mut held).await.unwrap();
+    ortres_fs::collation::sort_alone(&listen.collation_locale);
+    let mut prepared = crate::prepare().await.unwrap();
+    let (registered, registration) = watch::channel(None);
+    let agents_of_registry = (
+        Arc::new(Catalog::new(&options.base_dir).unwrap()),
+        make_coordinator(),
+    );
+    let owned = own_settings(&options, &prepared, registration, agents_of_registry).await;
+    let (settings, _credentials, _devices, _desktop) = owned.unwrap();
+    let node = Arc::clone(prepared.vcs.node());
+    crate::terminal_without_node::start_terminals(&node, &options.base_dir).unwrap();
+    let address = serve(&listen, None, &mut prepared).await.unwrap();
+    let origin = format!("http://127.0.0.1:{}", address.port());
+    let parts = crate::server_get_config::parts().await.unwrap();
+    parts.set_interfaces(facts::network_interfaces());
+    let held_back = (503, json!("not_ready"));
+    assert_eq!(deliver(&origin, 1).await, held_back);
+
+    start(&options, &prepared, &settings).await.unwrap();
+    assert!(SCHEDULED_TASKS.get().is_some());
+    assert!(peer::rpc::owned().is_some());
+    assert!(!are_on().await);
+    // The tasks are here, and the threads that they start are not.
+    assert_eq!(deliver(&origin, 1).await, held_back);
+
+    let _following = AbortOnDrop(tokio::spawn(follow(settings.clone())));
+    set_workflows(&settings, true).await;
+    turned(true).await;
+    set_workflows(&settings, false).await;
+    turned(false).await;
+
+    let ask = |tag: &'static str, payload: Value| {
+        let node = Arc::clone(&node);
+        async move { node.call(tag, payload, Duration::from_secs(30)).await }
+    };
+    let folder = |id: &str| ask("scheduledTaskProjectFolder", json!({ "projectId": id }));
+    assert_eq!(folder("plain").await, Err(NodeCallError::NotConnected));
+
+    let fixture = Fixture::new();
+    let (driver, _up) = no_name(&fixture);
+    let entry = json!({ "driver": "noname", "enabled": false });
+    let (services, _scope) = registry(driver, entry).await;
+    let providers = Arc::new(providers(services.registry));
+    registered.send_replace(Some(Arc::clone(&providers)));
+    let alone = Alone {
+        mcp_sessions: server_mcp_provider_sessions::make(),
+        continuation_requests: server_provider_continuation_requests::layer(),
+        auth: providers.auth.clone(),
+        session_runtimes: Arc::new(acp_session_runtime_layer),
+    };
+    let running = Home {
+        base_dir: &options.base_dir,
+        cwd: &options.cwd,
+        migration_head: LATEST_MIGRATION_ID,
+    };
+    let _instances = threads::start(running, &node, &providers, alone)
+        .await
+        .unwrap();
+    let threads = run::running().unwrap();
+    assert_eq!(ask("scheduledTaskReady", json!({})).await, Ok(Value::Null));
+    let lab = json!({ "instanceId": "lab" });
+    let closed = ask("acpManagementCloseSessions", lab).await;
+    assert_eq!(closed, Ok(Value::Null));
+    let unknown = (404, json!("hook_not_found"));
+    assert_eq!(deliver(&origin, 1).await, unknown);
+    // Through the public listener too, which must not turn the refusal into a broken connection.
+    let too_large = (413, json!("body_too_large"));
+    assert_eq!(deliver(&origin, 1024 * 1024 + 1).await, too_large);
+
+    for id in ["plain", "repository"] {
+        let root = home.join(id);
+        std::fs::create_dir(&root).unwrap();
+        if id == "repository" {
+            let made = Command::new("git").arg("init").arg(&root).output().unwrap();
+            assert!(made.status.success());
+        }
+        let project = ProjectCreateInput {
+            command_id: format!("create-{id}"),
+            project_id: id.to_owned(),
+            title: id.to_owned(),
+            workspace_root: text(&root).unwrap().to_owned(),
+            ..ProjectCreateInput::default()
+        };
+        threads.projects.create(project).await.unwrap();
+    }
+    let answer =
+        |scratch: bool, non_git: bool| Ok(json!({ "scratch": scratch, "nonGit": non_git }));
+    assert_eq!(folder("plain").await, answer(false, true));
+    assert_eq!(folder("repository").await, answer(false, false));
+    assert_eq!(folder("missing").await, answer(false, false));
+    let folders = &threads.tools.managed_folders;
+    let scratch = folders.ensure_scratch_project().await.unwrap();
+    assert_eq!(folder(&scratch.project_id).await.unwrap()["scratch"], true);
+
+    let id = "0123456789abcdef0123456789abcdef";
+    let stored = json!({ "projectId": "plain", "value": "made-up", "savedAt": now_millis() });
+    let secrets = ServerSecretStore::open(&listen.secrets_dir).unwrap();
+    let name = format!("secret-request-{id}");
+    secrets.set(&name, stored.to_string().as_bytes()).unwrap();
+    let consume = |project: &str| {
+        let payload = json!({ "ref": format!("secret-ref:{id}"), "projectId": project });
+        ask("scheduledTaskConsumeSecret", payload)
+    };
+    let gone = Ok(json!({
+        "error": "That secretRef was already used or does not exist. Ask the user again with request_secret."
+    }));
+    assert_eq!(consume("repository").await, gone);
+    assert_eq!(consume("plain").await, Ok(json!({ "secret": "made-up" })));
+    assert_eq!(consume("plain").await, gone);
+
+    run::begin_stop();
+    WORKFLOWS.close().await;
+    run::stop().await;
+}

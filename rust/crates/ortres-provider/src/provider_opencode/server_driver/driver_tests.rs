@@ -393,6 +393,7 @@ impl Setup {
             go_usage_url: self.go_usage_url.clone(),
             // Settling pauses pass at once and deadlines never do, unless the test's own paused
             // clock is to run them.
+            keep_owner: Arc::new(|_| {}),
             sleep: Arc::new(move |duration| {
                 async move {
                     if virtual_deadlines {

@@ -54,6 +54,10 @@ impl NodePullRequestInputs {
 }
 
 impl PreparePullRequestInputs for NodePullRequestInputs {
+    fn answers_here(&self) -> bool {
+        self.vcs.node().answers_here()
+    }
+
     fn assert_checkout_idle<'a>(
         &'a self,
         operation: &'a str,

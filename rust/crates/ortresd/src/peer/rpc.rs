@@ -554,9 +554,9 @@ async fn start(
     })))
 }
 
-/// Takes the links over from Node, which asks once per start. Fails with `OrtresdDefer`, and Node
-/// keeps them, when the database is not this build's.
-async fn activate(
+/// Takes the links over from Node, which asks once per start; `without_node` does where there is no
+/// Node. Fails with `OrtresdDefer`, and Node keeps them, when the database is not this build's.
+pub async fn activate(
     tables: &OwnedTables,
     node: &Arc<NodeCalls>,
     payload: &Value,

@@ -359,6 +359,11 @@ fn launch_payload(input: &ThreadLaunchInput) -> Value {
 }
 
 impl ScheduledTaskThreads for NodeInputs {
+    fn are_ready(&self) -> bool {
+        // While Node is there it launches what this process cannot.
+        !self.node.answers_here() || (self.local)().is_some()
+    }
+
     fn launch(&self, input: ThreadLaunchInput) -> BoxFuture<'_, Result<String, String>> {
         async move {
             if let Some(threads) = (self.local)() {
@@ -568,6 +573,7 @@ fn webhook_result(result: &WebhookTriggerResult) -> Value {
             delivery_id,
             outcome,
         } => json!({ "_tag": "accepted", "deliveryId": delivery_id, "outcome": outcome }),
+        WebhookTriggerResult::NotReady => json!({ "_tag": "not_ready" }),
         WebhookTriggerResult::NotFound => json!({ "_tag": "not_found" }),
         WebhookTriggerResult::RejectedSignature => json!({ "_tag": "rejected_signature" }),
         WebhookTriggerResult::Disabled => json!({ "_tag": "disabled" }),

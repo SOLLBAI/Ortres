@@ -2,6 +2,7 @@
 //! The sign-ins of the built-in drivers as `ProviderAuthService` reads them.
 
 use std::collections::HashMap;
+use std::convert::Infallible;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use futures::future::{BoxFuture, FutureExt};
@@ -30,6 +31,7 @@ use super::provider_auth_service::{
 };
 use super::provider_instance_registry::{ProviderInstance, ProviderInstanceRegistry};
 use crate::antigravity_callback::ProviderSetupError as AntigravitySetupError;
+use crate::provider_sign_in::chat_gpt::ChatGptOwners;
 
 type SetupFuture<T = ProviderAuthState> = BoxFuture<'static, Result<T, ProviderSetupError>>;
 
@@ -254,6 +256,29 @@ impl BuiltInAuth {
         Ok(Some(known))
     }
 
+    /// Of the account, which other instances can share.
+    pub fn credential_binding(&self) -> Option<CredentialBinding> {
+        self.clone().controller().credential_binding()
+    }
+
+    /// `isChangingCredentials`, which Antigravity does not tell.
+    pub async fn is_changing_credentials(&self) -> bool {
+        match self.clone().controller().is_changing_credentials() {
+            Some(changing) => changing.await,
+            None => false,
+        }
+    }
+
+    /// Whether `antigravitySessions.processRefusal` refuses. Its adapter then says so itself.
+    pub async fn refuses_processes(&self) -> bool {
+        let Self::Antigravity(auth) = self else {
+            return false;
+        };
+        let nothing_to_stop = Arc::new(|| std::future::ready(()).boxed());
+        let started = auth.with_process(nothing_to_stop, async { Ok::<_, Infallible>(()) });
+        started.await.is_err()
+    }
+
     fn controller(self) -> Arc<dyn ProviderAuthController> {
         match self {
             Self::Flow(auth) => Arc::new(auth),
@@ -276,6 +301,8 @@ pub struct BuiltInAuthInstances {
     /// By instance. A subscription tells a replaced controller by its address, so an instance
     /// answers the same one while anybody holds it.
     handed_out: Mutex<HashMap<String, HandedOut>>,
+    /// Those that can also take over and give away a whole ChatGPT connection.
+    chat_gpt: Option<ChatGptOwners>,
 }
 
 impl BuiltInAuthInstances {
@@ -283,6 +310,14 @@ impl BuiltInAuthInstances {
         Self {
             registry,
             handed_out: Mutex::default(),
+            chat_gpt: None,
+        }
+    }
+
+    pub fn with_chat_gpt(self, owners: ChatGptOwners) -> Self {
+        Self {
+            chat_gpt: Some(owners),
+            ..self
         }
     }
 
@@ -319,7 +354,13 @@ impl BuiltInAuthInstances {
             );
             return None;
         };
-        let controller = auth?.controller();
+        let auth = auth?;
+        let owners = self.chat_gpt.as_ref();
+        let chat_gpt = owners.and_then(|owners| owners(&instance.instance_id));
+        let controller: Arc<dyn ProviderAuthController> = match (&auth, chat_gpt) {
+            (BuiltInAuth::Flow(_), Some(chat_gpt)) => Arc::new(chat_gpt),
+            _ => auth.controller(),
+        };
         handed_out.retain(|_, known| known.controller.strong_count() > 0);
         handed_out.insert(
             instance.instance_id.clone(),

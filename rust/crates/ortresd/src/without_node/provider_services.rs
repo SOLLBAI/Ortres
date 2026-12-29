@@ -1,9 +1,6 @@
 //! The provider registry with the drivers that need nothing of Node, over the settings and the
-//! secrets of this process. Cursor and Muse run in JavaScript SDKs; OpenCode, Antigravity, NoName
-//! and the ACP Registry still lack services here. Their instances are listed as unavailable, as
-//! those of any driver a build does not have.
-//!
-//! A session of these drivers cannot start yet: what they ask Node for then has no answer here.
+//! secrets of this process. Cursor and Muse run in JavaScript SDKs. Their instances are listed as
+//! unavailable, as those of any driver a build does not have.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -14,6 +11,10 @@ use futures::future::{BoxFuture, ready};
 use futures::stream::{self, BoxStream};
 use futures::{FutureExt as _, StreamExt as _};
 use ortres_provider::provider_acp::server_adapter::acp_driver_services::AcpDriverServices;
+use ortres_provider::provider_acp_registry::server_acp_registry_runtime_coordinator::AcpRegistryRuntimeCoordinator;
+use ortres_provider::provider_acp_registry::server_adapter::acp_registry_adapter::KiloAcp;
+use ortres_provider::provider_acp_registry::server_driver::AcpRegistryDriverEnv;
+use ortres_provider::provider_acp_registry::server_kilo_serve::KiloServeEnv;
 use ortres_provider::provider_core::server_compatibility::{
     CompatibilityAdvisory, ProviderCompatibilityLookup,
 };
@@ -23,56 +24,72 @@ use ortres_provider::provider_core::server_maintenance_resolver::claude_maintena
 use ortres_provider::provider_core::server_maintenance_resolver::is_win_get_claude_command_path::HostResolverServices;
 use ortres_provider::provider_core::server_maintenance_resolver::make_cached_provider_maintenance_resolution::RegistryClient;
 use ortres_provider::provider_core::server_provider_auth_flow::ProviderAuthScope;
-use ortres_provider::provider_core::server_provider_continuation_requests::{
-    self, ProviderContinuationRequests,
-};
+use ortres_provider::provider_core::server_provider_continuation_requests::ProviderContinuationRequests;
 use ortres_provider::provider_core::server_provider_host::ProviderHostPaths;
 use ortres_provider::provider_core::server_provider_latest_versions::ProviderLatestVersions;
 use ortres_provider::provider_core::server_text_generation_operations::GitBranchNames;
 use ortres_provider::provider_fx::server_driver::FxDriverEnv;
 use ortres_provider::provider_grok::server_driver::GrokDriverEnv;
 use ortres_provider::provider_kiro::server_driver::KiroDriverEnv;
-use ortres_provider::provider_noname::server_api::{
-    NoNameChatInput, NoNameEvent, NoNameHealth, NoNameModels, NoNameRequestError,
+use ortres_provider::provider_noname::server_driver::NoNameDriverEnv;
+use ortres_provider::provider_noname::server_status::{MakeNoNameClient, NoNameProbeServices};
+use ortres_provider::provider_opencode::server_adapter::input_provider_session_id::OpenCodeAdapterV2DriverServices;
+use ortres_provider::provider_opencode::server_adapter::task_session_id::OpenCodeProviderHost;
+use ortres_provider::provider_opencode::server_driver::OpenCodeDriverEnv;
+use ortres_provider::provider_opencode::server_open_code_runtime::resolve_open_code_variant::OpenCodeRuntime;
+use ortres_provider::provider_opencode::server_v2_open_code2_client::{
+    OpenCode2Client, reqwest_http,
 };
-use ortres_provider::provider_noname::server_bridge::NoNameClient;
-use ortres_provider::provider_noname::server_status::NoNameProbeServices;
 use ortres_provider::provider_pi::server_adapter::rpiv_decoded::PiAdapterV2DriverEnv;
 use ortres_provider::provider_pi::server_adapter::{PiAdapterServices, PiProviderHost, PiTimeouts};
 use ortres_provider::server_acp_session_runtime::spawn::AcpProcessHost;
 use ortres_provider::server_driver::PiDriverEnv;
-use ortres_provider::server_mcp_provider_sessions::{self, McpProviderSessions};
+use ortres_provider::server_mcp_provider_sessions::McpProviderSessions;
 use ortres_shared::host_process::{self, repaired_environment};
 use ortres_shared::node_runtime::{HostProcess, SelfInvocation};
 use ortres_shared::shell::resolve_command_path::{SpawnCommandOptions, resolve_spawn_command};
 
-use super::probe_commands;
+use super::acp_registry_catalog::{AgentPty, AgentRuntimes, Catalog};
+use super::open_code_service::LiveOpenCodeService;
 use super::provider_answers::Providers;
 use super::settings::SettingsService;
+use super::upkeep_answers::Upkeep;
+use super::{no_name_client, probe_commands};
+use crate::acp_registry_host::kilo_serve_host::{KiloProcess, close_at_exit, post_json};
 use crate::acp_registry_host::{acp_driver_services, agent_process_host, open_code_host};
+use crate::acp_registry_routes::sign_in::pty::SignInPty;
+use crate::antigravity_auth_support::rule_copies_json::AntigravityProfileServices;
+use crate::auth_server_secret_store::ServerSecretStore;
 use crate::background::background_policy::BackgroundScope;
 use crate::environment::server_environment::make_identity;
 use crate::node_calls::NodeCalls;
+use crate::orchestrator_runtime::node_drivers::http_get;
 use crate::os_jank::{FixPathServices, fix_path};
 use crate::owned_tables::{now_iso, now_millis};
 use crate::preview::port_scanner::discovery::PortDiscovery;
 use crate::process::agent_scope;
 use crate::process::node_child_process_spawner::NodeChildProcessSpawner;
+use crate::provider::built_in_auth::BuiltInAuthInstances;
 use crate::provider::built_in_drivers::{DriversWithoutNodeEnv, drivers_without_node};
 use crate::provider::claude_adapter_v2::create::create_claude_adapter_v2;
+use crate::provider::claude_adapter_v2::local_history::LocalHistory;
 use crate::provider::claude_adapter_v2::node_host::{
-    NodeClaudeHost, driver_env as claude_adapter_env,
+    NodeClaudeHost, driver_env_over as claude_adapter_env,
 };
 use crate::provider::claude_provider::non_empty_probe_string::ClaudeProbeHost;
 use crate::provider::claude_reset_credits::ReqwestClaudeHttpClient;
 use crate::provider::codex_adapter_v2::create::CodexAdapterV2DriverEnv;
 use crate::provider::codex_adapter_v2::node_host::node_gateway_access;
-use crate::provider::codex_installation::{CodexExecutable, CodexInstallationError};
+use crate::provider::codex_installation::{
+    CodexExecutable, CodexInstallation, CodexInstallationError,
+};
 use crate::provider::codex_managed_runtime::{
     CodexManagedRuntimeServices, ManagedCodexInstallation,
 };
 use crate::provider::codex_managed_token_broker::CodexManagedTokenBroker;
 use crate::provider::codex_provider::{CodexProviderServices, open_codex_app_server};
+use crate::provider::drivers::antigravity_driver::AntigravityDriverEnv;
+use crate::provider::drivers::antigravity_driver::code::live_antigravity_usage_command;
 use crate::provider::drivers::claude_driver::{ClaudeDriverEnv, live_connect_claude_probe};
 use crate::provider::drivers::codex_driver::CodexDriverEnv;
 use crate::provider::drivers::codex_driver_env::{
@@ -82,6 +99,8 @@ use crate::provider::harness_discovery::rpc::DISCOVERY;
 use crate::provider::model_manifest::{
     self, BUNDLED_MODEL_MANIFEST, layer_model_catalog, provider_compatibility,
 };
+use crate::provider::provider_auth_service::make_auth_service_before_sessions;
+use crate::provider::provider_installation::InstallationChecks;
 use crate::provider::provider_instance_registry::Scope;
 use crate::provider::provider_instance_registry_hydration::{
     DevReplayHost, LocalAgentHost, ProviderInstanceRegistryHydrationEnv, layer_with_drivers,
@@ -91,7 +110,9 @@ use crate::provider::provider_registry::carry_saved_antigravity_account::{
 };
 use crate::provider::provider_registry::probe::HostProcessEnvironment;
 use crate::provider::provider_registry::recover_refresh_failure;
-use crate::provider_sign_in::chat_gpt::{chat_gpt_owners, owned_chat_gpt_access};
+use crate::provider_install;
+use crate::provider_sign_in::chat_gpt::owned_chat_gpt_access;
+use crate::provider_sign_in::own_chat_gpt::OwnChatGpt;
 use crate::reset_credit_coordinator::{self, ResetCreditCoordinator};
 use crate::server_secret_resolver::SecretResolver;
 use crate::source_control::source_control_host_secrets::invalidate_settings_secrets;
@@ -102,12 +123,23 @@ use crate::usage_instances::node_environment;
 
 type Environment = HashMap<String, String>;
 
+const OPENCODE_GO_USAGE_URL: &str = "https://opencode.ai/zen/go/v1/usage";
+
 pub struct Inputs {
     pub node: Arc<NodeCalls>,
     pub settings: SettingsService,
     pub secrets: Arc<SecretResolver>,
     pub ports: Arc<PortDiscovery>,
     pub should_run_scope_work: ShouldRunScopeWork,
+    /// The sessions that the session manager writes.
+    pub mcp_sessions: McpProviderSessions,
+    /// The queue that the continuation worker takes from.
+    pub continuation_requests: ProviderContinuationRequests,
+    /// The connections of managed Codex, from [`own_chat_gpt`].
+    pub chat_gpt: OwnChatGpt,
+    pub acp_registry: Arc<Catalog>,
+    /// Shared with what the agents of threads tell.
+    pub acp_coordinator: AcpRegistryRuntimeCoordinator,
     pub paths: ProviderHostPaths,
     /// What the providers start from.
     pub environment: Environment,
@@ -129,13 +161,29 @@ pub async fn repaired() -> anyhow::Result<Environment> {
     Ok(environment)
 }
 
+/// `origin`: where a browser on this machine finds this server.
+pub fn own_chat_gpt(state_dir: &Path, origin: &str) -> anyhow::Result<OwnChatGpt> {
+    let identity = make_identity(state_dir, &state_dir.join("environment-id"))
+        .map_err(|_| anyhow!("the id of this environment cannot be read"))?;
+    let secrets = Arc::new(ServerSecretStore::open(state_dir.join("secrets"))?);
+    Ok(OwnChatGpt::new(
+        secrets,
+        identity.get_environment_id(),
+        origin,
+    ))
+}
+
 /// Runs until `scope` closes.
 pub async fn start(inputs: Inputs, scope: &Scope) -> anyhow::Result<Arc<Providers>> {
     let environment = Arc::new(Mutex::new(inputs.environment.clone()));
     let settings = inputs.settings.clone();
     let secrets = Arc::clone(&inputs.secrets);
     let cache_dir = inputs.paths.provider_status_cache_dir.clone();
+    let home = inputs.home.clone();
     let latest_versions = Arc::new(ProviderLatestVersions::new());
+    // Local servers and the requests with their passwords take no proxy.
+    let http = reqwest::Client::builder().no_proxy().build()?;
+    let make_no_name_client = no_name_client::make(http.clone());
     let hydration = ProviderInstanceRegistryHydrationEnv {
         server_settings: Arc::new(settings.clone()),
         dev_replay: DevReplayHost {
@@ -146,13 +194,23 @@ pub async fn start(inputs: Inputs, scope: &Scope) -> anyhow::Result<Arc<Provider
         local_agents: LocalAgentHost {
             platform: host_process::platform().to_owned(),
             environment: inputs.environment.clone(),
-            no_name: no_name_probe(),
+            no_name: NoNameProbeServices {
+                make_no_name_client: Arc::clone(&make_no_name_client),
+                sleep: Arc::new(|duration| tokio::time::sleep(duration).boxed()),
+            },
         },
         harness_discovery: Some(Arc::clone(&DISCOVERY)),
         host_environment: Arc::clone(&environment),
         secrets: Arc::clone(&secrets) as _,
     };
-    let shared = Shared::make(inputs, Arc::clone(&latest_versions)).await?;
+    let shared = Shared::make(
+        inputs,
+        http,
+        make_no_name_client,
+        Arc::clone(&latest_versions),
+        scope.clone(),
+    )
+    .await?;
     let instances = layer_with_drivers(
         hydration,
         |environment| drivers_without_node(&shared.drivers(environment.variables())),
@@ -165,8 +223,8 @@ pub async fn start(inputs: Inputs, scope: &Scope) -> anyhow::Result<Arc<Provider
             instance_registry: Arc::clone(&instances.registry),
             instance_registry_mutator: Arc::clone(&instances.mutator),
             model_manifest: model_manifest_service(&manifest),
-            latest_versions,
-            host_environment: Arc::new(HostProcessEnvironment::live(environment)),
+            latest_versions: Arc::clone(&latest_versions),
+            host_environment: Arc::new(HostProcessEnvironment::live(Arc::clone(&environment))),
             provider_status_cache_dir: cache_dir,
             status_cache_files: Arc::new(LiveProviderStatusCacheFiles),
             now_millis: Arc::new(now_millis),
@@ -175,8 +233,21 @@ pub async fn start(inputs: Inputs, scope: &Scope) -> anyhow::Result<Arc<Provider
     )
     .await
     .map_err(|error| anyhow!(error))?;
+    let sign_ins = BuiltInAuthInstances::new(Arc::clone(&instances.registry))
+        .with_chat_gpt(shared.chat_gpt.owners());
+    let checks = InstallationChecks {
+        instances: Arc::clone(&instances.registry),
+        providers: Arc::clone(&registry),
+        settings: Arc::new(settings.clone()),
+        host_environment: environment,
+        platform: host_process::platform().to_owned(),
+        home,
+    };
+    let http_client = Arc::clone(&shared.snapshot.http_client);
     Ok(Arc::new(Providers {
         registry,
+        auth: make_auth_service_before_sessions(Arc::new(sign_ins)),
+        upkeep: Upkeep::new(checks, http_client, latest_versions, scope.clone()),
         instances: instances.registry,
         forget_secrets: Arc::new(move || {
             let (settings, secrets) = (settings.clone(), Arc::clone(&secrets));
@@ -209,33 +280,59 @@ struct Shared {
     snapshot: DriverSnapshotServices,
     mcp_sessions: McpProviderSessions,
     continuation_requests: ProviderContinuationRequests,
+    chat_gpt: OwnChatGpt,
     reset_credits: Arc<ResetCreditCoordinator>,
     text_generation: CliTextGenerationServices,
     claude_probe_host: Arc<ClaudeProbeHost>,
     environment_id: String,
+    http: reqwest::Client,
+    make_no_name_client: MakeNoNameClient,
+    open_code_runtime: Arc<OpenCodeRuntime>,
+    acp_registry: Arc<Catalog>,
+    acp_coordinator: AcpRegistryRuntimeCoordinator,
+    /// Of the sign-ins that run in a terminal.
+    sign_in_pty: Arc<SignInPty>,
+    scope: Scope,
 }
 
 impl Shared {
     async fn make(
         inputs: Inputs,
+        http: reqwest::Client,
+        make_no_name_client: MakeNoNameClient,
         latest_versions: Arc<ProviderLatestVersions>,
+        scope: Scope,
     ) -> anyhow::Result<Self> {
         let state_dir = Path::new(&inputs.paths.state_dir);
         let identity = make_identity(state_dir, &state_dir.join("environment-id"))
             .map_err(|_| anyhow!("the id of this environment cannot be read"))?;
-        let http_client: Arc<dyn RegistryClient> =
-            Arc::new(reqwest::Client::builder().no_proxy().build()?);
+        let http_client: Arc<dyn RegistryClient> = Arc::new(http.clone());
         let (now, followed) = (inputs.settings.clone(), inputs.settings);
         let should_run = inputs.should_run_scope_work;
         let kernel_release = tokio::task::spawn_blocking(host_process::kernel_release).await?;
+        let process = AcpProcessHost {
+            agent_scope: agent_scope::layer(&inputs.paths.state_dir),
+            home_directory: inputs.home.clone(),
+            ..agent_process_host()
+        };
+        let sign_ins = ProviderAuthScope::make();
+        let sign_in_pty = Arc::new(SignInPty::native(&sign_ins));
+        scope
+            .add_finalizer(move || async move { sign_ins.close().await })
+            .await;
+        let open_code = KiloProcess::live(&process);
+        let open_code_runtime = open_code.runtime(inputs.paths.state_dir.clone()).await;
         Ok(Self {
             node: inputs.node,
             ports: inputs.ports,
-            process: AcpProcessHost {
-                agent_scope: agent_scope::layer(&inputs.paths.state_dir),
-                home_directory: inputs.home.clone(),
-                ..agent_process_host()
-            },
+            open_code_runtime,
+            acp_registry: inputs.acp_registry,
+            acp_coordinator: inputs.acp_coordinator,
+            sign_in_pty,
+            http,
+            make_no_name_client,
+            scope,
+            process,
             snapshot: DriverSnapshotServices {
                 get_settings: Arc::new(move || {
                     let settings = now.now().map_err(|error| error.to_string())?;
@@ -267,8 +364,9 @@ impl Shared {
                 kernel_release,
                 now_iso: Arc::new(now_iso),
             },
-            mcp_sessions: server_mcp_provider_sessions::make(),
-            continuation_requests: server_provider_continuation_requests::layer(),
+            mcp_sessions: inputs.mcp_sessions,
+            continuation_requests: inputs.continuation_requests,
+            chat_gpt: inputs.chat_gpt,
             reset_credits: Arc::new(reset_credit_coordinator::layer()),
             text_generation: CliTextGenerationServices {
                 spawner: Arc::new(NodeChildProcessSpawner::default()),
@@ -304,6 +402,15 @@ impl Shared {
         let pi = self.pi(&adapter, &process);
         DriversWithoutNodeEnv {
             codex: self.codex(&process),
+            chat_gpt: self.chat_gpt.clone(),
+            open_code: self.open_code(&process),
+            antigravity: self.antigravity(&adapter, &process),
+            acp_registry: self.acp_registry(&adapter, &process),
+            no_name: NoNameDriverEnv {
+                adapter: adapter.clone(),
+                snapshot: self.snapshot.clone(),
+                make_no_name_client: Arc::clone(&self.make_no_name_client),
+            },
             claude: self.claude(process),
             grok: GrokDriverEnv {
                 adapter: adapter.clone(),
@@ -328,18 +435,45 @@ impl Shared {
         }
     }
 
+    fn acp_registry(
+        &self,
+        acp: &AcpDriverServices,
+        process: &AcpProcessHost,
+    ) -> AcpRegistryDriverEnv {
+        let continuation_requests = self.continuation_requests.clone();
+        let runtimes = Arc::new(AgentRuntimes {
+            catalog: Arc::clone(&self.acp_registry),
+            host: process.clone(),
+        });
+        let pty = AgentPty {
+            catalog: Arc::clone(&self.acp_registry),
+            pty: Arc::clone(&self.sign_in_pty) as _,
+        };
+        AcpRegistryDriverEnv {
+            adapter: acp.clone(),
+            snapshot: self.snapshot.clone(),
+            catalog: Arc::clone(&self.acp_registry) as _,
+            runtimes: Arc::clone(&runtimes) as _,
+            auth_runtimes: runtimes,
+            pty: Some(Arc::new(pty)),
+            runtime_coordinator: Some(self.acp_coordinator.clone()),
+            kilo: KiloAcp::default(),
+            continuation_requests: Arc::new(move |request| {
+                continuation_requests.offer(request);
+                ready(()).boxed()
+            }),
+            kilo_serve: KiloServeEnv {
+                open_code: self.open_code(process),
+                post_json: post_json(),
+                provider_status_cache_dir: self.paths.provider_status_cache_dir.clone(),
+            },
+            cwd: self.paths.cwd.clone(),
+        }
+    }
+
     fn pi(&self, acp: &AcpDriverServices, process: &AcpProcessHost) -> PiDriverEnv {
         let host = open_code_host(&self.paths);
         let ports = Arc::clone(&self.ports);
-        let compatibility: Arc<ProviderCompatibilityLookup> = Arc::new(|driver, version| {
-            let manifest = BUNDLED_MODEL_MANIFEST.as_ref().ok()?;
-            let advisory = provider_compatibility(manifest, driver, Some(version))?;
-            Some(CompatibilityAdvisory {
-                status: advisory.status,
-                recommended_version: advisory.recommended_version,
-                recommended_range: advisory.recommended_range,
-            })
-        });
         PiDriverEnv {
             adapter: PiAdapterV2DriverEnv {
                 adapter: PiAdapterServices {
@@ -374,16 +508,88 @@ impl Shared {
                 home: process.home_directory.clone(),
             },
             snapshot: self.snapshot.clone(),
-            compatibility,
+            compatibility: compatibility(),
             log_warning: Arc::new(|message, annotations| {
                 tracing::warn!(%annotations, "{message}");
             }),
         }
     }
 
+    fn open_code(&self, process: &AcpProcessHost) -> OpenCodeDriverEnv {
+        let id_allocator = Arc::<IdAllocatorV2>::default();
+        OpenCodeDriverEnv {
+            adapter: OpenCodeAdapterV2DriverServices {
+                runtime: Arc::clone(&self.open_code_runtime),
+                id_allocator: Arc::clone(&id_allocator),
+                host: OpenCodeProviderHost {
+                    compatibility: compatibility(),
+                    ..open_code_host(&self.paths)
+                },
+                mcp_sessions: self.mcp_sessions.clone(),
+                continuation_requests: self.continuation_requests.clone(),
+                log_warning: Arc::new(|message, annotations| {
+                    tracing::warn!(%annotations, "{message}");
+                }),
+                native_event_logger: None,
+                gateway_access: Some(node_gateway_access(&self.node)),
+                server_owner: None,
+                host_environment: process.environment.clone(),
+                home: process.home_directory.clone(),
+                platform: process.platform.clone(),
+            },
+            snapshot: self.snapshot.clone(),
+            http_get: http_get(self.http.clone()),
+            open_code2_client: OpenCode2Client::make(reqwest_http(self.http.clone())),
+            id_allocator,
+            log_info: Arc::new(|message, annotations| {
+                tracing::info!(%annotations, "{message}");
+            }),
+            open_code2_adapter: None,
+            service: Arc::new(LiveOpenCodeService::new(self.http.clone())),
+            go_usage_url: OPENCODE_GO_USAGE_URL.to_owned(),
+            sleep: Arc::clone(&self.snapshot.commands.sleep),
+            keep_owner: Arc::new(close_at_exit),
+        }
+    }
+
+    fn antigravity(
+        &self,
+        acp: &AcpDriverServices,
+        process: &AcpProcessHost,
+    ) -> AntigravityDriverEnv {
+        let continuation_requests = self.continuation_requests.clone();
+        AntigravityDriverEnv {
+            installation: Arc::new(|| {
+                async { provider_install::host()?.antigravity_runtime().await }.boxed()
+            }),
+            acp: acp.clone(),
+            snapshot: self.snapshot.clone(),
+            profile: AntigravityProfileServices {
+                host: HostProcess {
+                    environment: process.environment.clone(),
+                    ..HostProcess::current()
+                },
+                own_browser_helper: true,
+                home_directory: process.home_directory.clone(),
+                ..AntigravityProfileServices::current()
+            },
+            run_usage_command: live_antigravity_usage_command(),
+            current_model_catalog: Arc::new(|| {
+                layer_model_catalog(model_manifest::make().ok()?, now_millis).current("antigravity")
+            }),
+            refresh_model_catalog: Arc::new(refresh_model_catalog),
+            continuation_requests: Some(Arc::new(move |request| {
+                continuation_requests.offer(request);
+                ready(()).boxed()
+            })),
+            branch_names: Arc::new(GitBranchNames),
+            scope: self.scope.clone(),
+        }
+    }
+
     fn claude(&self, process: AcpProcessHost) -> ClaudeDriverEnv {
         let host_environment = process.environment.clone().into_iter().collect();
-        let adapter = claude_adapter_env(NodeClaudeHost {
+        let host = NodeClaudeHost {
             node: Arc::clone(&self.node),
             process,
             mcp_sessions: self.mcp_sessions.clone(),
@@ -392,7 +598,8 @@ impl Shared {
             attachments_dir: self.paths.attachments_dir.clone(),
             native_events: None,
             ports: Arc::clone(&self.ports),
-        });
+        };
+        let adapter = claude_adapter_env(host, Arc::new(LocalHistory));
         let http_client = Arc::clone(&self.snapshot.http_client);
         ClaudeDriverEnv {
             snapshot: self.snapshot.clone(),
@@ -403,7 +610,6 @@ impl Shared {
                 layer_model_catalog(model_manifest::make().ok()?, now_millis).current("claudeAgent")
             }),
             refresh_model_catalog: Arc::new(refresh_model_catalog),
-            // The Agent SDK's function, which only Node has: without it the models get no routes.
             resolve_settings: Arc::clone(&adapter.resolve_settings),
             connect_probe: live_connect_claude_probe(),
             maintenance: Arc::new(move |binary_path, environment| {
@@ -424,7 +630,7 @@ impl Shared {
     fn codex(&self, process: &AcpProcessHost) -> CodexDriverEnv {
         let (client_factory, watch_command_stops) =
             codex_processes(&self.ports, Arc::clone(&process.agent_scope), None);
-        let owners = chat_gpt_owners();
+        let owners = self.chat_gpt.owners();
         let access = owned_chat_gpt_access(Arc::clone(&owners));
         codex_driver_env(CodexDriverServices {
             adapter: CodexAdapterV2DriverEnv {
@@ -459,12 +665,14 @@ impl Shared {
             }),
             text_generation: self.text_generation.clone(),
             managed_runtime: CodexManagedRuntimeServices {
-                installation: Arc::new(NoManagedCodex),
+                installation: Arc::new(ManagedCodex),
                 broker: Arc::new(CodexManagedTokenBroker::make(&self.environment_id, access)),
                 auth: owners,
                 environment_id: self.environment_id.clone(),
+                // This program answers the token helper's argument itself, with no script before it.
                 host_process: HostProcess {
                     environment: process.environment.clone(),
+                    is_executable: true,
                     ..HostProcess::current()
                 },
                 home: process.home_directory.clone(),
@@ -474,97 +682,59 @@ impl Shared {
     }
 }
 
+fn compatibility() -> Arc<ProviderCompatibilityLookup> {
+    Arc::new(|driver, version| {
+        let manifest = BUNDLED_MODEL_MANIFEST.as_ref().ok()?;
+        let advisory = provider_compatibility(manifest, driver, Some(version))?;
+        Some(CompatibilityAdvisory {
+            status: advisory.status,
+            recommended_version: advisory.recommended_version,
+            recommended_range: advisory.recommended_range,
+        })
+    })
+}
+
 fn refresh_model_catalog() {
     if let Ok(manifest) = model_manifest::make() {
         layer_model_catalog(manifest, now_millis).refresh_in_background();
     }
 }
 
-/// The Codex that Node downloads for ChatGPT sign-ins.
-struct NoManagedCodex;
+/// The Codex that [`provider_install`] downloads for ChatGPT sign-ins. It takes its installs over
+/// only after the providers are made.
+struct ManagedCodex;
 
 type Installed = BoxFuture<'static, Result<CodexExecutable, CodexInstallationError>>;
 
-impl ManagedCodexInstallation for NoManagedCodex {
-    fn resolve(&self) -> Installed {
-        ready(Err(CodexInstallationError {
-            operation: "resolve".to_owned(),
-            detail: "This server cannot install Codex yet.".to_owned(),
-            cause: None,
-        }))
-        .boxed()
-    }
-
-    fn acquire(&self, _scope: ProviderAuthScope) -> Installed {
-        self.resolve()
-    }
-}
-
-fn no_name_probe() -> NoNameProbeServices {
-    NoNameProbeServices {
-        make_no_name_client: Arc::new(|_| Arc::new(NoNoName)),
-        sleep: Arc::new(|duration| tokio::time::sleep(duration).boxed()),
-    }
-}
-
-/// No client for NoName's server is ported, so it counts as one that does not answer.
-struct NoNoName;
-
-fn not_reached<T: Send + 'static>() -> BoxFuture<'static, Result<T, NoNameRequestError>> {
-    ready(Err(no_name_error())).boxed()
-}
-
-fn no_name_error() -> NoNameRequestError {
-    NoNameRequestError {
-        path: String::new(),
-        status: None,
-        detail: "This server cannot reach NoName yet.".to_owned(),
+async fn managed_codex() -> Result<Arc<CodexInstallation>, CodexInstallationError> {
+    let installed = match provider_install::host() {
+        Some(installs) => installs.codex_runtime().await,
+        None => None,
+    };
+    installed.ok_or_else(|| CodexInstallationError {
+        operation: "resolve".to_owned(),
+        detail: "The Codex installation is not ready yet. Try again.".to_owned(),
         cause: None,
-    }
+    })
 }
 
-impl NoNameClient for NoNoName {
-    fn models(&self) -> BoxFuture<'_, Result<NoNameModels, NoNameRequestError>> {
-        not_reached()
+impl ManagedCodexInstallation for ManagedCodex {
+    fn resolve(&self) -> Installed {
+        async { ManagedCodexInstallation::resolve(&managed_codex().await?).await }.boxed()
     }
 
-    fn health(&self) -> BoxFuture<'_, Result<NoNameHealth, NoNameRequestError>> {
-        not_reached()
-    }
-
-    fn chat(
-        &self,
-        _input: NoNameChatInput,
-    ) -> BoxStream<'static, Result<NoNameEvent, NoNameRequestError>> {
-        stream::iter([Err(no_name_error())]).boxed()
-    }
-
-    fn approve<'a>(
-        &'a self,
-        _session_id: &'a str,
-        _call_id: &'a str,
-        _decision: &'a str,
-    ) -> BoxFuture<'a, Result<(), NoNameRequestError>> {
-        not_reached()
-    }
-
-    fn answer<'a>(
-        &'a self,
-        _session_id: &'a str,
-        _call_id: &'a str,
-        _text: &'a str,
-    ) -> BoxFuture<'a, Result<(), NoNameRequestError>> {
-        not_reached()
-    }
-
-    fn cancel<'a>(&'a self, _session_id: &'a str) -> BoxFuture<'a, Result<(), NoNameRequestError>> {
-        not_reached()
+    fn acquire(&self, scope: ProviderAuthScope) -> Installed {
+        async move { ManagedCodexInstallation::acquire(&managed_codex().await?, scope).await }
+            .boxed()
     }
 }
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
+    use ortres_provider::provider_acp_registry::server_acp_registry_runtime_coordinator;
+    use ortres_provider::provider_core::server_provider_continuation_requests;
+    use ortres_provider::server_mcp_provider_sessions;
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
@@ -582,13 +752,20 @@ mod tests {
             std::fs::create_dir(folder).unwrap();
         }
         let off = |driver: &str| json!({ "driver": driver, "enabled": false });
+        let mut managed = off("codex");
+        managed["config"] = json!({ "setupMode": "managed" });
         let on = |driver: &str| json!({ "driver": driver, "enabled": true });
         let file = json!({ "providerInstances": {
             "codex": off("codex"),
+            "codex_work": managed.clone(),
             "claudeAgent": off("claudeAgent"),
             "grok": off("grok"),
+            "opencode": off("opencode"),
+            "antigravity": off("antigravity"),
+            "noname": off("noname"),
             "cursor": on("cursor"),
             "muse": on("muse"),
+            "agent": { "driver": "acpRegistry", "enabled": false, "config": { "agentId": "agent" } },
         } });
         std::fs::write(state_dir.join("settings.json"), file.to_string()).unwrap();
         let database = state_dir.join("statev2.sqlite");
@@ -606,6 +783,13 @@ mod tests {
             )),
             ports: Host::new("linux").discover().0,
             should_run_scope_work: Arc::new(|_| ready(false).boxed()),
+            mcp_sessions: server_mcp_provider_sessions::make(),
+            continuation_requests: server_provider_continuation_requests::layer(),
+            chat_gpt: OwnChatGpt::offline(Arc::new(
+                ServerSecretStore::open(state_dir.join("secrets")).unwrap(),
+            )),
+            acp_registry: Arc::new(Catalog::new(home.path()).unwrap()),
+            acp_coordinator: server_acp_registry_runtime_coordinator::make(),
             paths: ProviderHostPaths {
                 cwd: folder("empty"),
                 base_dir: folder("."),
@@ -633,8 +817,11 @@ mod tests {
         assert_eq!(
             listed,
             [
+                of("agent", false, ""),
+                of("antigravity", false, ""),
                 of("claudeAgent", false, ""),
                 of("codex", false, ""),
+                of("codex_work", false, ""),
                 of(
                     "cursor",
                     false,
@@ -646,6 +833,8 @@ mod tests {
                     false,
                     "Driver 'muse' is not registered in this build."
                 ),
+                of("noname", false, ""),
+                of("opencode", false, ""),
             ]
         );
     }

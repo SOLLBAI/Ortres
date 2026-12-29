@@ -60,6 +60,21 @@ fn backs_up_before_the_first_write_and_once_while_ortresd_stays_the_owner() {
 }
 
 #[test]
+fn an_unfinished_copy_goes_even_while_the_backup_stays() {
+    let home = tempfile::tempdir().unwrap();
+    let (path, _node) = node_database(home.path());
+    let backup = prepare(&path, HEAD, 1).unwrap().backup().to_owned();
+    let folder = home.path().join(BACKUP_FOLDER);
+    fs::write(folder.join("unfinished.sqlite"), "half a copy").unwrap();
+    // Complete, but the record of it was never written.
+    fs::write(folder.join("statev2-0.sqlite"), "whole").unwrap();
+    assert_eq!(prepare(&path, HEAD, 2).unwrap().backup(), backup);
+    assert_eq!(backups(home.path()), 2);
+    assert!(!folder.join("unfinished.sqlite").exists());
+    assert_eq!(threads(&backup), 1);
+}
+
+#[test]
 fn backs_up_again_after_node_owned_the_tables_or_migrated_them() {
     let home = tempfile::tempdir().unwrap();
     let (path, node) = node_database(home.path());

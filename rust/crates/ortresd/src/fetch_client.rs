@@ -1,12 +1,13 @@
 //! Node's `fetch` over `reqwest`: its redirects, its refusals, its error codes, and the
-//! certificates Node trusts beside the built-in ones, which Node sends (`OrtresdInternal.ts`).
+//! certificates Node trusts beside the built-in ones (`outbound_client`).
 
 use std::error::Error as StdError;
 use std::io::ErrorKind;
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use futures::FutureExt as _;
+use ortres_provider::outbound_client::extra_certificates;
 use reqwest::Url;
 use tokio_rustls::rustls::client::danger::{
     HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
@@ -45,7 +46,7 @@ pub fn fetch_client() -> HttpClient {
 
 /// [`fetch_client`] that returns a redirect instead of following it.
 pub fn direct_client() -> HttpClient {
-    refuse_what_fetch_does(trusting(node_certificates))
+    refuse_what_fetch_does(trusting(extra_certificates))
 }
 
 /// Redirects are followed, and no hop goes where `fetch` refuses to.
@@ -60,29 +61,6 @@ fn refuse_what_fetch_does(transport: HttpClient) -> HttpClient {
         } else {
             futures::future::ready(Err("bad port".to_owned())).boxed()
         }
-    })
-}
-
-/// PEM text. `None` until Node has sent it.
-static NODE_CERTIFICATES: RwLock<Option<Arc<str>>> = RwLock::new(None);
-
-/// What Node trusts beside the built-in authorities, now and until it sends another list.
-pub fn trust(pem: &str) {
-    let mut sent = NODE_CERTIFICATES
-        .write()
-        .unwrap_or_else(PoisonError::into_inner);
-    *sent = Some(pem.into());
-}
-
-fn node_certificates() -> Arc<str> {
-    let sent = NODE_CERTIFICATES
-        .read()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
-    sent.unwrap_or_else(|| {
-        let file = std::env::var_os("NODE_EXTRA_CA_CERTS");
-        let pem = file.and_then(|file| std::fs::read_to_string(file).ok());
-        pem.unwrap_or_default().into()
     })
 }
 
@@ -125,7 +103,7 @@ pub async fn download(url: &str, range: Option<&str>) -> Result<reqwest::Respons
     if !Url::parse(url).is_ok_and(|url| is_fetchable(&url)) {
         return Err("bad port".to_owned());
     }
-    let (usual, listed) = trusted_builders(&node_certificates());
+    let (usual, listed) = trusted_builders(&extra_certificates());
     match send_download(usual, url, range).await {
         Err(code) if code == SELF_SIGNED || code == UNKNOWN_ISSUER => match listed {
             Some(Ok(listed)) => send_download(listed, url, range).await,
@@ -456,6 +434,41 @@ mod tests {
 
         trust("");
         assert_eq!(get(&client, &self_signed).await, refused(SELF_SIGNED));
+    }
+
+    const SIGNED_SERVER: &str = "ORTRES_SIGNED_SERVER";
+
+    #[tokio::test]
+    async fn every_client_trusts_the_file_that_node_is_told_of() {
+        use ortres_provider::outbound_client::client;
+
+        if let Ok(url) = std::env::var(SIGNED_SERVER) {
+            assert_eq!(client().get(&url).send().await.unwrap().status(), 200);
+            assert_eq!(get(&fetch_client(), &url).await, Ok(200));
+            return;
+        }
+        let authority = certificate("authority", None, true, LATER);
+        let url = serve(&certificate("localhost", Some(&authority), false, LATER)).await;
+        assert!(client().get(&url).send().await.unwrap_err().is_connect());
+
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("company.pem");
+        std::fs::write(&file, &authority.pem).unwrap();
+        // Read once in a process, so this needs one of its own.
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let name = format!("{module}::every_client_trusts_the_file_that_node_is_told_of");
+        let second = tokio::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name, "--nocapture"])
+            .env(SIGNED_SERVER, &url)
+            .env("NODE_EXTRA_CA_CERTS", &file)
+            .output();
+        let second = second.await.unwrap();
+        let output = String::from_utf8_lossy(&second.stdout);
+        assert!(
+            second.status.success() && output.contains("1 passed"),
+            "{output}{}",
+            String::from_utf8_lossy(&second.stderr)
+        );
     }
 
     #[tokio::test]

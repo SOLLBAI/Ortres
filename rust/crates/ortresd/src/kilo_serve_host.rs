@@ -195,7 +195,7 @@ fn with_repaired_environment(
     })
 }
 
-fn post_json() -> PostJsonFn {
+pub(crate) fn post_json() -> PostJsonFn {
     // The server is this machine's, and the request carries its password.
     let client = reqwest::Client::builder()
         .no_proxy()

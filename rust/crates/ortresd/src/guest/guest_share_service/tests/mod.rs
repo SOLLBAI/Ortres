@@ -5,7 +5,7 @@ mod files;
 mod images;
 mod items;
 mod links;
-mod world;
+pub(crate) mod world;
 
 use std::time::Duration;
 

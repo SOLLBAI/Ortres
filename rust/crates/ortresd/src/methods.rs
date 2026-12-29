@@ -14,6 +14,7 @@ use crate::inference::inference_host::rpc as inference_host;
 use crate::inference::latest_for_thread;
 use crate::layout_command_approval_writes::{ApproveLayoutCommandsInput, approve_layout_commands};
 use crate::list_entries;
+use crate::node_calls::NodeCalls;
 use crate::orchestrator_runtime::{card_methods, client_methods, import_session, project_methods};
 use crate::owned_tables::{Caller, OwnedTables};
 use crate::preview::port_scanner::rpc as preview_ports;
@@ -39,12 +40,13 @@ use crate::task_input::{Source, TaskWrite};
 use crate::team_workspace_service::WorkspaceWrite;
 use crate::usage::usage_limit_sources_host as usage_limits;
 use crate::vcs_branch::VcsState;
+use crate::workspace::client_bounds::{BRANCH_COMMITS, ClientBounds, DIFF_CONTENTS, DIFF_PREVIEW};
 use crate::workspace::task_folders::AddRepository;
 use crate::workspace::task_folders::live::LiveTaskFolders;
 use futures::future::BoxFuture;
 use futures::{FutureExt, StreamExt, stream};
 use ortres_fs::metadata::{EntryMetadata, get_metadata};
-use ortres_fs::read_file::{ReadFile, read_file};
+use ortres_fs::read_file::{ReadFailure, ReadFile, read_file};
 use ortres_protocol::{CauseReason, Exit, Failure, FromServer, RequestId, Router, Session};
 use ortres_provider::provider_core::server_provider_auth_flow::ProviderSetupError;
 pub use ortres_store::payload_scalars::is_untrimmed;
@@ -807,7 +809,7 @@ fn is_valid_read_file(payload: &Value) -> bool {
     cwd && relative_path && allow_missing
 }
 
-fn read_file_json(answer: ReadFile) -> Result<Value, Failure> {
+fn read_file_json(answer: ReadFile) -> Result<Value, ReadFailure> {
     match answer {
         ReadFile::Read {
             relative_path,
@@ -827,7 +829,7 @@ fn read_file_json(answer: ReadFile) -> Result<Value, Failure> {
             "truncated": false,
             "exists": false,
         })),
-        ReadFile::Defer => Err(hand_back_because(HandBack::Io)),
+        ReadFile::Defer(failure) => Err(failure),
     }
 }
 
@@ -1273,10 +1275,12 @@ pub fn router(
     let refs_git = git.clone();
     let commits_scopes = scopes.clone();
     let commits_git = git.clone();
-    let commits_db = db.clone();
+    let bounds = ClientBounds::of(state);
+    let commits_bounds = bounds.clone();
+    let contents_bounds = bounds.clone();
+    let read_bounds = bounds;
     let contents_scopes = scopes.clone();
     let contents_git = git.clone();
-    let contents_db = db.clone();
     let contents_files = files.clone();
     let ignored_files = files.clone();
     let inference_scopes = scopes.clone();
@@ -1400,7 +1404,12 @@ pub fn router(
     let router = with_asset_urls(router, &scopes, state.assets.as_ref(), &state.db);
     let router = with_issues(router, &scopes, state.source_control.as_ref());
     let router = with_repositories(router, &scopes, state.source_control_rpc.as_ref());
-    let router = with_pull_request_lookup(router, &scopes, state.source_control.as_ref());
+    let router = with_pull_request_lookup(
+        router,
+        &scopes,
+        state.source_control.as_ref(),
+        state.vcs.node(),
+    );
     let router = with_pull_requests(router, &scopes, state.pull_requests.as_ref());
     let router = review_guides::client_routes(router, &scopes, &review_guides::REVIEW_GUIDES);
     let router = with_pull_request_thread(
@@ -1419,7 +1428,7 @@ pub fn router(
     );
     let router = with_project_clones(router, &scopes, state.project_clones.as_ref());
     let router = with_devices(router, &scopes, state);
-    let router = with_chat_gpt_handoff(router, &scopes);
+    let router = with_chat_gpt_handoff(router, &scopes, state.vcs.node());
     // `settings.json` is in the state directory, which is in the base directory.
     let base_dir = state
         .settings
@@ -1647,35 +1656,24 @@ pub fn router(
         .unary(REVIEW_BRANCH_COMMITS, move |payload, _| {
             let scopes = commits_scopes.clone();
             let git = commits_git.clone();
-            let db = commits_db.clone();
+            let bounds = commits_bounds.clone();
             async move {
                 require_scope(&scopes, "filesystem:read")?;
                 let Some(git) = git.as_deref() else {
                     return Err(hand_back_because(HandBack::NoGit));
                 };
                 let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
-                let workspace_cwd = cwd.clone();
-                let in_project = tokio::task::spawn_blocking(move || {
-                    db.read(|connection| {
-                        crate::workspace::is_in_project(connection, &workspace_cwd)
-                    })
-                })
-                .await
-                .ok()
-                .flatten();
-                if in_project != Some(true) {
-                    return Err(hand_back_because(HandBack::NotInProject));
-                }
+                bounds.review(BRANCH_COMMITS, &cwd).await?;
                 crate::review_commits::answer(git, &cwd, payload["baseRef"].as_str())
                     .await
-                    .ok_or_else(unsupported)
+                    .ok_or_else(|| bounds.unread(BRANCH_COMMITS, &cwd))
             }
             .boxed()
         })
         .unary(GET_DIFF_FILE_CONTENTS, move |payload, _| {
             let scopes = contents_scopes.clone();
             let git = contents_git.clone();
-            let db = contents_db.clone();
+            let bounds = contents_bounds.clone();
             let files = contents_files.clone();
             async move {
                 require_scope(&scopes, "filesystem:read")?;
@@ -1683,18 +1681,10 @@ pub fn router(
                     return Err(hand_back_because(HandBack::NoGit));
                 };
                 let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
-                match tokio::task::spawn_blocking(move || {
-                    db.read(|connection| crate::workspace::is_in_project(connection, &cwd))
-                })
-                .await
-                {
-                    Ok(Some(true)) => {}
-                    Ok(_) => return Err(hand_back_because(HandBack::NotInProject)),
-                    Err(join) => return Err(Failure::Die(json!(join.to_string()))),
-                }
+                bounds.review(DIFF_CONTENTS, &cwd).await?;
                 crate::diff_contents::answer(git, &payload, &files.server)
                     .await
-                    .ok_or_else(unsupported)
+                    .ok_or_else(|| bounds.unread(DIFF_CONTENTS, &cwd))
             }
             .boxed()
         })
@@ -2265,6 +2255,7 @@ pub fn router(
         .unary(READ_FILE, move |payload, _| {
             let scopes = read_scopes.clone();
             let files = read_files.clone();
+            let bounds = read_bounds.clone();
             async move {
                 require_scope(&scopes, "filesystem:read")?;
                 let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
@@ -2278,7 +2269,9 @@ pub fn router(
                 })
                 .await
                 {
-                    Ok(answer) => read_file_json(answer),
+                    Ok(answer) => {
+                        read_file_json(answer).map_err(|failure| bounds.not_read(&payload, failure))
+                    }
                     Err(join) => Err(Failure::Die(json!(join.to_string()))),
                 }
             }
@@ -2425,16 +2418,18 @@ fn with_pull_request_lookup(
     router: Router,
     scopes: &Arc<Vec<String>>,
     services: Option<&Arc<SourceControlServices>>,
+    node: &Arc<NodeCalls>,
 ) -> Router {
-    let (scopes, services) = (scopes.clone(), services.cloned());
+    let (scopes, services, node) = (scopes.clone(), services.cloned(), node.clone());
     router.unary(GIT_RESOLVE_PULL_REQUEST, move |payload, _| {
         let (scopes, services) = (scopes.clone(), services.clone());
+        let answers_here = node.answers_here();
         async move {
             require_scope(&scopes, "orchestration:read")?;
             let services = services.ok_or_else(hand_back)?;
             services.require_settings()?;
             let input = ResolvePullRequestInput::read(&payload).ok_or_else(gate)?;
-            resolve_pull_request(&services.vcs, &services.providers, input).await
+            resolve_pull_request(&services.vcs, &services.providers, input, answers_here).await
         }
         .boxed()
     })
@@ -2668,12 +2663,18 @@ fn with_reset_credits(router: Router, scopes: &Arc<Vec<String>>) -> Router {
     })
 }
 
-fn with_chat_gpt_handoff(router: Router, scopes: &Arc<Vec<String>>) -> Router {
-    let scopes = scopes.clone();
+fn with_chat_gpt_handoff(
+    router: Router,
+    scopes: &Arc<Vec<String>>,
+    node: &Arc<NodeCalls>,
+) -> Router {
+    let (scopes, node) = (scopes.clone(), node.clone());
     router.stream(
         PROVIDER_CHATGPT_HANDOFF_SUBSCRIBE,
         move |payload, _| match require_scope(&scopes, "providers:manage") {
-            Ok(()) => crate::provider_chatgpt_handoff_subscribe::subscribe(&payload),
+            Ok(()) => {
+                crate::provider_chatgpt_handoff_subscribe::subscribe(&payload, node.answers_here())
+            }
             Err(failure) => stream::once(async { Err(failure) }).boxed(),
         },
     )
@@ -2935,10 +2936,12 @@ fn with_environment_tools(
         .boxed()
     });
     let preview_scopes = scopes.clone();
-    let (git, db) = (state.git.clone(), state.db.clone());
+    let git = state.git.clone();
+    let bounds = ClientBounds::of(state);
+    let write_bounds = bounds.clone();
     let (vcs, previews) = (state.vcs.clone(), state.diff_previews.clone());
     router = router.unary(GET_DIFF_PREVIEW, move |payload, _| {
-        let (scopes, git, db) = (preview_scopes.clone(), git.clone(), db.clone());
+        let (scopes, git, bounds) = (preview_scopes.clone(), git.clone(), bounds.clone());
         let (vcs, previews) = (vcs.clone(), previews.clone());
         async move {
             require_scope(&scopes, "filesystem:read")?;
@@ -2946,15 +2949,7 @@ fn with_environment_tools(
                 return Err(hand_back_because(HandBack::NoGit));
             };
             let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
-            let in_project = tokio::task::spawn_blocking(move || {
-                db.read(|connection| crate::workspace::is_in_project(connection, &cwd))
-            })
-            .await
-            .ok()
-            .flatten();
-            if in_project != Some(true) {
-                return Err(hand_back_because(HandBack::NotInProject));
-            }
+            bounds.review(DIFF_PREVIEW, &cwd).await?;
             crate::vcs_status::review_diff_preview::answer(
                 git,
                 vcs.status_caches(),
@@ -2962,7 +2957,7 @@ fn with_environment_tools(
                 &payload,
             )
             .await
-            .ok_or_else(unsupported)
+            .ok_or_else(|| bounds.unread(DIFF_PREVIEW, &cwd))
         }
         .boxed()
     });
@@ -2983,22 +2978,18 @@ fn with_environment_tools(
         }
         .boxed()
     });
-    let (write_scopes, write_db) = (scopes.clone(), state.db.clone());
+    let write_scopes = scopes.clone();
     let write_vcs = state.vcs.clone();
     router = router.unary(PROJECTS_WRITE_FILE, move |payload, _| {
-        let (scopes, db) = (write_scopes.clone(), write_db.clone());
+        let (scopes, bounds) = (write_scopes.clone(), write_bounds.clone());
         let vcs = write_vcs.clone();
         async move {
             require_scope(&scopes, "filesystem:write")?;
             let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
-            let workspace = cwd.clone();
+            bounds.write(&payload).await?;
             let written = tokio::task::spawn_blocking(move || {
-                if db.read(|connection| crate::workspace::is_in_project(connection, &workspace))
-                    != Some(true)
-                {
-                    return Err(hand_back_because(HandBack::NotInProject));
-                }
-                crate::projects_write_file::write(&payload).ok_or_else(unsupported)
+                crate::projects_write_file::write(&payload)
+                    .map_err(|failure| bounds.unwritten(&payload, failure))
             })
             .await
             .map_err(|join| Failure::Die(json!(join.to_string())))??;
@@ -3635,7 +3626,7 @@ mod tests {
     #[tokio::test]
     async fn a_chat_gpt_handoff_needs_the_scope_that_manages_providers() {
         let scopes = Arc::new(vec!["orchestration:operate".to_owned()]);
-        let router = with_chat_gpt_handoff(Router::new(), &scopes);
+        let router = with_chat_gpt_handoff(Router::new(), &scopes, &Arc::default());
         let mut session = Session::new(Arc::new(router), Vec::new());
         session.handle_value(&json!({
             "_tag": "Request", "id": "1", "tag": PROVIDER_CHATGPT_HANDOFF_SUBSCRIBE, "headers": [],
@@ -4587,8 +4578,8 @@ mod tests {
     #[test]
     fn recognizes_a_hand_back() {
         let id = RequestId::String("7".into());
-        let Err(Failure::Die(defect)) = read_file_json(ReadFile::Defer) else {
-            panic!("a deferred read fails with a defect");
+        let Failure::Die(defect) = hand_back_because(HandBack::Io) else {
+            panic!("a hand-back is a defect");
         };
         let handed_back = FromServer::Exit {
             request_id: id.clone(),

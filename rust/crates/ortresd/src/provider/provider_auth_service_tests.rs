@@ -781,6 +781,45 @@ async fn stops_sessions_sharing_credentials_and_invalidates_their_processes_befo
 }
 
 #[tokio::test]
+async fn counts_the_stops_of_every_instance_that_shares_the_credentials() {
+    let made = make_harness(HarnessInput {
+        shared_credentials: true,
+        ..Default::default()
+    });
+    let stops = || {
+        [INSTANCE_ID, OTHER_INSTANCE_ID, UNSUPPORTED_INSTANCE_ID]
+            .map(|instance_id| made.service.session_stops(instance_id))
+    };
+    assert_eq!(stops(), [0, 0, 0]);
+    within(made.logout()).await.unwrap().unwrap();
+    assert_eq!(stops(), [1, 1, 0]);
+    // A session that starts meanwhile may be missed by a stop that fails, too.
+    made.world.shell_error.store(true, Ordering::SeqCst);
+    within(made.logout()).await.unwrap().unwrap_err();
+    assert_eq!(stops(), [2, 2, 0]);
+}
+
+#[tokio::test]
+async fn stops_nothing_before_the_sessions_run_here() {
+    let mut made = make_harness(HarnessInput::default());
+    session_threads(&made.world, &[("running", "ready", INSTANCE_ID)]);
+    made.service = make_auth_service_before_sessions(Arc::new(Instances(Arc::clone(&made.world))));
+    within(made.logout()).await.unwrap().unwrap();
+    assert_eq!(made.world.actions(), ["close-gate", "native-logout"]);
+    assert_eq!(made.service.session_stops(INSTANCE_ID), 1);
+
+    let run_sessions = || {
+        let projections = Arc::new(Projections(Arc::clone(&made.world)));
+        let sessions = Arc::new(Sessions(Arc::clone(&made.world)));
+        made.service.run_sessions(projections, sessions)
+    };
+    assert!(run_sessions());
+    assert!(!run_sessions());
+    within(made.logout()).await.unwrap().unwrap();
+    assert!(!made.world.has_sessions("running"));
+}
+
+#[tokio::test]
 async fn rejects_overlapping_changes_to_a_shared_sign_in() {
     let made = make_harness(HarnessInput {
         shared_credentials: true,

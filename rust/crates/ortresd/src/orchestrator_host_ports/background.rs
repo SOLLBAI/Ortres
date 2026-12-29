@@ -38,7 +38,7 @@ use crate::pull_request::pull_request_service::live::background::read_of_node;
 use crate::vcs_branch::VcsState;
 use crate::vcs_write::refresh_status_after_removal;
 
-const BRANCH_PULL_REQUEST: &str = "orchestrationBranchPullRequest";
+pub const BRANCH_PULL_REQUEST: &str = "orchestrationBranchPullRequest";
 const INVALIDATE_STATUS: &str = "invalidateStatus";
 const INVALIDATE_TIMEOUT: Duration = Duration::from_secs(10);
 
