@@ -787,6 +787,11 @@ mod tests {
                 Vec::new(),
                 HashMap::new,
             )),
+            credentials: ThreadCredentials::new(
+                Arc::new(|| ready(None).boxed()),
+                Arc::new(|_| ready(None).boxed()),
+                Arc::new(Vec::new),
+            ),
             ports: Host::new("linux").discover().0,
             should_run_scope_work: Arc::new(|_| ready(false).boxed()),
             mcp_sessions: server_mcp_provider_sessions::make(),

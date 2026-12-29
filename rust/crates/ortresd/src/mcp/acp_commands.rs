@@ -148,10 +148,6 @@ impl EventData {
     }
 }
 
-fn parse(text: &str) -> Result<Value, String> {
-    serde_json::from_str(text).map_err(|error| error.to_string())
-}
-
 /// `responsePayloads`: the messages of an answer, as they arrive.
 struct Payloads {
     /// `None` once it is read to its end.

@@ -121,7 +121,7 @@ fn plan(bound: &Bound, args: &[String]) -> Result<Plan, String> {
             return Err(DEVICE_CLAIMS.to_owned());
         }
         let skip = refused.unwrap_or_default();
-        for pair in bound.args.chunks_exact(2) {
+        for pair in bound.args.as_chunks::<2>().0 {
             let is_given = options
                 .iter()
                 .any(|arg| *arg == pair[0] || inline(arg, &pair[0]).is_some());

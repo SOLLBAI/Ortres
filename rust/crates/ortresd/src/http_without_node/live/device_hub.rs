@@ -98,13 +98,14 @@ const SCREENSHOTS: [&str; 2] = [
 
 type Search = Vec<(String, String)>;
 type Routed = Result<Option<HubUpstream>, Box<dyn Error + Send + Sync>>;
+type Route = dyn Fn(String, Search) -> BoxFuture<'static, Routed> + Send + Sync;
 
 /// A host whose hub runs.
 pub(super) struct Hub {
     pub host_id: String,
     pub endpoint: DeviceHubEndpoint,
     /// Where a host with several upstreams sends a request itself.
-    pub upstream: Option<Arc<dyn Fn(String, Search) -> BoxFuture<'static, Routed> + Send + Sync>>,
+    pub upstream: Option<Arc<Route>>,
 }
 
 pub(super) trait Hosts: Send + Sync {

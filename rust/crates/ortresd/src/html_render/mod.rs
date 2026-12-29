@@ -413,6 +413,8 @@ impl HtmlRender {
         }
     }
 
+    // One preview at a time, so the size of its error does not matter.
+    #[allow(clippy::result_large_err)]
     pub async fn preview(
         &self,
         source: HtmlRenderSource,

@@ -134,7 +134,8 @@ impl Machine {
     }
 
     async fn sessions(&self) -> Value {
-        let listed = self.run(&invocation(&["auth", "session", "list", "--json"]));
+        let list = invocation(&["auth", "session", "list", "--json"]);
+        let listed = self.run(&list);
         serde_json::from_str(&listed.await.unwrap()).unwrap()
     }
 
@@ -241,7 +242,8 @@ async fn revokes_through_the_server_that_runs() {
     let (stub, port) = Stub::start(StatusCode::OK, r#"{"revoked":true}"#).await;
     machine.record_server(&format!("http://127.0.0.1:{port}"));
 
-    let revoked = machine.run(&invocation(&["auth", "pairing", "revoke", "one"]));
+    let revoke = invocation(&["auth", "pairing", "revoke", "one"]);
+    let revoked = machine.run(&revoke);
     assert_eq!(revoked.await.unwrap(), "Revoked pairing credential one.\n");
     let asked = stub.asked.lock().unwrap().clone();
     let [(route, secret, body)] = &asked[..] else {
@@ -282,7 +284,8 @@ async fn says_what_a_server_answered() {
         } else {
             expected
         };
-        let failed = machine.run(&invocation(&["project", "remove", "app"]));
+        let remove = invocation(&["project", "remove", "app"]);
+        let failed = machine.run(&remove);
         assert_eq!(failed.await, Err(Failure(expected)));
     }
 }
