@@ -55,7 +55,17 @@ impl Host {
 
     /// The `t3` command as this install is run.
     pub fn command(&self, subcommand: &str, args: &[&str]) -> String {
-        let process = self.process();
+        let mut process = self.process();
+        if process
+            .arguments
+            .iter()
+            .skip(1)
+            .any(|argument| argument == without_node::ARGUMENT)
+        {
+            // In the server without Node this binary is not an installed `t3`; Node's CLI names
+            // the `t3` command in hints.
+            process.is_executable = false;
+        }
         let found = resolve_host_cli_command(&process, subcommand, args);
         // By its own path this program runs a command only behind the option, unless it is `t3`.
         let is_own = found.launcher && found.command.contains(&process.executable_path);

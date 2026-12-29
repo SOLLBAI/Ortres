@@ -862,9 +862,8 @@ export function createNormalizer(replacements) {
   const normalizeString = (value) => {
     let text = maskPaths(value);
     text = text.replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g, "<TIME>");
-    text = text.replace(
-      /(?<![0-9a-f])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![0-9a-f])/gi,
-      (match) => intern("ID", match.toLowerCase()),
+    text = text.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, (match) =>
+      intern("ID", match.toLowerCase()),
     );
     return text;
   };

@@ -104,7 +104,7 @@ const thread = {
 
       const listed = await t3.json(["thread", "list", "--json"], inFolder);
       expectEqual(
-        listed.threads.map(({ threadId }) => threadId).toSorted(),
+        listed.map(({ threadId }) => threadId).toSorted(),
         [first.threadId, waiting].toSorted(),
         "The threads that t3 thread list shows",
       );
