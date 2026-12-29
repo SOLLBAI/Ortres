@@ -957,7 +957,11 @@ async fn card_numbers_are_promised_by_one_process_only() {
     ] {
         harness.goes_to_node(tool, params).await;
     }
-    assert!(lock(&harness.promised).is_empty());
+    assert!(
+        lock(&harness.promised)
+            .values()
+            .all(PromisedCards::is_empty)
+    );
 }
 
 #[test]
