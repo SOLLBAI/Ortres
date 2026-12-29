@@ -10,6 +10,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -23,6 +24,7 @@ import * as OrtresdProviderInstances from "./OrtresdProviderInstances.ts";
 const replay = ProviderInstanceId.make("replay");
 const codex = ProviderInstanceId.make("codex");
 const cursor = ProviderInstanceId.make("cursor");
+const noname = ProviderInstanceId.make("noname");
 
 interface Sent {
   readonly revision: number;
@@ -71,10 +73,84 @@ const setup = Effect.gen(function* () {
       },
     } as unknown as ProviderInstance;
   };
+  const antigravityLog: Array<string> = [];
   let instances = [
-    instance(replay, "acpRegistry"),
+    {
+      ...instance(replay, "acpRegistry"),
+      antigravitySessions: {
+        defaultChatModel: Effect.succeed("gemini-3-pro"),
+        started: (_started: unknown, cwd: string) =>
+          Effect.sync(() => {
+            antigravityLog.push(`started:${cwd}`);
+          }),
+        configOptionsUpdated: (configOptions: ReadonlyArray<unknown>) =>
+          Effect.sync(() => {
+            antigravityLog.push(`config:${configOptions.length}`);
+          }),
+        availableCommandsUpdated: (commands: ReadonlyArray<unknown>, cwd: string) =>
+          Effect.sync(() => {
+            antigravityLog.push(`commands:${cwd}:${commands.length}`);
+          }),
+        authRequired: Effect.sync(() => {
+          antigravityLog.push("auth");
+        }),
+        installation: (binaryPath?: string) =>
+          Effect.succeed({
+            state: { phase: "idle" },
+            resolved: {
+              _tag: "executable",
+              executable: {
+                executablePath: "/opt/antigravity",
+                source: "managed",
+                version: "1.2.3",
+                managedVersionDirectory: "/opt/versions/1.2.3",
+              },
+            },
+            compatibility: undefined,
+            binaryPath,
+          }),
+        authState: Effect.succeed({ phase: "idle" }),
+        waitForAuthIdle: Effect.sync(() => {
+          antigravityLog.push("idle");
+        }),
+        modelCatalog: Effect.succeed({
+          models: [
+            {
+              slug: "gemini-3-pro",
+              name: "Gemini 3 Pro",
+              status: "current",
+              capabilities: null,
+              adapter: null,
+              profileAdapter: null,
+            },
+          ],
+          defaultChatModel: "gemini-3-pro",
+        }),
+        refreshModelCatalog: Effect.sync(() => {
+          antigravityLog.push("refresh");
+        }),
+        snapshot: Effect.succeed({ slashCommands: [{ name: "goal" }] }),
+      },
+    },
     instance(codex, "codex"),
-    instance(cursor, "cursor"),
+    {
+      ...instance(cursor, "cursor"),
+      cursorSessions: {
+        catalog: () => ({ models: [{ slug: "auto" }], sdkModels: [{ id: "auto" }] }),
+        apiKey: Effect.suspend(() =>
+          changing
+            ? Effect.fail(
+                new ProviderSetupError({
+                  instanceId: cursor,
+                  operation: "credentials",
+                  detail: "Sign in with Cursor.",
+                }),
+              )
+            : Effect.succeed("scenario-key"),
+        ),
+      },
+    },
+    instance(noname, "noname"),
   ];
   // Unlike the instance's own snapshot, it keeps the models of the last start.
   let shown: ReadonlyArray<ServerProvider> = [
@@ -117,6 +193,7 @@ const setup = Effect.gen(function* () {
   return {
     services,
     sent,
+    antigravityLog,
     changeStatus: PubSub.publish(
       statusChanges,
       snapshotOf(replay, ProviderDriverKind.make("acpRegistry")),
@@ -148,11 +225,16 @@ describe("OrtresdProviderInstances", () => {
         [
           { instanceId: "replay", driver: "acpRegistry", config: { a: 1 } },
           { instanceId: "codex", driver: "codex", config: { a: 1 } },
-          { instanceId: "cursor", driver: "cursor", config: undefined },
+          { instanceId: "cursor", driver: "cursor", config: { a: 1 } },
+          { instanceId: "noname", driver: "noname", config: undefined },
         ],
       );
       // ortresd gets no secret that it has no use for.
-      assert.notInclude(JSON.stringify(first.instances[2]), "launch-value");
+      assert.notInclude(JSON.stringify(first.instances[3]), "launch-value");
+      assert.deepStrictEqual(first.instances[2]!.cursorCatalog, {
+        models: [{ slug: "auto" }],
+        sdkModels: [{ id: "auto" }],
+      });
       assert.deepStrictEqual(
         first.providers.map(({ models }) => models.map(({ slug }) => slug)),
         [["multi-turn"]],
@@ -162,10 +244,10 @@ describe("OrtresdProviderInstances", () => {
       assert.isAbove(second.revision, first.revision);
       yield* remove(codex);
       let latest = yield* Queue.take(sent);
-      while (latest.instances.length > 2) latest = yield* Queue.take(sent);
+      while (latest.instances.length > 3) latest = yield* Queue.take(sent);
       assert.deepStrictEqual(
         latest.instances.map(({ instanceId }) => instanceId),
-        ["replay", "cursor"],
+        ["replay", "cursor", "noname"],
       );
       yield* Effect.yieldNow;
       yield* changeStatus;
@@ -180,10 +262,18 @@ describe("OrtresdProviderInstances", () => {
   it.effect("answers what ortresd asks before a session and a turn", () =>
     Effect.gen(function* () {
       const { services, startSignIn } = yield* setup;
-      const handlers = yield* OrtresdProviderInstances.makeHandlers.pipe(Effect.provide(services));
+      const handlers = yield* OrtresdProviderInstances.makeHandlers.pipe(
+        Effect.provide(services),
+        Effect.provide(Path.layer),
+      );
       const signIn = handlers.orchestrationSignInChanging({ instanceId: replay });
       assert.deepStrictEqual(yield* signIn, { changing: false, stops: 3 });
+      const key = handlers.orchestrationCursorKey({ instanceId: cursor });
+      assert.deepStrictEqual(yield* key, { apiKey: "scenario-key" });
       yield* startSignIn;
+      assert.deepStrictEqual(yield* key, { refused: "Sign in with Cursor." });
+      const worker = yield* handlers.orchestrationSdkWorker({ worker: "cursor" });
+      assert.strictEqual(worker.args.at(-1), "__cursor-sdk-worker");
       assert.deepStrictEqual(yield* signIn, { changing: true, stops: 3 });
       const gone = yield* Effect.exit(
         handlers.orchestrationSignInChanging({ instanceId: "removed" }),
@@ -203,6 +293,119 @@ describe("OrtresdProviderInstances", () => {
 
       const refreshed = yield* handlers.orchestrationProviderRefresh({ instanceId: replay });
       assert.strictEqual((refreshed as { version: string }).version, "2.0.0");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("forwards Antigravity session hooks to the instance", () =>
+    Effect.gen(function* () {
+      const { services, antigravityLog, startSignIn } = yield* setup;
+      const handlers = yield* OrtresdProviderInstances.makeHandlers.pipe(
+        Effect.provide(services),
+        Effect.provide(Path.layer),
+      );
+      assert.deepStrictEqual(
+        yield* handlers.orchestrationAntigravity({ instanceId: replay, op: "defaultModel" }),
+        { defaultChatModel: "gemini-3-pro" },
+      );
+      assert.deepStrictEqual(
+        yield* handlers.orchestrationAntigravity({
+          instanceId: replay,
+          op: "started",
+          cwd: "/work",
+          started: { sessionId: "session-1" },
+        }),
+        null,
+      );
+      assert.deepStrictEqual(
+        yield* handlers.orchestrationAntigravity({
+          instanceId: replay,
+          op: "configOptions",
+          configOptions: [{ id: "model" }],
+        }),
+        null,
+      );
+      assert.deepStrictEqual(
+        yield* handlers.orchestrationAntigravity({
+          instanceId: replay,
+          op: "availableCommands",
+          cwd: "/work",
+          commands: [{ name: "goal" }, { name: "compact" }],
+        }),
+        null,
+      );
+      assert.deepStrictEqual(
+        yield* handlers.orchestrationAntigravity({ instanceId: replay, op: "authRequired" }),
+        null,
+      );
+      assert.deepStrictEqual(
+        yield* handlers.orchestrationAntigravity({
+          instanceId: replay,
+          op: "installation",
+          binaryPath: "/custom/antigravity",
+        }),
+        {
+          state: { phase: "idle" },
+          resolved: {
+            _tag: "executable",
+            executable: {
+              executablePath: "/opt/antigravity",
+              source: "managed",
+              version: "1.2.3",
+              managedVersionDirectory: "/opt/versions/1.2.3",
+            },
+          },
+          compatibility: undefined,
+          binaryPath: "/custom/antigravity",
+        },
+      );
+      assert.deepStrictEqual(
+        yield* handlers.orchestrationAntigravity({ instanceId: replay, op: "authState" }),
+        { phase: "idle" },
+      );
+      assert.deepStrictEqual(
+        yield* handlers.orchestrationAntigravity({ instanceId: replay, op: "waitForAuthIdle" }),
+        null,
+      );
+      assert.deepStrictEqual(
+        yield* handlers.orchestrationAntigravity({ instanceId: replay, op: "modelCatalog" }),
+        {
+          models: [
+            {
+              slug: "gemini-3-pro",
+              name: "Gemini 3 Pro",
+              status: "current",
+              capabilities: null,
+              adapter: null,
+              profileAdapter: null,
+            },
+          ],
+          defaultChatModel: "gemini-3-pro",
+        },
+      );
+      assert.deepStrictEqual(
+        yield* handlers.orchestrationAntigravity({
+          instanceId: replay,
+          op: "refreshModelCatalog",
+        }),
+        null,
+      );
+      assert.deepStrictEqual(
+        yield* handlers.orchestrationAntigravity({ instanceId: replay, op: "snapshot" }),
+        { slashCommands: [{ name: "goal" }] },
+      );
+      assert.deepStrictEqual(antigravityLog, [
+        "started:/work",
+        "config:1",
+        "commands:/work:2",
+        "auth",
+        "idle",
+        "refresh",
+      ]);
+      yield* startSignIn;
+      const gone = yield* Effect.exit(
+        handlers.orchestrationAntigravity({ instanceId: "removed", op: "authRequired" }),
+      );
+      assert.isTrue(Exit.isFailure(gone));
     }).pipe(Effect.scoped),
   );
 

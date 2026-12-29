@@ -109,6 +109,8 @@ const UNBOUNDED_TAGS: ReadonlySet<string> = new Set([
   "providerUpdateFinish",
   // It waits up to two minutes for the first probe.
   "orchestrationClaudeModels",
+  // It may resolve an executable, wait for sign-in to idle or trigger a catalog refresh.
+  "orchestrationAntigravity",
   // It may first install the agent.
   "orchestrationAgentResolve",
   // A user is reading what the page asks for; it ends when its operation closes.
@@ -187,10 +189,13 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "peerLinksEnabled",
   "peerLinkProbeFailure",
   // Opening and closing a session waits for them, and they wait for nothing of ortresd's.
+  "orchestrationAntigravity",
   "orchestrationClaude",
   "orchestrationClaudeModels",
   "orchestrationCodex",
   "orchestrationCredentials",
+  "orchestrationCursorKey",
+  "orchestrationSdkWorker",
   "orchestrationSettings",
   "orchestrationSignInChanging",
   // They wait for ortresd or for an agent.

@@ -807,7 +807,10 @@ async fn close_agents() {
                 // The threads settle before their agents are taken away.
                 workflows::host::WORKFLOWS.close().await;
                 orchestrator_runtime::run::stop().await;
-                acp_registry_host::close_all().await;
+                tokio::join!(
+                    acp_registry_host::close_all(),
+                    orchestrator_runtime::node_cursor::close_all()
+                );
             },
             provider_sign_in::close_all(),
             server_update_provider::close(),

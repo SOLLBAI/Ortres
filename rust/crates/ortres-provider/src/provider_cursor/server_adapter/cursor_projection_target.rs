@@ -53,6 +53,9 @@ use crate::provider_cursor::server_cursor_agent_sdk::{
 use crate::provider_cursor::server_transport_failure::CursorTransportFailure;
 use crate::provider_cursor::server_workspace_mcp_servers::cursor_workspace_mcp_servers;
 use crate::provider_failure::{encode_uri_component, turn_item_from_provider_item};
+use crate::runtime_instructions::{
+    t3_code_device_tool_instructions, t3_code_orchestration_instructions,
+};
 use crate::server_commands::ServerProviderSkill;
 use crate::server_mcp_provider_sessions::McpProviderSessions;
 use crate::server_notification::{
@@ -402,6 +405,36 @@ pub struct T3OrchestrationPromptInput<'a> {
 /// #1143).
 pub type T3OrchestrationPromptFn =
     Arc<dyn Fn(&T3OrchestrationPromptInput<'_>) -> String + Send + Sync>;
+
+/// `t3OrchestrationPrompt` (`orchestrationInstructions.ts`).
+pub fn t3_orchestration_prompt(input: &T3OrchestrationPromptInput<'_>) -> String {
+    if !input.has_t3_mcp {
+        return input.prompt.to_owned();
+    }
+    let orchestration = t3_code_orchestration_instructions();
+    let device = t3_code_device_tool_instructions();
+    let mut parts = Vec::new();
+    if !input.orchestration_delivered {
+        parts.push(orchestration);
+        if input.has_device_tools {
+            parts.push(device);
+        }
+    } else if input.has_device_tools && !input.device_instructions_delivered {
+        parts.push(device);
+    }
+    if !input.provider_instructions_delivered {
+        parts.push(input.provider_instructions.to_owned());
+    }
+    if parts.is_empty() {
+        return input.prompt.to_owned();
+    }
+    let instructions: Vec<&str> = parts.iter().map(|part| part.trim()).collect();
+    format!(
+        "<t3_code_orchestration_instructions>{}</t3_code_orchestration_instructions>\n\n<user_request>\n{}\n</user_request>",
+        instructions.join("\n\n"),
+        input.prompt
+    )
+}
 
 /// `cursorWorkspaceMcpServers`, given the cwd, the environment and `includeProject`.
 pub type CursorWorkspaceMcpServersFn = Arc<

@@ -22,6 +22,7 @@ import {
 import { liveFlows } from "./live-flows.mjs";
 import { mcpFlow } from "./mcp-flow.mjs";
 import { projectDoorsFlow } from "./project-doors-flow.mjs";
+import { providerFlows } from "./provider-flows.mjs";
 import { scheduledFlow } from "./scheduled-flow.mjs";
 import { desktopUpdateFlow, serviceUpdateFlow } from "./self-update-flow.mjs";
 import { threadFlows } from "./thread-flows.mjs";
@@ -34,6 +35,7 @@ const flows = [
   ...codexFlows,
   claudeFlow,
   ...claudeDailyFlows,
+  ...providerFlows,
   acpImportFlow,
   projectDoorsFlow,
   mcpFlow,

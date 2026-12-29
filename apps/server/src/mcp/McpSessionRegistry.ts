@@ -17,6 +17,7 @@ import * as NetAddress from "effect/net/NetAddress";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
+import type * as InferenceGateway from "@ortres/provider-core/server/inferenceGateway";
 import * as McpProviderSession from "@ortres/provider-core/server/mcpSession";
 
 export interface McpCredentialRequest {
@@ -71,7 +72,7 @@ export interface McpSessionRegistryShape {
   /** See `InferenceGatewayAccess.attributeSessions`. */
   readonly attributeHarnessSessions: (
     providerInstanceId: ProviderInstanceId,
-    threadOf: (harnessSessionId: string) => ThreadId | undefined,
+    threadOf: InferenceGateway.HarnessSessionThread,
   ) => Effect.Effect<void, never, Scope.Scope>;
   /** Only the instance's own harness answers, so a session id never crosses instances. */
   readonly harnessSessionThread: (
@@ -325,10 +326,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
     return { serverId, baseUrl: gatewayBaseUrl(serverId), token: minted.rawToken };
   });
 
-  const harnessSessions = new Map<
-    ProviderInstanceId,
-    Set<(harnessSessionId: string) => ThreadId | undefined>
-  >();
+  const harnessSessions = new Map<ProviderInstanceId, Set<InferenceGateway.HarnessSessionThread>>();
   const attributeHarnessSessions: McpSessionRegistryShape["attributeHarnessSessions"] = (
     providerInstanceId,
     threadOf,
@@ -346,17 +344,16 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           if (held?.size === 0) harnessSessions.delete(providerInstanceId);
         }),
     );
-  const harnessSessionThread: McpSessionRegistryShape["harnessSessionThread"] = (
-    providerInstanceId,
-    harnessSessionId,
-  ) =>
-    Effect.sync(() => {
-      for (const threadOf of harnessSessions.get(providerInstanceId) ?? []) {
-        const threadId = threadOf(harnessSessionId);
-        if (threadId !== undefined) return threadId;
-      }
-      return undefined;
-    });
+  const harnessSessionThread: McpSessionRegistryShape["harnessSessionThread"] = Effect.fn(
+    "McpSessionRegistry.harnessSessionThread",
+  )(function* (providerInstanceId, harnessSessionId) {
+    for (const threadOf of [...(harnessSessions.get(providerInstanceId) ?? [])]) {
+      const found = threadOf(harnessSessionId);
+      const threadId = Effect.isEffect(found) ? yield* found : found;
+      if (threadId !== undefined) return threadId;
+    }
+    return undefined;
+  });
 
   const touch: McpSessionRegistryShape["touch"] = Effect.fn("McpSessionRegistry.touch")(
     function* (threadId) {

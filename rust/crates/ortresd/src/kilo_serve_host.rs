@@ -39,10 +39,10 @@ use ortres_provider::provider_opencode::server_open_code_server_ledger::{self, M
 use ortres_provider::provider_opencode::server_open_code_server_owner::{
     OpenCodeServerOwner, OpenCodeServerOwnerInput, PrepareEnvironment,
 };
-use ortres_provider::server_acp_session_runtime::spawn::AcpProcessWatch;
+use ortres_provider::server_acp_session_runtime::spawn::{AcpProcessHost, AcpProcessWatch};
 use ortres_provider::server_mcp_provider_sessions::McpProviderSessions;
 use ortres_provider::settings::AcpRegistrySettings;
-use ortres_shared::agent_scope::AgentScope;
+use ortres_shared::agent_scope::AgentScopeShape;
 use ortres_shared::host_process::{RepairedEnvironment, repaired_environment};
 use serde_json::Value;
 use tokio::sync::OnceCell;
@@ -56,6 +56,7 @@ pub struct KiloProcess {
     pub spawner: Arc<dyn ChildProcessSpawner>,
     /// Told of each process's pid, so that a killed ortresd leaves none behind.
     pub watch: Option<AcpProcessWatch>,
+    pub agent_scope: Arc<dyn AgentScopeShape>,
     pub platform: String,
     pub home_directory: String,
     pub environment: HashMap<String, String>,
@@ -64,20 +65,39 @@ pub struct KiloProcess {
 }
 
 impl KiloProcess {
-    pub fn live(
-        watch: Option<AcpProcessWatch>,
-        platform: String,
-        home_directory: String,
-        environment: HashMap<String, String>,
-    ) -> Self {
+    pub fn live(process: &AcpProcessHost) -> Self {
         Self {
             spawner: Arc::new(HostChildProcessSpawner),
-            watch,
-            platform,
-            home_directory,
-            environment,
+            watch: process.process_watch.clone(),
+            agent_scope: Arc::clone(&process.agent_scope),
+            platform: process.platform.clone(),
+            home_directory: process.home_directory.clone(),
+            environment: process.environment.clone(),
             repaired: repaired_environment(),
         }
+    }
+
+    /// OpenCode over these processes. `state_dir` keeps the record of its servers.
+    pub(crate) async fn runtime(&self, state_dir: String) -> Arc<OpenCodeRuntime> {
+        let ledger = server_open_code_server_ledger::layer(&MakeInput {
+            state_dir,
+            owner_pid: None,
+        })
+        .await;
+        let spawner: Arc<dyn ChildProcessSpawner> = match &self.watch {
+            Some(watch) => Arc::new(Watched {
+                spawner: Arc::clone(&self.spawner),
+                watch: Arc::clone(watch),
+            }),
+            None => Arc::clone(&self.spawner),
+        };
+        Arc::new(squashed::layer(
+            spawner,
+            ledger,
+            Arc::clone(&self.agent_scope),
+            host_resolve_spawn_command(),
+            Arc::new(|config| create_opencode_client(&config)),
+        ))
     }
 }
 
@@ -198,6 +218,16 @@ fn post_json() -> PostJsonFn {
     })
 }
 
+type OpenCodeLogger =
+    Arc<dyn Fn(Value, String) -> BoxFuture<'static, Result<(), String>> + Send + Sync>;
+
+pub(crate) fn open_code_logger(write: NativeEventWrite) -> OpenCodeLogger {
+    Arc::new(move |event, thread_id| {
+        let written = write(event, thread_id);
+        async move { written.await.map_err(|error| error.to_string()) }.boxed()
+    })
+}
+
 /// What the ACP Registry host shares with these adapters.
 pub struct KiloServeHostInput {
     pub paths: ProviderHostPaths,
@@ -231,7 +261,18 @@ async fn close(owners: Vec<Weak<OpenCodeServerOwner>>) {
     join_all(owners.iter().map(|owner| owner.close_owner())).await;
 }
 
-/// Stops every `kilo serve` of this process. Call it after their sessions have ended.
+fn remember(owners: &Mutex<Vec<Weak<OpenCodeServerOwner>>>, owner: &Arc<OpenCodeServerOwner>) {
+    let mut owners = lock(owners);
+    owners.retain(|owner| owner.strong_count() > 0);
+    owners.push(Arc::downgrade(owner));
+}
+
+/// Has `close_all` stop the servers of `owner`.
+pub(crate) fn close_at_exit(owner: &Arc<OpenCodeServerOwner>) {
+    remember(&OWNERS, owner);
+}
+
+/// Stops every OpenCode and `kilo serve` server of this process. Call it after their sessions have ended.
 pub async fn close_all() {
     let owners = lock(&OWNERS).clone();
     close(owners).await;
@@ -281,30 +322,9 @@ impl KiloServeHost {
     }
 
     async fn runtime(&self) -> Arc<OpenCodeRuntime> {
-        let process = &self.input.process;
         let state_dir = self.input.paths.state_dir.clone();
         self.runtime
-            .get_or_init(|| async {
-                let ledger = server_open_code_server_ledger::layer(&MakeInput {
-                    state_dir,
-                    owner_pid: None,
-                })
-                .await;
-                let spawner: Arc<dyn ChildProcessSpawner> = match &process.watch {
-                    Some(watch) => Arc::new(Watched {
-                        spawner: Arc::clone(&process.spawner),
-                        watch: Arc::clone(watch),
-                    }),
-                    None => Arc::clone(&process.spawner),
-                };
-                Arc::new(squashed::layer(
-                    spawner,
-                    ledger,
-                    Arc::new(AgentScope),
-                    host_resolve_spawn_command(),
-                    Arc::new(|config| create_opencode_client(&config)),
-                ))
-            })
+            .get_or_init(|| self.input.process.runtime(state_dir))
             .await
             .clone()
     }
@@ -369,20 +389,8 @@ impl KiloServeHost {
                 verify: None,
             },
         ));
-        for owners in [&self.owners, &OWNERS] {
-            let mut owners = lock(owners);
-            owners.retain(|owner| owner.strong_count() > 0);
-            owners.push(Arc::downgrade(&owner));
-        }
-        let native_event_logger = self.input.native_events.clone().map(|write| {
-            let logger: Arc<
-                dyn Fn(Value, String) -> BoxFuture<'static, Result<(), String>> + Send + Sync,
-            > = Arc::new(move |event, thread_id| {
-                let written = write(event, thread_id);
-                async move { written.await.map_err(|error| error.to_string()) }.boxed()
-            });
-            logger
-        });
+        remember(&self.owners, &owner);
+        close_at_exit(&owner);
         let services = OpenCodeAdapterV2DriverServices {
             runtime,
             id_allocator: Arc::new(self.input.id_allocator.clone()),
@@ -392,7 +400,7 @@ impl KiloServeHost {
             log_warning: Arc::new(|message, annotations| {
                 tracing::warn!(%annotations, "{message}");
             }),
-            native_event_logger,
+            native_event_logger: self.input.native_events.clone().map(open_code_logger),
             gateway_access: None,
             server_owner: Some(owner),
             host_environment: process.environment.clone(),
