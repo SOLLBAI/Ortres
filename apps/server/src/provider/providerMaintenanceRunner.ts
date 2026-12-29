@@ -58,6 +58,12 @@ export interface ProviderMaintenanceCommandResult {
   readonly stderrTruncated: boolean;
 }
 
+/** Runs an update's program in place of this process. */
+export type RunProviderMaintenanceCommand = (
+  update: ProviderMaintenanceCommandAction,
+  onProgress: (line: string) => Effect.Effect<void>,
+) => Effect.Effect<ProviderMaintenanceCommandResult, Error>;
+
 export interface ProviderMaintenanceRunnerShape {
   readonly updateProvider: (
     target:
@@ -67,6 +73,7 @@ export interface ProviderMaintenanceRunnerShape {
           readonly instanceId?: ProviderInstanceId | undefined;
           readonly targetVersion?: string | undefined;
         },
+    options?: { readonly runCommand?: RunProviderMaintenanceCommand | undefined },
   ) => Effect.Effect<ServerProviderUpdatedPayload, ServerProviderUpdateError>;
 }
 
@@ -406,7 +413,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
 
   const updateProvider: ProviderMaintenanceRunnerShape["updateProvider"] = Effect.fn(
     "ProviderMaintenanceRunner.updateProvider",
-  )(function* (target) {
+  )(function* (target, options) {
     const provider = typeof target === "string" ? target : target.provider;
     const instanceId =
       typeof target === "string"
@@ -636,7 +643,9 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
             const result = yield* installationGate.update(
               sharingInstances,
               setRunningMessage(`Running ${describeCommand(command)}`).pipe(
-                Effect.andThen(runMaintenanceCommand(command, setRunningMessage)),
+                Effect.andThen(
+                  (options?.runCommand ?? runMaintenanceCommand)(command, setRunningMessage),
+                ),
               ),
             );
             const finishedAt = yield* nowIso;
