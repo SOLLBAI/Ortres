@@ -576,7 +576,7 @@ impl AzureDevOpsCli {
         process.timeout_ms = Some(input.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
         process.max_output_bytes = input.max_output_bytes;
         (self.run)(process).await.map_err(|error| {
-            let cause = VcsError::deserialize(&error).unwrap_or_default();
+            let cause = VcsError::read(&error);
             AzureDevOpsCommandFailedError::from_vcs_error(
                 AzureDevOpsCommandContext {
                     operation: "execute".to_string(),
@@ -772,6 +772,7 @@ impl AzureDevOpsCli {
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::process::node_child_process_spawner::to_platform_error;
     use serde_json::json;
     use std::sync::Mutex;
 
@@ -1077,11 +1078,32 @@ mod tests {
     async fn does_not_report_a_missing_working_directory_as_a_missing_cli() {
         let cause = json!({
             "_tag": "VcsProcessSpawnError",
-            "spawn_not_found": true,
-            "spawn_path": "/missing/repo",
-            "spawn_syscall": "chdir",
+            "cause": {
+                "_tag": "PlatformError",
+                "reason": {
+                    "_tag": "NotFound",
+                    "module": "FileSystem",
+                    "method": "access",
+                    "pathOrDescriptor": "/missing/repo",
+                    "syscall": "access",
+                },
+            },
         });
         let error = failure("/missing/repo", cause).await;
+        assert_eq!(error.tag(), "AzureDevOpsCommandFailedError");
+    }
+
+    #[tokio::test]
+    async fn reports_a_missing_cli() {
+        let cause = |reason: &str| {
+            let error = std::io::Error::from(std::io::ErrorKind::NotFound);
+            let mut cause = to_platform_error("spawn", &error, "az", &strings(&["repos", "list"]));
+            cause["reason"]["_tag"] = json!(reason);
+            json!({ "_tag": "VcsProcessSpawnError", "cause": cause })
+        };
+        let error = failure("/repo", cause("NotFound")).await;
+        assert_eq!(error.tag(), "AzureDevOpsCliUnavailableError");
+        let error = failure("/repo", cause("PermissionDenied")).await;
         assert_eq!(error.tag(), "AzureDevOpsCommandFailedError");
     }
 

@@ -1199,10 +1199,12 @@ async fn in_order<A, F: Future<Output = CliOutcome<A>>>(
     reads: Vec<F>,
     concurrency: usize,
 ) -> CliOutcome<Vec<A>> {
-    let numbered = reads
+    // Gathered first: a closure inside the stream hides that the whole is `Send`.
+    let numbered: Vec<_> = reads
         .into_iter()
         .enumerate()
-        .map(|(index, read)| async move { read.await.map(|value| (index, value)) });
+        .map(|(index, read)| async move { read.await.map(|value| (index, value)) })
+        .collect();
     let mut answers: Vec<(usize, A)> = futures::stream::iter(numbered)
         .buffer_unordered(concurrency)
         .try_collect()

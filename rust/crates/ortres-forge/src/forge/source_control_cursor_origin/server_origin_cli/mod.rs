@@ -307,7 +307,7 @@ pub struct OriginApiInput {
     pub body: Option<Value>,
 }
 
-/// One request for the transport: JSON in, `Accept: application/json`.
+/// One request for the transport: JSON in, and `Accept: application/json` with a bearer.
 #[derive(Debug, Clone)]
 pub struct OriginHttpRequest {
     pub method: String,
@@ -333,6 +333,7 @@ pub type OriginHttpClient = Arc<
 
 /// Origin answers from a few hundred milliseconds away, so a new TLS connection doubles a request.
 /// The client's pool holds idle connections until Origin closes them. TLS roots are the client's.
+/// Build it with `redirect::Policy::none()`: Node's Origin client follows none.
 pub fn reqwest_http_client(client: reqwest::Client) -> OriginHttpClient {
     Arc::new(move |request| {
         let client = client.clone();
@@ -348,11 +349,11 @@ async fn send(
     let failed = |error: reqwest::Error| error.without_url().to_string();
     let method = reqwest::Method::from_bytes(request.method.as_bytes())
         .map_err(|error| error.to_string())?;
-    let mut builder = client
-        .request(method, &request.url)
-        .header("accept", "application/json");
+    let mut builder = client.request(method, &request.url);
     if let Some(bearer) = &request.bearer {
-        builder = builder.bearer_auth(bearer.value());
+        builder = builder
+            .bearer_auth(bearer.value())
+            .header("accept", "application/json");
     }
     if let Some(body) = &request.body {
         builder = builder.json(body);

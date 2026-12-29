@@ -28,6 +28,11 @@ restarts never depend on npm cache eviction or a moving tag.
    release activation gates and accept work. A failed or timed-out trial stops and restores the
    snapshot before booting the old version.
 
+The launcher without Node ([trial.rs](../../rust/crates/ortresd/src/service_launcher/trial.rs)) keeps
+the same steps but has no IPC. The trial reports `prepared` in a file, and the durable state file is
+the reply. A trial that sees no commit ends by itself, so it also rolls back under a launcher that
+does not read that file.
+
 ## Client acknowledgement
 
 An accepted update RPC is only pending. Clients correlate the launcher's update ID with the

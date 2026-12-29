@@ -19,11 +19,17 @@ use crate::forge::issue_tracker_vikunja::shared_issue_url::{
     VIKUNJA_KIND, normalize_vikunja_base_url,
 };
 use crate::forge::source_control_core::server_issue_tracker_host::IssueTrackerHost;
+use crate::forge::source_control_github::server_git_hub_rest::{
+    HttpRequest, direct_http_client, fetch_http_client, read_limited_text,
+};
 use crate::server_issue_tracker::{
     BoxFuture, IssueTrackerError, IssueTrackerErrorReason, IssueTrackerKind,
 };
 
 pub const KIND: &str = VIKUNJA_KIND;
+
+/// The error of an answer over the limit.
+const TOO_LARGE: &str = "Vikunja sent a response too large to read.";
 
 const INVALID_BASE_URL: &str =
     "Enter a valid Vikunja server URL (for example https://vikunja.example.com).";
@@ -515,29 +521,28 @@ pub fn reqwest_http() -> VikunjaHttp {
 async fn send(request: VikunjaHttpRequest) -> Result<VikunjaHttpResponse, String> {
     let method = reqwest::Method::from_bytes(request.method.as_bytes())
         .map_err(|error| error.to_string())?;
-    let mut builder = ortres_provider::outbound_client::client().request(method, &request.url);
-    for (name, value) in request.headers {
-        builder = builder.header(name, value);
-    }
-    if let Some(body) = request.body {
-        builder = builder.json(&body);
-    }
-    let response = builder.send().await.map_err(|error| error.to_string())?;
-    let status = response.status().as_u16();
-    let headers = response
-        .headers()
-        .iter()
-        .map(|(name, value)| {
-            (
-                name.as_str().to_string(),
-                value.to_str().unwrap_or("").to_string(),
-            )
-        })
+    let mut headers: Vec<(String, String)> = (request.headers.into_iter())
+        .map(|(name, value)| (name.to_string(), value))
         .collect();
-    let text = response.text().await.map_err(|error| error.to_string());
+    if request.body.is_some() {
+        headers.push(("content-type".to_string(), "application/json".to_string()));
+    }
+    let request = HttpRequest {
+        method,
+        url: request.url,
+        headers,
+        body: request.body.map(|body| body.to_string().into_bytes()),
+    };
+    let response = fetch_http_client(direct_http_client())(request).await?;
+    let status = response.status;
+    let text = match read_limited_text(response.body).await {
+        // The status of a refusal says more than the size of its page.
+        Ok((_, true)) if (200..300).contains(&status) => Err(TOO_LARGE.to_string()),
+        read => read.map(|(text, _)| text),
+    };
     Ok(VikunjaHttpResponse {
         status,
-        headers,
+        headers: response.headers,
         text,
     })
 }
@@ -647,7 +652,11 @@ impl VikunjaApiClient {
             });
         }
         let text = response.text.map_err(|cause| {
-            fail_with_cause(operation, "Vikunja returned an unreadable response.", cause)
+            let detail = match cause.as_str() {
+                TOO_LARGE => TOO_LARGE,
+                _ => "Vikunja returned an unreadable response.",
+            };
+            fail_with_cause(operation, detail, cause)
         })?;
         if !(200..300).contains(&status) {
             let detail = decode_error_message(&text)
@@ -1050,6 +1059,8 @@ mod tests {
 
     use super::*;
     use crate::forge::source_control_core::server_issue_tracker_host::IssueTrackerHostCredentials;
+    use crate::forge::source_control_github::server_git_hub_rest::DEFAULT_MAX_RESPONSE_BYTES;
+    use crate::test_web::{TestWeb, reply, serve};
 
     fn host(token: Option<&'static str>, base_url: Option<&'static str>) -> IssueTrackerHost {
         IssueTrackerHost {
@@ -1095,6 +1106,63 @@ mod tests {
             request.headers[0],
             ("authorization", "Bearer tk".to_string())
         );
+    }
+
+    fn client(web: &TestWeb) -> VikunjaApiClient {
+        VikunjaApiClient::new(web.origin.clone(), "tk".to_string()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_token_stays_on_its_origin_when_an_answer_redirects() {
+        let other = serve(|_| reply(200, &[], "{}")).await;
+        let elsewhere = format!("{}/stolen", other.origin);
+        let web = serve(move |request| match request.path.as_str() {
+            "/api/v1/near" => reply(307, &[("location", "/api/v1/moved")], ""),
+            "/api/v1/away" => reply(307, &[("location", elsewhere.as_str())], ""),
+            _ => reply(200, &[], "{}"),
+        })
+        .await;
+        let body = serde_json::json!({ "title": "t" });
+        for path in ["/near", "/away"] {
+            client(&web)
+                .request_json("PUT", path, None, Some(body.clone()))
+                .await
+                .unwrap();
+        }
+        let sent = web.requests();
+        assert_eq!(sent.len(), 3);
+        assert_eq!(sent[1].path, "/api/v1/moved");
+        assert_eq!(sent[1].headers["authorization"], "Bearer tk");
+        assert_eq!(sent[1].headers["content-type"], "application/json");
+        assert_eq!(sent[1].body, body.to_string());
+        let sent = other.requests();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].method, "PUT");
+        assert!(!sent[0].headers.contains_key("authorization"));
+        assert!(!sent[0].headers.contains_key("referer"));
+    }
+
+    #[tokio::test]
+    async fn an_answer_over_the_limit_is_refused_as_too_large() {
+        let web = serve(|request| {
+            let status = if request.path == "/api/v1/broken" {
+                500
+            } else {
+                200
+            };
+            reply(status, &[], &"x".repeat(DEFAULT_MAX_RESPONSE_BYTES + 1))
+        })
+        .await;
+        let read = async |path: &str| {
+            client(&web)
+                .request_json("GET", path, None, None)
+                .await
+                .unwrap_err()
+        };
+        let error = read("/user").await;
+        assert_eq!(error.detail, "Vikunja sent a response too large to read.");
+        assert_eq!(error.reason, IssueTrackerErrorReason::Failed);
+        assert_eq!(read("/broken").await.detail, "Vikunja returned HTTP 500.");
     }
 
     #[tokio::test]

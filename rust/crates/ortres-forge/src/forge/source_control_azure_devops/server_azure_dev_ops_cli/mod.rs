@@ -18,6 +18,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 type EffectFuture<A, E> = Pin<Box<dyn Future<Output = Result<A, E>> + Send>>;
 type EffectThunk<A, E> = Arc<dyn Fn() -> EffectFuture<A, E> + Send + Sync>;
@@ -265,22 +266,27 @@ impl AzureDevOpsCommandFailedError {
 }
 
 /// `VcsError` (fields this part reads).
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct VcsError {
-    #[serde(rename = "_tag", default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
-    #[serde(
-        rename = "failureKind",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
     pub failure_kind: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spawn_not_found: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spawn_path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spawn_syscall: Option<String>,
+}
+
+impl VcsError {
+    /// What the host's `process.run` failed with. The `PlatformError` of a spawn is in its `cause`.
+    pub fn read(error: &Value) -> Self {
+        let text = |path: &str| error.pointer(path)?.as_str().map(str::to_string);
+        Self {
+            tag: text("/_tag"),
+            failure_kind: text("/failureKind"),
+            spawn_not_found: text("/cause/reason/_tag").map(|tag| tag == "NotFound"),
+            spawn_path: text("/cause/reason/pathOrDescriptor"),
+            spawn_syscall: text("/cause/reason/syscall"),
+        }
+    }
 }
 
 /// `azureDevOpsDecodeErrorFields` (lines 137–142).

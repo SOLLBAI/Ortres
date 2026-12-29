@@ -26,7 +26,7 @@ use super::raw_bitbucket_branching_model_schema::{
 };
 use super::{
     BITBUCKET_API_REQUEST_TIMEOUT, BitbucketApiEnvConfig, BitbucketApiError, BitbucketApiOperation,
-    CONCURRENCY, DEFAULT_MAX_RESPONSE_BYTES, MAX_REDIRECTS, RawBitbucketRepository,
+    CONCURRENCY, DEFAULT_MAX_RESPONSE_BYTES, MAX_REDIRECTS, RawBitbucketRepository, TOO_LARGE,
     bitbucket_serves_host,
 };
 use crate::forge::source_control_bitbucket::server_bitbucket_pull_requests::{
@@ -44,7 +44,7 @@ use crate::forge::source_control_core::shared_definition::http_url::{
     SourceControlHost as SourceControlDefinitionHost, recognize_remote_with,
 };
 use crate::forge::source_control_github::server_git_hub_rest::{
-    HttpClient, HttpRequest, HttpResponse,
+    HttpClient, HttpRequest, HttpResponse, read_limited_text,
 };
 use crate::server_source_control_host::SourceControlHost;
 use crate::server_source_control_provider::{
@@ -175,7 +175,7 @@ pub struct BitbucketApiOptions {
     pub host: Arc<dyn SourceControlHost>,
     /// `definition` of `shared/definition.ts`: the registry's `bitbucket` entry.
     pub definition: Arc<dyn SourceControlDefinitionHost>,
-    /// Must not follow redirects itself: `send` keeps them on the configured Bitbucket.
+    /// Must not follow redirects itself: `follow` keeps them on the configured Bitbucket.
     pub http_client: HttpClient,
     pub limits: Arc<SourceControlRateLimit>,
     /// `Clock.currentTimeMillis`.
@@ -354,7 +354,7 @@ impl BitbucketApi {
     async fn decode_response<T: DeserializeOwned>(
         &self,
         operation: BitbucketApiOperation,
-        mut response: HttpResponse,
+        response: HttpResponse,
     ) -> Result<T, BitbucketApiError> {
         if !(200..300).contains(&response.status) {
             return Err(self.response_error(operation, response).await);
@@ -365,11 +365,12 @@ impl BitbucketApi {
             status,
             cause,
         };
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response.body.next().await {
-            bytes.extend(chunk.map_err(|cause| failed(error_cause(cause)))?);
+        let read = read_limited_text(response.body).await;
+        let (text, truncated) = read.map_err(|cause| failed(error_cause(cause)))?;
+        if truncated {
+            return Err(failed(error_cause(TOO_LARGE)));
         }
-        serde_json::from_slice(&bytes).map_err(|cause| failed(error_cause(cause)))
+        serde_json::from_str(&text).map_err(|cause| failed(error_cause(cause)))
     }
 
     async fn within_timeout<T>(
@@ -419,7 +420,7 @@ impl BitbucketApi {
             body: body.map(|body| body.to_string().into_bytes()),
         };
         let effect = Self::within_timeout(operation, async {
-            let response = self.execute(operation, request).await?;
+            let response = self.follow(operation, request).await?;
             self.decode_response(operation, response).await
         });
         self.throttled(context, &method, effect).await
@@ -658,48 +659,54 @@ impl BitbucketApi {
         (Some(origin) == self.api_origin).then(|| value.to_string())
     }
 
+    /// `trusted_url`, or the refusal to send the credential there.
+    fn trusted(&self, target: &str) -> Result<String, BitbucketApiError> {
+        self.trusted_url(target)
+            .ok_or_else(|| BitbucketApiError::BitbucketUntrustedUrlError {
+                host: origin_of(target).unwrap_or_else(|| "an unreadable url".to_string()),
+            })
+    }
+
     /// Redirects forward auth headers; restrict them to the configured Bitbucket.
+    async fn follow(
+        &self,
+        operation: BitbucketApiOperation,
+        mut request: HttpRequest,
+    ) -> Result<HttpResponse, BitbucketApiError> {
+        for _ in 0..MAX_REDIRECTS {
+            let response = self.execute(operation, request.clone()).await?;
+            let location = response.headers.get("location");
+            let Some(location) = location.filter(|_| (300..400).contains(&response.status)) else {
+                return Ok(response);
+            };
+            let next = Url::parse(&request.url)
+                .and_then(|url| url.join(location))
+                .map_err(|cause| BitbucketApiError::BitbucketRequestError {
+                    operation,
+                    cause: error_cause(cause),
+                })?;
+            request.url = self.trusted(next.as_str())?;
+        }
+        self.execute(operation, request).await
+    }
+
     async fn send(
         &self,
         method: &Method,
         input: &BitbucketApiRequestInput,
     ) -> Result<HttpResponse, BitbucketApiError> {
-        let operation = BitbucketApiOperation::Request;
-        let mut target = input.url.clone();
-        let mut redirects = 0;
-        loop {
-            let Some(url) = self.trusted_url(&target) else {
-                return Err(BitbucketApiError::BitbucketUntrustedUrlError {
-                    host: origin_of(&target).unwrap_or_else(|| "an unreadable url".to_string()),
-                });
-            };
-            // Diff endpoints return patches, not JSON.
-            let headers = match input.body {
-                None => Vec::new(),
-                Some(_) => vec![("content-type".to_string(), "application/json".to_string())],
-            };
-            let request = HttpRequest {
-                method: method.clone(),
-                url: url.clone(),
-                headers,
-                body: input.body.clone().map(String::into_bytes),
-            };
-            let response = self.execute(operation, request).await?;
-            let location = response.headers.get("location");
-            let Some(location) = location
-                .filter(|_| (300..400).contains(&response.status) && redirects < MAX_REDIRECTS)
-            else {
-                return Ok(response);
-            };
-            let next = Url::parse(&url).and_then(|url| url.join(location));
-            target = next
-                .map_err(|cause| BitbucketApiError::BitbucketRequestError {
-                    operation,
-                    cause: error_cause(cause),
-                })?
-                .to_string();
-            redirects += 1;
-        }
+        // Diff endpoints return patches, not JSON.
+        let headers = match input.body {
+            None => Vec::new(),
+            Some(_) => vec![("content-type".to_string(), "application/json".to_string())],
+        };
+        let request = HttpRequest {
+            method: method.clone(),
+            url: self.trusted(&input.url)?,
+            headers,
+            body: input.body.clone().map(String::into_bytes),
+        };
+        self.follow(BitbucketApiOperation::Request, request).await
     }
 
     pub async fn request(

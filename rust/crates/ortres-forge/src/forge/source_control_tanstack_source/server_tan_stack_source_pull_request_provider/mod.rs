@@ -653,18 +653,19 @@ impl TanStackSourcePullRequestProvider {
             }
         };
         let keep = |pull: &SourcePull| state != "merged" || pull.state == SourcePullState::Merged;
-        let read_listing = async |cursor: Option<&str>| {
-            read_merged(states, cursor, limit, PAGE_LIMIT, &read_page, keep).await
-        };
         // The service ends a listing at a page without rows, so a page a filter emptied reads on.
-        let resume = cursor.and_then(|cursor| cursor.resume_after.as_deref());
-        let (mut items, mut next) = read_listing(resume).await?;
-        for _ in 1..PAGE_LIMIT {
-            let Some(after) = next.clone().filter(|_| items.is_empty()) else {
-                break;
-            };
-            (items, next) = read_listing(Some(&after)).await?;
-        }
+        let mut resume = cursor.and_then(|cursor| cursor.resume_after.clone());
+        let mut listings = 1;
+        let (items, next) = loop {
+            let after = resume.as_deref();
+            let (items, next) =
+                read_merged(states, after, limit, PAGE_LIMIT, &read_page, keep).await?;
+            if !items.is_empty() || next.is_none() || listings == PAGE_LIMIT {
+                break (items, next);
+            }
+            resume = next;
+            listings += 1;
+        };
         // List rows name no base, which the list shows, so each delivered row is read in full.
         let reads: Vec<_> = items
             .iter()

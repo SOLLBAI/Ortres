@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
+use ortres_fs::collation::alone;
 use ortres_protocol::Failure;
 use serde_json::{Value, json};
 
@@ -29,10 +30,11 @@ const SIGNING_KEY_FILE: &str = "asset-access-signing-key.bin";
 
 /// `AttachmentCreateUploadUrlInput`; anything it would reject or rewrite goes to Node.
 pub fn is_valid_input(payload: &Value) -> bool {
-    parse_input(payload).is_some()
+    parse_input(payload, alone()).is_some()
 }
 
-fn parse_input(payload: &Value) -> Option<AttachmentCreateUploadUrlInput> {
+/// `is_alone` is whether there is no Node for the names and types that it might read differently.
+fn parse_input(payload: &Value, is_alone: bool) -> Option<AttachmentCreateUploadUrlInput> {
     let kind = match payload.get("type") {
         None => None,
         Some(kind) => Some(match kind.as_str()? {
@@ -49,14 +51,14 @@ fn parse_input(payload: &Value) -> Option<AttachmentCreateUploadUrlInput> {
         && name.encode_utf16().count() <= NAME_MAX_LENGTH
         // Node reads the extension with the host's path rules, which differ from Rust's
         // once the name has a separator or a drive colon.
-        && !name.contains('/')
-        && !(cfg!(windows) && name.contains(['\\', ':']));
+        && (is_alone
+            || !(name.contains('/') || cfg!(windows) && name.contains(['\\', ':'])));
     let (valid_mime_type, max_bytes) = if kind == Some(AttachmentUploadType::File) {
         // ASCII only: JavaScript and Rust trim different characters around the `;`.
         let valid = !mime_type.is_empty()
-            && mime_type.is_ascii()
+            && (is_alone || mime_type.is_ascii())
             && is_untrimmed(mime_type)
-            && mime_type.len() <= MIME_TYPE_MAX_LENGTH;
+            && mime_type.encode_utf16().count() <= MIME_TYPE_MAX_LENGTH;
         (valid, MAX_FILE_BYTES)
     } else {
         (IMAGE_MIME_TYPES.contains(&mime_type), MAX_IMAGE_BYTES)
@@ -96,7 +98,7 @@ fn issue(
     secrets_dir: &Path,
     now_ms: u64,
 ) -> Result<Value, Failure> {
-    let input = parse_input(payload).ok_or_else(|| hand_back_because(HandBack::Gate))?;
+    let input = parse_input(payload, alone()).ok_or_else(|| hand_back_because(HandBack::Gate))?;
     let signer = std::fs::read(secrets_dir.join(SIGNING_KEY_FILE))
         .ok()
         .and_then(|key| crate::payload_signer::from_secret(&key))
@@ -222,6 +224,28 @@ mod tests {
             assert_eq!(is_local(payload), !cfg!(windows), "{name}");
         }
         assert!(crate::methods::may_hand_back("attachments.createUploadUrl"));
+    }
+
+    #[test]
+    fn takes_every_name_and_type_that_node_does_without_it() {
+        let (_root, state_dir, _) = home();
+        let signer = crate::payload_signer::from_secret(&KEY).unwrap();
+        let recorded = include_str!("../../../fixtures/golden/folder_refusals/node.json");
+        let recorded: Value = serde_json::from_str(recorded).unwrap();
+        let mut compared = 0;
+        for case in recorded.as_array().unwrap() {
+            if case["tag"] != "attachments.createUploadUrl" {
+                continue;
+            }
+            let input = parse_input(&case["payload"], true).unwrap();
+            let directory = state_dir.join("attachments");
+            let directory = directory.to_string_lossy();
+            let issued = issue_attachment_upload_url(&input, &directory, NOW_MS, &signer).unwrap();
+            let suffix = &issued.attachment_id["pending-".len() + 36..];
+            assert_eq!(suffix, case["exit"]["value"]["attachmentId"], "{case}");
+            compared += 1;
+        }
+        assert_eq!(compared, 10);
     }
 
     #[test]

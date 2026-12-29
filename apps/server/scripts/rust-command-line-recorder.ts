@@ -72,14 +72,17 @@ export const messageOf = ({ stdout, stderr }: Result): string => {
 };
 
 /** Help and refusals. It fails for a command line that gets as far as running. */
-export const recordParsed = async (parsed: ReadonlyArray<ReadonlyArray<string>>) => {
+export const recordParsed = async (
+  parsed: ReadonlyArray<ReadonlyArray<string>>,
+  env: Readonly<Record<string, string>> = {},
+) => {
   const folder = makeFolder("parsed");
   const recorded: Array<unknown> = [];
   const left = [...parsed.entries()];
   const work = async () => {
     for (let next = left.shift(); next !== undefined; next = left.shift()) {
       const [index, args] = next;
-      const { code, stdout, stderr } = await run(args, folder);
+      const { code, stdout, stderr } = await run(args, folder, env);
       if (code !== 0 && !/ERRORS?\n/u.test(stderr)) throw new Error(`${args.join(" ")} ran`);
       recorded[index] = { args, code, stdout, stderr };
     }

@@ -280,6 +280,9 @@ pub mod sse;
 #[cfg(test)]
 #[path = "../../ortres-shared/src/test_program.rs"]
 mod test_program;
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod test_web;
 #[path = "vcs/vcs_process.rs"]
 pub mod vcs_process;
 pub mod yaml;

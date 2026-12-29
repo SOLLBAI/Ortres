@@ -58,6 +58,14 @@ impl AcpRegistryCatalog {
             return Err(hand_back_because(HandBack::Gate));
         }
         let unsupported = || hand_back_because(HandBack::Unsupported);
+        let is_alone = node.answers_here();
+        let refused = |reason: &str, detail: String| {
+            if !is_alone {
+                return unsupported();
+            }
+            let reason = reason.to_owned();
+            failure(&AcpRegistryError { reason, detail })
+        };
         let index = match self.refreshed_index(now_ms()).await {
             Some(index) => index,
             None => self.cached_index(node).await?,
@@ -73,9 +81,22 @@ impl AcpRegistryCatalog {
             .iter()
             .find(|agent| agent.id == agent_id)
             .cloned()
-            .ok_or_else(unsupported)?;
-        let distribution = resolve_acp_registry_distribution(&agent, "auto", platform_target)
-            .ok_or_else(unsupported)?;
+            .ok_or_else(|| {
+                let detail = format!("ACP Registry does not contain agent '{agent_id}'.");
+                refused("agent_not_found", detail)
+            })?;
+        let distribution = resolve_acp_registry_distribution(&agent, "auto", platform_target);
+        let distribution = distribution.ok_or_else(|| {
+            let reason = match platform_target {
+                None => "unsupported_platform",
+                Some(_) => "unsupported_distribution",
+            };
+            let detail = format!(
+                "ACP Registry agent {} has no compatible distribution for {}-{}.",
+                agent.id, host.platform, host.architecture
+            );
+            refused(reason, detail)
+        })?;
 
         let stopping = Arc::new(watch::Sender::new(false));
         let _stop_with_request = StopOnDrop(stopping.clone());

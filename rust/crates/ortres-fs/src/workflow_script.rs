@@ -1,56 +1,86 @@
 //! `orchestration.getWorkflowScript`, ported from `readWorkflowScript` and
 //! `readContainedWorkflowFile` in `apps/server/src/orchestration-v2/`: a `.js`
 //! file under `~/.claude/projects`, read up to 256 KiB. `None` means Node
-//! answers, which it does for every error.
+//! answers, which it does for every error; without Node `read` says what failed.
 
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{self, Read};
 
 use serde_json::{Value, json};
 
+use crate::collation::alone;
 use crate::metadata::{is_sep, namespaced_path};
 use crate::read_file::{is_local_root, is_plain_root, node_realpath, resolve_absolute, separator};
 
 const BYTE_CAP: u64 = 256 * 1024;
 const EXTENSION: &str = ".js";
 
+/// Why a script was not read: a `reason` of `OrchestrationGetWorkflowScriptError`, and the path
+/// it is about.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Unread {
+    pub reason: &'static str,
+    pub path: String,
+}
+
 /// The `{ scriptPath, contents, truncated }` answer for `script_path`.
 pub fn read_workflow_script(script_path: &str, home: &str) -> Option<Value> {
+    read(script_path, home).ok()
+}
+
+pub fn read(script_path: &str, home: &str) -> Result<Value, Unread> {
+    let because = |reason: &'static str, path: &str| Unread {
+        reason,
+        path: path.to_owned(),
+    };
     // A share is only asked for a script when the scripts are on one.
     let is_root = is_local_root(script_path) || (is_plain_root(home) && !is_local_root(home));
     if !is_root || !is_plain_root(script_path) || !has_js_extension(script_path) {
-        return None;
+        return Err(because("invalid-path", script_path));
     }
     let sep = separator();
-    let root = node_realpath(&resolve_absolute(&format!(
-        "{home}{sep}.claude{sep}projects"
-    )))
-    .ok()?;
-    let resolved = node_realpath(script_path).ok()?;
+    let root = format!("{home}{sep}.claude{sep}projects");
+    let root = node_realpath(&resolve_absolute(&root))
+        .map_err(|_| because("root-unavailable", script_path))?;
+    let resolved = node_realpath(script_path).map_err(|_| because("not-found", script_path))?;
     // Node compares the two strings exactly, case included.
-    if !resolved.starts_with(&format!("{root}{sep}")) || !has_js_extension(&resolved) {
-        return None;
+    if !resolved.starts_with(&format!("{root}{sep}")) {
+        return Err(because("outside-root", &resolved));
     }
+    if !has_js_extension(&resolved) {
+        return Err(because("not-js", &resolved));
+    }
+    let failed = |_: io::Error| because("read-failed", &resolved);
     let edge = |c: char| c.is_whitespace() || c == '\u{feff}';
-    if resolved.starts_with(edge) || resolved.ends_with(edge) {
-        return None;
+    if !alone() && (resolved.starts_with(edge) || resolved.ends_with(edge)) {
+        return Err(because("read-failed", &resolved));
     }
     let fs_path = namespaced_path(&resolved);
     // Checked before opening: a FIFO would block the open itself.
-    if !fs::symlink_metadata(&fs_path).ok()?.is_file() {
-        return None;
+    if !fs::symlink_metadata(&fs_path).map_err(failed)?.is_file() {
+        return Err(because("not-regular-file", &resolved));
     }
-    let file = open_leaf(&fs_path)?;
-    let stat = file.metadata().ok()?;
-    if !stat.is_file() || !same_leaf(&stat, &fs_path)? {
-        return None;
+    let file = open_leaf(&fs_path).map_err(failed)?;
+    let stat = file.metadata().map_err(failed)?;
+    if !stat.is_file() {
+        return Err(because("not-regular-file", &resolved));
+    }
+    if same_leaf(&stat, &fs_path) != Some(true) {
+        return Err(because("changed-during-read", &resolved));
     }
     let size = stat.len();
     let mut bytes = Vec::new();
-    file.take(size.min(BYTE_CAP)).read_to_end(&mut bytes).ok()?;
-    // Node decodes lossily; only text that needs no replacement is ported.
-    let contents = String::from_utf8(bytes).ok()?;
-    Some(json!({
+    file.take(size.min(BYTE_CAP))
+        .read_to_end(&mut bytes)
+        .map_err(failed)?;
+    let contents = match String::from_utf8(bytes) {
+        Ok(contents) => contents,
+        // The cap can cut a character too.
+        Err(error) if alone() => String::from_utf8_lossy(error.as_bytes()).into_owned(),
+        // Node decodes lossily; only text that needs no replacement is ported.
+        Err(_) => return Err(because("read-failed", &resolved)),
+    };
+    Ok(json!({
         "scriptPath": resolved,
         "contents": contents,
         "truncated": size > BYTE_CAP,
@@ -69,19 +99,18 @@ fn has_js_extension(path: &str) -> bool {
 
 /// Opens the leaf itself, never through a link, so a swapped leaf is caught below.
 #[cfg(windows)]
-fn open_leaf(path: &std::path::Path) -> Option<File> {
+fn open_leaf(path: &std::path::Path) -> io::Result<File> {
     use std::os::windows::fs::OpenOptionsExt;
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
     fs::OpenOptions::new()
         .read(true)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
-        .ok()
 }
 
 #[cfg(not(windows))]
-fn open_leaf(path: &std::path::Path) -> Option<File> {
-    File::open(path).ok()
+fn open_leaf(path: &std::path::Path) -> io::Result<File> {
+    File::open(path)
 }
 
 /// Node's inode check: the opened file is still the one the path names.
@@ -167,16 +196,18 @@ mod tests {
         let binary = format!("{}{sep}bad.js", h.projects);
         fs::write(&binary, [0xffu8, 0xfe]).expect("file");
         fs::create_dir(format!("{}{sep}dir.js", h.projects)).expect("dir");
-        for path in [
-            outside,
-            text,
-            binary,
-            format!("{}{sep}dir.js", h.projects),
-            format!("{}{sep}missing.js", h.projects),
-            format!("{}{sep}.js", h.projects),
-            "relative/flow.js".to_string(),
+        for (path, reason) in [
+            (outside, "outside-root"),
+            (text, "invalid-path"),
+            (binary, "read-failed"),
+            (format!("{}{sep}dir.js", h.projects), "not-regular-file"),
+            (format!("{}{sep}missing.js", h.projects), "not-found"),
+            (format!("{}{sep}.js", h.projects), "invalid-path"),
+            ("relative/flow.js".to_string(), "invalid-path"),
         ] {
             assert_eq!(read_workflow_script(&path, &h.home), None, "{path}");
+            let unread = read(&path, &h.home).expect_err("refused");
+            assert_eq!(unread, Unread { reason, path });
         }
         let empty = home();
         fs::remove_dir(&empty.projects).expect("remove");
