@@ -216,6 +216,35 @@ export const authServerFlow = {
       const byCode = await signInMcpApp(auth, "full-access");
       await mcp("app: let in by a code", 200, byCode);
 
+      // What an app reads before its owner is asked, and how it learns that this failed.
+      const read = (path) => call(undefined, 200, "GET", `/.well-known/${path}`);
+      const documents = await Promise.all(
+        ["oauth-protected-resource/mcp", "oauth-authorization-server"].map(read),
+      );
+      record(
+        "app: documents",
+        documents.map(({ body }) =>
+          JSON.parse(JSON.stringify(body).replaceAll(backend.origin, "<server>")),
+        ),
+      );
+      const authorize = async (status, change = {}) => {
+        const query = new URLSearchParams({ ...app.authorization, ...change });
+        const path = `/oauth/mcp/authorize?${query}`;
+        const answer = await call(undefined, status, "GET", path);
+        return { query, location: answer.headers.get("location"), body: answer.body };
+      };
+      const asked = await authorize(302);
+      check(asked.location === `/connect-agent?${asked.query}`, "The app is not sent to the page");
+      const told = new URL((await authorize(302, { code_challenge_method: "plain" })).location);
+      record("app: without a safe challenge", told.searchParams.get("error"));
+      check(told.searchParams.get("iss") === backend.origin, "The refusal names no issuer");
+      const unknown = await authorize(400, { client_id: "unknown.app" });
+      record("app: unknown", unknown.body);
+      const denied = await call(undefined, 200, "POST", "/oauth/mcp/decision", {
+        json: { authorization: app.authorization, decision: { _tag: "deny" } },
+      });
+      record("app: denied", new URL(denied.body.redirectTo).searchParams.get("error"));
+
       // Another environment that links here with full access gets codes for its own clients.
       for (const server of [client, linked.client]) {
         const patch = { linkedEnvironmentsEnabled: true };
@@ -238,6 +267,11 @@ export const authServerFlow = {
       record("peer: code for a link", forLink.type);
       check(forLink.type === "credential", `No code for a link: ${forLink.reason}`);
       record("peer: links with it", (await link(forLink.credential, "read-only")).access);
+      const linkToken = await signInMcpApp(auth, "full-access", { link: true });
+      const thread = "/api/links/thread/item?thread=missing&item=missing";
+      await call("peer: a thread, as nobody", 401, "GET", thread);
+      await call("peer: a thread, as an app", 403, "GET", thread, { headers: bearer(byCode) });
+      await call("peer: a missing thread", 404, "GET", thread, { headers: bearer(linkToken) });
 
       // Ending every other session ends a sign-in that was approved and not finished.
       const desk = await enter(bearer(await auth.pair("desk")));

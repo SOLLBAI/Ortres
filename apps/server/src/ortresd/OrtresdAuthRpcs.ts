@@ -59,6 +59,7 @@ export class OrtresdAuthRpcs extends RpcGroup.make(
       stateDir: Schema.String,
       secretsDir: Schema.String,
       settingsPath: Schema.String,
+      hostedAppUrl: Schema.String,
       // Secrets of the desktop app that started this server: never log this payload.
       desktopBootstrapToken: Schema.NullOr(Schema.String),
       desktopBootstrapSecret: Schema.NullOr(Schema.String),

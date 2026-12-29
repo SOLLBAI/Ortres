@@ -20,8 +20,12 @@ const HOST: &str = "box.example:3773";
 const NOT_STORED: [Option<&str>; 2] = [Some("no-store"), Some("no-cache")];
 const PLAIN: [Option<&str>; 2] = [None, None];
 
-struct Server {
-    routes: AuthRoutes,
+/// The key that rust/fixtures/golden/mcp_oauth/node.json signs client ids with.
+const CLIENT_ID_KEY: [u8; 32] = [7; 32];
+
+pub(crate) struct Server {
+    pub(crate) routes: AuthRoutes,
+    pub(super) switches: Arc<Mutex<Switches>>,
     connection: Arc<Mutex<Connection>>,
 }
 
@@ -143,17 +147,31 @@ async fn server_with(host: Option<&str>, policy: PolicyDocument) -> Server {
         environment_id: "test-environment".to_owned(),
         ..EnvironmentAuthLayerConfig::default()
     };
+    let environment_id = config.environment_id.clone();
     let secrets = Arc::new(ServerSecretStore::in_memory());
+    secrets
+        .set("mcp-oauth-signing-key", &CLIENT_ID_KEY)
+        .unwrap();
+    let switches = Arc::<Mutex<Switches>>::default();
+    let read = Arc::clone(&switches);
+    let mcp = McpSignIn::open(
+        &secrets,
+        Arc::new(move || *read.lock().unwrap()),
+        environment_id,
+        "https://app.t3.codes".to_owned(),
+    )
+    .unwrap();
     let auth = layer(Arc::clone(&connection), config, secrets, policy)
         .await
         .unwrap();
     Server {
-        routes: AuthRoutes::new(auth, Arc::new(|| Some(RemoteTransportPolicy::Any))),
+        routes: AuthRoutes::new(auth, Arc::new(|| Some(RemoteTransportPolicy::Any)), mcp),
+        switches,
         connection,
     }
 }
 
-async fn server() -> Server {
+pub(crate) async fn server() -> Server {
     server_with(None, PolicyDocument::default()).await
 }
 
@@ -237,15 +255,26 @@ fn covers_every_spelling_that_node_could_route_here() {
         "/x/%2e%2e/oauth/token",
         "/api\\auth\\session",
         "/oauth/token/",
+        "/oauth/mcp/token",
+        "/oauth/mcp",
+        "/oauth%2Fmcp/revoke/",
+        "/api/peer-link/client-pairing",
+        "/.well-known/oauth-protected-resource",
+        "/.well-known/oauth-protected-resource/mcp",
+        "/.well-known/oauth-authorization-server",
     ] {
         assert!(covers(path), "{path}");
     }
     for path in [
         "/",
         "/ws",
-        "/oauth/mcp/token",
         "/api/authors",
+        "/api/peer-link",
+        "/api/links/thread/item",
         "/oauth",
+        "/oauth/mcpx",
+        "/.well-known/oauth-authorization-server/mcp",
+        "/.well-known/ortres/environment",
         "/%zz",
     ] {
         assert!(!covers(path), "{path}");
@@ -263,6 +292,9 @@ async fn refuses_a_covered_path_that_is_no_route() {
         ("POST", "/api/auth/websocket-ticket/"),
         ("POST", "/api/auth/websocket-ticket/r%70c"),
         ("GET", "/api/auth/unknown"),
+        ("POST", "/oauth/mcp/token/"),
+        ("GET", "/oauth/mcp/register"),
+        ("GET", "/api/peer-link/client-pairing"),
     ] {
         let request = Request::builder().method(method).uri(path);
         let got = server.send(request.header("host", HOST), "").await;
@@ -798,6 +830,24 @@ fn reads_the_transport_policy_from_the_settings_file() {
     ] {
         std::fs::write(&path, text).unwrap();
         assert_eq!(policy(), expected, "{text}");
+    }
+}
+
+#[test]
+fn reads_what_is_switched_on_from_the_settings_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let switches = switches_in(path.clone());
+    let read = || (switches().linked_environments, switches().workflows);
+    assert_eq!(read(), (false, false));
+    for (text, expected) in [
+        (r#"{"linkedEnvironmentsEnabled":true}"#, (true, false)),
+        (r#"{"workflowsEnabled":true}"#, (false, true)),
+        (r#"{"linkedEnvironmentsEnabled":"true"}"#, (false, false)),
+        ("// comment\n{\"workflowsEnabled\":true}", (false, false)),
+    ] {
+        std::fs::write(&path, text).unwrap();
+        assert_eq!(read(), expected, "{text}");
     }
 }
 

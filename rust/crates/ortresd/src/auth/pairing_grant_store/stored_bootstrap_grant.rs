@@ -110,7 +110,7 @@ fn is_pairing_token(token: &str) -> bool {
 }
 
 /// The code as issued from `parseMcpApprovalCode`, or `None` for any other code.
-fn parse_mcp_approval_code(code: &str) -> Option<String> {
+pub fn parse_mcp_approval_code(code: &str) -> Option<String> {
     let (prefix, token) = js_trim(code).split_once('-')?;
     let access = AuthMcpClientAccess::ALL
         .into_iter()

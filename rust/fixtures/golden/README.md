@@ -244,6 +244,19 @@ jq '[.results.node[0].steps[] | select(.step != "tools.list.agent")]' "$tmp/out.
   > rust/fixtures/golden/mcp_endpoint/node.json
 ```
 
+## `mcp_oauth`
+
+`node.json` holds what Node's sign-in for MCP clients answers, with whom `/mcp` then names and the
+client pairing of a peer link. The steps go in order, as each may use what an earlier one gave out:
+`{{name}}` stands for a credential, id or time that differs in every run. Client ids are signed with
+a fixed key, so ortresd must sign the same ones.
+`auth::environment_auth::http_routes::mcp::tests` repeats the steps. Record it again from
+`apps/server` with:
+
+```sh
+node scripts/rust-mcp-oauth-golden.ts ../../rust/fixtures/golden/mcp_oauth/node.json
+```
+
 ## `mcp_protocol`
 
 `node.json` holds what Node's `/mcp` answered in the scenario flow `mcp-protocol`, masked as above.
