@@ -1,0 +1,1347 @@
+{
+  "identity": {
+    "seed": "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+    "publicKey": "04d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa1",
+    "encoded": "BNO-JWxYyqg_hwCNNTf-OSi4FPLvb-CdCgDNCQp0z6E",
+    "fingerprint": "E3DE-5B0E-722E-7464"
+  },
+  "environmentId": "environment-golden",
+  "serverPrivateKey": "4bf5122f344554c53bde2ebb8cd2b7e3d1600ad631c385a5d7cce23c7785459a",
+  "serverNonce": "dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d986",
+  "sessions": [
+    {
+      "environmentId": "environment-golden",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        },
+        {
+          "binary": "0100000000000000013cf21fdbec58cf101c4b745818193ef38824130d4a5f093e56a163cfe5902f"
+        },
+        {
+          "binary": "010000000000000002a8c9e08da3415e3ad865ff822e876016"
+        },
+        {
+          "binary": "0100000000000000033b1a31a4ac7f4c0a83a02557d93dc48de72d9f2260c44ff967305f9072378da3"
+        },
+        {
+          "binary": "0100000000000000042aa5be49377f55493452c24d51b6a7cdabb984cfe84364936e996e64fa1b09e8ba3531dd296b1252938f831c7d209a443505909eef2185174851c2db00a439655124fcf7e071ee2bb3aff43a780528c3fa81f8aa605e7173398451acc4ced7ecfef671ded0bc0909dcab4ae56e613a65da02233e5db7269a18268c0fdebc8fb5f8c5f432637d07d1f3fcdb1b69938b6a8492cacc411ac6c681c491590231379af0a9941311b85c9ed1ffcacebd57b98d9981e7ee24d7432fe15bfd0b0ad9fcc8f3cbcb6f6581bd5dfb854d565d14806d86a32180ec194d6afe9f7ccdc7ec5dd5cb823b06a359e2bba7722c95b2a8bdb5fefad84f71cba42d87a90a4b6e46789391ba3b676cd2a4d748c92b124c7b86b28cca068589faf8327b1dbecc0f11b08caed3bdc764dc9984c8b82542fff979ba8ae3fbd5e9e3d3474df4a4b3332205bb6970bc23222becb13c33ce9dd29ae02347477d5ff6d7a0df1ed51c54ee5ad9aeb4a72822e6bb6955213a377e855b7c8c595e373d153d53bec135e4e5e24ff9f8c79e98bc030a19a07f8ca210656ad75ecd5df44f39db0149575835c1d908ab4f265bbc7e0241c105da501559cae5536d0f475ba18e042e5ddbdbd3685d27615fb5bd2701fc59c6bc8b5dfb4f75e52a359a1aa7f9f21f3213153736956b8957db2f374584923206b5ac23740ab5c7c307a0716e499b8f3525ddfac0057b8f2b2dd15ffe6658049cccfd55a39d96491fb7be4915544953c0227d8505bb5749f9cc6685639beb1e0845fcb9ef93aa7398ab79fba4c4f8af38d7a55390629f2bd45132232dc4f8b3a55e3afdb732d243d3c21c8df3dbd5421007d23aedd579422742eccaa668682bfe203bb49fc9af52796827a41aa334a1c69983d43b0193a1df0493c20cf5a93496877ebe4ae0c7b4bbe163a463a2716be478f7fa27687cf78f9145d833023983a5225f3bb488076f960295c049fd834c62f08201c2d606b4049bd42330899691c4d60988042b710dfcb23fe0dd2bc917c42e430676130b893259852937761d189e031c03b8c23c2646fd5b7aa994eeca5c837e94d500c30c8ee61e12165fef7b6f81089a07d5b84a9138777ceff0552c6bf8e0a3478d978ad4e46eaa40db1e5a1f51222146ff8edde0dda52067ebaa0a652720747cd1dad7be19bf9a6dbd55f12f6aa15702759c3aed3c39ed1992b73244b68f07344e27f152fab7c337a0161100bfa7eca350ba83ffb9c2bcc4a0e629017a061d8c6b589336816de7565375afde3517246f29a6fffd8fb34e02d1fb2ac268777a56115d9b4f74e52ea77ce7fb2be581b018cedbd3f4076c24ad36c072396d1797031e941ff90465c5741ca8dba6724a87b62a09a8e205886621adeab477f4714a874ac6c0f21c3245f3f62c5ad02f4485d2575aec509d6a8ef3892f9ee849"
+        },
+        {
+          "binary": "010000000000000005576e53b5d5a29a06d3aaaebeb093499acaa9f518ae"
+        },
+        {
+          "binary": "010000000000000006fbb510e8c60abd7a132a0d146f0bd67c0f5b32e872a353"
+        },
+        {
+          "binary": "010000000000000007edbb32e2925f607bda4462b16eac9f92545d2cf76ba18b8b3aead2"
+        }
+      ],
+      "answers": [
+        "{\"_tag\":\"Pong\"}",
+        "",
+        "Tạm biệt 👋",
+        "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        },
+        {
+          "binary": "010000000000000000df7ff996eb1d5fb17a53743ecc1705ad63cbebd947f15533a8732c51b2d7a4"
+        },
+        {
+          "binary": "010000000000000001a344419d66652085e63a646e83b3b682"
+        },
+        {
+          "binary": "0100000000000000023af98c9743d6567501e59c89bd6acad743c13c335fa3c3d73955384f007bed6de6"
+        },
+        {
+          "binary": "010000000000000003815fe2b83b71e20481682d4a58a692163b611a2e1c9c0b8335c2794f4a878c09861b1ea2ea847fbed969090f37bc167c1c14f3cfaadd96555929b416f813fda64158e912ad07e2342dc1878f44e74544a66150a2fa04fa40234ac1315dfc28b3f76370b4cb5297b5f11d428028da91bd92021e1497d36003ec6615b0cc3336684e38324e14bc763dc25a2c45601e37b4a73509e96402a9f069a86eb0b997c9408bb6f39af6e92a2b537495876a2a92c22987fd70dafb079ad793428174ef8bfb3a2509a27dcb600e9980968f3a0b8cc59e411df4c90269ae33441dfc44aa58d54040742cb5e054631cb4a79f3ef4163578cd488a5c91a4f8f6a0affe982f0c975d8f3e9d22b826767f8d27378805d7426a4ceccacedec825e3bdf0dadb552bea256137df50d4de407cf0b5b5fb2d26df545487a79f8f3309296a79224d48d521465d29b1b3b7d483a882a54f1b554194ae323fc55cca1a548204cae0362fd5c71a06a52f96129499074e48f7e181d2e5c6cb7ccd83f086ebed7ae050a1f989fb706f3b3c175aa2f7f445f7a12dc94fa6380217cfc71aeca0db9c2ff98eb7ed12ef0abc4ac217146d9ffd61bb4ceb5f4861aa571b233cdf8a4549aa5c3d5a40c1f2536aa41e1a524e04f337d8d9b9fe52121412b31574f59f3c1e099ba26ddb64860d7ef60fabf1885b2f5c01d58ed7e20a1e5ca04f9f35498b350579e3e5e9f5451527a9dbcfbb7a790c4b0b4a3009cd6c23c806bc760839a89276ea78351e70f1861d79dbb1e991cb8bb48be6323e6dd3524012e512e26a53db482837e555751605b429a0c831a7a76d2f3716b58851e7af4de3b07c98fe3a599f65f31e4ca8926807341a3705f753a403cb5a5071e5e6c1b3a296421ce1facdbd35b6359f08dd7bccdff634a8f101b8baec0c04c8109e8c56621604639bbefd383dd82981f7a771320d20098c6f7e368f205ac04f27d9e989a51aefbbf4b27473351c0cffb3b621fefeebad3dd0246eedff4d440304795d8695dd1073283923c78818d88f4c4d59ef6ddb9d0f4a169e08441610e8700f8289357f21ed2f71660bc3516f6e09cacb112d4b54e79dcfb0245a93c8ffecaf525dccd405112383dc22a152df5d3d8cf82752a8476725ef7dcaae47b136addf568ac9e75eff0073f678f1ebb18fe7cbe31c58e8dcc6cf2481cd1e71f195d98949e3a66aa3e6ee947f2c4f0335a81e7d9f2bb0331a05ed9e989c53b1b0cd3c8a77ef1fc0b4551d55e4774b6300d0c997e17cd4fd5cf8ac1b827a6359d9a6f165e7b3aa204a548f4883ce2b4ba75050ae59001dcf0c7f48c154bd0d0d20bc2a77b8ad4fbab60b8cb6b1b1bed6096159df8c27dfe8ef0a1bd9e101c265df72d7f6310a0a766fa6304a0161912905caaba307d6ae59f75df799d4e6c574045988fc181329c091865a"
+        }
+      ],
+      "received": [
+        "{\"_tag\":\"Ping\"}",
+        "",
+        "Chào bạn 🎉",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "{}",
+        "﻿A",
+        "a��b����"
+      ],
+      "end": "the client closed"
+    },
+    {
+      "environmentId": "",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "01000000000000000014a53b6a9a5b37a90eeed43ff869f82c"
+        },
+        {
+          "binary": "010000000000000001b89c67f2e4fac40d906457472c711dffe3ead7db7ac1c7a01ef76fc50ceef6"
+        },
+        {
+          "binary": "010000000000000002a69a70c9dc7b9e08e28891204fbca475"
+        },
+        {
+          "binary": "010000000000000003d06af51de8eaf0f78764f72af119190c8f86e589c48270cb6cb9383a3b309d2b"
+        },
+        {
+          "binary": "0100000000000000048fe8b30a62efa611009cb4e9dcc4951fbb7aa91b08c8310fd47ad379119cb6dfbf695bd04038bca45526d62555b0ac50ba68acb320145b5afe58346eb502136f76dc1c6e3ad1a67e8d0e910543628ac1d39bd1bff30f0ac921f01e15bb61346d031f655a86eaf69baa1a194aa20920a3ee692e7572a9bd5de5b37e03d2b5e42b8c3ba5275cf19d2dce97525eb50c9202ee99cbf4b8924eaa954e617d436a750edba3a63f96ebdfd2e0db5e770482dba2394548bfb5271ba50e5f2d2db0c75108751e93da63b021c65d5f15da3c7ac9edecbfc68f45add18c23fc308e2c846404426c20cabc6fe161d704da950614b8608c7b6bc775a00a0f028aba64a7311f05c4d8cde3a4166edaeb594bda18eb25b3c862bd60bc3cd5271502a5d3506e599442c84bfcddb56369bd640829ebc3edd1f5ba2ce5ae6fe1088d7cfc100c7facd169223193599515c90309400117d82d280d3c244b4300d8dbf106eb8fbeb4a70cbc5221876e683c9ca96c5a5b1bc73777d1ce271ed1a12563d3d71782d0240fd79c306773df788391e2791043f9c34421a7eb5f70a5bbb259d97b70f0c73617de8e8bf2b9c24e2d55481810d9f6a428cdd74d3989fd7304385f6bdf3cfdb4606ef83782bd37883e8c6767d94716d6d68b88030957d7510bd2a2eba3ec3344ca558fb6447863c204fdb737d6197a31cdcf059b145d5a907e4ab4b0a3065670379aa7a08ebfe77ddf1398c1dab7fb6cea1baf1549911d6e051659fb2d787d3c9da95dcbbe8407fbd123ea6b9b5ae5f9b2e9321da33fd2bae5686bcb99abf885d2ebc3d43adc70af1367a2cdbc600889d4c59d8f4673d995116dea3122d7bcf9473c9ea806385e0b666958183f9b064ac73854835aa11158927ff95063d3633b216203c9f94b9ed77b4304a20a5abe646a8a981b9c238287b467325f719ff16edcd3009d4c6417b3e045f34a14d52e9bddba5826f1277d2b574affa5f9b325c9ae636a2a8e2581e48d2ea34cf390c0161a08d0656b51640727a4fa63ddaacb9f13535f57aff436596625cd6b680ad182d9dc043a41b2bef8f9ed3779811191904461f23fdfbe9b6a948a15a30f3c1b576f59296f21c8cdea58a2b773d83880c5ab8bfab2edc50f411439d8dc9f3c67df3978f3c3fdea35eca4fad9341ca74a880ccf21b843f73b63005c00ae59502f3a26d820d3d08abb7ab067ea00166085ee1a75e609edbcdea1bfc7a3d6686da8e902bf70bde7bf66090dabea52e88e297ec6f30ece0d5d8e5691c87b61d970be6763824cbac0c852df468dcd36c070bebfd53586ee29e3ef6cbfcf41c0d1ab1e60358babd66c173c60447a693514b859c01322f967c5cea0da41e805a52125653c5094f5652a7f9a62ecddd0ce2471b7079f05ee7d6d923faad17bdb0fb8ba7335f6338412e982f260fc94"
+        },
+        {
+          "binary": "010000000000000005c28f6a7c71ee5805948dbf82c34f10c7563ff52127"
+        },
+        {
+          "binary": "010000000000000006404b017fb0b4f6c2aaf890067d6fe84e2a3cc959605dca"
+        },
+        {
+          "binary": "010000000000000007831142ae58f04c5a9df636748213832e8cdef3d88a27244a34d77c"
+        }
+      ],
+      "answers": [
+        "{\"_tag\":\"Pong\"}",
+        "",
+        "Tạm biệt 👋",
+        "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa1827f87984f51f17f000b4178ceeed5b735a573d34b8e891d5f473f1b605c0085c15e0a7eefe5fc562f6e8d76725bccbf6bddb3dfbfd614ca3565d9b4f422ef0b0000"
+        },
+        {
+          "binary": "01000000000000000033734ceefd9d1d6e152ac185ec82b715f4208290e60632e3e9d77f0870da15"
+        },
+        {
+          "binary": "01000000000000000165f28727d5b23d316ce9c95e430a6276"
+        },
+        {
+          "binary": "0100000000000000025c53f9877f2785300898fb4df678ba77fd2af107a72be5c764dd1fca75e35e01ef"
+        },
+        {
+          "binary": "0100000000000000038fe96ebaa5d56eab27835166a0db4e7fcd9bd2553c7dcb62ec6866eff10fb55cd5d9316a92a5831ef74cc69506a60e6e0aaf7b0411aa01b66252ecd985a61e73676fa44d6c1406d3c4714c71da717db68d40bae7a9e42fc1b2b05d44cd5f283e4a0f161655928f650e3a402c4726328825f4baaf6c6837608407dc3ca40d80bb41e92c24cfbd24c278b1dcb2a3281222d1d0a017a0e1cb210485f64203f62521fea486b956e0d0f50925bb327fa2ca64ce6dc75f09d9f3a56a200612b302a379d8d4b5d4e171b51860e38447c437fa12f5506260720f3893d75184a44bd7ba9e50c7f9ea1d18a2bfb868707255b10c82238ad73575877584b69207812f68fa66ce17d44cdfe4d476cd5c059a60728332dc8117a468e6caf672613031a4149bad44d084b9e5cf712dfa46f5fb09430acc7bd2a8b2a5876ce1a93cffaab66db8dad430c5735fc2dafad3e67a39d2c73de72b6d67c5cea967472bbb8d55fa54e3858ba35411069469094c990b491701d9819b441440e6a94b467db500edd188acdc254b01a6c6a79fc8ec4f1938921465aaa1de285da33b16724c7863572eeaa8bd82619e537748321ffd186762b4fde954eee5c16afc4fa67e20e4d7f86c195e91ccfd53a2d6da938842914a788e98ece775ffbd2e30316fdd4c981bca5e1a60b27262fc242d2b1077aa80cbfd08ef96a64b92bf688b8921b3f5f6c17a1f793d02c76dde186cb4aca67dd3438a00686b90076ab12194805fafa82e5f3790db749cb0b68f5d89749468fbbfd9e715a56b201b3ea1f564699a168c81fb5cd011d7545056798dca062f17104fee248c28510a019e8f4041e62bfedb01a0a69242905a2c7a304d83f4266e380da96d21ef7b1070c156ddd52a121f75aebcbc5bbe40ac891802f9dc8008d7b25dca3c8ea426ccccde1baec938517df9cbd7cb8518598cf7076354e90c7fe377ad326daf740222b7dcd4dc406f75767d4a2e29ad4fb1fc66abe533dfce0fc336045fbda19ae8a3d383a2da28e535bd6d0cdd0bf0ab7ffd1eacbcb82ba15b2f8693049f0086bdcc21488f9f419db97a20698a469db0808e279dcf5d2f16a30a07cc1d27bb72997ec9cd25689b549b341e447a0b69fe4e329db3e10335ad5e53c36638dee08a3e5d606e6786273c8895e7968cc5169a6c8c071085a8b3e3b152ed3d8c8368930ac4e01c42113ef66e4519a4e6fb9ac25148af85a8538c103eaf6a84a057e8dba0017ad6dce572494088094d7807036a70a26f3cc6e0e22da02e4546a8d5711e0c0e7f506a9d61636400de5f03ec4eb6d58beb52c63658a63bab75d309d1a5ed0c35960b06b614790c097efb2a3fd43cf1644ad0d1e196dca234c7a04a4d3217005189199bc2dc0bdc56322f5ce785bc7bdbb2e4b9606873205f77a8baf3d5e85cc1fb302f0ff2d2c270"
+        }
+      ],
+      "received": [
+        "{\"_tag\":\"Ping\"}",
+        "",
+        "Chào bạn 🎉",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "{}",
+        "﻿A",
+        "a��b����"
+      ],
+      "end": "the client closed"
+    },
+    {
+      "environmentId": "môi-trường-🎉",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000414e16a56d954b4565ba6b59ff8a73d1"
+        },
+        {
+          "binary": "01000000000000000113871150bf66c90e4c8cc1ce7e59f2964fbba892fba6f02a3618488c2b83a7"
+        },
+        {
+          "binary": "010000000000000002adcbc83b4b9f45aed879464cd988c826"
+        },
+        {
+          "binary": "010000000000000003fc71b8249fd791ddb3fa4a1b1189a65733cf4a7eb911b64b9b39f394d403218c"
+        },
+        {
+          "binary": "010000000000000004ca9de6881b11a9f767d53aefb01cd1cd6a2e05374cff73ec7c9de5d9cb41f1c3ac18d60247b6627fe95b10bdfdcf1e41dcdd53af9d5877e9d7edabddca7cec70dca0ffb47c1c4255b8bfb5e95fb83074bade4dd2824f05cf3474bbcf222d328b7a3980965f59b4db4a083fd500f9654682a4f6a2667cfd00963cb71aa3a4498d8018b63a81ed99a678e525575e6fb477ef527078bfdbbb88ce52cee8118cf17e8710596f8c597236742bfdeb7b5784e0cf456f4c64d3b8ebfd8fbec42518809d2e20762f74d585cf8d366e6afb49371799589a51fa3b6293b9c533f3d6c023ed964270155fe7bb0e4509f74bbacc6fefd94210fc3f6c5d1545a5fd4158704a66b15b4e5820392441c7362dcf951b0e42df15e66e838cd74da92689cad29c5fbec41238dae8e6f9b299f97445d4b1f6d4ef38a79da10517ade4a2f2aeb56cb9959047ff8b5d6440da85b0d8f43ad33db1d677839f33144d9c8a8a7dcf6543feb57e15b92faa40beb293ceb2abcc0b9e6147aca493415d6e68674bdbda6812e8a5e84d91715d4b504c4920e01447b0ed13df6fefdd0db461eb58a00cda3ece76b110a1910141bbc03cbda109be00607274210534d666b9bdaa3fb206e7f6a9120f5364a0c93a86c8721d9bd8ffb032114a64663a3abdc7733f82e57ea18a3e2a17373668fe831e72fdd4b49128d3cf144f2c14369d22afc078d506ded9b939aae908c4bf3ba228a38dd5abe0bcee21b10c436ae79ea2d163ce35551e52720fdc4fcd33c7971a105f713c26beb5b06bc620561975a2c5ac84d4401a0ce6f79ab7d7a46d9910f2478367239e4414f45504bfe15c5f7162da827884183107615356bbf9121bd65b5fa64077b5e4a2dfaee0c44c82a3fda45e818d1657827179ffbd27e64f88d5c566e1936ddbd47c38220439a090edfb0f5f326dae9287d5a5dbfe4983aa5320fb8c100aa9b0da244ec710df4d335a050e8cbd00f9e7c50cc159225c3bc08a8d923e53e3118b1f35365043046120d786f0715aa8bf1637c62bace9ef9dc0cd38d93bd5dbbfb03e4d2ce810e9510d6e69fe429cfd76d2dc680f7b84bc6047b32630b4c6fd39ecab8f6629f85715da8eecdb9b30f877733a3c96c20f08d0f1cf2abd8e072c6aeeef29c700d014a8f13ffcf6adaba0b34bfeef5644a83902acae4ade7251ede7a2da17eac0a599035b1439983495c4d82626fa5ec0eb2601f00869934de08b1a5bc9825ceb5c278b8138e0535031c2d9beb6dd431209d889a08ad34132aec628d431fbba897f9d50738f25a1fb301de614bd251c9f965d5298da86941328a6bfe00d439291adc2a929af20e465c6b8c20d8ec866b582784085bbb903e42edbb240a66fb8565a5b8c9001adf3a4ed5215107a4f313de46acfdf4c4da785c966933ae0047c89e0a3c4622892b0e82835"
+        },
+        {
+          "binary": "010000000000000005b1b6acda6a9dea3092c8278e0e40f3f5b9180e75ba"
+        },
+        {
+          "binary": "0100000000000000065822a7107b8039437f48bea5db294d1d53f10abaeac8c8"
+        },
+        {
+          "binary": "01000000000000000745a685a55298415276faa4787c207d737c5271afd89ddc8f0ac227"
+        }
+      ],
+      "answers": [
+        "{\"_tag\":\"Pong\"}",
+        "",
+        "Tạm biệt 👋",
+        "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa128ee9e7ac400c7a793a77dcf825a4d4e017ae4651c2f9929bab788be0cbd89ba8883432f3b852afd38beaa62073e9b77f7df47a7bb90c14536fe523e76eb640500136dc3b4692d7472c6b0e1bb9d6e672df09f8e89"
+        },
+        {
+          "binary": "010000000000000000f94283a2d8674c81c5b09220e6cbe74ce33baf2a464ef3df068764d25a66fc"
+        },
+        {
+          "binary": "01000000000000000154ebab65db304b13912fddfbfdb053a4"
+        },
+        {
+          "binary": "0100000000000000028aa1920bd313d6cc5bfda25f02b610d5ae509a5d2fa19aaff0b467c26cd924ef27"
+        },
+        {
+          "binary": "010000000000000003e1257f9eaa46a1080e9a3248ff13c350d5191fad46f6d35ae15e19e439c6a73eb74fcb76f3b6b8ab73ac614c07291ae47f702777c540112b140aef983a7e6bcac58962667c54ffd8366f9e1d3077dcb335bff53399686090f5abec0d786a5e95376f5cdc477530f701063175b2e409a0f04ba50a732bde3134db08755bf5c474ec043cb3884af823e81ae13ea752c8d994d24dfd6c11686accf2f057d405033d5511b02cb239daa583110af5346955c0d3bdeece923cd9664068614d2ecae914725eea7a7dc56b7dd8b8a80d69d6eda6bfbc1531ddc6262ac81b05bb8643bc30e8b5ac3af85c2036d8b3755aae4f6c26a74cea6640ccbaf77029d8a7e66cc052125406a05d695f2bd513ead633aa827fb6113b125e1fc37d05e490f9ebb134a71f08785296c8213d7e605eae53627accdb8b22e7c5802cb897f0e2a0b53a2e00ce31e259e1e2ed5a20e6887cdc2384f1377e3c25833efbb9112c48c8bfee3f00d229e1e5c07bb3bf1d3c55b65ea9cee2cace15124adfd17f8d0d1143bdcd6731e73b47d0da9688e79a1bed1e7f04557676b1b765154e8c8e8854bd479e5ebd76e89dabcfa0b0ca3dd8ac43192ecbfb47091f8b3bc6c582bd15c43848033ae9d65645c939932e8f94a5e29566710619e883f55c4fb67c7bfc347ef954259ffb4445e6f5ac4f2085794e3b30e4cd77b03cefcf28132426da54500f20e25ce736eeb31d8a0cd13501a8433074b78d01081e6c376a0ffe8aa35fe19fd2bfe3a919a4f9c59128401c6ce70e1bc102dddb10818c3af6b8f28593fc51af8a5dba7854bb123c5623429e2b209b9e9ecc3dcb3771255c3c5bd5189a9590d61f0646fb3e4a3ec94d5dc13728fc6a0d2af1ca9923690b969a66428b0a9bd89e0246b59a97875c6bb11844766df57693d71cb8d68cfce744d5350d2a5e8e4a3f8a1f0edb4e2c21246c52a3fc3b59285810adcbd8ed632ebb0f9ef70196cfda54e5d85a3b42bfe27b0af78442b92cd01fff681d4e725aadd13e7c99e53c2ad7b9bab5158a4cc18a9302625012e5cc500001ed38ac92cb4cb45d5e34e23e6468f4f7a76f886ed28baecdebf0c475a75fc52efac9fd05382c2abc4715ea256d90d21c4c8ddf6c78754b7d3e4d4de1afc58b36ff86db84f4c71a6cd765b1ab983ae37428995bd99641a9fc392541c6cd57923a58cf51f29232591dbf1f17936f8fedba51e5d67c7d0b37c8a38472d284948ba1232a14cae6057383405a027084492fd5dcd340474f2c22c3055fb7ad29fa8edcdbad67b3c73c7e8f7f53f02c063b6a95f57bb55455689a91a18eab07bce48aebea86dd3e63ad005e8c0119cd315c009162d7e741065138ce0d0bd689666a443c26902017a86b5d06ff196d02295a01e66897fe9592335a3fb4f5d90be58c320d7d6f40acc28edfe6eb4fc3c462"
+        }
+      ],
+      "received": [
+        "{\"_tag\":\"Ping\"}",
+        "",
+        "Chào bạn 🎉",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "{}",
+        "﻿A",
+        "a��b����"
+      ],
+      "end": "the client closed"
+    },
+    {
+      "environmentId": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000403d400626d01e4284f201b043934977"
+        },
+        {
+          "binary": "010000000000000001fa56d96e6ad92901a11f6dc0ce952902716a9f33284cf681e92a502a41c107"
+        },
+        {
+          "binary": "0100000000000000027d53bbdf52821079ae170f30f09333ce"
+        },
+        {
+          "binary": "01000000000000000379797f30e3dba082e0ae01da6b7560f827d25986e743138a3bed1c57d30efa19"
+        },
+        {
+          "binary": "0100000000000000040e27845dc30d90492d5cd757ac3c4639103428eebdfb93cbe53a445049af8b5e33ca45299b8ebe4f6e24192e4e91aceb40edc56437f6a61a2095d31059f12cf51e81e9b3d81847ffbafdde5dfb63d70c596f9707df9a012c8432b61de629fec185b64766de49d77b9348b4fe59b9f1f8dd9987c9c7d96a3a88a9016fd3fd5cfdc47e56627790118a1c0d172296519393f33a72bfb6464ea8d59482f1d743316f8fe134fc2dda5a883214b0d3b2521ae7eafb1adab5740216e8355c3cb5b05dcc7c1c59a694046b2f201f6f0b755b0b102cc8a328c6f40aaf69461c1b43fc963e1d228248ce82d297953e5d07c8fe34ea3bd563203befc899aaca567b00703b15f6867d4a2f71d3620acc2582a8f0b123cb9c0b22ca37227288de48c037ef3a581f45a0dabb6b4de4f1b809668bb7263ba176dda850c208c357133f470bab22fbabd44cd1220fff5dec380ff1fc3c985372c40a99a5999b1cc43bbbd1fbef42b22223b447d27c5ac555865a4b162ef6e3230bf2f3ad56850e31780d6c40ce998bd0ce506dff037a5ec56b5574d693bd5de7b4e502b0648be25bcce15914ed40883cb41a1c72bd5cca217a39365aa95005a7e0ee42621192e154714e98ffcf8a63e312d662f509db9a196d54c69b0018222ae81264ccb1d22e22b817358d1744b11c8f8fa518c82faa63c593d5b4cb95f2dc4f5195f3de6786430251cdd09dd36f8784428d7f096e5c65024a8620becd827fcb6ccb8a07d1ef049ad8025f03127409a8c5f3622c6b94a676256b340e03076c5e5d3d44cacf49e5eb30b75f3248e9c27e6669c41ee9874922cc9f9a8294a46abc1c93a96a328c2b786e9ff4ead4fc347f89169eb6c6d2b07a21a3f142517930089dd144c28ee4f0a934741dfe1d78918b72ce1f479d53e204e03ca3a1d844138d87481875a1fe137a2f16db69a396bc2490d602555a73b6ff7f9776d6468872f7226a86177499b88896a2cbbe61f04b4f299aa91d40077c4c46a325433c081a0fe68ab0c537707252cd537222aeadc409611ed2958a33d3ca27a57ec41089fd32138b563036833705568e96cf72267cb14d2bd512436e2cb1810bdd098ff70e1df1155c9dd3dd8330a94744846a41123ef519468eaa05ec88cf781dce3af2411ff4e9a1fd9649487126944a9d5602838100b0ee7358e0fa205fd97801d976207c32d1005dc6d78c4370f93f98a2044cc402aa7ba0207b97d655a2ae34b485c9f43a6db94e93da3fa8ace5d9747420c24d8baf9d7d68a54424eb4423bffec139f622ecffa6b653c7f638514f91a32c46ec9a88fa3f10de38047b35731709ed8ac3b50758de8f4b9ed794b6d9e5371d77f74d629a4488bb20509bdf525576910a403b1265017813c4b657cdf5c184efb89697d21d15891857eafbd62b1abd5c03db781501af0537"
+        },
+        {
+          "binary": "010000000000000005b80c204310fffad7804cae0e1e5b48fc8cc954c680"
+        },
+        {
+          "binary": "0100000000000000067334f6858abeedfd21524ff65e4ff8d177d37979d79c06"
+        },
+        {
+          "binary": "010000000000000007270d0ea991f28e5af87235fccf676bb36994c8d4c19fe02ddeeaba"
+        }
+      ],
+      "answers": [
+        "{\"_tag\":\"Pong\"}",
+        "",
+        "Tạm biệt 👋",
+        "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa1d934037d09f00592eeeaf4cdcb563dd5a6657ef12528c122388e9d3d14bf5880820ce69acbcc6b9e59d20063e823f7f3d4521296b7aa9ab8c5f1cda5343e160b012c656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565656565"
+        },
+        {
+          "binary": "01000000000000000080e6746781c7639b802bb8e1201760ecd36fa6b7411c3dfb6c71ae2e6f3b57"
+        },
+        {
+          "binary": "010000000000000001fe56f55ad73be711b56844e9b39a47a3"
+        },
+        {
+          "binary": "010000000000000002534add1f402c76f69e47772c528975a46be82b06704dbf14a2deb451a116ea8ac0"
+        },
+        {
+          "binary": "01000000000000000367e660a7f7da66aa11875f303134dbfaf48435f7bb5b93b9178a1217612c84f102c6926cc54d7ba199b554b1f9b6a7f14d8b79bb839325846abac20503300806e61e6d335830dc2f4c70243a6a3409503de381450f9354fb0e47da57081acebf8d9c5c8078bc6edf6911cbc5414a4fa3950359887b6fdebc7db9c3a34cb94bd3dac7edc9f9f51c0e41a60781bd6518319b342eba5b8a8fdd82998775f825b928ca45a9ac6210f9b97d715f8bc0b72223ed86b6ed550d7bcb845036cea3f332c85b91857ad0d9d03419b05b8260caca40adc990f7fa84a7f37cd3e2f00dd4a7d7bbb4288bcaf60b3c76151114ef213472b0f74656ed18d80efa16bae0460d9fa7797fa421013c789d7f6e9266121e4f6ca627bbe50d900ddaf758237a6d47733cd21dc0736c2b5ed7b463f8575d1d6a8a626248313fe61d2cceb9b19867ec22c6e12f3981fb0fff33d9beee8658245aee59f7f6c528af234c00b0fff4819984152d4e7f68f5712c4ec580cf5d093978d8ee5b3eb3033548702d190e114c341e1dc867a058bc47a6e6dc2a5e37ee2db79a49d8ddc675b8b91d9562b525edb9d54546bb59656dc317883af645de25ca0216df81451c51d0a6dc49e00849a0ca7a83432ce1f297c994527b5e9689206b6cf7860d9993aa2a22a57f7f6be4de08ec111c9500b63cdc8c8dcd9eaa088df2e6e615d01489fe68cde4adad60facc603453c81ee095c8a2a0d562626d6322e4d4770e131445d731d755ed2a3616cb4ceee2b267cc1a503f6c418bff91ece5400b22b90e64225d32baa3e8590930793365903e19b3357c6969e5274533942125904d781798818da348cf96bc7e1d5ed658f4e0ab18d6f2a3ef1e7ede35b358a0e9f3bb8d68d011487e0ad3574518d19b472096dbf9f0d97b81fe0d8cf904cf864bc981e472a4db670fd5837f3c844c03a548170b08abd875e318fb4076ebbba9c8f2cd98a1d215145dbf3aad6afa7eb0ca216d6b9213099c40657c73153a33d4ed3c8f31070907a84e3e61fd9f9cd34a3a21fffc6c8a9ba8268cc10fcf7e40434a16831347181483d7575652dc3bfba0c27a85c8c6f548b0410ea59d25d0a0f38e5d39b9d7ca2ed2faf3f63e584320a2a03cdaaeb0e5735f63975eaa91b6f584aa114cbea2af253436579a0ceb58dea12dfd65d361106d794077bde2a6ede5d636dbd96c28b237762eca8a8d69c9e2877e13063a4f1a859b54cd11e7feba926b98eff718370abca97209d1e91732cd1d4cd34a758c4c05be6ec9c50175cfa6162b9d2758e46f1435e91cf4a86a4066510c106988d553e261fe29eacaf3182dc62438d563ed114cee5a6d159655d897e5508882911ea02e1c57332863b8675737ae9b83bca6f25e94f68ab62de0d671819589ee97758da80f87c315178fb6ee438d8c748335663e06dbc1"
+        }
+      ],
+      "received": [
+        "{\"_tag\":\"Ping\"}",
+        "",
+        "Chào bạn 🎉",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "{}",
+        "﻿A",
+        "a��b����"
+      ],
+      "end": "the client closed"
+    }
+  ],
+  "cases": [
+    {
+      "name": "nothing at all",
+      "frames": [],
+      "written": [],
+      "received": [],
+      "end": "the client closed"
+    },
+    {
+      "name": "hello: text",
+      "frames": [
+        {
+          "text": "hello"
+        }
+      ],
+      "written": [],
+      "received": [],
+      "end": "Unexpected frame during the E2EE handshake."
+    },
+    {
+      "name": "hello: text of the right length",
+      "frames": [
+        {
+          "text": "\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u0001"
+        }
+      ],
+      "written": [],
+      "received": [],
+      "end": "Unexpected frame during the E2EE handshake."
+    },
+    {
+      "name": "hello: empty",
+      "frames": [
+        {
+          "binary": ""
+        }
+      ],
+      "written": [],
+      "received": [],
+      "end": "The client sent an invalid E2EE handshake."
+    },
+    {
+      "name": "hello: one byte short",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e"
+        }
+      ],
+      "written": [],
+      "received": [],
+      "end": "The client sent an invalid E2EE handshake."
+    },
+    {
+      "name": "hello: one byte long",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e7100"
+        }
+      ],
+      "written": [],
+      "received": [],
+      "end": "The client sent an invalid E2EE handshake."
+    },
+    {
+      "name": "hello: another type",
+      "frames": [
+        {
+          "binary": "c201bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        }
+      ],
+      "written": [],
+      "received": [],
+      "end": "The client sent an invalid E2EE handshake."
+    },
+    {
+      "name": "hello: another version",
+      "frames": [
+        {
+          "binary": "c102bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        }
+      ],
+      "written": [],
+      "received": [],
+      "end": "The client sent an invalid E2EE handshake."
+    },
+    {
+      "name": "hello: a record",
+      "frames": [
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        }
+      ],
+      "written": [],
+      "received": [],
+      "end": "The client sent an invalid E2EE handshake."
+    },
+    {
+      "name": "hello: only",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        }
+      ],
+      "received": [],
+      "end": "the client closed"
+    },
+    {
+      "name": "hello: small order 0000000000000000000000000000000000000000000000000000000000000000",
+      "frames": [
+        {
+          "binary": "c1010000000000000000000000000000000000000000000000000000000000000000e52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa163eda8689e75a6ea01931262defa687816144a79488f283c5284abc7c9e3c2539e7248c99b3bc7383ce3a35589b920e7717f0c05c9a5d69b7e93a9ae5402b60d0012656e7669726f6e6d656e742d676f6c64656e"
+        }
+      ],
+      "received": [],
+      "end": "defect"
+    },
+    {
+      "name": "hello: small order 0100000000000000000000000000000000000000000000000000000000000000",
+      "frames": [
+        {
+          "binary": "c1010100000000000000000000000000000000000000000000000000000000000000e52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa19ea8ce72c4c23533309ba6e2d90c6c519a8b3afe53f35f6a27820054335f7b0edc480da073edcdf2ee6d8d3ca21a2f99e8788797635b3c0725285936cdf8ae010012656e7669726f6e6d656e742d676f6c64656e"
+        }
+      ],
+      "received": [],
+      "end": "defect"
+    },
+    {
+      "name": "hello: small order e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
+      "frames": [
+        {
+          "binary": "c101e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800e52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa1360c10cffb582a98682d351f35f1de2ec6971d1e54c44355ab4b5da15cc7a6eb5a692d9e5b9cc6b21a3c90dcf52cc0f4574cc15f72f00acf2915c413c475a30d0012656e7669726f6e6d656e742d676f6c64656e"
+        }
+      ],
+      "received": [],
+      "end": "defect"
+    },
+    {
+      "name": "hello: small order 5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157",
+      "frames": [
+        {
+          "binary": "c1015f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157e52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa1692e5460970bd504816e4a1972b574f511fbb1bc59cf931f962ee2a54a0049bdb2ea817170832917a0078d6a6fd75b9f42cf1dde93eaaefb527087b95dc5960a0012656e7669726f6e6d656e742d676f6c64656e"
+        }
+      ],
+      "received": [],
+      "end": "defect"
+    },
+    {
+      "name": "hello: small order ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+      "frames": [
+        {
+          "binary": "c101ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fe52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa1298b32ec8c25880cb7562c533d4d5d169cdce78bd4fdad9d4fd6011ae27a94dc91c7e2ed8763c610d205560883e3240905c5d2f38c445afcaa6ebffb0e276b080012656e7669726f6e6d656e742d676f6c64656e"
+        }
+      ],
+      "received": [],
+      "end": "defect"
+    },
+    {
+      "name": "hello: small order edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+      "frames": [
+        {
+          "binary": "c101edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fe52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa1a3ad90a86ebf383689adeef1d4bb18ec9a43e289494b69db2e720fafe6160435d45aaa312c38b82b2cb47e685534309a034559e2527cf6bcb0233f030131d8030012656e7669726f6e6d656e742d676f6c64656e"
+        }
+      ],
+      "received": [],
+      "end": "defect"
+    },
+    {
+      "name": "hello: small order eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+      "frames": [
+        {
+          "binary": "c101eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fe52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa17e0033f599aa0d0ecd9004a9691de6595137b7a4643cd227ec1a8d7888eac8f1d280cb4bd1d3d3224c8a13839d429c99170b093eede848670db830b33b64e3030012656e7669726f6e6d656e742d676f6c64656e"
+        }
+      ],
+      "received": [],
+      "end": "defect"
+    },
+    {
+      "name": "hello: small order edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "frames": [
+        {
+          "binary": "c101edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa197c2ab7bdbce2cca2bbc74f2831bac5b6d2c4cf1653be4754d12f3fd8e0b939cf6d481d690ec5b06b2d0f7c9e0760cfc44fabdacea48f765e0684b7f1361f3010012656e7669726f6e6d656e742d676f6c64656e"
+        }
+      ],
+      "received": [],
+      "end": "defect"
+    },
+    {
+      "name": "hello: the unused bit of the key",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa608fee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000b1b9f9b7693cc4283039ed3ad7d138b3"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa1c3a6a10ad99cee3772bf29e3e17f2ba1efa792f595c2e4b93c2ac96da175f408260542dfc38a39de36aea7674a6423fc0f77fee1e7af811a591f49551bd6fa0e0012656e7669726f6e6d656e742d676f6c64656e"
+        },
+        {
+          "binary": "0100000000000000005ef6aa02b4f63a021a5cc764a1f69a4dc37ed660e9d1"
+        }
+      ],
+      "received": [],
+      "end": "the client closed"
+    },
+    {
+      "name": "hello: a key that is not reduced",
+      "frames": [
+        {
+          "binary": "c101f6ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7fe52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "0100000000000000007c26d7212a08843f0bfd88a9610c9ffd"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa10272949419c5d64413c1f28c8f3f4ffd794f434bd2b2360dee4150de9605d59056b72b37e7a2b373d5f27d05a34c29733d00d9a068d98cb7cc0e352a58c336070012656e7669726f6e6d656e742d676f6c64656e"
+        },
+        {
+          "binary": "0100000000000000005822403342a7881e6303f66fb010d139246059ae1c0f"
+        }
+      ],
+      "received": [],
+      "end": "the client closed"
+    },
+    {
+      "name": "hello: another nonce than was agreed on",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e70"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa179474670f7cd281f7be06af823c09d51f2b0b8b785fe3173c8651a0c22bf5289bd3791574b92f603e8b71079985ddccb86f624787cc3c9bf1c8c505f085a50010012656e7669726f6e6d656e742d676f6c64656e"
+        }
+      ],
+      "received": [],
+      "end": "DecryptionFailed"
+    },
+    {
+      "name": "hello: another key than was agreed on",
+      "frames": [
+        {
+          "binary": "c101bed7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa17121cc616a8f746578f9373aeb456c76248090d780613e316c3123927c7cd591677eaa5d74f065c8b3addf08657444f60d7a123079c01e71e88a86c3d09c2e0f0012656e7669726f6e6d656e742d676f6c64656e"
+        }
+      ],
+      "received": [],
+      "end": "DecryptionFailed"
+    },
+    {
+      "name": "confirm: text",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "text": "confirm"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        }
+      ],
+      "received": [],
+      "end": "Unexpected frame during the E2EE handshake."
+    },
+    {
+      "name": "confirm: empty frame",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": ""
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        }
+      ],
+      "received": [],
+      "end": "E2EE record is too short."
+    },
+    {
+      "name": "confirm: hello again",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        }
+      ],
+      "received": [],
+      "end": "Unknown E2EE record version."
+    },
+    {
+      "name": "confirm: one byte short",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff0"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        }
+      ],
+      "received": [],
+      "end": "E2EE record is too short."
+    },
+    {
+      "name": "confirm: another version",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "020000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        }
+      ],
+      "received": [],
+      "end": "Unknown E2EE record version."
+    },
+    {
+      "name": "confirm: another counter",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000001eacecbd2317482ea135a4bb92f9ff044"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        }
+      ],
+      "received": [],
+      "end": "E2EE record arrived out of order."
+    },
+    {
+      "name": "confirm: another tag",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff045"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        }
+      ],
+      "received": [],
+      "end": "DecryptionFailed"
+    },
+    {
+      "name": "confirm: for another environment",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000adc9f8ff082847d7b56617c940e010d9"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        }
+      ],
+      "received": [],
+      "end": "DecryptionFailed"
+    },
+    {
+      "name": "confirm: left out",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "01000000000000000121b932dcf90af93eda02987d7cfcad81c7a10cede2"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        }
+      ],
+      "received": [],
+      "end": "E2EE record arrived out of order."
+    },
+    {
+      "name": "confirm: not empty",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "01000000000000000083d6a3503a8707ed4fd37de9ac4e9d0eea4a"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        }
+      ],
+      "received": [],
+      "end": "The E2EE key confirmation record was not empty."
+    },
+    {
+      "name": "record: in order",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        },
+        {
+          "binary": "01000000000000000121b932dcf90af93eda02987d7cfcad81c7a10cede2"
+        },
+        {
+          "binary": "0100000000000000023ecddb4c7aed2a192715392690a1d1f1991397dcbe25"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        },
+        {
+          "binary": "010000000000000000c533d595ef085c6c992403cb74ebe2ba0adf38a60a0e"
+        }
+      ],
+      "received": ["first", "second"],
+      "end": "the client closed"
+    },
+    {
+      "name": "record: text",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        },
+        {
+          "text": "{\"_tag\":\"Ping\"}"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        },
+        {
+          "binary": "010000000000000000c533d595ef085c6c992403cb74ebe2ba0adf38a60a0e"
+        }
+      ],
+      "received": [],
+      "end": "A plaintext frame arrived on an E2EE socket."
+    },
+    {
+      "name": "record: text after a record",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        },
+        {
+          "binary": "01000000000000000121b932dcf90af93eda02987d7cfcad81c7a10cede2"
+        },
+        {
+          "text": "second"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        },
+        {
+          "binary": "010000000000000000c533d595ef085c6c992403cb74ebe2ba0adf38a60a0e"
+        }
+      ],
+      "received": ["first"],
+      "end": "A plaintext frame arrived on an E2EE socket."
+    },
+    {
+      "name": "record: empty frame",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        },
+        {
+          "binary": ""
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        },
+        {
+          "binary": "010000000000000000c533d595ef085c6c992403cb74ebe2ba0adf38a60a0e"
+        }
+      ],
+      "received": [],
+      "end": "E2EE record is too short."
+    },
+    {
+      "name": "record: one byte too short for a tag",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        },
+        {
+          "binary": "01000000000000000121b932dcf90af93eda02987d7cfcad"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        },
+        {
+          "binary": "010000000000000000c533d595ef085c6c992403cb74ebe2ba0adf38a60a0e"
+        }
+      ],
+      "received": [],
+      "end": "E2EE record is too short."
+    },
+    {
+      "name": "record: cut short",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        },
+        {
+          "binary": "01000000000000000121b932dcf90af93eda02987d7cfcad81c7a10ced"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        },
+        {
+          "binary": "010000000000000000c533d595ef085c6c992403cb74ebe2ba0adf38a60a0e"
+        }
+      ],
+      "received": [],
+      "end": "E2EE record decryption failed."
+    },
+    {
+      "name": "record: one byte more",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        },
+        {
+          "binary": "01000000000000000121b932dcf90af93eda02987d7cfcad81c7a10cede200"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        },
+        {
+          "binary": "010000000000000000c533d595ef085c6c992403cb74ebe2ba0adf38a60a0e"
+        }
+      ],
+      "received": [],
+      "end": "E2EE record decryption failed."
+    },
+    {
+      "name": "record: another version",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        },
+        {
+          "binary": "02000000000000000121b932dcf90af93eda02987d7cfcad81c7a10cede2"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        },
+        {
+          "binary": "010000000000000000c533d595ef085c6c992403cb74ebe2ba0adf38a60a0e"
+        }
+      ],
+      "received": [],
+      "end": "Unknown E2EE record version."
+    },
+    {
+      "name": "record: another ciphertext",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        },
+        {
+          "binary": "01000000000000000120b932dcf90af93eda02987d7cfcad81c7a10cede2"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        },
+        {
+          "binary": "010000000000000000c533d595ef085c6c992403cb74ebe2ba0adf38a60a0e"
+        }
+      ],
+      "received": [],
+      "end": "E2EE record decryption failed."
+    },
+    {
+      "name": "record: another tag",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        },
+        {
+          "binary": "01000000000000000121b932dcf90af93eda02987d7cfcad81c7a10cede3"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        },
+        {
+          "binary": "010000000000000000c533d595ef085c6c992403cb74ebe2ba0adf38a60a0e"
+        }
+      ],
+      "received": [],
+      "end": "E2EE record decryption failed."
+    },
+    {
+      "name": "record: the tag alone",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        },
+        {
+          "binary": "0100000000000000010af93eda02987d7cfcad81c7a10cede2"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        },
+        {
+          "binary": "010000000000000000c533d595ef085c6c992403cb74ebe2ba0adf38a60a0e"
+        }
+      ],
+      "received": [],
+      "end": "E2EE record decryption failed."
+    },
+    {
+      "name": "record: the same one again",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        },
+        {
+          "binary": "01000000000000000121b932dcf90af93eda02987d7cfcad81c7a10cede2"
+        },
+        {
+          "binary": "01000000000000000121b932dcf90af93eda02987d7cfcad81c7a10cede2"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        },
+        {
+          "binary": "010000000000000000c533d595ef085c6c992403cb74ebe2ba0adf38a60a0e"
+        }
+      ],
+      "received": ["first"],
+      "end": "E2EE record replayed."
+    },
+    {
+      "name": "record: the confirmation again",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        },
+        {
+          "binary": "010000000000000000c533d595ef085c6c992403cb74ebe2ba0adf38a60a0e"
+        }
+      ],
+      "received": [],
+      "end": "E2EE record replayed."
+    },
+    {
+      "name": "record: the second one first",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        },
+        {
+          "binary": "0100000000000000023ecddb4c7aed2a192715392690a1d1f1991397dcbe25"
+        },
+        {
+          "binary": "01000000000000000121b932dcf90af93eda02987d7cfcad81c7a10cede2"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        },
+        {
+          "binary": "010000000000000000c533d595ef085c6c992403cb74ebe2ba0adf38a60a0e"
+        }
+      ],
+      "received": [],
+      "end": "E2EE record arrived out of order."
+    },
+    {
+      "name": "record: the second one numbered as the first",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        },
+        {
+          "binary": "0100000000000000013ecddb4c7aed2a192715392690a1d1f1991397dcbe25"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        },
+        {
+          "binary": "010000000000000000c533d595ef085c6c992403cb74ebe2ba0adf38a60a0e"
+        }
+      ],
+      "received": [],
+      "end": "E2EE record decryption failed."
+    },
+    {
+      "name": "record: the first one numbered as the second",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        },
+        {
+          "binary": "01000000000000000121b932dcf90af93eda02987d7cfcad81c7a10cede2"
+        },
+        {
+          "binary": "01000000000000000221b932dcf90af93eda02987d7cfcad81c7a10cede2"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        },
+        {
+          "binary": "010000000000000000c533d595ef085c6c992403cb74ebe2ba0adf38a60a0e"
+        }
+      ],
+      "received": ["first"],
+      "end": "E2EE record decryption failed."
+    },
+    {
+      "name": "record: the highest counter",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        },
+        {
+          "binary": "01ffffffffffffffff21b932dcf90af93eda02987d7cfcad81c7a10cede2"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        },
+        {
+          "binary": "010000000000000000c533d595ef085c6c992403cb74ebe2ba0adf38a60a0e"
+        }
+      ],
+      "received": [],
+      "end": "E2EE record arrived out of order."
+    },
+    {
+      "name": "record: a counter with a high byte",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        },
+        {
+          "binary": "01010000000000000121b932dcf90af93eda02987d7cfcad81c7a10cede2"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        },
+        {
+          "binary": "010000000000000000c533d595ef085c6c992403cb74ebe2ba0adf38a60a0e"
+        }
+      ],
+      "received": [],
+      "end": "E2EE record arrived out of order."
+    },
+    {
+      "name": "record: what the server wrote",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        },
+        {
+          "binary": "010000000000000000c533d595ef085c6c992403cb74ebe2ba0adf38a60a0e"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        },
+        {
+          "binary": "010000000000000000c533d595ef085c6c992403cb74ebe2ba0adf38a60a0e"
+        }
+      ],
+      "received": [],
+      "end": "E2EE record replayed."
+    },
+    {
+      "name": "record: what the server wrote, numbered as the first",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        },
+        {
+          "binary": "010000000000000001c533d595ef085c6c992403cb74ebe2ba0adf38a60a0e"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        },
+        {
+          "binary": "010000000000000000c533d595ef085c6c992403cb74ebe2ba0adf38a60a0e"
+        }
+      ],
+      "received": [],
+      "end": "E2EE record decryption failed."
+    },
+    {
+      "name": "record: good after bad",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        },
+        {
+          "binary": "01000000000000000121b932dcf90af93eda02987d7cfcad81c7a10cede3"
+        },
+        {
+          "binary": "01000000000000000121b932dcf90af93eda02987d7cfcad81c7a10cede2"
+        },
+        {
+          "binary": "0100000000000000023ecddb4c7aed2a192715392690a1d1f1991397dcbe25"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        },
+        {
+          "binary": "010000000000000000c533d595ef085c6c992403cb74ebe2ba0adf38a60a0e"
+        }
+      ],
+      "received": [],
+      "end": "E2EE record decryption failed."
+    },
+    {
+      "name": "record: of another environment",
+      "frames": [
+        {
+          "binary": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
+        },
+        {
+          "binary": "010000000000000000eacecbd2317482ea135a4bb92f9ff044"
+        },
+        {
+          "binary": "01000000000000000110ca2d867541850593c9d79443fbfc5524694e6fe8"
+        }
+      ],
+      "written": [
+        {
+          "binary": "c2011fbecfcede5636a406600be3ab8b8dd8c087f8850910ef08be5e64ba5ce5f503dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d98604d3be256c58caa83f87008d3537fe3928b814f2ef6fe09d0a00cd090a74cfa11e9687bb3bf42edc74aa9ee27a9c1b2ded981e764eb226959b401ecb3703464f233e73009670201b8058e4d016882b2ac7acdbcf2581d004fb595f664d2b6d030012656e7669726f6e6d656e742d676f6c64656e"
+        },
+        {
+          "binary": "010000000000000000c533d595ef085c6c992403cb74ebe2ba0adf38a60a0e"
+        }
+      ],
+      "received": [],
+      "end": "E2EE record decryption failed."
+    }
+  ],
+  "longId": {
+    "hello": "c101bfd7bb86bad1328ade491f84422fa0d899a632f44778eaccda5b72588fa6087ee52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71",
+    "longest": {
+      "end": "the client closed",
+      "sha256": "ab413d099bc2b86f64dbc1fcb74bb0f7d4686ec6249df3fb336ef7596d32f855"
+    },
+    "tooLong": {
+      "end": "Environment id is too long for the E2EE transcript.",
+      "written": 0
+    }
+  }
+}

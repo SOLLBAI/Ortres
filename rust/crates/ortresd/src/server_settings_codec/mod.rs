@@ -804,6 +804,34 @@ static SERVER_SETTINGS: LazyLock<Schema> = LazyLock::new(|| Schema::Struct(serve
 static DEFAULTS: LazyLock<Value> =
     LazyLock::new(|| decode_server_settings(&Value::Object(Map::new())).unwrap_or_default());
 
+/// `Schema.fromJsonString(Schema.NullOr(ModelSelection))`; null too for text it cannot read.
+pub fn decode_model_selection_json(text: &str) -> Value {
+    static SELECTION: LazyLock<Schema> = LazyLock::new(model_selection);
+    let read = || SELECTION.decode(&ortres_shared::js_json::parse(text)?);
+    read().unwrap_or(Value::Null)
+}
+
+/// `Schema.fromJsonString(Schema.Array(ProjectScript))`; none too for text it cannot read.
+pub fn decode_project_scripts_json(text: &str) -> Vec<Value> {
+    static SCRIPTS: LazyLock<Schema> = LazyLock::new(|| array(project_script()));
+    let read = || SCRIPTS.decode(&ortres_shared::js_json::parse(text)?);
+    match read() {
+        Some(Value::Array(scripts)) => scripts,
+        _ => Vec::new(),
+    }
+}
+
+/// `Schema.decode(InferenceServerConfig)`.
+pub fn decode_inference_server(encoded: &Value) -> Option<Value> {
+    static SERVER: LazyLock<Schema> = LazyLock::new(inference_server);
+    SERVER.decode(encoded)
+}
+
+/// `Schema.is(ProviderInstanceId)`, which the ids of model servers share.
+pub fn is_instance_id(id: &str) -> bool {
+    is_slug(id, 64, |c| c.is_ascii_alphabetic())
+}
+
 /// `ServerSettings.fields`.
 pub fn server_settings_fields() -> &'static [Field] {
     SERVER_SETTINGS.fields()

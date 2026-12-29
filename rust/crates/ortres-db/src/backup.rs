@@ -59,20 +59,17 @@ pub fn back_up(
     Ok(finished)
 }
 
-fn copy(
-    database: &Database,
-    source: &Path,
-    expected_head: i64,
-    to: &Path,
-) -> Result<(), BackupError> {
+/// Copies every page of the database file `source_path`, read through `source`, to the new file `to`.
+/// Rowids stay as they are, and the copy is one file with a rollback journal instead of a log.
+pub fn copy_pages(source: &Connection, source_path: &Path, to: &Path) -> Result<(), BackupError> {
     fs::File::create_new(to)?;
-    fs::set_permissions(to, fs::metadata(source)?.permissions())?;
+    fs::set_permissions(to, fs::metadata(source_path)?.permissions())?;
     let mut target = Connection::open_with_flags(
         to,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     {
-        let backup = Backup::new(database.connection(), &mut target)?;
+        let backup = Backup::new(source, &mut target)?;
         // All pages in one step: between steps, a commit elsewhere starts the copy over.
         match backup.step(-1)? {
             StepResult::Done => {}
@@ -85,6 +82,16 @@ fn copy(
         return Err(BackupError::Damaged(format!("journal mode is {mode}")));
     }
     target.close().map_err(|(_, error)| error)?;
+    Ok(())
+}
+
+fn copy(
+    database: &Database,
+    source: &Path,
+    expected_head: i64,
+    to: &Path,
+) -> Result<(), BackupError> {
+    copy_pages(database.connection(), source, to)?;
     // Opened again, so that the check reads the file and not the pages just written.
     let copy = Database::open(to, expected_head)?;
     let verdict: String = copy

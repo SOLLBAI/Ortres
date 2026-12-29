@@ -5,6 +5,7 @@ use crate::auth::owner::{self, Answering};
 use crate::mcp::http_server::{self, McpEndpoint};
 use crate::net::{is_hop_by_hop, upstream_headers};
 use crate::orchestrator_runtime::run;
+use crate::peer::link_thread_http;
 use crate::socket;
 use axum::body::Body;
 use axum::extract::ws::WebSocketUpgrade;
@@ -21,6 +22,7 @@ pub struct Peer(pub SocketAddr);
 
 pub struct AppState {
     pub upstream_port: u16,
+    pub socket: socket::Behind,
     pub secret: String,
     pub http: reqwest::Client,
     pub files: Arc<ortres_fs::metadata::MetadataHost>,
@@ -88,7 +90,6 @@ pub async fn handle(
     match owner::answering(parts.uri.path()) {
         Answering::Node => {}
         Answering::Nobody => return status(StatusCode::SERVICE_UNAVAILABLE),
-        Answering::Ortresd(routes) if routes.leaves_to_node(&parts, peer.ip()) => {}
         Answering::Ortresd(routes) => return routes.serve(parts, body, peer.ip()).await,
     }
     if let Some(assets) = &state.assets
@@ -100,6 +101,9 @@ pub async fn handle(
         )
         .await
     {
+        return response;
+    }
+    if let Some(response) = link_thread_http::serve(&owner::sign_in(), peer.ip(), &parts).await {
         return response;
     }
     if parts.uri.path() == http_server::PATH && run::running().is_ok() {

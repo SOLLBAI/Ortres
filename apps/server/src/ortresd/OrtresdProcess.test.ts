@@ -39,14 +39,15 @@ import { SidecarConfig, SidecarHost, type SidecarListen } from "../sidecar.ts";
 import * as OrtresdProcess from "./OrtresdProcess.ts";
 
 const SECRET = "ab".repeat(32);
-const attachLine = (version = "0.1.0") =>
-  `ORTRESD_ATTACH {"internalPort":41001,"ortresdUrl":"ws://127.0.0.1:41002/internal","secret":"${SECRET}","version":"${version}"}`;
+const attachLine = (version = "0.1.0", more = "") =>
+  `ORTRESD_ATTACH {"internalPort":41001,"ortresdUrl":"ws://127.0.0.1:41002/internal","secret":"${SECRET}","version":"${version}"${more}}`;
 
 const listen: SidecarListen = {
   host: "0.0.0.0",
   port: 0,
   privateNetworkOnly: false,
   mtls: false,
+  tls: { certPath: null, keyPath: null, caPath: null },
   homeDir: "/h",
   stateDir: "/h/u",
   secretsDir: "/h/u/secrets",
@@ -405,8 +406,28 @@ describe("OrtresdProcess.run", () => {
           }
           harness.state.behavior = { first: attachLine() };
           assert.strictEqual((yield* harness.run(seen)).port, 41001);
-          assert.deepStrictEqual(yield* harness.run(seen, { mtlsEnabled: true }), alone);
         }),
+    );
+
+    it.effect("serves mTLS behind ortresd only when that one signs clients in", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        const runMtls = harness.run(seen, { mtlsEnabled: true });
+        assert.deepStrictEqual(yield* runMtls, alone);
+        assert.strictEqual(harness.started.length, 0);
+
+        harness.state.env = { ...harness.state.env, ORTRES_RUST_AUTH: "1" };
+        for (const said of ["", ',"mtls":false']) {
+          harness.state.behavior = { first: attachLine("0.1.0", said) };
+          harness.logs.length = 0;
+          assert.deepStrictEqual(yield* harness.run(seen, { tlsCertPath: "/c" }), alone);
+          assert.include(harness.logs.join("\n"), "it cannot serve local mTLS yet");
+          const exit = harness.started.at(-1)?.exit;
+          assert.isTrue(exit !== undefined && (yield* Deferred.isDone(exit)), "it was ended");
+        }
+        harness.state.behavior = { first: attachLine("0.1.0", ',"mtls":true') };
+        assert.strictEqual((yield* harness.run(seen, { mtlsEnabled: true })).port, 41001);
+      }),
     );
 
     it.effect("ends after a crash, and runs without ortresd after the second in ten minutes", () =>

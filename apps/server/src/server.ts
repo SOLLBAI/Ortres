@@ -157,6 +157,7 @@ import * as OrtresdAuth from "./ortresd/OrtresdAuth.ts";
 import * as OrtresdBackgroundPolicy from "./ortresd/OrtresdBackgroundPolicy.ts";
 import * as OrtresdCheckoutGuard from "./ortresd/OrtresdCheckoutGuard.ts";
 import * as OrtresdDatabaseStorage from "./ortresd/OrtresdDatabaseStorage.ts";
+import * as OrtresdConnect from "./ortresd/OrtresdConnect.ts";
 import * as OrtresdDevices from "./ortresd/OrtresdDevices.ts";
 import * as OrtresdDispatch from "./ortresd/OrtresdDispatch.ts";
 import * as OrtresdServerConfig from "./ortresd/OrtresdServerConfig.ts";
@@ -283,7 +284,7 @@ import * as ProjectionMaintenance from "./orchestration-v2/ProjectionMaintenance
 import * as ProjectionStoreV2 from "./orchestration-v2/ProjectionStore.ts";
 import { makePersistedServerRuntimeState } from "./serverRuntimeState.ts";
 import { closeNonPrivateNetworkConnections, localListener } from "./startupAccess.ts";
-import { SidecarConfig, SidecarHost } from "./sidecar.ts";
+import { requireSidecar, SidecarConfig, SidecarHost } from "./sidecar.ts";
 import * as OrchestrationHttp from "./orchestration-v2/http.ts";
 import * as ProjectHttp from "./project/http.ts";
 import * as NetService from "@ortres/shared/Net";
@@ -447,6 +448,11 @@ const layerHttpServer = Layer.unwrap(
         port: config.port,
         privateNetworkOnly: config.privateNetworkOnly === true,
         mtls: mtlsResolved !== undefined,
+        tls: {
+          certPath: config.tlsCertPath ?? null,
+          keyPath: config.tlsKeyPath ?? null,
+          caPath: config.tlsCaPath ?? null,
+        },
         homeDir: yield* HostProcess.HomeDirectory,
         stateDir: config.stateDir,
         secretsDir: config.secretsDir,
@@ -478,18 +484,20 @@ const layerHttpServer = Layer.unwrap(
     return NodeHttpServer.layer(
       () => {
         const rawServer =
-          mtlsResolved !== undefined
-            ? createMtlsHttpsServer(mtlsResolved, {
-                onRevokedClient: (peer) => {
-                  runSync(
-                    Effect.logWarning("Rejected revoked mTLS client certificate", {
-                      serialNumber: peer.serialNumber,
-                      fingerprint256: peer.fingerprint256,
-                    }),
-                  );
-                },
-              })
-            : NodeHttp.createServer();
+          mtlsResolved === undefined
+            ? NodeHttp.createServer()
+            : Option.isSome(sidecar.port)
+              ? requireSidecar(NodeHttp.createServer(), sidecar.secret)
+              : createMtlsHttpsServer(mtlsResolved, {
+                  onRevokedClient: (peer) => {
+                    runSync(
+                      Effect.logWarning("Rejected revoked mTLS client certificate", {
+                        serialNumber: peer.serialNumber,
+                        fingerprint256: peer.fingerprint256,
+                      }),
+                    );
+                  },
+                });
         const server = rejectRequestsUntilServing(
           keepIdleConnections(guardHttpResponseWriteErrors(rawServer)),
         );
@@ -775,18 +783,22 @@ const layerAuth = AuthOwner.layerByOwner(EnvironmentAuth.layer, OrtresdSignIn.la
 
 const layerCloudManagedEndpointRuntime = Layer.mergeAll(
   layerRelayClient,
-  CloudManagedEndpointRuntime.layer.pipe(
-    Layer.provide(ServerSecretStore.layer),
-    Layer.provide(layerRelayClient),
-    Layer.provide(
-      Layer.unwrap(
-        Effect.gen(function* () {
-          const config = yield* ServerConfig.ServerConfig;
-          return RelayClientLedger.layer({ stateDir: config.stateDir });
-        }),
+  AuthOwner.layerByOwner(
+    CloudManagedEndpointRuntime.layer.pipe(
+      Layer.provide(ServerSecretStore.layer),
+      Layer.provide(layerRelayClient),
+      Layer.provide(
+        Layer.unwrap(
+          Effect.gen(function* () {
+            const config = yield* ServerConfig.ServerConfig;
+            return RelayClientLedger.layer({ stateDir: config.stateDir });
+          }),
+        ),
       ),
     ),
-  ),
+    OrtresdConnect.layerRuntime,
+    // What settles the owner is above this layer otherwise.
+  ).pipe(Layer.provide(layerPersistence)),
 );
 
 const layerScheduledTaskWebhookOrigin = Layer.effect(
@@ -1651,7 +1663,10 @@ const layerMakeServer = Layer.unwrap(
       layerDesktopReadySignal,
       layerRuntimeState.pipe(Layer.provide(layerLauncher)),
       layerTailscaleServe,
-      layerCloudDesiredLinkReconcile,
+      AuthOwner.layerByOwner(
+        layerCloudDesiredLinkReconcile,
+        OrtresdConnect.layerStart(Deferred.succeed(cloudLinkParked, undefined).pipe(Effect.asVoid)),
+      ),
       layerProjectSettingsOverrideSweep,
       layerBackgroundShellPathRefresh,
       HeapSnapshot.layer,
@@ -1659,7 +1674,12 @@ const layerMakeServer = Layer.unwrap(
     );
 
     return layerServerApplication.pipe(
-      Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
+      Layer.provide(
+        AuthOwner.layerByOwner(
+          CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer)),
+          OrtresdConnect.layerLink,
+        ),
+      ),
       Layer.provideMerge(layerRuntimeServices),
       Layer.provideMerge(
         McpSessionRegistry.layer.pipe(

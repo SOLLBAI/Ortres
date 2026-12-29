@@ -2,6 +2,7 @@ use std::net::Ipv4Addr;
 use std::sync::Mutex;
 
 use axum::http::Request;
+use futures::{FutureExt as _, StreamExt as _};
 use ortres_store::migrations::{RunMigrationsOptions, run_migration_module, run_migrations};
 use pretty_assertions::assert_eq;
 use rusqlite::Connection;
@@ -12,6 +13,9 @@ use crate::auth::environment_auth::tests::desktop_and_local_only;
 use crate::auth::environment_auth::{AuthPairingCredentialResult, layer};
 use crate::auth_dpop::testkit::{DpopKey, SignInput};
 use crate::auth_server_secret_store::ServerSecretStore;
+use crate::cloud::connect_credentials::ConnectSources;
+use crate::cloud::connect_owner::ConnectServer;
+use crate::cloud::live_tunnel::TunnelFolders;
 use crate::policy::managed_limits::PolicyDocument;
 
 const LOOPBACK: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -25,8 +29,9 @@ const CLIENT_ID_KEY: [u8; 32] = [7; 32];
 
 pub(crate) struct Server {
     pub(crate) routes: AuthRoutes,
-    pub(super) switches: Arc<Mutex<Switches>>,
+    pub(crate) switches: Arc<Mutex<Switches>>,
     connection: Arc<Mutex<Connection>>,
+    _home: tempfile::TempDir,
 }
 
 struct Got {
@@ -148,6 +153,7 @@ async fn server_with(host: Option<&str>, policy: PolicyDocument) -> Server {
         ..EnvironmentAuthLayerConfig::default()
     };
     let environment_id = config.environment_id.clone();
+    let connect_id = environment_id.clone();
     let secrets = Arc::new(ServerSecretStore::in_memory());
     secrets
         .set("mcp-oauth-signing-key", &CLIENT_ID_KEY)
@@ -159,15 +165,56 @@ async fn server_with(host: Option<&str>, policy: PolicyDocument) -> Server {
         Arc::new(move || *read.lock().unwrap()),
         environment_id,
         "https://app.t3.codes".to_owned(),
+        "https://nightly.app.example".to_owned(),
     )
     .unwrap();
-    let auth = layer(Arc::clone(&connection), config, secrets, policy)
-        .await
-        .unwrap();
+    let auth = layer(
+        Arc::clone(&connection),
+        config,
+        Arc::clone(&secrets),
+        policy,
+    )
+    .await
+    .unwrap();
+    let sources = || ConnectSources {
+        requires_approval: Arc::new(|| Some(false)),
+        descriptor: Arc::new(|| async { Some(json!({})) }.boxed()),
+        now: Arc::new(|| Timestamp::now().as_millisecond()),
+    };
+    let relay_credentials = ConnectCredentials::open(
+        auth.clone(),
+        Arc::clone(&secrets),
+        connect_id.clone(),
+        sources(),
+    )
+    .unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let folder = |name: &str| home.path().join(name);
+    let connect = ConnectOwner::open(
+        &relay_credentials,
+        &secrets,
+        ConnectServer {
+            folders: TunnelFolders {
+                base_dir: folder("base"),
+                state_dir: folder("state"),
+                logs_dir: folder("logs"),
+            },
+            environment_id: connect_id,
+            sources: sources(),
+        },
+    )
+    .unwrap();
     Server {
-        routes: AuthRoutes::new(auth, Arc::new(|| Some(RemoteTransportPolicy::Any)), mcp),
+        routes: AuthRoutes::new(
+            auth,
+            Arc::new(|| Some(RemoteTransportPolicy::Any)),
+            mcp,
+            relay_credentials,
+            connect,
+        ),
         switches,
         connection,
+        _home: home,
     }
 }
 
@@ -259,6 +306,11 @@ fn covers_every_spelling_that_node_could_route_here() {
         "/oauth/mcp",
         "/oauth%2Fmcp/revoke/",
         "/api/peer-link/client-pairing",
+        "/api/t3-connect/health",
+        "/api/t3-connect//mint-credential/",
+        "/api/connect/link-state",
+        "/api/%63onnect/unlink/",
+        "/api/connect",
         "/.well-known/oauth-protected-resource",
         "/.well-known/oauth-protected-resource/mcp",
         "/.well-known/oauth-authorization-server",
@@ -271,6 +323,8 @@ fn covers_every_spelling_that_node_could_route_here() {
         "/api/authors",
         "/api/peer-link",
         "/api/links/thread/item",
+        "/api/t3-connect",
+        "/api/connection",
         "/oauth",
         "/oauth/mcpx",
         "/.well-known/oauth-authorization-server/mcp",
@@ -295,11 +349,111 @@ async fn refuses_a_covered_path_that_is_no_route() {
         ("POST", "/oauth/mcp/token/"),
         ("GET", "/oauth/mcp/register"),
         ("GET", "/api/peer-link/client-pairing"),
+        ("GET", "/api/t3-connect/health"),
+        ("POST", "/api/t3-connect/mint-credential/"),
+        ("GET", "/api/connect/unlink"),
+        ("POST", "/api/connect/link-state"),
+        ("POST", "/api/connect/unlink/"),
     ] {
         let request = Request::builder().method(method).uri(path);
         let got = server.send(request.header("host", HOST), "").await;
         assert_eq!((got.status, got.body), (404, json!("")), "{method} {path}");
     }
+}
+
+/// The steps of rust/fixtures/golden/connect/node.json that no proof decides;
+/// `cloud::connect_credentials::tests` repeats the others.
+#[tokio::test]
+async fn answers_the_relay_without_a_usable_proof_as_node_does() {
+    let golden = include_str!("../../../../../fixtures/golden/connect/node.json");
+    let golden: Value = serde_json::from_str(golden).unwrap();
+    let server = server().await;
+    let mut asked = 0;
+    for step in golden["steps"].as_array().unwrap() {
+        let name = step["name"].as_str().unwrap();
+        // The first step of all meets a server that is not linked, as this one is.
+        if !name.starts_with("route.") && name != "health.no-public-key" {
+            continue;
+        }
+        let content_type = match name {
+            "route.form" => FORM_TYPE,
+            _ => JSON_TYPE,
+        };
+        // The recording leaves out the oversized body.
+        let sent = match step["sent"].as_str() {
+            Some(sent) => sent.to_owned(),
+            None => json!({ "proof": "a".repeat(1_100_000) }).to_string(),
+        };
+        let request = post(step["path"].as_str().unwrap()).header("content-type", content_type);
+        let got = server.send(request, sent).await;
+        let answer = step["answer"].as_str().unwrap();
+        let answer = serde_json::from_str(answer).unwrap_or_else(|_| json!(answer));
+        assert_eq!(json!(got.status), step["status"], "{name}");
+        assert_eq!(got.body, answer, "{name}");
+        assert_eq!((got.cache(), got.challenge()), (PLAIN, None), "{name}");
+        asked += 1;
+    }
+    assert_eq!(asked, 6);
+}
+
+#[tokio::test]
+async fn answers_the_clients_of_connect_as_node_does() {
+    let golden = include_str!("../../../../../fixtures/golden/connect/node.json");
+    let golden: Value = serde_json::from_str(golden).unwrap();
+    let server = server().await;
+    let connect = server.routes.connect();
+    connect.start("http://127.0.0.1:3773".to_owned());
+    for step in golden["clientSteps"].as_array().unwrap() {
+        let scopes: Option<Vec<&str>> = step["scopes"]
+            .as_array()
+            .map(|scopes| scopes.iter().map(|scope| scope.as_str().unwrap()).collect());
+        let (method, path) = (step["method"].as_str().unwrap(), &step["path"]);
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path.as_str().unwrap())
+            .header("host", HOST)
+            .header("content-type", JSON_TYPE);
+        if let Some(scopes) = &scopes {
+            let token = server.token(Some(scopes)).await;
+            request = request.header("authorization", format!("Bearer {token}"));
+        }
+        let got = server
+            .send(request, step["sent"].as_str().unwrap().to_owned())
+            .await;
+        let name = format!("{scopes:?} {path} {}", step["sent"]);
+        assert_eq!(json!(got.status), step["status"], "{name}");
+        let cache = if step["noStore"] == true {
+            NOT_STORED
+        } else {
+            PLAIN
+        };
+        assert_eq!((got.cache(), got.challenge()), (cache, None), "{name}");
+        let mut body = got.body;
+        if body.get("traceId").is_some() {
+            body["traceId"] = json!("{{traceId}}");
+        }
+        // Null is an answer that differs in every run.
+        if !step["answer"].is_null() {
+            assert_eq!(body, step["answer"], "{name}");
+        }
+    }
+    let mut steps = golden["steps"].as_array().unwrap().iter();
+    let link = steps.find(|step| step["name"] == "link").unwrap();
+    let token = server.token(Some(&["relay:configure"])).await;
+    let request = bearer("/api/connect/relay-config", &token).header("content-type", JSON_TYPE);
+    let linked = server.send(request, link["sent"].as_str().unwrap().to_owned());
+    assert_eq!(linked.await.status, 200);
+    // Nobody listened when the link was stored.
+    assert_eq!(connect.catch_ups().next().await, Some(()));
+    assert_eq!(connect.linked_hostname().await, None);
+
+    connect.close(true).await;
+    let token = server.token(Some(&["relay:read"])).await;
+    let request = Request::builder()
+        .uri("/api/connect/link-state")
+        .header("host", HOST)
+        .header("authorization", format!("Bearer {token}"));
+    assert_eq!(server.send(request, "").await.status, 503);
 }
 
 #[tokio::test]

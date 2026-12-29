@@ -253,7 +253,7 @@ fn asset_byte_range(header: &str, size: u64) -> Option<ByteRange> {
 }
 
 /// `Date.prototype.toUTCString` of a time in milliseconds.
-fn utc_string(milliseconds: i64) -> Option<String> {
+pub fn utc_string(milliseconds: i64) -> Option<String> {
     let time = jiff::Timestamp::from_millisecond(milliseconds).ok()?;
     Some(time.strftime("%a, %d %b %Y %H:%M:%S GMT").to_string())
 }

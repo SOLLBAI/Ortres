@@ -1,0 +1,154 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
+//! Repeats what Node resolved from the same options (`fixtures/golden/server_options`).
+
+use pretty_assertions::assert_eq;
+use serde_json::json;
+
+use super::*;
+
+const GOLDEN: &str = include_str!("../../../../fixtures/golden/server_options/node.json");
+
+fn here() -> PathBuf {
+    std::path::absolute("here").unwrap()
+}
+
+fn given(args: &[&str], environment: &[(&str, &str)]) -> anyhow::Result<Given> {
+    let environment = environment
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), Some((*value).to_owned())))
+        .collect();
+    Given::parse(args.iter().map(ToString::to_string), environment)
+}
+
+fn resolve(
+    args: &[&str],
+    environment: &[(&str, &str)],
+    envelope: Option<&str>,
+) -> anyhow::Result<Options> {
+    let home = here().join("user");
+    given(args, environment)?.resolve(envelope, &here(), home.to_str().unwrap())
+}
+
+fn refusal(args: &[&str], environment: &[(&str, &str)]) -> String {
+    resolve(args, environment, None).unwrap_err().to_string()
+}
+
+fn as_recorded(options: &Options) -> Value {
+    let relative = |path: &Path| {
+        let path = path.strip_prefix(here()).unwrap();
+        path.to_str().unwrap().replace('\\', "/")
+    };
+    json!({
+        "mode": options.mode.name(),
+        "baseDir": relative(&options.base_dir),
+        "stateDir": relative(&options.base_dir.join("userdata")),
+        "cwd": relative(&options.cwd),
+        "host": options.host,
+        "privateNetworkOnly": options.private_network_only,
+        "port": options.port,
+    })
+}
+
+#[test]
+fn resolves_what_node_resolves() {
+    let cases: Vec<Value> = serde_json::from_str(GOLDEN).unwrap();
+    assert!(cases.len() > 150);
+    for case in cases {
+        let with_fd = |value: &Value| value.as_str().unwrap().replace("{fd}", "9");
+        let args: Vec<String> = case["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(with_fd)
+            .collect();
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let environment: Vec<(String, String)> = case["env"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(name, value)| (name.clone(), with_fd(value)))
+            .collect();
+        let environment: Vec<(&str, &str)> = environment
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        let line = case["envelope"].as_str().unwrap_or_default();
+        let line = line.split_inclusive('\n').next();
+        let ours = resolve(&args, &environment, line);
+        let mut expected = case["resolved"].clone();
+        // The usual home, which is never assumed here.
+        if expected["baseDir"] == "user/.ortres" {
+            expected = Value::Null;
+        }
+        let ours = ours.map_or(Value::Null, |options| as_recorded(&options));
+        assert_eq!(ours, expected, "{case}");
+    }
+}
+
+#[test]
+fn refuses_what_it_cannot_do() {
+    let home = ["--base-dir", "home"];
+    assert_eq!(refusal(&[], &[]), "--without-node needs --base-dir");
+    assert_eq!(refusal(&["--base-dir"], &[]), "--base-dir needs a value");
+    assert_eq!(
+        refusal(&["--base-dir", "home", "--mtls"], &[]),
+        "--without-node does not know --mtls"
+    );
+    assert_eq!(
+        refusal(&["--base-dir", "home", "-v"], &[]),
+        "--without-node does not know -v"
+    );
+    for (name, value) in [
+        ("ORTRES_MTLS", "true"),
+        ("ORTRES_TAILSCALE_SERVE", "1"),
+        ("T3CODE_MTLS", "true"),
+        ("VITE_DEV_SERVER_URL", "http://127.0.0.1:5173"),
+    ] {
+        let refused = refusal(&home, &[(name, value)]);
+        assert!(
+            refused.starts_with("--without-node cannot do what "),
+            "{refused}"
+        );
+    }
+    assert!(resolve(&home, &[("ORTRES_MTLS", "false")], None).is_ok());
+}
+
+#[test]
+fn reads_the_old_names_of_variables() {
+    let old = [("T3CODE_HOME", "old"), ("T3CODE_PORT", "4000")];
+    let options = resolve(&[], &old, None).unwrap();
+    assert_eq!(options.base_dir, here().join("old"));
+    assert_eq!(options.port, Some(4000));
+}
+
+#[test]
+fn never_repeats_what_an_envelope_holds() {
+    for envelope in [
+        r#"{"mode":"desktop","noBrowser":true,"port":1,"host":"h","desktopBootstrapToken":["sesame"]}"#,
+        "sesame",
+        r#"["sesame"]"#,
+    ] {
+        let error = resolve(&["--base-dir", "home"], &[], Some(envelope)).unwrap_err();
+        assert!(!format!("{error:?}").contains("sesame"));
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn reads_the_envelope_from_its_descriptor() {
+    use std::io::Write as _;
+    use std::os::fd::AsRawFd as _;
+
+    let (mut desktop, server) = std::os::unix::net::UnixStream::pair().unwrap();
+    let fd = server.as_raw_fd().to_string();
+    let args = ["--bootstrap-fd", fd.as_str()];
+    let silent = given(&args, &[]).unwrap().read_envelope().await;
+    assert_eq!(
+        silent.unwrap_err().to_string(),
+        "the bootstrap envelope did not arrive"
+    );
+    desktop.write_all(b"{}\nmore").unwrap();
+    let read = given(&args, &[]).unwrap().read_envelope().await;
+    assert_eq!(read.unwrap().as_deref(), Some("{}\n"));
+}

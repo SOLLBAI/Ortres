@@ -1,0 +1,398 @@
+//! What `ortresd --without-node` is started with: the flags, the `ORTRES_*` variables and the
+//! desktop app's bootstrap envelope, by the precedence of `resolveServerConfig`
+//! (apps/server/src/cli/config.ts). What asks for a part that is not here is refused. The usual home
+//! is never assumed, because the installed app may be using it.
+
+use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context, bail};
+use ortres_paths::expand_home_path;
+use ortres_shared::host_process;
+use ortres_shared::ortres_env::{EnvList, apply_ortres_env_aliases};
+use serde_json::{Map, Value};
+use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, BufReader};
+
+use super::ARGUMENT;
+use crate::resource_monitor::desktop_host_channel::host_descriptor::open_desktop_host;
+
+/// `DEFAULT_PORT` of config.ts.
+pub const DEFAULT_PORT: u16 = 3773;
+/// `readBootstrapEnvelope`.
+const ENVELOPE_TIMEOUT: Duration = Duration::from_secs(1);
+const MAX_ENVELOPE_BYTES: u64 = 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Web,
+    Desktop,
+}
+
+impl Mode {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Web => "web",
+            Self::Desktop => "desktop",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        [Self::Web, Self::Desktop]
+            .into_iter()
+            .find(|mode| mode.name() == text)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Options {
+    pub mode: Mode,
+    pub base_dir: PathBuf,
+    pub cwd: PathBuf,
+    /// As it was given; an empty one means every interface.
+    pub host: Option<String>,
+    pub private_network_only: bool,
+    /// `None` takes [`DEFAULT_PORT`], or another one when that is in use.
+    pub port: Option<u16>,
+    pub static_dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Takes {
+    Text,
+    Boolean,
+}
+
+const FLAGS: [(&str, Takes); 8] = [
+    ("base-dir", Takes::Text),
+    ("bootstrap-fd", Takes::Text),
+    ("host", Takes::Text),
+    ("lan", Takes::Boolean),
+    ("mode", Takes::Text),
+    // Nothing here opens a browser.
+    ("no-browser", Takes::Boolean),
+    ("port", Takes::Text),
+    ("static-dir", Takes::Text),
+];
+
+/// What would change who reaches this server, or what it serves, and is not here.
+const REFUSED_VARIABLES: [&str; 2] = ["ORTRES_MTLS", "ORTRES_TAILSCALE_SERVE"];
+
+fn takes(name: &str) -> Option<Takes> {
+    let flag = FLAGS.iter().find(|(flag, _)| *flag == name)?;
+    Some(flag.1)
+}
+
+/// The flags and variables, before the envelope they may name is read. The variables can hold
+/// secrets, so this has no `Debug`.
+pub struct Given {
+    flags: BTreeMap<String, String>,
+    cwd: Option<String>,
+    environment: EnvList,
+}
+
+impl Given {
+    /// Splits the arguments as Effect's command line does.
+    pub fn parse(
+        args: impl IntoIterator<Item = String>,
+        mut environment: EnvList,
+    ) -> anyhow::Result<Self> {
+        apply_ortres_env_aliases(&mut environment, &mut |warning| eprintln!("{warning}"));
+        let mut flags = BTreeMap::new();
+        let mut operands = Vec::new();
+        let mut args = args.into_iter().peekable();
+        while let Some(arg) = args.next() {
+            if arg == "--" {
+                operands.extend(args.by_ref());
+                break;
+            }
+            if !is_option(&arg) {
+                operands.push(arg);
+                continue;
+            }
+            let long = arg
+                .strip_prefix("--")
+                .with_context(|| format!("{ARGUMENT} does not know {arg}"))?;
+            let (name, inline) = match long.split_once('=') {
+                Some((name, value)) => (name, Some(value.to_owned())),
+                None => (long, None),
+            };
+            let (name, value) = if let Some(takes) = takes(name) {
+                let value = match (inline, takes) {
+                    (Some(value), _) => value,
+                    (None, Takes::Text) => args
+                        .next_if(|next| !is_option(next))
+                        .with_context(|| format!("--{name} needs a value"))?,
+                    (None, Takes::Boolean) => args
+                        .next_if(|next| boolean(next).is_some())
+                        .unwrap_or_else(|| "true".to_owned()),
+                };
+                (name, value)
+            } else if let Some(name) = name
+                .strip_prefix("no-")
+                .filter(|name| takes(name) == Some(Takes::Boolean))
+            {
+                if inline.is_some() || args.peek().is_some_and(|next| boolean(next).is_some()) {
+                    bail!("--no-{name} takes no value");
+                }
+                (name, "false".to_owned())
+            } else {
+                bail!("{ARGUMENT} does not know --{name}");
+            };
+            if flags.insert(name.to_owned(), value).is_some() {
+                bail!("--{name} was given more than once");
+            }
+        }
+        if operands.len() > 1 {
+            bail!("{ARGUMENT} takes one working folder");
+        }
+        Ok(Self {
+            flags,
+            cwd: operands.pop(),
+            environment,
+        })
+    }
+
+    fn flag(&self, name: &str) -> Option<&str> {
+        self.flags.get(name).map(String::as_str)
+    }
+
+    /// An empty variable is one that is not set.
+    fn variable(&self, name: &str) -> Option<&str> {
+        self.environment
+            .iter()
+            .find(|(key, _)| key == name)
+            .and_then(|(_, value)| value.as_deref())
+            .filter(|value| !value.is_empty())
+    }
+
+    /// What `read` makes of the flag, or else of the variable. Both have to be right.
+    fn read<T>(
+        &self,
+        flag: &str,
+        variable: &str,
+        read: impl Fn(&str) -> Option<T>,
+    ) -> anyhow::Result<Option<T>> {
+        let one = |name: String, text: Option<&str>| {
+            text.map(|text| read(text).with_context(|| format!("the value of {name} is not valid")))
+                .transpose()
+        };
+        let by_flag = one(format!("--{flag}"), self.flag(flag))?;
+        let by_variable = one(variable.to_owned(), self.variable(variable))?;
+        Ok(by_flag.or(by_variable))
+    }
+
+    /// Has to run on a runtime.
+    pub async fn read_envelope(&self) -> anyhow::Result<Option<String>> {
+        let Some(fd) = self.read("bootstrap-fd", "ORTRES_BOOTSTRAP_FD", integer)? else {
+            return Ok(None);
+        };
+        let descriptor = open_desktop_host(fd)
+            .with_context(|| format!("could not open the bootstrap descriptor {fd}"))?;
+        let mut line = String::new();
+        let mut input = BufReader::new(descriptor.stream.take(MAX_ENVELOPE_BYTES));
+        tokio::time::timeout(ENVELOPE_TIMEOUT, input.read_line(&mut line))
+            .await
+            .context("the bootstrap envelope did not arrive")?
+            .context("could not read the bootstrap envelope")?;
+        Ok(Some(line))
+    }
+
+    /// `here` is the working folder and `home` the user's, which `~` stands for.
+    pub fn resolve(
+        &self,
+        envelope: Option<&str>,
+        here: &Path,
+        home: &str,
+    ) -> anyhow::Result<Options> {
+        // An end without a line is no envelope.
+        let envelope = match envelope.filter(|envelope| !envelope.is_empty()) {
+            Some(line) => Envelope::parse(line)?,
+            None => Envelope::default(),
+        };
+        for name in REFUSED_VARIABLES {
+            if self.read("", name, boolean)? == Some(true) {
+                bail!("{ARGUMENT} cannot do what {name} asks for");
+            }
+        }
+        if self.variable("VITE_DEV_SERVER_URL").is_some() {
+            bail!("{ARGUMENT} cannot do what VITE_DEV_SERVER_URL asks for");
+        }
+
+        let mode = self
+            .read("mode", "ORTRES_MODE", Mode::parse)?
+            .or(envelope.mode)
+            .unwrap_or(Mode::Web);
+        let folder = |text: &str| resolve_path(here, &expand_home_path(text.trim(), home));
+        // A blank flag hides the variable, as in Node.
+        let base_dir = self
+            .flag("base-dir")
+            .or_else(|| self.variable("ORTRES_HOME"))
+            .filter(|folder| !folder.trim().is_empty())
+            .or(envelope.home.as_deref())
+            .filter(|folder| !folder.trim().is_empty())
+            .with_context(|| format!("{ARGUMENT} needs --base-dir"))?;
+        let host = self
+            .flag("host")
+            .or_else(|| self.variable("ORTRES_HOST"))
+            .map(str::to_owned)
+            .or(envelope.host);
+        let lan = self.read("lan", "ORTRES_LAN", boolean)?.unwrap_or(false);
+        let private_network_only = host.is_none() && mode == Mode::Web && lan;
+        let fallback = match mode {
+            _ if private_network_only => Some("0.0.0.0"),
+            Mode::Desktop => Some("127.0.0.1"),
+            Mode::Web => None,
+        };
+        let port = self
+            .read("port", "ORTRES_PORT", port)?
+            .or(envelope.port)
+            .or((mode == Mode::Desktop).then_some(DEFAULT_PORT));
+        let static_dir = self.flag("static-dir").map(folder);
+        Ok(Options {
+            mode,
+            base_dir: folder(base_dir),
+            cwd: folder(self.cwd.as_deref().unwrap_or_default()),
+            host: host.or(fallback.map(str::to_owned)),
+            private_network_only,
+            port,
+            static_dir: static_dir.or_else(installed_web_app),
+        })
+    }
+}
+
+/// Reads all of it. Has to run on a runtime.
+pub async fn read(given: &Given) -> anyhow::Result<Options> {
+    let envelope = given.read_envelope().await?;
+    given.resolve(
+        envelope.as_deref(),
+        &std::env::current_dir()?,
+        &host_process::home_directory(),
+    )
+}
+
+/// `DesktopBackendBootstrap`. Its secrets are for signing in, which is not here, so they are
+/// checked and let go.
+#[derive(Default)]
+struct Envelope {
+    mode: Option<Mode>,
+    port: Option<u16>,
+    host: Option<String>,
+    home: Option<String>,
+}
+
+impl Envelope {
+    /// The errors name a field and never what is in it.
+    fn parse(line: &str) -> anyhow::Result<Self> {
+        let fields: Map<String, Value> = serde_json::from_str(line)
+            .map_err(|_| anyhow::anyhow!("the bootstrap envelope is no JSON object"))?;
+        let check = |name: &str, needed: bool, valid: fn(&Value) -> bool| match fields.get(name) {
+            None if !needed => Ok(()),
+            Some(value) if valid(value) => Ok(()),
+            _ => Err(anyhow::anyhow!(
+                "{name} of the bootstrap envelope is not valid"
+            )),
+        };
+        check("mode", true, |mode| mode == "desktop")?;
+        check("noBrowser", true, Value::is_boolean)?;
+        check("port", true, |port| port_of(port).is_some())?;
+        check("t3Home", false, Value::is_string)?;
+        check("host", true, Value::is_string)?;
+        check("desktopBootstrapToken", true, Value::is_string)?;
+        check("desktopBootstrapSecret", false, Value::is_string)?;
+        check("desktopReadinessSecret", false, Value::is_string)?;
+        check("shellEnvironmentPrepared", false, Value::is_boolean)?;
+        check("tailscaleServeEnabled", true, Value::is_boolean)?;
+        check("tailscaleServePort", true, |port| port_of(port).is_some())?;
+        check("desktopAppUpdate", false, Value::is_boolean)?;
+        for descriptor in [
+            "desktopHostFd",
+            "desktopHostControlFd",
+            "desktopBrowserFd",
+            "desktopBrowserControlFd",
+        ] {
+            check(descriptor, false, |fd| whole(fd).is_some_and(|fd| fd > 0))?;
+        }
+        check("resourceMonitorPath", false, |path| {
+            path.as_str().is_some_and(|path| !path.trim().is_empty())
+        })?;
+        if fields["tailscaleServeEnabled"] == true {
+            bail!("{ARGUMENT} cannot turn on Tailscale Serve");
+        }
+        let text = |name: &str| fields.get(name).and_then(Value::as_str).map(str::to_owned);
+        Ok(Self {
+            mode: Some(Mode::Desktop),
+            port: fields.get("port").and_then(port_of),
+            host: text("host"),
+            home: text("t3Home"),
+        })
+    }
+}
+
+/// `80.0` is a whole number in JavaScript.
+fn whole(value: &Value) -> Option<i64> {
+    whole_number(value.as_f64()?)
+}
+
+fn whole_number(number: f64) -> Option<i64> {
+    const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+    (number.fract() == 0.0 && number.abs() <= MAX_SAFE_INTEGER).then_some(number as i64)
+}
+
+fn port_of(value: &Value) -> Option<u16> {
+    u16::try_from(whole(value)?).ok().filter(|port| *port > 0)
+}
+
+fn port(text: &str) -> Option<u16> {
+    u16::try_from(integer(text)?).ok().filter(|port| *port > 0)
+}
+
+/// Effect's number in a string: decimal, with no space around it.
+fn number(text: &str) -> Option<f64> {
+    let mantissa = text.split(['e', 'E']).next()?;
+    let digits = |byte: u8| byte.is_ascii_digit() || b"+-.eE".contains(&byte);
+    (mantissa.ends_with(|last: char| last.is_ascii_digit()) && text.bytes().all(digits))
+        .then(|| text.parse().ok())?
+}
+
+fn integer(text: &str) -> Option<i64> {
+    whole_number(number(text)?)
+}
+
+fn boolean(text: &str) -> Option<bool> {
+    match text {
+        "true" | "yes" | "on" | "1" | "y" => Some(true),
+        "false" | "no" | "off" | "0" | "n" => Some(false),
+        _ => None,
+    }
+}
+
+/// `-3` is a value and `-` one too.
+fn is_option(arg: &str) -> bool {
+    arg.starts_with('-') && arg != "-" && number(arg).is_none()
+}
+
+/// `path.resolve`: absolute, with `.` and `..` taken out without reading links.
+fn resolve_path(here: &Path, path: &str) -> PathBuf {
+    let mut resolved = PathBuf::new();
+    for component in here.join(path).components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                resolved.pop();
+            }
+            other => resolved.push(other),
+        }
+    }
+    resolved
+}
+
+/// `resolveStaticDir`: the `client` folder beside the program.
+fn installed_web_app() -> Option<PathBuf> {
+    let client = std::env::current_exe().ok()?.parent()?.join("client");
+    client.join("index.html").is_file().then_some(client)
+}
+
+#[cfg(test)]
+#[path = "options_tests.rs"]
+mod tests;

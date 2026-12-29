@@ -251,9 +251,12 @@ fn a_roll_back_leaves_a_secret_somebody_saved_since() {
     let change = |name: &str, value: Option<&str>| secrets::SecretChange {
         secret_name: name.to_owned(),
         value: value.map(|value| value.as_bytes().to_vec()),
+        provider_instance_id: None,
+        environment_variable: None,
+        stale: false,
     };
     let changes = [change("a", Some("fake-a2")), change("b", None)];
-    let Ok(written) = secrets::apply(&store, &changes, &held()) else {
+    let Ok(written) = secrets::apply(&store, &changes, &*held()) else {
         panic!("not written");
     };
     files.set_secret("a", "fake-a3");

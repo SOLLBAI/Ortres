@@ -56,10 +56,14 @@ export class OrtresdAuthRpcs extends RpcGroup.make(
       mode: Schema.String,
       host: Schema.NullOr(Schema.String),
       port: Schema.Int,
+      baseDir: Schema.String,
       stateDir: Schema.String,
+      logsDir: Schema.String,
       secretsDir: Schema.String,
       settingsPath: Schema.String,
       hostedAppUrl: Schema.String,
+      /** The hosted app that approves agents, which differs from `hostedAppUrl` in nightlies. */
+      agentApprovalAppUrl: Schema.String,
       // Secrets of the desktop app that started this server: never log this payload.
       desktopBootstrapToken: Schema.NullOr(Schema.String),
       desktopBootstrapSecret: Schema.NullOr(Schema.String),
@@ -172,6 +176,28 @@ export class OrtresdAuthRpcs extends RpcGroup.make(
     success: Schema.Boolean,
   }),
   Rpc.make("internal.auth.otherSessionRevocationCount", { success: Schema.Int }),
+  // Ortres Connect, which the owner of sign-in runs: see OrtresdConnect.ts and ortresd's
+  // auth/connect_calls.rs. `localOrigin` is where the tunnel reaches this server.
+  Rpc.make("internal.connect.start", {
+    payload: { localOrigin: Schema.String },
+    success: Schema.Null,
+  }),
+  // Gives the tunnel back, unless a server for the same link follows at once. Answers when done.
+  Rpc.make("internal.connect.stop", { success: Schema.Null }),
+  Rpc.make("internal.connect.inspectConnector", {
+    success: Schema.NullOr(
+      Schema.Struct({
+        pid: Schema.Int,
+        readyConnections: Schema.NullOr(Schema.Number),
+        hostname: Schema.NullOr(Schema.String),
+        origin: Schema.NullOr(Schema.String),
+        protocol: Schema.NullOr(Schema.String),
+      }),
+    ),
+  }),
+  Rpc.make("internal.connect.tunnelConnected", { success: Schema.Null, stream: true }),
+  // The link or its preferences changed, so the relay may miss agent activity.
+  Rpc.make("internal.connect.catchUps", { success: Schema.Null, stream: true }),
 ) {}
 
 const makeAuthCalls = RpcClient.make(OrtresdAuthRpcs);

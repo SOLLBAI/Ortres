@@ -1,0 +1,932 @@
+{
+  "upgrades": [
+    {
+      "name": "no protocol",
+      "search": "",
+      "headers": {},
+      "settings": {},
+      "answer": {
+        "status": 426,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "application/json"
+        },
+        "body": {
+          "code": "orchestration_protocol_incompatible",
+          "message": "Update this client to one that supports orchestration protocol 2.",
+          "orchestrationProtocolVersion": 2
+        }
+      }
+    },
+    {
+      "name": "another protocol",
+      "search": "orchestrationProtocol=1",
+      "headers": {},
+      "settings": {},
+      "answer": {
+        "status": 426,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "application/json"
+        },
+        "body": {
+          "code": "orchestration_protocol_incompatible",
+          "message": "Update this client to one that supports orchestration protocol 2.",
+          "orchestrationProtocolVersion": 2
+        }
+      }
+    },
+    {
+      "name": "the protocol twice",
+      "search": "orchestrationProtocol=2&orchestrationProtocol=1",
+      "headers": {},
+      "settings": {},
+      "answer": {
+        "status": 401,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "application/json"
+        },
+        "body": {
+          "_tag": "EnvironmentAuthInvalidError",
+          "code": "auth_invalid",
+          "reason": "missing_credential",
+          "traceId": "<string>"
+        }
+      }
+    },
+    {
+      "name": "the protocol second",
+      "search": "orchestrationProtocol=1&orchestrationProtocol=2",
+      "headers": {},
+      "settings": {},
+      "answer": {
+        "status": 426,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "application/json"
+        },
+        "body": {
+          "code": "orchestration_protocol_incompatible",
+          "message": "Update this client to one that supports orchestration protocol 2.",
+          "orchestrationProtocolVersion": 2
+        }
+      }
+    },
+    {
+      "name": "a protocol before the transport",
+      "search": "",
+      "headers": {
+        "x-forwarded-for": "192.168.1.23"
+      },
+      "settings": {
+        "remoteTransportPolicy": "private-e2ee-only"
+      },
+      "answer": {
+        "status": 426,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "application/json"
+        },
+        "body": {
+          "code": "orchestration_protocol_incompatible",
+          "message": "Update this client to one that supports orchestration protocol 2.",
+          "orchestrationProtocolVersion": 2
+        }
+      }
+    },
+    {
+      "name": "a public transport",
+      "search": "orchestrationProtocol=2",
+      "headers": {
+        "x-forwarded-for": "192.168.1.23"
+      },
+      "settings": {
+        "remoteTransportPolicy": "private-e2ee-only"
+      },
+      "answer": {
+        "status": 403,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "application/json"
+        },
+        "body": {
+          "code": "REMOTE_TRANSPORT_NOT_ALLOWED",
+          "message": "This host only accepts remote connections over private end-to-end-encrypted transports (Tailscale or SSH). Connect over one of those, or change the policy on the host.",
+          "transport": "lan-or-proxy"
+        }
+      }
+    },
+    {
+      "name": "a tunnel",
+      "search": "orchestrationProtocol=2",
+      "headers": {
+        "cf-ray": "1"
+      },
+      "settings": {
+        "remoteTransportPolicy": "private-e2ee-only"
+      },
+      "answer": {
+        "status": 403,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "application/json"
+        },
+        "body": {
+          "code": "REMOTE_TRANSPORT_NOT_ALLOWED",
+          "message": "This host only accepts remote connections over private end-to-end-encrypted transports (Tailscale or SSH). Connect over one of those, or change the policy on the host.",
+          "transport": "tunnel"
+        }
+      }
+    },
+    {
+      "name": "a private transport",
+      "search": "orchestrationProtocol=2",
+      "headers": {
+        "x-forwarded-for": "100.101.1.2"
+      },
+      "settings": {
+        "remoteTransportPolicy": "private-e2ee-only"
+      },
+      "answer": {
+        "status": 401,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "application/json"
+        },
+        "body": {
+          "_tag": "EnvironmentAuthInvalidError",
+          "code": "auth_invalid",
+          "reason": "missing_credential",
+          "traceId": "<string>"
+        }
+      }
+    },
+    {
+      "name": "a transport before encryption",
+      "search": "orchestrationProtocol=2&e2ee=1",
+      "headers": {
+        "x-forwarded-for": "192.168.1.23"
+      },
+      "settings": {
+        "remoteTransportPolicy": "private-e2ee-only"
+      },
+      "answer": {
+        "status": 403,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "application/json"
+        },
+        "body": {
+          "code": "REMOTE_TRANSPORT_NOT_ALLOWED",
+          "message": "This host only accepts remote connections over private end-to-end-encrypted transports (Tailscale or SSH). Connect over one of those, or change the policy on the host.",
+          "transport": "lan-or-proxy"
+        }
+      }
+    },
+    {
+      "name": "encryption that is off",
+      "search": "orchestrationProtocol=2&e2ee=1",
+      "headers": {},
+      "settings": {},
+      "answer": {
+        "status": 403,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "application/json"
+        },
+        "body": {
+          "code": "E2EE_NOT_SUPPORTED",
+          "message": "This host does not offer end-to-end encryption. Re-pair the environment from its host if you trust this change."
+        }
+      }
+    },
+    {
+      "name": "encryption by another value",
+      "search": "orchestrationProtocol=2&e2ee=true",
+      "headers": {},
+      "settings": {},
+      "answer": {
+        "status": 401,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "application/json"
+        },
+        "body": {
+          "_tag": "EnvironmentAuthInvalidError",
+          "code": "auth_invalid",
+          "reason": "missing_credential",
+          "traceId": "<string>"
+        }
+      }
+    },
+    {
+      "name": "encryption that is required",
+      "search": "orchestrationProtocol=2",
+      "headers": {
+        "x-forwarded-for": "192.168.1.23"
+      },
+      "settings": {
+        "e2eeMode": "require"
+      },
+      "answer": {
+        "status": 403,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "application/json"
+        },
+        "body": {
+          "code": "E2EE_REQUIRED",
+          "message": "This host requires end-to-end encryption for remote connections. Update Ortres on this device to a release with E2EE support."
+        }
+      }
+    },
+    {
+      "name": "encryption required on this machine",
+      "search": "orchestrationProtocol=2",
+      "headers": {},
+      "settings": {
+        "e2eeMode": "require"
+      },
+      "answer": {
+        "status": 401,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "application/json"
+        },
+        "body": {
+          "_tag": "EnvironmentAuthInvalidError",
+          "code": "auth_invalid",
+          "reason": "missing_credential",
+          "traceId": "<string>"
+        }
+      }
+    },
+    {
+      "name": "encryption that is preferred",
+      "search": "orchestrationProtocol=2&wsTicket=%3Cticket%3E",
+      "headers": {
+        "x-forwarded-for": "192.168.1.23"
+      },
+      "settings": {
+        "e2eeMode": "prefer"
+      },
+      "answer": {
+        "status": 101,
+        "headers": {},
+        "body": null
+      }
+    },
+    {
+      "name": "no credential",
+      "search": "orchestrationProtocol=2",
+      "headers": {},
+      "settings": {},
+      "answer": {
+        "status": 401,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "application/json"
+        },
+        "body": {
+          "_tag": "EnvironmentAuthInvalidError",
+          "code": "auth_invalid",
+          "reason": "missing_credential",
+          "traceId": "<string>"
+        }
+      }
+    },
+    {
+      "name": "a credential from another site",
+      "search": "orchestrationProtocol=2",
+      "headers": {
+        "origin": "https://elsewhere.example"
+      },
+      "settings": {},
+      "answer": {
+        "status": 401,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "application/json"
+        },
+        "body": {
+          "_tag": "EnvironmentAuthInvalidError",
+          "code": "auth_invalid",
+          "reason": "missing_credential",
+          "traceId": "<string>"
+        }
+      }
+    },
+    {
+      "name": "a made-up ticket",
+      "search": "orchestrationProtocol=2&wsTicket=made-up",
+      "headers": {},
+      "settings": {},
+      "answer": {
+        "status": 401,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "application/json"
+        },
+        "body": {
+          "_tag": "EnvironmentAuthInvalidError",
+          "code": "auth_invalid",
+          "reason": "invalid_credential",
+          "traceId": "<string>"
+        }
+      }
+    },
+    {
+      "name": "a media ticket",
+      "search": "orchestrationProtocol=2&wsTicket=%3Cmedia+ticket%3E",
+      "headers": {},
+      "settings": {},
+      "answer": {
+        "status": 401,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "application/json"
+        },
+        "body": {
+          "_tag": "EnvironmentAuthInvalidError",
+          "code": "auth_invalid",
+          "reason": "invalid_credential",
+          "traceId": "<string>"
+        }
+      }
+    },
+    {
+      "name": "a ticket for any use",
+      "search": "orchestrationProtocol=2&wsTicket=%3Cticket+for+any+use%3E",
+      "headers": {},
+      "settings": {},
+      "answer": {
+        "status": 101,
+        "headers": {},
+        "body": null
+      }
+    },
+    {
+      "name": "a revoked ticket",
+      "search": "orchestrationProtocol=2&wsTicket=%3Crevoked+ticket%3E",
+      "headers": {},
+      "settings": {},
+      "answer": {
+        "status": 401,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "application/json"
+        },
+        "body": {
+          "_tag": "EnvironmentAuthInvalidError",
+          "code": "auth_invalid",
+          "reason": "invalid_credential",
+          "traceId": "<string>"
+        }
+      }
+    },
+    {
+      "name": "a made-up ticket beside a token",
+      "search": "orchestrationProtocol=2&wsTicket=made-up",
+      "headers": {
+        "authorization": "Bearer <token>"
+      },
+      "settings": {},
+      "answer": {
+        "status": 401,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "application/json"
+        },
+        "body": {
+          "_tag": "EnvironmentAuthInvalidError",
+          "code": "auth_invalid",
+          "reason": "invalid_credential",
+          "traceId": "<string>"
+        }
+      }
+    },
+    {
+      "name": "a made-up token",
+      "search": "orchestrationProtocol=2",
+      "headers": {
+        "authorization": "Bearer made-up"
+      },
+      "settings": {},
+      "answer": {
+        "status": 401,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "application/json"
+        },
+        "body": {
+          "_tag": "EnvironmentAuthInvalidError",
+          "code": "auth_invalid",
+          "reason": "invalid_credential",
+          "traceId": "<string>"
+        }
+      }
+    },
+    {
+      "name": "a revoked token",
+      "search": "orchestrationProtocol=2",
+      "headers": {
+        "authorization": "Bearer <revoked token>"
+      },
+      "settings": {},
+      "answer": {
+        "status": 401,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "application/json"
+        },
+        "body": {
+          "_tag": "EnvironmentAuthInvalidError",
+          "code": "auth_invalid",
+          "reason": "invalid_credential",
+          "traceId": "<string>"
+        }
+      }
+    },
+    {
+      "name": "a token for DPoP",
+      "search": "orchestrationProtocol=2",
+      "headers": {
+        "authorization": "DPoP <token>"
+      },
+      "settings": {},
+      "answer": {
+        "status": 401,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "application/json"
+        },
+        "body": {
+          "_tag": "EnvironmentAuthInvalidError",
+          "code": "auth_invalid",
+          "reason": "invalid_credential",
+          "dpopFailureReason": "invalid_proof",
+          "traceId": "<string>"
+        }
+      }
+    },
+    {
+      "name": "a made-up cookie",
+      "search": "orchestrationProtocol=2",
+      "headers": {
+        "cookie": "t3_session=made-up"
+      },
+      "settings": {},
+      "answer": {
+        "status": 401,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "content-type": "application/json"
+        },
+        "body": {
+          "_tag": "EnvironmentAuthInvalidError",
+          "code": "auth_invalid",
+          "reason": "missing_credential",
+          "traceId": "<string>"
+        }
+      }
+    },
+    {
+      "name": "a ticket",
+      "search": "orchestrationProtocol=2&wsTicket=%3Cticket%3E",
+      "headers": {},
+      "settings": {},
+      "answer": {
+        "status": 101,
+        "headers": {},
+        "body": null
+      }
+    },
+    {
+      "name": "a ticket from another site",
+      "search": "orchestrationProtocol=2&wsTicket=%3Cticket%3E",
+      "headers": {
+        "origin": "https://elsewhere.example"
+      },
+      "settings": {},
+      "answer": {
+        "status": 101,
+        "headers": {},
+        "body": null
+      }
+    },
+    {
+      "name": "a token",
+      "search": "orchestrationProtocol=2",
+      "headers": {
+        "authorization": "Bearer <token>"
+      },
+      "settings": {},
+      "answer": {
+        "status": 101,
+        "headers": {},
+        "body": null
+      }
+    },
+    {
+      "name": "an empty ticket beside a token",
+      "search": "orchestrationProtocol=2&wsTicket=+",
+      "headers": {
+        "authorization": "Bearer <token>"
+      },
+      "settings": {},
+      "answer": {
+        "status": 101,
+        "headers": {},
+        "body": null
+      }
+    },
+    {
+      "name": "subprotocols",
+      "search": "orchestrationProtocol=2&wsTicket=%3Cticket%3E",
+      "headers": {
+        "sec-websocket-protocol": "first, second"
+      },
+      "settings": {},
+      "answer": {
+        "status": 101,
+        "headers": {
+          "sec-websocket-protocol": "first"
+        },
+        "body": null
+      }
+    }
+  ],
+  "messages": [
+    {
+      "name": "a ping",
+      "message": {
+        "_tag": "Ping"
+      },
+      "answers": [
+        {
+          "_tag": "Pong"
+        }
+      ]
+    },
+    {
+      "name": "two pings",
+      "message": [
+        {
+          "_tag": "Ping"
+        },
+        {
+          "_tag": "Ping"
+        }
+      ],
+      "answers": [
+        {
+          "_tag": "Pong"
+        },
+        {
+          "_tag": "Pong"
+        }
+      ]
+    },
+    {
+      "name": "no messages",
+      "message": [],
+      "answers": []
+    },
+    {
+      "name": "an end, and then a ping",
+      "message": [
+        {
+          "_tag": "Eof"
+        },
+        {
+          "_tag": "Ping"
+        }
+      ],
+      "answers": [
+        {
+          "_tag": "Pong"
+        }
+      ]
+    },
+    {
+      "name": "an unknown method",
+      "message": {
+        "_tag": "Request",
+        "id": "1",
+        "tag": "server.unheardOf",
+        "payload": {},
+        "headers": []
+      },
+      "answers": [
+        {
+          "_tag": "Exit",
+          "requestId": "1",
+          "exit": {
+            "_tag": "Failure",
+            "cause": [
+              {
+                "_tag": "Die",
+                "defect": "Unknown request tag: server.unheardOf"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "an unknown method and a number",
+      "message": {
+        "_tag": "Request",
+        "id": 2,
+        "tag": "server.unheardOf",
+        "payload": {},
+        "headers": []
+      },
+      "answers": [
+        {
+          "_tag": "Exit",
+          "requestId": 2,
+          "exit": {
+            "_tag": "Failure",
+            "cause": [
+              {
+                "_tag": "Die",
+                "defect": "Unknown request tag: server.unheardOf"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "an unknown method without an answer",
+      "message": {
+        "_tag": "Request",
+        "id": "3",
+        "tag": "a.b",
+        "payload": {},
+        "headers": [],
+        "isNotification": true
+      },
+      "answers": []
+    },
+    {
+      "name": "a name of every object",
+      "message": {
+        "_tag": "Request",
+        "id": "4",
+        "tag": "constructor",
+        "payload": {},
+        "headers": []
+      },
+      "answers": [
+        {
+          "_tag": "Exit",
+          "requestId": "4",
+          "exit": {
+            "_tag": "Failure",
+            "cause": [
+              {
+                "_tag": "Die",
+                "defect": "Unknown request tag: constructor"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "no id",
+      "message": {
+        "_tag": "Request",
+        "tag": "server.unheardOf",
+        "payload": {},
+        "headers": []
+      },
+      "answers": [
+        {
+          "_tag": "Defect",
+          "defect": "Invalid request id: undefined"
+        }
+      ]
+    },
+    {
+      "name": "no kind",
+      "message": {},
+      "answers": [
+        {
+          "_tag": "Defect",
+          "defect": "Unknown request tag: undefined"
+        }
+      ]
+    },
+    {
+      "name": "an unknown kind",
+      "message": {
+        "_tag": "Nothing"
+      },
+      "answers": [
+        {
+          "_tag": "Defect",
+          "defect": "Unknown request tag: Nothing"
+        }
+      ]
+    },
+    {
+      "name": "an acknowledgement of nothing",
+      "message": {
+        "_tag": "Ack",
+        "requestId": "9"
+      },
+      "answers": []
+    },
+    {
+      "name": "an interruption of nothing",
+      "message": {
+        "_tag": "Interrupt",
+        "requestId": "9"
+      },
+      "answers": []
+    },
+    {
+      "name": "a missing scope",
+      "message": {
+        "_tag": "Request",
+        "id": "5",
+        "tag": "server.getProcessDiagnostics",
+        "payload": {},
+        "headers": []
+      },
+      "answers": [
+        {
+          "_tag": "Exit",
+          "requestId": "5",
+          "exit": {
+            "_tag": "Failure",
+            "cause": [
+              {
+                "_tag": "Fail",
+                "error": {
+                  "_tag": "EnvironmentAuthorizationError",
+                  "message": "The authenticated token is missing required scope: diagnostics:read.",
+                  "requiredScope": "orchestration:read",
+                  "requiredPermission": "diagnostics:read"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a payload that is not valid",
+      "message": {
+        "_tag": "Request",
+        "id": "6",
+        "tag": "orchestration.getThreadTitles",
+        "payload": {},
+        "headers": []
+      },
+      "answers": [
+        {
+          "_tag": "Exit",
+          "requestId": "6",
+          "exit": {
+            "_tag": "Failure",
+            "cause": [
+              {
+                "_tag": "Die",
+                "defect": "Missing key\n  at [\"threadIds\"]"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "no scope for it either",
+      "message": {
+        "_tag": "Request",
+        "id": "7",
+        "tag": "projects.readFile",
+        "payload": {},
+        "headers": []
+      },
+      "answers": [
+        {
+          "_tag": "Exit",
+          "requestId": "7",
+          "exit": {
+            "_tag": "Failure",
+            "cause": [
+              {
+                "_tag": "Die",
+                "defect": "Missing key\n  at [\"cwd\"]"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "no JSON",
+      "message": "{",
+      "answers": [
+        {
+          "_tag": "Defect",
+          "defect": {
+            "name": "SyntaxError",
+            "message": "Expected property name or '}' in JSON at position 1 (line 1 column 2)"
+          }
+        }
+      ]
+    }
+  ],
+  "binary": ["{\"_tag\":\"Pong\"}"],
+  "parts": [
+    {
+      "held": true,
+      "bytes": 49152
+    },
+    {
+      "held": false,
+      "bytes": 10964
+    }
+  ],
+  "heartbeat": [
+    {
+      "frame": "{\"_tag\":\"Pong\"}",
+      "seconds": 20
+    },
+    {
+      "frame": "{\"_tag\":\"Pong\"}",
+      "seconds": 40
+    }
+  ],
+  "connected": [
+    [
+      "paired",
+      {
+        "connected": false,
+        "everConnected": false
+      }
+    ],
+    [
+      "one socket",
+      {
+        "connected": true,
+        "everConnected": true
+      }
+    ],
+    [
+      "one of two sockets left",
+      {
+        "connected": true,
+        "everConnected": true
+      }
+    ],
+    [
+      "none left",
+      {
+        "connected": false,
+        "everConnected": true
+      }
+    ]
+  ],
+  "endings": {
+    "the client closes": {
+      "code": 1000,
+      "reason": ""
+    },
+    "the client closes with its own code": {
+      "code": 4001,
+      "reason": ""
+    },
+    "the client closes without a code": {
+      "code": null,
+      "reason": ""
+    },
+    "text that is no UTF-8": {
+      "code": 1007,
+      "reason": ""
+    },
+    "a frame that is not masked": {
+      "code": 1002,
+      "reason": ""
+    },
+    "a frame that is too long": {
+      "code": 1009,
+      "reason": ""
+    },
+    "a frame as long as allowed": "still open",
+    "revoked": {
+      "code": 1000,
+      "reason": ""
+    },
+    "expired": {
+      "code": 1000,
+      "reason": ""
+    }
+  }
+}

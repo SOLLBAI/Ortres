@@ -52,10 +52,13 @@ impl Home {
             "mode": "web",
             "host": null,
             "port": 3773,
+            "baseDir": self.path(""),
             "stateDir": self.path(""),
+            "logsDir": self.path("logs"),
             "secretsDir": self.path("secrets"),
             "settingsPath": self.path("settings.json"),
             "hostedAppUrl": "https://app.t3.codes",
+            "agentApprovalAppUrl": "https://app.t3.codes",
         })
     }
 
@@ -351,41 +354,80 @@ fn leaves_every_other_path_to_node() {
     }
 }
 
+async fn ask(router: &Arc<Router>, tag: &str, payload: Value) -> Exit {
+    let mut session = Session::new(Arc::clone(router), Vec::new());
+    let request = json!({
+        "_tag": "Request",
+        "id": "1",
+        "tag": tag,
+        "payload": payload,
+        "headers": [],
+    });
+    assert_eq!(session.handle_value(&request), Vec::new());
+    match session.next().await {
+        FromServer::Exit { exit, .. } => exit,
+        _ => panic!("not an answer"),
+    }
+}
+
+fn is_refused(exit: &Exit) -> bool {
+    matches!(exit, Exit::Failure(_))
+}
+
+#[tokio::test]
+async fn node_asks_only_the_ortresd_that_owns_connect() {
+    let home = home();
+    let owner = Arc::new(AuthOwner::new(true, Some(open)));
+    let router = Arc::new(routes_of(Router::new(), &owner));
+    let origin = json!({ "localOrigin": "http://127.0.0.1:3773" });
+    let calls = [
+        ("internal.connect.start", origin),
+        ("internal.connect.inspectConnector", Value::Null),
+        ("internal.connect.stop", Value::Null),
+    ];
+    for (tag, payload) in calls.clone() {
+        assert!(is_refused(&ask(&router, tag, payload).await), "{tag}");
+    }
+    for tag in [
+        "internal.connect.tunnelConnected",
+        "internal.connect.catchUps",
+    ] {
+        assert!(is_refused(&ask(&router, tag, Value::Null).await), "{tag}");
+    }
+    owner.take_over(&home.request()).await.unwrap();
+    owner.begin(home.server()).await.unwrap();
+    let unreadable = ask(&router, "internal.connect.start", json!({})).await;
+    assert!(is_refused(&unreadable));
+    for (tag, payload) in calls {
+        let answer = ask(&router, tag, payload).await;
+        assert_eq!(answer, Exit::Success(Value::Null), "{tag}");
+    }
+}
+
 #[tokio::test]
 async fn node_asks_only_the_ortresd_that_owns_sign_in() {
     let home = home();
     let owner = Arc::new(AuthOwner::new(true, Some(open)));
     let router = Arc::new(routes_of(Router::new(), &owner));
-    let ask = |id: u32, call: &str, payload: Value| {
-        let mut session = Session::new(Arc::clone(&router), Vec::new());
-        let request = json!({
-            "_tag": "Request",
-            "id": id.to_string(),
-            "tag": format!("internal.auth.{call}"),
-            "payload": payload,
-            "headers": [],
-        });
-        async move {
-            assert_eq!(session.handle_value(&request), Vec::new());
-            match session.next().await {
-                FromServer::Exit { exit, .. } => exit,
-                _ => panic!("not an answer"),
-            }
-        }
-    };
-    let count = "otherSessionRevocationCount";
-    let is_refused = |exit: &Exit| matches!(exit, Exit::Failure(_));
-    assert!(is_refused(&ask(1, count, Value::Null).await));
+    let count = "internal.auth.otherSessionRevocationCount";
+    assert!(is_refused(&ask(&router, count, Value::Null).await));
 
     owner.take_over(&home.request()).await.unwrap();
-    assert!(is_refused(&ask(2, count, Value::Null).await));
+    assert!(is_refused(&ask(&router, count, Value::Null).await));
     owner.begin(home.server()).await.unwrap();
-    assert_eq!(ask(3, count, Value::Null).await, Exit::Success(json!(0)));
+    let counted = ask(&router, count, Value::Null).await;
+    assert_eq!(counted, Exit::Success(json!(0)));
     assert!(matches!(
-        ask(4, "issueStartupPairingCredential", Value::Null).await,
+        ask(
+            &router,
+            "internal.auth.issueStartupPairingCredential",
+            Value::Null
+        )
+        .await,
         Exit::Success(_)
     ));
-    let unreadable = ask(5, "revokeMcpClientToken", json!({ "token": ["s3cret"] })).await;
+    let revoke = "internal.auth.revokeMcpClientToken";
+    let unreadable = ask(&router, revoke, json!({ "token": ["s3cret"] })).await;
     assert!(is_refused(&unreadable));
     assert!(!format!("{unreadable:?}").contains("s3cret"));
 }

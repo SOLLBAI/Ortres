@@ -9,12 +9,13 @@
 //! socket is seen closing. At most `MAX_PENDING` calls wait at a time, so a
 //! Node that stops acknowledging cannot grow what is queued here.
 
+use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use futures::{StreamExt, stream};
 use ortres_protocol::{CauseReason, Exit, Failure};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 use tokio::sync::{Semaphore, mpsc, oneshot};
 
@@ -72,9 +73,17 @@ impl Inner {
     }
 }
 
+/// Answers `tag` in this process, or `None` for a tag it leaves to Node.
+pub type AnswerHere = Box<
+    dyn Fn(&str, &Value) -> Option<BoxFuture<'static, Result<Value, Vec<CauseReason>>>>
+        + Send
+        + Sync,
+>;
+
 #[derive(Default)]
 pub struct NodeCalls {
     inner: Arc<Mutex<Inner>>,
+    here: Arc<OnceLock<AnswerHere>>,
     turns: Option<Semaphore>,
 }
 
@@ -119,8 +128,14 @@ impl NodeCalls {
     pub fn limited(&self, limit: usize) -> Arc<Self> {
         Arc::new(Self {
             inner: Arc::clone(&self.inner),
+            here: Arc::clone(&self.here),
             turns: Some(Semaphore::new(limit)),
         })
+    }
+
+    /// Has `answer` asked before Node, for a server that runs without one. Only the first counts.
+    pub fn answer_here(&self, answer: AnswerHere) {
+        let _ = self.here.set(answer);
     }
 
     /// Whether Node takes calls now.
@@ -136,6 +151,9 @@ impl NodeCalls {
     }
 
     async fn ask(&self, tag: &str, payload: Value) -> Answer {
+        if let Some(answer) = self.here.get().and_then(|here| here(tag, &payload)) {
+            return answer.await.map_err(NodeCallError::Failed);
+        }
         let _turn = match &self.turns {
             None => None,
             Some(turns) => turns.acquire().await.ok(),
@@ -250,6 +268,29 @@ mod tests {
         assert!(!calls.is_connected());
         assert_eq!(
             calls.call("x", Value::Null, LONG).await,
+            Err(NodeCallError::NotConnected)
+        );
+    }
+
+    #[tokio::test]
+    async fn answers_here_what_it_was_told_to() {
+        let calls = NodeCalls::default();
+        let part = calls.limited(1);
+        calls.answer_here(Box::new(|tag, payload| {
+            let answer = match tag {
+                "here" => Ok(payload.clone()),
+                "failing" => Err(vec![CauseReason::Die(json!("no"))]),
+                _ => return None,
+            };
+            Some(futures::future::ready(answer).boxed())
+        }));
+        assert_eq!(part.call("here", json!(1), LONG).await, Ok(json!(1)));
+        assert_eq!(
+            calls.call("failing", Value::Null, LONG).await,
+            Err(NodeCallError::Failed(vec![CauseReason::Die(json!("no"))]))
+        );
+        assert_eq!(
+            calls.call("other", Value::Null, LONG).await,
             Err(NodeCallError::NotConnected)
         );
     }

@@ -624,6 +624,14 @@ async fn keeps_recovery_requests_sent_before_the_server_starts_consuming_them() 
     assert_eq!(recovery(&runtime).await, tunnel_config());
 }
 
+#[tokio::test]
+async fn starts_no_connector_for_a_link_that_ends_after_the_server() {
+    let runtime = setup(unused_spawner()).make();
+    runtime.shutdown().await;
+    let status = runtime.apply_config(Some(tunnel_config())).await;
+    assert_eq!(status, CloudManagedEndpointRuntimeStatus::Disabled);
+}
+
 #[tokio::test(start_paused = true)]
 async fn reads_the_public_hostname_and_its_origin_from_cloudflareds_remote_config() {
     let ingress = Arc::new(Mutex::new(Some(json!([

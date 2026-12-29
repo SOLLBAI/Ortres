@@ -168,7 +168,7 @@ impl WatchedUpgrade {
     fn new(shadow: Arc<UpgradeShadow>, parts: &Parts, peer: IpAddr) -> Self {
         Self {
             shadow,
-            // ortresd serves no TLS itself, and Node judged the request as plain HTTP too.
+            // Node judged the request as plain HTTP too.
             request: node_request(parts, peer, false),
             began_ms: now_ms(),
         }

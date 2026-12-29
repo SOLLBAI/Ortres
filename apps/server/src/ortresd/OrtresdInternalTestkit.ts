@@ -311,6 +311,11 @@ const authDeferrals = {
   "internal.auth.consumeMcpApprovalCode": () => Effect.die(deferral),
   "internal.auth.revokeMcpClientToken": () => Effect.die(deferral),
   "internal.auth.otherSessionRevocationCount": () => Effect.die(deferral),
+  "internal.connect.start": () => Effect.die(deferral),
+  "internal.connect.stop": () => Effect.die(deferral),
+  "internal.connect.inspectConnector": () => Effect.die(deferral),
+  "internal.connect.tunnelConnected": () => Stream.die(deferral),
+  "internal.connect.catchUps": () => Stream.die(deferral),
 };
 
 const SECRET = "sidecar-secret";

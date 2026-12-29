@@ -361,6 +361,29 @@ describe("socketE2ee", () => {
     }).pipe(Effect.provide(layerE2eeCrypto)),
   );
 
+  it.effect("a frame written before the socket opens is sent after the handshake", () =>
+    Effect.gen(function* () {
+      const pair = yield* makeSocketPair;
+      const identity = yield* generateIdentityKeypair();
+      const server = yield* wrapServerSocketWithE2ee(pair.server, {
+        environmentId: ENVIRONMENT_ID,
+        identitySeed: identity.seed,
+      });
+      const client = yield* wrapClientSocketWithE2ee(pair.client, {
+        environmentId: ENVIRONMENT_ID,
+        expectedServerIdentityKey: identity.publicKey,
+      });
+      const writer = yield* client.writer;
+      yield* Effect.forkScoped(writer.write("early"), { startImmediately: true });
+      yield* Effect.forkScoped(client.reader);
+      const reader = yield* server.reader;
+      const received = yield* Effect.forkScoped(reader.pull);
+      yield* Effect.yieldNow;
+      yield* writer.write("late");
+      assert.deepEqual([...(yield* Fiber.join(received))], ["early"]);
+    }).pipe(Effect.scoped, Effect.provide(layerE2eeCrypto)),
+  );
+
   it.effect("tampered, replayed, and reordered records close the socket", () =>
     Effect.gen(function* () {
       const pair = yield* makeSocketPair;
@@ -380,6 +403,7 @@ describe("socketE2ee", () => {
           for (let round = 0; round < 4; round += 1) {
             yield* Effect.scoped(
               Effect.gen(function* () {
+                yield* wrapped.reader;
                 const writer = yield* wrapped.writer;
                 yield* writer.write("record-zero");
                 yield* writer.write("record-one");

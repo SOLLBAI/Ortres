@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
-//! Which process signs clients in and writes the auth tables, the signing key and the DPoP replay
-//! markers (`ORTRES_RUST_AUTH`, off by default).
+//! Which process signs clients in, writes the auth tables, the signing key and the DPoP replay
+//! markers, and runs Ortres Connect (`ORTRES_RUST_AUTH`, off by default).
 //!
 //! Settled once per run, before either process serves a request: Node asks `takeOver` before it
 //! builds its own sign-in, stops its own writes, and confirms with `begin`; only then does ortresd
@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
 use super::cli_channel;
+use super::connect_calls;
 use super::environment_auth;
 use super::environment_auth::http_routes::{
     AuthRoutes, McpSignIn, covers, switches_in, transport_policy_in,
@@ -31,6 +32,9 @@ use super::node_calls;
 use super::upgrade_shadow::is_enabled;
 use crate::auth_replay_markers;
 use crate::auth_server_secret_store::ServerSecretStore;
+use crate::cloud::connect_credentials::{ConnectCredentials, ConnectSources};
+use crate::cloud::connect_owner::{ConnectOwner, ConnectServer};
+use crate::cloud::live_tunnel::TunnelFolders;
 use crate::forge::source_control_github::server_git_hub_credentials::Redacted;
 use crate::policy::managed_limits::PolicyDocument;
 
@@ -149,18 +153,21 @@ fn defect(message: impl Into<String>) -> Failure {
 
 impl AuthOwner {
     pub fn new(asked_for: bool, open: Option<OpenAuth>) -> Self {
-        // Without an opener Node is the only possible writer, asked or not.
-        let answering = if asked_for && open.is_some() {
-            Answering::Nobody
-        } else {
-            Answering::Node
-        };
-        Self {
+        let owner = Self {
             asked_for,
             open,
             state: Mutex::new(State::Undecided),
-            answering: RwLock::new(answering),
+            answering: RwLock::new(Answering::Node),
+        };
+        if owner.may_own() {
+            owner.set_answering(Answering::Nobody);
         }
+        owner
+    }
+
+    /// Without an opener Node is the only possible writer, asked or not.
+    fn may_own(&self) -> bool {
+        self.asked_for && self.open.is_some()
     }
 
     pub fn answering(&self) -> Answering {
@@ -207,6 +214,11 @@ impl AuthOwner {
         }
         if self.open.is_none() {
             let reason = "this version of ortresd cannot sign clients in for the whole server yet";
+            return Ok(State::Node(reason.to_owned()));
+        }
+        // An AppImage. Settled here, as nothing may be written once Connect cannot run in ortresd.
+        if crate::usage_instances::node_environment().is_none() {
+            let reason = "ortresd cannot rebuild the environment that cloudflared needs";
             return Ok(State::Node(reason.to_owned()));
         }
         let prepared = tokio::task::spawn_blocking(move || prepare(&path, head))
@@ -282,6 +294,12 @@ pub fn open(granted: Granted) -> BoxFuture<'static, Result<AuthRoutes, String>> 
         let transport_policy = transport_policy_in(settings_path.clone());
         let environment_id = config.environment_id.clone();
         let hosted_app_url = needed("hostedAppUrl")?;
+        let agent_approval_app_url = needed("agentApprovalAppUrl")?;
+        let folders = TunnelFolders {
+            base_dir: PathBuf::from(needed("baseDir")?),
+            state_dir: PathBuf::from(&config.state_dir),
+            logs_dir: PathBuf::from(needed("logsDir")?),
+        };
         let secrets_dir = needed("secretsDir")?;
         let markers_dir = PathBuf::from(&secrets_dir);
         let secrets = tokio::task::spawn_blocking(move || ServerSecretStore::open(secrets_dir))
@@ -297,7 +315,25 @@ pub fn open(granted: Granted) -> BoxFuture<'static, Result<AuthRoutes, String>> 
         )
         .await
         .map_err(|error| error.to_string())?;
-        // Now, so that Node finds the key that signs client ids and never makes one.
+        // Both now, so that Node finds the keys that sign for this environment and for client ids,
+        // and never makes one.
+        let (issuer, kept) = (auth.clone(), Arc::clone(&secrets));
+        let id = environment_id.clone();
+        let settings_file = settings_path.clone();
+        let sources = ConnectSources::of_server(settings_path.clone());
+        let (credentials, connect) = tokio::task::spawn_blocking(move || {
+            let server = ConnectServer {
+                folders,
+                environment_id: id.clone(),
+                sources: ConnectSources::of_server(settings_file),
+            };
+            let credentials = ConnectCredentials::open(issuer, Arc::clone(&kept), id, sources)?;
+            let connect = ConnectOwner::open(&credentials, &kept, server)
+                .ok_or("the environment of the server cannot be rebuilt")?;
+            Ok::<_, String>((credentials, connect))
+        })
+        .await
+        .map_err(|error| error.to_string())??;
         let kept = Arc::clone(&secrets);
         let mcp = tokio::task::spawn_blocking(move || {
             McpSignIn::open(
@@ -305,6 +341,7 @@ pub fn open(granted: Granted) -> BoxFuture<'static, Result<AuthRoutes, String>> 
                 switches_in(settings_path),
                 environment_id,
                 hosted_app_url,
+                agent_approval_app_url,
             )
         })
         .await
@@ -316,14 +353,48 @@ pub fn open(granted: Granted) -> BoxFuture<'static, Result<AuthRoutes, String>> 
         if let Err(error) = opened.unwrap_or_else(|error| Err(error.to_string())) {
             tracing::warn!(error, "the t3 commands cannot reach sign-in");
         }
-        Ok(AuthRoutes::new(auth, transport_policy, mcp))
+        Ok(AuthRoutes::new(
+            auth,
+            transport_policy,
+            mcp,
+            credentials,
+            connect,
+        ))
     }
     .boxed()
 }
 
-/// Who checks a client's credential on `/mcp`.
+/// Whether sign-in can become this process's, which [`TAKE_OVER`] settles later. Only then does
+/// ortresd serve local mTLS.
+pub fn may_own() -> bool {
+    OWNER.may_own()
+}
+
+/// Who checks a client's credential on `/mcp` and the routes of linked threads.
 pub fn sign_in() -> Answering {
     OWNER.answering()
+}
+
+fn connect() -> Option<Arc<ConnectOwner>> {
+    match OWNER.answering() {
+        Answering::Ortresd(routes) => Some(Arc::clone(routes.connect())),
+        Answering::Node | Answering::Nobody => None,
+    }
+}
+
+/// Called as soon as this process was asked to end. Does nothing while Node owns Connect.
+pub fn begin_stop() {
+    if let Some(connect) = connect() {
+        connect.begin_stop();
+    }
+}
+
+/// Ends cloudflared before the process ends, and waits for Node's own request to do so, which also
+/// gives the tunnel back.
+pub async fn close_connect() {
+    if let Some(connect) = connect() {
+        connect.close(false).await;
+    }
 }
 
 pub fn routes(router: Router) -> Router {
@@ -332,7 +403,7 @@ pub fn routes(router: Router) -> Router {
 
 fn routes_of(router: Router, owner: &Arc<AuthOwner>) -> Router {
     let (asked, confirmed) = (Arc::clone(owner), Arc::clone(owner));
-    node_calls::routes(router, owner)
+    connect_calls::routes(node_calls::routes(router, owner), owner)
         .unary(TAKE_OVER, move |payload, _| {
             let owner = Arc::clone(&asked);
             async move { owner.take_over(&payload).await }.boxed()

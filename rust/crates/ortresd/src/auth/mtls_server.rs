@@ -21,7 +21,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::extract::connect_info::{ConnectInfo, Connected};
 use axum::extract::{Extension, Request};
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode};
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use axum::serve::{IncomingStream, Listener};
@@ -35,6 +35,7 @@ use tokio_rustls::rustls::{RootCertStore, ServerConfig, version};
 use tokio_rustls::server::TlsStream;
 
 use crate::auth_mtls_pki::MtlsPkiError;
+use crate::auth_mtls_pki::ensure_local_mtls_pki::{EnsureLocalMtlsPkiHost, ensure_for_server};
 use crate::auth_mtls_pki::issue_mtls_client_certificate::{
     EnsureMaterialsFn, GenerateKeyPairFn, is_mtls_client_revoked,
     issue_ephemeral_local_cli_client_cert,
@@ -42,6 +43,7 @@ use crate::auth_mtls_pki::issue_mtls_client_certificate::{
 use crate::auth_mtls_pki::sign_x509_certificate::generate_ec_key_pair;
 use crate::auth_mtls_pki::x509_certificate::{PrivateKey, X509Certificate, tls_provider};
 use crate::proxy::Peer;
+use crate::sidecar::Listen;
 
 /// Node's `handshakeTimeout`: a client that never finishes is dropped after this long.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -201,6 +203,50 @@ pub async fn resolve_mtls_server_config(
         mtls_dir: input.mtls_dir.clone(),
         is_managed_pki: true,
     })
+}
+
+/// The mTLS settings of the public listener, `None` when it has none.
+pub async fn for_listen(
+    listen: &Listen,
+) -> Result<Option<ResolvedMtlsServerConfig>, ResolveMtlsServerConfigError> {
+    if !listen.mtls {
+        return Ok(None);
+    }
+    let files = listen.tls.clone().unwrap_or_default();
+    let input = MtlsServerOptionsInput {
+        enabled: true,
+        mtls_dir: listen.mtls_dir.clone(),
+        host: listen.host.clone(),
+        cert_path: files.cert_path,
+        key_path: files.key_path,
+        ca_path: files.ca_path,
+    };
+    // Node has just ensured the certificate for this machine's names. Reading them again, in
+    // another way, could replace the one whose fingerprint Node logged.
+    let host = EnsureLocalMtlsPkiHost {
+        hostname: Arc::new(String::new),
+        network_interfaces: Arc::new(Vec::new),
+        ..EnsureLocalMtlsPkiHost::live()
+    };
+    resolve_mtls_server_config(&input, &ensure_for_server(host))
+        .await
+        .map(Some)
+}
+
+/// [`MtlsHttpsServer::serve`] for a public listener, naming refused clients in the log as Node does.
+pub fn serve_public<L: Listener<Addr = SocketAddr>>(
+    resolved: ResolvedMtlsServerConfig,
+    listener: L,
+    app: Router,
+) -> Result<impl Future<Output = io::Result<()>> + Send + 'static, String> {
+    let on_revoked_client: OnRevokedClient = Box::new(|peer: &PeerCertificate| {
+        tracing::warn!(
+            serial_number = peer.serial_number.as_deref().unwrap_or_default(),
+            fingerprint256 = peer.fingerprint256.as_deref().unwrap_or_default(),
+            "Rejected revoked mTLS client certificate"
+        );
+    });
+    create_mtls_https_server(resolved, Some(on_revoked_client)).serve(listener, app)
 }
 
 /// `tlsSocket.getPeerCertificate(false)`.
@@ -365,6 +411,11 @@ async fn reject_revoked_requests(
     request
         .extensions_mut()
         .insert(ConnectInfo(Peer(connection.address)));
+    // As a proxy that ends TLS says it: sign-in here and Node behind this server both read the
+    // URL the client used from it.
+    request
+        .headers_mut()
+        .insert("x-forwarded-proto", HeaderValue::from_static("https"));
     Ok(next.run(request).await)
 }
 
@@ -520,6 +571,7 @@ mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::AtomicUsize;
 
+    use axum::http::HeaderMap;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
     use tokio_rustls::TlsConnector;
@@ -527,9 +579,7 @@ mod tests {
     use tokio_rustls::rustls::{ClientConfig, ProtocolVersion, SupportedProtocolVersion};
 
     use super::*;
-    use crate::auth_mtls_pki::ensure_local_mtls_pki::{
-        EnsureLocalMtlsPkiHost, ensure_for_client, ensure_for_server,
-    };
+    use crate::auth_mtls_pki::ensure_local_mtls_pki::ensure_for_client;
     use crate::auth_mtls_pki::issue_mtls_client_certificate::{
         IssueClientInput, IssueDeps, issue_mtls_client_certificate, revoke_mtls_client_certificate,
     };
@@ -823,13 +873,17 @@ mod tests {
             );
             let handled: Arc<AtomicUsize> = Arc::default();
             let count = Arc::clone(&handled);
-            let app = Router::new().fallback(move |ConnectInfo(Peer(peer)): ConnectInfo<Peer>| {
-                count.fetch_add(1, Ordering::SeqCst);
-                async move {
-                    assert!(peer.ip().is_loopback());
-                    "ok"
-                }
-            });
+            let app = Router::new().fallback(
+                move |ConnectInfo(Peer(peer)): ConnectInfo<Peer>, headers: HeaderMap| {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    async move {
+                        assert!(peer.ip().is_loopback());
+                        let protocols = headers.get_all("x-forwarded-proto").iter();
+                        assert!(protocols.eq(["https"]));
+                        "ok"
+                    }
+                },
+            );
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let port = listener.local_addr().unwrap().port();
             let serving = tokio::spawn(server.serve(listener, app).unwrap());
@@ -987,7 +1041,8 @@ mod tests {
             .unwrap();
         for stream in [&mut plain, &mut upgrading] {
             assert!(request(stream, "").await.is_ok());
-            assert!(request(stream, "").await.is_ok());
+            // What the client says of its protocol does not count.
+            assert!(request(stream, "x-forwarded-proto: http\r\n").await.is_ok());
         }
         assert_eq!(live.handled(), 4);
 

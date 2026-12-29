@@ -29,7 +29,7 @@ pub fn is_valid_input(payload: &Value) -> bool {
 
 /// What Node resolves the relay client from. `None` until Node has sent its repaired `PATH`, or
 /// when its environment cannot be rebuilt here.
-fn node_environment() -> Option<RelayClientEnvironment> {
+pub(super) fn node_environment() -> Option<RelayClientEnvironment> {
     if ortres_shared::host_process::repaired_environment()
         .variables()
         .is_empty()
@@ -53,7 +53,7 @@ fn node_environment() -> Option<RelayClientEnvironment> {
     })
 }
 
-fn client(base_dir: &std::path::Path) -> RelayClient {
+pub(super) fn client(base_dir: &std::path::Path) -> RelayClient {
     RelayClient::new(CloudflaredRelayClientOptions {
         base_dir: base_dir.to_string_lossy().into_owned(),
         release_asset: None,
@@ -97,7 +97,7 @@ async fn status(client: &RelayClient, environment: &RelayClientEnvironment) -> V
 }
 
 /// The pinned release over HTTP, following the redirects its host answers with.
-fn download() -> Option<ortres_shared::relay_client::Download> {
+pub(super) fn download() -> Option<ortres_shared::relay_client::Download> {
     let http = ortres_provider::outbound_client::client_builder()
         .build()
         .ok()?;

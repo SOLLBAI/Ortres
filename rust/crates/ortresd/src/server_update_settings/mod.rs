@@ -11,9 +11,9 @@
 //! change, every change Node refuses (its error is its own), and SSH device hosts, which Node
 //! first compares with this machine.
 
-mod plan;
+pub(crate) mod plan;
 pub mod scopes;
-mod secrets;
+pub(crate) mod secrets;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -23,6 +23,7 @@ use ortres_protocol::{Failure, Router};
 use ortres_shared::atomic_write::write_file_string_atomically;
 use serde_json::{Map, Value, json};
 
+use self::secrets::NotApplied;
 use crate::agent_sessions::SettingsSource;
 use crate::auth_server_secret_store::ServerSecretStore;
 use crate::methods::{HandBack, hand_back_because, require_scope};
@@ -34,9 +35,9 @@ use crate::shared_file_turn::{SharedFiles, StillHeld, take_turn};
 pub const UPDATE_SETTINGS: &str = "server.updateSettings";
 
 /// The decoded request.
-struct Update {
-    patch: Map<String, Value>,
-    instance_mutation: Option<Value>,
+pub(crate) struct Update {
+    pub patch: Map<String, Value>,
+    pub instance_mutation: Option<Value>,
 }
 
 impl Update {
@@ -155,7 +156,12 @@ fn apply(update: &Update, target: &Target, still_held: &StillHeld) -> Result<Val
     answer_from_file(&plan.text, &secrets_dir, target.client).ok_or_else(unsupported)?;
 
     let store = ServerSecretStore::open(secrets_dir.clone()).map_err(|_| io_failed())?;
-    let written = secrets::apply(&store, &plan.secret_changes, still_held)?;
+    let written = secrets::apply(&store, &plan.secret_changes, &**still_held).map_err(|error| {
+        hand_back_because(match error {
+            NotApplied::LockLost => HandBack::Lease,
+            NotApplied::Read(..) | NotApplied::Write(..) => HandBack::Io,
+        })
+    })?;
     let saved = answer_from_file(&plan.text, &secrets_dir, target.client)
         .ok_or_else(io_failed)
         .and_then(|answer| {

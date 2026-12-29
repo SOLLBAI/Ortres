@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Types of the raw server, before Effect handles requests.
+import type * as NodeHttp from "node:http";
+
 import type { ServerSelfUpdateCapability } from "@ortres/contracts";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
@@ -19,12 +22,24 @@ export const SidecarConfig = Config.all({
   secret: Config.Redacted("ORTRES_SIDECAR_SECRET").pipe(Config.option),
 });
 
+/** Whether ortresd is to sign clients in. Off unless the variable is set; ortresd reads it too. */
+export const wantsOrtresdSignIn = Config.Boolean("ORTRES_RUST_AUTH").pipe(
+  Config.withDefault(false),
+  Effect.orDie,
+);
+
 /** Which public listener ortresd opens and what its own methods need to answer like this server. */
 export interface SidecarListen {
   readonly host: string | null;
   readonly port: number;
   readonly privateNetworkOnly: boolean;
   readonly mtls: boolean;
+  /** The files `mtls` was asked for with; all null for the local PKI. */
+  readonly tls: {
+    readonly certPath: string | null;
+    readonly keyPath: string | null;
+    readonly caPath: string | null;
+  };
   readonly homeDir: string;
   readonly stateDir: string;
   readonly secretsDir: string;
@@ -108,6 +123,38 @@ export const isSidecarRequest = (
     difference |= presented.charCodeAt(index) ^ expected.charCodeAt(index);
   }
   return difference === 0;
+};
+
+/** Marks an upgrade whose end-to-end encryption ortresd ends itself, so this server must not. */
+const SIDECAR_E2EE_HEADER = "x-ortres-sidecar-e2ee";
+
+export const isE2eeEndedBySidecar = (
+  headers: Readonly<Record<string, string | undefined>>,
+  secret: Option.Option<Redacted.Redacted<string>>,
+): boolean => headers[SIDECAR_E2EE_HEADER] === "1" && isSidecarRequest(headers, secret);
+
+/**
+ * For a server whose clients need a certificate. ortresd asks them for it and this server listens
+ * without TLS on loopback, so whoever connects there directly is cut off, as in the handshake.
+ */
+export const requireSidecar = <T extends NodeHttp.Server>(
+  server: T,
+  secret: Option.Option<Redacted.Redacted<string>>,
+): T => {
+  const emit = server.emit.bind(server);
+  server.emit = ((event: string, ...args: Array<unknown>) => {
+    if (event === "request" || event === "upgrade") {
+      const request = args[0] as NodeHttp.IncomingMessage;
+      // Node joins a repeated header of this name, so it is never a list.
+      const headers = request.headers as Record<string, string | undefined>;
+      if (!isSidecarRequest(headers, secret)) {
+        request.socket.destroy();
+        return true;
+      }
+    }
+    return emit(event, ...args);
+  }) as T["emit"];
+  return server;
 };
 
 interface SidecarSession {

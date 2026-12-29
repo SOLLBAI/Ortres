@@ -9,6 +9,7 @@ import { antigravityFlow } from "./antigravity-flow.mjs";
 import { claudeDailyFlows } from "./claude-daily-flow.mjs";
 import { claudeFlow } from "./claude-flow.mjs";
 import { codexFlow, codexLimitFlow } from "./codex-flow.mjs";
+import { connectLinkFlow } from "./connect-link-flow.mjs";
 import { flows as sharedFlows } from "./flows.mjs";
 import { forwardedFlows } from "./forwarded-flows.mjs";
 import { historyImportFlow } from "./history-import-flow.mjs";
@@ -22,9 +23,11 @@ import {
   startBackend,
 } from "./harness.mjs";
 import { hostTokenFlow } from "./host-token-flow.mjs";
+import { linkThreadsFlow } from "./link-threads-flow.mjs";
 import { liveFlows } from "./live-flows.mjs";
 import { authDpopFlow } from "./auth-dpop-flow.mjs";
 import { authCrashFlow } from "./auth-crash-flow.mjs";
+import { authMtlsFlow } from "./auth-mtls-flow.mjs";
 import { authPairingFlow } from "./auth-pairing-flow.mjs";
 import { authRevocationFlow } from "./auth-revocation-flow.mjs";
 import { authServerFlow } from "./auth-server-flow.mjs";
@@ -41,6 +44,7 @@ import { projectDoorsFlow } from "./project-doors-flow.mjs";
 import { providerFlows } from "./provider-flows.mjs";
 import { scheduledFlow } from "./scheduled-flow.mjs";
 import { desktopUpdateFlow, serviceUpdateFlow } from "./self-update-flow.mjs";
+import { socketE2eeFlow } from "./socket-e2ee-flow.mjs";
 import { teamFlow } from "./team-flow.mjs";
 import { threadFlows } from "./thread-flows.mjs";
 import { unfinishedEffects } from "./thread-tables.mjs";
@@ -72,6 +76,10 @@ const flows = [
   authDpopFlow,
   authServerFlow,
   authCrashFlow,
+  authMtlsFlow,
+  linkThreadsFlow,
+  connectLinkFlow,
+  socketE2eeFlow,
   scheduledFlow,
   serviceUpdateFlow,
   desktopUpdateFlow,
@@ -230,7 +238,9 @@ function describeMismatch(left, right, trail = "") {
 /** ortresd with `ORTRES_RUST_ORCHESTRATOR`, beside the ortresd that leaves the threads to Node. */
 const THREADS_BACKEND = "ortresd-threads";
 
-function runsOn(flow, backendName) {
+function runsOn(flow, backendName, { rustAuth }) {
+  // ortresd serves mTLS only when it signs clients in, and the desktop app runs Node alone for it.
+  if (flow.mtls && backendName !== "node" && (!rustAuth || backendName === "desktop")) return false;
   if (backendName === "node") return flow.ortresdOnly !== true;
   return backendName !== THREADS_BACKEND || flow.threads === true || codexFlows.has(flow);
 }
@@ -343,11 +353,11 @@ async function main() {
 
   const results = {};
   for (const backendName of backendNames) {
-    const runnable = flowList.filter((flow) => runsOn(flow, backendName));
+    const runnable = flowList.filter((flow) => runsOn(flow, backendName, options));
     console.log(`Running ${runnable.length} scenario flow(s) against ${backendName}...`);
     results[backendName] = await runBackend(backendName, options, runnable);
   }
-  const threadFlowList = flowList.filter((flow) => runsOn(flow, THREADS_BACKEND));
+  const threadFlowList = flowList.filter((flow) => runsOn(flow, THREADS_BACKEND, options));
   if (backendNames.includes("ortresd") && !options.rustOrchestrator && threadFlowList.length > 0) {
     console.log(`Running ${threadFlowList.length} scenario flow(s) against ${THREADS_BACKEND}...`);
     try {

@@ -3,8 +3,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 /**
- * Which process signs clients in and writes the auth tables, the signing key and the DPoP replay
- * markers. "ortresd" only when OrtresdAuth.layerOwner settled it; no other process then may.
+ * Which process signs clients in, writes the auth tables, the signing key and the DPoP replay
+ * markers, and runs Ortres Connect. "ortresd" only when OrtresdAuth.layerOwner settled it; no other process then may.
  */
 export const AuthOwner = Context.Reference<"node" | "ortresd">("ortres/auth/AuthOwner", {
   defaultValue: () => "node",

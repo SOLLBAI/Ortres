@@ -30,7 +30,13 @@ import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
 import { ORTRESD_LOCK_FILE, SERVICE_LAUNCHER_CONTEXT_ENV } from "../cloud/serviceProtocol.ts";
 import type * as ServerConfig from "../config.ts";
 import { isLockHeld, isServerOwnershipHeld } from "../serverOwnership.ts";
-import { SidecarConfig, SidecarHost, type SidecarListen, sidecarListenLine } from "../sidecar.ts";
+import {
+  SidecarConfig,
+  SidecarHost,
+  type SidecarListen,
+  sidecarListenLine,
+  wantsOrtresdSignIn,
+} from "../sidecar.ts";
 import { layerSidecarEnv } from "../sidecarEnv.ts";
 
 export const SWITCH_ENV = OrtresdAttach.SWITCH_ENV;
@@ -42,6 +48,8 @@ const READY_TIMEOUT = Duration.seconds(30);
 /** ortresd gives the agents, devices and engines it runs 10 s, and its own threads 2 s more. */
 const ORTRESD_STOP_LIMIT = Duration.seconds(15);
 const SERVER_STOP_LIMIT = Duration.seconds(10);
+
+const NO_MTLS = "it cannot serve local mTLS yet";
 
 /** What `Record.fallback` and the log name; never a path or a secret. */
 type LossReason = ReturnType<typeof OrtresdAttach.reasonForExit> | "ready-timeout";
@@ -319,8 +327,10 @@ export const run = Effect.fn("OrtresdProcess.run")(function* <A, E, R>(
     yield* fs.remove(recordPath, { force: true }).pipe(Effect.ignore);
     return yield* serve;
   }
-  if (isMtlsEnabled(config)) {
-    yield* logWithout("it cannot serve local mTLS yet");
+  const mtls = isMtlsEnabled(config);
+  // Only an ortresd that signs clients in serves mTLS.
+  if (mtls && !(yield* wantsOrtresdSignIn)) {
+    yield* logWithout(NO_MTLS);
     return yield* serve;
   }
   const { fallback } = yield* readRecord(recordPath);
@@ -352,6 +362,12 @@ export const run = Effect.fn("OrtresdProcess.run")(function* <A, E, R>(
     }
     if (trial) return yield* new OrtresdTrialError({ reason: started });
     yield* logWithout(started, "The next start tries it again.");
+    return yield* serve;
+  }
+
+  if (mtls && started.attach.mtls !== true) {
+    yield* started.shutdown;
+    yield* logWithout(NO_MTLS);
     return yield* serve;
   }
 

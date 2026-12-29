@@ -91,6 +91,14 @@
         "scripts/rust-agent-sessions-golden.ts",
         "scripts/rust-rpc-scopes-golden.ts",
         "scripts/rust-mcp-oauth-golden.ts",
+        "scripts/rust-connect-golden.ts",
+        "scripts/rust-connect-relay-golden.ts",
+        "scripts/rust-link-threads-golden.ts",
+        "scripts/rust-migration-rows-golden.ts",
+        "scripts/rust-web-app-golden.ts",
+        "scripts/rust-without-node-golden.ts",
+        "scripts/rust-server-options-golden.ts",
+        "scripts/rust-settings-golden.ts",
         "scripts/update-test-shard-weights.ts",
         "scripts/verify-background-live.ts",
         "src/provider/testFixtures/*.mjs",
@@ -204,7 +212,7 @@
     "packages/shared": {
       "includeEntryExports": true,
       // The trees that the Rust markdown tests compare with are written by running this script.
-      "entry": ["scripts/rust-markdown-golden.ts"],
+      "entry": ["scripts/rust-markdown-golden.ts", "scripts/rust-socket-e2ee-golden.ts"],
     },
     "packages/effect-acp": {
       "includeEntryExports": true,

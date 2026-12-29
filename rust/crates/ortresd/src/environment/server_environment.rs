@@ -27,7 +27,7 @@ use crate::speech::platform::is_speech_platform_supported;
 use crate::turn_diff_repositories::basename;
 
 /// `ORCHESTRATION_PROTOCOL_VERSION` in `packages/contracts/src/environment.ts`.
-const ORCHESTRATION_PROTOCOL_VERSION: u32 = 2;
+pub const ORCHESTRATION_PROTOCOL_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServerEnvironmentIdOperation {

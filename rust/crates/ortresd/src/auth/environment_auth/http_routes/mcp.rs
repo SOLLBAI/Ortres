@@ -5,7 +5,6 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::http::request::Parts;
 use axum::http::{HeaderName, HeaderValue, Method, StatusCode, header};
 use futures::FutureExt as _;
 use ortres_shared::thread_links::decode_uri_component;
@@ -19,18 +18,16 @@ use super::mcp_oauth::{
     Registration, TokenRequest, Urls,
 };
 use super::{
-    Answer, AuthRoutes, Call, Content, Reply, Route, SwitchSource, Switches, no_store, text_field,
+    Answer, AuthRoutes, Call, Content, Reply, SwitchSource, Switches, no_store, text_field,
     trimmed_non_empty, undecodable,
 };
 use crate::auth::environment_auth::AuthenticateError;
 use crate::auth::environment_auth::bootstrap_exchange_result::{
     parse_bearer_token, request_header,
 };
-use crate::auth::node_request::node_request;
 use crate::auth::pairing_grant_store::AuthMcpClientAccess;
 use crate::auth_server_secret_store::ServerSecretStore;
 use crate::auth_utils::js_trim;
-use crate::cloud::config::{CLOUD_LINK_REVOKED, CLOUD_LINKED_USER_ID};
 use crate::mcp::mcp_invocation_context::{
     ClientModes, MODE_LIMIT_HEADER, McpCapability, McpClientCaller, McpInvocationScope,
     OrchestrationV2LinkedSender, SENDER_THREAD_HEADER,
@@ -48,6 +45,8 @@ pub(super) const DOCUMENTS: [&str; 3] = [RESOURCE, MCP_RESOURCE, AUTHORIZATION_S
 const SCOPES: [&str; 2] = ["orchestration:read", "orchestration:operate"];
 /// The page of the web app that asks for the approval.
 const APPROVAL_PAGE: &str = "/connect-agent";
+/// `HOSTED_APPROVAL_PATH`: the same page of the hosted app.
+const HOSTED_APPROVAL_PAGE: &str = "/approve-agent";
 const PAGE_HEADERS: [(&str, &str); 5] = [
     (
         "content-security-policy",
@@ -135,6 +134,8 @@ pub struct McpSignIn {
     environment_id: String,
     /// Where an outside client's thread links go.
     hosted_app_url: String,
+    /// `agentApprovalAppUrlConfig`.
+    agent_approval_app_url: String,
 }
 
 impl McpSignIn {
@@ -143,12 +144,14 @@ impl McpSignIn {
         switches: SwitchSource,
         environment_id: String,
         hosted_app_url: String,
+        agent_approval_app_url: String,
     ) -> Result<Self, String> {
         Ok(Self {
             oauth: McpOAuth::open(secrets)?,
             switches,
             environment_id,
             hosted_app_url,
+            agent_approval_app_url,
         })
     }
 }
@@ -345,6 +348,38 @@ fn host_of(url: &Url) -> String {
         .map_or_else(|| host.to_owned(), |port| format!("{host}:{port}"))
 }
 
+/// Where the owner approves a client by signing in to Ortres Connect: only for a request that came
+/// through the tunnel of this server's link, whose public name is `linked_hostname`.
+fn hosted_approval_url(
+    app_url: &str,
+    environment_id: &str,
+    issuer: &str,
+    linked_hostname: &str,
+    query: &str,
+) -> Option<String> {
+    if Url::parse(issuer).ok()?.host_str() != Some(linked_hostname) {
+        return None;
+    }
+    let mut url = Url::parse(app_url).ok()?.join(HOSTED_APPROVAL_PAGE).ok()?;
+    url.set_query(Some(query));
+    // `URLSearchParams.set`: the first one is replaced where it is, and the others go.
+    let mut is_set = false;
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    for (name, value) in url.query_pairs() {
+        if name != "environment" {
+            pairs.push((name.into_owned(), value.into_owned()));
+        } else if !is_set {
+            is_set = true;
+            pairs.push((name.into_owned(), environment_id.to_owned()));
+        }
+    }
+    if !is_set {
+        pairs.push(("environment".to_owned(), environment_id.to_owned()));
+    }
+    url.query_pairs_mut().clear().extend_pairs(pairs);
+    Some(url.into())
+}
+
 /// `parseModeLimit`.
 fn mode_limit(value: &str) -> Option<ClientModes> {
     let (runtime_mode, interaction_mode) = js_trim(value).split_once('/')?;
@@ -400,7 +435,7 @@ impl AuthRoutes {
                 ))
             }
             McpRoute::Register => self.register(body).await,
-            McpRoute::Authorize => self.authorize(call, &urls),
+            McpRoute::Authorize => self.authorize(call, &urls).await,
             McpRoute::Approval => {
                 let request = authorization_request(&call.json(body).await?)?;
                 let authorization = self.validated(&urls, request)?;
@@ -487,38 +522,36 @@ impl AuthRoutes {
         self.mcp.oauth.validate(urls, request)
     }
 
-    fn authorize(&self, call: &Call, urls: &Urls) -> Answer {
+    async fn authorize(&self, call: &Call, urls: &Urls) -> Answer {
         match self.authorization_of(&call.request, urls) {
-            Ok(_) => {
+            Ok(authorization) => {
                 let url = request_url(&call.request);
                 let query = url.as_ref().and_then(Url::query).unwrap_or_default();
-                redirect(&format!("{APPROVAL_PAGE}?{query}"))
+                // A link needs a plain pairing code, so it stays on this server's own page.
+                let linked_hostname = if authorization.client.peer_link {
+                    None
+                } else {
+                    self.connect.linked_hostname().await
+                };
+                let hosted = linked_hostname.and_then(|hostname| {
+                    hosted_approval_url(
+                        &self.mcp.agent_approval_app_url,
+                        &self.mcp.environment_id,
+                        &urls.issuer,
+                        &hostname,
+                        query,
+                    )
+                });
+                redirect(&hosted.unwrap_or_else(|| format!("{APPROVAL_PAGE}?{query}")))
             }
             Err(AuthorizationRefusal::Page(description)) => Ok(error_page(description)),
             Err(AuthorizationRefusal::Redirect(url)) => redirect(&url),
         }
     }
 
-    /// Whether Node must answer: this server is linked to Ortres Connect, whose own app may then
-    /// ask for the approval, and only Node knows the name of the tunnel. Such a request holds no
-    /// credential, and both processes verify the same client ids.
-    pub fn leaves_to_node(&self, parts: &Parts, peer: std::net::IpAddr) -> bool {
-        if !matches!(
-            Route::of(&parts.method, parts.uri.path()),
-            Some(Route::Mcp(McpRoute::Authorize))
-        ) {
-            return false;
-        }
-        let secrets = &self.auth.inner.secrets;
-        if !matches!(secrets.get(CLOUD_LINKED_USER_ID), Ok(Some(_)))
-            || !matches!(secrets.get(CLOUD_LINK_REVOKED), Ok(None))
-        {
-            return false;
-        }
-        node_request(parts, peer, false).is_ok_and(|request| {
-            self.authorization_of(&request, &Urls::of(&request))
-                .is_ok_and(|authorization| !authorization.client.peer_link)
-        })
+    /// The `linkedEnvironmentsEnabled` setting as it is now.
+    pub fn linked_environments(&self) -> bool {
+        (self.mcp.switches)().linked_environments
     }
 
     /// The error side also ends the request for a refusal that goes back to the client.

@@ -184,21 +184,32 @@ mod auth_transport_security;
 pub(crate) use ortres_forge::auth_utils;
 mod cloud {
     pub mod boot_service;
+    pub mod cli_credential;
+    pub mod cloud_link;
     #[path = "config.rs"]
     pub mod config;
+    pub mod connect_credentials;
+    pub mod connect_owner;
+    pub mod connect_reachability;
     #[path = "environment_keys.rs"]
     pub mod environment_keys;
+    pub mod link_checks;
+    pub mod link_state;
+    pub mod live_tunnel;
     #[path = "managed_endpoint_runtime/mod.rs"]
     pub mod managed_endpoint_runtime;
     pub mod node_self_update;
     pub mod npm_release;
     pub mod pinned_runtime;
+    pub mod public_config;
     #[path = "pinned_runtime/published_archive.rs"]
     pub mod published_archive;
     #[path = "relay_client_ledger.rs"]
     pub mod relay_client_ledger;
     #[path = "relay_client_rpc.rs"]
     pub mod relay_client_rpc;
+    pub mod relay_proof;
+    pub mod relay_response;
     pub mod self_update;
     pub mod service_launcher_client;
     pub mod service_preflight;
@@ -206,6 +217,8 @@ mod cloud {
     pub mod service_protocol;
     #[path = "service_selection_lock.rs"]
     pub mod service_selection_lock;
+    pub mod tunnel_startup;
+    pub mod update_handoff;
     #[path = "user_manager_oom.rs"]
     pub mod user_manager_oom;
 }
@@ -620,6 +633,7 @@ mod shell_snapshot_rpcs;
 mod shutdown;
 mod sidecar;
 mod socket;
+mod socket_e2ee;
 mod stored_thread_search;
 mod speech {
     #[path = "platform.rs"]
@@ -864,6 +878,9 @@ fn main() -> anyhow::Result<()> {
     if argv.first().map(String::as_str) == Some("__process-launcher") {
         std::process::exit(process::process_launcher_worker::run_process_launcher());
     }
+    if argv.first().map(String::as_str) == Some(without_node::ARGUMENT) {
+        std::process::exit(without_node::main(argv));
+    }
     let args = parse_args(argv.into_iter())?;
     let serving = close_agents_after(run(args));
     shutdown::run_to_end(runtime()?, serving, shutdown::RUNTIME_GRACE)
@@ -896,6 +913,7 @@ async fn close_agents() {
                     orchestrator_runtime::node_muse::close_all()
                 );
             },
+            auth::owner::close_connect(),
             provider_sign_in::close_all(),
             server_update_provider::close(),
             project::project_clone_host::PROJECT_CLONES.close(),
@@ -943,6 +961,7 @@ fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
 /// loopback port Node serves on, the secret, and ortresd's internal listener.
 struct Prepared {
     internal_port: u16,
+    socket: socket::Behind,
     secret: String,
     ortresd_url: String,
     vcs: Arc<vcs_branch::VcsState>,
@@ -979,6 +998,7 @@ async fn prepare() -> anyhow::Result<Prepared> {
     ));
     Ok(Prepared {
         internal_port,
+        socket: socket::Behind::Node,
         secret,
         ortresd_url,
         vcs,
@@ -1006,6 +1026,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
         () = stop.next() => Ok(None),
     };
     auth::cli_channel::close();
+    auth::owner::begin_stop();
     if let Ok(Some(status)) = &ended {
         stop.exit_when_asked_again(terminal_rpc::TERMINALS.stop_now());
         close_agents().await;
@@ -1025,9 +1046,7 @@ async fn beside_node(
     prepared: &mut Prepared,
 ) -> anyhow::Result<std::process::ExitStatus> {
     let listen = sidecar::listen(node).await?;
-    if listen.mtls {
-        bail!("ortresd cannot serve local mTLS yet; run the Node server directly");
-    }
+    listen.check_mtls(auth::owner::may_own())?;
     serve(&listen, prepared).await?;
     tokio::select! {
         status = node.wait() => Ok(status?),
@@ -1047,6 +1066,7 @@ async fn run_attach() -> anyhow::Result<()> {
         () = stop.next() => Ok(()),
     };
     auth::cli_channel::close();
+    auth::owner::begin_stop();
     stop.exit_when_asked_again(terminal_rpc::TERMINALS.stop_now());
     ended
 }
@@ -1060,13 +1080,14 @@ async fn attach_to_node() -> anyhow::Result<()> {
         internal_port: prepared.internal_port,
         ortresd_url: prepared.ortresd_url.clone(),
         secret: prepared.secret.clone(),
+        mtls: auth::owner::may_own(),
     };
     let mut stdout = std::io::stdout().lock();
     writeln!(stdout, "{}", header.line())?;
     stdout.flush()?;
     drop(stdout);
     let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
-    let listen = attach::read_listen(&mut lines).await?;
+    let listen = attach::read_listen(&mut lines, header.mtls).await?;
     let addresses = serve(&listen, &mut prepared).await?;
     let port = addresses.first().map_or(listen.port, SocketAddr::port);
     let mut stdout = std::io::stdout().lock();
@@ -1331,6 +1352,7 @@ async fn serve(
         server_methods,
         assets,
         upstream_port: prepared.internal_port,
+        socket: prepared.socket,
         secret: prepared.secret.clone(),
         http: reqwest::Client::builder()
             .no_proxy()
@@ -1373,10 +1395,8 @@ async fn serve(
         project_folders: Arc::default(),
         thread_search: Arc::default(),
     });
-    let app = Router::new()
-        .fallback(proxy::handle)
-        .with_state(state)
-        .into_make_service_with_connect_info::<proxy::Peer>();
+    let app: Router = Router::new().fallback(proxy::handle).with_state(state);
+    let mtls = auth::mtls_server::for_listen(listen).await?;
 
     let mut addresses = Vec::new();
     for listener in bind(listen.host.as_deref(), listen.port).await? {
@@ -1385,14 +1405,23 @@ async fn serve(
             inner: listener,
             private_only: listen.private_network_only,
         };
-        prepared
-            .servers
-            .spawn(axum::serve(listener, app.clone()).into_future());
+        let app = app.clone();
+        if let Some(mtls) = &mtls {
+            let serving = auth::mtls_server::serve_public(mtls.clone(), listener, app);
+            prepared.servers.spawn(serving.map_err(anyhow::Error::msg)?);
+        } else {
+            let app = app.into_make_service_with_connect_info::<proxy::Peer>();
+            prepared
+                .servers
+                .spawn(axum::serve(listener, app).into_future());
+        }
     }
     // Agents ask Node, as before, where this listens on no loopback address: their tokens stay on
-    // this machine. A listener for private networks takes no IPv6 loopback.
+    // this machine. A listener for private networks takes no IPv6 loopback, and one with mTLS none
+    // without a client certificate.
     if let Some(address) = addresses.first()
         && !listen.private_network_only
+        && mtls.is_none()
         && (address.ip().is_loopback() || address.ip().is_unspecified())
     {
         let origin = net::resolve_local_origin(listen.host.as_deref(), address.port());
@@ -1578,6 +1607,7 @@ mod triage_session;
 mod usage;
 #[path = "scheduled_tasks/webhook_filter.rs"]
 mod webhook_filter;
+mod without_node;
 mod workspace_scan_folders;
 mod zip_archive;
 mod secrets {
