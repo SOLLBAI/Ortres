@@ -41,6 +41,10 @@ export interface ManagedServerCredential {
   readonly credential: InferenceGatewayCredential;
 }
 
+export type HarnessSessionThread = (
+  harnessSessionId: string,
+) => ThreadId | undefined | Effect.Effect<ThreadId | undefined>;
+
 /**
  * How harnesses reach a linked inference server through T3's gateway. Each asks for the protocol
  * it speaks. Thread sessions take their credential from their MCP session config; discovery and
@@ -74,11 +78,12 @@ export class InferenceGatewayAccess extends Context.Service<
     ) => Effect.Effect<ManagedServerCredential | undefined, never, Scope.Scope>;
     /**
      * Lets the instance's shared harness name the thread behind a request: the gateway asks
-     * `threadOf` with the harness session id the request carries, until the scope closes.
+     * `threadOf` with the harness session id the request carries, until the scope closes. It
+     * answers an effect when another process runs the harness.
      */
     readonly attributeSessions: (
       instanceId: ProviderInstanceId,
-      threadOf: (harnessSessionId: string) => ThreadId | undefined,
+      threadOf: HarnessSessionThread,
     ) => Effect.Effect<void, never, Scope.Scope>;
   }
 >()("@ortres/provider-core/server/inferenceGateway/InferenceGatewayAccess") {}

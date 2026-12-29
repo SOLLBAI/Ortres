@@ -26,6 +26,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use super::harness_sessions::HARNESS_SESSIONS;
 use super::node_launches::is_launch_method;
 use super::node_limit::limited;
 use super::node_project_writes::{self, is_project_method};
@@ -129,6 +130,13 @@ struct Release {
     provider_session_id: String,
     reason: String,
     detail: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HarnessSession {
+    instance_id: String,
+    session_id: String,
 }
 
 /// What a call answers, or the error of Node's service as its schema encodes it.
@@ -301,6 +309,11 @@ async fn call(threads: &RunningThreads, method: &str, input: Value) -> Answer {
                 detail: input.detail,
             });
             released.await.map(|()| Value::Null).map_err(session_failed)
+        }
+        "sessions.harnessThread" => {
+            let input: HarnessSession = read(method, input)?;
+            let thread = HARNESS_SESSIONS.thread_of(&input.instance_id, &input.session_id);
+            Ok(json!(thread))
         }
         "sessions.stillClosing" => {
             let instance_ids: Vec<String> = read(method, input)?;

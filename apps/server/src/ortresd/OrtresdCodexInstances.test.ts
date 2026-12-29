@@ -1,10 +1,13 @@
 import { assert, it } from "@effect/vitest";
 import { ProviderInstanceId, ProviderSetupError } from "@ortres/contracts";
+import type { HarnessSessionThread } from "@ortres/provider-core/server/inferenceGateway";
 import type { ProviderUsageLimitsReport } from "@ortres/provider-core/server/snapshot";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as OrtresdCodexInstances from "./OrtresdCodexInstances.ts";
+import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdWriteLeases from "./OrtresdWriteLeases.ts";
 
 const providerInstanceId = ProviderInstanceId.make("codex");
@@ -14,6 +17,7 @@ const makeHost = () => {
   const seen = {
     leased: 0,
     leasedCredentials: 0,
+    attributed: new Map<string, HarnessSessionThread>(),
     reports: [] as Array<readonly [string, ProviderUsageLimitsReport]>,
   };
   const register = Effect.flatMap(OrtresdCodexInstances.OrtresdCodexInstances, (registry) =>
@@ -73,6 +77,11 @@ const makeHost = () => {
               () => Effect.sync(() => void (seen.leasedCredentials -= 1)),
             )
           : Effect.undefined,
+      attributeSessions: (instanceId, threadOf) =>
+        Effect.acquireRelease(
+          Effect.sync(() => void seen.attributed.set(instanceId, threadOf)),
+          () => Effect.sync(() => void seen.attributed.delete(instanceId)),
+        ),
     }),
   );
   return { seen, register };
@@ -89,7 +98,19 @@ const run = <A, E>(
     yield* register;
     const handlers = yield* OrtresdCodexInstances.makeHandlers;
     return yield* test(handlers.orchestrationCodex, seen);
-  }).pipe(Effect.provide(OrtresdCodexInstances.layer));
+  }).pipe(
+    Effect.provide(
+      Layer.merge(
+        OrtresdCodexInstances.layer,
+        Layer.mock(OrtresdInternal.OrtresdThreadCalls)({
+          "internal.orchestration.call": (({ input }: { input: { sessionId: string } }) =>
+            input.sessionId === "ses_known"
+              ? Effect.succeed("thread-1")
+              : Effect.succeed(null)) as never,
+        }),
+      ),
+    ),
+  );
 };
 
 it.effect("leases an instance gateway credential until ortresd releases it", () =>
@@ -110,8 +131,15 @@ it.effect("leases an instance gateway credential until ortresd releases it", () 
         },
       });
       assert.strictEqual(seen.leasedCredentials, 1);
+      const threadOf = (sessionId: string) => {
+        const found = seen.attributed.get(providerInstanceId)?.(sessionId);
+        return Effect.isEffect(found) ? found : Effect.succeed(found);
+      };
+      assert.strictEqual(yield* threadOf("ses_known"), "thread-1");
+      assert.isUndefined(yield* threadOf("ses_other"));
       assert.isNull(yield* ask({ op: "gatewayRelease", leaseId: "g" }));
       assert.strictEqual(seen.leasedCredentials, 0);
+      assert.strictEqual(seen.attributed.size, 0);
       assert.isNull(
         yield* ask({
           op: "gatewayCredential",

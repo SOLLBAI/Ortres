@@ -1,8 +1,8 @@
 // Stands in for `@cursor/sdk`. The server and its Cursor worker load this file first
 // (`NODE_OPTIONS`), and it answers their `require` of the SDK. The updates have the shapes of the
 // transcripts recorded for the replay tests. What a turn does follows from the words of the
-// message: "run" runs a command, "wait" stays open until it is stopped. Cursor's SDK asks for no
-// approval and puts no question.
+// message: "run" runs a command, "wait" stays open until it is stopped, "fail" ends in an error and
+// "crash" ends the worker. Cursor's SDK asks for no approval and puts no question.
 const NodeCrypto = require("node:crypto");
 const NodeFS = require("node:fs");
 const NodeModule = require("node:module");
@@ -45,7 +45,7 @@ function startRun(agentId, message, { model, onDelta }) {
   let end;
   const done = new Promise((resolve) => (end = resolve));
   const emit = (update) => onDelta?.({ update });
-  const finish = async (status, result) => {
+  const finish = async (status, result, error) => {
     const usage = {
       inputTokens: 1887 + run.turnNumber,
       outputTokens: 21,
@@ -67,6 +67,7 @@ function startRun(agentId, message, { model, onDelta }) {
       requestId: NodeCrypto.randomUUID(),
       status,
       ...(result === undefined ? {} : { result }),
+      ...(error === undefined ? {} : { error }),
       model,
       durationMs: 5,
       ...(status === "finished" ? { usage: { ...usage, totalTokens: 2008 + run.turnNumber } } : {}),
@@ -80,6 +81,11 @@ function startRun(agentId, message, { model, onDelta }) {
     await emit({ type: "thinking-completed", thinkingDurationMs: 2 });
     if (/\bwait\b/i.test(text)) {
       await emit({ type: "text-delta", text: "Waiting." });
+      return;
+    }
+    if (/\bcrash\b/i.test(text)) process.exit(1);
+    if (/\bfail\b/i.test(text)) {
+      await finish("error", undefined, { message: "Connection failed repeatedly" });
       return;
     }
     if (/\brun\b/i.test(text)) {
