@@ -201,5 +201,25 @@
       "action": "commit_push_pr",
       "commitMessage": "Say more"
     }
+  },
+  {
+    "name": "a feature branch for a push",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "p23",
+      "cwd": "<root>/repos/featured",
+      "action": "push",
+      "featureBranch": true
+    }
+  },
+  {
+    "name": "a feature branch, its commit, its push and its merge request",
+    "method": "git.runStackedAction",
+    "payload": {
+      "actionId": "p24",
+      "cwd": "<root>/repos/featured",
+      "action": "commit_push_pr",
+      "featureBranch": true
+    }
   }
 ]

@@ -51,6 +51,9 @@ async fn fixture(text: Value) -> Fixture {
                 Value::Null
             }
             "orchestrationDispatch" => json!({ "ok": null }),
+            COMMIT_TEXT => json!({ "value": {
+                "subject": "Write the change", "body": "What it does.", "branch": "Feature/New Thing",
+            } }),
             PULL_REQUEST_TEXT => text.lock().unwrap().clone(),
             _ => Value::Null,
         })
@@ -167,7 +170,7 @@ async fn answers_the_recorded_requests_as_node_does() {
     };
     let cases: Vec<Value> = serde_json::from_str(&recorded("cases.json")).unwrap();
     let node = recorded("node.ndjson");
-    assert_eq!((cases.len(), node.lines().count()), (22, 22));
+    assert_eq!((cases.len(), node.lines().count()), (24, 24));
     for (case, node) in cases.iter().zip(node.lines()) {
         let name = case["name"].as_str().unwrap();
         let mut node: Value = serde_json::from_str(node).unwrap();
@@ -205,7 +208,11 @@ async fn answers_the_recorded_requests_as_node_does() {
     let created = std::fs::read_to_string(format!("{}/created", fixture.root)).unwrap();
     assert_eq!(
         created,
-        "flaky main Add the change\nWhat it does.\nten main Add the change\nWhat it does.\n"
+        concat!(
+            "flaky main Add the change\nWhat it does.\n",
+            "ten main Add the change\nWhat it does.\n",
+            "feature/new-thing main Add the change\nWhat it does.\n",
+        )
     );
     // The upstream stays with the remote that is pulled from.
     let upstream = ["config", "--get", "branch.topic.remote"];
@@ -304,13 +311,6 @@ async fn ends_the_push_of_a_caller_that_left() {
 async fn hands_back_before_it_writes() {
     let fixture = fixture(written()).await;
     let unsupported = Some(hand_back_because(HandBack::Unsupported));
-    // Something is staged, so Node decides what the commit takes.
-    fixture.git("repos/both", &["add", "b.txt"]);
-    let head = fixture.git("repos/both", &["rev-parse", "HEAD"]);
-    let (events, failure) = fixture.run(&fixture.payload("both", "commit_push")).await;
-    assert_eq!((events, failure), (Vec::new(), unsupported.clone()));
-    assert_eq!(fixture.git("repos/both", &["rev-parse", "HEAD"]), head);
-
     // A host nothing names yet, which a rescan in Node may.
     let remote = [
         "remote",

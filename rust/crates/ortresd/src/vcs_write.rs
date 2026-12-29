@@ -12,10 +12,9 @@
 //!
 //! A request handed back after git wrote would run the write twice, so everything
 //! that sends one to Node is decided before the first write: the payload (only
-//! what `VcsCreateRefInput` / `VcsInitInput` keep as is), the `kind` of `vcs.init`,
-//! and the lease below. After the lease is held, only an executor that ran nothing
+//! what `VcsCreateRefInput` / `VcsInitInput` keep as is) and the lease below. After the lease is held, only an executor that ran nothing
 //! (`GitFailure::HandBack`) hands back, and for `git init`, which rewrites nothing
-//! when run again, a failed init.
+//! when run again, one that did not start.
 //!
 //! # Locks
 //!
@@ -63,6 +62,7 @@ use crate::methods::{HandBack, hand_back_because, is_untrimmed};
 use crate::node_calls::{NodeCallError, NodeCalls};
 use crate::owned_tables::OwnedTables;
 use crate::vcs_branch::VcsState;
+use crate::vcs_driver_registry::{VcsError, check_requested_kind, init_repository};
 use crate::vcs_pull::{read_cwd, without_lease};
 use crate::workspace::task_folders::ProjectFolderWorktree;
 use crate::workspace::task_folders::live::LiveTaskFolders;
@@ -122,12 +122,12 @@ pub fn is_local_switch_ref(payload: &Value) -> bool {
     is_cwd(payload) && payload.get("refName").is_some_and(is_ref_name)
 }
 
-/// `VcsInitInput` with a git `kind`; `jj` and `unknown` stay with Node.
+/// `VcsInitInput`.
 pub fn is_local_init(payload: &Value) -> bool {
     is_cwd(payload)
         && payload
             .get("kind")
-            .is_none_or(|kind| kind.as_str() == Some("git"))
+            .is_none_or(|kind| matches!(kind.as_str(), Some("git" | "jj" | "unknown")))
 }
 
 /// `vcs.createWorktree`'s payload, `VcsCreateWorktreeInput` with `path: null`.
@@ -492,25 +492,30 @@ pub async fn create_ref(vcs: &Arc<VcsState>, git: &str, payload: &Value) -> Resu
     Ok(value)
 }
 
-/// `vcs.init`: `VcsProvisioningService.initRepository`, `git init` in `cwd`. Its
-/// failure is a `VcsError` this port does not build, so Node answers it, running
-/// `git init` again, which changes nothing a first failed run left.
-pub async fn init(vcs: &Arc<VcsState>, git: &str, payload: &Value) -> Result<Value, Failure> {
+/// `vcs.init`: `VcsProvisioningService.initRepository`, `git init` in `cwd`.
+/// The cause of a Git that did not start or be read is a Node error, so Node answers it,
+/// running `git init` again, which changes nothing a first failed run left.
+pub async fn init(vcs: &Arc<VcsState>, payload: &Value) -> Result<Value, Failure> {
     let cwd = payload["cwd"].as_str().ok_or_else(gate)?;
+    check_requested_kind(payload.get("kind").and_then(Value::as_str))
+        .map_err(|error| Failure::Fail(error.encode()))?;
     let lease = WriteLease::acquire(vcs.node(), cwd, WriteLock::None)
         .await
         .ok_or_else(lease_refused)?;
-    let result = crate::git_ref_run::init_repo(git, cwd).await;
+    let result = init_repository(cwd).await;
     lease.release().await;
-    let value = result.map_err(failure)?;
+    result.map_err(|error| match error {
+        VcsError::ProcessSpawn { .. } | VcsError::ProcessOutputRead { .. } => unsupported(),
+        error => Failure::Fail(error.encode()),
+    })?;
     refresh_status_after(vcs, cwd);
-    Ok(value)
+    Ok(Value::Null)
 }
 
 /// Node's shared-config lock for `createWorktree`'s config writes, one lease per write.
-struct LeasedConfigLock<'a> {
-    node: &'a Arc<NodeCalls>,
-    cwd: &'a str,
+pub struct LeasedConfigLock<'a> {
+    pub node: &'a Arc<NodeCalls>,
+    pub cwd: &'a str,
 }
 
 impl ConfigLock for LeasedConfigLock<'_> {
@@ -844,8 +849,9 @@ mod tests {
         }
         assert!(is_local_init(&json!({ "cwd": cwd })));
         assert!(is_local_init(&json!({ "cwd": cwd, "kind": "git" })));
-        assert!(!is_local_init(&json!({ "cwd": cwd, "kind": "jj" })));
-        assert!(!is_local_init(&json!({ "cwd": cwd, "kind": "unknown" })));
+        assert!(is_local_init(&json!({ "cwd": cwd, "kind": "jj" })));
+        assert!(is_local_init(&json!({ "cwd": cwd, "kind": "unknown" })));
+        assert!(!is_local_init(&json!({ "cwd": cwd, "kind": "svn" })));
         assert!(!is_local_init(&json!({ "cwd": "" })));
     }
 
@@ -885,6 +891,8 @@ mod tests {
         run_git(&r3, &["init", "-q", "-b", "main"]);
         std::fs::create_dir(dir.path().join("plain")).expect("plain");
         std::fs::create_dir(dir.path().join("fresh")).expect("fresh");
+        std::fs::create_dir(dir.path().join("blocked")).expect("blocked");
+        std::fs::write(dir.path().join("blocked/.git"), "no repository\n").expect(".git");
         dir
     }
 
@@ -999,7 +1007,7 @@ mod tests {
             let payload = &case["payload"];
             let answer = match case["method"].as_str() {
                 Some("vcs.createRef") => create_ref(&state, "git", payload).await,
-                Some("vcs.init") => init(&state, "git", payload).await,
+                Some("vcs.init") => init(&state, payload).await,
                 Some("vcs.listRefs") => crate::list_refs::answer("git", payload)
                     .await
                     .and_then(Result::ok)
@@ -1009,17 +1017,22 @@ mod tests {
             let expected = &case["exit"];
             match name {
                 // Not a repository: Node's lease refuses, so Node answers.
-                // A failed `git init`: a `VcsError` only Node builds.
-                "createRef.notRepo" | "init.missing" => {
-                    let Err(failure) = answer else {
-                        panic!("{name}: expected a hand-back");
+                "createRef.notRepo" => {
+                    assert_eq!(answer, Err(lease_refused()), "{name}");
+                    continue;
+                }
+                // Git's own words, which name the folder and differ between its versions.
+                "init.missing" | "init.blocked" => {
+                    let Err(Failure::Fail(mut error)) = answer else {
+                        panic!("{name}: expected a failure");
                     };
-                    let reason = if name == "init.missing" {
-                        HandBack::Unsupported
-                    } else {
-                        HandBack::Lease
-                    };
-                    assert_eq!(failure, hand_back_because(reason), "{name}");
+                    let mut expected = expected["err"]["reasons"][0]["error"].clone();
+                    for error in [&mut error, &mut expected] {
+                        let length = error["stderrLength"].take();
+                        assert!(length.as_u64().is_some_and(|length| length > 0), "{name}");
+                    }
+                    assert_eq!(error, expected, "{name}");
+                    compared += 1;
                     continue;
                 }
                 _ => {}
@@ -1035,7 +1048,7 @@ mod tests {
             assert_eq!(&actual, expected, "{name}");
             compared += 1;
         }
-        assert_eq!(compared, 10);
+        assert_eq!(compared, 14);
         // `branch.autoSetupMerge` wrote the upstream inside the lease.
         assert_eq!(
             git_output(
@@ -1048,8 +1061,9 @@ mod tests {
         let log = node.log.lock().unwrap().clone();
         let leases = log.iter().filter(|(tag, _)| tag == WRITE_LEASE).count();
         let releases = log.iter().filter(|(tag, _)| tag == WRITE_RELEASE).count();
-        // Every lease taken was given back: 8 `createRef` (one refused) and 3 `init`.
-        assert_eq!((leases, releases), (11, 11));
+        // Every lease taken was given back: 8 `createRef` (one refused) and 4 `init`;
+        // a kind no driver has asks for none.
+        assert_eq!((leases, releases), (12, 12));
         node.task.abort();
     }
 
@@ -1066,7 +1080,7 @@ mod tests {
         assert_eq!(git_output(&r1, &["branch", "--list", "never"]), "");
         let fresh = dir.path().join("fresh");
         let payload = json!({ "cwd": fresh.to_string_lossy() });
-        assert_eq!(init(&state, "git", &payload).await, Err(lease_refused()));
+        assert_eq!(init(&state, &payload).await, Err(lease_refused()));
         assert!(!fresh.join(".git").exists());
     }
 

@@ -14,6 +14,8 @@ use crate::project::agent_session_importer::inputs::AgentSessionThread;
 use crate::project::project_service::test_fixture::Fixture;
 use crate::source_control::source_control_definitions::source_control_definitions;
 
+mod limits;
+
 const CASES: &str = include_str!("../../../../../fixtures/golden/agentSessions.scan/cases.json");
 const RECORDED: &str =
     include_str!("../../../../../fixtures/golden/agentSessions.scan/node.ndjson");
