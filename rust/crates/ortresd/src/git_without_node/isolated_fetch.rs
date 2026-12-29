@@ -110,7 +110,7 @@ impl Fetching<'_> {
         })
     }
 
-    async fn into_private(&self, private: &Path, remote: &str) -> Result<(), String> {
+    async fn fetch_privately(&self, private: &Path, remote: &str) -> Result<(), String> {
         let objects = Path::new(self.common_dir).join("objects");
         let counted = self
             .run(
@@ -198,7 +198,7 @@ pub async fn isolated_fetch(git: &str, common_dir: &str, remote: &str) -> Result
         cwd: parent_if_dot_git(common_dir),
         common_dir,
     };
-    let fetched = fetching.into_private(private.path(), remote).await;
+    let fetched = fetching.fetch_privately(private.path(), remote).await;
     if let Err(error) = blocking(move || private.close()).await {
         tracing::warn!(%error, "the object directory of a background Git fetch stays");
     }
