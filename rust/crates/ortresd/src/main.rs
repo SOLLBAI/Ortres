@@ -53,9 +53,12 @@ mod policy {
 }
 mod mcp {
     pub mod delegated_task_modes;
+    pub mod link_origin;
     pub mod mcp_invocation_context;
     pub mod mcp_session_registry;
     pub mod preview_automation_broker;
+    pub mod teammate_send;
+    pub mod thread_access;
     pub mod toolkits {
         pub mod project {
             pub mod tools;
