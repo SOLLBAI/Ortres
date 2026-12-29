@@ -173,11 +173,79 @@ fn answers_the_requests_about_what_this_server_does_not_have() {
     ] {
         assert_eq!(ask(method, params), Err((code, message.to_owned())));
     }
-    let (code, refusal) = body_refusal(b"[]");
-    assert_eq!(code, StatusCode::BAD_REQUEST);
-    assert_eq!(refusal["error"]["code"], INVALID_REQUEST);
-    let (code, refusal) = body_refusal(br#"{"jsonrpc":"2.0","id":"a","method":"initialize"}"#);
-    assert_eq!(code, StatusCode::OK);
-    assert_eq!(refusal["id"], "a");
-    assert_eq!(refusal["error"]["code"], INVALID_PARAMS);
+    assert_eq!(ask("ping", json!({})), Ok("{}"));
+    let refusal = body_refusal(None, b"[]");
+    assert_eq!(refusal.status, StatusCode::BAD_REQUEST);
+    let body: Value = serde_json::from_str(&refusal.body).unwrap();
+    assert_eq!(body["error"]["code"], INVALID_REQUEST);
+    let refusal = body_refusal(None, br#"{"jsonrpc":"2.0","id":"a","method":"initialize"}"#);
+    assert_eq!(refusal.status, StatusCode::OK);
+    assert_eq!(
+        refusal.body,
+        "{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"error\":{\"code\":-32602,\"message\":\"Invalid method parameters\"}}\n"
+    );
+}
+
+#[test]
+fn initialize_with_an_id_answers_invalid_parameters_with_a_newline() {
+    let refusal = body_refusal(
+        None,
+        br#"{"jsonrpc":"2.0","id":"open","method":"initialize","params":{}}"#,
+    );
+    assert_eq!(refusal.status, StatusCode::OK);
+    assert_eq!(
+        refusal.body,
+        "{\"jsonrpc\":\"2.0\",\"id\":\"open\",\"error\":{\"code\":-32602,\"message\":\"Invalid method parameters\"}}\n"
+    );
+    assert!(!refusal.protocol_version);
+}
+
+#[test]
+fn initialize_without_an_id_is_accepted_with_no_body() {
+    let refusal = body_refusal(
+        None,
+        br#"{"jsonrpc":"2.0","method":"initialize","params":{}}"#,
+    );
+    assert_eq!(refusal.status, StatusCode::ACCEPTED);
+    assert_eq!(refusal.body, "");
+    assert!(!refusal.protocol_version);
+}
+
+#[test]
+fn a_valid_request_with_a_fractional_id_is_answered() {
+    let refusal = body_refusal(
+        Some(PROTOCOL_VERSION),
+        br#"{"jsonrpc":"2.0","id":1.50,"method":"ping"}"#,
+    );
+    assert_eq!(refusal.status, StatusCode::OK);
+    assert_eq!(
+        refusal.body,
+        "{\"jsonrpc\":\"2.0\",\"id\":1.5,\"result\":{}}\n"
+    );
+    assert!(refusal.protocol_version);
+}
+
+#[test]
+fn a_stateless_version_header_without_metadata_is_refused() {
+    let refusal = body_refusal(
+        Some("2026-07-28"),
+        br#"{"jsonrpc":"2.0","id":25,"method":"tools/list"}"#,
+    );
+    assert_eq!(refusal.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        refusal.body,
+        "{\"jsonrpc\":\"2.0\",\"id\":25,\"error\":{\"code\":-32602,\"message\":\"Required request metadata is missing\"}}"
+    );
+    assert!(!refusal.protocol_version);
+}
+
+#[test]
+fn an_unsupported_version_header_is_refused_before_the_body_is_parsed() {
+    let refusal = body_refusal(Some("2020-01-01"), b"{");
+    assert_eq!(refusal.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        refusal.body,
+        "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32022,\"message\":\"Unsupported protocol version '2020-01-01'\",\"data\":{\"supported\":[\"2025-06-18\",\"2026-07-28\"],\"requested\":\"2020-01-01\"}}}"
+    );
+    assert!(!refusal.protocol_version);
 }

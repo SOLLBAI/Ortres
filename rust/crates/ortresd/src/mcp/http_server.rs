@@ -301,9 +301,16 @@ async fn refuse_alone(parts: Parts, body: Body) -> Response<Body> {
     let Ok(body) = to_bytes(body, MAX_BODY_BYTES).await else {
         return status(StatusCode::BAD_REQUEST);
     };
-    let (code, refusal) = without_node::body_refusal(&body);
+    let version = header(&parts.headers, VERSION_HEADER).map(str::to_owned);
+    let refusal = without_node::body_refusal(version.as_deref(), &body);
+    let code = refusal.status;
+    let protocol_version = refusal.protocol_version;
     let encoding = header(&parts.headers, "accept-encoding");
-    write(code, refusal.to_string().into_bytes(), false, encoding).await
+    let mut response = write(code, refusal.body.into_bytes(), false, encoding).await;
+    if protocol_version {
+        set(response.headers_mut(), VERSION_HEADER, PROTOCOL_VERSION);
+    }
+    response
 }
 
 /// Has Node answer a request, in the session it keeps for this one.
