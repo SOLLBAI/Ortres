@@ -126,3 +126,11 @@ NodeTest.test("another final text differs", () => {
     events: [a, b, c, event(done.type, { ...done.payload, text: "Hello" }), e],
   }));
 });
+
+NodeTest.test("the nodes of a projection may swap, but not differ", () => {
+  const first = { id: "node:1b0b8a0e-0000-4000-8000-000000000001", kind: "subagent" };
+  const second = { id: "node:1b0b8a0e-0000-4000-8000-000000000002", kind: "assistant_message" };
+  const projection = (nodes) => evenOut([{ kind: "projection", value: { nodes } }], (text) => text);
+  NodeAssert.deepEqual(projection([first, second]), projection([second, first]));
+  NodeAssert.notDeepEqual(projection([first, second]), projection([first, first]));
+});
