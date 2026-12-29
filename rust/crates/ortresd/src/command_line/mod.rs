@@ -26,6 +26,8 @@ mod install;
 mod mtls;
 mod pair;
 mod parse;
+mod policy;
+mod policy_templates;
 mod project;
 mod running_server;
 mod served_home;
@@ -44,6 +46,7 @@ mod theme;
 mod thread;
 mod triage;
 mod uninstall;
+mod uninstall_places;
 mod up;
 mod update;
 
@@ -167,6 +170,7 @@ fn run(invocation: &Invocation, host: &Host) -> Result<i32, Failure> {
             ["install"] => install::run(host).map(|()| 0),
             ["doctor"] => doctor::run(invocation, host).await,
             ["environment", _] => environment::run(invocation, host).await.map(|()| 0),
+            ["policy", _] => policy::run(invocation, host).await.map(|()| 0),
             ["project", _] => project::run(invocation, host).await.map(|()| 0),
             ["pair"] => pair::run(invocation, host).await.map(|()| 0),
             ["service", "protect"] => service_protection::run(invocation, host).await.map(|()| 0),

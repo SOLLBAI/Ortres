@@ -33,8 +33,8 @@ use crate::cloud::boot_service::takeover::told;
 use crate::cloud::node_self_update::{http_client, runner};
 use crate::cloud::pinned_runtime::{
     PinnedRuntimeError, PinnedRuntimeHttpClient, PinnedRuntimeInstallInput, PinnedRuntimePaths,
-    PinnedRuntimePreflightBlockedError, PinnedRuntimeProgress, PinnedRuntimeProgressCallback,
-    PinnedRuntimeRunner, pinned_runtime_versions_dir,
+    PinnedRuntimeProgress, PinnedRuntimeProgressCallback, PinnedRuntimeRunner,
+    pinned_runtime_versions_dir,
 };
 use crate::cloud::published_archive::{
     PINNED_RUNTIME_LAUNCHERS_FILE, ensure_pinned_runtime_installed, find_posix_launcher,
@@ -42,13 +42,12 @@ use crate::cloud::published_archive::{
     record_pinned_runtime_launcher, resolve_launcher_path, windows_shim_target,
 };
 use crate::cloud::self_update::{SelfUpdateHost, prune_runtimes_on_start};
-use crate::cloud::service_preflight::run_staged_service_preflight;
+use crate::cloud::service_preflight::{check_runs_alone, run_staged_service_preflight};
 use crate::cloud::service_protocol::{
     SERVICE_LAUNCHER_PROTOCOL, ServiceUpdateRecord, compare_exact_service_versions,
     is_exact_service_version,
 };
 use crate::fetch_client;
-use crate::process_runner::ProcessRunInput;
 use crate::server_runtime_state::read_live_server_runtime_state;
 use crate::service_launcher::PREPARED_TIMEOUT_MS;
 use crate::service_launcher::launcher::{Launcher, LauncherSelectionOptions, UpdateRequest};
@@ -56,7 +55,6 @@ use crate::service_launcher::restore_marker_path::{
     read_service_state, service_launcher_is_serving, service_state_path,
 };
 use crate::service_launcher::service_log_path::BackupSpaceProbe;
-use crate::without_node;
 
 const CHANNEL: Flag = flag(
     "channel",
@@ -96,7 +94,6 @@ const INDEX_MAX_PAGES: u64 = 10;
 const LOOK: Duration = Duration::from_millis(500);
 /// Past the time that the launcher gives the new version.
 const TRIAL_LIMIT: Duration = Duration::from_millis(PREPARED_TIMEOUT_MS + 5 * 60_000);
-const CHECK_TIMEOUT: &str = "30 seconds";
 /// Of stable releases from before protocol 4.
 const OLD_LAUNCHER_PROTOCOL: u32 = 3;
 
@@ -246,47 +243,6 @@ fn progress_lines() -> PinnedRuntimeProgressCallback {
     })
 }
 
-/// Whether the runtime does what only a program without Node does. Node refuses the first word.
-async fn check_runs_alone(
-    runner: &PinnedRuntimeRunner,
-    runtime: &PinnedRuntimePaths,
-    version: &str,
-) -> Result<(), PinnedRuntimeError> {
-    let args = [
-        without_node::ARGUMENT,
-        "__ssh-helper",
-        "update-remaining",
-        &runtime.sentinel_path,
-    ];
-    let ran = runner
-        .run(ProcessRunInput {
-            command: runtime.entry_path.clone(),
-            args: args.map(str::to_owned).to_vec(),
-            cwd: None,
-            spawn_cwd: None,
-            timeout: Some(CHECK_TIMEOUT.to_owned()),
-            env: None,
-            stdin: None,
-            on_stdout_chunk: None,
-            on_spawn: None,
-            max_output_bytes: None,
-            output_mode: None,
-            truncated_marker: None,
-            timeout_behavior: None,
-        })
-        .await;
-    if ran.is_ok_and(|output| output.code == Some(0)) {
-        return Ok(());
-    }
-    Err(PinnedRuntimePreflightBlockedError {
-        version: version.to_owned(),
-        reason: format!(
-            "t3@{version} still needs Node, so this t3 did not switch to it. Nothing was changed."
-        ),
-    }
-    .into())
-}
-
 /// `findWindowsShim`: a program does not see the shim that started it, so this looks for the one
 /// that names it.
 fn find_windows_shim(process: &HostProcess, launched_as: &str, base_dir: &Path) -> Option<String> {
@@ -341,7 +297,9 @@ fn repoint_launcher(
         return Ok(None);
     };
     let base = base_dir.to_string_lossy();
-    let versions_dir = pinned_runtime_versions_dir(&base);
+    let versions_dir = pinned_runtime_versions_dir(&base)
+        .to_string_lossy()
+        .into_owned();
     let found = if is_windows {
         find_windows_shim(process, &launched_as, base_dir)
             .filter(|_| launcher_owns_versions_dir(&versions_dir, &launched_as))
@@ -553,7 +511,7 @@ impl Update<'_> {
             db_path: &database.to_string_lossy(),
         };
         let mut launcher = Launcher::new(&base_dir, state, options);
-        let pending = launcher.request_update(request).await?;
+        let pending = launcher.request_update(&from, request).await?;
         let restarted = self.machine.service.restart().await.map_err(told);
         match restarted {
             Ok(BootServiceRestart::Restarted) => {}

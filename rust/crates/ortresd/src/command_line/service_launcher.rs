@@ -1,8 +1,8 @@
 //! `__service-launcher` and `__service-preflight`, which the service manager and an install run by
 //! the names that apps/server/src/serviceLauncher.ts gave them. The launcher keeps the server of
 //! one home running. It starts the version that is selected, and tries a selected update first
-//! ([`trial`]), which `t3 update` asks for. `service install` changes the version while this is
-//! stopped.
+//! ([`trial`]), which `t3 update` or the server itself asks for. `service install` changes the version
+//! while this is stopped.
 
 use std::fs::{File, OpenOptions};
 use std::io::Write as _;
@@ -24,7 +24,7 @@ use crate::cloud::service_preflight::run_service_preflight;
 use crate::cloud::service_protocol::{
     SERVICE_LAUNCHER_CONTEXT_ENV, SERVICE_RESTART_PENDING_FILE, SERVICE_STOP_MARKER_FILE,
     SERVICE_UNIT_ENV, ServiceUpdateRecord, compare_exact_service_versions,
-    is_exact_service_version,
+    is_exact_service_version, service_state_has_pending_update,
 };
 use crate::cloud::user_manager_oom::RESTORE_OOMD_WATCH_SCRIPT;
 use crate::provider::antigravity_installation::free_space::read_disk;
@@ -399,6 +399,11 @@ impl Launcher {
                     }
                     delay = FIRST_RESTART;
                 }
+                Ended::Alone(_) if self.is_update_selected() => {
+                    drop(serving);
+                    self.log.line("The server ended for an update.");
+                    delay = FIRST_RESTART;
+                }
                 Ended::Alone(Some(0)) if self.is_repair_asked() => {
                     drop(serving);
                     self.log
@@ -422,6 +427,12 @@ impl Launcher {
                 }
             }
         }
+    }
+
+    /// A server that was asked to update selects the update and ends.
+    fn is_update_selected(&self) -> bool {
+        let state = std::fs::read_to_string(service_state_path(&self.base_dir));
+        state.is_ok_and(|state| service_state_has_pending_update(&state))
     }
 
     /// Settings asked for it, and the next server does it before it opens the database.
@@ -677,19 +688,36 @@ mod tests {
         assert!(!options.bootstraps_project && !options.opens_browser);
     }
 
-    #[tokio::test]
-    async fn knows_a_server_that_ended_for_a_repair() {
-        let home = tempfile::tempdir().unwrap();
-        let state_dir = home.path().join("userdata");
-        std::fs::create_dir(&state_dir).unwrap();
-        let launcher = Launcher {
-            base_dir: home.path().to_string_lossy().into_owned(),
+    fn launcher(home: &Path) -> Launcher {
+        Launcher {
+            base_dir: home.to_string_lossy().into_owned(),
             environment: Vec::new(),
             unit: None,
             log: Log(None),
             stop: StopRequests::new().unwrap(),
             is_asked: false,
-        };
+        }
+    }
+
+    #[tokio::test]
+    async fn knows_a_server_that_ended_for_an_update() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir(home.path().join("runtime")).unwrap();
+        let launcher = launcher(home.path());
+        assert!(!launcher.is_update_selected());
+        for (status, is_selected) in [("pending", true), ("committed", false)] {
+            let state = serde_json::json!({ "update": { "status": status } });
+            std::fs::write(service_state_path(&launcher.base_dir), state.to_string()).unwrap();
+            assert_eq!(launcher.is_update_selected(), is_selected);
+        }
+    }
+
+    #[tokio::test]
+    async fn knows_a_server_that_ended_for_a_repair() {
+        let home = tempfile::tempdir().unwrap();
+        let state_dir = home.path().join("userdata");
+        std::fs::create_dir(&state_dir).unwrap();
+        let launcher = launcher(home.path());
         assert!(!launcher.is_repair_asked());
         std::fs::write(state_dir.join("reclaim-requested"), "1").unwrap();
         assert!(launcher.is_repair_asked());

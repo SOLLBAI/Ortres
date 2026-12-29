@@ -46,13 +46,13 @@ fn parse_input(payload: &Value, is_alone: bool) -> Option<AttachmentCreateUpload
     let name = payload.get("name")?.as_str()?;
     let mime_type = payload.get("mimeType")?.as_str()?;
     let size_bytes = payload.get("sizeBytes")?.as_u64()?;
+    // Node reads the extension with the host's path rules, which differ from Rust's
+    // once the name has a separator or a drive colon.
+    let has_path = name.contains('/') || (cfg!(windows) && name.contains(['\\', ':']));
     let valid_name = !name.is_empty()
         && is_untrimmed(name)
         && name.encode_utf16().count() <= NAME_MAX_LENGTH
-        // Node reads the extension with the host's path rules, which differ from Rust's
-        // once the name has a separator or a drive colon.
-        && (is_alone
-            || !(name.contains('/') || cfg!(windows) && name.contains(['\\', ':'])));
+        && (is_alone || !has_path);
     let (valid_mime_type, max_bytes) = if kind == Some(AttachmentUploadType::File) {
         // ASCII only: JavaScript and Rust trim different characters around the `;`.
         let valid = !mime_type.is_empty()

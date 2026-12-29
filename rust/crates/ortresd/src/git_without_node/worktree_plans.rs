@@ -57,10 +57,11 @@ impl Server {
 
     async fn task_folders(&self) -> Result<Arc<TaskFolderService>, String> {
         let git = self.repositories.git()?;
-        let unavailable = |_| "Task folders are not available".to_owned();
         let folders = LiveTaskFolders::open(&self.inputs.vcs, &self.inputs.tables, &git).await;
-        let service = folders.map_err(unavailable)?.for_cleanup().await;
-        service.map_err(unavailable)
+        let folders = folders
+            .map_err(|_| "The task folders could not be read from the server's database.")?;
+        let service = folders.for_cleanup().await;
+        service.map_err(|_| "The server settings for task folders could not be read.".to_owned())
     }
 
     /// `projectSettingsFor`.

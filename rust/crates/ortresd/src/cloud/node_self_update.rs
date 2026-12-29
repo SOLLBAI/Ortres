@@ -59,6 +59,9 @@ struct Facts {
     launcher_protocol: Option<u32>,
     release_base_url: Option<String>,
     policy: Option<ManagedPolicyDocument>,
+    /// Node does not say it.
+    #[serde(default)]
+    runs_without_node: bool,
 }
 
 /// Fails before anything of an update started.
@@ -98,6 +101,7 @@ pub async fn connect(node: &Arc<NodeCalls>) -> Result<Arc<ServerSelfUpdate>, Nod
             environment,
             current_version: facts.version,
         },
+        runs_without_node: facts.runs_without_node,
     }))
 }
 

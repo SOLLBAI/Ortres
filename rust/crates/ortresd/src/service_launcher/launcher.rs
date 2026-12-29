@@ -257,14 +257,15 @@ impl Launcher {
         Ok(Some(next))
     }
 
-    /// For `t3 update`, which starts the launcher again itself: selects the update, so that the
-    /// launcher tries it as soon as it starts. `Err` is why not.
+    /// For `t3 update` and for a server without Node, neither of which has the launcher's IPC
+    /// channel: selects the update, which the launcher tries as soon as it starts or the server of
+    /// `version` has ended. `Err` is why not.
     pub async fn request_update(
         &mut self,
+        version: &str,
         message: UpdateRequest<'_>,
     ) -> Result<PendingServiceUpdate, String> {
-        let version = self.state.active_version.clone();
-        let accepted = self.accept_update(ChildRole::Active, &version, &NoChild, &message);
+        let accepted = self.accept_update(ChildRole::Active, version, &NoChild, &message);
         let gone = || "The service launcher took no update.".to_owned();
         accepted.await?.ok_or_else(gone)
     }

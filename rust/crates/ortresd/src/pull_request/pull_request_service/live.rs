@@ -423,7 +423,7 @@ impl PullRequestLive {
     /// Answers one of [`METHODS`]; the caller has checked the scope. Everything that hands the
     /// request back to Node happens before the host is asked anything.
     pub async fn call(self: Arc<Self>, method: &str, payload: Value) -> Result<Value, Failure> {
-        self.services.require_settings()?;
+        self.services.require_settings_for(method, &payload)?;
         let input = decode_payload(method, &payload).ok_or_else(hand_back)?;
         if method == "pullRequests.invalidate" {
             return Box::pin(self.invalidate(&input)).await;
@@ -480,7 +480,8 @@ impl PullRequestLive {
     pub async fn diff_for_http(&self, payload: &Value) -> Option<Result<Value, Failure>> {
         let input = decode_diff(payload)?;
         let work = async {
-            self.services.require_settings()?;
+            self.services
+                .require_settings_for("pullRequests.diff", payload)?;
             let project = self.served_project(&input).await?;
             let reference = live_listings::reference_in(&project, &input["number"]);
             self.catch_up(&reference).await?;

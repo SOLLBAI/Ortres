@@ -20,6 +20,7 @@ use crate::forge::source_control_core::server_discovery::{
     SourceControlApiDiscoverySpec, SourceControlProviderDiscoverySpec,
 };
 use crate::forge::source_control_definitions::registry::built_in_source_control_definitions;
+use crate::methods::{HandBack, hand_back_because};
 use crate::owned_tables::testing::{TASK_FOLDERS, TestTables, tables};
 use crate::project::project_service::test_fixture::temp_directory;
 use crate::server_source_control_provider::{
@@ -33,7 +34,7 @@ use crate::source_control::source_control_provider_registry::{
     SourceControlProviderRegistration, SourceControlProviderRegistryServices,
 };
 use crate::source_control::test_host::ProbeHost;
-use crate::vcs_write::{WriteLease, WriteLock, create_ref, switch_ref};
+use crate::vcs_write::{LOCK_TIMED_OUT, WriteLease, WriteLock, create_ref, pull, switch_ref};
 
 const LIMIT: Duration = Duration::from_secs(20);
 /// For what must not happen.
@@ -623,6 +624,54 @@ async fn a_refused_switch_says_who_works_there() {
     }));
     let refused = switch_ref(&vcs, "git", &new_branch("/made-up", "side")).await;
     assert_eq!(refused, Err(Failure::Fail(error)));
+}
+
+/// Without Node, with `busy` a lock that somebody else keeps.
+fn kept_busy(busy: &'static str) -> Arc<VcsState> {
+    let vcs = Arc::new(VcsState::default());
+    vcs.node().answer_here(Box::new(move |tag, payload| {
+        let answer = match tag {
+            CHECKOUT_IDLE => Ok(json!(true)),
+            WRITE_LEASE if payload["lock"] == busy => {
+                let message = format!("Write lease a {LOCK_TIMED_OUT}");
+                Err(vec![CauseReason::Die(json!(message))])
+            }
+            _ => Ok(Value::Null),
+        };
+        Some(std::future::ready(answer).boxed())
+    }));
+    vcs
+}
+
+#[tokio::test]
+async fn a_lock_that_stays_busy_is_told_apart_from_a_git_that_did_not_start() {
+    let busy = Err(hand_back_because(HandBack::Busy));
+    let mut create = new_branch("/made-up", "side");
+    let created = create_ref(&kept_busy("config"), "no-such-git", &create).await;
+    assert_eq!(created, busy);
+    create["switchRef"] = json!(true);
+    for lock in ["checkout", "config"] {
+        let created = create_ref(&kept_busy(lock), "no-such-git", &create).await;
+        assert_eq!(created, busy, "{lock}");
+    }
+    let switch = new_branch("/made-up", "side");
+    let switched = switch_ref(&kept_busy("checkout"), "no-such-git", &switch).await;
+    assert_eq!(switched, busy);
+    let cwd = json!({ "cwd": "/made-up" });
+    let pulled = pull(&kept_busy("repository"), "no-such-git", &cwd).await;
+    assert_eq!(pulled, busy);
+
+    let told = refusals::settle("GitWorkflowService.pullCurrentBranch", &cwd, pulled).await;
+    assert_eq!(
+        told,
+        Err(Failure::Fail(json!({
+            "_tag": "GitCommandError",
+            "operation": "GitWorkflowService.pullCurrentBranch",
+            "command": "git",
+            "cwd": "/made-up",
+            "detail": "The checkout is busy with another Git action. Try again when it is done.",
+        })))
+    );
 }
 
 /// Whether a lease on the config is free now.

@@ -30,7 +30,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use futures::StreamExt;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
-use ortres_protocol::Failure;
+use ortres_protocol::{CauseReason, Failure};
 use ortres_provider::provider_acp_registry::server_acp_registry_support::paths::{
     AcpRegistrySearchInput, search,
 };
@@ -44,7 +44,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::methods::{HandBack, hand_back_because};
-use crate::node_calls::NodeCalls;
+use crate::node_calls::{NodeCallError, NodeCalls};
 use crate::vcs_write::Held;
 
 #[path = "acp_registry_install.rs"]
@@ -56,6 +56,10 @@ pub const SEARCH_HOST: &str = "acpRegistrySearchHost";
 pub const UNINSTALL_LEASE: &str = "acpRegistryUninstallLease";
 pub const UNINSTALL_LEASE_RENEW: &str = "acpRegistryUninstallLeaseRenew";
 pub const UNINSTALL_LEASE_RELEASE: &str = "acpRegistryUninstallLeaseRelease";
+/// Why this process gives no [`UNINSTALL_LEASE`]. Node gives no reason.
+pub const AGENT_IN_USE: &str = "The agent is in use, so its lease was not given";
+pub const REFERENCES_UNREAD: &str =
+    "Could not read provider settings while checking managed ACP binary references.";
 
 /// `ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH` in packages/contracts/src/acpRegistry.ts.
 const QUERY_MAX_LENGTH: usize = 120;
@@ -308,23 +312,54 @@ impl AcpRegistryCatalog {
         let agent_root = self.tools_dir.join(&agent_id);
         let node = node.clone();
         tokio::spawn(async move {
-            let lease = NodeLease::acquire(&node, &UNINSTALL_TAGS, json!({ "agentId": agent_id }))
-                .await
-                .ok_or_else(|| hand_back_because(HandBack::Lease))?;
+            let is_alone = node.answers_here();
+            let lease = NodeLease::ask(&node, &UNINSTALL_TAGS, json!({ "agentId": agent_id }));
+            let lease = match lease.await {
+                Ok(lease) => lease,
+                Err(_) if !is_alone => return Err(hand_back_because(HandBack::Lease)),
+                Err(refusal) => return not_removed(&agent_id, &refusal),
+            };
             let held = lease.held.clone();
             let removed = tokio::task::spawn_blocking(move || {
-                remove_managed_binaries(&agent_root, &|| held.is_held())
+                remove_managed_binaries(&agent_root, &|| held.is_held()).map_err(|_| {
+                    match agent_root.try_exists() {
+                        Ok(_) => "Could not remove managed binaries for",
+                        Err(_) => "Could not inspect the managed binary cache for",
+                    }
+                })
             })
             .await;
             lease.release().await;
             match removed {
                 Ok(Ok(removed)) => Ok(json!({ "agentId": agent_id, "removed": removed })),
+                Ok(Err(failed)) if is_alone => Err(prepare::failure(&install::install_failed(
+                    format!("{failed} ACP Registry agent {agent_id}."),
+                ))),
                 _ => Err(hand_back_because(HandBack::Io)),
             }
         })
         .await
         .unwrap_or_else(|_| Err(hand_back_because(HandBack::Io)))
     }
+}
+
+/// The answer without Node to an uninstall whose lease was refused.
+fn not_removed(agent_id: &str, refusal: &NodeCallError) -> Result<Value, Failure> {
+    let is = |reason: &str| match refusal {
+        NodeCallError::Failed(causes) => causes.contains(&CauseReason::Die(json!(reason))),
+        _ => false,
+    };
+    if is(AGENT_IN_USE) {
+        return Ok(json!({ "agentId": agent_id, "removed": false }));
+    }
+    let detail = if is(REFERENCES_UNREAD) {
+        REFERENCES_UNREAD.to_owned()
+    } else {
+        format!(
+            "ACP Registry agent {agent_id} is being installed or changed. Try again when that is done."
+        )
+    };
+    Err(prepare::failure(&install::install_failed(detail)))
 }
 
 /// For the index and the archives.
@@ -450,20 +485,32 @@ impl NodeLease {
     pub(crate) async fn acquire(
         node: &Arc<NodeCalls>,
         tags: &'static LeaseTags,
-        mut payload: Value,
+        payload: Value,
     ) -> Option<Self> {
+        Self::ask(node, tags, payload).await.ok()
+    }
+
+    /// [`Self::acquire`], with why it was not given.
+    async fn ask(
+        node: &Arc<NodeCalls>,
+        tags: &'static LeaseTags,
+        mut payload: Value,
+    ) -> Result<Self, NodeCallError> {
         let id = uuid::Uuid::new_v4().to_string();
         let held = Arc::new(Held::default());
         payload["leaseId"] = json!(id);
-        let given = node
+        let mut given = node
             .call(tags.acquire, payload, ACQUIRE_TIMEOUT)
             .await
-            .is_ok();
+            .map(drop);
         // The wait may have used up the lease's time, so it counts from a renewal.
-        if !given || !renew(node, tags, &id, &held).await {
+        if given.is_ok() && !renew(node, tags, &id, &held).await {
+            given = Err(NodeCallError::TimedOut);
+        }
+        if let Err(refusal) = given {
             // Cancels an acquisition still running in Node, or a lease it took late.
             give_back(node, tags, &id).await;
-            return None;
+            return Err(refusal);
         }
         let renewer = tokio::spawn({
             let (node, id, held) = (node.clone(), id.clone(), held.clone());
@@ -476,7 +523,7 @@ impl NodeLease {
                 }
             }
         });
-        Some(Self {
+        Ok(Self {
             node: node.clone(),
             tags,
             id,

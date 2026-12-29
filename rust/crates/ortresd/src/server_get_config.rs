@@ -8,7 +8,7 @@ use std::time::Duration;
 use futures::FutureExt as _;
 use jiff::Timestamp;
 use ortres_forge::node_calls::NodeCalls;
-use ortres_protocol::{Failure, Router};
+use ortres_protocol::{CauseReason, Failure, Router};
 use ortres_store::payload_scalars::format_iso_millis;
 use serde_json::{Value, json};
 use tokio::sync::OnceCell;
@@ -102,25 +102,32 @@ async fn answer(caller: &Caller) -> Result<Value, Failure> {
 }
 
 /// `{ keybindings, issues }`.
-pub async fn keybindings(caller: &Caller, parts: &ServerParts) -> Option<Value> {
+pub async fn keybindings(caller: &Caller, parts: &ServerParts) -> Result<Value, Failure> {
     if let Some(answer) = caller.node.ask_here(KEYBINDINGS_STATE, &Value::Null) {
-        return answer.await.ok();
+        return answer
+            .await
+            .map_err(|reasons| match reasons.into_iter().next() {
+                Some(CauseReason::Fail(error)) => Failure::Fail(error),
+                _ => hand_back(),
+            });
     }
     let path = parts.state_file("keybindings.json");
     let read = move || crate::keybindings_file::read_keybindings_state(&path);
-    let state = tokio::task::spawn_blocking(read).await.ok()??;
-    Some(json!({ "keybindings": state.keybindings_json(), "issues": state.issues }))
+    let state = tokio::task::spawn_blocking(read).await.ok().flatten();
+    let state = state.ok_or_else(hand_back)?;
+    Ok(json!({ "keybindings": state.keybindings_json(), "issues": state.issues }))
 }
 
 /// The settings as this client reads them.
-pub async fn settings(caller: &Caller) -> Option<Value> {
+pub async fn settings(caller: &Caller) -> Result<Value, Failure> {
     let nothing = json!({});
     if let Some(answer) = ask_owner(&caller.node, GET_SETTINGS, &nothing, caller.settings_client) {
-        return answer.await.ok();
+        return answer.await;
     }
     let (source, client) = (Arc::clone(&caller.settings), caller.settings_client);
     let read = move || get_settings(&source.path, source.managed_policy, client);
-    tokio::task::spawn_blocking(read).await.ok()?
+    let read = tokio::task::spawn_blocking(read).await.ok().flatten();
+    read.ok_or_else(hand_back)
 }
 
 /// Every field but `providers` and `lastEventLoopStall`. With `defer`, the network discovery a
@@ -130,8 +137,8 @@ pub async fn load(
     parts: &Arc<ServerParts>,
     defer: bool,
 ) -> Result<Value, Failure> {
-    let mut keybindings = keybindings(caller, parts).await.ok_or_else(hand_back)?;
-    let settings = settings(caller).await.ok_or_else(hand_back)?;
+    let mut keybindings = keybindings(caller, parts).await?;
+    let settings = settings(caller).await?;
     let (key, fingerprint) = parts.identity().await.ok_or_else(hand_back)?;
     let environment = parts.environment().await.ok_or_else(hand_back)?;
     let (scratch, projects) = caller.folders.roots(&(caller.sources)()).await?;

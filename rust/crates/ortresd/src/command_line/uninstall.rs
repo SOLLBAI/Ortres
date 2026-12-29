@@ -1,7 +1,7 @@
-//! Port of `apps/server/src/cli/uninstall.ts` without `--all`. It stops the service, and then
-//! owns the home before anything is deleted, so a server that runs keeps its programs.
+//! Port of `apps/server/src/cli/uninstall.ts`. It stops the service, and then owns the home before
+//! anything is deleted, so a server that runs keeps its programs and its data.
 
-use std::io::{BufRead, IsTerminal as _, Write};
+use std::io::{BufRead, ErrorKind, IsTerminal as _, Write};
 use std::path::{Path, PathBuf};
 
 use ortres_fs::read_file::node_realpath;
@@ -11,6 +11,7 @@ use super::Failure;
 use super::home::{Home, Host};
 use super::parse::Invocation;
 use super::service::{Machine, other_home_text};
+use super::uninstall_places::{desktop_shims, found, is_desktop_shim, refuse_other_folder};
 use crate::cloud::boot_service::takeover::told;
 use crate::cloud::pinned_runtime::pinned_runtime_versions_dir;
 use crate::cloud::published_archive::{
@@ -25,6 +26,18 @@ struct Plan {
     other_home: Option<String>,
     launchers: Vec<String>,
     runtime: Option<PathBuf>,
+    /// With `--all`.
+    complete: Option<Complete>,
+}
+
+/// What goes besides.
+#[derive(Debug, PartialEq, Eq)]
+struct Complete {
+    /// The whole home, if it is there.
+    base_dir: Option<PathBuf>,
+    desktop_shims: Vec<PathBuf>,
+    /// The desktop app with its profiles, caches, and settings.
+    others: Vec<PathBuf>,
 }
 
 fn is_link(path: &Path) -> bool {
@@ -108,7 +121,32 @@ fn launchers(host: &Host, home: &Home) -> Vec<String> {
     owned
 }
 
-async fn plan(host: &Host, home: &Home, machine: &Machine) -> Result<Plan, Failure> {
+fn plan_complete(host: &Host, home: &Home, platform: &str) -> Result<Complete, Failure> {
+    let base_dir = &home.base_dir;
+    if is_link(base_dir) {
+        return Err(Failure::from(format!(
+            "{} is a link, so nothing was removed. Pass --base-dir with the folder it leads to.",
+            base_dir.display()
+        )));
+    }
+    let is_there = base_dir.exists();
+    if is_there {
+        refuse_other_folder(home, host)?;
+    }
+    Ok(Complete {
+        base_dir: is_there.then(|| base_dir.clone()),
+        desktop_shims: desktop_shims(platform, host),
+        others: found(platform, host),
+    })
+}
+
+/// `complete` is the platform whose places `--all` looks in.
+async fn plan(
+    host: &Host,
+    home: &Home,
+    machine: &Machine,
+    complete: Option<&str>,
+) -> Result<Plan, Failure> {
     let status = machine.status().await?;
     let runtime = home.base_dir.join("runtime");
     if is_link(&runtime) {
@@ -117,7 +155,11 @@ async fn plan(host: &Host, home: &Home, machine: &Machine) -> Result<Plan, Failu
             runtime.display()
         )));
     }
+    let complete = complete
+        .map(|platform| plan_complete(host, home, platform))
+        .transpose()?;
     Ok(Plan {
+        complete,
         service: status.installed && status.other_base_dir.is_none(),
         other_home: status.other_base_dir,
         launchers: launchers(host, home),
@@ -127,7 +169,12 @@ async fn plan(host: &Host, home: &Home, machine: &Machine) -> Result<Plan, Failu
 
 impl Plan {
     fn is_empty(&self) -> bool {
-        !self.service && self.launchers.is_empty() && self.runtime.is_none()
+        let has_more = self.complete.as_ref().is_some_and(|complete| {
+            complete.base_dir.is_some()
+                || !complete.desktop_shims.is_empty()
+                || !complete.others.is_empty()
+        });
+        !self.service && self.launchers.is_empty() && self.runtime.is_none() && !has_more
     }
 
     fn text(&self, home: &Home) -> String {
@@ -137,20 +184,37 @@ impl Plan {
         }
         let launchers = self.launchers.iter();
         lines.extend(launchers.map(|launcher| format!("  the launcher at {launcher}")));
+        if let Some(complete) = &self.complete {
+            let shims = complete.desktop_shims.iter().map(|shim| shim.display());
+            lines.extend(shims.map(|shim| format!("  the desktop CLI launcher at {shim}")));
+            if let Some(base_dir) = &complete.base_dir {
+                let base_dir = base_dir.display();
+                lines.push(format!(
+                    "  all Ortres data, settings, and versions under {base_dir}"
+                ));
+            }
+            let others = complete.others.iter();
+            lines.extend(others.map(|other| format!("  {}", other.display())));
+            return lines.join("\n");
+        }
         if let Some(runtime) = &self.runtime {
             let runtime = runtime.display();
             lines.push(format!("  every downloaded version under {runtime}"));
         }
         lines.push(format!(
-            "Your projects, threads, and settings under {} are kept.",
+            "Your projects, threads, and settings under {} are kept. Pass --all to remove Ortres completely, including user data, caches, preferences, and the desktop app.",
             home.state_dir.display()
         ));
         lines.join("\n")
     }
 }
 
-fn is_confirmed(input: &mut impl BufRead, output: &mut impl Write) -> std::io::Result<bool> {
-    write!(output, "Remove Ortres from this machine? [y/N] ")?;
+fn is_confirmed(
+    question: &str,
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+) -> std::io::Result<bool> {
+    write!(output, "{question} [y/N] ")?;
     output.flush()?;
     let mut answer = String::new();
     input.read_line(&mut answer)?;
@@ -158,6 +222,47 @@ fn is_confirmed(input: &mut impl BufRead, output: &mut impl Write) -> std::io::R
         answer.trim().to_ascii_lowercase().as_str(),
         "y" | "yes"
     ))
+}
+
+/// Removes a link, and one inside a folder, not what it leads to.
+fn delete(path: &Path) -> Result<(), Failure> {
+    let deleted = std::fs::symlink_metadata(path).and_then(|found| {
+        if found.is_dir() {
+            return std::fs::remove_dir_all(path);
+        }
+        // On Windows a link to a folder goes as a folder.
+        std::fs::remove_file(path).or_else(|error| std::fs::remove_dir(path).map_err(|_| error))
+    });
+    match deleted {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(Failure::from(format!(
+            "Could not remove {}: {error}",
+            path.display()
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// Windows refuses to delete a program that runs, so its folder goes once this one has ended.
+fn delete_or_schedule(
+    folder: &Path,
+    machine: &Machine,
+    say: &mut impl FnMut(String),
+) -> Result<(), Failure> {
+    let shown = folder.display();
+    let runs_from_it = || {
+        let program = std::fs::canonicalize(&machine.program).ok()?;
+        Some(program.starts_with(std::fs::canonicalize(folder).ok()?))
+    };
+    if cfg!(windows) && runs_from_it() == Some(true) {
+        machine.system.remove_later(folder).map_err(|error| {
+            format!("Could not schedule removal of {shown}: {error}. Delete it yourself once this window is closed.")
+        })?;
+        say(format!("{shown} will be removed once the CLI exits."));
+        return Ok(());
+    }
+    delete(folder)?;
+    say(format!("Removed {shown}."));
+    Ok(())
 }
 
 /// `say` gets each line once what it tells is done.
@@ -175,9 +280,14 @@ async fn remove(
     let owning = machine
         .service
         .stop_and_own(&machine.system, &home.state_dir);
-    let _held = owning
-        .await
-        .map_err(|error| format!("{error} Nothing was removed."))?;
+    let is_there = plan.service || home.base_dir.exists();
+    // Owning a home makes its folder.
+    let held = if is_there {
+        let owned = owning.await;
+        Some(owned.map_err(|error| format!("{error} Nothing was removed."))?)
+    } else {
+        None
+    };
     if plan.service {
         // The question can wait a long time.
         if machine.status().await?.other_base_dir.is_some() {
@@ -199,31 +309,36 @@ async fn remove(
             .map_err(|error| format!("Could not remove the launcher at {launcher}: {error}"))?;
         say(format!("Removed {launcher}."));
     }
-    let Some(runtime) = &plan.runtime else {
+    let mut folder = plan.runtime.clone();
+    if let Some(complete) = &plan.complete {
+        for shim in &complete.desktop_shims {
+            let shown = shim.display();
+            if is_desktop_shim(shim) {
+                delete(shim)?;
+                say(format!("Removed {shown}."));
+            } else {
+                say(format!("Left {shown}: it no longer runs the desktop app."));
+            }
+        }
+        for other in &complete.others {
+            delete_or_schedule(other, machine, say)?;
+        }
+        folder = home.base_dir.exists().then(|| home.base_dir.clone());
+        // Windows deletes no file that is open.
+        if cfg!(windows) {
+            drop(held);
+        }
+    }
+    let Some(folder) = &folder else {
         return Ok(());
     };
-    let shown = runtime.display();
-    if is_link(runtime) {
+    if is_link(folder) {
         return Err(Failure::from(format!(
-            "{shown} became a link out of this T3 home, so it was left."
+            "{} became a link out of this T3 home, so it was left.",
+            folder.display()
         )));
     }
-    let runs_from_it = || {
-        let program = std::fs::canonicalize(&machine.program).ok()?;
-        Some(program.starts_with(std::fs::canonicalize(runtime).ok()?))
-    };
-    if cfg!(windows) && runs_from_it() == Some(true) {
-        machine.system.remove_later(runtime).map_err(|error| {
-            format!("Could not schedule removal of {shown}: {error}. Delete it yourself once this window is closed.")
-        })?;
-        say(format!("{shown} will be removed once the CLI exits."));
-        return Ok(());
-    }
-    // Removes a link inside, not what it leads to.
-    std::fs::remove_dir_all(runtime)
-        .map_err(|error| format!("Could not remove {shown}: {error}"))?;
-    say(format!("Removed {shown}."));
-    Ok(())
+    delete_or_schedule(folder, machine, say)
 }
 
 fn tell_other_home(plan: &Plan) {
@@ -232,20 +347,20 @@ fn tell_other_home(plan: &Plan) {
     }
 }
 
-fn refuse_all(invocation: &Invocation) -> Result<(), Failure> {
-    if invocation.is_on("all") {
-        return Err(Failure::from(
-            "--all is not here yet, so nothing was removed. Without it, your projects, threads, and settings are kept.".to_owned(),
-        ));
-    }
-    Ok(())
-}
+/// Off until the maintainers have decided what `--all` may delete; worktrees can hold unsaved work.
+const REMOVES_DATA: bool = false;
 
 pub async fn run(invocation: &Invocation, host: &Host) -> Result<(), Failure> {
-    refuse_all(invocation)?;
+    if invocation.is_on("all") && !REMOVES_DATA {
+        return Err(Failure::from(
+            "--all is not available in this version, so nothing was removed. Without it, uninstall keeps your projects, threads, and settings."
+                .to_owned(),
+        ));
+    }
+    let complete = invocation.is_on("all").then(host_process::platform);
     let home = Home::find(host, invocation.flag("base-dir"))?;
     let machine = Machine::of_process(&home).await;
-    let plan = plan(host, &home, &machine).await?;
+    let plan = plan(host, &home, &machine, complete).await?;
     if plan.is_empty() {
         println!(
             "Nothing to remove: Ortres is not installed for {}.",
@@ -263,14 +378,24 @@ pub async fn run(invocation: &Invocation, host: &Host) -> Result<(), Failure> {
                     .to_owned(),
             ));
         }
-        let answer = is_confirmed(&mut input.lock(), &mut output.lock());
+        let question = if complete.is_some() {
+            "Permanently remove Ortres and ALL its data from this machine?"
+        } else {
+            "Remove Ortres from this machine?"
+        };
+        let answer = is_confirmed(question, &mut input.lock(), &mut output.lock());
         if !answer.map_err(|error| error.to_string())? {
             println!("Left as is.");
             return Ok(());
         }
     }
     remove(&plan, &home, &machine, &mut |line| println!("{line}")).await?;
-    println!("\nOrtres is uninstalled. Thanks for trying Ortres.");
+    let done = if complete.is_some() {
+        "Ortres has been completely uninstalled."
+    } else {
+        "Ortres is uninstalled. Thanks for trying Ortres."
+    };
+    println!("\n{done}");
     tell_other_home(&plan);
     Ok(())
 }

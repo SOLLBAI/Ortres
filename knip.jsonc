@@ -124,6 +124,8 @@
         "scripts/rust-command-line-update-golden.ts",
         "scripts/rust-command-line-thread-golden.ts",
         "scripts/rust-command-line-doctor-golden.ts",
+        "scripts/rust-command-line-policy-golden.ts",
+        "scripts/rust-command-line-uninstall-golden.ts",
         "scripts/rust-acp-without-node-golden.ts",
         "scripts/rust-webhook-route-golden.ts",
         "scripts/rust-acp-mcp-commands-golden.ts",

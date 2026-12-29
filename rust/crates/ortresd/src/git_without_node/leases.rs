@@ -15,6 +15,7 @@ use super::Repositories;
 use super::status_fetch::StatusFetches;
 use crate::project::project_service::blocking;
 use crate::vcs_branch::VcsState;
+use crate::vcs_write::LOCK_TIMED_OUT;
 use crate::workspace::workspace_lease::with_workspace_lease;
 use crate::workspace_paths::path_resolve;
 
@@ -281,7 +282,7 @@ impl WriteLeases {
             Err(_) => {
                 holder.abort();
                 let _ = holder.await;
-                Err(format!("Write lease {id} timed out waiting for the lock"))
+                Err(format!("Write lease {id} {LOCK_TIMED_OUT}"))
             }
         }
     }

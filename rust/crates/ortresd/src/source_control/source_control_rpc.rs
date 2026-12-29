@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use crate::forge::source_control_core::server_driver::SourceControlDriverServices;
 use crate::forge::source_control_core::shared_definition::SourceControlDefinition;
 use crate::forge::source_control_github::server_driver as github;
+use crate::git_without_node::refusals::BUSY;
 use crate::methods::{HandBack, hand_back, hand_back_because};
 use crate::nested_defect::git_command_error_message;
 use crate::node_calls::NodeCalls;
@@ -40,12 +41,12 @@ use crate::source_control::source_control_repository_service::{
     CloneInput, CloneOptions, LookupInput, Providers, RepositoryFailure,
     SourceControlRepositoryService,
 };
-use crate::source_control::source_control_services::SourceControlServices;
+use crate::source_control::source_control_services::{SourceControlServices, unread_settings};
 use crate::source_control::source_control_sign_in::{
     SourceControlRepositoryAccountInput, SourceControlSignInInput, SourceControlSignInService,
 };
 use crate::vcs_branch::VcsState;
-use crate::vcs_write::{WriteLease, WriteLock};
+use crate::vcs_write::{NotGiven, WriteLease, WriteLock};
 
 /// Each method with the scope its caller needs.
 pub const METHODS: [(&str, &str); 11] = [
@@ -279,7 +280,8 @@ fn publish(payload: Value, rpc: &SourceControlRpc) -> Answer<'_> {
         // will not, where `GIT_CONFIG_COUNT` is inherited) has to show now.
         let branch = rpc.repositories.git.status_branch(input.cwd.clone());
         let provider = input.provider.clone();
-        let refused = |left: HandBack| {
+        let no_repository = "This folder is not a Git repository that can be published.";
+        let refused = |left: HandBack, detail: &str| {
             if !rpc.node.answers_here() {
                 return hand_back_because(left);
             }
@@ -287,17 +289,20 @@ fn publish(payload: Value, rpc: &SourceControlRpc) -> Answer<'_> {
                 "_tag": "SourceControlRepositoryError",
                 "provider": provider,
                 "operation": "publishRepository",
-                "detail": "This folder is not a Git repository that can be published.",
+                "detail": detail,
             }))
         };
         if branch.await.is_err() {
-            return Err(refused(HandBack::NoGit));
+            return Err(refused(HandBack::NoGit, no_repository));
         }
         // Adding the remote needs Node's lock, and the forge has the repository by then: without
         // Node, or outside a repository, Node answers before anything is created.
-        let lease = WriteLease::acquire(&rpc.node, &input.cwd, WriteLock::Repository)
+        let lease = WriteLease::ask(&rpc.node, &input.cwd, WriteLock::Repository)
             .await
-            .ok_or_else(|| refused(HandBack::Lease))?;
+            .map_err(|why| match why {
+                NotGiven::Busy => refused(HandBack::Lease, BUSY),
+                NotGiven::Refused => refused(HandBack::Lease, no_repository),
+            })?;
         let after = AfterPublish {
             published: Arc::clone(&rpc.published),
             cwd: Some(input.cwd.clone()),
@@ -401,7 +406,8 @@ pub fn call<'a>(method: &str, payload: Value, rpc: &'a SourceControlRpc) -> Answ
         "sourceControl.signOut" => return sign_in(SignIn::Out, payload, rpc),
         _ => {}
     }
-    if let Err(failure) = (rpc.require_settings)() {
+    if let Err(left) = (rpc.require_settings)() {
+        let failure = unread_settings::refusal(method, &payload, left);
         return Box::pin(async { Err(failure) });
     }
     match method {
@@ -426,8 +432,9 @@ pub fn clone_call<'a>(
     hooks: Arc<dyn ProjectCloneHooks>,
 ) -> Answer<'a> {
     if method == "projectClone.start"
-        && let Err(failure) = (rpc.require_settings)()
+        && let Err(left) = (rpc.require_settings)()
     {
+        let failure = unread_settings::refusal(method, &payload, left);
         return Box::pin(async { Err(failure) });
     }
     project_clone_rpc::call(method, payload, clones, hooks)

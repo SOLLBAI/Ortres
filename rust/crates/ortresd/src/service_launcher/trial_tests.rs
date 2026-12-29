@@ -3,6 +3,8 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use pretty_assertions::assert_eq;
 use serde_json::Value;
@@ -10,7 +12,7 @@ use tempfile::TempDir;
 
 use super::super::restore_marker_path::write_service_state;
 use super::super::service_log_path::{database_backup_dir, database_backup_file};
-use super::super::{executable_name, version_dir};
+use super::super::{ServiceUnit, executable_name, version_dir};
 use super::*;
 
 const OLD: &str = "1.1.0";
@@ -201,10 +203,19 @@ impl<'a> Fake<'a> {
         home: &Home,
         state: &ServiceState,
     ) -> Result<Outcome<&'static str>, String> {
+        let options = LauncherSelectionOptions::default();
+        self.go_on_with(home, state, options).await
+    }
+
+    async fn go_on_with(
+        &mut self,
+        home: &Home,
+        state: &ServiceState,
+        options: LauncherSelectionOptions,
+    ) -> Result<Outcome<&'static str>, String> {
         let Some(ServiceUpdateRecord::Pending(update)) = &state.update else {
             panic!("no update is selected");
         };
-        let options = LauncherSelectionOptions::default();
         go_on(self, &home.base_dir, state, update, options).await
     }
 }
@@ -465,13 +476,13 @@ async fn puts_the_database_back_once_there_is_room_for_it() {
     let state = home
         .select(OLD, ServiceUpdateRecord::Pending(home.pending()))
         .await;
+    let mut waits = 0;
     let mut fake = Fake::new(&home);
     // A folder in the place of the file fails every write to it, as a full disk would.
     fake.on_start = Box::new(|| {
         std::fs::remove_file(&home.database).unwrap();
         std::fs::create_dir(&home.database).unwrap();
     });
-    let mut waits = 0;
     fake.on_wait = Box::new(|| {
         assert!(home.backup_dir().join(".restore-pending").exists());
         waits += 1;
@@ -589,9 +600,7 @@ async fn takes_over_the_state_of_an_older_launcher() {
     let state = read_service_state(&home.state_path()).await.unwrap();
     let options = LauncherSelectionOptions {
         backup_space_probe: super::super::service_log_path::BackupSpaceProbe {
-            read_free_bytes: Some(std::sync::Arc::new(|_| {
-                Box::pin(std::future::ready(Ok(u64::MAX)))
-            })),
+            read_free_bytes: Some(Arc::new(|_| Box::pin(std::future::ready(Ok(u64::MAX))))),
             can_clone: None,
         },
         service_unit: None,
@@ -601,9 +610,113 @@ async fn takes_over_the_state_of_an_older_launcher() {
         target_version: NEW,
         db_path: &home.pending().db_path,
     };
-    let pending = launcher.request_update(request).await.unwrap();
+    let pending = launcher.request_update(OLD, request).await.unwrap();
     let state = read_service_state(&home.state_path()).await.unwrap();
     assert_eq!(state.protocol, SERVICE_LAUNCHER_PROTOCOL);
     assert_eq!(state.active_version, OLD);
     assert_eq!(state.update, Some(ServiceUpdateRecord::Pending(pending)));
+}
+
+/// Node's launchers from before protocol 4 keep the number that they wrote, and so does this one.
+#[tokio::test]
+async fn goes_on_with_a_state_of_protocol_3() {
+    for (says, active_version, status) in [(Some(ID), NEW, "committed"), (None, OLD, "rolled-back")]
+    {
+        let home = Home::new();
+        let written = json!({
+            "protocol": 3,
+            "activeVersion": OLD,
+            "update": update_record_value(&ServiceUpdateRecord::Pending(home.pending())),
+        });
+        std::fs::write(home.state_path(), written.to_string()).unwrap();
+        let state = read_service_state(&home.state_path()).await.unwrap();
+        let mut fake = Fake::changing(&home);
+        fake.says = says;
+        if says.is_none() {
+            fake.events = [Event::Ended(Some(1))].into();
+        }
+        fake.go_on(&home, &state).await.unwrap();
+        // The server on trial is of the version that speaks as this launcher does.
+        assert_eq!(fake.contexts[0]["protocol"], SERVICE_LAUNCHER_PROTOCOL);
+        drop(fake);
+        let ended = home.ended().await;
+        assert_eq!(
+            (ended.0.as_str(), ended.1.as_str()),
+            (active_version, status)
+        );
+        let state = std::fs::read_to_string(home.state_path()).unwrap();
+        let state: Value = serde_json::from_str(&state).unwrap();
+        assert_eq!(state["protocol"], 3);
+    }
+}
+
+/// A made-up unit of `home` for `version`, and what counts its reloads.
+fn unit(home: &Home, version: &str) -> (LauncherSelectionOptions, Arc<AtomicUsize>, String) {
+    let base_dir = home.base_dir.replace('\\', "/");
+    let contents = format!(
+        "[Service]\nExecStart=\"{base_dir}/runtime/versions/{version}/t3\" __service-launcher\nEnvironment=ORTRES_HOME={base_dir}\n"
+    );
+    let path = Path::new(&home.base_dir).join("ortres.service");
+    std::fs::write(&path, &contents).unwrap();
+    let reloads = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&reloads);
+    let unit = ServiceUnit {
+        path: path.to_string_lossy().into_owned(),
+        reload: Arc::new(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Box::pin(std::future::ready(()))
+        }),
+    };
+    let options = LauncherSelectionOptions {
+        service_unit: Some(unit),
+        ..LauncherSelectionOptions::default()
+    };
+    (options, reloads, contents)
+}
+
+fn unit_now(home: &Home) -> String {
+    std::fs::read_to_string(Path::new(&home.base_dir).join("ortres.service")).unwrap()
+}
+
+/// Otherwise the service manager starts the launcher of the old version after the next login.
+#[tokio::test]
+async fn points_the_unit_at_what_it_committed() {
+    let home = Home::new();
+    let state = home
+        .select(OLD, ServiceUpdateRecord::Pending(home.pending()))
+        .await;
+    let (options, reloads, before) = unit(&home, OLD);
+    let mut fake = Fake::changing(&home);
+    fake.says = Some(ID);
+    let outcome = fake.go_on_with(&home, &state, options).await.unwrap();
+    assert!(matches!(outcome, Outcome::Committed("server")));
+    assert_eq!(unit_now(&home), before.replace(OLD, NEW));
+    assert_eq!(reloads.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn leaves_the_unit_when_it_goes_back() {
+    let home = Home::new();
+    let state = home
+        .select(OLD, ServiceUpdateRecord::Pending(home.pending()))
+        .await;
+    let (options, reloads, before) = unit(&home, OLD);
+    let mut fake = Fake::changing(&home);
+    fake.events = [Event::Ended(Some(1))].into();
+    let outcome = fake.go_on_with(&home, &state, options).await.unwrap();
+    assert!(matches!(outcome, Outcome::Returned));
+    assert_eq!(unit_now(&home), before);
+    assert_eq!(reloads.load(Ordering::SeqCst), 0);
+}
+
+/// The launcher was killed between the commit and the unit.
+#[tokio::test]
+async fn points_the_unit_later_when_it_was_killed_before() {
+    let home = Home::new();
+    let update = terminal_update(&home.pending(), "committed", None);
+    let state = home.select(NEW, update).await;
+    let (options, reloads, before) = unit(&home, OLD);
+    finish(&home.base_dir, &state, options).await;
+    assert_eq!(unit_now(&home), before.replace(OLD, NEW));
+    assert_eq!(reloads.load(Ordering::SeqCst), 1);
 }

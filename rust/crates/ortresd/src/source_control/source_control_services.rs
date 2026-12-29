@@ -5,6 +5,8 @@
 //! GitHub's clients are built once, so that all of them share one view of each quota and of the app
 //! sign-in.
 
+pub mod unread_settings;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -134,9 +136,15 @@ impl SourceControlServices {
         (self.read_settings)().map(drop).ok_or_else(hand_back)
     }
 
+    /// [`Self::require_settings`]; without Node it fails with what `method` declares.
+    pub fn require_settings_for(&self, method: &str, payload: &Value) -> Result<(), Failure> {
+        self.require_settings()
+            .map_err(|left| unread_settings::refusal(method, payload, left))
+    }
+
     /// Answers one of [`issue_rpc::METHODS`]; the caller has checked the scope.
     pub async fn issue_call(&self, method: &str, payload: Value) -> Result<Value, Failure> {
-        self.require_settings()?;
+        self.require_settings_for(method, &payload)?;
         issue_rpc::call(method, payload, &self.issues, &self.connections).await
     }
 }

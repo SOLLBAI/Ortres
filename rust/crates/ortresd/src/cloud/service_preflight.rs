@@ -22,9 +22,11 @@ use super::pinned_runtime::{
 };
 use super::service_protocol::{SERVICE_LAUNCHER_PROTOCOL, is_supported_launcher_protocol};
 use crate::process_runner::ProcessRunInput;
+use crate::without_node;
 
 // A staged runtime's cold start can take over a minute on a loaded, swapping host.
 const PREFLIGHT_TIMEOUT: &str = "3 minutes";
+const ALONE_TIMEOUT: &str = "30 seconds";
 
 pub const BUILD_MIGRATION_HEAD: i64 = LATEST_MIGRATION_ID;
 
@@ -221,6 +223,47 @@ pub async fn run_staged_service_preflight(
         }
         _ => Err(PinnedRuntimeInstallError::new("verifying the staged service preflight").into()),
     }
+}
+
+/// Whether the runtime does what only a program without Node does. Node refuses the first word.
+pub async fn check_runs_alone(
+    runner: &PinnedRuntimeRunner,
+    runtime: &PinnedRuntimePaths,
+    version: &str,
+) -> Result<(), PinnedRuntimeError> {
+    let args = [
+        without_node::ARGUMENT,
+        "__ssh-helper",
+        "update-remaining",
+        &runtime.sentinel_path,
+    ];
+    let ran = runner
+        .run(ProcessRunInput {
+            command: runtime.entry_path.clone(),
+            args: args.map(str::to_owned).to_vec(),
+            cwd: None,
+            spawn_cwd: None,
+            timeout: Some(ALONE_TIMEOUT.to_owned()),
+            env: None,
+            stdin: None,
+            on_stdout_chunk: None,
+            on_spawn: None,
+            max_output_bytes: None,
+            output_mode: None,
+            truncated_marker: None,
+            timeout_behavior: None,
+        })
+        .await;
+    if ran.is_ok_and(|output| output.code == Some(0)) {
+        return Ok(());
+    }
+    Err(PinnedRuntimePreflightBlockedError {
+        version: version.to_owned(),
+        reason: format!(
+            "t3@{version} still needs Node, so this t3 did not switch to it. Nothing was changed."
+        ),
+    }
+    .into())
 }
 
 #[cfg(test)]

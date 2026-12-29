@@ -1023,6 +1023,8 @@ pub enum HandBack {
     NotInProject,
     /// Node did not give a git write lease (or the checkout was busy).
     Lease,
+    /// Only without Node: another Git action held the lock of a write for as long as that waited.
+    Busy,
     /// The port has no answer exactly like Node's for this input.
     Unsupported,
     /// A file or process could not be read.
@@ -1041,6 +1043,7 @@ impl HandBack {
             Self::NodeCall => "node_call",
             Self::NotInProject => "not_in_project",
             Self::Lease => "lease",
+            Self::Busy => "busy",
             Self::Unsupported => "unsupported",
             Self::Io => "io",
             Self::Other => "other",
@@ -2507,7 +2510,7 @@ fn with_pull_request_lookup(
         async move {
             require_scope(&scopes, "orchestration:read")?;
             let services = services.ok_or_else(hand_back)?;
-            services.require_settings()?;
+            services.require_settings_for(GIT_RESOLVE_PULL_REQUEST, &payload)?;
             let input = ResolvePullRequestInput::read(&payload).ok_or_else(gate)?;
             resolve_pull_request(&services.vcs, &services.providers, input, answers_here).await
         }
@@ -2577,7 +2580,7 @@ fn with_pull_request_thread(
                 require_scope(&scopes, "orchestration:operate")?;
             }
             let services = services.ok_or_else(hand_back)?;
-            services.require_settings()?;
+            services.require_settings_for(GIT_PREPARE_PULL_REQUEST_THREAD, &payload)?;
             let git = git
                 .as_deref()
                 .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
@@ -4726,6 +4729,7 @@ mod tests {
             (HandBack::NodeCall, "node_call"),
             (HandBack::NotInProject, "not_in_project"),
             (HandBack::Lease, "lease"),
+            (HandBack::Busy, "busy"),
             (HandBack::Unsupported, "unsupported"),
             (HandBack::Io, "io"),
         ] {

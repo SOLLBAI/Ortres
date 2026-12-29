@@ -759,6 +759,7 @@ pub static ROOT: Command = Command {
             super::theme::COMMAND,
             super::thread::COMMAND,
             super::doctor::COMMAND,
+            super::policy::COMMAND,
         ],
     )
 };

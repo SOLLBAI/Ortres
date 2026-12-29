@@ -23,7 +23,9 @@ use crate::cloud::pinned_runtime::{
     PinnedRuntimeInstallInput, PinnedRuntimeRunner, PinnedRuntimeValidateFn, pinned_runtime_paths,
 };
 use crate::cloud::published_archive::{ensure_pinned_runtime_installed, is_unpublished_release};
-use crate::cloud::service_preflight::{database_migration_head, run_staged_service_preflight};
+use crate::cloud::service_preflight::{
+    check_runs_alone, database_migration_head, run_staged_service_preflight,
+};
 use crate::cloud::service_protocol::{
     decode_service_unit, is_exact_service_version, service_unit_program_of,
 };
@@ -386,6 +388,8 @@ pub struct ServerSelfUpdateContext {
     pub runner: PinnedRuntimeRunner,
     pub http_client: PinnedRuntimeHttpClient,
     pub host: SelfUpdateHost,
+    /// This server has no Node, and so none for the target.
+    pub runs_without_node: bool,
 }
 
 /// `ServerSelfUpdate`.
@@ -595,9 +599,13 @@ impl ServerSelfUpdate {
         let validate: PinnedRuntimeValidateFn = {
             let (runner, target) = (context.runner.clone(), target_version.to_owned());
             let db_path = context.db_path.clone();
+            let runs_without_node = context.runs_without_node;
             Arc::new(move |runtime| {
                 let (runner, target, db_path) = (runner.clone(), target.clone(), db_path.clone());
                 async move {
+                    if runs_without_node {
+                        check_runs_alone(&runner, &runtime, &target).await?;
+                    }
                     run_staged_service_preflight(
                         &runner,
                         &runtime,

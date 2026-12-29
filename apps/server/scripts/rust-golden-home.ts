@@ -3,6 +3,8 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { closeWorld } from "../../../rust/tools/scenarios/closed-world.mjs";
+
 /**
  * A recorder imports this first. Whatever resolves a home folder in this process, or in one it
  * starts, then finds this temporary one instead of that of the person who runs the recorder.
@@ -13,11 +15,8 @@ export const goldenHome = NodeFS.realpathSync(
 
 const userHome = NodePath.join(goldenHome, "user");
 NodeFS.mkdirSync(userHome);
-for (const name of Object.keys(process.env)) {
-  if (/^(ORTRES|T3CODE|T3|VITE)_/i.test(name)) delete process.env[name];
-}
-process.env.HOME = userHome;
-process.env.USERPROFILE = userHome;
+// It also drops the variables of a running Ortres, and fails a recorder that asks for another host.
+closeWorld({ folder: goldenHome, user: userHome });
 process.env.ORTRES_HOME = NodePath.join(goldenHome, "ortres-home");
 process.env.T3CODE_HOME = process.env.ORTRES_HOME;
 process.on("exit", () => NodeFS.rmSync(goldenHome, { recursive: true, force: true }));

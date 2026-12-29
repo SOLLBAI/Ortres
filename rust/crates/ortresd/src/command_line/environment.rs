@@ -21,9 +21,6 @@ use super::spec::{
 };
 use crate::auth_server_secret_store::ServerSecretStore;
 use crate::environment::server_environment::make_identity;
-use crate::environment::server_environment_label::{
-    ResolveServerEnvironmentLabelInput, resolve_server_environment_label,
-};
 use crate::owned_tables::now_millis;
 use crate::peer::peer_links::{
     self, PeerLinkCreateInput, PeerLinkStatus, PeerLinksDependencies, PeerLinksService,
@@ -33,6 +30,9 @@ use crate::peer::peer_mcp_client::{PeerLinkError, PeerLinkErrorReason, tokio_sle
 use crate::peer::rpc::explanation;
 use crate::process::node_child_process_spawner::NodeChildProcessSpawner;
 use crate::process_runner;
+use crate::server_environment_label::{
+    ResolveServerEnvironmentLabelInput, resolve_server_environment_label,
+};
 use crate::without_node::settings::SettingsService;
 use crate::without_node::work_answers::probe_failure;
 
@@ -313,7 +313,7 @@ async fn own_label(host: &Host) -> String {
         process.environment.clone(),
         None,
     );
-    let read_file = |path: &str| {
+    let read_file = |path: &str| -> Result<String, String> {
         let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     };

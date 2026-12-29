@@ -482,7 +482,8 @@ impl SettingsClient {
     }
 }
 
-type ReadOwned = Box<dyn Fn(SettingsClient) -> Option<Value> + Send + Sync>;
+/// Fails with a `ServerSettingsError`.
+type ReadOwned = Box<dyn Fn(SettingsClient) -> Result<Value, Value> + Send + Sync>;
 
 /// The settings file that this process owns, which it does only without Node, and how to read it.
 static OWNED: OnceLock<(PathBuf, ReadOwned)> = OnceLock::new();
@@ -491,6 +492,12 @@ static OWNED: OnceLock<(PathBuf, ReadOwned)> = OnceLock::new();
 /// defaults of a missing one, and what stands in for a broken one.
 pub fn own(path: PathBuf, read: ReadOwned) {
     let _ = OWNED.set((path, read));
+}
+
+/// Why the settings that this process owns cannot be read now: a `ServerSettingsError`.
+pub fn unread() -> Option<Value> {
+    let (_, read) = OWNED.get()?;
+    read(SettingsClient::default()).err()
 }
 
 /// Node's `server.getSettings` answer for the settings file at `path`, or `None` for Node to
@@ -502,7 +509,7 @@ pub fn get_settings(path: &Path, managed_policy: bool, client: SettingsClient) -
     if let Some((owned, read)) = OWNED.get()
         && owned == path
     {
-        return read(client);
+        return read(client).ok();
     }
     // A missing file reads as the defaults, which are not folded: Node may fold and write.
     let raw = std::fs::read(path).ok()?;

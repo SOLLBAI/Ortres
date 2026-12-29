@@ -434,14 +434,17 @@ async fn open(caller: Arc<Caller>, options: Options) -> Result<ChunkStream, Fail
     let keybindings = changes_of(&caller, KEYBINDINGS_CHANGES, path)
         .filter_map(move |()| {
             let (reader, parts) = (Arc::clone(&reader), Arc::clone(&of_parts));
-            async move { Some(Change::Keybindings(keybindings(&reader, &parts).await?)) }
+            async move {
+                let read = keybindings(&reader, &parts).await;
+                read.ok().map(Change::Keybindings)
+            }
         })
         .boxed();
     let reader = Arc::clone(&caller);
     let settings_changes = changes_of(&caller, SETTINGS_CHANGES, caller.settings.path.clone())
         .then(move |()| {
             let reader = Arc::clone(&reader);
-            async move { (settings(&reader).await).map_or(Change::Lost, Change::Settings) }
+            async move { (settings(&reader).await).map_or_else(|_| Change::Lost, Change::Settings) }
         })
         .boxed();
     let themes = options

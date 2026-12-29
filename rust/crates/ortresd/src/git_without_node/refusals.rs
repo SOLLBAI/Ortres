@@ -1,5 +1,6 @@
 //! What a client gets on a server without Node where the ported Git methods would leave a request
-//! to Node: a folder that is gone or is no repository, and a Git that did not start.
+//! to Node: a folder that is gone or is no repository, a Git that did not start, and a lock that
+//! somebody else kept.
 
 use ortres_fs::collation::alone;
 use ortres_protocol::Failure;
@@ -8,8 +9,11 @@ use serde_json::{Value, json};
 
 use crate::git_command_error::plain_error;
 use crate::git_resolve_pull_request::unresolved_repository;
-use crate::methods::is_hand_back;
+use crate::methods::{HandBack, hand_back_because, is_hand_back};
 use crate::vcs_driver_registry::{VcsDriverResolveInput, layer};
+
+/// Of every Git action whose lock another one held for too long.
+pub const BUSY: &str = "The checkout is busy with another Git action. Try again when it is done.";
 
 const LIST_REFS: &str = "GitWorkflowService.listRefs";
 
@@ -31,10 +35,12 @@ pub async fn settle(
     payload: &Value,
     answer: Result<Value, Failure>,
 ) -> Result<Value, Failure> {
+    let cwd = payload["cwd"].as_str().unwrap_or_default();
     match answer {
-        Err(failure) if alone() && is_hand_back(&failure) => {
-            Err(refused(operation, payload["cwd"].as_str().unwrap_or_default()).await)
+        Err(failure) if failure == hand_back_because(HandBack::Busy) => {
+            Err(Failure::Fail(plain_error(operation, "git", cwd, BUSY)))
         }
+        Err(failure) if alone() && is_hand_back(&failure) => Err(refused(operation, cwd).await),
         answer => answer,
     }
 }

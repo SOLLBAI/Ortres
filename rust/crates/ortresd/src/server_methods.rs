@@ -211,10 +211,11 @@ impl ServerMethods {
                     discovery: discovery(Arc::clone(&node), Arc::clone(&services), cwd),
                     services,
                 }),
-            node,
             server_cwd: node_cwd,
             self_update: OnceCell::new(),
-            refuses_updates,
+            // Without Node the answer to `selfUpdateFacts` says it.
+            refuses_updates: refuses_updates && !node.answers_here(),
+            node,
         }
     }
 
@@ -224,7 +225,9 @@ impl ServerMethods {
 
     async fn discover(&self) -> Result<Value, Failure> {
         let discovery = self.discovery.as_ref().ok_or_else(hand_back)?;
-        discovery.services.require_settings()?;
+        discovery
+            .services
+            .require_settings_for("server.discoverSourceControl", &Value::Null)?;
         let found = discovery
             .discovery
             .discover()
@@ -258,6 +261,11 @@ impl ServerMethods {
         let input =
             serde_json::from_value(payload).map_err(|_| hand_back_because(HandBack::Gate))?;
         Ok((self.self_update(NO_SERVICE).await?, input))
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn ask_for_update(&self, payload: Value) -> Result<Value, Failure> {
+        self.answer(UPDATE, payload).await
     }
 
     async fn answer(&self, tag: &str, payload: Value) -> Result<Value, Failure> {

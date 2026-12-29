@@ -304,7 +304,15 @@ fn the_highest_managed_source_applies() {
     assert_eq!(policy(combined, Value::Null), named("files"));
 }
 
-/// What `managedSourcesBehavior` says in the types of the agent SDK.
+/// Nothing here was seen in a run of the provider's program. These rest only on the description
+/// of `managedSourcesBehavior` in `sdk.d.ts`: that only the highest source can ask, the order of
+/// the sources, and every key of `HIGHEST_ONLY` and `WHOLE` with `managedMcpServers`, `env` and the
+/// restrictions `disable*` and `allowManaged*Only`. Of these the test has `modelPicker`,
+/// `apiKeyHelper`, `permissions.defaultMode`, `availableModels`, `modelOverrides`,
+/// `managedMcpServers`, `env`, `disableAutoMode` and `permissions.disableBypassPermissionsMode`.
+/// `permissions.blockReadsOutsideWorkingDirectories` rests on its own description there.
+/// `policyHelpers` is not named there at all: it is a guess from "the policyHelper configuration".
+/// The "sandbox lock family" has no list there, so its keys are combined like any other value.
 #[test]
 fn managed_sources_combine_where_the_highest_says_so() {
     let combined = |device: Value, files: Value| {
