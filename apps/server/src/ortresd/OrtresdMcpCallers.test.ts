@@ -2,8 +2,10 @@ import { assert, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@ortres/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
 import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
+import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdMcpCallers from "./OrtresdMcpCallers.ts";
 
 const agent: McpInvocationScope = {
@@ -38,9 +40,28 @@ const peer: McpInvocationScope = {
     narrowedTo: { runtimeMode: "approval-required", interactionMode: "plan" },
   },
   runtimeModeCeiling: "auto",
+  origin: undefined,
+};
+const client: McpInvocationScope = {
+  environmentId: EnvironmentId.make("environment-1"),
+  capabilities: new Set(["worktree"]),
+  issuedAt: 7,
+  requestNamespace: "client:session-3",
+  thread: undefined,
+  client: {
+    sessionId: "session-3",
+    label: "Editor",
+    access: "read-only",
+    linked: false,
+    linkExpiresAt: undefined,
+    hostedAppUrl: "https://app.example",
+  },
 };
 
-const answerOf = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
+const encodeAnswer = Schema.encodeUnknownEffect(Schema.toCodecJson(OrtresdInternal.NodeAnswerExit));
+const success = <A>(value: A) => ({ _tag: "Success" as const, value });
+/** An answer as it reaches ortresd, which gets none at all when it cannot be encoded. */
+const received = (value: unknown) => encodeAnswer(success(value));
 
 it.effect("tells ortresd who a request comes from, and nothing of one it refuses", () =>
   Effect.gen(function* () {
@@ -49,7 +70,9 @@ it.effect("tells ortresd who a request comes from, and nothing of one it refuses
     yield* callers.register(({ method, headers }) =>
       Effect.sync(() => {
         asked.push([method, headers.host, headers["t3-mode-limit"]]);
-        return { "Bearer agent": agent, "Bearer peer": peer }[headers.authorization ?? ""];
+        return { "Bearer agent": agent, "Bearer peer": peer, "Bearer client": client }[
+          headers.authorization ?? ""
+        ];
       }),
     );
     const { mcpCaller } = yield* OrtresdMcpCallers.makeHandlers;
@@ -59,37 +82,59 @@ it.effect("tells ortresd who a request comes from, and nothing of one it refuses
         headers: { authorization, host: "tunnel.example", "t3-mode-limit": "auto/default" },
       });
 
-    assert.deepStrictEqual(answerOf(yield* ask("Bearer agent")), {
-      environmentId: "environment-1",
-      capabilities: ["orchestration", "team-member"],
-      issuedAt: 5,
-      requestNamespace: "session-1",
-      thread: {
-        threadId: "thread-1",
-        providerSessionId: "session-1",
-        providerInstanceId: "replay",
-        subagent: true,
-      },
-      linkedEnvironments: false,
-      workflows: true,
-      origin: "https://tunnel.example",
-      forge: false,
-    });
-    assert.deepStrictEqual(answerOf(yield* ask("Bearer peer")), {
-      environmentId: "environment-1",
-      capabilities: ["orchestration"],
-      issuedAt: 6,
-      requestNamespace: "client:session-2",
-      client: {
-        sessionId: "session-2",
-        label: "Other Mac",
-        access: "auto",
-        linked: true,
-        linkExpiresAt: 4_102_444_800_000,
-        narrowedTo: { runtimeMode: "approval-required", interactionMode: "plan" },
-      },
-      runtimeModeCeiling: "auto",
-    });
+    assert.deepStrictEqual(
+      yield* received(yield* ask("Bearer agent")),
+      success({
+        environmentId: "environment-1",
+        capabilities: ["orchestration", "team-member"],
+        issuedAt: 5,
+        requestNamespace: "session-1",
+        thread: {
+          threadId: "thread-1",
+          providerSessionId: "session-1",
+          providerInstanceId: "replay",
+          subagent: true,
+        },
+        linkedEnvironments: false,
+        workflows: true,
+        origin: "https://tunnel.example",
+        forge: false,
+      }),
+    );
+    assert.deepStrictEqual(
+      yield* received(yield* ask("Bearer peer")),
+      success({
+        environmentId: "environment-1",
+        capabilities: ["orchestration"],
+        issuedAt: 6,
+        requestNamespace: "client:session-2",
+        client: {
+          sessionId: "session-2",
+          label: "Other Mac",
+          access: "auto",
+          linked: true,
+          linkExpiresAt: 4_102_444_800_000,
+          narrowedTo: { runtimeMode: "approval-required", interactionMode: "plan" },
+        },
+        runtimeModeCeiling: "auto",
+      }),
+    );
+    assert.deepStrictEqual(
+      yield* received(yield* ask("Bearer client")),
+      success({
+        environmentId: "environment-1",
+        capabilities: ["worktree"],
+        issuedAt: 7,
+        requestNamespace: "client:session-3",
+        client: {
+          sessionId: "session-3",
+          label: "Editor",
+          access: "read-only",
+          linked: false,
+          hostedAppUrl: "https://app.example",
+        },
+      }),
+    );
     assert.isNull(yield* ask("Bearer other"));
     assert.deepStrictEqual(asked[0], ["POST", "tunnel.example", "auto/default"]);
   }).pipe(Effect.provide(OrtresdMcpCallers.layer)),
