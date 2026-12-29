@@ -51,7 +51,9 @@ use super::takeover::Ownership;
 use super::takeover_rpc::{Granted, RunThreads};
 use crate::acp_registry_host::agent_process_host;
 use crate::acp_registry_routes::ConnectPayload;
+use crate::agent_profiles::agent_profile_service::AgentProfileService;
 use crate::agent_profiles::agent_profile_service::rpc::AgentProfilesHost;
+use crate::project::managed_project_folders::ManagedProjectFolders;
 use crate::device::local_device_host::scope::SystemClock;
 use crate::forge::source_control_definitions::registry::canonicalize_git_cafe_pull_request_url;
 use crate::orchestrator_host_ports::reactors::{self, ReactorInputs, RunningReactors};
@@ -126,6 +128,14 @@ struct Work {
     _continuations: ProviderContinuationService,
 }
 
+/// What the MCP tools need of what the threads were built with.
+pub struct ToolServices {
+    pub agent_profiles: Arc<AgentProfileService>,
+    pub managed_folders: Arc<ManagedProjectFolders>,
+    pub providers: NodeInstances,
+    pub git: String,
+}
+
 /// The threads that run in this process.
 pub struct RunningThreads {
     pub runtime: OrchestrationRuntime,
@@ -137,6 +147,7 @@ pub struct RunningThreads {
     pub projects: Arc<ProjectService>,
     pub provider_adapters: Arc<dyn ProviderAdapterRegistryV2>,
     pub files: ClientFiles,
+    pub tools: ToolServices,
     /// Empty once the threads were stopped.
     work: Mutex<Option<Work>>,
     /// Held for the life of the process, as `runtime` can write that long. Its connection is not
@@ -329,6 +340,12 @@ async fn start(granted: Granted) -> Result<(), String> {
     let profiles = profiles.map_err(|error| format!("The agent profiles: {error}"))?;
     let credentials = Arc::new(NodeCredentials(Arc::clone(&node)));
     let auth = Arc::new(instances.clone());
+    let tools = ToolServices {
+        agent_profiles: Arc::clone(&profiles),
+        managed_folders: Arc::clone(&workspace.managed_folders),
+        providers: instances.clone(),
+        git: services.git.clone(),
+    };
     let (launch_ports, launch_providers) = (workspace.launch, instances.clone());
     let launch_node = Arc::clone(&node);
 
@@ -432,6 +449,7 @@ async fn start(granted: Granted) -> Result<(), String> {
         projects: workspace.projects,
         provider_adapters,
         files,
+        tools,
         work: Mutex::new(Some(Work {
             reactors: None,
             workers,

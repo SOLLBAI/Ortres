@@ -70,6 +70,9 @@ mod mcp {
     pub mod tool_table;
     pub mod toolkits {
         pub mod project {
+            pub mod handlers;
+            mod launch;
+            mod ports;
             pub mod tools;
         }
         pub mod theme {
