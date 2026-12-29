@@ -538,6 +538,8 @@ export const mcpTeamToolsFlow = {
         const response = await fetch(target, { method: "POST", body: text });
         record(step, { status: response.status, body: await response.text() });
       };
+      // The first upload URL of a server is Node's, which makes the key that signs them.
+      await rpc("attachments.createUploadUrl", file);
       const prepared = await manager.tool("attach.prepare", "t3_attachment_prepare_upload", {
         upload: file,
       });

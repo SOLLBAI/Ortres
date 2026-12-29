@@ -43,6 +43,15 @@ const even = (value) =>
       .replace(ENCODED_ID, "$1-"),
   );
 
+/** Without the values of `keys`: the answer may come before or after the step that sets them. */
+const without = (value, keys) =>
+  JSON.parse(
+    JSON.stringify(value).replace(
+      new RegExp(String.raw`(\\*"(?:${keys.join("|")})\\*":)(?:null|\\*"[^"\\]*\\*")`, "gu"),
+      "$1null",
+    ),
+  );
+
 async function until(what, read) {
   const deadline = Date.now() + WAIT_MS;
   for (;;) {
@@ -119,14 +128,17 @@ export const mcpThreadToolsFlow = {
     let requests = 0;
 
     /** One `tools/call`. `node`: ortresd leaves it to Node. */
-    const ask = async (who, name, args, { node = false, as } = {}) => {
+    const ask = async (who, name, args, { node = false, as, racing = [] } = {}) => {
       made[name] = (made[name] ?? 0) + 1;
       if (node) left[name] = (left[name] ?? 0) + 1;
       const id = ++requests;
       const answer = await who.session.post(call(id, name, args));
       const body = answer.body.startsWith("{") ? JSON.parse(answer.body) : undefined;
       const result = body?.result ?? body?.error ?? answer.body;
-      if (as !== undefined) record(`${as} (${who.name})`, even({ status: answer.status, result }));
+      if (as !== undefined) {
+        const shown = racing.length === 0 ? result : without(result, racing);
+        record(`${as} (${who.name})`, even({ status: answer.status, result: shown }));
+      }
       return result.structuredContent;
     };
     const stored = async (threadId) => {
@@ -139,6 +151,14 @@ export const mcpThreadToolsFlow = {
         ordinal,
         status,
       }));
+    /** Until the parent has the result of a delegated task, which follows the end of its run. */
+    const delivered = (childThreadId) =>
+      until("a delegated result", async () =>
+        (await getProjection(client, childThreadId)).contextTransfers.some(
+          ({ type, sourceThreadId }) =>
+            type === "subagent_result" && sourceThreadId === childThreadId,
+        ),
+      );
     /** The agent that has started since the last one was read. */
     const arrived = async (name, inside) => {
       await until(`the ${name} agent`, () => NodeFS.existsSync(files.door));
@@ -443,8 +463,9 @@ export const mcpThreadToolsFlow = {
           timeoutMs: 30_000,
           clientRequestId: "quick",
         },
-        { as: "delegate.wait" },
+        { as: "delegate.wait", racing: ["resultContextTransferId"] },
       );
+      await delivered(done.childThreadId);
       await ask(agent, "task_status", { taskId: done.taskId }, { as: "task_status.done" });
       const slow = await ask(
         agent,
@@ -461,6 +482,7 @@ export const mcpThreadToolsFlow = {
         { as: "task_cancel" },
       );
       await waitForRun(client, slow.childThreadId, 1);
+      await delivered(slow.childThreadId);
       await ask(agent, "task_status", { taskId: slow.taskId }, { as: "task_status.cancelled" });
       await ask(agent, "task_cancel", { taskId: done.taskId }, { as: "task_cancel.done" });
       for (const who of clients) {
@@ -739,7 +761,10 @@ export const mcpThreadToolsFlow = {
         clientRequestId: "launch",
       };
       await ask(readOnly, "t3_thread_launch", launch, { as: "launch" });
-      const launched = await ask(agent, "t3_thread_launch", launch, { as: "launch" });
+      const launched = await ask(agent, "t3_thread_launch", launch, {
+        as: "launch",
+        racing: ["status"],
+      });
       await waitForRun(client, launched.threadId, 1);
       record("launch.stored", await stored(launched.threadId));
       const idleLaunch = await ask(
@@ -794,7 +819,7 @@ export const mcpThreadToolsFlow = {
             required: ["done"],
           },
         },
-        { as: "launch.narrow" },
+        { as: "launch.narrow", racing: ["status"] },
       );
       const narrow = await arrived("narrow");
       await ask(
