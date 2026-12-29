@@ -402,7 +402,12 @@ export class Flow {
     const read = [];
     for (const { id } of this.threads) {
       const exit = await this.client.request("orchestration.getThreadProjection", { threadId: id });
-      read.push({ kind: "projection", value: { id, exit } });
+      // Nodes that began in one millisecond follow their generated ids, so each is a row of its own.
+      const { nodes = [], ...shown } = exit.value ?? {};
+      const began = nodes.map((node) => `${node.startedAt ?? ""} ${node.id}`);
+      expectEqual(began, began.toSorted(), "The order of the nodes");
+      read.push({ kind: "projection", value: { id, exit: { ...exit, value: shown } } });
+      read.push(...nodes.map((value) => ({ kind: "projection nodes", value })));
     }
     record("client", evenOut([...this.heard(owners), ...read], this.context.maskPaths));
   }
@@ -558,12 +563,19 @@ export const threadFlows = [
       );
     }
   }),
-  threadFlow("thread-rollback", async (flow) => {
+  threadFlow("thread-rollback", async (flow, record) => {
     // Files are only put back in a folder that the thread has for itself.
     const worktreePath = `${flow.workspace}-worktree`;
     const add = ["worktree", "add", "--quiet", "-b", "rollback", worktreePath];
     NodeChildProcess.execFileSync("git", add, { cwd: flow.workspace });
     const thread = await flow.thread("a", QUESTION, { branch: "rollback", worktreePath });
+    const found = await flow.client.request("orchestration.getWorktreeThreadIds", { worktreePath });
+    expectEqual(
+      unwrapExit(found, "orchestration.getWorktreeThreadIds"),
+      { threadIds: [thread.id] },
+      "The threads of the worktree",
+    );
+    record("the threads of the worktree", found);
     const file = NodePath.join(worktreePath, "notes.txt");
     for (const message of ["first", "second"]) {
       await thread.send(message);

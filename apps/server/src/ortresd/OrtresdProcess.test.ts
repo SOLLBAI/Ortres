@@ -60,6 +60,23 @@ const listen: SidecarListen = {
   marketplaceCatalog: null,
   cwd: "/w",
   serverSelfUpdate: null,
+  serverFacts: {
+    mode: "web",
+    development: false,
+    tailscaleServeEnabled: false,
+    tailscaleServePort: 443,
+    desktopAppUpdate: false,
+    version: "0.0.0",
+    architecture: "x64",
+    process: {
+      executablePath: "/usr/bin/node",
+      arguments: [],
+      isExecutable: false,
+      invokedAs: "",
+      workingDirectory: "/w",
+      homeDirectory: "/h",
+    },
+  },
 };
 
 interface Ortresd {

@@ -10,6 +10,9 @@ import { GitManager } from "../git/GitManager.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as Settings from "../serverSettings.ts";
 import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as OrtresdHostFeeds from "./OrtresdHostFeeds.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 
@@ -43,6 +46,9 @@ it.effect("tells ortresd of the changes it follows, once for each id, until it s
       }),
       Settings.layerTest(),
       Layer.mock(PairingGrantStore.PairingGrantStore)({}),
+      Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({}),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+      Layer.mock(UsageLimitSources.UsageLimitSources)({}),
       Layer.mock(SessionStore.SessionStore)({ cookieName: "test", legacyCookieName: undefined }),
     );
     yield* Effect.gen(function* () {
