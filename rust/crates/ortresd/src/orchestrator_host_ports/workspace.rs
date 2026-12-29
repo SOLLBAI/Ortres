@@ -39,7 +39,9 @@ use crate::checkpoint_rollback::{RollbackGitWorkflow, WorkspaceLeases};
 use crate::checkpoint_service::{CheckpointService, CheckpointServiceDeps};
 use crate::orchestrator_runtime::host_ports::{Projects, SetupScripts, TurnStartLeases, Worktrees};
 use crate::owned_tables::{Caller, OwnedTables, now_iso};
-use crate::project::managed_project_folders::{self, ManagedProjectFolders, ManagedProjectFoldersDeps};
+use crate::project::managed_project_folders::{
+    self, ManagedProjectFolders, ManagedProjectFoldersDeps,
+};
 use crate::project::node_projects::ServerGit;
 use crate::project::project_clone_host::PROJECT_CLONES;
 use crate::project::project_enrichment_service::{self, ProjectEnrichmentService};
