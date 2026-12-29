@@ -16,7 +16,9 @@ use tokio::sync::OnceCell;
 use crate::agent_sessions::SettingsSource;
 use crate::methods::{hand_back, require_scope};
 use crate::project::node_projects::{NodeProjectFolders, Sources};
-use crate::server_config_parts::{ServerInputs, ServerParts, make_parts, read_interfaces};
+use crate::server_config_parts::{
+    DISCOVERY_TIMEOUT, ServerInputs, ServerParts, make_parts, read_interfaces,
+};
 use crate::server_settings::{SettingsClient, get_settings};
 use crate::sidecar::Listen;
 
@@ -133,13 +135,13 @@ pub async fn load(
         if defer {
             json!([])
         } else {
-            parts.remote_open_targets().await
+            parts.remote_open_targets(DISCOVERY_TIMEOUT).await
         }
     };
     let (editors, targets, endpoints) = tokio::join!(
-        ServerParts::editor_config(),
+        ServerParts::editor_config(DISCOVERY_TIMEOUT),
         targets,
-        parts.direct_endpoints(defer)
+        parts.direct_endpoints(defer, DISCOVERY_TIMEOUT)
     );
     let flags = ortres_shared::feature_flags::layer(&ortres_shared::host_process::environment());
     let hostname = tokio::task::spawn_blocking(ortres_shared::host_process::hostname)

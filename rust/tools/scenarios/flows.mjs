@@ -821,6 +821,8 @@ export const flows = [
       const seen = [];
       let wake = () => {};
       const subscription = client.stream("subscribeServerConfig", {}, (event) => {
+        // A change that lands while the subscription opens is in its snapshot already.
+        if (event.type === "snapshot") seen.push(event.config.settings);
         if (event.type === "settingsUpdated") seen.push(event.payload.settings);
         wake();
       });
@@ -907,7 +909,7 @@ export const flows = [
         heard = resolve;
       });
       const subscription = client.stream("subscribeServerConfig", {}, (event) => {
-        const servers = event.payload?.inferenceServers ?? [];
+        const servers = (event.config ?? event.payload)?.inferenceServers ?? [];
         if (servers.some((server) => server.models[0]?.capabilities?.image)) heard(servers);
       });
       const call = async (method, payload) =>

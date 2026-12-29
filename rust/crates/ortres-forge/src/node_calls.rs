@@ -123,6 +123,11 @@ impl NodeCalls {
         })
     }
 
+    /// Whether Node takes calls now.
+    pub fn is_connected(&self) -> bool {
+        self.inner().link.is_some()
+    }
+
     /// Asks Node to run `tag` and waits up to `timeout` for its answer.
     pub async fn call(&self, tag: &str, payload: Value, timeout: Duration) -> Answer {
         tokio::time::timeout(timeout, self.ask(tag, payload))
@@ -242,6 +247,7 @@ mod tests {
     #[tokio::test]
     async fn fails_fast_without_node() {
         let calls = NodeCalls::default();
+        assert!(!calls.is_connected());
         assert_eq!(
             calls.call("x", Value::Null, LONG).await,
             Err(NodeCallError::NotConnected)
@@ -281,12 +287,14 @@ mod tests {
     async fn a_dropped_subscription_fails_its_calls_at_once() {
         let calls = Arc::new(NodeCalls::default());
         let mut requests = calls.subscribe();
+        assert!(calls.is_connected());
         let call = tokio::spawn({
             let calls = calls.clone();
             async move { calls.call("t", Value::Null, LONG).await }
         });
         assert_ne!(next(&mut requests).await, Value::Null);
         drop(requests);
+        assert!(!calls.is_connected());
         assert_eq!(call.await.ok(), Some(Err(NodeCallError::Disconnected)));
         assert_eq!(
             calls.call("t", Value::Null, LONG).await,
