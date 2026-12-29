@@ -77,7 +77,7 @@ pub struct NodeDriversInput {
     pub id_allocator: Arc<IdAllocatorV2>,
 }
 
-pub fn make_adapters(input: NodeDriversInput) -> [(String, MakeAdapter); 8] {
+pub fn make_adapters(input: NodeDriversInput) -> [(String, MakeAdapter); 9] {
     let shared = Arc::new(Shared {
         input,
         runtime: OnceCell::new(),
