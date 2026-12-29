@@ -145,6 +145,7 @@ fn is_workspace_strategy(strategy: &Value) -> bool {
                     required("baseRef", Field::Name),
                     optional("branch", Field::Name),
                     optional("startFromOrigin", Field::Flag),
+                    optional("repositories", Field::Is(is_worktree_repositories)),
                 ]
             }
         }
@@ -183,10 +184,13 @@ fn known_fields(command_type: &str) -> Option<&'static [Known]> {
                 ]
             }
         }
-        "thread.archive" | "thread.unarchive" | "thread.unpin" | "thread.mark-unread"
-        | "queue.resume" | "thread.guest-share.close" | "thread.pull-request-watch.checks-reopen" => {
-            const { &[THREAD] }
-        }
+        "thread.archive"
+        | "thread.unarchive"
+        | "thread.unpin"
+        | "thread.mark-unread"
+        | "queue.resume"
+        | "thread.guest-share.close"
+        | "thread.pull-request-watch.checks-reopen" => const { &[THREAD] },
         "thread.guest-message.dismiss" => {
             const { &[THREAD, required("guestMessageId", Field::Name)] }
         }
@@ -336,10 +340,7 @@ fn known_fields(command_type: &str) -> Option<&'static [Known]> {
                     required("runtimeMode", RUNTIME_MODES),
                     required("interactionMode", INTERACTION_MODES),
                     optional("workspaceStrategy", Field::WorkspaceStrategy),
-                    optional(
-                        "completionWake",
-                        Field::OneOf(&["always", "settled_only"]),
-                    ),
+                    optional("completionWake", Field::OneOf(&["always", "settled_only"])),
                     optional("createdAt", Field::Time),
                 ]
             }
@@ -349,10 +350,7 @@ fn known_fields(command_type: &str) -> Option<&'static [Known]> {
                 &[
                     required("parentThreadId", Field::Name),
                     required("taskId", Field::Name),
-                    required(
-                        "completionWake",
-                        Field::OneOf(&["always", "settled_only"]),
-                    ),
+                    required("completionWake", Field::OneOf(&["always", "settled_only"])),
                 ]
             }
         }
@@ -473,19 +471,9 @@ fn known_fields(command_type: &str) -> Option<&'static [Known]> {
                 ]
             }
         }
-        "prepared-run.fail" => {
-            const {
-                &[
-                    THREAD,
-                    RUN,
-                    required("failure", Field::Record),
-                ]
-            }
-        }
+        "prepared-run.fail" => const { &[THREAD, RUN, required("failure", Field::Record)] },
         "prepared-run.release" => const { &[THREAD, RUN] },
-        "notification.delivery.accept" => {
-            const { &[THREAD, required("messageId", Field::Name)] }
-        }
+        "notification.delivery.accept" => const { &[THREAD, required("messageId", Field::Name)] },
         "subagent.stop" => const { &[THREAD, RUN, required("subagentId", Field::Name)] },
         "run.interrupt" => {
             const {
@@ -710,7 +698,9 @@ fn is_dispatch_mode(value: &Value) -> bool {
         return mode
             .keys()
             .all(|key| matches!(key.as_str(), "type" | "workspaceStrategy"))
-            && mode.get("workspaceStrategy").is_none_or(is_workspace_strategy);
+            && mode
+                .get("workspaceStrategy")
+                .is_none_or(is_workspace_strategy);
     }
     is_tagged(
         value,
@@ -733,23 +723,28 @@ fn is_agent_profile_id(value: &Value) -> bool {
             && id
                 .chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-            && !matches!(
-                id,
-                "con" | "prn" | "aux" | "nul"
-            ) && !(id.len() == 4
+            && !matches!(id, "con" | "prn" | "aux" | "nul")
+            && !(id.len() == 4
                 && (id.starts_with("com") || id.starts_with("lpt"))
                 && id.as_bytes()[3].is_ascii_digit())
     })
 }
 
 fn is_trimmed_name(value: &Value) -> bool {
-    value
-        .as_str()
-        .is_some_and(|text| !js_trim(text).is_empty())
+    value.as_str().is_some_and(|text| !js_trim(text).is_empty())
 }
 
 fn is_continuation(value: &Value) -> bool {
     is_struct(value, &[("messageId", is_name), ("text", Value::is_string)])
+}
+
+fn is_worktree_repositories(value: &Value) -> bool {
+    value.as_array().is_some_and(|repositories| {
+        repositories.len() <= 128
+            && repositories
+                .iter()
+                .all(|repository| is_struct(repository, &[("path", is_name)]))
+    })
 }
 
 fn is_non_negative(value: &Value) -> bool {
@@ -1169,7 +1164,11 @@ mod tests {
                 "1",
                 json!({ "dispatchMode": { "type": "defer_start", "workspaceStrategy": { "type": "root" } } }),
             ),
-            on("a", "prepared-run.progress", json!({ "runId": "run", "phase": "setup" })),
+            on(
+                "a",
+                "prepared-run.progress",
+                json!({ "runId": "run", "phase": "setup" }),
+            ),
             on(
                 "a",
                 "prepared-run.fail",
@@ -1179,7 +1178,11 @@ mod tests {
                 } }),
             ),
             on("a", "prepared-run.release", json!({ "runId": "run" })),
-            on("a", "notification.delivery.accept", json!({ "messageId": "m" })),
+            on(
+                "a",
+                "notification.delivery.accept",
+                json!({ "messageId": "m" }),
+            ),
             on(
                 "a",
                 "delegated_task.request",
@@ -1249,6 +1252,9 @@ mod tests {
             json!({ "workspaceStrategy": {
                 "type": "worktree", "baseRef": "main", "startFromOrigin": true,
             } }),
+            json!({ "workspaceStrategy": {
+                "type": "worktree", "baseRef": "main", "repositories": [{ "path": "a" }],
+            } }),
             json!({ "workspaceStrategy": { "type": "existing_worktree", "worktreePath": "/w" } }),
             json!({ "agentProfileId": "reviewer" }),
         ] {
@@ -1260,7 +1266,13 @@ mod tests {
             json!({ "workspaceStrategy": { "type": "root", "branch": " main" } }),
             json!({ "workspaceStrategy": { "type": "worktree" } }),
             json!({ "workspaceStrategy": {
-                "type": "worktree", "baseRef": "main", "repositories": [{ "path": "a" }],
+                "type": "worktree", "baseRef": "main", "repositories": [{ "path": " a" }],
+            } }),
+            json!({ "workspaceStrategy": {
+                "type": "worktree", "baseRef": "main", "repositories": [{}],
+            } }),
+            json!({ "workspaceStrategy": {
+                "type": "worktree", "baseRef": "main", "repositories": "a",
             } }),
             json!({ "workspaceStrategy": { "type": "elsewhere" } }),
             json!({ "runtimeMode": "anything" }),
@@ -1334,13 +1346,21 @@ mod tests {
                 "1",
                 json!({ "dispatchMode": { "type": "defer_start", "workspaceStrategy": { "type": "elsewhere" } } }),
             ),
-            on("a", "thread.guest-message.dismiss", json!({ "guestMessageId": "" })),
+            on(
+                "a",
+                "thread.guest-message.dismiss",
+                json!({ "guestMessageId": "" }),
+            ),
             on(
                 "a",
                 "thread.pull-request-link.sync",
                 json!({ "host": "h", "repository": "r", "number": 7, "snapshot": null, "stack": null }),
             ),
-            on("a", "prepared-run.progress", json!({ "runId": "run", "phase": "later" })),
+            on(
+                "a",
+                "prepared-run.progress",
+                json!({ "runId": "run", "phase": "later" }),
+            ),
             on(
                 "a",
                 "thread.metadata.update",
