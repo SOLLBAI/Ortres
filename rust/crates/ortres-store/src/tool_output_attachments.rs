@@ -30,7 +30,7 @@ const SEND_TO_USER_MAX_LENGTH: usize = 4_000;
 /// `OPENCODE_CODE_MODE_TOOL_NAME`.
 const OPENCODE_CODE_MODE_TOOL_NAME: &str = "execute";
 /// `HTML_RENDER_TOOL_NAME`.
-const HTML_RENDER_TOOL_NAME: &str = "html_render";
+pub const HTML_RENDER_TOOL_NAME: &str = "html_render";
 const HTML_RENDER_MIN_HEIGHT: f64 = 80.0;
 const HTML_RENDER_MAX_HEIGHT: f64 = 2000.0;
 const HTML_RENDER_MAX_TITLE_LENGTH: usize = 200;

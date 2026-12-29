@@ -1,13 +1,16 @@
-//! Forwards every HTTP request to the Node server unchanged, and hands
-//! WebSocket upgrades to `socket`.
+//! Forwards every HTTP request that ortresd does not answer to the Node server
+//! unchanged, and hands WebSocket upgrades to `socket`.
 
+use crate::mcp::http_server::{self, McpEndpoint};
 use crate::net::{is_hop_by_hop, upstream_headers};
+use crate::orchestrator_runtime::run;
 use crate::socket;
 use axum::body::Body;
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{ConnectInfo, FromRequestParts, State};
+use axum::http::request::Parts;
 use axum::http::{Request, Response, StatusCode};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 /// The client's address, as the connection it came on saw it.
@@ -65,6 +68,7 @@ pub struct AppState {
     pub project_folders: Arc<crate::project::node_projects::NodeProjectFolders>,
     /// The caches of in-thread find.
     pub thread_search: Arc<crate::stored_thread_search::StoredThreadSearch>,
+    pub mcp: McpEndpoint,
 }
 
 pub async fn handle(
@@ -90,9 +94,18 @@ pub async fn handle(
     {
         return response;
     }
+    if parts.uri.path() == http_server::PATH && run::running().is_ok() {
+        let to_node = Arc::clone(&state);
+        let forward = async move |parts, body| forward(&to_node, peer.ip(), parts, body).await;
+        return state.mcp.serve(peer.ip(), parts, body, forward).await;
+    }
+    forward(&state, peer.ip(), parts, body).await
+}
+
+async fn forward(state: &AppState, peer: IpAddr, parts: Parts, body: Body) -> Response<Body> {
     let path = parts.uri.path_and_query().map_or("/", |p| p.as_str());
     let url = format!("http://127.0.0.1:{}{path}", state.upstream_port);
-    let headers = upstream_headers(&parts.headers, peer.ip(), &state.secret, false);
+    let headers = upstream_headers(&parts.headers, peer, &state.secret, false);
     let upstream = state
         .http
         .request(parts.method, url)
