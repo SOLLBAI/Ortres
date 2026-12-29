@@ -73,6 +73,11 @@ impl Default for Fake {
                 "fallbackModelSelection": null,
                 "newWorktreesStartFromOrigin": false,
                 "defaultThreadEnvMode": null,
+                // A provider that is not set up counts as off, and so does a model on it.
+                "providerInstances": {
+                    "claudeAgent": { "driver": "claudeAgent", "enabled": true, "config": {} },
+                    "codex": { "driver": "codex", "enabled": true, "config": {} },
+                },
             }),
             workspace_root: "/projects/client-target".to_owned(),
             default_model: Mutex::new(Some(model())),
