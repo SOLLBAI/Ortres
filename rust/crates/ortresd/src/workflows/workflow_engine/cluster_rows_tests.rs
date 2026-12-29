@@ -9,9 +9,48 @@ use rusqlite::types::Value as Cell;
 use rusqlite::{Connection, params_from_iter};
 use serde_json::{Map, Value, json};
 
-use super::cluster_rows::{give, take};
+use super::cluster_rows::take;
 use super::journal::Journal;
 use crate::workflows::workflow_store::tests::Fixture;
+
+/// What the first migration of `SqlMessageStorage` makes.
+const TABLES: &str = "
+  CREATE TABLE cluster_messages (
+    id INTEGER PRIMARY KEY,
+    message_id TEXT,
+    shard_id TEXT NOT NULL,
+    entity_type TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    kind INTEGER NOT NULL,
+    tag TEXT,
+    payload TEXT,
+    headers TEXT,
+    trace_id TEXT,
+    span_id TEXT,
+    sampled BOOLEAN,
+    processed BOOLEAN NOT NULL DEFAULT FALSE,
+    request_id INTEGER NOT NULL,
+    reply_id INTEGER,
+    last_reply_id INTEGER,
+    last_read TEXT,
+    deliver_at INTEGER,
+    UNIQUE (message_id)
+  );
+  CREATE INDEX cluster_messages_shard_idx
+  ON cluster_messages (shard_id, processed, last_read, deliver_at);
+  CREATE INDEX cluster_messages_request_id_idx
+  ON cluster_messages (request_id);
+  CREATE TABLE cluster_replies (
+    id INTEGER PRIMARY KEY,
+    kind INTEGER,
+    request_id INTEGER NOT NULL,
+    payload TEXT NOT NULL,
+    sequence INTEGER,
+    acked BOOLEAN NOT NULL DEFAULT FALSE,
+    UNIQUE (request_id, kind),
+    UNIQUE (request_id, sequence)
+  );
+";
 
 /// After the short sleep of the recording and before the other one ends.
 const NOW: i64 = 60_000;
@@ -71,17 +110,24 @@ fn dump(connection: &Connection, table: &str) -> Vec<Value> {
     rows.unwrap().collect::<rusqlite::Result<_>>().unwrap()
 }
 
-/// A database with the recorded runs in Node's hands.
-async fn recorded() -> Fixture {
-    let fixture_db = Fixture::new();
-    // Node's engine makes its tables, as `give` does for a server that never ran it.
-    let sql = fixture_db.sql.clone();
-    sql.run(|connection| connection.execute_batch(super::cluster_rows::TABLES))
-        .await
-        .unwrap();
-    let rows = fixture("node.json");
-    sql.run(|connection| insert(connection, &rows)).await;
-    fixture_db
+/// A database with these runs in Node's hands.
+async fn recorded(name: &str) -> Fixture {
+    let db = Fixture::new();
+    let rows = fixture(name);
+    let filled = db.sql.run(|connection| {
+        connection.execute_batch(TABLES)?;
+        insert(connection, &rows);
+        Ok::<_, rusqlite::Error>(())
+    });
+    filled.await.unwrap();
+    db
+}
+
+/// The journal in the order of its key, as the fixture has it.
+async fn sorted_journal(db: &Fixture) -> Vec<Value> {
+    let mut rows = rows_in(db, "workflow_engine_journal").await;
+    rows.sort_by_key(|row| ["run_id", "kind", "name"].map(|key| row[key].to_string()));
+    rows
 }
 
 async fn rows_in(db: &Fixture, table: &str) -> Vec<Value> {
@@ -113,7 +159,7 @@ fn named<'a>(entries: &'a [(String, String, Value)], kind: &str) -> Vec<(&'a str
 
 #[tokio::test]
 async fn takes_what_nodes_engine_kept() {
-    let db = recorded().await;
+    let db = recorded("node.json").await;
     take(&db.sql).await.unwrap();
 
     let failed = journal(&db, "fail").await;
@@ -153,26 +199,36 @@ async fn takes_what_nodes_engine_kept() {
     }
 }
 
-/// The other half, that Node's engine goes on from these, is a test on Node's side.
+/// The other half, that Node's engine goes on from this journal, is a test on Node's side.
 #[tokio::test]
-async fn gives_the_rows_nodes_engine_goes_on_from() {
-    let db = recorded().await;
+async fn keeps_the_journal_node_takes_the_runs_back_from() {
+    let db = recorded("node.json").await;
     take(&db.sql).await.unwrap();
-    give(&db.sql, NOW).await.unwrap();
-    let exported = fixture("exported.json");
+    let kept = fixture("journal.json")["workflow_engine_journal"].clone();
+    assert_eq!(Value::Array(sorted_journal(&db).await), kept);
+}
+
+/// Node took the runs of `journal.json`, ended two of them and was killed.
+#[tokio::test]
+async fn a_second_start_takes_only_what_node_did_not_finish() {
+    let db = recorded("moved.json").await;
+    take(&db.sql).await.unwrap();
+    let ended = [run_id("wait"), run_id("twice")];
+    let mut left = fixture("journal.json")["workflow_engine_journal"].clone();
+    let left = left.as_array_mut().unwrap();
+    left.retain(|row| ended.iter().all(|run| row["run_id"] != run.as_str()));
+    assert!(!left.is_empty());
+    assert_eq!(&sorted_journal(&db).await, left);
     for table in ["cluster_messages", "cluster_replies"] {
-        let expected = exported[table].as_array().unwrap().clone();
-        assert_eq!(rows_in(&db, table).await, expected, "{table}");
+        assert_eq!(rows_in(&db, table).await, Vec::<Value>::new(), "{table}");
     }
-    assert_eq!(
-        rows_in(&db, "workflow_engine_journal").await,
-        Vec::<Value>::new()
-    );
+    take(&db.sql).await.unwrap();
+    assert_eq!(&sorted_journal(&db).await, left);
 }
 
 #[tokio::test]
 async fn leaves_a_run_with_a_damaged_row_to_node() {
-    let db = recorded().await;
+    let db = recorded("node.json").await;
     let run = run_id("wait");
     let damage = "UPDATE cluster_replies SET payload = '{' WHERE request_id IN (
         SELECT id FROM cluster_messages WHERE entity_id = ? AND tag = 'activity')";
@@ -189,9 +245,7 @@ async fn leaves_a_run_with_a_damaged_row_to_node() {
 #[tokio::test]
 async fn does_nothing_in_a_database_without_runs() {
     let db = Fixture::new();
-    give(&db.sql, NOW).await.unwrap();
     take(&db.sql).await.unwrap();
-    give(&db.sql, NOW).await.unwrap();
     let sql = "SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'cluster_%'";
     let tables =
         (db.sql).run(|connection| connection.query_row(sql, [], |row| row.get::<_, i64>(0)));

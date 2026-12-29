@@ -532,9 +532,11 @@ export async function startBackend(options) {
       client,
       logs: () => logs,
       processes: () => descendants([child.pid, ortresd?.pid]),
-      async stop({ keep = options.keep } = {}) {
+      /** `hard` leaves the server no moment to put anything in order, as a crash does. */
+      async stop({ keep = options.keep, hard = false } = {}) {
         client.close();
-        killTree(child);
+        if (hard) killHard([child.pid, ortresd?.pid]);
+        else killTree(child);
         const limit = keep ? 15_000 : 5000;
         const ended = await Promise.race([exited, sleep(limit)]);
         // It ends by itself once the server's output does. A signal while it stops its agents
@@ -564,8 +566,25 @@ export async function startBackend(options) {
   }
 }
 
+/** Kills `roots` and what they started, all at once. */
+function killHard(roots) {
+  for (const { pid } of processesUnder(roots)) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch (error) {
+      // It ended with the one that started it.
+      if (error.code !== "ESRCH") throw error;
+    }
+  }
+}
+
 /** The processes that still run under `roots`, for the report of a flow that failed. */
-function descendants(roots) {
+const descendants = (roots) =>
+  processesUnder(roots).map(
+    ({ pid, parent, name }) => `${pid} under ${parent}: ${name.slice(0, 300)}`,
+  );
+
+function processesUnder(roots) {
   const [command, args] =
     process.platform === "win32"
       ? [
@@ -592,9 +611,7 @@ function descendants(roots) {
     size = found.size;
     for (const { pid, parent } of all) if (found.has(parent)) found.add(pid);
   }
-  return all
-    .filter(({ pid }) => found.has(pid))
-    .map(({ pid, parent, name }) => `${pid} under ${parent}: ${name.slice(0, 300)}`);
+  return all.filter(({ pid }) => found.has(pid));
 }
 
 /** The worktrees of several folders share one that is named after the server's home and its path. */

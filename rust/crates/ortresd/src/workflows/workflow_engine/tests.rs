@@ -845,48 +845,6 @@ async fn watch_and_counts_give_a_snapshot_first_and_then_the_change() {
     assert_eq!(counting.next().await.unwrap()["total"], json!(1));
 }
 
-/// What becomes of the runs when Node's engine has them for a while, and here again.
-async fn there_and_back(rig: &Rig) {
-    let now = rig.fixture.now.load(Ordering::SeqCst);
-    cluster_rows::give(&rig.fixture.sql, now).await.unwrap();
-    assert_eq!(rig.journal_rows().await, 0);
-    cluster_rows::take(&rig.fixture.sql).await.unwrap();
-}
-
-#[tokio::test]
-async fn runs_given_to_node_and_taken_back_do_no_step_twice() {
-    let rig = Rig::new();
-    let (before, broken) = (counter(), counter());
-    let asks = waiting("asks", Some(failing(&before, 0)), "ask", None);
-    let breaks: Def = Arc::new(one_step("breaks", failing(&broken, 1)));
-    let flows = vec![asks, breaks];
-    let (engine, service) = rig.build(flows.clone()).await;
-    let asked = started(&service, "asks", "k").await;
-    reached(&service, &asked, "waiting").await;
-    let failed = started(&service, "breaks", "k").await;
-    let detail = reached(&service, &failed, "paused").await["detail"].clone();
-    spin().await;
-    engine.close().await;
-    there_and_back(&rig).await;
-
-    let (_engine, service) = rig.build(flows).await;
-    spin().await;
-    let run = service.get(&failed).await.unwrap()["run"].clone();
-    assert_eq!(
-        (&run["status"], &run["detail"]),
-        (&json!("paused"), &detail)
-    );
-    assert_eq!(count(&broken), 1);
-    service.resume(&failed).await.unwrap();
-    reached(&service, &failed, "completed").await;
-    assert_eq!(count(&broken), 2);
-    let signal = service.signal(at_run(&asked, "go"), json!("on"), signal_id("s"));
-    signal.await.unwrap();
-    let run = reached(&service, &asked, "completed").await;
-    assert_eq!(run["result"], json!("on"));
-    assert_eq!(count(&before), 1);
-}
-
 #[tokio::test]
 async fn a_step_whose_result_is_damaged_waits_for_a_person() {
     let rig = Rig::new();
