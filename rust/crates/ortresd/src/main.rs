@@ -70,6 +70,9 @@ mod mcp {
     pub mod tool_listing;
     pub mod tool_table;
     pub mod toolkits {
+        pub mod attachment {
+            pub mod handlers;
+        }
         pub mod project {
             pub mod tools;
         }
