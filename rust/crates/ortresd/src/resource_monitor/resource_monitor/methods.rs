@@ -114,18 +114,24 @@ async fn answer(resources: &Resources, tag: &str, payload: Value) -> Result<Valu
 /// Checks a scope of the connection's token.
 pub type RequireScope = Arc<dyn Fn(&str) -> Result<(), Failure> + Send + Sync>;
 
-fn scope(tag: &str) -> &'static str {
-    // apps/server/src/auth/RpcAuthorization.ts
-    if tag == SIGNAL {
-        "environment:maintain"
-    } else {
-        "diagnostics:read"
+/// `requiredScopesForRpcCall` of `apps/server/src/auth/RpcAuthorization.ts`.
+fn scopes(tag: &str) -> &'static [&'static str] {
+    match tag {
+        SIGNAL => &["environment:maintain"],
+        RETRY => &["environment:maintain", "diagnostics:read"],
+        _ => &["diagnostics:read"],
     }
+}
+
+fn require(require_scope: &RequireScope, tag: &str) -> Result<(), Failure> {
+    scopes(tag)
+        .iter()
+        .try_for_each(|scope| require_scope(scope))
 }
 
 fn routes_of(resources: &Resources, router: Router, require_scope: RequireScope) -> Router {
     let (streamed, allowed) = (resources.clone(), require_scope.clone());
-    let router = router.stream(SUBSCRIBE, move |_, _| match allowed(scope(SUBSCRIBE)) {
+    let router = router.stream(SUBSCRIBE, move |_, _| match require(&allowed, SUBSCRIBE) {
         Ok(()) => streamed.client_stream(),
         Err(failure) => stream::iter([Err(failure)]).boxed(),
     });
@@ -134,7 +140,7 @@ fn routes_of(resources: &Resources, router: Router, require_scope: RequireScope)
         router.unary(tag, move |payload, _| {
             let (resources, require_scope) = (resources.clone(), require_scope.clone());
             async move {
-                require_scope(scope(tag))?;
+                require(&require_scope, tag)?;
                 answer(&resources, tag, payload).await
             }
             .boxed()

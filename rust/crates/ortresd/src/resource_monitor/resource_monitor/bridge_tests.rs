@@ -474,9 +474,9 @@ fn takes_only_the_inputs_node_reads_the_same_way() {
 
 #[test]
 fn signalling_needs_more_than_reading() {
-    assert_eq!(scope(SIGNAL), "environment:maintain");
-    assert_eq!(scope(RETRY), "diagnostics:read");
-    assert_eq!(scope(SUBSCRIBE), "diagnostics:read");
+    assert_eq!(scopes(SIGNAL), ["environment:maintain"]);
+    assert_eq!(scopes(RETRY), ["environment:maintain", "diagnostics:read"]);
+    assert_eq!(scopes(SUBSCRIBE), ["diagnostics:read"]);
 }
 
 /// The answers Node gave for one sample, recorded while it still sampled itself.

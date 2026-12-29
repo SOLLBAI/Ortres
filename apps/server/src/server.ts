@@ -93,7 +93,6 @@ import * as PeerClientPairingHttp from "./peer/http.ts";
 import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
-import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
 import * as PreviewTunnel from "./preview/PreviewTunnel.ts";
 import * as M3PluginHost from "./m3PluginRoute.ts";
@@ -1185,7 +1184,7 @@ const layerMakeRoutes = Layer.mergeAll(
   ),
   Layer.provide(CloudSpeech.layer.pipe(Layer.provide(SecretResolver.layer))),
   Layer.provide(layerServerSettings),
-  Layer.provide(PreviewAutomationBroker.layer),
+  Layer.provide(OrtresdPreviews.layerAutomationBroker),
   Layer.provide(ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate))),
   Layer.provide(
     OrtresdProviderUpdate.layerRegister.pipe(Layer.provideMerge(ProviderMaintenanceRunner.layer)),

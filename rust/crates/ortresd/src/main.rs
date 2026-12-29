@@ -74,6 +74,12 @@ mod mcp {
         pub mod attachment {
             pub mod handlers;
         }
+        pub mod device {
+            pub mod handlers;
+        }
+        pub mod environment {
+            pub mod handlers;
+        }
         pub mod issues {
             pub mod handlers;
         }
@@ -83,7 +89,17 @@ mod mcp {
         pub mod orchestrator {
             pub mod handlers;
         }
+        pub mod preview {
+            pub mod handlers;
+            mod input;
+            mod recording;
+            mod snapshot;
+        }
+        pub mod preview_controls {
+            pub mod handlers;
+        }
         pub mod pull_requests {
+            mod create;
             pub mod handlers;
             mod read;
         }
@@ -107,6 +123,9 @@ mod mcp {
             pub mod handlers;
         }
         pub mod tool_search {
+            pub mod handlers;
+        }
+        pub mod workflow {
             pub mod handlers;
         }
         pub mod worktree {
@@ -559,6 +578,7 @@ mod resource_monitor {
     pub mod resource_monitor_history;
 }
 mod review_commits;
+mod rpc_call_scopes;
 mod rpc_initial_items;
 mod rpc_log;
 mod rpc_scopes;

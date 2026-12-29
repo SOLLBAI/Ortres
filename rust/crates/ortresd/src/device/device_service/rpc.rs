@@ -249,7 +249,7 @@ fn state_answer(state: Result<Value, DeviceError>) -> Result<Value, Failure> {
 
 /// `threadWorkspaceRoot`: the directory a thread works in. `None` when it cannot be read, and
 /// `Some(None)` when the thread or its project is gone.
-fn thread_workspace_root(connection: &Connection, thread_id: &str) -> Option<Option<String>> {
+pub fn thread_workspace_root(connection: &Connection, thread_id: &str) -> Option<Option<String>> {
     let shell = ortres_store::shell_snapshot::get_thread_shell(connection, thread_id)?;
     let Some(shell) = shell else {
         return Some(None);

@@ -23,6 +23,7 @@ use super::manager::{
     PreviewReportStatusInput, PreviewResizeInput, PreviewSessionSnapshot, PreviewViewportSetting,
 };
 use super::profiles_rpc;
+use crate::mcp::preview_automation_broker;
 use crate::methods::{HandBack, hand_back_because, is_untrimmed, require_scope};
 use crate::node_calls::NodeCalls;
 
@@ -64,13 +65,13 @@ const URL_MAX_LENGTH: usize = 2_048;
 const TAB_ID_MAX_LENGTH: usize = 128;
 const TITLE_MAX_LENGTH: usize = 512;
 const PROFILE_ID_MAX_LENGTH: usize = 64;
-const VIEWPORT_DIMENSION: std::ops::RangeInclusive<i64> = 240..=3840;
-const VIEWPORT_MAX_AREA: i64 = 3840 * 2160;
+pub const VIEWPORT_DIMENSION: std::ops::RangeInclusive<i64> = 240..=3840;
+pub const VIEWPORT_MAX_AREA: i64 = 3840 * 2160;
 const ZOOM_LEVELS: [f64; 17] = [
     0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0,
 ];
-/// `StoredPreviewViewportPresetId`.
-const VIEWPORT_PRESET_IDS: [&str; 25] = [
+/// `PreviewViewportPresetId`.
+pub const VIEWPORT_PRESET_IDS: [&str; 17] = [
     "iphone-se",
     "iphone-xr",
     "iphone-12-pro",
@@ -88,6 +89,9 @@ const VIEWPORT_PRESET_IDS: [&str; 25] = [
     "samsung-galaxy-a51-71",
     "nest-hub",
     "nest-hub-max",
+];
+/// What `StoredPreviewViewportPresetId` has besides.
+const LEGACY_VIEWPORT_PRESET_IDS: [&str; 8] = [
     "desktop-1920x1080",
     "desktop-1440x900",
     "laptop-1366x768",
@@ -117,9 +121,13 @@ pub fn start(node: &Arc<NodeCalls>) {
     });
 }
 
+/// The sessions, once this process holds them.
+pub fn manager() -> Option<PreviewManager> {
+    SESSIONS.get().map(|sessions| sessions.manager.clone())
+}
+
 fn sessions() -> Result<PreviewManager, Failure> {
-    let sessions = SESSIONS.get().map(|sessions| sessions.manager.clone());
-    sessions.ok_or_else(|| hand_back_because(HandBack::Gate))
+    manager().ok_or_else(|| hand_back_because(HandBack::Gate))
 }
 
 fn ask_node_before_close(manager: &PreviewManager, node: Arc<NodeCalls>) -> BeforeCloseGuard {
@@ -223,13 +231,13 @@ fn viewport(value: &Value) -> Option<PreviewViewportSetting> {
         "freeform" => Some(PreviewViewportSetting::Freeform { width, height }),
         "preset" => {
             let preset_id = value.get("presetId")?.as_str()?;
-            VIEWPORT_PRESET_IDS
-                .contains(&preset_id)
-                .then(|| PreviewViewportSetting::Preset {
-                    width,
-                    height,
-                    preset_id: preset_id.to_owned(),
-                })
+            let known = VIEWPORT_PRESET_IDS.contains(&preset_id)
+                || LEGACY_VIEWPORT_PRESET_IDS.contains(&preset_id);
+            known.then(|| PreviewViewportSetting::Preset {
+                width,
+                height,
+                preset_id: preset_id.to_owned(),
+            })
         }
         _ => None,
     }
@@ -488,9 +496,10 @@ fn node_routes_with(
     })
 }
 
-/// The internal methods of Node's `PreviewManager`.
+/// The internal methods of Node's `PreviewManager` and of what is built on it.
 pub fn node_routes(router: Router) -> Router {
-    profiles_rpc::node_routes(node_routes_with(router, sessions))
+    let router = profiles_rpc::node_routes(node_routes_with(router, sessions));
+    preview_automation_broker::rpc::node_routes(router)
 }
 
 #[cfg(test)]

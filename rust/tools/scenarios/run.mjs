@@ -22,10 +22,16 @@ import {
 } from "./harness.mjs";
 import { hostTokenFlow } from "./host-token-flow.mjs";
 import { liveFlows } from "./live-flows.mjs";
+import { authDpopFlow } from "./auth-dpop-flow.mjs";
+import { authPairingFlow } from "./auth-pairing-flow.mjs";
+import { authRevocationFlow } from "./auth-revocation-flow.mjs";
 import { mcpEndpointFlow } from "./mcp-endpoint-flow.mjs";
+import { mcpEnvironmentToolsFlow } from "./mcp-environment-tools-flow.mjs";
 import { mcpFlow } from "./mcp-flow.mjs";
+import { mcpPreviewToolsFlow } from "./mcp-preview-tools-flow.mjs";
 import { mcpThreadToolsFlow } from "./mcp-thread-tools-flow.mjs";
 import { mcpTeamToolsFlow } from "./mcp-team-tools-flow.mjs";
+import { mcpWorkflowToolsFlow } from "./mcp-workflow-tools-flow.mjs";
 import { projectDoorsFlow } from "./project-doors-flow.mjs";
 import { providerFlows } from "./provider-flows.mjs";
 import { scheduledFlow } from "./scheduled-flow.mjs";
@@ -50,7 +56,13 @@ const flows = [
   mcpEndpointFlow,
   mcpThreadToolsFlow,
   mcpTeamToolsFlow,
+  mcpEnvironmentToolsFlow,
+  mcpWorkflowToolsFlow,
+  mcpPreviewToolsFlow,
   ...liveFlows,
+  authPairingFlow,
+  authRevocationFlow,
+  authDpopFlow,
   scheduledFlow,
   serviceUpdateFlow,
   desktopUpdateFlow,

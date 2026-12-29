@@ -59,8 +59,8 @@ struct RemoteRepository {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Base {
-    branch: String,
+pub struct Base {
+    pub branch: String,
     reference: String,
 }
 
@@ -483,7 +483,7 @@ impl PullRequests {
     }
 
     /// `resolvePrBase`.
-    async fn base(
+    pub async fn base(
         &self,
         branch: &str,
         upstream_ref: Option<&str>,
@@ -664,7 +664,7 @@ impl PullRequests {
 }
 
 /// Removed once it is dropped.
-fn write_body(body: &str) -> std::io::Result<tempfile::TempPath> {
+pub fn write_body(body: &str) -> std::io::Result<tempfile::TempPath> {
     let mut file = tempfile::Builder::new()
         .prefix("ortres-pr-body-")
         .suffix(".md")

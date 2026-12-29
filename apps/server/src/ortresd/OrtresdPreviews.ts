@@ -1,5 +1,6 @@
 import {
   BrowserProfileId,
+  type PreviewAutomationError,
   PreviewClearProfileError,
   type PreviewEvent,
   type PreviewReportProfilesInput,
@@ -19,15 +20,17 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import type * as RpcClientError from "effect/rpc/RpcClientError";
 
+import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 import type { BrowserProfileCatalog } from "./OrtresdPreviewsRpcs.ts";
 import { wireInput } from "./OrtresdTables.ts";
 
 /**
- * ortresd holds the preview sessions and the reported profiles when it started this server. The
- * browser still runs here (ServerBrowser.ts): it follows ortresd's events, reports its pages there,
- * unloads a page before its session goes, and deletes a cleared profile's data.
+ * ortresd holds the preview sessions, the reported profiles and the broker of the agents' requests
+ * when it started this server. The browser still runs here (ServerBrowser.ts): it follows ortresd's
+ * events, reports its pages there, carries out the requests, unloads a page before its session goes,
+ * and deletes a cleared profile's data.
  */
 
 type BeforeClose = (snapshots: ReadonlyArray<PreviewSessionSnapshot>) => Effect.Effect<void>;
@@ -215,6 +218,70 @@ export const layerManager = Layer.unwrap(
           Layer.provide(layer),
           Layer.provide(OrtresdInternal.layerFromConfig),
         ),
+    }),
+  ),
+);
+
+/** `PreviewAutomationBroker` over the one in ortresd, which the tools that run there use too. */
+export const layerAutomationProxy = Layer.effect(
+  PreviewAutomationBroker.PreviewAutomationBroker,
+  Effect.gen(function* () {
+    const ortresd = yield* OrtresdInternal.OrtresdInternal;
+    // A later report of the live tabs must not pass an earlier one.
+    const inOrder = yield* Semaphore.make(1);
+    const invoke = Effect.fn("OrtresdPreviews.invoke")(function* <A = unknown>(
+      request: PreviewAutomationBroker.PreviewAutomationInvokeInput,
+    ): Effect.fn.Return<A, PreviewAutomationError> {
+      const { scope, operation, input, tabId, timeoutMs, updateCurrentTab } = request;
+      const { result, targetTabId } = yield* orDie(
+        ortresd["internal.previewAutomation.invoke"](
+          wireInput({
+            environmentId: scope.environmentId,
+            threadId: scope.thread.threadId,
+            providerSessionId: scope.thread.providerSessionId,
+            providerInstanceId: scope.thread.providerInstanceId,
+            operation,
+            input: input ?? null,
+            ...(tabId === undefined ? {} : { tabId }),
+            ...(timeoutMs === undefined ? {} : { timeoutMs }),
+            ...(updateCurrentTab === undefined ? {} : { updateCurrentTab }),
+          }),
+        ),
+      );
+      request.onTargetTab?.(targetTabId);
+      return result as A;
+    });
+    return PreviewAutomationBroker.PreviewAutomationBroker.of({
+      connect: Effect.fn("OrtresdPreviews.connect")((host, options) =>
+        Effect.succeed(
+          ortresd["internal.previewAutomation.connect"]({
+            ...wireInput(host),
+            preferred: options?.preferred ?? false,
+          }).pipe(Stream.orDie),
+        ),
+      ),
+      focusHost: Effect.fn("OrtresdPreviews.focusHost")(function* (host) {
+        yield* inOrder
+          .withPermits(1)(ortresd["internal.previewAutomation.focusHost"](wireInput(host)))
+          .pipe(Effect.ignore({ log: "Warn" }));
+      }),
+      respond: Effect.fn("OrtresdPreviews.respond")(function* (response) {
+        yield* ortresd["internal.previewAutomation.respond"](wireInput(response)).pipe(
+          Effect.ignore({ log: "Warn" }),
+        );
+      }),
+      invoke,
+    });
+  }),
+);
+
+/** The broker in ortresd when it started this server, and in this server when it runs alone. */
+export const layerAutomationBroker = Layer.unwrap(
+  Effect.map(
+    OrtresdInternal.OrtresdInternalConfig,
+    Option.match({
+      onNone: () => PreviewAutomationBroker.layer,
+      onSome: () => layerAutomationProxy.pipe(Layer.provide(OrtresdInternal.layerFromConfig)),
     }),
   ),
 );

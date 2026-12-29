@@ -233,7 +233,7 @@ export const mcpEndpointFlow = {
         await session.post(call(12, "t3_theme_read", { theme: "x", themeId: "scenario-look" })),
       );
       record("theme.read.arrayArguments", await session.post(call(13, "t3_theme_read", [])));
-      record("forwarded", await session.post(call(14, "t3_environment_read", {})));
+      record("environment.read", await session.post(call(14, "t3_environment_read", {})));
       record("forwarded.badArguments", await session.post(call(15, "send_to_user", {})));
       record("forwarded.message", await session.post(call(16, "send_to_user", { message: "Hi" })));
       record("tool.unknown", await session.post(call(17, "no_such_tool", {})));
@@ -335,7 +335,7 @@ export const mcpEndpointFlow = {
       record("end.again", await deferring.end());
       record("end.list", await deferring.post(request(40, "tools/list")));
       record("end.call", await deferring.post(call(41, "t3_theme_read", {})));
-      record("end.forwarded", await deferring.post(call(42, "t3_environment_read", {})));
+      record("end.forwarded", await deferring.post(call(42, "send_to_user", { message: "Hi" })));
       record("end.none", await agent.send("DELETE", {}));
 
       NodeFS.writeFileSync(files.release, "");

@@ -117,6 +117,8 @@ pub enum ToolOutcome {
     /// A result that writes its own content, such as an image.
     #[allow(dead_code)]
     Content { content: Value, structured: Value },
+    /// A failure that writes its own content.
+    ContentError { content: Value, structured: Value },
     /// A failure the tool declares, such as an [`OrchestratorMcpFailure`].
     Failure(Value),
     /// A declared failure of a tool that does not return its failures: Node sends the message alone.
