@@ -14,7 +14,8 @@ import {
 } from "./flows.mjs";
 import { makeGitRepository, sleep, TERMINAL_RUN_STATUSES } from "./harness.mjs";
 
-const ENDPOINT_VARIABLES = /^(KIRO|GROK|XAI|OPENCODE|FX|PI|OMP|AI_GATEWAY|CURSOR)_/i;
+const ENDPOINT_VARIABLES =
+  /^(KIRO|GROK|XAI|OPENCODE|FX|PI|OMP|AI_GATEWAY|CURSOR|AGY|ANTIGRAVITY|GEMINI|GOOGLE)_/i;
 
 function writeProgram(folder, name, script, args) {
   NodeFS.mkdirSync(folder, { recursive: true });
@@ -34,7 +35,7 @@ function writeProgram(folder, name, script, args) {
  * Keeps the machine's own agent out: the user's home is an empty folder, no variable of the agent
  * is passed on, and the scenario program is the first of its name on PATH.
  */
-function isolate(tmp, repoRoot, { program: name, script, kind, variables }) {
+export function isolate(tmp, repoRoot, { program: name, script, kind, variables }) {
   const root = NodePath.join(tmp, "agent");
   const userHome = NodePath.join(tmp, "user");
   // Without it PowerShell keeps its cache in the working directory.

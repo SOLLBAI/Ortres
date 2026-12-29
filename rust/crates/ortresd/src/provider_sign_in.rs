@@ -10,7 +10,7 @@
 //!
 //! A request for any other instance is handed back to Node before anything starts.
 
-mod antigravity;
+pub(crate) mod antigravity;
 pub(crate) mod chat_gpt;
 mod cursor;
 

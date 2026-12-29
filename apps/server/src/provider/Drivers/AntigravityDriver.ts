@@ -546,17 +546,20 @@ export const AntigravityDriver: ProviderDriver<
       Effect.catchCause(() => Effect.logWarning("Could not read the Antigravity account.")),
     );
     const authHost = yield* Effect.serviceOption(AntigravityAuthHost);
+    const launch = {
+      instanceId,
+      stateDir: host.paths.stateDir,
+      binaryPath: settings.binaryPath,
+      environment: processEnvironment,
+      executablePath: yield* HostProcess.ExecutablePath,
+      isExecutable: yield* HostProcess.IsExecutable,
+    };
     const authFlow: AntigravityAuth = Option.isNone(authHost)
       ? yield* signInHere
       : yield* authHost.value.make(
           {
-            instanceId,
-            stateDir: host.paths.stateDir,
+            ...launch,
             auth,
-            binaryPath: settings.binaryPath,
-            environment: processEnvironment,
-            executablePath: yield* HostProcess.ExecutablePath,
-            isExecutable: yield* HostProcess.IsExecutable,
             onChanged: (authenticated) =>
               authenticated ? readAccount : Effect.suspend(() => provider.onSignedOut),
           },
@@ -648,42 +651,25 @@ export const AntigravityDriver: ProviderDriver<
           }),
       ),
     );
-    const installationState = Effect.fn("installationState")(function* (binaryPath?: string) {
-      const state = yield* installation.state;
-      const resolved = yield* installation
-        .resolve(binaryPath ?? settings.binaryPath, processEnvironment)
-        .pipe(
-          Effect.map((executable) => ({ _tag: "executable" as const, executable })),
-          Effect.catch((error) =>
-            Effect.succeed({
-              _tag: "error" as const,
-              operation: error.operation,
-              detail: error.detail,
-            }),
-          ),
-        );
-      const compatibility =
-        resolved._tag === "executable" && resolved.executable.version !== null
-          ? yield* installation.compatibility(resolved.executable.version)
-          : undefined;
-      return { state, resolved, compatibility };
-    });
-
     const defaultModel = currentCatalog.pipe(Effect.map((catalog) => catalog?.defaultChatModel));
+    const supportsNativeGoals = provider.snapshot.getSnapshot.pipe(
+      Effect.map(
+        (snapshot) => snapshot.slashCommands?.some((command) => command.name === "goal") === true,
+      ),
+    );
+    const onSessionStarted = (
+      started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
+      cwd: string,
+    ) => provider.onSessionStarted(started, cwd).pipe(Effect.andThen(authFlow.onSignedInElsewhere));
     const orchestrationAdapter = yield* makeAntigravityAdapterV2({
       instanceId,
       selfInvocation,
       makeRuntime,
       withProcess: authFlow.withProcess,
       defaultModel,
-      supportsNativeGoals: provider.snapshot.getSnapshot.pipe(
-        Effect.map(
-          (snapshot) => snapshot.slashCommands?.some((command) => command.name === "goal") === true,
-        ),
-      ),
+      supportsNativeGoals,
       profileDirectory,
-      onSessionStarted: (started, cwd) =>
-        provider.onSessionStarted(started, cwd).pipe(Effect.andThen(authFlow.onSignedInElsewhere)),
+      onSessionStarted,
       onSessionEvent: (event, cwd) => {
         if (event._tag === "ConfigOptionsUpdated") {
           return provider.onConfigOptionsUpdated(event.configOptions);
@@ -794,11 +780,16 @@ export const AntigravityDriver: ProviderDriver<
       auth: authFlow.controller,
       refreshModels,
       antigravitySessions: {
-        defaultChatModel: currentCatalog.pipe(Effect.map((catalog) => catalog?.defaultChatModel)),
+        launch: { ...launch, ...auth },
+        processRefusal: authFlow.withProcess(Effect.void, Effect.void).pipe(
+          Effect.scoped,
+          Effect.as(null),
+          Effect.catch(({ operation, detail }) => Effect.succeed({ operation, detail })),
+        ),
+        defaultChatModel: defaultModel,
+        supportsNativeGoals,
         started: (started, cwd) =>
-          provider
-            .onSessionStarted(started as AcpSessionRuntime.AcpSessionRuntimeStartResult, cwd)
-            .pipe(Effect.andThen(authFlow.onSignedInElsewhere)),
+          onSessionStarted(started as AcpSessionRuntime.AcpSessionRuntimeStartResult, cwd),
         configOptionsUpdated: (configOptions) =>
           provider.onConfigOptionsUpdated(
             configOptions as ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
@@ -809,12 +800,6 @@ export const AntigravityDriver: ProviderDriver<
             cwd,
           ),
         authRequired: provider.onAuthRequired,
-        installation: installationState,
-        authState: authFlow.authState,
-        waitForAuthIdle: authFlow.waitForAuthIdle,
-        modelCatalog: currentCatalog,
-        refreshModelCatalog: modelCatalog.refreshInBackground,
-        snapshot: provider.snapshot.getSnapshot.pipe(Effect.orDie),
       },
     } satisfies ProviderInstance;
   }),

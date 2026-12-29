@@ -143,8 +143,24 @@ export interface ProviderInstance {
   };
   /** What the Antigravity sessions that ortresd runs share with this instance's status checks. */
   readonly antigravitySessions?: {
+    /** What a sign-in starts the agent with, so that a session uses the same account. */
+    readonly launch: {
+      readonly instanceId: ProviderInstanceId;
+      readonly stateDir: string;
+      readonly authMethod: string;
+      readonly apiKey: string;
+      readonly gcpProject: string;
+      readonly gcpLocation: string;
+      readonly binaryPath: string;
+      readonly environment: NodeJS.ProcessEnv;
+      readonly executablePath: string;
+      readonly isExecutable: boolean;
+    };
+    /** Why no process may start now, as while a sign-in changes. */
+    readonly processRefusal: Effect.Effect<Pick<ProviderSetupError, "operation" | "detail"> | null>;
     /** The default chat model of the driver's model catalog. */
     readonly defaultChatModel: Effect.Effect<string | undefined>;
+    readonly supportsNativeGoals: Effect.Effect<boolean>;
     /** A session started with these setup results, in `cwd`. */
     readonly started: (started: unknown, cwd: string) => Effect.Effect<void>;
     /** The agent reported these model or mode options. */
@@ -156,18 +172,6 @@ export interface ProviderInstance {
     ) => Effect.Effect<void>;
     /** The agent asked to sign in again. */
     readonly authRequired: Effect.Effect<void>;
-    /** The managed installation state and the executable it resolves to for `binaryPath`. */
-    readonly installation: (binaryPath?: string) => Effect.Effect<unknown>;
-    /** The current sign-in state. */
-    readonly authState: Effect.Effect<unknown>;
-    /** Waits until no sign-in or sign-out operation is in progress. */
-    readonly waitForAuthIdle: Effect.Effect<void>;
-    /** The full model catalog of the driver. */
-    readonly modelCatalog: Effect.Effect<unknown>;
-    /** Refreshes the model catalog in the background. */
-    readonly refreshModelCatalog: Effect.Effect<void>;
-    /** The provider snapshot, including its `slashCommands`. */
-    readonly snapshot: Effect.Effect<unknown>;
   };
   /** What the driver made it from, for ortresd to run its sessions. It can hold secrets. */
   readonly launch?: Pick<
