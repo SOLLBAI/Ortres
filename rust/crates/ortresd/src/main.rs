@@ -52,6 +52,7 @@ mod policy {
     pub mod managed_providers;
 }
 mod mcp {
+    pub mod delegated_task_modes;
     pub mod mcp_invocation_context;
     pub mod mcp_session_registry;
     pub mod preview_automation_broker;
