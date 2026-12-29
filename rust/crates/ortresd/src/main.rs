@@ -112,6 +112,7 @@ mod cloud {
     pub mod environment_keys;
     #[path = "managed_endpoint_runtime/mod.rs"]
     pub mod managed_endpoint_runtime;
+    pub mod node_self_update;
     pub mod npm_release;
     pub mod pinned_runtime;
     #[path = "pinned_runtime/published_archive.rs"]

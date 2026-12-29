@@ -646,6 +646,8 @@ const layerVcs = Layer.empty.pipe(
           AgentProfiles.layer,
           Keybindings.layer,
           layerServerSettings,
+          layerDesktopHostChannel,
+          ServiceLauncherClient.layer,
         ),
       ),
       Layer.provide(

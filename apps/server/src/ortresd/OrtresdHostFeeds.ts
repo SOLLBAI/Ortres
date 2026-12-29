@@ -1,11 +1,13 @@
-import { PullRequestRef, ServerSettings } from "@ortres/contracts";
+import { DesktopUpdateStatusReport, PullRequestRef, ServerSettings } from "@ortres/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { GitManager } from "../git/GitManager.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import * as DesktopHostChannel from "../resourceMonitor/DesktopHostChannel.ts";
 import * as Settings from "../serverSettings.ts";
 import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
 import * as OrtresdAuthAccessFeed from "./OrtresdAuthAccessFeed.ts";
@@ -20,6 +22,7 @@ const Feed = Schema.Union([
       "gitPullRequestStates",
       "branches",
       "authAccess",
+      "desktopUpdates",
     ]),
   }),
   Schema.Struct({ topic: Schema.Literal("pullRequestChanges"), reference: PullRequestRef }),
@@ -27,6 +30,7 @@ const Feed = Schema.Union([
 const decodeFollow = Schema.decodeUnknownEffect(Schema.Struct({ id: Schema.String, feed: Feed }));
 const decodeUnfollow = Schema.decodeUnknownEffect(Schema.Struct({ id: Schema.String }));
 const encodeSettings = Schema.encodeEffect(ServerSettings);
+const encodeDesktopUpdate = Schema.encodeEffect(DesktopUpdateStatusReport);
 
 /**
  * The changes that only this server sees and ortresd's background services wait for. ortresd names
@@ -39,6 +43,7 @@ export const makeHandlers = Effect.gen(function* () {
   const pullRequests = yield* PullRequestService.PullRequestService;
   const git = yield* GitManager;
   const vcsStatus = yield* VcsStatusBroadcaster;
+  const desktop = yield* DesktopHostChannel.DesktopHostChannel;
   const authAccess = yield* OrtresdAuthAccessFeed.make;
   const scope = yield* Effect.scope;
   const followed = new Map<string, Fiber.Fiber<boolean>>();
@@ -66,6 +71,17 @@ export const makeHandlers = Effect.gen(function* () {
         return vcsStatus.streamBranchChanges;
       case "authAccess":
         return authAccess;
+      // The first value tells ortresd that no later report is missed.
+      case "desktopUpdates":
+        return Stream.unwrap(
+          Effect.map(desktop.desktopUpdates, ({ latest, changes }) =>
+            Stream.concat(Stream.succeed(Option.getOrNull(latest)), changes),
+          ),
+        ).pipe(
+          Stream.mapEffect((report) =>
+            report === null ? Effect.succeed(null) : encodeDesktopUpdate(report).pipe(Effect.orDie),
+          ),
+        );
       case "pullRequestChanges":
         return pullRequests.changes(feed.reference).pipe(Stream.map(() => null));
     }

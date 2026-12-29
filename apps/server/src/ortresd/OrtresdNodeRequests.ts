@@ -49,6 +49,7 @@ import * as OrtresdPullRequests from "./OrtresdPullRequests.ts";
 import * as OrtresdResetCredits from "./OrtresdResetCredits.ts";
 import * as OrtresdReviewGuides from "./OrtresdReviewGuides.ts";
 import * as OrtresdSecrets from "./OrtresdSecrets.ts";
+import * as OrtresdSelfUpdate from "./OrtresdSelfUpdate.ts";
 import * as OrtresdSourceControlDiscovery from "./OrtresdSourceControlDiscovery.ts";
 import * as OrtresdStackedActions from "./OrtresdStackedActions.ts";
 import * as OrtresdStorageCleanup from "./OrtresdStorageCleanup.ts";
@@ -126,6 +127,12 @@ const SLOTLESS_TAGS: ReadonlySet<string> = new Set([
   "acpManagementDeleteLeaseRelease",
   "acpManagementClose",
   "acpManagementUrlAuth",
+  // An update waits for these, and they wait for nothing of ortresd's.
+  "selfUpdateRequestLauncher",
+  "selfUpdateDesktopControl",
+  "selfUpdateInstallHold",
+  "selfUpdateInstallHoldRenew",
+  "selfUpdateInstallHoldRelease",
   "providerInstallHoldRenew",
   "providerInstallHoldRelease",
   // It waits for an update, and what the update waits for must still be answered.
@@ -444,6 +451,7 @@ export const layer = Layer.effectDiscard(
     OrtresdTriage.makeHandlers,
     OrtresdPeerLinks.makeHandlers,
     OrtresdSourceControlDiscovery.makeHandlers,
+    OrtresdSelfUpdate.makeHandlers,
   ]).pipe(
     Effect.flatMap((groups) =>
       Effect.forkScoped(serve(Object.assign({}, ...groups) as NodeRequestHandlers)),

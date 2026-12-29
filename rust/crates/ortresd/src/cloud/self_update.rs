@@ -1,7 +1,6 @@
 //! Port of `apps/server/src/cloud/selfUpdate.ts`.
-// Nothing calls the service until ortresd serves `server.updateServer`.
-#![allow(dead_code)]
 
+use std::any::Any;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,9 +9,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use futures::FutureExt;
 use futures::Stream;
 use futures::future::BoxFuture;
+use ortres_protocol::message::error_defect;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tokio::sync::mpsc;
-use tokio::task::AbortHandle;
 
 use crate::cloud::boot_service::boot_service_unit_path::boot_service_unit_path;
 use crate::cloud::pinned_runtime::write_posix_launcher::{
@@ -23,7 +23,6 @@ use crate::cloud::pinned_runtime::{
     PinnedRuntimeInstallInput, PinnedRuntimeRunner, PinnedRuntimeValidateFn, pinned_runtime_paths,
 };
 use crate::cloud::published_archive::{ensure_pinned_runtime_installed, is_unpublished_release};
-use crate::cloud::service_launcher_client::{RequestUpdateError, ServiceLauncherClient};
 use crate::cloud::service_preflight::{database_migration_head, run_staged_service_preflight};
 use crate::cloud::service_protocol::{
     decode_service_unit, is_exact_service_version, service_unit_program_of,
@@ -67,16 +66,28 @@ pub enum ServerSelfUpdateProgressEvent {
     },
 }
 
-/// `resolveServerSelfUpdateCapability`.
-pub fn resolve_server_self_update_capability(
-    desktop_managed: bool,
-    launcher_managed: bool,
-) -> Option<&'static str> {
-    if desktop_managed {
-        return Some("desktop-managed");
-    }
-    launcher_managed.then_some("boot-service")
+/// Why the service launcher did not take an update.
+pub struct LauncherRefusal {
+    /// The launcher's own words, when it answered.
+    pub reason: Option<String>,
+    /// The error as `Schema.Defect` sends it.
+    pub cause: Value,
 }
+
+/// The `ServiceLauncherClient` members this service reads.
+pub trait UpdateLauncher: Send + Sync {
+    /// The launcher's protocol, when one manages this server.
+    fn protocol(&self) -> Option<u32>;
+    /// The launcher's id for the accepted update.
+    fn request_update<'a>(
+        &'a self,
+        target_version: &'a str,
+        db_path: &'a str,
+    ) -> BoxFuture<'a, Result<String, LauncherRefusal>>;
+}
+
+/// Held around an install, so that no prune in Node removes what the install finds.
+pub type InstallHold = Arc<dyn Fn() -> BoxFuture<'static, Box<dyn Any + Send>> + Send + Sync>;
 
 /// The `HostProcess` facts and `package.json` version the update reads.
 #[derive(Debug, Clone)]
@@ -263,7 +274,8 @@ fn running_deps(host: &SelfUpdateHost, runner: &PinnedRuntimeRunner) -> RunningD
 }
 
 /// `pruneRuntimesOnStart`: a server starting from the runtime its launcher settled on means
-/// runtimes left by earlier updates can go.
+/// runtimes left by earlier updates can go. Node still does this while it starts the server.
+#[allow(dead_code)]
 pub async fn prune_runtimes_on_start(
     base_dir: &str,
     managed: bool,
@@ -358,7 +370,8 @@ pub struct ServerSelfUpdateContext {
     pub mode: String,
     pub desktop_app_update: DesktopAppUpdate,
     pub policy: Option<ManagedPolicyDocument>,
-    pub launcher: ServiceLauncherClient,
+    pub launcher: Box<dyn UpdateLauncher>,
+    pub install_hold: InstallHold,
     pub runner: PinnedRuntimeRunner,
     pub http_client: PinnedRuntimeHttpClient,
     pub host: SelfUpdateHost,
@@ -370,14 +383,9 @@ pub struct ServerSelfUpdate {
     capability: Option<&'static str>,
     release_base_url: Option<String>,
     in_flight: AtomicBool,
-    prune: AbortHandle,
 }
 
-impl Drop for ServerSelfUpdate {
-    fn drop(&mut self) {
-        self.prune.abort();
-    }
-}
+const NOT_ASKED: &str = "Could not ask the service launcher to activate the prepared update.";
 
 /// Gives the slot back unless the update was handed off; a dropped update gives it back too.
 struct InFlight<'a>(Option<&'a AtomicBool>);
@@ -398,14 +406,14 @@ fn fail_with(reason: impl Into<String>) -> ServerSelfUpdateError {
     }
 }
 
-fn fail_with_cause(reason: impl Into<String>, cause: String) -> ServerSelfUpdateError {
+fn fail_with_cause(reason: impl Into<String>, cause: Value) -> ServerSelfUpdateError {
     ServerSelfUpdateError {
         cause: Some(cause),
         ..fail_with(reason)
     }
 }
 
-/// `make`. Needs a running tokio runtime: it prunes old runtimes in the background.
+/// `make`, without the prune at the start of a server, which Node does.
 pub fn make(context: ServerSelfUpdateContext) -> Arc<ServerSelfUpdate> {
     let mirror = managed_update_mirror(context.policy.as_ref());
     let release_base_url = mirror.map(|mirror| mirror.feed_url).or_else(|| {
@@ -418,22 +426,13 @@ pub fn make(context: ServerSelfUpdateContext) -> Arc<ServerSelfUpdate> {
     let capability = if context.mode == "desktop" {
         Some("desktop-managed")
     } else {
-        context.launcher.managed.then_some("boot-service")
-    };
-    let prune = {
-        let (base_dir, managed) = (context.base_dir.clone(), context.launcher.managed);
-        let (host, runner) = (context.host.clone(), context.runner.clone());
-        tokio::spawn(async move {
-            prune_runtimes_on_start(&base_dir, managed, &host, &runner).await;
-        })
-        .abort_handle()
+        context.launcher.protocol().map(|_| "boot-service")
     };
     Arc::new(ServerSelfUpdate {
         context,
         capability,
         release_base_url,
         in_flight: AtomicBool::new(false),
-        prune,
     })
 }
 
@@ -497,7 +496,7 @@ impl ServerSelfUpdate {
             ));
         }
         // The target must accept the launcher that will run it, which can be older than this server.
-        let (Some(_), Some(protocol)) = (self.capability, self.context.launcher.protocol) else {
+        let (Some(_), Some(protocol)) = (self.capability, self.context.launcher.protocol()) else {
             return Err(fail_with(
                 "Remote updates require the Ortres background service. Run `t3 service install` on the server machine.",
             ));
@@ -518,7 +517,7 @@ impl ServerSelfUpdate {
 
         report_progress(ServerSelfUpdateProgressStage::Downloading).await?;
         let paths = self
-            .install(&target_version, protocol as u32)
+            .install(&target_version, protocol)
             .await
             .map_err(|error| self.install_failure(&target_version, error))?;
 
@@ -540,15 +539,9 @@ impl ServerSelfUpdate {
                 .launcher
                 .request_update(&target, &service.context.db_path)
                 .await
-                .map_err(|error| {
-                    let reason = match &error {
-                        RequestUpdateError::Rejected(rejected) => rejected.reason.clone(),
-                        RequestUpdateError::Client(_) => {
-                            "Could not ask the service launcher to activate the prepared update."
-                                .to_owned()
-                        }
-                    };
-                    fail_with_cause(reason, error.to_string())
+                .map_err(|refusal| {
+                    let reason = refusal.reason.unwrap_or_else(|| NOT_ASKED.to_owned());
+                    fail_with_cause(reason, refusal.cause)
                 })?;
             // The launcher stops this server next; one from before its serving lock holds nothing
             // until the new server starts, so this marker is what an SSH launch waits on.
@@ -562,10 +555,7 @@ impl ServerSelfUpdate {
             Ok::<_, ServerSelfUpdateError>(update_id)
         });
         let update_id = handoff.await.map_err(|error| {
-            fail_with_cause(
-                "Could not ask the service launcher to activate the prepared update.",
-                error.to_string(),
-            )
+            fail_with_cause(NOT_ASKED, error_defect("Error", &error.to_string()))
         })??;
         // The launcher stops this server: no further update may start.
         slot.0 = None;
@@ -590,6 +580,7 @@ impl ServerSelfUpdate {
         launcher_protocol: u32,
     ) -> Result<String, PinnedRuntimeError> {
         let context = &self.context;
+        let _hold = (context.install_hold)().await;
         let validate: PinnedRuntimeValidateFn = {
             let (runner, target) = (context.runner.clone(), target_version.to_owned());
             let db_path = context.db_path.clone();
@@ -633,7 +624,7 @@ impl ServerSelfUpdate {
         target_version: &str,
         error: PinnedRuntimeError,
     ) -> ServerSelfUpdateError {
-        let cause = error.to_string();
+        let cause = error.defect();
         let install = match &error {
             PinnedRuntimeError::Preflight(blocked) => {
                 return fail_with_cause(blocked.reason.clone(), cause);

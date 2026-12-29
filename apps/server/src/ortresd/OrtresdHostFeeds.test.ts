@@ -8,6 +8,7 @@ import * as PairingGrantStore from "../auth/PairingGrantStore.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import { GitManager } from "../git/GitManager.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import * as DesktopHostChannel from "../resourceMonitor/DesktopHostChannel.ts";
 import * as Settings from "../serverSettings.ts";
 import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
 import * as OrtresdHostFeeds from "./OrtresdHostFeeds.ts";
@@ -42,6 +43,7 @@ it.effect("tells ortresd of the changes it follows, once for each id, until it s
         ),
       }),
       Settings.layerTest(),
+      DesktopHostChannel.layerTest(),
       Layer.mock(PairingGrantStore.PairingGrantStore)({}),
       Layer.mock(SessionStore.SessionStore)({ cookieName: "test", legacyCookieName: undefined }),
     );
@@ -61,6 +63,11 @@ it.effect("tells ortresd of the changes it follows, once for each id, until it s
       yield* handlers.orchestrationFollow({ id: "changes", feed });
       assert.deepEqual(yield* Queue.take(told), { id: "changes", value: null, ended: false });
       assert.deepEqual(yield* Queue.take(told), { id: "changes", value: null, ended: true });
+
+      // Told although no report came yet, so that ortresd knows it hears the next one.
+      yield* handlers.orchestrationFollow({ id: "desktop", feed: { topic: "desktopUpdates" } });
+      assert.deepEqual(yield* Queue.take(told), { id: "desktop", value: null, ended: false });
+      assert.deepEqual(yield* Queue.take(told), { id: "desktop", value: null, ended: true });
 
       follows = false;
       yield* handlers.orchestrationFollow({ id: "old", feed: { topic: "branches" } });
