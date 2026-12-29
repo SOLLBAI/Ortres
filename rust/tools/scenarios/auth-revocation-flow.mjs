@@ -12,6 +12,7 @@ function watchAccess(client) {
   const events = [];
   const labels = new Map();
   const ids = new Map();
+  const ofCommands = new Set();
   let taken = 0;
   const learn = (id, label) => {
     if (label === undefined || ids.get(label) === id) return;
@@ -24,6 +25,11 @@ function watchAccess(client) {
     for (const { id, label } of links) learn(id, label && `code of ${label}`);
     const sessions = payload.clientSessions ?? (event.type === "clientUpserted" ? [payload] : []);
     for (const { sessionId, client: { label } = {} } of sessions) learn(sessionId, label);
+    // A `t3` command works in a short session of its own. Node never tells about it, as the command
+    // writes it from another process; ortresd, which makes it for the command, does.
+    if (event.type === "clientUpserted" && payload.client?.label === "t3 cli") {
+      ofCommands.add(payload.sessionId);
+    }
     events.push(event);
   });
   const named = (value) => {
@@ -32,6 +38,7 @@ function watchAccess(client) {
     // The code the server made for itself at its start, which it never lists.
     return JSON.parse(text.replace(UUID, "<not listed>"));
   };
+  const isCompared = ({ payload }) => !ofCommands.has(payload.sessionId);
   const until = async (ready) => {
     const started = Date.now();
     while (!ready() && Date.now() - started < 5000) await sleep(20);
@@ -49,7 +56,7 @@ function watchAccess(client) {
      * are told about in no fixed order, so the events are sorted and their numbers left out.
      */
     async take(count) {
-      await until(() => events.length >= taken + count);
+      await until(() => events.slice(taken).filter(isCompared).length >= count);
       await sleep(250);
       const next = events.slice(taken);
       taken = events.length;
@@ -57,6 +64,7 @@ function watchAccess(client) {
       return {
         inOrder: revisions.every((revision, index) => revision === revisions[0] + index),
         events: next
+          .filter(isCompared)
           .map(({ revision: _revision, ...event }) => named(event))
           .map((event) => [JSON.stringify(event), event])
           .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
