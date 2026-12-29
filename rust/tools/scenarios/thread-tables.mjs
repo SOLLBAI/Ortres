@@ -256,6 +256,12 @@ const COUNTERS = new Set([
   "durationMs",
 ]);
 
+/** A projection sorts its nodes by start time and then by id, so two that start together may swap. */
+const inAnyOrder = (nodes) => {
+  const text = (node) => JSON.stringify(node).replace(GENERATED, "<ID>");
+  return nodes.toSorted((a, b) => (text(a) < text(b) ? -1 : text(a) > text(b) ? 1 : 0));
+};
+
 function mask(value, maskPaths, key) {
   if (typeof value === "string") {
     return maskPaths(value)
@@ -264,7 +270,10 @@ function mask(value, maskPaths, key) {
       .replace(RESET, "<TIME>");
   }
   if (typeof value === "number") return COUNTERS.has(key) ? "<N>" : value;
-  if (Array.isArray(value)) return value.map((child) => mask(child, maskPaths));
+  if (Array.isArray(value)) {
+    const children = value.map((child) => mask(child, maskPaths));
+    return key === "nodes" ? inAnyOrder(children) : children;
+  }
   if (value === null || typeof value !== "object") return value;
   return Object.fromEntries(
     Object.entries(value)

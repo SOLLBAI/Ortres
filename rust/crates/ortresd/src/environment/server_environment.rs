@@ -16,9 +16,6 @@ use crate::auth_server_secret_store::ServerSecretStore;
 use crate::cli::invocation::{self, resolve_server_installation};
 use crate::cloud::config::read_agent_activity_publishing_active;
 use crate::cloud::self_update::resolve_server_self_update_capability;
-use crate::cloud::service_launcher_client::{
-    ServiceLauncherClientError, ServiceLauncherProcess, resolve_service_launcher_mode,
-};
 use crate::cloud::service_preflight::database_migration_head;
 use crate::mcp_attachment_input::PROVIDER_SEND_TURN_MAX_FILE_BYTES;
 use crate::process_runner::ProcessRunner;
@@ -264,7 +261,8 @@ pub struct ServerEnvironmentServices<'a> {
     pub host: &'a ServerEnvironmentHost,
     pub identity: &'a ServerEnvironmentIdentity,
     pub secrets: Arc<ServerSecretStore>,
-    pub launcher: &'a dyn ServiceLauncherProcess,
+    /// Whether a service launcher runs this server (`resolveServiceLauncherMode`).
+    pub launcher_managed: bool,
     pub process_runner: &'a ProcessRunner,
 }
 
@@ -312,15 +310,13 @@ fn platform_arch(architecture: &str) -> &'static str {
 }
 
 /// `make`.
-pub async fn make(
-    services: ServerEnvironmentServices<'_>,
-) -> Result<ServerEnvironment, ServiceLauncherClientError> {
+pub async fn make(services: ServerEnvironmentServices<'_>) -> ServerEnvironment {
     let ServerEnvironmentServices {
         config,
         host,
         identity,
         secrets,
-        launcher,
+        launcher_managed,
         process_runner,
     } = services;
     let environment: &HashMap<String, String> = &host.process.environment;
@@ -347,8 +343,6 @@ pub async fn make(
     let machine =
         detect_server_environment_machine_kind(platform, environment, process_runner, &read_file)
             .await;
-    let launcher_managed =
-        resolve_service_launcher_mode(launcher, environment, &host.process.version)?;
     let server_self_update =
         resolve_server_self_update_capability(config.mode == "desktop", launcher_managed);
     let server_installation = match server_self_update {
@@ -499,11 +493,11 @@ pub async fn make(
     ]);
     descriptor.insert("capabilities".to_owned(), Value::Object(capabilities));
 
-    Ok(ServerEnvironment {
+    ServerEnvironment {
         environment_id: identity.get_environment_id().to_owned(),
         descriptor,
         secrets,
-    })
+    }
 }
 
 #[cfg(test)]
