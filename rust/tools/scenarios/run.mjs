@@ -20,6 +20,8 @@ import {
 import { liveFlows } from "./live-flows.mjs";
 import { mcpEndpointFlow } from "./mcp-endpoint-flow.mjs";
 import { mcpFlow } from "./mcp-flow.mjs";
+import { mcpThreadToolsFlow } from "./mcp-thread-tools-flow.mjs";
+import { mcpTeamToolsFlow } from "./mcp-team-tools-flow.mjs";
 import { projectDoorsFlow } from "./project-doors-flow.mjs";
 import { scheduledFlow } from "./scheduled-flow.mjs";
 import { threadFlows } from "./thread-flows.mjs";
@@ -35,6 +37,8 @@ const flows = [
   projectDoorsFlow,
   mcpFlow,
   mcpEndpointFlow,
+  mcpThreadToolsFlow,
+  mcpTeamToolsFlow,
   ...liveFlows,
   scheduledFlow,
   ...forwardedFlows,

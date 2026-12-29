@@ -356,7 +356,7 @@ impl IssueRepositoryIdentities for NoIdentity {
 }
 
 #[derive(Default)]
-struct Bindings {
+pub(crate) struct Bindings {
     bound: Mutex<Vec<(String, Value)>>,
     unreadable: bool,
     reads: AtomicUsize,
