@@ -301,6 +301,7 @@ struct Input {
     before_manifest: Option<Barrier>,
     update_checks_enabled: Option<bool>,
     is_executable: bool,
+    own_browser_helper: bool,
     free_bytes: Option<u64>,
 }
 
@@ -500,6 +501,7 @@ async fn harness(input: Input) -> Harness {
                 is_executable: input.is_executable,
                 ..HostProcess::current()
             },
+            own_browser_helper: input.own_browser_helper,
             files: Arc::new(input.files.clone()),
             free_bytes: Arc::new(move |_| std::future::ready(free_bytes).boxed()),
             session_runtime: input
@@ -886,6 +888,17 @@ async fn reports_missing_node_before_downloading_the_standalone_provider_runtime
     assert!(state.message.unwrap().contains("Install Node.js"));
     assert!(lock(&h.requests).is_empty());
     assert!(lock(&h.validations).is_empty());
+}
+
+#[tokio::test]
+async fn installs_without_any_node_when_this_executable_stands_in_for_the_browser() {
+    let h = harness(Input {
+        is_executable: true,
+        own_browser_helper: true,
+        ..Input::default()
+    })
+    .await;
+    assert_eq!(h.install().await.phase, ProviderInstallPhase::Succeeded);
 }
 
 // AntigravityInstallation.test.ts:554

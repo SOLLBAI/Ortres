@@ -20,6 +20,9 @@ import {
   type TriageSourceClone,
 } from "./triagePrompt.ts";
 
+/** `FILE_NAME` of without_node/server_log.rs in ortresd. */
+const ORTRESD_SERVER_LOG_FILE = "server.ndjson";
+
 export const describeServerProcess = Effect.fn("triage.describeServerProcess")(function* (
   serverRuntimeStatePath: string,
 ) {
@@ -79,6 +82,7 @@ export const writeTriageSession = Effect.fn("triage.writeTriageSession")(functio
         dbPath: paths.dbPath,
         settingsPath: paths.settingsPath,
         logsDir: paths.logsDir,
+        serverLogPath: path.join(paths.logsDir, ORTRESD_SERVER_LOG_FILE),
         serviceLogPath: path.join(paths.logsDir, BootService.BOOT_SERVICE_LOG_FILE),
         desktopBackendLogGlob: path.join(paths.logsDir, "server-child*.log*"),
         relayClientLogPath: path.join(paths.logsDir, ManagedEndpointRuntime.RELAY_CLIENT_LOG_FILE),

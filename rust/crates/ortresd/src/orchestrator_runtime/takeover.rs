@@ -16,7 +16,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use ortres_db::backup::{BackupError, back_up};
+use ortres_db::backup::{BackupError, back_up, remove_unfinished};
 use ortres_db::{OpenError, WritableDatabase};
 use rusqlite::{Connection, ErrorCode};
 use serde::{Deserialize, Serialize};
@@ -136,6 +136,10 @@ fn ensure_backup(
 ) -> Result<PathBuf, Refusal> {
     let folder = database_path.with_file_name(BACKUP_FOLDER);
     if let Some(backup) = current_backup(&folder, migration_head) {
+        // A copy for another version can have been cut off since. It costs only disk space.
+        if let Err(error) = remove_unfinished(&folder) {
+            tracing::warn!(%error, "an unfinished backup of the database could not be removed");
+        }
         return Ok(backup);
     }
     let stem = database_path.file_stem().unwrap_or_default();

@@ -12,8 +12,8 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Command from "effect/cli/Command";
+import * as GlobalFlag from "effect/cli/GlobalFlag";
 
 import { isMtlsEnabled } from "../src/auth/MtlsServer.ts";
 import { resolveServerConfig, sharedServerCommandFlags } from "../src/cli/config.ts";
@@ -65,6 +65,15 @@ const numbers = [
 const words = ["true", "yes", "on", "1", "y", "false", "no", "off", "0", "n", "TRUE", "maybe", ""];
 
 const certificates = ["--tls-cert", "cert.pem", "--tls-key", "~/key.pem", "--tls-ca", "ca.pem"];
+
+const levelNames = ["all", "trace", "debug", "info", "warn", "warning", "error", "fatal", "none"];
+const levels = [
+  ...levelNames,
+  ...levelNames.map((name) => `${name.charAt(0).toUpperCase()}${name.slice(1)}`),
+  "DEBUG",
+  "loud",
+  " debug ",
+];
 
 const cases: ReadonlyArray<Case> = [
   { args: home },
@@ -138,6 +147,14 @@ const cases: ReadonlyArray<Case> = [
   { args: home, env: { ORTRES_TAILSCALE_SERVE: "1", ORTRES_TAILSCALE_SERVE_PORT: "8443" } },
   { args: home, env: { ORTRES_TAILSCALE_SERVE: "maybe" } },
   { args: home, env: { ORTRES_TAILSCALE_SERVE_PORT: "70000" } },
+  ...levels.flatMap((level): ReadonlyArray<Case> => [
+    { args: [...home, "--log-level", level] },
+    { args: home, env: { ORTRES_LOG_LEVEL: level } },
+  ]),
+  { args: [...home, "--log-level", "debug"], env: { ORTRES_LOG_LEVEL: "Error" } },
+  { args: [...home, "--log-level", "debug"], env: { ORTRES_LOG_LEVEL: "loud" } },
+  { args: [...home, "--log-level"] },
+  { args: [...home, "--log-level", "debug", "--log-level", "info"] },
   { args: [...home, "--log-websocket-events"] },
   { args: [...home, "--log-ws-events", "work"] },
   { args: [...home, "--log-ws-events", "--log-websocket-events"] },
@@ -241,6 +258,7 @@ const answer = (config: ServerConfig.ServerConfig["Service"], automatic: boolean
         caPath: file(config.tlsCaPath),
       }
     : null,
+  logLevel: config.logLevel,
   tailscaleServePort: config.tailscaleServeEnabled ? config.tailscaleServePort : null,
 });
 
@@ -253,13 +271,16 @@ const record = async (entry: Case, index: number) => {
   let resolved: ServerConfig.ServerConfig["Service"] | undefined;
   const command = Command.make("ortres", sharedServerCommandFlags).pipe(
     Command.withHandler((flags) =>
-      resolveServerConfig(flags, Option.none(), {
-        selectAutomaticPort: (preferred) =>
-          Effect.sync(() => {
-            automatic = true;
-            return preferred;
+      GlobalFlag.LogLevel.pipe(
+        Effect.flatMap((level) =>
+          resolveServerConfig(flags, level, {
+            selectAutomaticPort: (preferred) =>
+              Effect.sync(() => {
+                automatic = true;
+                return preferred;
+              }),
           }),
-      }).pipe(
+        ),
         Effect.map((config) => {
           resolved = config;
         }),

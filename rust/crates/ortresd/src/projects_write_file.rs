@@ -1,8 +1,8 @@
 //! `projects.writeFile`, ported from `resolveWriteTarget` and `writeFile` in
 //! `apps/server/src/workspace/WorkspaceFileSystem.ts`.
 //!
-//! An error carries the platform's own text, so a write that would fail is `None` and Node
-//! answers it. A new file changes the entries of the search index, which Node refreshes on request.
+//! An error carries the platform's own text, so a write that would fail is only a
+//! [`WriteFailure`] and Node answers it, if there is one. A new file changes the entries of the search index, which Node refreshes on request.
 
 use std::fs::{File, Metadata, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
@@ -157,33 +157,44 @@ pub struct Written {
     pub created: bool,
 }
 
-/// Writes a file of `cwd`, which the caller has found inside a project.
-pub fn write(payload: &Value) -> Option<Written> {
-    let text = |key: &str| payload.get(key)?.as_str();
-    let (cwd, relative_path, contents) = (text("cwd")?, text("relativePath")?, text("contents")?);
+/// `projectFileFailureContext` in ws.ts, without the paths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteFailure {
+    OutsideWorkspace,
+    ResolvesOutsideWorkspace,
+    Operation(&'static str),
+}
+
+/// Writes a file of `cwd`, which the caller has found inside a workspace.
+pub fn write(payload: &Value) -> Result<Written, WriteFailure> {
+    let text = |key: &str| payload[key].as_str().unwrap_or_default();
+    let (cwd, relative_path, contents) = (text("cwd"), text("relativePath"), text("contents"));
+    let failed = WriteFailure::Operation;
+    let target = resolve_relative_path_within_root(cwd, relative_path)
+        .map_err(|_| WriteFailure::OutsideWorkspace)?;
     // An NTFS stream name resolves in ways not ported here.
     if !is_plain_root(cwd) || (cfg!(windows) && relative_path.contains(':')) {
-        return None;
+        return Err(failed("realpath-target"));
     }
-    let target = resolve_relative_path_within_root(cwd, relative_path).ok()?;
-    let real_root = node_realpath(&path_resolve(&[cwd])).ok()?;
+    let real_root =
+        node_realpath(&path_resolve(&[cwd])).map_err(|_| failed("realpath-workspace-root"))?;
     let inside = path_relative(cwd, &target.absolute_path);
     let segments: Vec<&str> = inside.split(separator()).collect();
-    let real = resolve_target(&real_root, &segments)?;
+    let real = resolve_target(&real_root, &segments).ok_or(failed("realpath-target"))?;
     // The path as named is checked too: a `.git/config` link resolves away the `.git`.
     let named = path_resolve(&[&real_root, &inside]);
     if !is_plain_root(&real)
         || !is_within_root(&real, &real_root)
-        || is_in_git_folder(&real)?
-        || is_in_git_folder(&named)?
+        || is_in_git_folder(&real).ok_or(failed("stat"))?
+        || is_in_git_folder(&named).ok_or(failed("stat"))?
     {
-        return None;
+        return Err(WriteFailure::ResolvesOutsideWorkspace);
     }
     let file_path = namespaced_path(&real);
     let created = match std::fs::symlink_metadata(&file_path) {
         Ok(metadata) if metadata.is_file() && node_can_overwrite(&metadata) => false,
         Err(error) if error.kind() == ErrorKind::NotFound => true,
-        _ => return None,
+        _ => return Err(failed("write-file")),
     };
     // `readFile` decodes the BOM away, so an editor save would otherwise drop it from the file.
     let keeps_bom = !created && !contents.starts_with(UTF8_BOM) && starts_with_utf8_bom(&file_path);
@@ -196,14 +207,18 @@ pub fn write(payload: &Value) -> Option<Written> {
     let mut options = OpenOptions::new();
     options.write(true);
     if created {
-        std::fs::create_dir_all(namespaced_path(dirname(&real))).ok()?;
+        std::fs::create_dir_all(namespaced_path(dirname(&real)))
+            .map_err(|_| failed("make-directory"))?;
         options.create_new(true);
     } else {
         options.truncate(true);
     }
-    no_follow(&mut options)?;
-    options.open(&file_path).ok()?.write_all(&bytes).ok()?;
-    Some(Written {
+    no_follow(&mut options).ok_or(failed("write-file"))?;
+    options
+        .open(&file_path)
+        .and_then(|mut file| file.write_all(&bytes))
+        .map_err(|_| failed("write-file"))?;
+    Ok(Written {
         relative_path: target.relative_path,
         created,
     })
@@ -260,6 +275,7 @@ mod tests {
 
     fn save(cwd: &str, relative_path: &str, contents: &str) -> Option<Written> {
         super::write(&json!({ "cwd": cwd, "relativePath": relative_path, "contents": contents }))
+            .ok()
     }
 
     #[test]
@@ -290,7 +306,13 @@ mod tests {
                 relative_path: answer["relativePath"].as_str().expect("path").to_owned(),
                 created: name == "new-file",
             });
-            assert_eq!(super::write(&payload), expected, "{name}");
+            let failure = |failure| match failure {
+                WriteFailure::OutsideWorkspace => "workspace_path_outside_root",
+                WriteFailure::ResolvesOutsideWorkspace => "resolved_path_outside_root",
+                WriteFailure::Operation(_) => "operation_failed",
+            };
+            let expected = expected.ok_or(case["exit"]["err"]["failure"].as_str().unwrap_or(""));
+            assert_eq!(super::write(&payload).map_err(failure), expected, "{name}");
         }
         let files: Value = serde_json::from_str(&golden("files.json")).expect("files");
         for (name, text) in files.as_object().expect("files") {

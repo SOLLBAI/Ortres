@@ -1,9 +1,9 @@
 //! `projects.readFile`, ported from `resolveReadTarget` and `readFile` in
 //! `apps/server/src/workspace/WorkspaceFileSystem.ts`.
 //!
-//! Only answers that succeed are computed here. Every error Node returns carries
-//! the platform's own failure text, so any path that would fail is [`ReadFile::Defer`]:
-//! the caller hands the request to Node for Node's own answer.
+//! Every error Node returns carries the platform's own failure text, so a path that would fail
+//! is only [`ReadFile::Defer`], with the kind of failure: the caller hands the request to Node for
+//! Node's own answer, or words the failure itself where there is no Node.
 
 use std::fs::{self, File};
 use std::io::{self, Read};
@@ -29,7 +29,18 @@ pub enum ReadFile {
     /// An optional file that is not there (`allowMissing`).
     Absent { relative_path: String },
     /// Node answers this one, with an error.
-    Defer,
+    Defer(ReadFailure),
+}
+
+/// `projectFileFailureContext` in ws.ts, without the paths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadFailure {
+    OutsideWorkspace,
+    ResolvesOutsideWorkspace,
+    NotAFile,
+    Binary,
+    WorkspaceUnreadable,
+    Unreadable,
 }
 
 /// `cwd` must already be trimmed and non-empty, as `ProjectReadFileInput` leaves it.
@@ -46,7 +57,11 @@ pub fn read_file(
     };
     // Node signs in to a network host to check these; the outcome is Node's to give.
     if is_network_path(&host_path) {
-        return ReadFile::Defer;
+        return ReadFile::Defer(if is_network_path(cwd) {
+            ReadFailure::Unreadable
+        } else {
+            ReadFailure::OutsideWorkspace
+        });
     }
     let target = if is_node_absolute(&host_path) {
         match node_realpath(&host_path) {
@@ -57,12 +72,12 @@ pub fn read_file(
             Err(error) if allow_missing && error.kind() == io::ErrorKind::NotFound => {
                 Target::Absent(relative_path.to_string())
             }
-            Err(_) => return ReadFile::Defer,
+            Err(_) => return ReadFile::Defer(ReadFailure::Unreadable),
         }
     } else {
         match resolve_in_root(cwd, relative_path, allow_missing) {
-            Some(target) => target,
-            None => return ReadFile::Defer,
+            Ok(target) => target,
+            Err(failure) => return ReadFile::Defer(failure),
         }
     };
     match target {
@@ -117,10 +132,14 @@ pub fn is_plain_root(cwd: &str) -> bool {
 }
 
 /// `resolveRelativePathWithinRoot`, then the realpath walk of `resolveReadTarget`.
-fn resolve_in_root(cwd: &str, relative_path: &str, allow_missing: bool) -> Option<Target> {
+fn resolve_in_root(
+    cwd: &str,
+    relative_path: &str,
+    allow_missing: bool,
+) -> Result<Target, ReadFailure> {
     // A drive-relative path or an NTFS stream name resolves in ways not ported here.
     if !is_plain_root(cwd) || (cfg!(windows) && relative_path.contains(':')) {
-        return None;
+        return Err(ReadFailure::Unreadable);
     }
     let root = resolve_absolute(cwd);
     let absolute = resolve_absolute(&format!("{root}{}{relative_path}", separator()));
@@ -137,9 +156,11 @@ fn resolve_in_root(cwd: &str, relative_path: &str, allow_missing: bool) -> Optio
         }
     };
     if absolute.len() <= prefix.len() || !fold(&absolute).starts_with(&fold(&prefix)) {
-        return None;
+        return Err(ReadFailure::OutsideWorkspace);
     }
-    let inside = absolute.get(prefix.len()..)?;
+    let inside = absolute
+        .get(prefix.len()..)
+        .ok_or(ReadFailure::OutsideWorkspace)?;
     let relative_to_root = if cfg!(windows) {
         inside.replace('\\', "/")
     } else {
@@ -150,9 +171,9 @@ fn resolve_in_root(cwd: &str, relative_path: &str, allow_missing: bool) -> Optio
         Ok(real) => real,
         // Storage cleanup removes idle worktrees but keeps their path.
         Err(error) if allow_missing && error.kind() == io::ErrorKind::NotFound => {
-            return Some(Target::Absent(relative_to_root));
+            return Ok(Target::Absent(relative_to_root));
         }
-        Err(_) => return None,
+        Err(_) => return Err(ReadFailure::WorkspaceUnreadable),
     };
     let mut candidate = absolute.clone();
     loop {
@@ -161,9 +182,9 @@ fn resolve_in_root(cwd: &str, relative_path: &str, allow_missing: bool) -> Optio
                 let exists = candidate == absolute;
                 // The missing tail below `real` is plain names, so `real` decides containment.
                 if !is_within_root(&real, &real_root) {
-                    return None;
+                    return Err(ReadFailure::ResolvesOutsideWorkspace);
                 }
-                return Some(if exists {
+                return Ok(if exists {
                     Target::Exists {
                         real,
                         relative_path: relative_to_root,
@@ -175,15 +196,13 @@ fn resolve_in_root(cwd: &str, relative_path: &str, allow_missing: bool) -> Optio
             Err(error) if allow_missing && error.kind() == io::ErrorKind::NotFound => {
                 // An entry that exists but cannot resolve is a dangling link: Node fails.
                 if fs::symlink_metadata(namespaced_path(&candidate)).is_ok() {
-                    return None;
+                    return Err(ReadFailure::Unreadable);
                 }
-                let parent = parent_of(&candidate)?;
-                if parent == candidate {
-                    return None;
-                }
-                candidate = parent;
+                candidate = parent_of(&candidate)
+                    .filter(|parent| *parent != candidate)
+                    .ok_or(ReadFailure::Unreadable)?;
             }
-            Err(_) => return None,
+            Err(_) => return Err(ReadFailure::Unreadable),
         }
     }
 }
@@ -202,8 +221,9 @@ fn read_real_file(
     host: &MetadataHost,
 ) -> ReadFile {
     let fs_path = namespaced_path(real);
+    let unreadable = ReadFile::Defer(ReadFailure::Unreadable);
     if is_server_internal_path(&fs_path, &host.server) {
-        return ReadFile::Defer;
+        return ReadFile::Defer(ReadFailure::OutsideWorkspace);
     }
     // Checked before opening: a FIFO would block the open itself.
     match fs::metadata(&fs_path) {
@@ -211,16 +231,17 @@ fn read_real_file(
         Err(error) if allow_missing && error.kind() == io::ErrorKind::NotFound => {
             return ReadFile::Absent { relative_path };
         }
-        _ => return ReadFile::Defer,
+        Ok(_) => return ReadFile::Defer(ReadFailure::NotAFile),
+        Err(_) => return unreadable,
     }
     let Ok(file) = File::open(&fs_path) else {
-        return ReadFile::Defer;
+        return unreadable;
     };
     let Ok(stat) = file.metadata() else {
-        return ReadFile::Defer;
+        return unreadable;
     };
     if !stat.is_file() {
-        return ReadFile::Defer;
+        return ReadFile::Defer(ReadFailure::NotAFile);
     }
     let size = stat.len();
     let mut bytes = Vec::new();
@@ -229,7 +250,7 @@ fn read_real_file(
         .read_to_end(&mut bytes)
         .is_err()
     {
-        return ReadFile::Defer;
+        return unreadable;
     }
     let truncated = size > READ_FILE_MAX_BYTES;
     match decode(&bytes, truncated) {
@@ -239,7 +260,7 @@ fn read_real_file(
             byte_length: size,
             truncated,
         },
-        None => ReadFile::Defer,
+        None => ReadFile::Defer(ReadFailure::Binary),
     }
 }
 

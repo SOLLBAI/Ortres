@@ -148,6 +148,7 @@ use ortres_shared::database_migration_log::{
 };
 use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
 
+pub use self::m069_thread_message_search::rebuild_message_search;
 use crate::reconcile_v2_preview_migration::{MigrationRow, reconcile_v2_preview_migration};
 
 /// `migrationEntries`: id and name of every migration; `run_migration_module`

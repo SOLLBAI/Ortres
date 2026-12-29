@@ -429,17 +429,17 @@ async fn sign_in_message(auth: &AcpRegistryAuthController) -> String {
     }
 }
 
-/// The lookup at creation can fail, for one while the machine is offline.
-#[tokio::test]
-async fn looks_a_registry_agents_sign_in_methods_up_again_on_a_refresh() {
-    let fixture = Fixture::new();
+/// The ACP Registry's driver, whose agents never start.
+pub(crate) fn acp_agent(
+    fixture: &Fixture,
+    catalog: Arc<dyn AcpRegistryAuthCatalog>,
+) -> Arc<dyn AnyProviderDriver> {
     let env = fixture.env();
     let folder = env.acp.home.clone();
-    let catalog = Arc::new(Catalog(AtomicBool::new(false)));
     let env = AcpRegistryDriverEnv {
         adapter: env.acp,
         snapshot: env.snapshot.clone(),
-        catalog: Arc::clone(&catalog) as _,
+        catalog,
         runtimes: Arc::new(NoAgents),
         auth_runtimes: Arc::new(NoAgents),
         pty: None,
@@ -449,7 +449,15 @@ async fn looks_a_registry_agents_sign_in_methods_up_again_on_a_refresh() {
         kilo_serve: unused_kilo_serve(env.snapshot, &folder),
         cwd: folder,
     };
-    let driver = Arc::new(acp_registry_driver(&env));
+    Arc::new(acp_registry_driver(&env))
+}
+
+/// The lookup at creation can fail, for one while the machine is offline.
+#[tokio::test]
+async fn looks_a_registry_agents_sign_in_methods_up_again_on_a_refresh() {
+    let fixture = Fixture::new();
+    let catalog = Arc::new(Catalog(AtomicBool::new(false)));
+    let driver = acp_agent(&fixture, Arc::clone(&catalog) as _);
     let config = json!({ "agentId": "test-agent" });
     let entry = json!({ "driver": "acpRegistry", "enabled": true, "config": config });
     let (services, _scope) = registry(driver, entry).await;

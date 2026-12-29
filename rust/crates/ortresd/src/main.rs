@@ -476,6 +476,7 @@ mod provider {
     pub mod acp_registry_sessions;
     pub mod antigravity_adapter_v2;
     pub mod antigravity_auth;
+    pub mod antigravity_browser_helper;
     pub mod antigravity_installation;
     pub mod antigravity_provider;
     pub mod built_in_auth;
@@ -499,6 +500,7 @@ mod provider {
     pub mod errors;
     #[path = "event_ndjson_logger/mod.rs"]
     pub mod event_ndjson_logger;
+    pub mod managed_chat_gpt_token;
     pub mod managed_release;
     pub mod model_manifest;
     #[path = "project_settings_override_sweep.rs"]
@@ -703,7 +705,6 @@ mod terminal_session;
 mod terminal_shell;
 mod terminal_wire;
 mod terminal_without_node;
-mod texts_without_node;
 #[cfg(test)]
 #[path = "git/test_git_workflow.rs"]
 mod test_git_workflow;
@@ -713,6 +714,7 @@ mod test_program;
 #[cfg(test)]
 #[path = "git/test_task_folder_git.rs"]
 mod test_task_folder_git;
+mod texts_without_node;
 mod thread_management_input;
 mod thread_projection_rpcs;
 mod thread_search_rpcs;
@@ -854,6 +856,12 @@ fn main() -> anyhow::Result<()> {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if argv.first().map(String::as_str) == Some(process::agent_guard::AGENT_GUARD_ARGUMENT) {
         std::process::exit(process::agent_guard::run_agent_guard());
+    }
+    if argv.first().map(String::as_str) == Some(provider::managed_chat_gpt_token::ARGUMENT) {
+        std::process::exit(provider::managed_chat_gpt_token::run(&argv[1..]));
+    }
+    if argv.first().map(String::as_str) == Some(provider::antigravity_browser_helper::ARGUMENT) {
+        std::process::exit(provider::antigravity_browser_helper::run(&argv[1..]));
     }
     if let Some(requested) = attach::requested(&argv) {
         let mut held = None;
@@ -1148,6 +1156,14 @@ async fn serve(
     listen: &sidecar::Listen,
     prepared: &mut Prepared,
 ) -> anyhow::Result<Vec<SocketAddr>> {
+    let state = make_state(listen, prepared).await?;
+    open_listeners(listen, prepared, state).await
+}
+
+async fn make_state(
+    listen: &sidecar::Listen,
+    prepared: &Prepared,
+) -> anyhow::Result<Arc<AppState>> {
     rpc_log::start(std::path::Path::new(&listen.state_dir));
     auth::upgrade_shadow::start(listen);
     preview::profiles_rpc::start(std::path::Path::new(&listen.state_dir)).await;
@@ -1353,7 +1369,7 @@ async fn serve(
             html: Some(Arc::new(html_render(listen))),
         },
     ));
-    let state = Arc::new(AppState {
+    Ok(Arc::new(AppState {
         mcp,
         server_methods,
         assets,
@@ -1400,7 +1416,14 @@ async fn serve(
         background: prepared.background.clone(),
         project_folders: Arc::default(),
         thread_search: Arc::default(),
-    });
+    }))
+}
+
+async fn open_listeners(
+    listen: &sidecar::Listen,
+    prepared: &mut Prepared,
+    state: Arc<AppState>,
+) -> anyhow::Result<Vec<SocketAddr>> {
     let app: Router = Router::new().fallback(proxy::handle).with_state(state);
     let mtls = auth::mtls_server::for_listen(listen).await?;
 

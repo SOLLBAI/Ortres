@@ -62,8 +62,19 @@ fn message(name: &str, error: &Value) -> String {
     if let Some(message) = error["message"].as_str() {
         return message.to_owned();
     }
-    if name == "GitCommandError" {
-        return git_command_error_message(error);
+    let field = |name: &str| error[name].as_str().unwrap_or_default();
+    match name {
+        "GitCommandError" => return git_command_error_message(error),
+        "EventStoreAppendEventsError" => {
+            return format!(
+                "Failed to append {} agent orchestration event(s).",
+                error["eventCount"]
+            );
+        }
+        "PersistenceDecodeError" => {
+            return format!("Decode error in {}: {}", field("operation"), field("issue"));
+        }
+        _ => {}
     }
     // An error class without a message of its own, like `ForgejoCliError`, has an empty one.
     vcs_process::error_message(name, error).unwrap_or_default()

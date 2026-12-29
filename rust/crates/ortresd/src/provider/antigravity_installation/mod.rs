@@ -287,6 +287,8 @@ pub struct AntigravityInstallationHost {
     pub home_directory: String,
     /// The process Node is looked up from.
     pub process: HostProcess,
+    /// `AntigravityProfileServices::own_browser_helper`; an install then needs no Node either.
+    pub own_browser_helper: bool,
     pub files: Arc<dyn InstallationFiles>,
     pub free_bytes: FreeBytes,
     /// `AcpSessionRuntime.layer`, which the default `validate` starts the runtime with.
@@ -309,6 +311,7 @@ impl Default for AntigravityInstallationHost {
                 is_executable: true,
                 ..HostProcess::current()
             },
+            own_browser_helper: false,
             files: Arc::new(NodeFiles),
             free_bytes: free_space::free_bytes(),
             session_runtime: acp_session_runtime_layer(

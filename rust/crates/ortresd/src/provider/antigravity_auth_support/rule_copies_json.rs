@@ -34,6 +34,7 @@ use super::{
 use crate::antigravity_skills::{
     antigravity_user_skill_directories, resolve_antigravity_user_home,
 };
+use crate::provider::antigravity_browser_helper;
 
 /// `path.join` on this host.
 fn join(base: &str, segments: &[&str]) -> String {
@@ -274,6 +275,8 @@ pub type RunBrowserPreflightFn = Arc<
 #[derive(Clone)]
 pub struct AntigravityProfileServices {
     pub host: HostProcess,
+    /// Whether this executable stands in for the browser itself, as it must without Node.
+    pub own_browser_helper: bool,
     pub home_directory: String,
     /// `fs.exists` for the CA bundle candidates.
     pub exists: Arc<dyn Fn(&str) -> bool + Send + Sync>,
@@ -287,6 +290,7 @@ impl AntigravityProfileServices {
     pub fn current() -> Self {
         Self {
             host: HostProcess::current(),
+            own_browser_helper: false,
             home_directory: host_process::home_directory(),
             exists: Arc::new(|path| Path::new(path).exists()),
             run_browser_preflight: Arc::new(|command| Box::pin(run_browser_preflight(command))),
@@ -372,6 +376,7 @@ pub async fn prepare_antigravity_profile(
     });
     let runtime_executable_path = match input.runtime_executable_path {
         Some(path) => path,
+        None if services.own_browser_helper => services.host.executable_path.clone(),
         None => {
             let feature = NodeRuntimeFeature::AntigravitySignIn;
             resolve_node_executable(feature, environment, &services.host).map_err(|cause| {
@@ -387,9 +392,16 @@ pub async fn prepare_antigravity_profile(
     } else {
         runtime_executable_path
     };
-    let helper_source = browser_helper_source();
-    let browser_command = [&helper_executable, "-e", &helper_source, "--", "%s"]
+    let helper_args = if services.own_browser_helper {
+        vec![antigravity_browser_helper::ARGUMENT.to_owned()]
+    } else {
+        vec!["-e".to_owned(), browser_helper_source(), "--".to_owned()]
+    };
+    let browser_command = std::iter::once(helper_executable.as_str())
+        .chain(helper_args.iter().map(String::as_str))
+        .chain(["%s"])
         .map(quote_browser_argument)
+        .collect::<Vec<_>>()
         .join(" ");
     if browser_command.contains(if windows { ';' } else { ':' })
         || helper_executable.contains(['\r', '\n', '\0'])
@@ -436,12 +448,10 @@ pub async fn prepare_antigravity_profile(
 
     let preflight = (services.run_browser_preflight)(BrowserPreflightCommand {
         command: helper_executable,
-        args: vec![
-            "-e".to_owned(),
-            helper_source,
-            "--".to_owned(),
-            BROWSER_PREFLIGHT_URL.to_owned(),
-        ],
+        args: helper_args
+            .into_iter()
+            .chain([BROWSER_PREFLIGHT_URL.to_owned()])
+            .collect(),
         env: antigravity_environment(&profile, base_env, &auth, None),
     });
     let expected = format!("{ANTIGRAVITY_AUTH_BROWSER_MARKER}\"{BROWSER_PREFLIGHT_URL}\"\n");
@@ -1313,6 +1323,7 @@ mod tests {
                 platform: host_process::platform().to_owned(),
                 environment: HashMap::new(),
             },
+            own_browser_helper: false,
             home_directory: "/no-such-home".to_owned(),
             exists: Arc::new(move |path| bundles.iter().any(|bundle| bundle == path)),
             run_browser_preflight: Arc::new(move |_| {
@@ -1449,6 +1460,35 @@ mod tests {
         assert!(error.detail.contains("Install Node.js"));
         assert!(error.cause.is_some());
         assert!(!Path::new(&fixture.path(&["profile"])).exists());
+    }
+
+    #[tokio::test]
+    async fn stands_in_for_the_browser_itself_without_any_node() {
+        let fixture = Fixture::new();
+        let commands = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&commands);
+        let mut services = packaged_services();
+        services.own_browser_helper = true;
+        services.run_browser_preflight = Arc::new(move |command| {
+            seen.lock().unwrap().push(command);
+            async { Ok(passing_preflight()) }.boxed()
+        });
+        let input = PrepareAntigravityProfileInput {
+            base_env: Some(env(&[("PATH", "")])),
+            ..fixture.input()
+        };
+        let profile = prepare_antigravity_profile(input, &services).await.unwrap();
+        assert_eq!(
+            profile.browser_command,
+            "'/packaged/t3' '__antigravity-browser' '%s'"
+        );
+        let commands = commands.lock().unwrap();
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].command, "/packaged/t3");
+        assert_eq!(
+            commands[0].args,
+            ["__antigravity-browser", BROWSER_PREFLIGHT_URL]
+        );
     }
 
     #[tokio::test]

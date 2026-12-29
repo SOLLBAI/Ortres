@@ -22,7 +22,7 @@ use crate::node_calls::NodeCalls;
 use crate::process::node_child_process_spawner::NodeChildProcessSpawner;
 use crate::provider::antigravity_installation::cancel::make_antigravity_installation;
 use crate::provider::antigravity_installation::{
-    AntigravityInstallationOptions, AntigravityInstallationService,
+    AntigravityInstallationHost, AntigravityInstallationOptions, AntigravityInstallationService,
 };
 use crate::provider::codex_installation::fiber::make_codex_installation;
 use crate::provider::codex_installation::{
@@ -120,6 +120,7 @@ pub fn internal_routes(mut router: Router) -> Router {
 /// Takes the installs over: resumes what is on disk, updates an older Codex and drops old
 /// releases, once Node can hold a runtime.
 pub fn serve(node: Arc<NodeCalls>, base_dir: PathBuf) {
+    let own_browser_helper = node.answers_here();
     let host = ProviderInstalls::new(node);
     if HOST.set(Arc::clone(&host)).is_err() {
         return;
@@ -138,6 +139,10 @@ pub fn serve(node: Arc<NodeCalls>, base_dir: PathBuf) {
         };
         let antigravity = AntigravityInstallationOptions {
             base_dir,
+            host: AntigravityInstallationHost {
+                own_browser_helper,
+                ..AntigravityInstallationHost::default()
+            },
             ..AntigravityInstallationOptions::default()
         };
         host.build(codex, antigravity, services).await;

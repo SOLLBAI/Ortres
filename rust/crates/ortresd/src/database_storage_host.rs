@@ -3,7 +3,8 @@
 //! handed them over (apps/server/src/ortresd/OrtresdDatabaseStorage.ts).
 //!
 //! The repair itself needs the file for itself, so no server runs it: Node does when it starts
-//! again (apps/server/src/cli/server.ts), before either process opens the database.
+//! again (apps/server/src/cli/server.ts), before either process opens the database, and
+//! `without_node/database_repair.rs` where there is no Node.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -44,21 +45,36 @@ pub struct Host {
 }
 
 /// What Node's `DatabaseStorage` would read of its own configuration.
-struct Activation {
-    base_dir: String,
-    db_path: String,
-    compact_command: String,
-    can_restart: bool,
+pub struct Activation {
+    pub base_dir: String,
+    pub db_path: String,
+    pub compact_command: String,
+    pub restart: ServerRestart,
+}
+
+/// Stops Node, which whatever started it then starts again.
+fn restart_of(node: &Arc<NodeCalls>) -> Arc<dyn Fn() -> BoxFuture<()> + Send + Sync> {
+    let node = Arc::clone(node);
+    Arc::new(move || {
+        let node = Arc::clone(&node);
+        async move {
+            // Node may stop before it answered.
+            if let Err(error) = node.call(RESTART, json!({}), RESTART_TIMEOUT).await {
+                tracing::warn!(?error, "The server did not confirm its restart");
+            }
+        }
+        .boxed()
+    })
 }
 
 impl Activation {
-    fn read(payload: &Value) -> Option<Self> {
+    fn read(payload: &Value, node: &Arc<NodeCalls>) -> Option<Self> {
         let text = |key: &str| payload[key].as_str().map(str::to_owned);
         Some(Self {
             base_dir: text("baseDir")?,
             db_path: text("dbPath")?,
             compact_command: text("compactCommand")?,
-            can_restart: payload["canRestart"].as_bool()?,
+            restart: payload["canRestart"].as_bool()?.then(|| restart_of(node)),
         })
     }
 }
@@ -77,44 +93,32 @@ impl Host {
         node: &Arc<NodeCalls>,
         payload: &Value,
     ) -> Result<(), Failure> {
-        let activation = Activation::read(payload)
+        let activation = Activation::read(payload, node)
             .ok_or_else(|| Failure::Die(json!(format!("Invalid payload for {ACTIVATE}"))))?;
+        self.own(tables, activation).await
+    }
+
+    /// Maintains the database from now on. Only for the process that runs its threads: compaction
+    /// deletes their old events.
+    pub async fn own(&self, tables: &OwnedTables, activation: Activation) -> Result<(), Failure> {
         let hand_over = || async move {
             let statements = tables.connect().await?.connection();
             // Compaction holds its connection for minutes.
             let compaction = tables.connect().await?.connection();
-            Ok(start(activation, statements, compaction, node).await)
+            Ok(start(activation, statements, compaction).await)
         };
         self.storage.get_or_try_init(hand_over).await.map(|_| ())
     }
 }
 
-type Shared = Arc<Mutex<Connection>>;
+pub type Shared = Arc<Mutex<Connection>>;
 
-async fn start(
-    activation: Activation,
-    statements: Shared,
-    compaction: Shared,
-    node: &Arc<NodeCalls>,
-) -> DatabaseStorage {
-    let restart: ServerRestart = activation.can_restart.then(|| {
-        let node = Arc::clone(node);
-        Arc::new(move || {
-            let node = Arc::clone(&node);
-            async move {
-                // Node may stop before it answered.
-                if let Err(error) = node.call(RESTART, json!({}), RESTART_TIMEOUT).await {
-                    tracing::warn!(?error, "The server did not confirm its restart");
-                }
-            }
-            .boxed()
-        }) as Arc<dyn Fn() -> BoxFuture<()> + Send + Sync>
-    });
+async fn start(activation: Activation, statements: Shared, compaction: Shared) -> DatabaseStorage {
     let deps = DatabaseStorageDeps {
         sql: sql_over(statements),
         db_path: activation.db_path,
         base_dir: activation.base_dir,
-        restart,
+        restart: activation.restart,
         runtime: Arc::new(TokioRuntime {
             started: Instant::now(),
         }),
@@ -155,7 +159,7 @@ impl DatabaseStorageRuntime for TokioRuntime {
 }
 
 /// Runs on a blocking thread: a statement may wait for Node's write lock.
-async fn with_connection<T: Send + 'static>(
+pub async fn with_connection<T: Send + 'static>(
     connection: &Shared,
     run: impl FnOnce(&Connection) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
@@ -166,7 +170,8 @@ async fn with_connection<T: Send + 'static>(
     ran.await.map_err(|error| error.to_string())?
 }
 
-fn rows_of(connection: &Connection, sql: &str) -> rusqlite::Result<Vec<Value>> {
+/// The columns that hold integers; `null` for others.
+pub fn rows_of(connection: &Connection, sql: &str) -> rusqlite::Result<Vec<Value>> {
     let mut statement = connection.prepare(sql)?;
     let names: Vec<String> = statement.column_names().map(str::to_owned).collect();
     let rows = statement.query_map([], |row| {
@@ -207,7 +212,7 @@ fn prune_over(connection: Shared) -> PruneEventStoreFn {
             std::thread::Builder::new()
                 .name("database-compaction".to_owned())
                 .spawn(move || {
-                    let _ = done.send(prune(&connection, &runtime, &between_pages));
+                    let _ = done.send(prune_beside(&connection, &runtime, &between_pages));
                 })
                 .map_err(|error| error.to_string())?;
             pruned.await.map_err(|error| error.to_string())?
@@ -216,7 +221,7 @@ fn prune_over(connection: Shared) -> PruneEventStoreFn {
     })
 }
 
-fn prune(
+fn prune_beside(
     connection: &Shared,
     runtime: &tokio::runtime::Handle,
     between_pages: &BetweenPages,
@@ -224,9 +229,17 @@ fn prune(
     let connection = connection.lock().unwrap_or_else(PoisonError::into_inner);
     // The pause's timer belongs to the runtime, which this thread is not part of.
     let _entered = runtime.enter();
-    let mut pause = || runtime.block_on(between_pages());
-    let pruned = ProjectionMaintenanceV2::new(&connection)
-        .prune_event_store(&mut pause)
+    prune(&connection, &mut || runtime.block_on(between_pages()))
+}
+
+/// Each page is a transaction of its own, so a pass that is cut off leaves whole pages, and the next
+/// one goes on.
+pub fn prune(
+    connection: &Connection,
+    between_pages: &mut dyn FnMut(),
+) -> Result<PruneEventStoreResult, String> {
+    let pruned = ProjectionMaintenanceV2::new(connection)
+        .prune_event_store(between_pages)
         .map_err(|error| error.to_string())?;
     Ok(PruneEventStoreResult {
         deleted_event_count: pruned.deleted_event_count,

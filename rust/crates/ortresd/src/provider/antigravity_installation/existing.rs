@@ -149,6 +149,23 @@ impl AntigravityInstallation {
         });
     }
 
+    fn require_node(&self) -> Result<(), AntigravityInstallationError> {
+        let process = HostProcess {
+            platform: self.services.platform.clone(),
+            ..self.options.host.process.clone()
+        };
+        let feature = NodeRuntimeFeature::Antigravity;
+        resolve_node_executable(feature, Some(&self.services.environment), &process)
+            .map(drop)
+            .map_err(|cause| {
+                installation_error(
+                    "verify",
+                    node_runtime_unavailable_message(feature),
+                    Some(cause.to_string()),
+                )
+            })
+    }
+
     /// `install`.
     async fn install(
         self: &Arc<Self>,
@@ -166,20 +183,9 @@ impl AntigravityInstallation {
     ) -> anyhow::Result<()> {
         self.ensure_eligible(&asset.version)?;
         let release_id = release_id_of(asset);
-        let process = HostProcess {
-            platform: self.services.platform.clone(),
-            ..self.options.host.process.clone()
-        };
-        let feature = NodeRuntimeFeature::Antigravity;
-        resolve_node_executable(feature, Some(&self.services.environment), &process).map_err(
-            |cause| {
-                installation_error(
-                    "verify",
-                    node_runtime_unavailable_message(feature),
-                    Some(cause.to_string()),
-                )
-            },
-        )?;
+        if !self.options.host.own_browser_helper {
+            self.require_node()?;
+        }
         self.ensure_real_managed_root("install")?;
         std::fs::create_dir_all(&self.versions_directory)?;
         self.ensure_real_managed_root("install")?;

@@ -685,7 +685,11 @@ where
         return ReclaimOutcome::NoRequest;
     }
     // One attempt per request, so a repair killed midway (it rolls back) cannot delay later exits.
-    let _ = std::fs::remove_file(&request);
+    if let Err(error) = std::fs::remove_file(&request)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        return ReclaimOutcome::Failed(error.to_string());
+    }
     match compact_once().await {
         Ok(summary) => {
             let _ = std::fs::remove_file(&failure);

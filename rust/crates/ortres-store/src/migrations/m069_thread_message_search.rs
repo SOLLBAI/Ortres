@@ -158,7 +158,7 @@ pub(super) fn recreate_message_search_triggers(conn: &Connection) -> rusqlite::R
 /// `rebuildMessageSearch`: refills the search index from the messages table. The index is keyed by
 /// message rowid, so anything that may renumber or copy rows (VACUUM, a dev database copy) rebuilds
 /// it instead of trusting it.
-pub(super) fn rebuild_message_search(conn: &Connection) -> rusqlite::Result<()> {
+pub fn rebuild_message_search(conn: &Connection) -> rusqlite::Result<()> {
     if !has_message_search(conn)? {
         return Ok(());
     }

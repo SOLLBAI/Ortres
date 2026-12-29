@@ -58,6 +58,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use super::codex_provider::{CodexSettings, CodexSetupMode};
 use super::drivers::antigravity_driver::code::create_antigravity_provider_instance;
 use super::drivers::antigravity_driver::{
     AntigravityDriverEnv, AntigravityDriverSettings, DRIVER_KIND as ANTIGRAVITY_DRIVER_KIND,
@@ -73,6 +74,7 @@ use super::provider_instance_registry::{
     ProviderInstance, Scope, WorkspaceRescans,
 };
 use super::session_members::SessionMembers;
+use crate::provider_sign_in::own_chat_gpt::OwnChatGpt;
 use crate::server_settings_codec::schema::Schema;
 use crate::server_settings_codec::{array, defaulted, flag, object, secret, text, trimmed};
 use crate::settings_secret_value::SecretReferenceField;
@@ -117,7 +119,9 @@ const fn built_in(
     }
 }
 
-const CODEX: BuiltInDriver = built_in(CODEX_DRIVER_KIND, |env| Arc::new(codex_driver(&env.codex)));
+const CODEX: BuiltInDriver = built_in(CODEX_DRIVER_KIND, |env| {
+    Arc::new(codex_driver(&env.codex, None))
+});
 const CLAUDE: BuiltInDriver = built_in(CLAUDE_DRIVER_KIND, |env| {
     Arc::new(claude_driver(&env.claude))
 });
@@ -211,6 +215,8 @@ pub fn built_in_drivers(env: &BuiltInDriversEnv) -> Vec<Arc<dyn AnyProviderDrive
 #[derive(Clone)]
 pub struct DriversWithoutNodeEnv {
     pub codex: CodexDriverEnv,
+    /// Its owners are those of `codex`.
+    pub chat_gpt: OwnChatGpt,
     pub claude: ClaudeDriverEnv,
     pub grok: GrokDriverEnv,
     pub fx: FxDriverEnv,
@@ -225,7 +231,7 @@ pub struct DriversWithoutNodeEnv {
 
 pub fn drivers_without_node(env: &DriversWithoutNodeEnv) -> Vec<Arc<dyn AnyProviderDriver>> {
     vec![
-        Arc::new(codex_driver(&env.codex)),
+        Arc::new(codex_driver(&env.codex, Some(&env.chat_gpt))),
         Arc::new(claude_driver(&env.claude)),
         Arc::new(driver(
             GROK_DRIVER_KIND,
@@ -545,19 +551,31 @@ fn decode_contract<Config: DeserializeOwned>(
     decode_config(&decoded)
 }
 
+/// `chat_gpt` where this process keeps the connection of a managed instance itself.
 fn codex_driver(
     env: &CodexDriverEnv,
-) -> BuiltInProviderDriver<super::codex_provider::CodexSettings> {
-    let env = env.clone();
+    chat_gpt: Option<&OwnChatGpt>,
+) -> BuiltInProviderDriver<CodexSettings> {
+    let (env, chat_gpt) = (env.clone(), chat_gpt.cloned());
     BuiltInProviderDriver {
         driver_kind: CODEX_DRIVER_KIND,
         secret_reference_fields: Vec::new(),
         default_config: Default::default,
         decode: decode_config,
         from_decoded: decode_config,
-        create: Box::new(move |input, _scope| {
-            let env = env.clone();
+        create: Box::new(move |input, scope| {
+            let (env, chat_gpt) = (env.clone(), chat_gpt.clone());
             async move {
+                let is_managed = input.config.setup_mode == Some(CodexSetupMode::Managed);
+                if let Some(chat_gpt) = chat_gpt.filter(|_| is_managed) {
+                    let kept = chat_gpt.keep(&input.instance_id, &scope).await;
+                    kept.map_err(|cause| core_errors::ProviderDriverError {
+                        driver: CODEX_DRIVER_KIND.to_owned(),
+                        instance_id: input.instance_id.clone(),
+                        detail: "Could not prepare managed Codex.".to_owned(),
+                        cause: Some(cause),
+                    })?;
+                }
                 let made = create_codex_instance(input, env).await?;
                 let mut created = Created::new(made.instance, &made.snapshot);
                 created.sessions.managed_runtime = made.managed_runtime;

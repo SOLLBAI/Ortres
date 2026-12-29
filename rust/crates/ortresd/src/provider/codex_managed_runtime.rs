@@ -31,6 +31,7 @@ use crate::provider::drivers::codex_managed_provider::{
     CodexChatGptAuth, CodexEffectiveRuntime, CodexManagedRuntime, CodexManagedRuntimeOptions,
     MakeCodexManagedRuntime,
 };
+use crate::provider::managed_chat_gpt_token;
 use crate::provider_sign_in::chat_gpt::ChatGptOwners;
 
 const DRIVER_KIND: &str = "codex";
@@ -153,7 +154,7 @@ impl Runtime {
         let auth_args = self_invocation_args(
             &invocation,
             &[
-                "__managed-chatgpt-token".to_owned(),
+                managed_chat_gpt_token::ARGUMENT.to_owned(),
                 endpoint,
                 self.options.instance_id.clone(),
                 self.services.environment_id.clone(),

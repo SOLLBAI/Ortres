@@ -186,8 +186,9 @@ fn encode(result: &AgentAssetsResult) -> Result<Value, Failure> {
 }
 
 /// The scanner's own refusals. Any other failure is the file system's, which Node words its own
-/// way, unless the edit had begun to write: Node would then run it a second time.
-fn failure(error: AgentAssetsError, wrote: bool) -> Failure {
+/// way, unless it is not to be asked: the edit had begun to write, and Node would run it a second
+/// time, or there is no Node.
+fn failure(error: AgentAssetsError, is_final: bool) -> Failure {
     let detail = &error.detail;
     let refused = [
         "That folder was not offered by this environment.",
@@ -201,7 +202,7 @@ fn failure(error: AgentAssetsError, wrote: bool) -> Failure {
     .iter()
     .any(|start| detail.starts_with(start))
         || detail.ends_with(" already exists. Replace it or remove it first.");
-    if refused || wrote {
+    if refused || is_final {
         Failure::Fail(json!({ "_tag": "AgentAssetsError", "detail": detail }))
     } else {
         hand_back_because(HandBack::Io)
@@ -250,6 +251,8 @@ impl ProjectShells for Projects {
 }
 
 struct Scan {
+    /// No Node to agree with, so what was read here is the answer.
+    is_alone: bool,
     home: String,
     data_directory: String,
     projects: Vec<AgentAssetsProjectRoot>,
@@ -290,6 +293,7 @@ impl Scan {
             .cloned()
             .collect();
         Ok(Self {
+            is_alone: host.node.as_ref().is_some_and(|node| node.answers_here()),
             home: host.home.clone(),
             data_directory,
             projects,
@@ -327,6 +331,7 @@ impl Scan {
             Arc::new(Projects(self.projects)),
         )
         .await;
+        let is_alone = self.is_alone;
         let wrote = Arc::new(AtomicBool::new(false));
         let (still_held, writes) = (turn.still_held(), Arc::clone(&wrote));
         // Asked right before each write.
@@ -345,12 +350,16 @@ impl Scan {
                 scanner.set_mcp_server_enabled(name, *enabled, roots).await
             }
         };
-        let result = result.map_err(|error| failure(error, wrote.load(Ordering::SeqCst)));
+        let result =
+            result.map_err(|error| failure(error, is_alone || wrote.load(Ordering::SeqCst)));
         encode(&result?)
     }
 
     /// Whether Node would read the same listing from the same files.
     async fn check(&self, result: &AgentAssetsResult) -> Result<(), Failure> {
+        if self.is_alone {
+            return Ok(());
+        }
         let names = (result.skills.iter().map(|skill| &skill.name))
             .chain(result.mcp_servers.iter().map(|server| &server.name));
         if !names.into_iter().all(|name| ascii_sortable(name)) {
@@ -436,6 +445,9 @@ impl Scan {
     /// Whether Node would import the skill in `directory` under the same name and list it alike.
     /// A folder the environment does not offer is never read; the scanner refuses it.
     async fn check_source(&self, directory: &str) -> Result<(), Failure> {
+        if self.is_alone {
+            return Ok(());
+        }
         let directory = Path::new(directory);
         let comparable =
             |path: &Path| normalize_project_path_for_comparison(&path.to_string_lossy());
