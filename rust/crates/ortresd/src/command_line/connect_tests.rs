@@ -114,10 +114,7 @@ fn lists_its_commands_as_node_does() {
     fn rows(help: &str) -> (Vec<String>, Vec<String>) {
         let row = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
         let (above, commands) = help.split_once("\nSUBCOMMANDS\n").unwrap();
-        let left_out = ["  --wizard", "  --completions"];
-        let above = above
-            .lines()
-            .filter(|line| !left_out.iter().any(|start| line.starts_with(start)));
+        let above = above.lines();
         let is_here = |line: &&str| {
             let name = line.split_whitespace().next();
             name.is_some_and(|name| spec::ROOT.subcommand(name).is_some())
