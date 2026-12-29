@@ -6,6 +6,7 @@
 
 mod capabilities;
 mod create_threads;
+mod delegated_tasks;
 mod inputs;
 mod list_threads;
 mod node_providers;
@@ -48,8 +49,9 @@ use crate::project::project_service::{Project, ProjectService};
 
 pub use capabilities::CapabilitiesInput;
 #[allow(unused_imports)]
-pub use create_threads::CreateThreadRequest;
-pub use create_threads::CreateThreadsInput;
+pub use create_threads::{CreateThreadRequest, CreateThreadsInput};
+#[allow(unused_imports)]
+pub use delegated_tasks::{DelegateTaskInput, DelegationWorkspaces, TaskCancelInput};
 pub use list_threads::ThreadListInput;
 pub use node_providers::NodeProviders;
 #[allow(unused_imports)]
