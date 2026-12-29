@@ -1,0 +1,39 @@
+[
+  {
+    "name": "import.notFound",
+    "method": "agentSessions.import",
+    "payload": {
+      "projectId": "gone"
+    }
+  },
+  {
+    "name": "import.changed",
+    "method": "agentSessions.import",
+    "payload": {
+      "projectId": "p-import",
+      "expectedWorkspaceRoot": "<root>/repos/none"
+    }
+  },
+  {
+    "name": "import.none",
+    "method": "agentSessions.import",
+    "payload": {
+      "projectId": "p-none"
+    }
+  },
+  {
+    "name": "import.one",
+    "method": "agentSessions.import",
+    "payload": {
+      "projectId": " p-import ",
+      "expectedWorkspaceRoot": "<root>/repos/import"
+    }
+  },
+  {
+    "name": "import.again",
+    "method": "agentSessions.import",
+    "payload": {
+      "projectId": "p-import"
+    }
+  }
+]
