@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Reads recorded fixtures.
 // ortresd moves unfinished runs between its own journal and the rows of Effect's engine when the
 // owner of the threads changes (rust/crates/ortresd/src/workflows/workflow_engine/cluster_rows.rs).
 // These two pin the format both sides rely on: `node.json` is what the engine wrote, `exported.json`
@@ -47,7 +48,9 @@ const moverOf = (counts: Ref.Ref<Record<string, number>>, failures: Ref.Ref<numb
     "mover",
     {
       version: 1,
-      payload: Schema.Struct({ mode: Schema.Literals(["wait", "fail", "sleep", "slept", "twice"]) }),
+      payload: Schema.Struct({
+        mode: Schema.Literals(["wait", "fail", "sleep", "slept", "twice"]),
+      }),
       returns: Schema.Number,
     },
     ({ mode }) =>
@@ -68,11 +71,15 @@ const moverOf = (counts: Ref.Ref<Record<string, number>>, failures: Ref.Ref<numb
             ),
           );
         }
-        if (mode === "sleep") yield* sleep("nap", "60 days");
+        if (mode === "sleep") yield* sleep("nap", "1 hour");
         if (mode === "slept") yield* sleep("wink", "1 second");
         if (mode === "twice") yield* wait("before", { returns: Schema.String });
         if (mode !== "sleep") yield* wait("go", { returns: Schema.String });
-        const last = yield* step("last", { returns: Schema.Number, ...once }, count(`${mode} last`));
+        const last = yield* step(
+          "last",
+          { returns: Schema.Number, ...once },
+          count(`${mode} last`),
+        );
         return first + last;
       }),
   );
@@ -150,7 +157,9 @@ const comparable = (recorded: Recorded) => {
         reply:
           reply === undefined
             ? null
-            : JSON.parse(String(reply.payload).replaceAll(/"stack":"(?:[^"\\]|\\.)*"/g, '"stack":""')),
+            : JSON.parse(
+                String(reply.payload).replaceAll(/"stack":"(?:[^"\\]|\\.)*"/g, '"stack":""'),
+              ),
       };
     })
     .toSorted((a, b) => (String(a.key) < String(b.key) ? -1 : 1));
@@ -194,14 +203,21 @@ it.effect("the engine goes on with runs as ortresd writes them, and no step runs
   Effect.gen(function* () {
     const { database, counts, boot } = yield* server();
     // What the steps returned before the move: a step that ran again would count up from here.
-    yield* Ref.set(counts, { "wait first": 1, "slept first": 1, "twice first": 1, "sleep first": 1, "fail first": 1 });
+    yield* Ref.set(counts, {
+      "wait first": 1,
+      "slept first": 1,
+      "twice first": 1,
+      "sleep first": 1,
+      "fail first": 1,
+    });
     // The engine makes its tables when it is first built.
     yield* boot(Effect.void);
     const exported = readFixture("exported.json");
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       for (const table of [...STORE, ...ENGINE]) {
-        for (const row of exported[table] ?? []) yield* sql`INSERT INTO ${sql(table)} ${sql.insert(row)}`;
+        for (const row of exported[table] ?? [])
+          yield* sql`INSERT INTO ${sql(table)} ${sql.insert(row)}`;
       }
     }).pipe(Effect.provide(database));
     yield* boot(
@@ -211,7 +227,10 @@ it.effect("the engine goes on with runs as ortresd writes them, and no step runs
           (exported.workflow_runs ?? []).map((row) => [row.idempotency_key, String(row.run_id)]),
         );
         const completed = Effect.fnUntraced(function* (mode: string) {
-          const done = yield* workflows.waitFor(runs.get(mode)!, (run) => run.status === "completed");
+          const done = yield* workflows.waitFor(
+            runs.get(mode)!,
+            (run) => run.status === "completed",
+          );
           assert.equal(done.result, 2, mode);
         });
         for (const mode of ["wait", "slept", "twice"]) {
@@ -228,7 +247,7 @@ it.effect("the engine goes on with runs as ortresd writes them, and no step runs
         yield* completed("fail");
         const asleep = runs.get("sleep")!;
         assert.equal((yield* workflows.get(asleep)).run.status, "waiting");
-        yield* TestClock.adjust("60 days");
+        yield* TestClock.adjust("1 hour");
         yield* completed("sleep");
       }),
     );

@@ -60,6 +60,8 @@ struct OpenRun {
     engine_tag: String,
 }
 
+/// The payload of a message and its last reply.
+type Stored = (Value, Option<Value>);
 type Rows = Vec<(&'static str, String, Value)>;
 
 /// What Effect's engine has of a run.
@@ -117,7 +119,7 @@ fn messages(
     entity_type: &str,
     run_id: &str,
     tag: &str,
-) -> rusqlite::Result<Option<Vec<(Value, Option<Value>)>>> {
+) -> rusqlite::Result<Option<Vec<Stored>>> {
     let rows: Vec<(Option<String>, Option<String>)> = connection
         .prepare(
             "
@@ -172,9 +174,9 @@ fn rows_of(
     run: &OpenRun,
     payload: &Value,
     reply: Option<&Value>,
-    activities: &[(Value, Option<Value>)],
-    deferreds: &[(Value, Option<Value>)],
-    clocks: &[(Value, Option<Value>)],
+    activities: &[Stored],
+    deferreds: &[Stored],
+    clocks: &[Stored],
 ) -> Option<Rows> {
     let name_of = |payload: &Value| payload["name"].as_str().map(str::to_owned);
     let mut rows: Rows = vec![(

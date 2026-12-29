@@ -13,8 +13,8 @@ use super::cluster_rows::{give, take};
 use super::journal::Journal;
 use crate::workflows::workflow_store::tests::Fixture;
 
-/// After the short sleep of the recording and long before the other one ends.
-const NOW: i64 = 24 * 60 * 60 * 1000;
+/// After the short sleep of the recording and before the other one ends.
+const NOW: i64 = 60_000;
 
 fn fixture(name: &str) -> Value {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -140,12 +140,12 @@ async fn takes_what_nodes_engine_kept() {
         .collect();
     assert_eq!(woke, ["wait/before"]);
 
-    for (key, name, day) in [("slept", "sleep/wink", 0), ("sleep", "sleep/nap", 60)] {
+    for (key, name, sleeps) in [("slept", "sleep/wink", false), ("sleep", "sleep/nap", true)] {
         let entries = journal(&db, key).await;
         let clocks = named(&entries, "clock");
         assert_eq!(clocks.len(), 1, "{key}");
         assert_eq!(clocks[0].0, name);
-        assert_eq!(clocks[0].1.as_i64().unwrap() / NOW, day, "{key}");
+        assert_eq!(clocks[0].1.as_i64().unwrap() > NOW, sleeps, "{key}");
         assert_eq!(named(&entries, "deferred"), [], "{key}");
     }
     for table in ["cluster_messages", "cluster_replies"] {

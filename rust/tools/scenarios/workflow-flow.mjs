@@ -244,7 +244,11 @@ export const workflowFlow = {
           `resumed with ${owner}`,
         );
         record(`resumed with ${owner}`, summarize(retried));
-        record(`counts with ${owner}`, { before, after: workflowStore(server.home) });
+        // The run that is compared with changes hands too, so a step done twice shows only here.
+        const [was, is] = [before, workflowStore(server.home)].map(([counts]) => counts.value);
+        const retry = `retry pause ${owner}`;
+        const once = { ...was, last: was.last + 1, [retry]: was[retry] + 1 };
+        expectEqual(is, once, `Steps done with ${owner}`);
       }
     } finally {
       await server?.stop();
