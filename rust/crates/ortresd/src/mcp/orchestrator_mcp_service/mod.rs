@@ -5,9 +5,19 @@
 //! encoded success of the tool.
 
 mod access;
+mod capabilities;
+mod create_threads;
+mod inputs;
+mod list_threads;
 mod node_providers;
 mod provider_target;
+mod read_thread;
 mod task_state;
+#[cfg(test)]
+mod tests;
+mod thread_control;
+mod timeline;
+mod views;
 
 use std::sync::Arc;
 
@@ -35,9 +45,19 @@ use crate::orchestrator_runtime::node_settings::NodeServerSettings;
 use crate::orchestrator_runtime::run::{self, RunningThreads};
 use crate::project::project_service::{Project, ProjectService};
 
+#[allow(unused_imports)]
+pub use capabilities::CapabilitiesInput;
+#[allow(unused_imports)]
+pub use create_threads::{CreateThreadRequest, CreateThreadsInput};
+#[allow(unused_imports)]
+pub use list_threads::ThreadListInput;
 pub use node_providers::NodeProviders;
 #[allow(unused_imports)]
 pub use provider_target::{McpTarget, ResolveTarget, ResolvedTarget};
+#[allow(unused_imports)]
+pub use read_thread::{AcknowledgeTaskRead, ThreadReadInput};
+#[allow(unused_imports)]
+pub use thread_control::{ThreadInterruptInput, ThreadSendInput, ThreadWaitInput};
 
 /// Why a call has no result.
 #[derive(Debug)]
