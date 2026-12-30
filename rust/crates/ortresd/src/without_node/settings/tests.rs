@@ -530,3 +530,95 @@ async fn answers_a_client_that_reads_after_a_write() {
     assert_eq!(ask(GET_SETTINGS, Value::Null).await, Ok(saved));
     assert!(about("server.getConfig", &json!({})).is_none());
 }
+
+fn managed_policy() -> ManagedPolicy {
+    ManagedPolicy::from_document(
+        "/test/policy.json",
+        Some(json!({
+            "schemaVersion": 1,
+            "organization": "Example Corp",
+            "settings": {
+                "storageCleanup.logsAfterDays": { "value": 30, "locked": true },
+                "enablePreviewTunnel": { "value": true },
+            },
+            "limits": { "providers": { "allowedDrivers": ["claudeAgent"] } },
+        })),
+        "linux",
+    )
+    .unwrap()
+}
+
+fn service_with_policy(
+    home: &Value,
+    policy: ManagedPolicy,
+) -> (tempfile::TempDir, SettingsService) {
+    let folder = tempfile::tempdir().unwrap();
+    let state_dir = folder.path().join("userdata");
+    write_home(&state_dir, home);
+    let database = state_dir.join("statev2.sqlite");
+    write_database(&database, &json!({}));
+    let service =
+        SettingsService::open_with_policy(&state_dir, database, Some(Arc::new(policy))).unwrap();
+    (folder, service)
+}
+
+#[tokio::test]
+async fn applies_the_managed_policy_to_settings_and_providers() {
+    let (_, service) = service_with_policy(
+        &json!({ "file": r#"{"storageCleanup":{"logsAfterDays":7}}"#, "secrets": {} }),
+        managed_policy(),
+    );
+    let settings = service.get().await.unwrap();
+    assert_eq!(settings["storageCleanup"]["logsAfterDays"], json!(30));
+    assert_eq!(settings["enablePreviewTunnel"], json!(true));
+    assert_eq!(settings["textGenerators"], json!({}));
+    let summary = service.managed_policy_summary();
+    assert_eq!(
+        summary.as_ref().unwrap()["organization"],
+        json!("Example Corp")
+    );
+    assert!(
+        crate::policy::managed_providers::disallowed_driver_reason(summary.as_ref(), "codex")
+            .is_some()
+    );
+    assert!(
+        crate::policy::managed_providers::disallowed_driver_reason(summary.as_ref(), "claudeAgent")
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn refuses_writes_a_managed_policy_locks_or_does_not_allow() {
+    let (_, service) = service_with_policy(&json!({}), managed_policy());
+    let locked = Update {
+        patch: json!({ "storageCleanup": { "logsAfterDays": 9 } })
+            .as_object()
+            .unwrap()
+            .clone(),
+        instance_mutation: None,
+    };
+    let locked = service.update(locked).await.unwrap_err();
+    assert_eq!(locked.operation, "write-managed-setting");
+
+    let disallowed = Update {
+        patch:
+            json!({ "providerInstances": { "my-codex": { "driver": "codex", "enabled": true } } })
+                .as_object()
+                .unwrap()
+                .clone(),
+        instance_mutation: None,
+    };
+    let disallowed = service.update(disallowed).await.unwrap_err();
+    assert_eq!(disallowed.operation, "use-disallowed-provider");
+    assert_eq!(disallowed.provider_instance_id.as_deref(), Some("my-codex"));
+
+    let allowed = Update {
+        patch: json!({ "enableProviderUpdateChecks": false })
+            .as_object()
+            .unwrap()
+            .clone(),
+        instance_mutation: None,
+    };
+    let saved = service.update(allowed).await.unwrap();
+    assert_eq!(saved["enableProviderUpdateChecks"], json!(false));
+}
