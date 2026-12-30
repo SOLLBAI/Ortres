@@ -128,6 +128,15 @@ fn refuses_when_the_disk_has_too_little_space_and_changes_nothing() {
     );
 }
 
+/// The takeover of the tables asks the same before its backup.
+#[test]
+fn asks_the_disk_how_much_is_free() {
+    let home = tempfile::tempdir().unwrap();
+    ensure_free_space(home.path(), 1).unwrap();
+    let error = ensure_free_space(home.path(), u64::MAX).unwrap_err();
+    assert!(error.to_string().contains("not enough free space"));
+}
+
 #[test]
 fn removes_an_unfinished_copy_and_starts_again() {
     let home = tempfile::tempdir().unwrap();

@@ -20,7 +20,7 @@ use std::time::Duration;
 use futures::StreamExt as _;
 use futures::stream::BoxStream;
 use ortres_shared::symlink::resolve_symlink_target;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::time::Instant;
 
@@ -189,7 +189,7 @@ impl Owner {
         let written = secrets::apply(&*self.home, &changes, || true).map_err(not_applied)?;
         let saved = view::in_force_with_policy(&next, &*self.home, self.policy.as_deref())
             .and_then(|settings| {
-                write(&*self.home, &next)?;
+                write(&*self.home, &next, &loaded.unknown)?;
                 Ok(Arc::new(settings))
             });
         let settings = match saved {
@@ -231,9 +231,14 @@ impl Owner {
     }
 }
 
-fn write(home: &dyn Home, settings: &Value) -> Result<(), SettingsError> {
+fn write(
+    home: &dyn Home,
+    settings: &Value,
+    unknown: &Map<String, Value>,
+) -> Result<(), SettingsError> {
     let failed = |cause: String| SettingsError::new("write-file", cause);
-    let text = file_text(settings).ok_or_else(|| failed("the settings do not encode".into()))?;
+    let text =
+        file_text(settings, unknown).ok_or_else(|| failed("the settings do not encode".into()))?;
     home.write_file(&text)
         .map_err(|error| failed(error.to_string()))
 }
