@@ -197,6 +197,7 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
     path.join(resourcesDir, "ortresd", ORTRESD_POLICY_FILE),
     '{"defaultOn":false,"forceOff":false}\n',
   );
+  yield* writeJsHelperFixture(resourcesDir);
   const appExecutableName = "t3code.exe";
   yield* fs.writeFileString(path.join(packagedAppDir, appExecutableName), "electron");
   yield* fs.writeFileString(path.join(packagedAppDir, "chrome_crashpad_handler.exe"), "crashpad");
@@ -242,6 +243,17 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
   } as const;
 });
 
+const writeJsHelperFixture = Effect.fn("test.writeJsHelperFixture")(function* (
+  resourcesDir: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const sdkDir = path.join(resourcesDir, "ortresd/node_modules/@cursor/sdk");
+  yield* fs.makeDirectory(sdkDir, { recursive: true });
+  yield* fs.writeFileString(path.join(sdkDir, "package.json"), "{}\n");
+  yield* fs.writeFileString(path.join(resourcesDir, "ortresd/ortres-js-helper.mjs"), "");
+});
+
 const makePackagedAppFixture = Effect.fn("test.makePackagedAppFixture")(function* (input: {
   readonly serverEntrySource?: string;
   readonly resourcesPath?: string;
@@ -276,6 +288,7 @@ const makePackagedAppFixture = Effect.fn("test.makePackagedAppFixture")(function
       path.join(resourcesDir, "ortresd", ORTRESD_POLICY_FILE),
       '{"defaultOn":false,"forceOff":false}\n',
     );
+    yield* writeJsHelperFixture(resourcesDir);
   }
   return { stageDistDir, resourcesDir } as const;
 });
@@ -1299,6 +1312,14 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           { from: "apps/desktop/prod-resources/ortresd", to: "ortresd" },
           platform,
         );
+        assert.deepInclude(
+          extraResources,
+          {
+            from: "apps/desktop/prod-resources/ortresd/node_modules",
+            to: "ortresd/node_modules",
+          },
+          platform,
+        );
       }
 
       // extraResources never enter app.asar; the exclusions keep the copy that
@@ -1981,6 +2002,8 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
             "ortresd/ortresd is missing",
             `ortresd/${ORTRESD_VERSION_FILE} is missing`,
             `ortresd/${ORTRESD_POLICY_FILE} is missing`,
+            "ortresd/ortres-js-helper.mjs is missing",
+            "ortresd/node_modules/@cursor/sdk/package.json is missing",
           ]);
 
           const linux = yield* makePackagedAppFixture({

@@ -23,6 +23,7 @@ use ortres_provider::provider_acp_registry::server_probe::acp_registry_probe_res
 };
 use ortres_provider::provider_core::server_driver_snapshot::DriverSnapshotServices;
 use ortres_provider::provider_core::server_provider_continuation_requests;
+use ortres_provider::provider_cursor::server_driver::CursorSessions;
 use ortres_provider::provider_noname::server_api::{
     NoNameChatInput, NoNameEvent, NoNameHealth, NoNameModels, NoNameRequestError,
 };
@@ -189,6 +190,30 @@ impl NoNameClient for Server {
 
 /// NoName's driver, and whether its server is up.
 pub(crate) fn no_name(fixture: &Fixture) -> (Arc<dyn AnyProviderDriver>, Arc<AtomicBool>) {
+    let (env, up) = no_name_env(fixture);
+    (Arc::new(no_name_driver(&env)), up)
+}
+
+/// NoName's driver, whose instances answer as Cursor's do.
+pub(crate) fn no_name_with(
+    fixture: &Fixture,
+    sessions: CursorSessions,
+) -> Arc<dyn AnyProviderDriver> {
+    let mut driver = no_name_driver(&no_name_env(fixture).0);
+    let create = driver.create;
+    driver.create = Box::new(move |input, scope| {
+        let (created, sessions) = (create(input, scope), sessions.clone());
+        async move {
+            let mut created = created.await?;
+            created.sessions.cursor = Some(sessions);
+            Ok(created)
+        }
+        .boxed()
+    });
+    Arc::new(driver)
+}
+
+fn no_name_env(fixture: &Fixture) -> (NoNameDriverEnv, Arc<AtomicBool>) {
     let env = fixture.env();
     let up = Arc::new(AtomicBool::new(true));
     let server = Arc::clone(&up);
@@ -197,7 +222,7 @@ pub(crate) fn no_name(fixture: &Fixture) -> (Arc<dyn AnyProviderDriver>, Arc<Ato
         snapshot: env.snapshot,
         make_no_name_client: Arc::new(move |_| Arc::new(Server(Arc::clone(&server)))),
     };
-    (Arc::new(no_name_driver(&env)), up)
+    (env, up)
 }
 
 pub(crate) async fn registry(

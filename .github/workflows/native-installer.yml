@@ -138,6 +138,11 @@ jobs:
           cp native/resource-monitor/target/release/t3-resource-monitor.exe "$RUNNER_TEMP/resource-monitor/win32-x64/"
           cp native/sqlite-worker/target/release/ortres_sqlite_worker.dll "$RUNNER_TEMP/sqlite-worker/win32-x64/ortres_sqlite_worker.node"
 
+      - name: Build the JavaScript helper of ortresd
+        if: ${{ inputs.without_node }}
+        shell: bash
+        run: node apps/server/scripts/build-js-helper.ts --out "$RUNNER_TEMP/helpers/js-helper" --sdk-platform win32-x64
+
       - name: Pack the server
         if: ${{ !inputs.without_node }}
         shell: pwsh

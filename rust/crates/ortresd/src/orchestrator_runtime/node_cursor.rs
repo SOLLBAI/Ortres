@@ -1,12 +1,14 @@
 //! Cursor for the threads ortresd runs. Its SDK is JavaScript, so one Node process hosts it for
 //! all sessions (`CursorAgentSdkWorker.ts`), and Node keeps the sign-in and the model catalog.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use futures::FutureExt as _;
-use futures::future::join_all;
+use futures::future::{BoxFuture, join_all};
 use ortres_provider::cursor_models::CursorSdkModel;
+use ortres_provider::provider_acp::server_native_logging::NativeEventWrite;
 use ortres_provider::provider_core::server_driver::ProviderDriverCreateInput;
 use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2;
 use ortres_provider::provider_cursor::server_adapter::cursor_projection_target::{
@@ -24,7 +26,9 @@ use ortres_provider::provider_cursor::server_cursor_agent_sdk_process_runner::{
     CursorAgentSdkProcessRunner, CursorAgentSdkProcessRunnerOptions, CursorSdkWorkerLaunch,
     RegisterProcess, make_cursor_agent_sdk_process_runner,
 };
-use serde::Deserialize;
+use ortres_provider::server_acp_session_runtime::spawn::AcpProcessWatch;
+use ortres_shared::agent_scope::AgentScopeShape;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::node_drivers::NodeDriversInput;
@@ -35,12 +39,15 @@ const CURSOR_KEY: &str = "orchestrationCursorKey";
 const SDK_WORKER: &str = "orchestrationSdkWorker";
 const TIMEOUT: Duration = Duration::from_secs(10);
 
-/// How Node starts itself as the host of a provider's SDK.
-#[derive(Deserialize)]
+/// How to start Node as the host of a provider's SDK.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SdkWorker {
     pub command: String,
     pub args: Vec<String>,
 }
+
+pub type ResolveSdkWorker =
+    Arc<dyn Fn() -> BoxFuture<'static, Result<SdkWorker, String>> + Send + Sync>;
 
 pub async fn sdk_worker(node: &NodeCalls, worker: &str) -> Result<SdkWorker, String> {
     let answer = node.call(SDK_WORKER, json!({ "worker": worker }), TIMEOUT);
@@ -69,15 +76,34 @@ pub type CursorRunner = Arc<dyn CursorAgentSdkRunner>;
 
 /// The one for all instances: they share its worker.
 pub fn make_runner(input: &NodeDriversInput) -> CursorRunner {
-    let process = &input.process;
-    let register: Option<RegisterProcess> = process.watch.clone().map(|watch| {
+    let (node, process) = (Arc::clone(&input.node), &input.process);
+    runner_over(
+        Arc::new(move || {
+            let node = Arc::clone(&node);
+            async move { sdk_worker(&node, "cursor").await }.boxed()
+        }),
+        Arc::clone(&process.agent_scope),
+        process.watch.clone(),
+        process.environment.clone(),
+        input.acp.native_events.clone(),
+    )
+}
+
+/// Starts the worker with its first session, and ends it with the last.
+pub fn runner_over(
+    resolve: ResolveSdkWorker,
+    agent_scope: Arc<dyn AgentScopeShape>,
+    watch: Option<AcpProcessWatch>,
+    environment: HashMap<String, String>,
+    native_events: Option<NativeEventWrite>,
+) -> CursorRunner {
+    let register: Option<RegisterProcess> = watch.map(|watch| {
         Arc::new(move |pid| {
             let watched = watch(pid);
             Ok(Box::new(move || drop(watched)) as Box<dyn FnOnce() + Send>)
         }) as RegisterProcess
     });
-    let node = Arc::clone(&input.node);
-    let events = input.acp.native_events.clone().map(|write| {
+    let events = native_events.map(|write| {
         Arc::new(move |event, thread_id| {
             let written = write(event, thread_id);
             async move { written.await.map_err(|error| error.to_string()) }.boxed()
@@ -85,9 +111,9 @@ pub fn make_runner(input: &NodeDriversInput) -> CursorRunner {
     });
     let options = CursorAgentSdkProcessRunnerOptions {
         resolve_launch: Arc::new(move || {
-            let (node, register_process) = (Arc::clone(&node), register.clone());
+            let (worker, register_process) = (resolve(), register.clone());
             async move {
-                let worker = sdk_worker(&node, "cursor").await.map_err(Value::String)?;
+                let worker = worker.await.map_err(Value::String)?;
                 Ok(CursorSdkWorkerLaunch {
                     command: worker.command,
                     args: worker.args,
@@ -106,11 +132,7 @@ pub fn make_runner(input: &NodeDriversInput) -> CursorRunner {
         }),
         on_worker_terminated: None,
     };
-    let runner = make_cursor_agent_sdk_process_runner(
-        options,
-        Arc::clone(&process.agent_scope),
-        process.environment.clone(),
-    );
+    let runner = make_cursor_agent_sdk_process_runner(options, agent_scope, environment);
     let mut runners = RUNNERS.lock().unwrap_or_else(PoisonError::into_inner);
     runners.retain(|runner| runner.strong_count() > 0);
     runners.push(Arc::downgrade(&runner));

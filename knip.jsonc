@@ -88,6 +88,9 @@
         "src/bin.ts!",
         "src/claude-history-worker.ts!",
         "src/process-launcher.ts!",
+        // Built and started by scripts/build-js-helper.ts.
+        "src/jsHelper.ts!",
+        "scripts/build-js-helper.ts",
         "scripts/cli.ts",
         "scripts/export-rust-mcp-tools.ts",
         "scripts/probe-claude-fork-local-rollback-replay.ts",

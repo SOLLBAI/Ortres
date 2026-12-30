@@ -1,7 +1,7 @@
 //! The Cursor sign-in, whose credential this process alone saves and clears.
 //!
-//! Only the JavaScript SDK can sign in with Cursor, so Node runs that one call (`CursorLogin`) and
-//! hands over what it got. Node still reads the saved credential for its sessions. The credential
+//! Beside Node its JavaScript SDK signs in: Node runs that one call (`CursorLogin`) and hands over
+//! what it got. Node still reads the saved credential for its sessions. The credential
 //! and the sign-in address pass through: never log a payload.
 
 use std::sync::Arc;

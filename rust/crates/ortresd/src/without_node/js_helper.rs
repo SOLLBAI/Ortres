@@ -1,0 +1,202 @@
+//! The Node of the user's own, for the two SDKs that are JavaScript. It runs
+//! `ortres-js-helper.mjs` (apps/server/src/jsHelper.ts) while a session, a text or a status check
+//! of Cursor or Muse needs it.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::SystemTime;
+
+use futures::FutureExt as _;
+use ortres_provider::provider_core::server_snapshot_probe::ProbeCommands;
+use ortres_provider::provider_cursor::server_adapter::CURSOR_DRIVER_KIND;
+use ortres_provider::provider_muse::server_adapter::MUSE_PROVIDER;
+use ortres_provider::server_status::is_command_missing_error;
+
+use crate::orchestrator_runtime::node_cursor::{ResolveSdkWorker, SdkWorker};
+use crate::provider::session_members::MissingNode;
+
+const FILE: &str = "ortres-js-helper.mjs";
+/// `engines` of `@cursor/sdk`, which needs the newer one of the two.
+const MINIMUM: (u32, u32) = (22, 13);
+/// The program behind a shim too. No spaces or quotes: a shim on Windows runs in a shell.
+const WHICH_NODE: &str = "JSON.stringify([process.version,process.execPath])";
+/// Less than the threads wait for the answer.
+const TIMEOUT_MS: u64 = 8_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sdk {
+    Cursor,
+    Muse,
+}
+
+impl Sdk {
+    /// Of the driver, which is also what the helper calls it.
+    pub fn named(name: &str) -> Option<Self> {
+        [Self::Cursor, Self::Muse]
+            .into_iter()
+            .find(|sdk| sdk.argument() == name)
+    }
+
+    fn argument(self) -> &'static str {
+        match self {
+            Self::Cursor => CURSOR_DRIVER_KIND,
+            Self::Muse => MUSE_PROVIDER,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Cursor => "Cursor",
+            Self::Muse => "Muse Code",
+        }
+    }
+}
+
+#[derive(Clone)]
+struct FoundNode {
+    path: String,
+    /// Another Node can take its place, or none.
+    modified: SystemTime,
+}
+
+fn modified(path: &str) -> Option<SystemTime> {
+    std::fs::metadata(path).ok()?.modified().ok()
+}
+
+fn is_new_enough(version: &str) -> bool {
+    let mut parts = version.trim_start_matches('v').split('.');
+    let mut part = || parts.next().and_then(|part| part.parse().ok());
+    part()
+        .zip(part())
+        .is_some_and(|version: (u32, u32)| version >= MINIMUM)
+}
+
+/// Where the packages put the helper: beside this program.
+fn installed_helper() -> PathBuf {
+    let program = std::env::current_exe().ok();
+    let folder = program.as_deref().and_then(Path::parent);
+    folder.map_or_else(|| FILE.into(), |folder| folder.join(FILE))
+}
+
+pub struct JsHelper {
+    file: PathBuf,
+    /// What the providers start from, as it is now.
+    environment: Arc<Mutex<HashMap<String, String>>>,
+    commands: ProbeCommands,
+    found: Mutex<Option<FoundNode>>,
+}
+
+impl JsHelper {
+    /// `ORTRES_JS_HELPER_PATH` names the helper of a build that is not installed.
+    pub fn new(environment: Arc<Mutex<HashMap<String, String>>>, commands: ProbeCommands) -> Self {
+        let named = std::env::var_os("ORTRES_JS_HELPER_PATH").filter(|path| !path.is_empty());
+        let file = named.map_or_else(installed_helper, PathBuf::from);
+        Self::with_file(file, environment, commands)
+    }
+
+    fn with_file(
+        file: PathBuf,
+        environment: Arc<Mutex<HashMap<String, String>>>,
+        commands: ProbeCommands,
+    ) -> Self {
+        Self {
+            file,
+            environment,
+            commands,
+            found: Mutex::default(),
+        }
+    }
+
+    /// How to start the host of `sdk`, or in words why this computer cannot.
+    pub async fn worker(&self, sdk: Sdk) -> Result<SdkWorker, String> {
+        let node = self.node(sdk).await?;
+        if !self.file.is_file() {
+            return Err(format!(
+                "This installation of Ortres lacks {FILE}, which runs {}. Install Ortres again.",
+                sdk.label()
+            ));
+        }
+        Ok(SdkWorker {
+            command: node,
+            args: vec![
+                self.file.to_string_lossy().into_owned(),
+                sdk.argument().to_owned(),
+            ],
+        })
+    }
+
+    pub fn resolver(self: &Arc<Self>, sdk: Sdk) -> ResolveSdkWorker {
+        let helper = Arc::clone(self);
+        Arc::new(move || {
+            let helper = Arc::clone(&helper);
+            async move { helper.worker(sdk).await }.boxed()
+        })
+    }
+
+    pub fn missing_node(self: &Arc<Self>, sdk: Sdk) -> MissingNode {
+        let helper = Arc::clone(self);
+        Arc::new(move || {
+            let helper = Arc::clone(&helper);
+            async move { helper.worker(sdk).await.err() }.boxed()
+        })
+    }
+
+    async fn node(&self, sdk: Sdk) -> Result<String, String> {
+        let label = sdk.label();
+        let (major, minor) = MINIMUM;
+        let found = self
+            .found
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(found) = found
+            && modified(&found.path) == Some(found.modified)
+        {
+            return Ok(found.path);
+        }
+        let environment = self.environment.lock();
+        let environment = environment.unwrap_or_else(PoisonError::into_inner).clone();
+        let answer = self
+            .commands
+            .run("node", &["-p", WHICH_NODE], &environment, None, TIMEOUT_MS)
+            .await;
+        if let Some(Err(error)) = &answer
+            && is_command_missing_error(error)
+        {
+            return Err(format!(
+                "{label} runs in Node.js, and node is not on PATH. Install Node.js {major}.{minor} or newer, then retry."
+            ));
+        }
+        let answer = answer.and_then(Result::ok);
+        let told = answer.and_then(|answer| {
+            // A shim can say something of its own first.
+            let last = answer
+                .stdout
+                .lines()
+                .rfind(|line| !line.trim().is_empty())?;
+            serde_json::from_str::<(String, String)>(last).ok()
+        });
+        let Some((version, path)) = told else {
+            return Err(format!(
+                "{label} runs in Node.js, and the node on PATH does not start. Install Node.js {major}.{minor} or newer, then retry."
+            ));
+        };
+        if !is_new_enough(&version) {
+            return Err(format!(
+                "{label} needs Node.js {major}.{minor} or newer, and node on PATH is {version}. Update Node.js, then retry."
+            ));
+        }
+        if let Some(modified) = modified(&path) {
+            *self.found.lock().unwrap_or_else(PoisonError::into_inner) = Some(FoundNode {
+                path: path.clone(),
+                modified,
+            });
+        }
+        Ok(path)
+    }
+}
+
+#[cfg(test)]
+#[path = "js_helper_tests.rs"]
+pub(super) mod tests;

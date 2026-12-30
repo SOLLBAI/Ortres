@@ -1,6 +1,7 @@
 use ortres_shared::agent_scope::AgentScope;
 use pretty_assertions::assert_eq;
 
+use super::super::node_cursor::SdkWorker;
 use super::*;
 
 /// Speaks the lines of `MuseSdkWorker.ts`: a command's method says what happens.
@@ -42,7 +43,7 @@ lines.on("close", () => process.exit(0));
 
 fn workers() -> Arc<MuseWorkers> {
     MuseWorkers::new(
-        Box::new(|| {
+        Arc::new(|| {
             let launch = SdkWorker {
                 command: "node".to_owned(),
                 args: vec!["-e".to_owned(), WORKER.to_owned()],

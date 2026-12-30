@@ -1,6 +1,6 @@
-//! A provider's program that npm installed can be a script, which needs a Node of the user's own.
-//! Without one it ends before it says anything of use, so the status, the threads and the generated
-//! texts say it here.
+//! A provider's program that npm installed can be a script, which needs a Node of the user's own, as
+//! the SDKs of Cursor and Muse do. Without one it ends before it says anything of use, so the
+//! status, the threads and the generated texts say it here.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -13,9 +13,11 @@ use ortres_provider::provider_core::server_instance_environment::merge_provider_
 use ortres_provider::provider_core::server_text_generation_operations::{
     ProviderTextGeneration, Request, Runner,
 };
+use ortres_provider::provider_muse::server_adapter::MUSE_PROVIDER;
 use ortres_shared::host_process;
 use serde_json::{Value, json};
 
+use super::js_helper::{JsHelper, Sdk};
 use crate::provider::built_in_drivers::BuiltInDriverMembers;
 use crate::provider::errors::ProviderDriverError;
 use crate::provider::provider_instance_registry::{
@@ -30,6 +32,7 @@ pub fn saying_what_needs_node(
     drivers: Vec<Arc<dyn AnyProviderDriver>>,
     environment: HashMap<String, String>,
     home: &str,
+    js_helper: &Arc<JsHelper>,
 ) -> Vec<Arc<dyn AnyProviderDriver>> {
     let environment = Arc::new(environment);
     let saying = drivers.into_iter().map(|driver| {
@@ -37,6 +40,7 @@ pub fn saying_what_needs_node(
             driver,
             environment: Arc::clone(&environment),
             home: home.to_owned(),
+            js_helper: Arc::clone(js_helper),
         }) as Arc<dyn AnyProviderDriver>
     });
     saying.collect()
@@ -46,11 +50,19 @@ struct SaysWhatNeedsNode {
     driver: Arc<dyn AnyProviderDriver>,
     environment: Arc<HashMap<String, String>>,
     home: String,
+    js_helper: Arc<JsHelper>,
 }
 
 impl SaysWhatNeedsNode {
+    fn sdk(&self) -> Option<Sdk> {
+        Sdk::named(self.driver.driver_kind())
+    }
+
     /// `None` for an instance that starts no program of the user's.
     fn missing_node(&self, input: &ProviderDriverCreateInput) -> Option<MissingNode> {
+        if let Some(sdk) = self.sdk() {
+            return Some(self.js_helper.missing_node(sdk));
+        }
         let config = |field: &str| input.config[field].as_str().unwrap_or_default();
         let program = config("binaryPath").to_owned();
         if program.is_empty() || config("setupMode") == "managed" || !config("serverUrl").is_empty()
@@ -115,6 +127,10 @@ impl AnyProviderDriver for SaysWhatNeedsNode {
                 members.sessions.missing_node = Some(Arc::clone(&missing));
                 members.text_generation = explained_texts(&members.text_generation, &missing);
             }
+            // The status of Cursor comes from its web API, without Node.
+            if self.sdk() == Some(Sdk::Cursor) {
+                return Ok(instance);
+            }
             instance.snapshot = explained_snapshots(instance.snapshot, &missing);
             if let Some(read) = instance.snapshot_for_cwd {
                 instance.snapshot_for_cwd = Some(Arc::new(move |cwd: &str| {
@@ -153,7 +169,10 @@ fn explained_texts(
 
 /// A failed status with the reason, where a missing Node is the reason.
 async fn explained(mut snapshot: ServerProvider, missing: MissingNode) -> ServerProvider {
+    // Where Muse is missing too, its own status says what to install first.
+    let is_there = snapshot["driver"] != MUSE_PROVIDER || snapshot["installed"] == true;
     if snapshot["status"] == "error"
+        && is_there
         && let Some(refusal) = missing().await
     {
         snapshot["installed"] = json!(true);

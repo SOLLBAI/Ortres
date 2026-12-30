@@ -11,6 +11,7 @@ mod acp_registry_catalog;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod client_surface_tests;
+mod cursor_login;
 pub mod database_repair;
 mod desktop;
 pub(crate) mod facts;
@@ -18,6 +19,7 @@ pub mod feeds;
 pub(crate) mod first_start;
 mod identity_seed;
 pub mod inference_access;
+mod js_helper;
 mod keybindings;
 mod leases;
 pub(crate) mod legacy_home;
@@ -43,7 +45,6 @@ mod session_instances;
 pub(crate) mod settings;
 mod sign_in;
 mod startup_progress;
-mod switched_off_drivers;
 mod tailscale_serve;
 mod thread_answers;
 mod thread_credentials;
