@@ -1,5 +1,5 @@
-# Builds the Windows installer of the native app (ortresd, the Rust app and, until ortresd needs it
-# no longer, the Node server; no Electron) and tries it on the runner. Started by hand:
+# Builds the Windows installer of the native app (ortresd and the Rust app; no Electron) and tries it
+# on the runner. Started by hand:
 #   gh workflow run native-installer.yml --ref <branch> -f version=0.0.1-test.1
 # The result is an artifact of the run. Nothing is signed, tagged, released or published, and the
 # build has no update feed.
@@ -12,16 +12,12 @@ on:
         description: Version in the installer, for example 0.0.1-test.1
         type: string
         default: 0.0.1-test.1
-      without_node:
-        description: Leave the Node server out, so that ortresd runs alone
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: native-installer-${{ github.ref }}-${{ inputs.without_node }}
+  group: native-installer-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -29,6 +25,8 @@ jobs:
     name: Rust programs
     runs-on: windows-latest
     timeout-minutes: 90
+    env:
+      VERSION: ${{ inputs.version }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -55,8 +53,17 @@ jobs:
           cargo test --locked -p ortres-desktop --lib -- update:: local_server:: instance:: options:: tray:: i18n::
           cargo test --locked -p ortres-desktop --test launcher --test local_server
 
+      # ortresd compiles in the version of apps/server/package.json.
+      - name: Align package versions to the installer's version
+        shell: bash
+        run: node .github/scripts/set-release-version.cjs "$VERSION"
+
+      # A test version builds faster, and somewhat larger, than a release.
       - name: Build
         working-directory: rust
+        env:
+          CARGO_PROFILE_RELEASE_LTO: ${{ contains(inputs.version, '-test.') && 'off' || 'thin' }}
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ contains(inputs.version, '-test.') && '16' || '1' }}
         run: cargo build --locked --release -p ortresd -p ortres-desktop
 
       - name: Upload
@@ -103,12 +110,12 @@ jobs:
         with:
           toolchain: stable
 
-      - name: Build the server
-        run: vp run --filter ortres build
+      - name: Align package versions to the installer's version
+        shell: bash
+        run: node .github/scripts/set-release-version.cjs "$VERSION"
 
-      - name: Build the server's executable
-        if: ${{ !inputs.without_node }}
-        run: node apps/server/scripts/cli.ts build-exe --verbose
+      - name: Build the web app
+        run: vp run --filter @ortres/web build
 
       - name: Build the native helpers
         shell: bash
@@ -116,44 +123,15 @@ jobs:
           set -euo pipefail
           cargo build --locked --release --manifest-path native/agent-host/Cargo.toml
           cargo build --locked --release --manifest-path native/acp-mcp-bridge/Cargo.toml
+          cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml
           mkdir -p "$RUNNER_TEMP/helpers"
-          cp native/agent-host/target/release/m3-agent-host.exe native/acp-mcp-bridge/target/release/t3-acp-mcp-bridge.exe "$RUNNER_TEMP/helpers/"
-
-      - name: Build the resource monitor for ortresd
-        if: ${{ inputs.without_node }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml
-          cp native/resource-monitor/target/release/t3-resource-monitor.exe "$RUNNER_TEMP/helpers/"
-
-      - name: Build the server's native helpers
-        if: ${{ !inputs.without_node }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml
-          cargo build --locked --release --manifest-path native/sqlite-worker/Cargo.toml
-          mkdir -p "$RUNNER_TEMP/resource-monitor/win32-x64" "$RUNNER_TEMP/sqlite-worker/win32-x64"
-          cp native/resource-monitor/target/release/t3-resource-monitor.exe "$RUNNER_TEMP/resource-monitor/win32-x64/"
-          cp native/sqlite-worker/target/release/ortres_sqlite_worker.dll "$RUNNER_TEMP/sqlite-worker/win32-x64/ortres_sqlite_worker.node"
+          cp native/agent-host/target/release/m3-agent-host.exe \
+            native/acp-mcp-bridge/target/release/t3-acp-mcp-bridge.exe \
+            native/resource-monitor/target/release/t3-resource-monitor.exe "$RUNNER_TEMP/helpers/"
 
       - name: Build the JavaScript helper of ortresd
-        if: ${{ inputs.without_node }}
         shell: bash
         run: node apps/server/scripts/build-js-helper.ts --out "$RUNNER_TEMP/helpers/js-helper" --sdk-platform win32-x64 --speech-platform win32-x64
-
-      - name: Pack the server
-        if: ${{ !inputs.without_node }}
-        shell: pwsh
-        run: |
-          node scripts/build-cli-archive.ts --platform win --arch x64 --version $env:VERSION `
-            --resource-monitor-dir "$env:RUNNER_TEMP/resource-monitor" `
-            --sqlite-worker-dir "$env:RUNNER_TEMP/sqlite-worker" --output-dir release-cli
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          New-Item -ItemType Directory "$env:RUNNER_TEMP/server" | Out-Null
-          & "$env:SystemRoot\System32\tar.exe" -xf "release-cli/t3-$env:VERSION-win32-x64.zip" -C "$env:RUNNER_TEMP/server"
-          exit $LASTEXITCODE
 
       - name: Download the Rust programs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -162,20 +140,16 @@ jobs:
           path: ${{ runner.temp }}/rust
 
       - name: Build the installer
-        env:
-          SERVER: >-
-            ${{ inputs.without_node && '--web-app-dir=apps/server/dist/client' ||
-            format('--server-dir={0}/server/t3-{1}-win32-x64', runner.temp, inputs.version) }}
         shell: pwsh
         run: >-
           node scripts/build-native-installer.ts --build-version $env:VERSION --arch x64
           --desktop-dir "$env:RUNNER_TEMP/rust" --ortresd "$env:RUNNER_TEMP/rust/ortresd.exe"
-          "$env:SERVER" --helpers-dir "$env:RUNNER_TEMP/helpers"
+          --web-app-dir apps/web/dist --helpers-dir "$env:RUNNER_TEMP/helpers"
 
       - name: Upload the installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: native-installer-${{ inputs.version }}${{ inputs.without_node && '-without-node' || '' }}
+          name: native-installer-${{ inputs.version }}
           path: release/native/*.exe
           if-no-files-found: error
           compression-level: 0

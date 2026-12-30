@@ -36,6 +36,7 @@ process.stdin.on("data", (data) => {
     });
   });
   server.listen(0, "127.0.0.1", () => {
+    say({ event: "progress", message: "Starting" });
     if (withoutNode) say({ event: "ready", address: "http://127.0.0.1:" + server.address().port });
   });
 }).on("end", () => process.exit(mode === "refuses" ? 0 : 7));

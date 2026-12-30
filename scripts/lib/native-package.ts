@@ -23,26 +23,18 @@ export interface NativeInputs {
   /** Holds the two programs of the crate `ortres-desktop`. */
   readonly desktopDir: string;
   readonly ortresd: string;
-  /**
-   * The unpacked archive of scripts/build-cli-archive.ts: the Node server with its runtime. A
-   * package without Node takes only the built web app, which the archive has in `client`.
-   */
-  readonly serverDir: string | { readonly webApp: string };
-  /** Holds what `cargo build` made of native/agent-host and native/acp-mcp-bridge, and
-   * for a package without Node of native/resource-monitor and, in `js-helper`, what
-   * apps/server/scripts/build-js-helper.ts wrote. */
+  /** The built web app. */
+  readonly webAppDir: string;
+  /** Holds what `cargo build` made of native/agent-host, native/acp-mcp-bridge and
+   * native/resource-monitor and, in `js-helper`, what apps/server/scripts/build-js-helper.ts wrote. */
   readonly helpersDir: string;
 }
-
-const NODE_SERVER = "server/t3.exe";
 
 interface NativePart {
   readonly to: string;
   readonly from: (inputs: NativeInputs) => string;
   /** The program that shows the part is there and for the right machine. */
   readonly program: string;
-  /** The Node server has its own. */
-  readonly onlyWithoutNode?: true;
 }
 
 export const NATIVE_PARTS: ReadonlyArray<NativePart> = [
@@ -57,8 +49,7 @@ export const NATIVE_PARTS: ReadonlyArray<NativePart> = [
     program: "ortres-launcher.exe",
   },
   { to: "ortresd/ortresd.exe", from: ({ ortresd }) => ortresd, program: "ortresd/ortresd.exe" },
-  // ortresd finds these two beside its own folder; the app names them to the Node server
-  // (rust/crates/ortres-desktop/src/local_server/keeper.rs).
+  // ortresd finds the helpers beside its own folder.
   {
     to: "agent-host/m3-agent-host.exe",
     from: ({ helpersDir }) => NodePath.join(helpersDir, "m3-agent-host.exe"),
@@ -73,29 +64,14 @@ export const NATIVE_PARTS: ReadonlyArray<NativePart> = [
     to: "resource-monitor/t3-resource-monitor.exe",
     from: ({ helpersDir }) => NodePath.join(helpersDir, "t3-resource-monitor.exe"),
     program: "resource-monitor/t3-resource-monitor.exe",
-    onlyWithoutNode: true,
-  },
-  // The Node server, for what ortresd does not do yet. A package without Node leaves it out.
-  {
-    to: "server",
-    from: ({ serverDir }) => (typeof serverDir === "string" ? serverDir : serverDir.webApp),
-    program: NODE_SERVER,
   },
 ];
 
-/** The app gives it to ortresd when no Node server is there to serve it (keeper.rs). */
+/** Where the app finds the web app that ortresd serves (keeper.rs). */
 const WEB_APP = "server/client";
 
-/**
- * Files the server's archive brings along that no program here would miss before a user does. The
- * Cursor SDK has no build for Windows on ARM.
- */
-const SERVER_FILES: Readonly<Record<NativeArch, ReadonlyArray<string>>> = {
-  x64: ["server/node_modules/@cursor/sdk-win32-x64/package.json"],
-  arm64: [],
-};
-
-/** ortresd starts it for Cursor, Muse Code and speech when no Node server is there to do it. */
+/** ortresd starts it for Cursor, Muse Code and speech. Neither Cursor nor speech has a build
+ * for Windows on ARM. */
 const JS_HELPER_FILES: Readonly<Record<NativeArch, ReadonlyArray<string>>> = {
   x64: [
     "ortresd/ortres-js-helper.mjs",
@@ -118,8 +94,6 @@ export interface NativePackage {
   readonly version: string;
   readonly arch: NativeArch;
   readonly updates: UpdateSource | null;
-  /** Without the Node server; the app then runs ortresd alone. */
-  readonly withoutNode?: true;
 }
 
 interface PackagedFile {
@@ -197,22 +171,14 @@ export function stagePackage(input: {
   readonly ortresdVersion: string;
 }): void {
   const { folder } = input;
-  const withoutNode = typeof input.inputs.serverDir !== "string";
-  if (withoutNode !== (input.package.withoutNode === true)) {
-    throw new Error("The package has to say whether the Node server is in it.");
-  }
   if (!isNativeVersion(input.package.version)) {
     throw new Error(`${input.package.version} is not a version such as 1.2.3 or 1.2.3-beta.1.`);
   }
-  const parts = NATIVE_PARTS.filter((part) => withoutNode || !part.onlyWithoutNode).map((part) => ({
-    ...part,
-    to: withoutNode && part.program === NODE_SERVER ? WEB_APP : part.to,
-    source: part.from(input.inputs),
-  }));
-  const sources = parts.map(({ source, to }) => ({ source, to }));
-  if (withoutNode) {
-    sources.push({ source: NodePath.join(input.inputs.helpersDir, "js-helper"), to: "ortresd" });
-  }
+  const sources = [
+    ...NATIVE_PARTS.map(({ from, to }) => ({ source: from(input.inputs), to })),
+    { source: NodePath.join(input.inputs.helpersDir, "js-helper"), to: "ortresd" },
+    { source: input.inputs.webAppDir, to: WEB_APP },
+  ];
   for (const { source } of sources) {
     if (!NodeFS.existsSync(source))
       throw new Error(`There is nothing at ${source}. Build it first.`);
@@ -299,9 +265,7 @@ export function checkPackage(folder: string): ReadonlyArray<string> {
   if (description === undefined) return problems;
   if (!isNativeVersion(description.version)) problems.push("its version is not valid");
 
-  const { withoutNode = false } = description;
-  for (const { program, onlyWithoutNode = false } of NATIVE_PARTS) {
-    if (withoutNode ? program === NODE_SERVER : onlyWithoutNode) continue;
+  for (const { program } of NATIVE_PARTS) {
     const path = NodePath.join(folder, program);
     const arch = NodeFS.existsSync(path) ? programArch(path) : undefined;
     if (arch !== description.arch) {
@@ -309,15 +273,11 @@ export function checkPackage(folder: string): ReadonlyArray<string> {
     }
   }
   const found = new Set(listFiles(folder));
-  const webApp = `${WEB_APP}/index.html`;
-  const needed = (withoutNode ? JS_HELPER_FILES : SERVER_FILES)[description.arch] ?? [];
-  for (const path of [webApp, ...needed]) {
+  for (const path of [`${WEB_APP}/index.html`, ...(JS_HELPER_FILES[description.arch] ?? [])]) {
     if (!found.has(path)) problems.push(`${path} is missing`);
   }
-  if (withoutNode) {
-    for (const path of found) {
-      if (/(?:^|\/)(?:t3|node)\.exe$/i.test(path)) problems.push(`${path} belongs to Node`);
-    }
+  for (const path of found) {
+    if (/(?:^|\/)(?:t3|node)\.exe$/i.test(path)) problems.push(`${path} belongs to Node`);
   }
   found.delete(FILES_FILE);
   for (const { path, size, sha256 } of listed) {

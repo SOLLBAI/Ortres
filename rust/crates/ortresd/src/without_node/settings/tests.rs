@@ -313,17 +313,23 @@ impl Case {
     }
 }
 
-/// Node drops a key it does not know with its next write. This server keeps it.
-fn with_kept_key(case: &Value, expected: &Value) -> Value {
-    const KEY: &str = "fromLater";
+/// Node drops the keys it does not know with its next write. This server keeps those that are in the
+/// file `before` it writes.
+fn with_kept_keys(before: Option<&str>, expected: &Value) -> Value {
+    const UNKNOWN: [&str; 2] = ["fromLater", "showReasoning"];
+    let read = |text: &str| js_json::parse(text.trim_start_matches('\u{feff}'));
     let mut expected = expected.clone();
-    let given = case["file"].as_str().and_then(js_json::parse);
-    if let Some(kept) = given.as_ref().and_then(|file| file.get(KEY))
-        && let Some(Value::Object(mut file)) =
-            expected["home"]["file"].as_str().and_then(js_json::parse)
-        && !file.contains_key(KEY)
-    {
-        file.insert(KEY.to_owned(), kept.clone());
+    let before = before.and_then(read).unwrap_or_default();
+    let Some(Value::Object(mut file)) = expected["home"]["file"].as_str().and_then(read) else {
+        return expected;
+    };
+    let kept: Vec<_> = UNKNOWN
+        .into_iter()
+        .filter(|key| !file.contains_key(*key))
+        .filter_map(|key| Some((key.to_owned(), before.get(key)?.clone())))
+        .collect();
+    if !kept.is_empty() {
+        file.extend(kept);
         let text = js_json::stringify_pretty(&Value::Object(file)).unwrap();
         expected["home"]["file"] = json!(format!("{text}\n"));
     }
@@ -340,7 +346,9 @@ async fn owns_the_settings_as_node_does() {
         let results = case["results"].as_array().unwrap();
         let mut first = result_of(running.service.get().await);
         first.insert("home".to_owned(), read_home(&running.state_dir));
-        assert_eq!(Value::from(first), plain(&results[0]), "{name}");
+        let expected = with_kept_keys(case["file"].as_str(), &results[0]);
+        assert_eq!(Value::from(first), plain(&expected), "{name}");
+        let mut before = expected["home"]["file"].clone();
 
         let mut changes = running.service.changes();
         let steps = case["steps"].as_array().into_iter().flatten();
@@ -352,8 +360,10 @@ async fn owns_the_settings_as_node_does() {
             });
             result.insert("told".to_owned(), told.into_iter().collect());
             result.insert("home".to_owned(), read_home(&running.state_dir));
-            let expected = plain(&with_kept_key(case, expected));
-            assert_eq!(Value::from(result), expected, "{name}: {step}");
+            let before_step = step.get("outside").unwrap_or(&before);
+            let expected = with_kept_keys(before_step.as_str(), expected);
+            assert_eq!(Value::from(result), plain(&expected), "{name}: {step}");
+            before = expected["home"]["file"].clone();
         }
 
         let writes = std::mem::take(&mut running.log.lock().unwrap().writes);

@@ -184,6 +184,41 @@ async fn keeps_the_newest_account_report_across_late_reports_and_refresh() {
     assert_eq!(refreshed["auth"]["label"], "tier-2");
 }
 
+/// Sessions that the server starts itself report through the snapshot.
+#[tokio::test]
+async fn takes_a_report_through_the_snapshot_as_the_whole_account() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path().to_str().unwrap();
+    let (create_host, _hosts) = recording_hosts(meta_catalog());
+    let (env, _launches) = driver_env(home, create_host);
+    let input = create_input("muse-test", MuseSettings::default());
+    let (_instance, snapshot) = create_muse_provider_instance(input, env).await.unwrap();
+    snapshot.refresh().await;
+    let report = |checked_at: &str, used_percent: f64| ProviderUsageLimitsReport {
+        windows: serde_json::from_value(json!([{
+            "id": "session",
+            "kind": "session",
+            "label": "Session",
+            "usedPercent": used_percent,
+        }]))
+        .unwrap(),
+        checked_at: checked_at.to_owned(),
+        auth_label: Some("tier-2".to_owned()),
+        complete: None,
+    };
+    let newest = report("2026-10-08T10:00:01.000Z", 70.0);
+    snapshot.apply_usage_limits(newest).await;
+    let late = report("2026-10-08T10:00:00.000Z", 10.0);
+    snapshot.apply_usage_limits(late).await;
+    for current in [snapshot.get_snapshot().await, snapshot.refresh().await] {
+        let current = json!(current);
+        let limits = &current["usageLimits"];
+        assert_eq!(limits.get("unavailable"), None);
+        assert_eq!(limits["windows"][0]["usedPercent"].as_f64(), Some(70.0));
+        assert_eq!(current["auth"]["label"], "tier-2");
+    }
+}
+
 #[tokio::test]
 async fn runs_muse_without_the_inherited_api_key() {
     let home = tempfile::tempdir().unwrap();

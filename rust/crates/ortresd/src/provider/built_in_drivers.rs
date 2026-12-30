@@ -769,6 +769,7 @@ fn muse_driver(
                 let mut created = Created::new(instance, &snapshot.managed);
                 let snapshot = Arc::new(snapshot);
                 let usage = Arc::clone(&snapshot);
+                let reports = Arc::clone(&snapshot);
                 created.snapshot.resolve_maintenance = Arc::new(move |fresh| {
                     let snapshot = Arc::clone(&snapshot);
                     async move { snapshot.resolve_maintenance(fresh).await }.boxed()
@@ -777,6 +778,10 @@ fn muse_driver(
                     let snapshot = Arc::clone(&usage);
                     async move { snapshot.refresh_usage().await }.boxed()
                 });
+                created.sessions.apply_usage_limits = Some(Arc::new(move |report| {
+                    let snapshot = Arc::clone(&reports);
+                    async move { snapshot.apply_usage_limits(report).await }.boxed()
+                }));
                 Ok(created)
             }
             .boxed()

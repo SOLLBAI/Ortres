@@ -197,6 +197,8 @@ function turnsFlow({
   limits = false,
   /** No process of the agent may outlive a server. */
   endsWithServer = false,
+  /** Its version decides how sessions are named, and a turn before the first check takes 1.x. */
+  waitsForVersion = false,
   instance = ({ program }) => ({ config: { binaryPath: program } }),
   serve,
 }) {
@@ -253,6 +255,16 @@ function turnsFlow({
         };
         const decide = (message, decision) => () => thread.decide(`answer-${message}`, decision);
 
+        const deadline = Date.now() + 30_000;
+        while (waitsForVersion) {
+          const config = unwrapExit(
+            await flow.client.request("server.getConfig", {}),
+            "server.getConfig",
+          );
+          if (config.providers.find((one) => one.instanceId === instanceId)?.version) break;
+          if (Date.now() > deadline) throw new Error("The agent's version never arrived");
+          await sleep(50);
+        }
         await turn("hello", "Say hello", "completed");
         await turn(
           "run",
@@ -607,6 +619,7 @@ const openCode = (name, version, turnCall, decisions, crash) =>
     agent: { program: "opencode", script: "fake-opencode.mjs", kind: version },
     question: true,
     decisions,
+    waitsForVersion: true,
     ...crash,
     turnCalls: [turnCall],
   });

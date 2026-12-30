@@ -17,13 +17,14 @@ interface Secrets {
 }
 
 type KeeperEvent =
+  | { readonly event: "progress"; readonly message: string }
   | { readonly event: "ready"; readonly address: string }
   | { readonly event: "failed"; readonly reason: string };
 
 export interface Keeper {
   readonly secrets: Secrets;
-  /** The first thing it says: where the server is, or why there is none. */
-  readonly first: KeeperEvent;
+  /** The first thing it says besides its progress: where the server is, or why there is none. */
+  readonly first: Exclude<KeeperEvent, { readonly event: "progress" }>;
   /** Ends the server as the app does, and gives the keeper's exit code. */
   readonly close: () => Promise<number | null>;
 }
@@ -65,9 +66,10 @@ export async function startKeeper(input: {
       child.kill();
     }
   };
-  const said = (async (): Promise<KeeperEvent> => {
+  const said = (async (): Promise<Keeper["first"]> => {
     for await (const line of NodeReadline.createInterface({ input: child.stdout })) {
-      return JSON.parse(line) as KeeperEvent;
+      const event = JSON.parse(line) as KeeperEvent;
+      if (event.event !== "progress") return event;
     }
     throw new Error("The keeper ended without a word");
   })();

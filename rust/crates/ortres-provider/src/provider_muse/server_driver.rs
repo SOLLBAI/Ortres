@@ -159,9 +159,35 @@ fn is_older(report: &MuseUsageLimitsReport, previous: &MuseUsageLimitsReport) ->
     )
 }
 
-/// `{ ...snapshot, resolveMaintenance, refreshUsage }`.
+/// The driver's `applyUsageLimits`: Muse reports its whole account each time.
+struct AccountUsage {
+    managed: DriverSnapshot<MuseSettings>,
+    latest: LatestUsage,
+    permit: tokio::sync::Mutex<()>,
+}
+
+impl AccountUsage {
+    async fn apply(&self, report: MuseUsageLimitsReport) {
+        let _permit = self.permit.lock().await;
+        if read_latest(&self.latest).is_some_and(|previous| is_older(&report, &previous)) {
+            return;
+        }
+        *self.latest.lock().unwrap_or_else(PoisonError::into_inner) = Some(report.clone());
+        self.managed
+            .apply_usage_limits(ProviderUsageLimitsReport {
+                windows: report.windows,
+                checked_at: report.checked_at,
+                auth_label: report.auth_label,
+                complete: Some(true),
+            })
+            .await;
+    }
+}
+
+/// `{ ...snapshot, applyUsageLimits, resolveMaintenance, refreshUsage }`.
 pub struct MuseSnapshot {
     pub managed: DriverSnapshot<MuseSettings>,
+    usage: Arc<AccountUsage>,
     installation: MuseInstallation,
 }
 
@@ -191,7 +217,12 @@ impl ManagedServerProvider for MuseSnapshot {
     }
 
     async fn apply_usage_limits(&self, update: ProviderUsageLimitsReport) {
-        self.managed.apply_usage_limits(update).await;
+        let report = MuseUsageLimitsReport {
+            checked_at: update.checked_at,
+            windows: update.windows,
+            auth_label: update.auth_label,
+        };
+        self.usage.apply(report).await;
     }
 }
 
@@ -341,7 +372,11 @@ pub async fn create_muse_provider_instance(
                 .boxed()
         })
     };
-    let usage_permit = Arc::new(tokio::sync::Mutex::new(()));
+    let usage = Arc::new(AccountUsage {
+        managed: Arc::clone(&managed),
+        latest: latest_usage,
+        permit: tokio::sync::Mutex::default(),
+    });
     let orchestration_adapter = make_muse_adapter_v2(
         MuseAdapterV2Options {
             instance_id: input.instance_id.clone(),
@@ -352,29 +387,10 @@ pub async fn create_muse_provider_instance(
             request_timeout_ms: None,
             native_event_logger: env.native_event_logger.clone(),
             on_usage_limits: {
-                let managed = Arc::clone(&managed);
+                let usage = Arc::clone(&usage);
                 Some(Arc::new(move |report: MuseUsageLimitsReport| {
-                    let (managed, latest_usage) = (Arc::clone(&managed), Arc::clone(&latest_usage));
-                    let usage_permit = Arc::clone(&usage_permit);
-                    async move {
-                        let _permit = usage_permit.lock().await;
-                        if read_latest(&latest_usage)
-                            .is_some_and(|previous| is_older(&report, &previous))
-                        {
-                            return;
-                        }
-                        *latest_usage.lock().unwrap_or_else(PoisonError::into_inner) =
-                            Some(report.clone());
-                        managed
-                            .apply_usage_limits(ProviderUsageLimitsReport {
-                                windows: report.windows,
-                                checked_at: report.checked_at,
-                                auth_label: report.auth_label,
-                                complete: Some(true),
-                            })
-                            .await;
-                    }
-                    .boxed()
+                    let usage = Arc::clone(&usage);
+                    async move { usage.apply(report).await }.boxed()
                 }))
             },
             continuation_requests: Some(Arc::clone(&env.continuation_requests)),
@@ -414,6 +430,7 @@ pub async fn create_muse_provider_instance(
         instance,
         MuseSnapshot {
             managed,
+            usage,
             installation,
         },
     ))

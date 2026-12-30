@@ -483,6 +483,12 @@ async function runBackend(backendName, options, flowList) {
           for (const line of [...unfinishedEffects(backend.home), ...backend.processes()]) {
             console.error(`  ${line}`);
           }
+          const log = NodePath.join(backend.home, "userdata", "logs", "server.ndjson");
+          if (NodeFS.existsSync(log)) {
+            console.error("The end of the server's log:");
+            const lines = NodeFS.readFileSync(log, "utf8").trimEnd().split("\n");
+            for (const line of lines.slice(-60)) console.error(`  ${line.slice(0, 600)}`);
+          }
         }
       }
     }
