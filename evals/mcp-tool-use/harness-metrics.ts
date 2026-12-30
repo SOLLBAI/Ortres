@@ -5,7 +5,9 @@
  */
 import * as NodeCrypto from "node:crypto";
 
-import { inferenceStaticPrefix } from "../../apps/server/src/inference/InferenceGateway.ts";
+import * as Effect from "effect/Effect";
+
+import { askT3 } from "./t3-source.ts";
 
 type Json = Readonly<Record<string, unknown>>;
 const isRecord = (value: unknown): value is Json =>
@@ -93,8 +95,8 @@ const sha = (text: string) =>
  * The gateway's static-prefix hash (system text and tools, as T3 hashes them for prompt cache
  * health) and the hash of everything before the case's first message.
  */
-export const staticPrefixHash = (protocol: "chat-completions" | "responses", body: Json) => {
-  const gateway = inferenceStaticPrefix(protocol, { ...body });
+/** The tools, instructions and messages every case of a run repeats. */
+const harnessPrefix = (protocol: "chat-completions" | "responses", body: Json) => {
   const items = protocol === "responses" ? body.input : body.messages;
   const list = Array.isArray(items) ? items : [];
   const firstCase = list.findIndex(
@@ -104,13 +106,23 @@ export const staticPrefixHash = (protocol: "chat-completions" | "responses", bod
         item.role === "tool" ||
         (item.role === "user" && !JSON.stringify(item).includes("<environment_context>"))),
   );
-  const harness = JSON.stringify({
+  return JSON.stringify({
     tools: body.tools ?? null,
     instructions: body.instructions ?? null,
     head: firstCase === -1 ? list : list.slice(0, firstCase),
   });
-  return { gateway: gateway === undefined ? "-" : sha(gateway), harness: sha(harness) };
 };
+export const staticPrefixHash = Effect.fnUntraced(function* (
+  protocol: "chat-completions" | "responses",
+  body: Json,
+) {
+  const gateway = yield* askT3<string | null>("inferenceStaticPrefix", { protocol, body });
+  return {
+    gateway: gateway === null ? "-" : sha(gateway),
+    harness: sha(harnessPrefix(protocol, body)),
+  };
+});
+export type PrefixHash = Effect.Success<ReturnType<typeof staticPrefixHash>>;
 
 const textOf = (value: unknown): string =>
   typeof value === "string"

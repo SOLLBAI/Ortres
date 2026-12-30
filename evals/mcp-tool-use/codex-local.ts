@@ -3,11 +3,14 @@
  * Responses `namespace` tools; the gateway flattens them to function tools on the way up and gives
  * calls back their namespace on the way down. Both steps use the gateway's own code.
  */
-import {
-  flattenNamespaceTools,
-  makeResponseRestorer,
-  type NamespaceNames,
-} from "../../apps/server/src/inference/responsesNamespaceTools.ts";
+import * as Effect from "effect/Effect";
+
+import { askT3 } from "./t3-source.ts";
+
+/** Flat tool names the gateway gave namespaced tools, and where each came from. */
+export type NamespaceNames = ReadonlyArray<
+  readonly [string, { readonly namespace: string; readonly name: string }]
+>;
 
 type Json = Readonly<Record<string, unknown>>;
 const isRecord = (value: unknown): value is Json =>
@@ -93,20 +96,17 @@ export const codexLocalTools = (
 };
 
 /** What T3's gateway sends upstream for a body Codex sent, and the names it must restore. */
-export const gatewayRequest = (
-  body: Json,
-): { readonly body: Json; readonly names: NamespaceNames } => {
-  const flat = flattenNamespaceTools({ ...body });
-  return flat === undefined ? { body, names: new Map() } : flat;
-};
+export const gatewayRequest = (body: Json) =>
+  askT3<{ readonly body: Json; readonly names: NamespaceNames } | null>("flattenNamespaceTools", {
+    body,
+  }).pipe(Effect.map((flat) => flat ?? { body, names: [] as NamespaceNames }));
 
 /** The upstream response as Codex gets it back from the gateway. */
-export const gatewayResponse = (names: NamespaceNames, raw: string): unknown => {
-  if (names.size === 0) return JSON.parse(raw);
-  const restorer = makeResponseRestorer(names, false);
-  restorer.push(new TextEncoder().encode(raw));
-  return JSON.parse(new TextDecoder().decode(restorer.flush()));
-};
+export const gatewayResponse = (names: NamespaceNames, raw: string) =>
+  (names.length === 0
+    ? Effect.succeed(raw)
+    : askT3<string>("restoreResponse", { names, raw })
+  ).pipe(Effect.map((restored): unknown => JSON.parse(restored)));
 
 /** A function call as Codex replays it: T3 calls carry their namespace. */
 export const codexLocalCall = (callId: string, name: string, args: unknown) => {

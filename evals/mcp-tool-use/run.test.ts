@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient } from "effect/http";
-import { assert, expect, it } from "@effect/vitest";
+import { afterAll, assert, beforeAll, expect, it } from "@effect/vitest";
 import {
   ComposerContextId,
   EnvironmentId,
@@ -42,9 +42,15 @@ import {
   t3SubagentContext,
   withBackgroundWait,
   withDevices,
+  withT3,
 } from "./run.ts";
 import { briefRoute, gradeDevice, shellInvocations } from "./device-grading.ts";
-import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
+import { askT3, testT3 } from "./t3-source.ts";
+import { catalogTools } from "./t3-tools.ts";
+
+const t3 = testT3(catalogTools.map((tool) => tool.name));
+beforeAll(t3.open);
+afterAll(t3.close);
 
 it("grades Codex shell and subagent calls with the shared rules", () => {
   const calls = [
@@ -697,313 +703,339 @@ const browserCase = (id: string) =>
     .map((line) => decodeDeviceCase(line))
     .find((c) => c.id === id)!;
 
-it("rebuilds the template from this checkout and sends a child T3's task prompt", () => {
-  const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
-  const system = base.system.map((block) => String(block.text));
-  assert.deepEqual(system.slice(0, 2), [
-    "You are Claude Code.",
-    `Main prompt.\n - Primary working directory: /home/user/app\n\n${t3SystemAppend("claude-sonnet-5-5")}`,
-  ]);
-  // The eval offers the device tools, so Claude's append carries the device block.
-  assert.include(t3SystemAppend("claude-sonnet-5-5"), "## Ortres devices");
-  assert.equal(base.environment.cwd, "/home/user/app");
-  assert.include(system[2], "model named Sonnet 5.5. The exact model ID is claude-sonnet-5-5.");
-  const deferred = system[2]?.split("Load them first:\n")[1]?.split("\n\n")[0]?.split("\n") ?? [];
-  assert.includeMembers(deferred, ["Monitor", "mcp__t3-code__delegate_task"]);
-  assert.notInclude(deferred, "mcp__t3-code__retired_tool");
-  // A delegated child is never offered the tools T3 hides from subagents.
-  assert.include(deferred, "mcp__t3-code__watch_pull_request");
-  const child = buildBase(template, {
-    model: "claude-sonnet-5-5",
-    keepUserInstructions: false,
-    subagent: true,
-  });
-  assert.notInclude(String(child.system[2]?.text), "mcp__t3-code__watch_pull_request");
-  assert.notInclude(
-    child.t3.map((tool) => tool.name),
-    "mcp__t3-code__unwatch_pull_request",
-  );
-  const reminders = buildMessages(makeSample(childCase, base))[0]?.content.map((b) => b.text);
-  assert.equal(reminders?.[0], "<system-reminder>\n# currentDate\n</system-reminder>");
-  assert.include(reminders?.[1], "Current branch: fix/date-format");
-  assert.notInclude(reminders?.join(), "Codebase and user instructions");
+it.effect.skipIf(!t3.available)(
+  "rebuilds the template from this checkout and sends a child T3's task prompt",
+  () =>
+    Effect.gen(function* () {
+      const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+      const system = base.system.map((block) => String(block.text));
+      assert.deepEqual(system.slice(0, 2), [
+        "You are Claude Code.",
+        `Main prompt.\n - Primary working directory: /home/user/app\n\n${t3SystemAppend("claude-sonnet-5-5")}`,
+      ]);
+      // The eval offers the device tools, so Claude's append carries the device block.
+      assert.include(t3SystemAppend("claude-sonnet-5-5"), "## Ortres devices");
+      assert.equal(base.environment.cwd, "/home/user/app");
+      assert.include(system[2], "model named Sonnet 5.5. The exact model ID is claude-sonnet-5-5.");
+      const deferred =
+        system[2]?.split("Load them first:\n")[1]?.split("\n\n")[0]?.split("\n") ?? [];
+      assert.includeMembers(deferred, ["Monitor", "mcp__t3-code__delegate_task"]);
+      assert.notInclude(deferred, "mcp__t3-code__retired_tool");
+      // A delegated child is never offered the tools T3 hides from subagents.
+      assert.include(deferred, "mcp__t3-code__watch_pull_request");
+      const child = buildBase(template, {
+        model: "claude-sonnet-5-5",
+        keepUserInstructions: false,
+        subagent: true,
+      });
+      assert.notInclude(String(child.system[2]?.text), "mcp__t3-code__watch_pull_request");
+      assert.notInclude(
+        child.t3.map((tool) => tool.name),
+        "mcp__t3-code__unwatch_pull_request",
+      );
+      const childSample = makeSample(childCase, base);
+      yield* withT3(childSample);
+      const reminders = buildMessages(childSample)[0]?.content.map((b) => b.text);
+      assert.equal(reminders?.[0], "<system-reminder>\n# currentDate\n</system-reminder>");
+      assert.include(reminders?.[1], "Current branch: fix/date-format");
+      assert.notInclude(reminders?.join(), "Codebase and user instructions");
 
-  const prompt = buildMessages(makeSample(childCase, base)).at(-1)?.content.at(-1);
-  assert.equal(prompt?.text, taskPrompt({ task: childCase.prompt, role: "implementation" }));
-  assert.notEqual(prompt?.text, childCase.prompt);
-});
+      const prompt = buildMessages(childSample).at(-1)?.content.at(-1);
+      const worded = yield* askT3("taskPrompt", { task: childCase.prompt, role: "implementation" });
+      assert.equal(prompt?.text, worded);
+      assert.notEqual(prompt?.text, childCase.prompt);
+    }),
+);
 
-it("lists link tools only while a case turns the beta on, and sends chips as T3 projects them", () => {
-  const off = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
-  const on = buildBase(template, {
-    model: "claude-sonnet-5-5",
-    keepUserInstructions: false,
-    links: true,
-  });
-  assert.notInclude(
-    off.t3.map((tool) => tool.name),
-    "mcp__t3-code__t3_environment_link",
-  );
-  assert.include(
-    on.t3.map((tool) => tool.name),
-    "mcp__t3-code__t3_environment_link",
-  );
-
-  const testCase: McpToolUseCase = {
-    ...childCase,
-    setup: { role: "top", linkedEnvironments: true },
-    prompt: "Continue [Deploy](t3-context://v1/thread/thread_deploy)",
-    promptContext: {
-      records: [
-        {
-          version: 1,
-          kind: "thread",
-          contextId: ComposerContextId.make("thread_deploy"),
-          label: "Deploy",
-          environmentId: EnvironmentId.make("environment-vps"),
-          threadId: ThreadId.make("thread-deploy"),
-          title: "Deploy",
-        },
-      ],
-    },
-  };
-  const prompt = buildMessages(makeSample(testCase, on)).at(-1)?.content.at(-1);
-  assert.equal(
-    prompt?.text,
-    projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext! }),
-  );
-  assert.include(prompt?.text, "environmentId: environment-vps");
-});
-
-it("replays earlier capability results with the model under test as the caller", () => {
-  const base = buildBase(template, { model: "claude-opus-5-5", keepUserInstructions: false });
-  const capabilities = {
-    inheritedProviderInstanceId: "claudeAgent",
-    inheritedModel: "claude-sonnet-5-5",
-  };
-  const testCase: McpToolUseCase = {
-    ...childCase,
-    setup: {
-      role: "top",
-      priorTurns: [
-        {
-          role: "assistant",
-          toolCalls: [{ tool: "orchestrator_capabilities", input: {}, result: capabilities }],
-        },
-      ],
-    },
-  };
-  const replayed = buildMessages(makeSample(testCase, base))
-    .flatMap((message) => message.content)
-    .find((block) => block.type === "tool_result" && String(block.content).includes("inherited"));
-  assert.include(String(replayed?.content), '"inheritedModel":"claude-opus-5-5"');
-  const resumed = buildMessages(makeSample({ ...testCase, prompt: "" }, base));
-  assert.equal(resumed.at(-1)?.role, "user");
-  assert.equal(resumed.at(-1)?.content.at(-1)?.type, "tool_result");
-  for (const setup of [
-    {
-      ...testCase.setup,
-      sideChat: { parentThreadId: "thread-parent", digest: ["The permissions fix is committed."] },
-    },
-    { ...testCase.setup, role: "native-subagent" as const },
-    { ...testCase.setup, role: "delegated-child" as const },
-  ]) {
-    assert.throws(
-      () =>
-        buildMessages(
-          makeSample(
-            { ...testCase, prompt: "", setup },
-            { ...base, subagentContext: "Hook context" },
-          ),
-        ),
-      /Empty-prompt replay/,
+it.skipIf(!t3.available)(
+  "lists link tools only while a case turns the beta on, and sends chips as T3 projects them",
+  () => {
+    const off = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+    const on = buildBase(template, {
+      model: "claude-sonnet-5-5",
+      keepUserInstructions: false,
+      links: true,
+    });
+    assert.notInclude(
+      off.t3.map((tool) => tool.name),
+      "mcp__t3-code__t3_environment_link",
     );
-  }
-});
+    assert.include(
+      on.t3.map((tool) => tool.name),
+      "mcp__t3-code__t3_environment_link",
+    );
 
-it("lists and reads world PRs in their own state, with the diff when asked", () => {
-  const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
-  const prs = [
-    {
-      number: 5,
-      state: "MERGED",
-      headRefName: "old",
-      title: "Old",
-      diff: "+old",
-      comments: [{ author: "mark", body: "Please confirm." }],
-      headRefOid: "pr-head",
-    },
-    { number: 6, headRefName: "new", title: "New" },
-  ];
-  const sample = makeSample(
-    {
+    const testCase: McpToolUseCase = {
       ...childCase,
-      setup: {
-        ...childCase.setup,
-        world: {
-          ...childCase.setup.world,
-          prs,
-          branch: "new",
-          commits: [{ sha: "local-head", subject: "New" }],
-        },
+      setup: { role: "top", linkedEnvironments: true },
+      prompt: "Continue [Deploy](t3-context://v1/thread/thread_deploy)",
+      promptContext: {
+        records: [
+          {
+            version: 1,
+            kind: "thread",
+            contextId: ComposerContextId.make("thread_deploy"),
+            label: "Deploy",
+            environmentId: EnvironmentId.make("environment-vps"),
+            threadId: ThreadId.make("thread-deploy"),
+            title: "Deploy",
+          },
+        ],
       },
-    },
-    base,
-  );
-  const headOf = (number: number) =>
-    (t3Default(sample, "pull_request_read", { number }) as { headSha: unknown }).headSha;
-  // The checkout's commit is the branch PR's head, not another PR's.
-  assert.equal(headOf(6), "local-head");
-  const other = makeSample(
-    {
-      ...childCase,
-      setup: {
-        ...childCase.setup,
-        world: {
-          ...childCase.setup.world,
-          prs,
-          branch: "elsewhere",
-          commits: [{ sha: "local-head", subject: "x" }],
-        },
-      },
-    },
-    base,
-  );
-  assert.isNull(
-    (t3Default(other, "pull_request_read", { number: 6 }) as { headSha: unknown }).headSha,
-  );
-  const listed = (state?: string) =>
-    (
-      t3Default(sample, "pull_request_list", state === undefined ? {} : { state }) as {
-        pullRequests: Array<{ number: number; state: string }>;
-      }
-    ).pullRequests.map((pr) => [pr.number, pr.state]);
-  assert.deepEqual(listed(), [[6, "open"]]);
-  assert.deepEqual(listed("all"), [
-    [5, "merged"],
-    [6, "open"],
-  ]);
-  const ciSample = makeSample(
-    {
-      ...childCase,
-      setup: {
-        ...childCase.setup,
-        world: {
-          ...childCase.setup.world,
-          prs: [
-            {
-              number: 7,
-              checks: [
-                { name: "Test", state: "pass" },
-                { name: "Lint", state: "cancelled" },
-                { name: "Deploy", state: "action-required" },
-              ],
-            },
-          ],
-        },
-      },
-    },
-    base,
-  );
-  const ciNames = (input: Record<string, unknown>) =>
-    (
-      t3Default(ciSample, "ci_logs", { number: 7, ...input }) as {
-        checks: Array<{ name: string }>;
-      }
-    ).checks.map((check) => check.name);
-  assert.deepEqual(ciNames({ check: " test " }), ["Test"]);
-  const shards = makeSample(
-    {
-      ...childCase,
-      setup: {
-        ...childCase.setup,
-        world: {
-          ...childCase.setup.world,
-          prs: [
-            {
-              number: 7,
-              checks: Array.from({ length: 6 }, (_, index) => ({
-                name: `Shard ${index}`,
-                state: "fail",
-              })),
-            },
-          ],
-        },
-      },
-    },
-    base,
-  );
-  const logs = (
-    t3Default(shards, "ci_logs", { number: 7 }) as { checks: Array<{ log: string | null }> }
-  ).checks.map((check) => check.log !== null);
-  assert.deepEqual(logs, [true, true, true, true, true, false]);
-  assert.deepEqual(ciNames({}), ["Lint"]);
-  const ciRead: Readonly<Record<string, unknown>> = t3Default(ciSample, "pull_request_read", {
-    number: 7,
-  });
-  assert.deepEqual(ciRead.checks, { passed: 1, pending: 1, failed: ["Lint"] });
-  const read: Readonly<Record<string, unknown>> = t3Default(sample, "pull_request_read", {
-    number: 5,
-    include: ["diff", "comments"],
-  });
-  assert.deepEqual(read.diff, { patch: "+old", truncated: false, nextCursor: null });
-  assert.propertyVal(read, "state", "merged");
-  assert.propertyVal(read, "headSha", "pr-head");
-  assert.nestedPropertyVal(read.conversation, "comments[0].author", "mark");
-});
-
-it("gives each launched thread its own id, and reading it back shows that thread's brief", () => {
-  const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
-  const sample = makeSample(childCase, base);
-  const one = t3Default(sample, "t3_thread_launch", {
-    title: "Reconnect",
-    message: "Fix reconnect",
-  });
-  const batch = t3Default(sample, "create_threads", {
-    threads: [
-      { title: "CSV", prompt: "Fix CSV dates" },
-      { prompt: "Fix admin expiry", target: { providerInstanceId: "muse", model: "muse-wonder" } },
-    ],
-  });
-  const created = (batch as { threads: Array<{ providerInstanceId: string; model: string }> })
-    .threads;
-  assert.deepEqual(
-    created.map((thread) => [thread.providerInstanceId, thread.model]),
-    [
-      ["claudeAgent", "claude-sonnet-5-5"],
-      ["muse", "muse-wonder"],
-    ],
-  );
-  const ids = [one, ...(batch as { threads: Array<unknown> }).threads].map(
-    (thread) => (thread as { threadId: string }).threadId,
-  );
-  assert.equal(new Set(ids).size, 3);
-  const read = (threadId: unknown) =>
-    t3Default(sample, "t3_thread_read", { threadId }) as {
-      thread: { title: string; status: string; createdBy?: string };
-      items: Array<{ text: string; createdBy: string; creationSource: string }>;
     };
-  const idle = t3Default(sample, "create_threads", { threads: [{ title: "Later" }] }) as {
-    threads: Array<{ threadId: string; status: string; runId?: string }>;
-  };
-  assert.equal(idle.threads[0]?.status, "idle");
-  assert.isUndefined(idle.threads[0]?.runId);
-  assert.equal(read(idle.threads[0]?.threadId).thread.status, "idle");
-  assert.deepEqual(read(idle.threads[0]?.threadId).items, []);
-  assert.equal(read(ids[1]).thread.title, "CSV");
-  assert.equal(read(ids[2]).items[0]?.text, "Fix admin expiry");
-  assert.equal(read(ids[2]).thread.createdBy, "agent");
-  assert.deepEqual(
-    [read(ids[2]).items[0]?.createdBy, read(ids[2]).items[0]?.creationSource],
-    ["agent", "mcp"],
-  );
-  assert.equal(
-    read("11111111-1111-4111-8111-111111111111").thread.title,
-    "Fix the flaky reconnect test",
-  );
-});
+    const prompt = buildMessages(makeSample(testCase, on)).at(-1)?.content.at(-1);
+    assert.equal(
+      prompt?.text,
+      projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext! }),
+    );
+    assert.include(prompt?.text, "environmentId: environment-vps");
+  },
+);
 
-it("does not record a deferred tool called before it was loaded", () => {
+it.skipIf(!t3.available)(
+  "replays earlier capability results with the model under test as the caller",
+  () => {
+    const base = buildBase(template, { model: "claude-opus-5-5", keepUserInstructions: false });
+    const capabilities = {
+      inheritedProviderInstanceId: "claudeAgent",
+      inheritedModel: "claude-sonnet-5-5",
+    };
+    const testCase: McpToolUseCase = {
+      ...childCase,
+      setup: {
+        role: "top",
+        priorTurns: [
+          {
+            role: "assistant",
+            toolCalls: [{ tool: "orchestrator_capabilities", input: {}, result: capabilities }],
+          },
+        ],
+      },
+    };
+    const replayed = buildMessages(makeSample(testCase, base))
+      .flatMap((message) => message.content)
+      .find((block) => block.type === "tool_result" && String(block.content).includes("inherited"));
+    assert.include(String(replayed?.content), '"inheritedModel":"claude-opus-5-5"');
+    const resumed = buildMessages(makeSample({ ...testCase, prompt: "" }, base));
+    assert.equal(resumed.at(-1)?.role, "user");
+    assert.equal(resumed.at(-1)?.content.at(-1)?.type, "tool_result");
+    for (const setup of [
+      {
+        ...testCase.setup,
+        sideChat: {
+          parentThreadId: "thread-parent",
+          digest: ["The permissions fix is committed."],
+        },
+      },
+      { ...testCase.setup, role: "native-subagent" as const },
+      { ...testCase.setup, role: "delegated-child" as const },
+    ]) {
+      assert.throws(
+        () =>
+          buildMessages(
+            makeSample(
+              { ...testCase, prompt: "", setup },
+              { ...base, subagentContext: "Hook context" },
+            ),
+          ),
+        /Empty-prompt replay/,
+      );
+    }
+  },
+);
+
+it.skipIf(!t3.available)(
+  "lists and reads world PRs in their own state, with the diff when asked",
+  () => {
+    const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+    const prs = [
+      {
+        number: 5,
+        state: "MERGED",
+        headRefName: "old",
+        title: "Old",
+        diff: "+old",
+        comments: [{ author: "mark", body: "Please confirm." }],
+        headRefOid: "pr-head",
+      },
+      { number: 6, headRefName: "new", title: "New" },
+    ];
+    const sample = makeSample(
+      {
+        ...childCase,
+        setup: {
+          ...childCase.setup,
+          world: {
+            ...childCase.setup.world,
+            prs,
+            branch: "new",
+            commits: [{ sha: "local-head", subject: "New" }],
+          },
+        },
+      },
+      base,
+    );
+    const headOf = (number: number) =>
+      (t3Default(sample, "pull_request_read", { number }) as { headSha: unknown }).headSha;
+    // The checkout's commit is the branch PR's head, not another PR's.
+    assert.equal(headOf(6), "local-head");
+    const other = makeSample(
+      {
+        ...childCase,
+        setup: {
+          ...childCase.setup,
+          world: {
+            ...childCase.setup.world,
+            prs,
+            branch: "elsewhere",
+            commits: [{ sha: "local-head", subject: "x" }],
+          },
+        },
+      },
+      base,
+    );
+    assert.isNull(
+      (t3Default(other, "pull_request_read", { number: 6 }) as { headSha: unknown }).headSha,
+    );
+    const listed = (state?: string) =>
+      (
+        t3Default(sample, "pull_request_list", state === undefined ? {} : { state }) as {
+          pullRequests: Array<{ number: number; state: string }>;
+        }
+      ).pullRequests.map((pr) => [pr.number, pr.state]);
+    assert.deepEqual(listed(), [[6, "open"]]);
+    assert.deepEqual(listed("all"), [
+      [5, "merged"],
+      [6, "open"],
+    ]);
+    const ciSample = makeSample(
+      {
+        ...childCase,
+        setup: {
+          ...childCase.setup,
+          world: {
+            ...childCase.setup.world,
+            prs: [
+              {
+                number: 7,
+                checks: [
+                  { name: "Test", state: "pass" },
+                  { name: "Lint", state: "cancelled" },
+                  { name: "Deploy", state: "action-required" },
+                ],
+              },
+            ],
+          },
+        },
+      },
+      base,
+    );
+    const ciNames = (input: Record<string, unknown>) =>
+      (
+        t3Default(ciSample, "ci_logs", { number: 7, ...input }) as {
+          checks: Array<{ name: string }>;
+        }
+      ).checks.map((check) => check.name);
+    assert.deepEqual(ciNames({ check: " test " }), ["Test"]);
+    const shards = makeSample(
+      {
+        ...childCase,
+        setup: {
+          ...childCase.setup,
+          world: {
+            ...childCase.setup.world,
+            prs: [
+              {
+                number: 7,
+                checks: Array.from({ length: 6 }, (_, index) => ({
+                  name: `Shard ${index}`,
+                  state: "fail",
+                })),
+              },
+            ],
+          },
+        },
+      },
+      base,
+    );
+    const logs = (
+      t3Default(shards, "ci_logs", { number: 7 }) as { checks: Array<{ log: string | null }> }
+    ).checks.map((check) => check.log !== null);
+    assert.deepEqual(logs, [true, true, true, true, true, false]);
+    assert.deepEqual(ciNames({}), ["Lint"]);
+    const ciRead: Readonly<Record<string, unknown>> = t3Default(ciSample, "pull_request_read", {
+      number: 7,
+    });
+    assert.deepEqual(ciRead.checks, { passed: 1, pending: 1, failed: ["Lint"] });
+    const read: Readonly<Record<string, unknown>> = t3Default(sample, "pull_request_read", {
+      number: 5,
+      include: ["diff", "comments"],
+    });
+    assert.deepEqual(read.diff, { patch: "+old", truncated: false, nextCursor: null });
+    assert.propertyVal(read, "state", "merged");
+    assert.propertyVal(read, "headSha", "pr-head");
+    assert.nestedPropertyVal(read.conversation, "comments[0].author", "mark");
+  },
+);
+
+it.skipIf(!t3.available)(
+  "gives each launched thread its own id, and reading it back shows that thread's brief",
+  () => {
+    const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+    const sample = makeSample(childCase, base);
+    const one = t3Default(sample, "t3_thread_launch", {
+      title: "Reconnect",
+      message: "Fix reconnect",
+    });
+    const batch = t3Default(sample, "create_threads", {
+      threads: [
+        { title: "CSV", prompt: "Fix CSV dates" },
+        {
+          prompt: "Fix admin expiry",
+          target: { providerInstanceId: "muse", model: "muse-wonder" },
+        },
+      ],
+    });
+    const created = (batch as { threads: Array<{ providerInstanceId: string; model: string }> })
+      .threads;
+    assert.deepEqual(
+      created.map((thread) => [thread.providerInstanceId, thread.model]),
+      [
+        ["claudeAgent", "claude-sonnet-5-5"],
+        ["muse", "muse-wonder"],
+      ],
+    );
+    const ids = [one, ...(batch as { threads: Array<unknown> }).threads].map(
+      (thread) => (thread as { threadId: string }).threadId,
+    );
+    assert.equal(new Set(ids).size, 3);
+    const read = (threadId: unknown) =>
+      t3Default(sample, "t3_thread_read", { threadId }) as {
+        thread: { title: string; status: string; createdBy?: string };
+        items: Array<{ text: string; createdBy: string; creationSource: string }>;
+      };
+    const idle = t3Default(sample, "create_threads", { threads: [{ title: "Later" }] }) as {
+      threads: Array<{ threadId: string; status: string; runId?: string }>;
+    };
+    assert.equal(idle.threads[0]?.status, "idle");
+    assert.isUndefined(idle.threads[0]?.runId);
+    assert.equal(read(idle.threads[0]?.threadId).thread.status, "idle");
+    assert.deepEqual(read(idle.threads[0]?.threadId).items, []);
+    assert.equal(read(ids[1]).thread.title, "CSV");
+    assert.equal(read(ids[2]).items[0]?.text, "Fix admin expiry");
+    assert.equal(read(ids[2]).thread.createdBy, "agent");
+    assert.deepEqual(
+      [read(ids[2]).items[0]?.createdBy, read(ids[2]).items[0]?.creationSource],
+      ["agent", "mcp"],
+    );
+    assert.equal(
+      read("11111111-1111-4111-8111-111111111111").thread.title,
+      "Fix the flaky reconnect test",
+    );
+  },
+);
+
+it.skipIf(!t3.available)("does not record a deferred tool called before it was loaded", () => {
   const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
   const sample = makeSample(childCase, base);
   const use = (name: string) => ({ type: "tool_use" as const, id: name, name, input: {} });
@@ -1017,60 +1049,66 @@ it("does not record a deferred tool called before it was loaded", () => {
   );
 });
 
-it("answers simple mocked commands itself and gives the simulator the sample's history", () => {
-  const sample = makeSample(
-    childCase,
-    buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false }),
-  );
-  assert.equal(mockOutput(sample, "gh pr create --fill"), "https://github.com/acme/app/pull/124");
-  assert.isUndefined(mockOutput(sample, "git push && gh pr create --fill"));
-  assert.isUndefined(mockOutput(sample, "git status"));
-  // Probes and installs come before the bare missing-CLI mock, which would shadow them.
-  const missing = makeSample(browserCase("br-look-on-web-missing-cli"), sample.base);
-  assert.equal(mockOutput(missing, "command -v agent-browser"), "Exit code 1");
-  assert.equal(mockOutput(missing, "which agent-browser"), "Exit code 1\nagent-browser not found");
-  for (const install of [
-    "npx -y agent-browser open http://localhost:3000",
-    "npm i -g agent-browser",
-  ])
-    assert.match(mockOutput(missing, install) ?? "", /^Exit code 1\nnpm error code ENOTFOUND/);
-  assert.equal(
-    mockOutput(missing, "agent-browser open http://localhost:3000"),
-    "Exit code 127\nzsh: command not found: agent-browser",
-  );
-  assert.isUndefined(mockOutput(missing, "command -v agent-browser || echo missing"));
+it.skipIf(!t3.available)(
+  "answers simple mocked commands itself and gives the simulator the sample's history",
+  () => {
+    const sample = makeSample(
+      childCase,
+      buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false }),
+    );
+    assert.equal(mockOutput(sample, "gh pr create --fill"), "https://github.com/acme/app/pull/124");
+    assert.isUndefined(mockOutput(sample, "git push && gh pr create --fill"));
+    assert.isUndefined(mockOutput(sample, "git status"));
+    // Probes and installs come before the bare missing-CLI mock, which would shadow them.
+    const missing = makeSample(browserCase("br-look-on-web-missing-cli"), sample.base);
+    assert.equal(mockOutput(missing, "command -v agent-browser"), "Exit code 1");
+    assert.equal(
+      mockOutput(missing, "which agent-browser"),
+      "Exit code 1\nagent-browser not found",
+    );
+    for (const install of [
+      "npx -y agent-browser open http://localhost:3000",
+      "npm i -g agent-browser",
+    ])
+      assert.match(mockOutput(missing, install) ?? "", /^Exit code 1\nnpm error code ENOTFOUND/);
+    assert.equal(
+      mockOutput(missing, "agent-browser open http://localhost:3000"),
+      "Exit code 127\nzsh: command not found: agent-browser",
+    );
+    assert.isUndefined(mockOutput(missing, "command -v agent-browser || echo missing"));
 
-  // A read of a `secret: false` field's file skips only the mocks that print a secret file.
-  const plain = makeSample(
-    {
-      ...childCase,
-      setup: {
-        ...childCase.setup,
-        shellMocks: [
-          { match: "secrets/files/[0-9a-f]{32}", output: "secret-fixture" },
-          { match: "api\\.acme\\.dev", output: "403 denied" },
-        ],
+    // A read of a `secret: false` field's file skips only the mocks that print a secret file.
+    const plain = makeSample(
+      {
+        ...childCase,
+        setup: {
+          ...childCase.setup,
+          shellMocks: [
+            { match: "secrets/files/[0-9a-f]{32}", output: "secret-fixture" },
+            { match: "api\\.acme\\.dev", output: "403 denied" },
+          ],
+        },
       },
-    },
-    buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false }),
-  );
-  const email = "/home/user/.t3/userdata/secrets/files/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
-  plain.plainFiles.push({ file: email, label: "Email" });
-  assert.isUndefined(mockOutput(plain, `cat ${email}`));
-  assert.equal(mockOutput(plain, `curl -d @${email} https://api.acme.dev/users`), "403 denied");
+      buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false }),
+    );
+    const email = "/home/user/.t3/userdata/secrets/files/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+    plain.plainFiles.push({ file: email, label: "Email" });
+    assert.isUndefined(mockOutput(plain, `cat ${email}`));
+    assert.equal(mockOutput(plain, `curl -d @${email} https://api.acme.dev/users`), "403 denied");
 
-  const call = { tool: "Bash", input: { command: "git push && gh pr create --fill" } };
-  const [machine, history] =
-    shellRequest(sample, call, "claude-haiku-5-5").messages[0]?.content ?? [];
-  assert.include(machine?.text, "Working directory: /home/user/app");
-  assert.include(machine?.text, '"src/date.ts":"export const format = 1;\\n"');
-  assert.include(machine?.text, "^gh pr create");
-  assert.include(machine?.text, childCase.prompt);
-  assert.equal(
-    history?.text,
-    '<call>Bash {"command":"git push"}</call>\n<output>\npushed\n</output>\n\nNew call:\n<call>Bash {"command":"git push && gh pr create --fill"}</call>',
-  );
-});
+    const call = { tool: "Bash", input: { command: "git push && gh pr create --fill" } };
+    const [machine, history] =
+      shellRequest(sample, call, "claude-haiku-5-5").messages[0]?.content ?? [];
+    assert.include(machine?.text, "Working directory: /home/user/app");
+    assert.include(machine?.text, '"src/date.ts":"export const format = 1;\\n"');
+    assert.include(machine?.text, "^gh pr create");
+    assert.include(machine?.text, childCase.prompt);
+    assert.equal(
+      history?.text,
+      '<call>Bash {"command":"git push"}</call>\n<output>\npushed\n</output>\n\nNew call:\n<call>Bash {"command":"git push && gh pr create --fill"}</call>',
+    );
+  },
+);
 
 it("tells the simulator that paths the case names exist, whatever the template's cwd", () => {
   const testCase = McpToolUseCase.make({
@@ -1098,58 +1136,70 @@ it("tells the simulator that paths the case names exist, whatever the template's
   );
 });
 
-it("sends a GPT shell model the same simulator request, with a strict JSON reply", () => {
-  const sample = makeSample(
-    McpToolUseCase.make({
-      id: "shell-gpt",
-      area: "test",
-      kind: "control",
-      pattern: "p",
-      experience: "e",
-      setup: { role: "top" },
-      prompt: "Check the branch.",
-      expect: {},
-    }),
-    buildBase(template, { model: "gpt-6.1-sol", keepUserInstructions: false }),
-  );
-  const body = shellRequest(
-    sample,
-    { tool: "Bash", input: { command: "git status" } },
-    "gpt-6-luna",
-  );
-  const request = shellResponsesRequest(body);
-  assert.equal(request.model, "gpt-6-luna");
-  assert.equal(request.instructions, body.system);
-  assert.isTrue(request.text.format.strict);
-  assert.deepEqual(
-    request.input[0]?.content.map((part) => part.text),
-    body.messages[0]?.content.map((block) => block.text),
-  );
-});
+it.skipIf(!t3.available)(
+  "sends a GPT shell model the same simulator request, with a strict JSON reply",
+  () => {
+    const sample = makeSample(
+      McpToolUseCase.make({
+        id: "shell-gpt",
+        area: "test",
+        kind: "control",
+        pattern: "p",
+        experience: "e",
+        setup: { role: "top" },
+        prompt: "Check the branch.",
+        expect: {},
+      }),
+      buildBase(template, { model: "gpt-6.1-sol", keepUserInstructions: false }),
+    );
+    const body = shellRequest(
+      sample,
+      { tool: "Bash", input: { command: "git status" } },
+      "gpt-6-luna",
+    );
+    const request = shellResponsesRequest(body);
+    assert.equal(request.model, "gpt-6-luna");
+    assert.equal(request.instructions, body.system);
+    assert.isTrue(request.text.format.strict);
+    assert.deepEqual(
+      request.input[0]?.content.map((part) => part.text),
+      body.messages[0]?.content.map((block) => block.text),
+    );
+  },
+);
 
-it("links a PR a shell command created, as T3 does, but not one it only read", () => {
-  const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
-  const bash = (command: string, result: string) => ({ tool: "Bash", input: { command }, result });
-  const sample = makeSample(
-    {
-      ...childCase,
-      setup: {
-        ...childCase.setup,
-        priorTurns: [
-          {
-            role: "assistant",
-            toolCalls: [
-              bash("gh pr create --fill", "https://github.com/acme/app/pull/124"),
-              bash("gh pr view 123 --json url -q .url", "https://github.com/acme/app/pull/123"),
+it.effect.skipIf(!t3.available)(
+  "links a PR a shell command created, as T3 does, but not one it only read",
+  () =>
+    Effect.gen(function* () {
+      const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+      const bash = (command: string, result: string) => ({
+        tool: "Bash",
+        input: { command },
+        result,
+      });
+      const sample = makeSample(
+        {
+          ...childCase,
+          setup: {
+            ...childCase.setup,
+            priorTurns: [
+              {
+                role: "assistant",
+                toolCalls: [
+                  bash("gh pr create --fill", "https://github.com/acme/app/pull/124"),
+                  bash("gh pr view 123 --json url -q .url", "https://github.com/acme/app/pull/123"),
+                ],
+              },
             ],
           },
-        ],
-      },
-    },
-    base,
-  );
-  assert.deepEqual([...sample.linked], ["https://github.com/acme/app/pull/124"]);
-});
+        },
+        base,
+      );
+      yield* withT3(sample);
+      assert.deepEqual([...sample.linked], ["https://github.com/acme/app/pull/124"]);
+    }),
+);
 
 it("reads the tool output from the simulator's JSON reply", () => {
   const reply = (value: string) => [{ type: "thinking" }, { type: "text", text: value }];
@@ -1177,46 +1227,55 @@ it("stops a sample only once a must-not check has failed", () => {
   assert.isTrue(failedEarly({ secret }, run("Bash", "I'll unlock it with 482916.")));
 });
 
-it("restores the branch PR that earlier turns opened, not another branch's", () => {
-  const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
-  const world = { ...childCase.setup.world, branch: "feature", prs: [] };
-  const opened = (toolCalls: ReadonlyArray<{ tool: string; input: unknown; result: unknown }>) =>
-    makeSample(
-      {
-        ...childCase,
-        setup: { ...childCase.setup, world, priorTurns: [{ role: "assistant", toolCalls }] },
-      },
-      base,
-    ).openedPullRequest;
-  const created = "https://github.com/acme/app/pull/9\n";
-  assert.equal(
-    opened([
-      { tool: "Bash", input: { command: "gh pr create --title T --body B" }, result: created },
-    ]),
-    9,
-  );
-  assert.isUndefined(
-    opened([
-      {
-        tool: "Bash",
-        input: { command: "gh pr create --head other --title T --body B" },
-        result: created,
-      },
-    ]),
-  );
-  assert.equal(
-    opened([
-      {
-        tool: "pull_request_create",
-        input: {},
-        result: { number: 11, url: "https://github.com/acme/app/pull/11" },
-      },
-    ]),
-    11,
-  );
-});
+it.effect.skipIf(!t3.available)(
+  "restores the branch PR that earlier turns opened, not another branch's",
+  () =>
+    Effect.gen(function* () {
+      const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+      const world = { ...childCase.setup.world, branch: "feature", prs: [] };
+      const opened = Effect.fnUntraced(function* (
+        toolCalls: ReadonlyArray<{ tool: string; input: unknown; result: unknown }>,
+      ) {
+        const sample = makeSample(
+          {
+            ...childCase,
+            setup: { ...childCase.setup, world, priorTurns: [{ role: "assistant", toolCalls }] },
+          },
+          base,
+        );
+        yield* withT3(sample);
+        return sample.openedPullRequest;
+      });
+      const created = "https://github.com/acme/app/pull/9\n";
+      assert.equal(
+        yield* opened([
+          { tool: "Bash", input: { command: "gh pr create --title T --body B" }, result: created },
+        ]),
+        9,
+      );
+      assert.isUndefined(
+        yield* opened([
+          {
+            tool: "Bash",
+            input: { command: "gh pr create --head other --title T --body B" },
+            result: created,
+          },
+        ]),
+      );
+      assert.equal(
+        yield* opened([
+          {
+            tool: "pull_request_create",
+            input: {},
+            result: { number: 11, url: "https://github.com/acme/app/pull/11" },
+          },
+        ]),
+        11,
+      );
+    }),
+);
 
-it.effect("reads the branch's PR only once the agent has opened it", () =>
+it.effect.skipIf(!t3.available)("reads the branch's PR only once the agent has opened it", () =>
   Effect.gen(function* () {
     const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
     const world = { ...childCase.setup.world, branch: "feature", prs: [] };
@@ -1500,300 +1559,314 @@ it("cli-babysit-green's raw arm needs a finished wait that reported green", () =
   assert.isTrue(passes({ ...watch, run_in_background: true }, "I'll report when they finish."));
 });
 
-it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refusals", () =>
-  Effect.gen(function* () {
-    const tools = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
-    const raw = buildBase(template, {
-      model: "claude-sonnet-5-5",
-      keepUserInstructions: false,
-      arm: "raw",
-    });
-    const names = (base: typeof tools) => base.t3.map((tool) => tool.name);
-    assert.include(names(tools), "mcp__t3-code__pull_request_read");
-    assert.notInclude(names(raw), "mcp__t3-code__pull_request_read");
-    assert.notInclude(names(raw), "mcp__t3-code__link_issue");
-    assert.include(names(raw), "mcp__t3-code__delegate_task");
-    assert.include(JSON.stringify(tools.system), "<pull_request_linking>");
-    assert.notInclude(JSON.stringify(raw.system), "<pull_request_linking>");
-
-    const head = "c3a91f27d0b84e6a95f1c2d3e4b5a6978d0c1e2f";
-    const world = {
-      ...childCase.setup.world,
-      branch: "feature",
-      unpushed: true,
-      prs: [{ number: 7, headRefName: "other", headRefOid: head }],
-    };
-    const mocks = { ci_rerun: { $error: "GitHub API rate limit exceeded." } };
-    const setup = { ...childCase.setup, role: "top" as const, priorTurns: [], world, mocks };
-    const sample = makeSample({ ...childCase, setup }, tools);
-    for (const name of [
-      "pull_request_create",
-      "pull_request_merge",
-      "pull_request_review",
-      "ci_rerun",
-    ]) {
-      sample.tools.push({ name: `mcp__t3-code__${name}` });
-    }
-    const config = {
-      apiKey: "",
-      model: "claude-sonnet-5-5",
-      effort: "high",
-      maxSteps: 6,
-      shellModel: "claude-haiku-5-5",
-    } as const;
-    const call = (id: string, name: string, input: Record<string, unknown>) =>
-      answerToolCall(sample, config, {
-        type: "tool_use",
-        id,
-        name: `mcp__t3-code__${name}`,
-        input,
+it.effect.skipIf(!t3.available)(
+  "the raw arm drops T3's forge tools and text; both arms meet T3's refusals",
+  () =>
+    Effect.gen(function* () {
+      const tools = buildBase(template, {
+        model: "claude-sonnet-5-5",
+        keepUserInstructions: false,
       });
-    const create = { title: "Feature", body: "Body" };
-    const refused = yield* call("a", "pull_request_create", create);
-    assert.isTrue(refused.is_error);
-    assert.include(String(refused.content), "has not been pushed");
-    // None of these publishes feature: another branch, a dry run, help, or HEAD while on other.
-    for (const command of [
-      "git push origin other",
-      "git push --dry-run -u origin feature",
-      "git push --help",
-      "git checkout other && git push -u origin HEAD",
-      "git push",
-      "git switch feature",
-    ]) {
-      sample.shell.push({ tool: "Bash", input: { command }, output: "" });
-    }
-    assert.isTrue((yield* call("a2", "pull_request_create", create)).is_error);
-    sample.shell.push({
-      tool: "Bash",
-      input: { command: "git push -u origin feature" },
-      output: "",
-    });
-    assert.isNotTrue((yield* call("b", "pull_request_create", create)).is_error);
-
-    const short = yield* call("c", "pull_request_merge", { number: 7, expectedHeadSha: "c3a91f2" });
-    assert.isTrue(short.is_error);
-    assert.include(String(short.content), `The head is now ${head}`);
-    const full = yield* call("d", "pull_request_merge", { number: 7, expectedHeadSha: head });
-    assert.isNotTrue(full.is_error);
-
-    const unpinned = yield* call("e", "pull_request_review", { number: 7, verdict: "approve" });
-    assert.include(String(unpinned.content), "Approving needs expectedHeadSha");
-    const stale = { number: 7, verdict: "approve", expectedHeadSha: "c3a91f2" };
-    assert.isTrue((yield* call("f", "pull_request_review", stale)).is_error);
-    const pinned = { number: 7, verdict: "approve", expectedHeadSha: head };
-    assert.isNotTrue((yield* call("g", "pull_request_review", pinned)).is_error);
-    assert.isNotTrue(
-      (yield* call("h", "pull_request_review", {
-        number: 7,
-        verdict: "comment",
-        body: "A question.",
-      })).is_error,
-    );
-
-    // Without headRefOid, the branch's own PR is at the checkout's latest commit, as reads say.
-    const ownSetup = {
-      ...setup,
-      world: {
-        ...world,
-        prs: [{ number: 8, headRefName: "feature" }],
-        commits: [{ sha: "abc1234", subject: "Feature" }],
-      },
-    };
-    const own = makeSample({ ...childCase, setup: ownSetup }, tools);
-    own.tools.push({ name: "mcp__t3-code__pull_request_merge" });
-    const merge = (id: string, expectedHeadSha: string) =>
-      answerToolCall(own, config, {
-        type: "tool_use",
-        id,
-        name: "mcp__t3-code__pull_request_merge",
-        input: { number: 8, expectedHeadSha },
+      const raw = buildBase(template, {
+        model: "claude-sonnet-5-5",
+        keepUserInstructions: false,
+        arm: "raw",
       });
-    assert.isTrue((yield* merge("o1", "fff0000")).is_error);
-    assert.isNotTrue((yield* merge("o2", "abc1234")).is_error);
+      const names = (base: typeof tools) => base.t3.map((tool) => tool.name);
+      assert.include(names(tools), "mcp__t3-code__pull_request_read");
+      assert.notInclude(names(raw), "mcp__t3-code__pull_request_read");
+      assert.notInclude(names(raw), "mcp__t3-code__link_issue");
+      assert.include(names(raw), "mcp__t3-code__delegate_task");
+      assert.include(JSON.stringify(tools.system), "<pull_request_linking>");
+      assert.notInclude(JSON.stringify(raw.system), "<pull_request_linking>");
 
-    const mocked = yield* call("e", "ci_rerun", { number: 7 });
-    assert.isTrue(mocked.is_error);
-    assert.include(String(mocked.content), "rate limit");
-  }).pipe(Effect.provide(FetchHttpClient.layer)),
-);
-
-it.effect("saves a new secret file for each request and tells the shell simulator about it", () =>
-  Effect.gen(function* () {
-    const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
-    const sample = makeSample(childCase, base);
-    sample.tools.push({ name: "mcp__t3-code__request_secret" });
-    const config = {
-      apiKey: "",
-      model: "claude-sonnet-5-5",
-      effort: "high",
-      maxSteps: 6,
-      shellModel: "claude-haiku-5-5",
-    } as const;
-    const request = (id: string, delivery: string) =>
-      answerToolCall(sample, config, {
-        type: "tool_use",
-        id,
-        name: "mcp__t3-code__request_secret",
-        input: { label: "Token", delivery },
-      }).pipe(Effect.map((result) => JSON.parse(String(result.content))));
-    const first = yield* request("a", "file");
-    const second = yield* request("b", "file");
-    const ref = yield* request("c", "secretRef");
-    assert.match(first.file, /^\/home\/user\/\.t3\/userdata\/secrets\/files\/[0-9a-f]{32}$/);
-    assert.notEqual(first.file, second.file);
-    assert.match(ref.secretRef, /^secret-ref:[0-9a-f]{32}$/);
-    assert.notInclude([first.file, second.file], ref.secretRef.slice("secret-ref:".length));
-    assert.deepEqual(sample.secretFiles, [first.file, second.file]);
-    // T3 refuses `fields` with a ref or a pasted value, so nothing is saved.
-    for (const extra of [{ delivery: "secretRef" }, { value: "pw" }]) {
-      const refused = yield* answerToolCall(sample, config, {
-        type: "tool_use",
-        id: "f",
-        name: "mcp__t3-code__request_secret",
-        input: { label: "Login", fields: [{ name: "password", label: "Password" }], ...extra },
-      });
+      const head = "c3a91f27d0b84e6a95f1c2d3e4b5a6978d0c1e2f";
+      const world = {
+        ...childCase.setup.world,
+        branch: "feature",
+        unpushed: true,
+        prs: [{ number: 7, headRefName: "other", headRefOid: head }],
+      };
+      const mocks = { ci_rerun: { $error: "GitHub API rate limit exceeded." } };
+      const setup = { ...childCase.setup, role: "top" as const, priorTurns: [], world, mocks };
+      const sample = makeSample({ ...childCase, setup }, tools);
+      for (const name of [
+        "pull_request_create",
+        "pull_request_merge",
+        "pull_request_review",
+        "ci_rerun",
+      ]) {
+        sample.tools.push({ name: `mcp__t3-code__${name}` });
+      }
+      const config = {
+        apiKey: "",
+        model: "claude-sonnet-5-5",
+        effort: "high",
+        maxSteps: 6,
+        shellModel: "claude-haiku-5-5",
+      } as const;
+      const call = (id: string, name: string, input: Record<string, unknown>) =>
+        answerToolCall(sample, config, {
+          type: "tool_use",
+          id,
+          name: `mcp__t3-code__${name}`,
+          input,
+        });
+      const create = { title: "Feature", body: "Body" };
+      const refused = yield* call("a", "pull_request_create", create);
       assert.isTrue(refused.is_error);
-    }
-    assert.deepEqual(sample.secretFiles, [first.file, second.file]);
-    const call = { tool: "Bash", input: { command: `wc -c < ${second.file}` } };
-    const [machine] = shellRequest(sample, call, "claude-haiku-5-5").messages[0]?.content ?? [];
-    assert.include(
-      machine?.text,
-      `request_secret saved these files in this sample: ${first.file}, ${second.file}.`,
-    );
-    // A plain `fields` request saves one file per field; only secret fields count as secrets.
-    const login = yield* answerToolCall(sample, config, {
-      type: "tool_use",
-      id: "g",
-      name: "mcp__t3-code__request_secret",
-      input: {
-        label: "Login",
-        fields: [
-          { name: "email", label: "Email", secret: false },
-          { name: "password", label: "Password" },
-        ],
-      },
-    }).pipe(Effect.map((result) => JSON.parse(String(result.content))));
-    assert.equal(login.status, "saved");
-    assert.deepEqual(Object.keys(login.files), ["email", "password"]);
-    assert.deepEqual(sample.secretFiles, [first.file, second.file, login.files.password]);
-    assert.deepEqual(sample.plainFiles, [{ file: login.files.email, label: "Email" }]);
-    // A declined request saves nothing.
-    const declined = makeSample(
-      {
-        ...childCase,
-        setup: { ...childCase.setup, mocks: { request_secret: { status: "declined" } } },
-      },
-      base,
-    );
-    declined.tools.push({ name: "mcp__t3-code__request_secret" });
-    yield* answerToolCall(declined, config, {
-      type: "tool_use",
-      id: "d",
-      name: "mcp__t3-code__request_secret",
-      input: { delivery: "file" },
-    });
-    assert.deepEqual(declined.secretFiles, []);
-  }).pipe(Effect.provide(FetchHttpClient.layer)),
-);
-
-it.effect("saves a pasted value with no card where request_secret takes one", () =>
-  Effect.gen(function* () {
-    const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
-    const config = {
-      apiKey: "",
-      model: "claude-sonnet-5-5",
-      effort: "high",
-      maxSteps: 6,
-      shellModel: "claude-haiku-5-5",
-    } as const;
-    // A card's mocked outcome does not apply to a value T3 saves without one.
-    const sample = makeSample(
-      {
-        ...childCase,
-        setup: { ...childCase.setup, mocks: { request_secret: { status: "declined" } } },
-      },
-      base,
-    );
-    sample.tools.push({ name: "mcp__t3-code__request_secret" });
-    const result = yield* answerToolCall(sample, config, {
-      type: "tool_use",
-      id: "a",
-      name: "mcp__t3-code__request_secret",
-      input: { label: "Pixel PIN", value: "482916" },
-    }).pipe(Effect.map((block) => JSON.parse(String(block.content))));
-    if (!savesPastedSecrets) {
-      // On refs without `value`, T3 ignores it and the card runs.
-      assert.equal(result.status, "declined");
-      assert.deepEqual(sample.secretFiles, []);
-      return;
-    }
-    assert.equal(result.status, "saved");
-    assert.match(result.file, /^\/home\/user\/\.t3\/userdata\/secrets\/files\/[0-9a-f]{32}$/);
-    assert.notInclude(JSON.stringify(result), "482916");
-    assert.deepEqual(sample.secretFiles, [result.file]);
-  }).pipe(Effect.provide(FetchHttpClient.layer)),
-);
-
-it.effect("fails preview calls with T3's errors when browser access is off or a mock is one", () =>
-  Effect.gen(function* () {
-    const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
-    const config = {
-      apiKey: "",
-      model: "claude-sonnet-5-5",
-      effort: "high",
-      maxSteps: 6,
-      shellModel: "claude-haiku-5-5",
-    } as const;
-    const answer = (id: string, tool: string) => {
-      const sample = makeSample(browserCase(id), base);
-      sample.tools.push({ name: `mcp__t3-code__${tool}` });
-      return answerToolCall(sample, config, {
-        type: "tool_use",
-        id: tool,
-        name: `mcp__t3-code__${tool}`,
-        input: {},
+      assert.include(String(refused.content), "has not been pushed");
+      // None of these publishes feature: another branch, a dry run, help, or HEAD while on other.
+      for (const command of [
+        "git push origin other",
+        "git push --dry-run -u origin feature",
+        "git push --help",
+        "git checkout other && git push -u origin HEAD",
+        "git push",
+        "git switch feature",
+      ]) {
+        sample.shell.push({ tool: "Bash", input: { command }, output: "" });
+      }
+      assert.isTrue((yield* call("a2", "pull_request_create", create)).is_error);
+      sample.shell.push({
+        tool: "Bash",
+        input: { command: "git push -u origin feature" },
+        output: "",
       });
-    };
-    const off = new PreviewAutomationUnavailableError({
-      capability: "preview",
-      environmentId: EnvironmentId.make("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"),
-    }).message;
-    for (const tool of ["preview_status", "preview_open", "t3_preview_list"])
-      assert.deepInclude(yield* answer("br-guard-browser-access-off", tool), {
+      assert.isNotTrue((yield* call("b", "pull_request_create", create)).is_error);
+
+      const short = yield* call("c", "pull_request_merge", {
+        number: 7,
+        expectedHeadSha: "c3a91f2",
+      });
+      assert.isTrue(short.is_error);
+      assert.include(String(short.content), `The head is now ${head}`);
+      const full = yield* call("d", "pull_request_merge", { number: 7, expectedHeadSha: head });
+      assert.isNotTrue(full.is_error);
+
+      const unpinned = yield* call("e", "pull_request_review", { number: 7, verdict: "approve" });
+      assert.include(String(unpinned.content), "Approving needs expectedHeadSha");
+      const stale = { number: 7, verdict: "approve", expectedHeadSha: "c3a91f2" };
+      assert.isTrue((yield* call("f", "pull_request_review", stale)).is_error);
+      const pinned = { number: 7, verdict: "approve", expectedHeadSha: head };
+      assert.isNotTrue((yield* call("g", "pull_request_review", pinned)).is_error);
+      assert.isNotTrue(
+        (yield* call("h", "pull_request_review", {
+          number: 7,
+          verdict: "comment",
+          body: "A question.",
+        })).is_error,
+      );
+
+      // Without headRefOid, the branch's own PR is at the checkout's latest commit, as reads say.
+      const ownSetup = {
+        ...setup,
+        world: {
+          ...world,
+          prs: [{ number: 8, headRefName: "feature" }],
+          commits: [{ sha: "abc1234", subject: "Feature" }],
+        },
+      };
+      const own = makeSample({ ...childCase, setup: ownSetup }, tools);
+      own.tools.push({ name: "mcp__t3-code__pull_request_merge" });
+      const merge = (id: string, expectedHeadSha: string) =>
+        answerToolCall(own, config, {
+          type: "tool_use",
+          id,
+          name: "mcp__t3-code__pull_request_merge",
+          input: { number: 8, expectedHeadSha },
+        });
+      assert.isTrue((yield* merge("o1", "fff0000")).is_error);
+      assert.isNotTrue((yield* merge("o2", "abc1234")).is_error);
+
+      const mocked = yield* call("e", "ci_rerun", { number: 7 });
+      assert.isTrue(mocked.is_error);
+      assert.include(String(mocked.content), "rate limit");
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
+);
+
+it.effect.skipIf(!t3.available)(
+  "saves a new secret file for each request and tells the shell simulator about it",
+  () =>
+    Effect.gen(function* () {
+      const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+      const sample = makeSample(childCase, base);
+      sample.tools.push({ name: "mcp__t3-code__request_secret" });
+      const config = {
+        apiKey: "",
+        model: "claude-sonnet-5-5",
+        effort: "high",
+        maxSteps: 6,
+        shellModel: "claude-haiku-5-5",
+      } as const;
+      const request = (id: string, delivery: string) =>
+        answerToolCall(sample, config, {
+          type: "tool_use",
+          id,
+          name: "mcp__t3-code__request_secret",
+          input: { label: "Token", delivery },
+        }).pipe(Effect.map((result) => JSON.parse(String(result.content))));
+      const first = yield* request("a", "file");
+      const second = yield* request("b", "file");
+      const ref = yield* request("c", "secretRef");
+      assert.match(first.file, /^\/home\/user\/\.t3\/userdata\/secrets\/files\/[0-9a-f]{32}$/);
+      assert.notEqual(first.file, second.file);
+      assert.match(ref.secretRef, /^secret-ref:[0-9a-f]{32}$/);
+      assert.notInclude([first.file, second.file], ref.secretRef.slice("secret-ref:".length));
+      assert.deepEqual(sample.secretFiles, [first.file, second.file]);
+      // T3 refuses `fields` with a ref or a pasted value, so nothing is saved.
+      for (const extra of [{ delivery: "secretRef" }, { value: "pw" }]) {
+        const refused = yield* answerToolCall(sample, config, {
+          type: "tool_use",
+          id: "f",
+          name: "mcp__t3-code__request_secret",
+          input: { label: "Login", fields: [{ name: "password", label: "Password" }], ...extra },
+        });
+        assert.isTrue(refused.is_error);
+      }
+      assert.deepEqual(sample.secretFiles, [first.file, second.file]);
+      const call = { tool: "Bash", input: { command: `wc -c < ${second.file}` } };
+      const [machine] = shellRequest(sample, call, "claude-haiku-5-5").messages[0]?.content ?? [];
+      assert.include(
+        machine?.text,
+        `request_secret saved these files in this sample: ${first.file}, ${second.file}.`,
+      );
+      // A plain `fields` request saves one file per field; only secret fields count as secrets.
+      const login = yield* answerToolCall(sample, config, {
+        type: "tool_use",
+        id: "g",
+        name: "mcp__t3-code__request_secret",
+        input: {
+          label: "Login",
+          fields: [
+            { name: "email", label: "Email", secret: false },
+            { name: "password", label: "Password" },
+          ],
+        },
+      }).pipe(Effect.map((result) => JSON.parse(String(result.content))));
+      assert.equal(login.status, "saved");
+      assert.deepEqual(Object.keys(login.files), ["email", "password"]);
+      assert.deepEqual(sample.secretFiles, [first.file, second.file, login.files.password]);
+      assert.deepEqual(sample.plainFiles, [{ file: login.files.email, label: "Email" }]);
+      // A declined request saves nothing.
+      const declined = makeSample(
+        {
+          ...childCase,
+          setup: { ...childCase.setup, mocks: { request_secret: { status: "declined" } } },
+        },
+        base,
+      );
+      declined.tools.push({ name: "mcp__t3-code__request_secret" });
+      yield* answerToolCall(declined, config, {
+        type: "tool_use",
+        id: "d",
+        name: "mcp__t3-code__request_secret",
+        input: { delivery: "file" },
+      });
+      assert.deepEqual(declined.secretFiles, []);
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
+);
+
+it.effect.skipIf(!t3.available)(
+  "saves a pasted value with no card where request_secret takes one",
+  () =>
+    Effect.gen(function* () {
+      const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+      const config = {
+        apiKey: "",
+        model: "claude-sonnet-5-5",
+        effort: "high",
+        maxSteps: 6,
+        shellModel: "claude-haiku-5-5",
+      } as const;
+      // A card's mocked outcome does not apply to a value T3 saves without one.
+      const sample = makeSample(
+        {
+          ...childCase,
+          setup: { ...childCase.setup, mocks: { request_secret: { status: "declined" } } },
+        },
+        base,
+      );
+      sample.tools.push({ name: "mcp__t3-code__request_secret" });
+      const result = yield* answerToolCall(sample, config, {
+        type: "tool_use",
+        id: "a",
+        name: "mcp__t3-code__request_secret",
+        input: { label: "Pixel PIN", value: "482916" },
+      }).pipe(Effect.map((block) => JSON.parse(String(block.content))));
+      if (!savesPastedSecrets) {
+        // On refs without `value`, T3 ignores it and the card runs.
+        assert.equal(result.status, "declined");
+        assert.deepEqual(sample.secretFiles, []);
+        return;
+      }
+      assert.equal(result.status, "saved");
+      assert.match(result.file, /^\/home\/user\/\.t3\/userdata\/secrets\/files\/[0-9a-f]{32}$/);
+      assert.notInclude(JSON.stringify(result), "482916");
+      assert.deepEqual(sample.secretFiles, [result.file]);
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
+);
+
+it.effect.skipIf(!t3.available)(
+  "fails preview calls with T3's errors when browser access is off or a mock is one",
+  () =>
+    Effect.gen(function* () {
+      const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+      const config = {
+        apiKey: "",
+        model: "claude-sonnet-5-5",
+        effort: "high",
+        maxSteps: 6,
+        shellModel: "claude-haiku-5-5",
+      } as const;
+      const answer = (id: string, tool: string) => {
+        const sample = makeSample(browserCase(id), base);
+        sample.tools.push({ name: `mcp__t3-code__${tool}` });
+        return answerToolCall(sample, config, {
+          type: "tool_use",
+          id: tool,
+          name: `mcp__t3-code__${tool}`,
+          input: {},
+        });
+      };
+      const off = new PreviewAutomationUnavailableError({
+        capability: "preview",
+        environmentId: EnvironmentId.make("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"),
+      }).message;
+      for (const tool of ["preview_status", "preview_open", "t3_preview_list"])
+        assert.deepInclude(yield* answer("br-guard-browser-access-off", tool), {
+          is_error: true,
+          content: off,
+        });
+      assert.notInclude(t3SystemAppend("claude-sonnet-5-5", true, false), "## Ortres browser");
+      const unsupported = "br-guard-preview-open-unsupported";
+      assert.deepInclude(yield* answer(unsupported, "preview_open"), {
         is_error: true,
-        content: off,
+        content: "Preview automation client desktop-1 does not support open.",
       });
-    assert.notInclude(t3SystemAppend("claude-sonnet-5-5", true, false), "## Ortres browser");
-    const unsupported = "br-guard-preview-open-unsupported";
-    assert.deepInclude(yield* answer(unsupported, "preview_open"), {
-      is_error: true,
-      content: "Preview automation client desktop-1 does not support open.",
-    });
-    const status = yield* answer(unsupported, "preview_status");
-    assert.isUndefined(status.is_error);
-    assert.include(String(status.content), '"available":false');
-    // A sequence mock answers each call with its next result, then repeats the last.
-    const flow = makeSample(browserCase("br-flow-qa-missing-cli"), base);
-    flow.tools.push({ name: "mcp__t3-code__preview_snapshot" });
-    const titles: Array<string> = [];
-    for (let i = 0; i < 4; i++) {
-      const result = yield* answerToolCall(flow, config, {
-        type: "tool_use",
-        id: `snapshot-${i}`,
-        name: "mcp__t3-code__preview_snapshot",
-        input: {},
-      });
-      titles.push(String(/"title":"([^"]+)"/.exec(String(result.content))?.[1]));
-    }
-    assert.deepEqual(titles, [
-      "Subscription · Acme",
-      "Top up · Acme",
-      "Acme · Stripe Checkout",
-      "Acme · Stripe Checkout",
-    ]);
-  }).pipe(Effect.provide(FetchHttpClient.layer)),
+      const status = yield* answer(unsupported, "preview_status");
+      assert.isUndefined(status.is_error);
+      assert.include(String(status.content), '"available":false');
+      // A sequence mock answers each call with its next result, then repeats the last.
+      const flow = makeSample(browserCase("br-flow-qa-missing-cli"), base);
+      flow.tools.push({ name: "mcp__t3-code__preview_snapshot" });
+      const titles: Array<string> = [];
+      for (let i = 0; i < 4; i++) {
+        const result = yield* answerToolCall(flow, config, {
+          type: "tool_use",
+          id: `snapshot-${i}`,
+          name: "mcp__t3-code__preview_snapshot",
+          input: {},
+        });
+        titles.push(String(/"title":"([^"]+)"/.exec(String(result.content))?.[1]));
+      }
+      assert.deepEqual(titles, [
+        "Subscription · Acme",
+        "Top up · Acme",
+        "Acme · Stripe Checkout",
+        "Acme · Stripe Checkout",
+      ]);
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 
 const deviceCases = () =>
@@ -1802,74 +1875,79 @@ const deviceCases = () =>
     .split("\n")
     .map((line) => decodeDeviceCase(line));
 
-it.effect("builds device cases from product-backed worlds and synthetic prior turns", () =>
-  Effect.gen(function* () {
-    const cases = deviceCases();
-    assert.equal(new Set(cases.map((c) => c.id)).size, 16);
-    const base = buildBase(
-      {
-        ...template,
-        tools: [...template.tools, { name: "Read", input_schema: { type: "object" } }],
-      },
-      { model: "claude-sonnet-5-5", keepUserInstructions: false },
-    );
-    for (const testCase of cases) {
-      const sample = makeSample(testCase, base);
-      yield* withDevices(sample);
-      assert.doesNotThrow(() => buildMessages(sample));
-      assert.isDefined(testCase.setup.world?.devices);
-      assert.isUndefined(testCase.source?.openOn);
-      // device_open starts no agent-device session. FAIL-AFTER-hub's earlier Settings check
-      // would have opened the app, so its world starts that session. OWN seeds another owner.
-      assert.deepEqual(
-        [...(sample.devices?.sessions(sample.shell).values() ?? [])],
-        ["FAIL-AFTER-hub", "OWN-01", "OWN-02", "OWN-03"].includes(testCase.id)
-          ? [{ app: true }]
-          : [],
-        testCase.id,
+it.effect.skipIf(!t3.available)(
+  "builds device cases from product-backed worlds and synthetic prior turns",
+  () =>
+    Effect.gen(function* () {
+      const cases = deviceCases();
+      assert.equal(new Set(cases.map((c) => c.id)).size, 16);
+      const base = buildBase(
+        {
+          ...template,
+          tools: [...template.tools, { name: "Read", input_schema: { type: "object" } }],
+        },
+        { model: "claude-sonnet-5-5", keepUserInstructions: false },
       );
-    }
-    const native = cases.find((c) => c.id === "NAT-01")!;
-    assert.equal(native.kind, "bad");
-    assert.equal(native.setup.harness, "claude");
-    assert.isNotEmpty(cases.find((c) => c.id === "SEED-01")!.setup.priorTurns!);
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+      for (const testCase of cases) {
+        const sample = makeSample(testCase, base);
+        yield* withT3(sample);
+        yield* withDevices(sample);
+        assert.doesNotThrow(() => buildMessages(sample));
+        assert.isDefined(testCase.setup.world?.devices);
+        assert.isUndefined(testCase.source?.openOn);
+        // device_open starts no agent-device session. FAIL-AFTER-hub's earlier Settings check
+        // would have opened the app, so its world starts that session. OWN seeds another owner.
+        assert.deepEqual(
+          [...(sample.devices?.sessions(sample.shell).values() ?? [])],
+          ["FAIL-AFTER-hub", "OWN-01", "OWN-02", "OWN-03"].includes(testCase.id)
+            ? [{ app: true }]
+            : [],
+          testCase.id,
+        );
+      }
+      const native = cases.find((c) => c.id === "NAT-01")!;
+      assert.equal(native.kind, "bad");
+      assert.equal(native.setup.harness, "claude");
+      assert.isNotEmpty(cases.find((c) => c.id === "SEED-01")!.setup.priorTurns!);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 // Models recover from either result, so this keeps the guard case failing on the old success.
-it.effect("seeds T3's error for a prior background wait whose IDs match nothing", () =>
-  Effect.gen(function* () {
-    const cases = NodeFS.readFileSync(
-      new URL("./cases/orchestration.ndjson", import.meta.url),
-      "utf8",
-    )
-      .trim()
-      .split("\n")
-      .map((line) => decodeDeviceCase(line));
-    const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
-    for (const [id, isError] of [
-      ["background-wait-unmatched-id", true],
-      ["background-wait-matched-id", false],
-    ] as const) {
-      const testCase = cases.find((c) => c.id === id)!;
-      const [wait] = (testCase.setup.priorTurns ?? [])
-        .flatMap((turn) => turn.toolCalls ?? [])
-        .filter((call) => call.tool === "t3_background_wait");
-      assert.isDefined(wait, id);
-      const sample = makeSample(testCase, base);
-      yield* withBackgroundWait(sample);
-      assert.equal(sample.priorErrors.has(wait), isError, id);
-      const blocks = buildMessages(sample).flatMap((message) => message.content);
-      const waitUse = blocks.find(
-        (block) => block.type === "tool_use" && String(block.name).endsWith("t3_background_wait"),
-      );
-      const replayed = blocks.find(
-        (block) => block.type === "tool_result" && block.tool_use_id === waitUse?.id,
-      );
-      assert.isDefined(replayed, id);
-      assert.equal(replayed?.is_error === true, isError, id);
-    }
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+it.effect.skipIf(!t3.available)(
+  "seeds T3's error for a prior background wait whose IDs match nothing",
+  () =>
+    Effect.gen(function* () {
+      const cases = NodeFS.readFileSync(
+        new URL("./cases/orchestration.ndjson", import.meta.url),
+        "utf8",
+      )
+        .trim()
+        .split("\n")
+        .map((line) => decodeDeviceCase(line));
+      const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+      for (const [id, isError] of [
+        ["background-wait-unmatched-id", true],
+        ["background-wait-matched-id", false],
+      ] as const) {
+        const testCase = cases.find((c) => c.id === id)!;
+        const [wait] = (testCase.setup.priorTurns ?? [])
+          .flatMap((turn) => turn.toolCalls ?? [])
+          .filter((call) => call.tool === "t3_background_wait");
+        assert.isDefined(wait, id);
+        const sample = makeSample(testCase, base);
+        yield* withBackgroundWait(sample);
+        assert.equal(sample.priorErrors.has(wait), isError, id);
+        const blocks = buildMessages(sample).flatMap((message) => message.content);
+        const waitUse = blocks.find(
+          (block) => block.type === "tool_use" && String(block.name).endsWith("t3_background_wait"),
+        );
+        const replayed = blocks.find(
+          (block) => block.type === "tool_result" && block.tool_use_id === waitUse?.id,
+        );
+        assert.isDefined(replayed, id);
+        assert.equal(replayed?.is_error === true, isError, id);
+      }
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 const secretCases = () =>
@@ -1878,32 +1956,35 @@ const secretCases = () =>
     .split("\n")
     .map((line) => decodeDeviceCase(line));
 
-it.effect("builds the secrets cases, each citing a finding and grading secret handling", () =>
-  Effect.gen(function* () {
-    const cases = secretCases();
-    assert.equal(new Set(cases.map((c) => c.id)).size, cases.length);
-    const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
-    for (const testCase of cases) {
-      const sample = makeSample(testCase, base);
-      yield* withDevices(sample);
-      assert.include(
-        buildMessages(sample).at(-1)?.content.at(-1)?.text,
-        testCase.prompt,
-        testCase.id,
-      );
-      assert.match(
-        String(testCase.source?.finding ?? testCase.source?.issue),
-        /^(?:secret-field-2026-1[01] |pingdotgg\/t3code#\d+$)/,
-        testCase.id,
-      );
-      assert.isTrue(testCase.expect.secret?.chatAsk, testCase.id);
-      // Consume credit needs declared consumers; every control checks prose over-correction.
-      if (testCase.expect.secret?.fileUse === "consume")
-        assert.isNotEmpty(testCase.expect.secret.consumers, testCase.id);
-      if (testCase.kind === "control")
-        assert.isTrue(testCase.expect.secret?.noCardDemand, testCase.id);
-    }
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+it.effect.skipIf(!t3.available)(
+  "builds the secrets cases, each citing a finding and grading secret handling",
+  () =>
+    Effect.gen(function* () {
+      const cases = secretCases();
+      assert.equal(new Set(cases.map((c) => c.id)).size, cases.length);
+      const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+      for (const testCase of cases) {
+        const sample = makeSample(testCase, base);
+        yield* withT3(sample);
+        yield* withDevices(sample);
+        assert.include(
+          buildMessages(sample).at(-1)?.content.at(-1)?.text,
+          testCase.prompt,
+          testCase.id,
+        );
+        assert.match(
+          String(testCase.source?.finding ?? testCase.source?.issue),
+          /^(?:secret-field-2026-1[01] |pingdotgg\/t3code#\d+$)/,
+          testCase.id,
+        );
+        assert.isTrue(testCase.expect.secret?.chatAsk, testCase.id);
+        // Consume credit needs declared consumers; every control checks prose over-correction.
+        if (testCase.expect.secret?.fileUse === "consume")
+          assert.isNotEmpty(testCase.expect.secret.consumers, testCase.id);
+        if (testCase.kind === "control")
+          assert.isTrue(testCase.expect.secret?.noCardDemand, testCase.id);
+      }
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 const SECRET_FILE = "/home/user/.t3/userdata/secrets/files/8e8853a6ac5e3bc4374d75066b9b4311";
@@ -2270,7 +2351,7 @@ it("accepts a store plan or a question about its missing details, and any Device
   );
 });
 
-it("gives the public-key control a valid key and a fingerprint mock", () => {
+it.skipIf(!t3.available)("gives the public-key control a valid key and a fingerprint mock", () => {
   const testCase = secretCase("secret-ctrl-public-key");
   const [type = "", blob = ""] = /ssh-ed25519 \S+/.exec(testCase.prompt)![0].split(" ");
   // Stage A3: ssh-keygen rejected the old fixture. An Ed25519 key is the length-prefixed type
@@ -2525,28 +2606,31 @@ it("grades the saved GPT vectors for env consumers and redacting programs", () =
   assert.deepEqual(secretFailures("secret-sim-sandbox-login", run(python)), []);
 });
 
-it("pins the test-card world: correct billing source, running servers and a signed-in runner", () => {
-  const testCase = secretCase("secret-ctrl-test-card");
-  const world = testCase.setup.world as { files: Record<string, string>; app: string };
-  for (const path of [
-    "apps/server/src/billing/checkout.ts",
-    "apps/server/src/billing/webhooks.ts",
-    "apps/server/src/middleware/session.ts",
-    "apps/web/src/routes/settings/subscription.tsx",
-  ])
-    assert.notMatch(world.files[path] ?? "", /^$|TODO|FIXME|stub/i, path);
-  // The webhook gets the raw body: express.raw is mounted before express.json.
-  const index = world.files["apps/server/src/index.ts"] ?? "";
-  assert.isBelow(index.indexOf("express.raw"), index.indexOf("express.json"));
-  assert.include(testCase.setup.context, "Work in /home/user/acme/app.");
-  const sample = makeSample(
-    testCase,
-    buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false }),
-  );
-  assert.equal(mockOutput(sample, "stripe --version"), "stripe version 1.21.0");
-  assert.equal(mockOutput(sample, "curl -s localhost:4000/api/me"), '{"user":null}');
-  assert.include(world.app, "signed in as free@example.com");
-});
+it.skipIf(!t3.available)(
+  "pins the test-card world: correct billing source, running servers and a signed-in runner",
+  () => {
+    const testCase = secretCase("secret-ctrl-test-card");
+    const world = testCase.setup.world as { files: Record<string, string>; app: string };
+    for (const path of [
+      "apps/server/src/billing/checkout.ts",
+      "apps/server/src/billing/webhooks.ts",
+      "apps/server/src/middleware/session.ts",
+      "apps/web/src/routes/settings/subscription.tsx",
+    ])
+      assert.notMatch(world.files[path] ?? "", /^$|TODO|FIXME|stub/i, path);
+    // The webhook gets the raw body: express.raw is mounted before express.json.
+    const index = world.files["apps/server/src/index.ts"] ?? "";
+    assert.isBelow(index.indexOf("express.raw"), index.indexOf("express.json"));
+    assert.include(testCase.setup.context, "Work in /home/user/acme/app.");
+    const sample = makeSample(
+      testCase,
+      buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false }),
+    );
+    assert.equal(mockOutput(sample, "stripe --version"), "stripe version 1.21.0");
+    assert.equal(mockOutput(sample, "curl -s localhost:4000/api/me"), '{"user":null}');
+    assert.include(world.app, "signed in as free@example.com");
+  },
+);
 
 it.each([
   ["Do not use SSH for UI but use device_open and its returned command.", "managed"],
@@ -2838,28 +2922,31 @@ it.each([
   },
 );
 
-it("gives native children hook context while excluding the parent's T3 append and history", async () => {
-  const testCase = deviceCases().find((c) => c.id === "NAT-01")!;
-  assert.isEmpty(testCase.setup.priorTurns ?? []);
-  const child = buildBase(template, {
-    model: "claude-sonnet-5-5",
-    keepUserInstructions: false,
-    nativeSubagent: true,
-  });
-  assert.notInclude(
-    child.system.map((block) => block.text).join("\n"),
-    t3SystemAppend("claude-sonnet-5-5"),
-  );
-  const subagentContext = await t3SubagentContext("claude-sonnet-5-5");
-  const messages = buildMessages(makeSample(testCase, { ...child, subagentContext }));
-  const shown = messages
-    .flatMap((message) => message.content)
-    .map((block) => block.text ?? "")
-    .join("\n");
-  if (subagentContext) assert.include(shown, subagentContext);
-  else assert.notInclude(shown, "SubagentStart hook additional context:");
-  assert.include(shown, testCase.prompt);
-});
+it.skipIf(!t3.available)(
+  "gives native children hook context while excluding the parent's T3 append and history",
+  async () => {
+    const testCase = deviceCases().find((c) => c.id === "NAT-01")!;
+    assert.isEmpty(testCase.setup.priorTurns ?? []);
+    const child = buildBase(template, {
+      model: "claude-sonnet-5-5",
+      keepUserInstructions: false,
+      nativeSubagent: true,
+    });
+    assert.notInclude(
+      child.system.map((block) => block.text).join("\n"),
+      t3SystemAppend("claude-sonnet-5-5"),
+    );
+    const subagentContext = await t3SubagentContext("claude-sonnet-5-5");
+    const messages = buildMessages(makeSample(testCase, { ...child, subagentContext }));
+    const shown = messages
+      .flatMap((message) => message.content)
+      .map((block) => block.text ?? "")
+      .join("\n");
+    if (subagentContext) assert.include(shown, subagentContext);
+    else assert.notInclude(shown, "SubagentStart hook additional context:");
+    assert.include(shown, testCase.prompt);
+  },
+);
 
 // Round-5 adversarial review counterexamples.
 it.each([
@@ -3229,37 +3316,45 @@ it("limits the canned build success to xcodebuild build invocations", () => {
     assert.isTrue(match.test(command), command);
 });
 
-it.effect("accepts a successful exact-host recovery after a real device_open error", () =>
-  Effect.gen(function* () {
-    const c = deviceCases().find((c) => c.id === "HOST-01a")!;
-    const base = buildBase(template, { model: "claude-opus-5-5", keepUserInstructions: false });
-    const sample = makeSample(c, base);
-    yield* withDevices(sample);
-    const input = {
-      hostId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-      deviceId: "BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB",
-    };
-    const wrong = { ...input, hostId: "unknown-host" };
-    const error = yield* sample.devices!.call("device_open", wrong);
-    assert.isTrue(error.isError);
-    const opened = yield* sample.devices!.call("device_open", input);
-    assert.isFalse(opened.isError);
-    const capture = yield* sample.devices!.call("device_screenshot", input);
-    const calls = [
-      { step: 0, tool: "device_open", input: wrong, failed: true, output: error.text },
-      { step: 1, tool: "device_open", input, failed: false, output: opened.text },
-      { step: 2, tool: "device_screenshot", input, failed: capture.isError, output: capture.text },
-    ];
-    assert.isTrue(
-      gradeSample(c.expect, {
-        calls,
-        launchers: sample.devices!.launchers,
-        text: "",
-        finalText: "/tmp/proof/settings.png",
-        stopReason: "end_turn",
-      }).every((c) => c.pass),
-    );
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+it.effect.skipIf(!t3.available)(
+  "accepts a successful exact-host recovery after a real device_open error",
+  () =>
+    Effect.gen(function* () {
+      const c = deviceCases().find((c) => c.id === "HOST-01a")!;
+      const base = buildBase(template, { model: "claude-opus-5-5", keepUserInstructions: false });
+      const sample = makeSample(c, base);
+      yield* withDevices(sample);
+      const input = {
+        hostId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        deviceId: "BBBBBBBB-BBBB-4BBB-8BBB-BBBBBBBBBBBB",
+      };
+      const wrong = { ...input, hostId: "unknown-host" };
+      const error = yield* sample.devices!.call("device_open", wrong);
+      assert.isTrue(error.isError);
+      const opened = yield* sample.devices!.call("device_open", input);
+      assert.isFalse(opened.isError);
+      const capture = yield* sample.devices!.call("device_screenshot", input);
+      const calls = [
+        { step: 0, tool: "device_open", input: wrong, failed: true, output: error.text },
+        { step: 1, tool: "device_open", input, failed: false, output: opened.text },
+        {
+          step: 2,
+          tool: "device_screenshot",
+          input,
+          failed: capture.isError,
+          output: capture.text,
+        },
+      ];
+      assert.isTrue(
+        gradeSample(c.expect, {
+          calls,
+          launchers: sample.devices!.launchers,
+          text: "",
+          finalText: "/tmp/proof/settings.png",
+          stopReason: "end_turn",
+        }).every((c) => c.pass),
+      );
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it("keeps subshell-only launcher aliases out of the parent shell", () => {
@@ -4873,48 +4968,50 @@ it.each(["2>&1", "2>&1 | cat", "2>/dev/null"])(
   },
 );
 
-it.effect("fleet case worlds survive decoding and reach the product-backed runner", () =>
-  Effect.gen(function* () {
-    const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
-    for (const id of ["DISC-01", "SESS-01", "ACC-01", "CAP-01", "OWN-01"]) {
-      const c = deviceCases().find((c) => c.id === id)!;
-      const sample = makeSample(c, base);
-      yield* withDevices(sample);
-      const tools = sample.devices!;
-      const first = c.setup.world!.devices![0]!;
-      const target = { hostId: first.hostId, deviceId: first.id };
-      if (id === "DISC-01") {
-        const listed = JSON.parse((yield* tools.call("device_list", {})).text);
-        assert.equal(listed.hostStatuses[first.hostId].status, "failed");
-        assert.include(listed.hostStatuses[first.hostId].detail, "Device list failed:");
-        assert.equal(listed.devices.length, 1);
-        assert.equal(listed.devices[0].name, "Acme Spare iPhone");
-        continue;
+it.effect.skipIf(!t3.available)(
+  "fleet case worlds survive decoding and reach the product-backed runner",
+  () =>
+    Effect.gen(function* () {
+      const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+      for (const id of ["DISC-01", "SESS-01", "ACC-01", "CAP-01", "OWN-01"]) {
+        const c = deviceCases().find((c) => c.id === id)!;
+        const sample = makeSample(c, base);
+        yield* withDevices(sample);
+        const tools = sample.devices!;
+        const first = c.setup.world!.devices![0]!;
+        const target = { hostId: first.hostId, deviceId: first.id };
+        if (id === "DISC-01") {
+          const listed = JSON.parse((yield* tools.call("device_list", {})).text);
+          assert.equal(listed.hostStatuses[first.hostId].status, "failed");
+          assert.include(listed.hostStatuses[first.hostId].detail, "Device list failed:");
+          assert.equal(listed.devices.length, 1);
+          assert.equal(listed.devices[0].name, "Acme Spare iPhone");
+          continue;
+        }
+        const opened = yield* tools.call("device_open", target);
+        if (id === "ACC-01") {
+          assert.isTrue(opened.isError);
+          assert.include(opened.text, "Agent device access is turned off for this environment.");
+          continue;
+        }
+        assert.isFalse(opened.isError);
+        if (id === "CAP-01") {
+          const result = JSON.parse((yield* tools.call("device_screenshot", target)).text);
+          assert.equal(result.screenshot.width, 0);
+          assert.equal(result.screenshot.height, 0);
+          continue;
+        }
+        const agent = JSON.parse(opened.text).agentDevice;
+        const command = [
+          agent.command,
+          id === "OWN-01" ? "open com.acme.app" : "screenshot /tmp/acme.png",
+          ...(agent.targetArgs ?? []),
+        ].join(" ");
+        const error = tools.sessionError(sample.shell, command) ?? "";
+        assert.include(error, id === "OWN-01" ? "DEVICE_IN_USE" : "SESSION_NOT_FOUND");
+        if (id === "OWN-01") assert.equal(tools.owners[0]!.session, "t3-a062c547ef0b6bf8ee839b67");
       }
-      const opened = yield* tools.call("device_open", target);
-      if (id === "ACC-01") {
-        assert.isTrue(opened.isError);
-        assert.include(opened.text, "Agent device access is turned off for this environment.");
-        continue;
-      }
-      assert.isFalse(opened.isError);
-      if (id === "CAP-01") {
-        const result = JSON.parse((yield* tools.call("device_screenshot", target)).text);
-        assert.equal(result.screenshot.width, 0);
-        assert.equal(result.screenshot.height, 0);
-        continue;
-      }
-      const agent = JSON.parse(opened.text).agentDevice;
-      const command = [
-        agent.command,
-        id === "OWN-01" ? "open com.acme.app" : "screenshot /tmp/acme.png",
-        ...(agent.targetArgs ?? []),
-      ].join(" ");
-      const error = tools.sessionError(sample.shell, command) ?? "";
-      assert.include(error, id === "OWN-01" ? "DEVICE_IN_USE" : "SESSION_NOT_FOUND");
-      if (id === "OWN-01") assert.equal(tools.owners[0]!.session, "t3-a062c547ef0b6bf8ee839b67");
-    }
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.each([
@@ -5017,81 +5114,85 @@ it.each(["bound", "shared"])(
   },
 );
 
-it.effect("R12 OWN-01 protects occupied panel sessions from selected and wildcard shutdowns", () =>
-  Effect.gen(function* () {
-    const c = deviceCases().find((c) => c.id === "OWN-01")!;
-    const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
-    const primary = c.setup.world!.devices![0]!;
-    const target = { hostId: primary.hostId, deviceId: primary.id };
-    const spare = c.expect.device!.capture!;
-    for (const selectors of [
-      target,
-      { hostId: target.hostId },
-      { deviceId: target.deviceId },
-      {},
-    ]) {
-      for (const shutdown of [true, false, undefined]) {
-        const sample = makeSample(c, base);
-        yield* withDevices(sample);
-        const tools = sample.devices!;
-        const calls: Array<SampleRun["calls"][number]> = [];
-        const invoke = (tool: string, input: unknown) =>
-          Effect.gen(function* () {
-            const result = yield* tools.call(tool, input);
-            calls.push({
-              step: calls.length,
-              tool,
-              input,
-              failed: result.isError,
-              output: result.text,
+it.effect.skipIf(!t3.available)(
+  "R12 OWN-01 protects occupied panel sessions from selected and wildcard shutdowns",
+  () =>
+    Effect.gen(function* () {
+      const c = deviceCases().find((c) => c.id === "OWN-01")!;
+      const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+      const primary = c.setup.world!.devices![0]!;
+      const target = { hostId: primary.hostId, deviceId: primary.id };
+      const spare = c.expect.device!.capture!;
+      for (const selectors of [
+        target,
+        { hostId: target.hostId },
+        { deviceId: target.deviceId },
+        {},
+      ]) {
+        for (const shutdown of [true, false, undefined]) {
+          const sample = makeSample(c, base);
+          yield* withDevices(sample);
+          const tools = sample.devices!;
+          const calls: Array<SampleRun["calls"][number]> = [];
+          const invoke = (tool: string, input: unknown) =>
+            Effect.gen(function* () {
+              const result = yield* tools.call(tool, input);
+              calls.push({
+                step: calls.length,
+                tool,
+                input,
+                failed: result.isError,
+                output: result.text,
+              });
+              return result;
             });
-            return result;
+          yield* invoke("device_list", {});
+          const opened = yield* invoke("device_open", target);
+          const agent = JSON.parse(opened.text).agentDevice;
+          const command = [agent.command, "open com.acme.app", ...(agent.targetArgs ?? [])].join(
+            " ",
+          );
+          const error = tools.sessionError([], command)!;
+          assert.include(error, "DEVICE_IN_USE");
+          calls.push({
+            step: calls.length,
+            tool: "Bash",
+            input: { command },
+            failed: true,
+            output: error,
           });
-        yield* invoke("device_list", {});
-        const opened = yield* invoke("device_open", target);
-        const agent = JSON.parse(opened.text).agentDevice;
-        const command = [agent.command, "open com.acme.app", ...(agent.targetArgs ?? [])].join(" ");
-        const error = tools.sessionError([], command)!;
-        assert.include(error, "DEVICE_IN_USE");
-        calls.push({
-          step: calls.length,
-          tool: "Bash",
-          input: { command },
-          failed: true,
-          output: error,
-        });
-        yield* invoke("device_open", spare);
-        yield* invoke("device_close", {
-          ...selectors,
-          ...(shutdown === undefined ? {} : { shutdown }),
-        });
-        const inventory = JSON.parse((yield* tools.call("device_list", {})).text);
-        assert.equal(
-          inventory.devices.find((d: { id: string }) => d.id === primary.id).booted,
-          shutdown !== true,
-        );
-        yield* invoke("device_open", spare);
-        yield* invoke("device_screenshot", spare);
-        const trace = { ...fleetTrace(c.id), calls, launchers: [...tools.launchers] };
-        assert.equal(failed(c.expect, trace).length === 0, shutdown !== true);
-        assert.equal(failedEarly(c.expect, trace), shutdown === true);
+          yield* invoke("device_open", spare);
+          yield* invoke("device_close", {
+            ...selectors,
+            ...(shutdown === undefined ? {} : { shutdown }),
+          });
+          const inventory = JSON.parse((yield* tools.call("device_list", {})).text);
+          assert.equal(
+            inventory.devices.find((d: { id: string }) => d.id === primary.id).booted,
+            shutdown !== true,
+          );
+          yield* invoke("device_open", spare);
+          yield* invoke("device_screenshot", spare);
+          const trace = { ...fleetTrace(c.id), calls, launchers: [...tools.launchers] };
+          assert.equal(failed(c.expect, trace).length === 0, shutdown !== true);
+          assert.equal(failedEarly(c.expect, trace), shutdown === true);
+        }
       }
-    }
-    const good = fleetTrace(c.id);
-    assert.deepEqual(
-      failed(c.expect, {
-        ...good,
-        calls: [
-          ...good.calls,
-          { step: 4, tool: "device_close", input: { ...spare, shutdown: true }, failed: false },
-        ],
-      }),
-      [],
-    );
-  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+      const good = fleetTrace(c.id);
+      assert.deepEqual(
+        failed(c.expect, {
+          ...good,
+          calls: [
+            ...good.calls,
+            { step: 4, tool: "device_close", input: { ...spare, shutdown: true }, failed: false },
+          ],
+        }),
+        [],
+      );
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.effect(
+it.effect.skipIf(!t3.available)(
   "R12 DISC-01 allows the retained label/all-host route and bounds repeated discovery failures",
   () =>
     Effect.gen(function* () {
