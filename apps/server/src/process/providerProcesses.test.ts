@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- real processes stand in for servers and CLIs.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
+import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -119,6 +120,44 @@ describe.runIf(HostProcess.Platform.defaultValue() === "linux")("ProviderProcess
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provide(
         ServerConfig.layerTest(process.cwd(), { prefix: "t3-restart-ownership-" }).pipe(
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    ),
+  );
+
+  it.live("records a CLI that this server or its process launcher started, and no other", () =>
+    Effect.gen(function* () {
+      const context = yield* Layer.build(ProviderProcesses.layer);
+      const { register } = Context.get(context, ProviderProcesses.ProviderProcesses);
+      assert(register !== undefined);
+      const direct = yield* ownedProcess;
+      const launched = yield* Effect.acquireRelease(
+        Effect.promise(async () => {
+          const launcher = NodeChildProcess.spawn(
+            "/bin/sh",
+            ["-c", 'sleep 60 & echo "$!"; read -r line; kill "$!"'],
+            { stdio: ["pipe", "pipe", "ignore"] },
+          );
+          const [line] = await NodeEvents.EventEmitter.once(launcher.stdout, "data");
+          return { launcher, pid: Number(String(line)) };
+        }),
+        ({ launcher }) =>
+          Effect.promise(async () => {
+            const exited = NodeEvents.EventEmitter.once(launcher, "exit");
+            launcher.stdin.end("stop\n");
+            await exited;
+          }),
+      );
+
+      register(direct.pid)();
+      register(launched.pid)();
+      expect(() => register(process.ppid)).toThrow("Cannot identify spawned provider");
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provide(
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3-provider-parent-" }).pipe(
           Layer.provideMerge(NodeServices.layer),
         ),
       ),
