@@ -229,10 +229,12 @@ export interface OrtresdPolicy {
   readonly defaultOn: boolean;
   /** No env var or setting can turn ortresd on in this build. */
   readonly forceOff: boolean;
+  /** ortresd is the whole server, and the desktop starts no Node. */
+  readonly withoutNode?: true;
 }
 
-export function resolveOrtresdPolicy(forceOff: boolean): OrtresdPolicy {
-  return { defaultOn: true, forceOff };
+export function resolveOrtresdPolicy(forceOff: boolean, withoutNode = false): OrtresdPolicy {
+  return { defaultOn: true, forceOff, ...(withoutNode ? { withoutNode } : {}) };
 }
 /** ortresd lives in the separate `rust/` workspace, not under `native/`. */
 export const ORTRESD_WORKSPACE_DIR = "rust";
@@ -295,6 +297,7 @@ interface BuildCliInput {
   readonly mockUpdateServerPort: Option.Option<number>;
   readonly wslRuntime: Option.Option<string>;
   readonly ortresdForceOff: Option.Option<boolean>;
+  readonly withoutNode: Option.Option<boolean>;
 }
 
 function detectHostBuildPlatform(hostPlatform: string): typeof BuildPlatform.Type | undefined {
@@ -1087,6 +1090,7 @@ interface ResolvedBuildOptions {
   readonly mockUpdateServerPort: number | undefined;
   readonly wslRuntime: string | undefined;
   readonly ortresdForceOff: boolean;
+  readonly withoutNode: boolean;
 }
 
 interface StagePackageJson {
@@ -1774,6 +1778,7 @@ const BuildEnvConfig = Config.all({
   ortresdForceOff: Config.Boolean("ORTRES_DESKTOP_ORTRESD_FORCE_OFF").pipe(
     Config.withDefault(false),
   ),
+  withoutNode: Config.Boolean("ORTRES_DESKTOP_WITHOUT_NODE").pipe(Config.withDefault(false)),
 });
 
 const MockUpdateServerPortSchema = Schema.NumberFromString.check(
@@ -1867,6 +1872,7 @@ export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
   const wslRuntime =
     Option.getOrUndefined(input.wslRuntime) ?? Option.getOrUndefined(env.wslRuntime);
   const ortresdForceOff = resolveBooleanFlag(input.ortresdForceOff, env.ortresdForceOff);
+  const withoutNode = resolveBooleanFlag(input.withoutNode, env.withoutNode);
 
   return {
     platform,
@@ -1882,6 +1888,7 @@ export const resolveBuildOptions = Effect.fn("resolveBuildOptions")(function* (
     mockUpdateServerPort,
     wslRuntime,
     ortresdForceOff,
+    withoutNode,
   } satisfies ResolvedBuildOptions;
 });
 
@@ -2627,10 +2634,14 @@ export const stageAcpMcpBridge = Effect.fn("stageAcpMcpBridge")(function* (
  * The Rust backend (rust/crates/ortresd), launched by apps/desktop/src/backend/DesktopOrtresd.ts
  * from `resources/ortresd/`. The desktop compares the version file staged beside it with the
  * binary's attach line and refuses a packaged binary without one, so both are staged together,
- * with ORTRESD_POLICY_FILE (`{"defaultOn":<bool>,"forceOff":<bool>}`).
+ * with ORTRESD_POLICY_FILE (`OrtresdPolicy`).
  */
 export const stageOrtresd = Effect.fn("stageOrtresd")(function* (
-  input: NativeBinaryStageInput & { readonly policy: OrtresdPolicy },
+  input: NativeBinaryStageInput & {
+    readonly policy: OrtresdPolicy;
+    /** The built web app, which ortresd serves itself when there is no Node. */
+    readonly webAppDir?: string;
+  },
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -2657,7 +2668,11 @@ export const stageOrtresd = Effect.fn("stageOrtresd")(function* (
   const policy: OrtresdPolicy = {
     defaultOn: input.policy.defaultOn,
     forceOff: input.policy.forceOff,
+    ...(input.policy.withoutNode ? { withoutNode: input.policy.withoutNode } : {}),
   };
+  if (policy.withoutNode && input.webAppDir !== undefined) {
+    yield* fs.copy(input.webAppDir, path.join(input.stageResourcesDir, "ortresd", "web"));
+  }
   yield* fs.writeFileString(
     path.join(input.stageResourcesDir, "ortresd", ORTRESD_POLICY_FILE),
     `${yield* encodeJsonString(policy)}\n`,
@@ -4230,9 +4245,9 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     arch: options.arch,
     verbose: options.verbose,
   });
-  const ortresdPolicy = resolveOrtresdPolicy(options.ortresdForceOff);
+  const ortresdPolicy = resolveOrtresdPolicy(options.ortresdForceOff, options.withoutNode);
   yield* Effect.log(
-    `[desktop-artifact] ortresd policy: defaultOn=${ortresdPolicy.defaultOn} forceOff=${ortresdPolicy.forceOff}`,
+    `[desktop-artifact] ortresd policy: defaultOn=${ortresdPolicy.defaultOn} forceOff=${ortresdPolicy.forceOff} withoutNode=${ortresdPolicy.withoutNode === true}`,
   );
   yield* stageOrtresd({
     repoRoot,
@@ -4241,6 +4256,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     arch: options.arch,
     verbose: options.verbose,
     policy: ortresdPolicy,
+    webAppDir: path.dirname(bundledClientEntry),
   });
   if (options.platform === "linux") {
     for (const backend of ["kde", "hyprland"] as const)
@@ -4678,6 +4694,12 @@ const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
   wslRuntime: Flag.String("wsl-runtime").pipe(
     Flag.withDescription(
       "Path to the Linux CLI release archive (t3-<version>-linux-x64.tar.gz) to embed as the WSL runtime of a Windows build (env: ORTRES_DESKTOP_WSL_RUNTIME).",
+    ),
+    Flag.optional,
+  ),
+  withoutNode: Flag.Boolean("without-node").pipe(
+    Flag.withDescription(
+      "Run ortresd as the whole server: the desktop starts no Node (env: ORTRES_DESKTOP_WITHOUT_NODE).",
     ),
     Flag.optional,
   ),

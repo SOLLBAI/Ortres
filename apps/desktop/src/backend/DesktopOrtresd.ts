@@ -38,9 +38,10 @@ export const READY_TIMEOUT = Duration.seconds(10);
 export const PROBE_TIMEOUT = Duration.seconds(5);
 
 /**
- * Next to the binary: `{"defaultOn":<bool>,"forceOff":<bool>}`, written by
+ * Next to the binary: `{"defaultOn":<bool>,"forceOff":<bool>,"withoutNode":<bool>}`, written by
  * scripts/build-desktop-artifact.ts. A release turns ortresd on; forceOff
- * (`--ortresd-force-off`) keeps it off whatever else is set.
+ * (`--ortresd-force-off`) keeps it off whatever else is set. With withoutNode
+ * (`--without-node`) ortresd is the whole server and no Node starts.
  */
 export const POLICY_FILE = "policy.json";
 
@@ -57,6 +58,8 @@ export type FallbackReason =
 /** What the local start config carries when ortresd is enabled for this launch. */
 export interface OrtresdLaunch {
   readonly binaryPath: string;
+  /** ortresd is the server itself, instead of standing in front of Node. */
+  readonly withoutNode?: { readonly webAppPath: string };
   /**
    * The attach line must carry exactly this version. Undefined only for a dev
    * build (`rust/target/debug`) without VERSION_FILE: the check is skipped there.
@@ -98,12 +101,20 @@ const mtlsRequested = (env: NodeJS.ProcessEnv): boolean =>
 export interface OrtresdPolicy {
   readonly defaultOn: boolean;
   readonly forceOff: boolean;
+  readonly withoutNode?: boolean;
 }
+
+/** The web app for browsers, beside a binary that runs without Node: Node's is in an archive. */
+const WEB_APP_DIRECTORY = "web";
 
 /** No POLICY_FILE (a dev build, or a build from before it): off unless turned on. */
 export const MISSING_POLICY: OrtresdPolicy = { defaultOn: false, forceOff: false };
 
-const PolicyDocument = Schema.Struct({ defaultOn: Schema.Boolean, forceOff: Schema.Boolean });
+const PolicyDocument = Schema.Struct({
+  defaultOn: Schema.Boolean,
+  forceOff: Schema.Boolean,
+  withoutNode: Schema.optionalKey(Schema.Boolean),
+});
 const decodePolicyDocument = Schema.decodeUnknownOption(Schema.fromJsonString(PolicyDocument));
 
 export const parsePolicy = (text: string): Option.Option<OrtresdPolicy> =>
@@ -217,8 +228,9 @@ export const resolveLaunch = Effect.fn("desktop.ortresd.resolveLaunch")(function
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
   const markerPath = fallbackMarkerPath(environment);
+  const policy = yield* readPolicy();
   const decision = decide({
-    policy: yield* readPolicy(),
+    policy,
     backend: input.backend,
     mtls: mtlsRequested(env),
     sessionFallback: yield* Ref.get(input.sessionFallback),
@@ -229,6 +241,7 @@ export const resolveLaunch = Effect.fn("desktop.ortresd.resolveLaunch")(function
   const binaryPath = decision.enabled ? yield* resolveBinary() : Option.none<string>();
   yield* logInfo(decisionLogLine(decision, decision.enabled && Option.isNone(binaryPath)));
   if (Option.isNone(binaryPath)) return Option.none<OrtresdLaunch>();
+  const withoutNode = Option.exists(policy, (it) => it.withoutNode === true);
 
   const onFallback = Effect.fn("desktop.ortresd.onFallback")(function* (reason: FallbackReason) {
     yield* Ref.set(input.sessionFallback, true);
@@ -262,6 +275,13 @@ export const resolveLaunch = Effect.fn("desktop.ortresd.resolveLaunch")(function
   return Option.some<OrtresdLaunch>({
     binaryPath: binaryPath.value,
     onFallback,
+    ...(withoutNode
+      ? {
+          withoutNode: {
+            webAppPath: environment.path.join(binaryDirectory(environment), WEB_APP_DIRECTORY),
+          },
+        }
+      : {}),
     ...(Option.isSome(expected) ? { expectedVersion: expected.value } : {}),
   });
 });

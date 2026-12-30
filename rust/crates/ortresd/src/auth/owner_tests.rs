@@ -159,9 +159,9 @@ async fn node_keeps_sign_in_without_the_variable_or_an_opener() {
 }
 
 #[tokio::test]
-async fn this_version_never_takes_sign_in() {
+async fn a_version_without_an_opener_never_takes_sign_in() {
     let home = home();
-    let owner = AuthOwner::new(true, OPENER);
+    let owner = AuthOwner::new(true, None);
     let answer = owner.take_over(&home.request()).await.unwrap();
     assert_eq!(answer["owner"], json!("node"));
 }
@@ -375,7 +375,7 @@ async fn a_server_without_node_signs_its_first_administrator_in() {
 async fn a_server_without_node_opens_nothing_without_an_opener() {
     let home = home();
     for asked_for in [false, true] {
-        let owner = AuthOwner::new(asked_for, OPENER);
+        let owner = AuthOwner::new(asked_for, None);
         assert!(alone(&owner, &home).await.unwrap().is_none());
         assert_eq!(home.files(), ["statev2.sqlite"]);
     }
