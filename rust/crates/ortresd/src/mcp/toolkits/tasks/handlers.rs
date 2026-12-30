@@ -17,6 +17,7 @@ use crate::mcp::tool_handler::{ToolCall, ToolHandler, ToolOutcome};
 use crate::methods::{HandBack, hand_back_because};
 use crate::owned_tables::{Caller, OwnedTables};
 use crate::task_input::{Source, TaskWrite, list_input};
+use crate::tasks::task_service::GONE;
 
 const LIST_KEYS: &[&str] = &[
     "projectId",
@@ -109,11 +110,29 @@ async fn get(call: ToolCall) -> ToolOutcome {
     else {
         return ToolOutcome::ToNode;
     };
-    let id = id.to_owned();
-    read(call.host.services.store.clone(), move |connection| {
+    detail(call.host.services.store.clone(), id.to_owned()).await
+}
+
+async fn detail(store: Option<Arc<Store>>, id: String) -> ToolOutcome {
+    let missing = (store.clone(), id.clone());
+    let answer = read(store, move |connection| {
         crate::task_detail::answer(connection, &id)
     })
-    .await
+    .await;
+    let (ToolOutcome::ToNode, (Some(store), id)) = (&answer, missing) else {
+        return answer;
+    };
+    let is_missing = tokio::task::spawn_blocking(move || {
+        store.read(|connection| Some(crate::task_detail::is_missing(connection, &id)))
+    });
+    if is_missing.await.ok().flatten() != Some(true) {
+        return ToolOutcome::ToNode;
+    }
+    OrchestratorMcpFailure {
+        code: "invalid_request",
+        message: GONE.to_owned(),
+    }
+    .into()
 }
 
 async fn change(call: ToolCall, method: &'static str, keys: &'static [&str]) -> ToolOutcome {

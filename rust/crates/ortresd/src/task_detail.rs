@@ -63,6 +63,13 @@ pub fn answer(connection: &Connection, id: &str) -> Option<Value> {
     Some(json!({ "task": task, "children": children, "dependencies": dependencies }))
 }
 
+pub fn is_missing(connection: &Connection, id: &str) -> bool {
+    let found = connection
+        .prepare("SELECT 1 FROM agent_tasks WHERE task_id = ?1")
+        .and_then(|mut statement| statement.exists([id]));
+    matches!(found, Ok(false))
+}
+
 /// `requireTask`: `Some(None)` when no such task exists.
 fn read_task(connection: &Connection, id: &str, full_history: bool) -> Option<Option<Value>> {
     let mut statement = connection

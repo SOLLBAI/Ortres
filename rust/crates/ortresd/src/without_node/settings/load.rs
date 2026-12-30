@@ -104,10 +104,6 @@ fn defaults() -> Map<String, Value> {
     settings
 }
 
-pub fn load(home: &dyn Home) -> Result<Loaded, SettingsError> {
-    load_with_policy(home, None)
-}
-
 pub fn load_with_policy(
     home: &dyn Home,
     policy: Option<&ManagedPolicy>,

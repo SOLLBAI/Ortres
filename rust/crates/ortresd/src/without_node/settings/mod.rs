@@ -280,6 +280,7 @@ impl SettingsService {
         ))
     }
 
+    #[cfg(test)]
     fn of(home: Box<dyn Home>) -> Self {
         Self::of_with_policy(home, None)
     }

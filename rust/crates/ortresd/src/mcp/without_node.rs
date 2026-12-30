@@ -243,10 +243,7 @@ fn decode(schema: &Value, value: &mut Value) {
                     || !may_be_null(schema, name)
                     || NULL_SAYS_SOMETHING.contains(&name.as_str())
             });
-            if schema
-                .get("propertyNames")
-                .is_some_and(|names| trims(names))
-            {
+            if schema.get("propertyNames").is_some_and(trims) {
                 let old = std::mem::take(fields);
                 for (name, value) in old {
                     fields.insert(js_trim(&name).to_owned(), value);

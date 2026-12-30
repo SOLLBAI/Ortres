@@ -19,10 +19,6 @@ use crate::settings_secrets::{
 };
 
 /// `materializeSettingsSecrets` and `toEffective`: with the secrets read from the store.
-pub fn in_force(stored: &Value, home: &dyn Home) -> Result<Value, SettingsError> {
-    in_force_with_policy(stored, home, None)
-}
-
 pub fn in_force_with_policy(
     stored: &Value,
     home: &dyn Home,

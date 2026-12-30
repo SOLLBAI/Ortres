@@ -1041,7 +1041,7 @@ mod tests {
             let mut options = options(home.path(), None);
             options.is_supervised = supervised;
             let mut held = None;
-            let listen = prepare_home(&options, &mut held).await.unwrap();
+            let listen = prepare_home(&options, &mut held, &mut None).await.unwrap();
             assert_eq!(listen.no_self_update, !supervised);
             assert_eq!(
                 listen.server_facts.as_ref().unwrap()["serverSelfUpdate"],
