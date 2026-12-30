@@ -1,14 +1,12 @@
 // What a step's own code may use besides plain Effect: state shared between runs, and a way to
 // wake a run that waits. Both touch the world, so they are for inside `step` and `onEnd`.
 import * as Context from "effect/Context";
-import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as SqlClient from "effect/sql/SqlClient";
 
 import { checkOptions } from "./options.ts";
 import { type StepReferences, stepReferences } from "./runReferences.ts";
@@ -247,45 +245,6 @@ export const forStep = (
     ),
   );
 };
-
-export const layerKeyValues = Layer.effect(
-  KeyValues,
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    // LIKE would read `%` and `_` in a prefix as patterns; a range does not.
-    const after = (prefix: string) => `${prefix}\u{10FFFF}`;
-    return KeyValues.of({
-      get: Effect.fn("KeyValues.get")(function* (key) {
-        const rows = yield* sql<{ value_json: string }>`
-          SELECT value_json FROM workflow_store WHERE key = ${key}
-        `.pipe(Effect.orDie);
-        return rows[0]?.value_json;
-      }),
-      set: Effect.fn("KeyValues.set")(function* (key, valueJson) {
-        const at = DateTime.formatIso(yield* DateTime.now);
-        yield* sql`
-          INSERT INTO workflow_store (key, value_json, updated_at)
-          VALUES (${key}, ${valueJson}, ${at})
-          ON CONFLICT (key) DO UPDATE
-          SET value_json = excluded.value_json, updated_at = excluded.updated_at
-        `.pipe(Effect.orDie);
-      }),
-      delete: Effect.fn("KeyValues.delete")(function* (key) {
-        yield* sql`DELETE FROM workflow_store WHERE key = ${key}`.pipe(Effect.orDie);
-      }),
-      list: Effect.fn("KeyValues.list")(function* (prefix) {
-        const rows = yield* sql<{ key: string; value_json: string }>`
-          SELECT key, value_json FROM workflow_store
-          WHERE key >= ${prefix} AND key < ${after(prefix)} ORDER BY key
-        `.pipe(Effect.orDie);
-        return rows.map((row) => ({ key: row.key, valueJson: row.value_json }));
-      }),
-      transaction: Effect.fn("KeyValues.transaction")(function* (effect) {
-        return yield* sql.withTransaction(effect).pipe(Effect.catchTags({ SqlError: Effect.die }));
-      }),
-    });
-  }),
-);
 
 /** A value that no longer fits its schema, or never did. */
 export class StoreValueError extends Schema.TaggedError<StoreValueError>()("StoreValueError", {

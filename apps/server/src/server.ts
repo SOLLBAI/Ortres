@@ -274,7 +274,7 @@ import * as ResourceCleanupService from "./orchestration-v2/ResourceCleanupServi
 import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
 import * as ThreadReactors from "./orchestration-v2/threadReactors.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
-import * as WorkflowForge from "./workflows/WorkflowForge.ts";
+import * as WorkflowForge from "./workflows/WorkflowForgeLive.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as ThreadPullRequestService from "./orchestration-v2/ThreadPullRequestService.ts";

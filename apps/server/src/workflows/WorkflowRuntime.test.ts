@@ -22,6 +22,7 @@ import WorkflowSkippedRunsMigration from "../persistence/Migrations/136_Workflow
 import WorkflowRunTagsMigration from "../persistence/Migrations/138_WorkflowRunTags.ts";
 import { type AgentResult, WorkflowAgents } from "./WorkflowAgents.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
+import { loadDefinitions } from "./definitionModule.ts";
 import * as WorkflowRuntime from "./WorkflowRuntime.ts";
 import { engineTag, type WorkflowDefinition } from "./workflow.ts";
 import * as Workflows from "./Workflows.ts";
@@ -332,9 +333,9 @@ it.effect("a file that never finishes loading is given up on, and later files st
     const { at, fileSystem } = yield* setup();
     yield* fileSystem.writeFileString(at("stuck.ts"), "await new Promise(() => {});\n");
     yield* fileSystem.writeFileString(at("greet.ts"), greet("hi"));
-    const stuck = yield* WorkflowRuntime.loadDefinitions(at("stuck.ts"), 0, 50).pipe(Effect.flip);
+    const stuck = yield* loadDefinitions(at("stuck.ts"), 0, 50).pipe(Effect.flip);
     assert.include(String(stuck.cause), "did not finish loading");
-    const loaded = yield* WorkflowRuntime.loadDefinitions(at("greet.ts"));
+    const loaded = yield* loadDefinitions(at("greet.ts"));
     assert.deepStrictEqual(
       loaded.map((definition) => definition.name),
       ["greet"],
@@ -353,14 +354,14 @@ workflow("sorter", { version: 1, payload: Schema.Struct({})${asks} }, () =>
     // A kind the workflow does not declare, and one on a workflow that declares none.
     for (const asks of [', asks: { feature: "Feature wanted?" }', ""]) {
       yield* fileSystem.writeFileString(at("sorter.ts"), sorter(asks));
-      const loaded = yield* WorkflowRuntime.loadDefinitions(at("sorter.ts"), asks.length);
+      const loaded = yield* loadDefinitions(at("sorter.ts"), asks.length);
       assert.deepStrictEqual(
         loaded.map((definition) => Object.keys(definition.asks)),
         [asks === "" ? [] : ["feature"]],
       );
     }
     yield* fileSystem.writeFileString(at("sorter.ts"), sorter(', asks: { feature: "" }'));
-    const refused = yield* WorkflowRuntime.loadDefinitions(at("sorter.ts"), 1).pipe(Effect.flip);
+    const refused = yield* loadDefinitions(at("sorter.ts"), 1).pipe(Effect.flip);
     assert.include(String(refused.cause), 'asks gives the kind "feature" no label');
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
@@ -377,8 +378,8 @@ it.effect("a file given up on registers nothing into the file that loads after i
       at("next.ts"),
       `${greet("hi")}globalThis.t3TestResume();\nawait new Promise((resolve) => setImmediate(resolve));\n`,
     );
-    yield* WorkflowRuntime.loadDefinitions(at("slow.ts"), 0, 50).pipe(Effect.flip);
-    const loaded = yield* WorkflowRuntime.loadDefinitions(at("next.ts"));
+    yield* loadDefinitions(at("slow.ts"), 0, 50).pipe(Effect.flip);
+    const loaded = yield* loadDefinitions(at("next.ts"));
     assert.deepStrictEqual(
       loaded.map((definition) => definition.name),
       ["greet"],
@@ -397,7 +398,7 @@ it.live("a file without imports or exports loads again after it changes", () =>
       import * as NodeServices from "@effect/platform-node/NodeServices";
       import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-      import { loadDefinitions } from ${JSON.stringify(new URL("./WorkflowRuntime.ts", import.meta.url).href)};
+      import { loadDefinitions } from ${JSON.stringify(new URL("./definitionModule.ts", import.meta.url).href)};
       const file = process.argv.at(-1);
       const program = Effect.gen(function* () {
         const first = yield* loadDefinitions(file, 1);

@@ -208,7 +208,7 @@ impl Target {
 }
 
 /// `ThreadIssueService.link` and `unlink` never list the threads of an issue.
-struct NoLinkedThreads;
+pub struct NoLinkedThreads;
 
 impl LinkedIssueThreads for NoLinkedThreads {
     type Error = ();

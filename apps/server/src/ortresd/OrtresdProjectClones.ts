@@ -16,7 +16,7 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
-import { wireInput } from "./OrtresdTables.ts";
+import { wireInput } from "./wireInput.ts";
 
 const Create = Schema.Struct({
   projectId: ProjectId,

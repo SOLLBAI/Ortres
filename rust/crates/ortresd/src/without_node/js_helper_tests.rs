@@ -29,9 +29,21 @@ pub(in crate::without_node) fn without_node() -> Arc<JsHelper> {
 
 pub(in crate::without_node) fn refusal(sdk: Sdk) -> String {
     format!(
-        "{} runs in Node.js, and node is not on PATH. Install Node.js 22.13 or newer, then retry.",
-        sdk.label()
+        "{} runs in Node.js, and node is not on PATH. Install Node.js 22.{} or newer, then retry.",
+        sdk.label(),
+        sdk.minimum().1
     )
+}
+
+/// This computer, with `file` as the helper.
+pub(in crate::without_node) fn with_script(file: PathBuf) -> Arc<JsHelper> {
+    let variables = std::env::vars().collect();
+    let environment = Arc::new(Mutex::new(variables));
+    Arc::new(JsHelper::with_file(
+        file,
+        environment,
+        probe_commands::live(),
+    ))
 }
 
 /// A computer whose `node` says `answer`, and how often it was asked.
@@ -64,7 +76,7 @@ pub(in crate::without_node) fn with_node(
 #[tokio::test]
 async fn a_computer_without_node_is_told_which_one_to_install() {
     let helper = without_node();
-    for sdk in [Sdk::Cursor, Sdk::Muse] {
+    for sdk in [Sdk::Cursor, Sdk::Muse, Sdk::Workflows] {
         assert_eq!(helper.worker(sdk).await, Err(refusal(sdk)));
         assert_eq!(helper.missing_node(sdk)().await, Some(refusal(sdk)));
     }
@@ -85,9 +97,9 @@ async fn an_older_or_broken_node_is_refused() {
         let (helper, _) = with_node(folder.path(), answer);
         assert_eq!(helper.worker(Sdk::Cursor).await, Err(broken.to_owned()));
     }
-    assert!(is_new_enough("v22.13.0"));
-    assert!(is_new_enough("v24.0.0-nightly20260101"));
-    assert!(!is_new_enough("24"));
+    assert!(is_new_enough("v22.13.0", MINIMUM));
+    assert!(is_new_enough("v24.0.0-nightly20260101", MINIMUM));
+    assert!(!is_new_enough("24", MINIMUM));
 }
 
 #[tokio::test]
@@ -107,6 +119,8 @@ async fn starts_the_helper_with_the_node_it_found() {
         };
         assert_eq!(helper.worker(sdk).await, Ok(expected));
     }
+    let old = "Workflow code needs Node.js 22.18 or newer, and node on PATH is v22.13.0. Update Node.js, then retry.";
+    assert_eq!(helper.worker(Sdk::Workflows).await, Err(old.to_owned()));
     assert_eq!(asked.load(Ordering::SeqCst), 1);
 
     std::fs::remove_file(&file).unwrap();

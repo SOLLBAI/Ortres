@@ -1,6 +1,6 @@
-//! The Node of the user's own, for the two SDKs that are JavaScript. It runs
+//! The Node of the user's own, for the two SDKs and the workflows, which are JavaScript. It runs
 //! `ortres-js-helper.mjs` (apps/server/src/jsHelper.ts) while a session, a text or a status check
-//! of Cursor or Muse needs it.
+//! of Cursor or Muse needs it, or a workflow's code.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -19,6 +19,8 @@ use crate::provider::session_members::MissingNode;
 const FILE: &str = "ortres-js-helper.mjs";
 /// `engines` of `@cursor/sdk`, which needs the newer one of the two.
 const MINIMUM: (u32, u32) = (22, 13);
+/// The first to run TypeScript as it is, which the definition files are.
+const MINIMUM_FOR_WORKFLOWS: (u32, u32) = (22, 18);
 /// The program behind a shim too. No spaces or quotes: a shim on Windows runs in a shell.
 const WHICH_NODE: &str = "JSON.stringify([process.version,process.execPath])";
 /// Less than the threads wait for the answer.
@@ -28,6 +30,8 @@ const TIMEOUT_MS: u64 = 8_000;
 pub enum Sdk {
     Cursor,
     Muse,
+    /// Not an SDK: the code of the definition files.
+    Workflows,
 }
 
 impl Sdk {
@@ -42,6 +46,7 @@ impl Sdk {
         match self {
             Self::Cursor => CURSOR_DRIVER_KIND,
             Self::Muse => MUSE_PROVIDER,
+            Self::Workflows => "workflows",
         }
     }
 
@@ -49,6 +54,14 @@ impl Sdk {
         match self {
             Self::Cursor => "Cursor",
             Self::Muse => "Muse Code",
+            Self::Workflows => "Workflow code",
+        }
+    }
+
+    fn minimum(self) -> (u32, u32) {
+        match self {
+            Self::Cursor | Self::Muse => MINIMUM,
+            Self::Workflows => MINIMUM_FOR_WORKFLOWS,
         }
     }
 }
@@ -56,6 +69,7 @@ impl Sdk {
 #[derive(Clone)]
 struct FoundNode {
     path: String,
+    version: String,
     /// Another Node can take its place, or none.
     modified: SystemTime,
 }
@@ -64,12 +78,12 @@ fn modified(path: &str) -> Option<SystemTime> {
     std::fs::metadata(path).ok()?.modified().ok()
 }
 
-fn is_new_enough(version: &str) -> bool {
+fn is_new_enough(version: &str, minimum: (u32, u32)) -> bool {
     let mut parts = version.trim_start_matches('v').split('.');
     let mut part = || parts.next().and_then(|part| part.parse().ok());
     part()
         .zip(part())
-        .is_some_and(|version: (u32, u32)| version >= MINIMUM)
+        .is_some_and(|version: (u32, u32)| version >= minimum)
 }
 
 /// Where the packages put the helper: beside this program.
@@ -108,6 +122,12 @@ impl JsHelper {
         }
     }
 
+    /// What a program of the user's starts from.
+    pub fn environment(&self) -> HashMap<String, String> {
+        let environment = self.environment.lock();
+        environment.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
     /// How to start the host of `sdk`, or in words why this computer cannot.
     pub async fn worker(&self, sdk: Sdk) -> Result<SdkWorker, String> {
         let node = self.node(sdk).await?;
@@ -144,7 +164,12 @@ impl JsHelper {
 
     async fn node(&self, sdk: Sdk) -> Result<String, String> {
         let label = sdk.label();
-        let (major, minor) = MINIMUM;
+        let (major, minor) = sdk.minimum();
+        let too_old = |version: &str| {
+            format!(
+                "{label} needs Node.js {major}.{minor} or newer, and node on PATH is {version}. Update Node.js, then retry."
+            )
+        };
         let found = self
             .found
             .lock()
@@ -153,10 +178,13 @@ impl JsHelper {
         if let Some(found) = found
             && modified(&found.path) == Some(found.modified)
         {
-            return Ok(found.path);
+            return if is_new_enough(&found.version, sdk.minimum()) {
+                Ok(found.path)
+            } else {
+                Err(too_old(&found.version))
+            };
         }
-        let environment = self.environment.lock();
-        let environment = environment.unwrap_or_else(PoisonError::into_inner).clone();
+        let environment = self.environment();
         let answer = self
             .commands
             .run("node", &["-p", WHICH_NODE], &environment, None, TIMEOUT_MS)
@@ -182,16 +210,15 @@ impl JsHelper {
                 "{label} runs in Node.js, and the node on PATH does not start. Install Node.js {major}.{minor} or newer, then retry."
             ));
         };
-        if !is_new_enough(&version) {
-            return Err(format!(
-                "{label} needs Node.js {major}.{minor} or newer, and node on PATH is {version}. Update Node.js, then retry."
-            ));
-        }
         if let Some(modified) = modified(&path) {
             *self.found.lock().unwrap_or_else(PoisonError::into_inner) = Some(FoundNode {
                 path: path.clone(),
+                version: version.clone(),
                 modified,
             });
+        }
+        if !is_new_enough(&version, sdk.minimum()) {
+            return Err(too_old(&version));
         }
         Ok(path)
     }

@@ -118,7 +118,7 @@ pub struct SourceControlServices {
     pub repository_identities: Arc<RepositoryIdentityResolver>,
     pub trackers: Arc<IssueTrackerRegistry>,
     pub connections: IssueTrackerConnections,
-    pub issues: IssueService,
+    pub issues: Arc<IssueService>,
     pub vcs: Arc<VcsDriverRegistry>,
     /// The server's one rate-limit pause.
     pub limits: Arc<SourceControlRateLimit>,
@@ -358,7 +358,7 @@ pub async fn make(inputs: SourceControlInputs) -> Result<SourceControlServices, 
         repository_identities,
         trackers,
         connections,
-        issues,
+        issues: Arc::new(issues),
         vcs: inputs.vcs,
         limits: inputs.limits,
     })

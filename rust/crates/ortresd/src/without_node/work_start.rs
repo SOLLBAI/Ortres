@@ -1,5 +1,5 @@
 //! Starts what Node asks for once it is up: the scheduled tasks with their webhooks, the linked
-//! environments and the workflows. Nobody else has their tables here.
+//! environments and, over the threads, the workflows. Nobody else has their tables here.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -13,7 +13,6 @@ use super::options::Options;
 use super::settings::SettingsService;
 use super::text;
 use super::work_history_homes::HistorySettings;
-use super::work_workflows::NO_ENGINE;
 use crate::auth_server_secret_store::ServerSecretStore;
 use crate::orchestrator_runtime::run;
 use crate::owned_tables::now_millis;
@@ -24,6 +23,7 @@ use crate::scheduled_tasks::scheduled_task_service::ScheduledTaskError;
 use crate::scheduled_tasks::webhook_route::WebhookRoute;
 use crate::workflows::host::{Activation, WORKFLOWS};
 use crate::workflows::workflow_runtime::definitions_override;
+use crate::workflows::workflows::{WorkflowError, WorkflowsService as _};
 
 fn started(what: &str, result: Result<(), Failure>) -> anyhow::Result<()> {
     result.map_err(|failure| anyhow!("{what} did not start: {failure:?}"))
@@ -55,14 +55,22 @@ pub async fn start(
         "managedPolicy": false,
     });
     let links = peer::rpc::activate(tables, node, &links).await;
-    started("the linked environments", links)?;
+    started("the linked environments", links)
+}
 
+/// Once the threads run, which its runs start.
+pub async fn start_workflows(
+    options: &Options,
+    prepared: &crate::Prepared,
+    settings: &SettingsService,
+) -> anyhow::Result<()> {
     let activation = Activation {
         target: workflows_dir(&options.base_dir),
         enabled: are_workflows_on(settings).await,
-        ours: false,
+        ours: true,
     };
-    let workflows = WORKFLOWS.activate(tables, Arc::clone(node), activation);
+    let node = Arc::clone(prepared.vcs.node());
+    let workflows = WORKFLOWS.activate(&prepared.tables, node, activation);
     started("the workflows", workflows.await)
 }
 
@@ -89,7 +97,18 @@ pub fn webhook_route(secrets_dir: &Path) -> anyhow::Result<WebhookRoute> {
             }
             .boxed()
         }),
-        workflow_refusal: NO_ENGINE,
+        workflow: Arc::new(|delivery| {
+            async move {
+                let hosted = WORKFLOWS.get()?;
+                let delivered = hosted.run(async move |gate| gate.deliver(delivery).await);
+                Some(
+                    delivered.await.unwrap_or_else(|failure| {
+                        Err(WorkflowError::Broke(format!("{failure:?}")))
+                    }),
+                )
+            }
+            .boxed()
+        }),
         now: Arc::new(now_millis),
     })
 }

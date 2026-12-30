@@ -18,6 +18,7 @@ import WorkflowRunIndexesMigration from "../persistence/Migrations/137_WorkflowR
 import WorkflowRunTagsMigration from "../persistence/Migrations/138_WorkflowRunTags.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
+import * as WorkflowStoreLive from "./WorkflowStoreLive.ts";
 
 const withStore = <A, E>(
   use: Effect.Effect<
@@ -39,7 +40,7 @@ const withStore = <A, E>(
     );
     return yield* Effect.provide(
       use,
-      WorkflowStore.layer.pipe(
+      WorkflowStoreLive.layer.pipe(
         Layer.provideMerge(Layer.merge(migrated, MilestoneHub.layer)),
         Layer.provideMerge(database),
       ),

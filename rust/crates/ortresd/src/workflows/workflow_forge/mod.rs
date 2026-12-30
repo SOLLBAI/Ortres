@@ -208,7 +208,7 @@ pub fn is_settled(
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct IssueQuery {
     pub project: String,
     /// Defaults to open.
@@ -222,7 +222,7 @@ pub struct IssueQuery {
     pub limit: Option<u32>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct PullRequestQuery {
     pub project: String,
     /// A `PullRequestListState`. Defaults to open.
@@ -232,7 +232,7 @@ pub struct PullRequestQuery {
 }
 
 /// `issues.create`'s input.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct IssueCreate {
     pub project: String,
     pub title: String,

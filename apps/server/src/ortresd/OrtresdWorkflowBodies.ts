@@ -7,6 +7,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -15,6 +16,8 @@ import * as Semaphore from "effect/Semaphore";
 import * as RpcClientError from "effect/rpc/RpcClientError";
 import { type Activity, DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow";
 
+import { checkOutput, rejectionText } from "../orchestration-v2/runOutput.ts";
+import { loadDefinitions } from "../workflows/definitionModule.ts";
 import { StepReferences } from "../workflows/runReferences.ts";
 import { EngineLink, forStep, KeyValues } from "../workflows/stepServices.ts";
 import {
@@ -35,14 +38,30 @@ import {
 } from "../workflows/WorkflowForge.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import * as WorkflowStore from "../workflows/WorkflowStore.ts";
-import * as OrtresdInternal from "./OrtresdInternal.ts";
-import { wireInput } from "./OrtresdTables.ts";
+import { wireInput } from "./wireInput.ts";
 
 /**
- * A workflow's code always runs in this process. With the threads in ortresd its runs are kept
- * there: ortresd starts each pass over a body and each step's code as a job here, and what the
+ * A workflow's code runs in Node. With the threads in ortresd its runs are kept there: ortresd
+ * has this process load the definition files, starts each pass over a body and each step's code as a job here, and what the
  * code asks of the engine, the store and other runs is asked of ortresd.
  */
+
+/** What a body asks of ortresd. */
+export interface OrtresdCalls {
+  readonly "internal.workflows.store": (input: {
+    readonly method: string;
+    readonly args: unknown;
+  }) => Effect.Effect<unknown, unknown>;
+  readonly "internal.workflows.journal": (input: {
+    readonly pass: string;
+    readonly method: string;
+    readonly args: unknown;
+  }) => Effect.Effect<unknown, unknown>;
+  readonly "internal.workflows.jobDone": (input: {
+    readonly id: string;
+    readonly answer: unknown;
+  }) => Effect.Effect<unknown, unknown>;
+}
 
 const isUnanswered = Schema.is(RpcClientError.RpcClientError);
 const ASK_AGAIN = Duration.millis(500);
@@ -60,6 +79,13 @@ const JobInput = Schema.Struct({
 });
 const decodeJob = Schema.decodeUnknownEffect(JobInput);
 const decodeId = Schema.decodeUnknownEffect(Schema.Struct({ id: Schema.String }));
+
+const decodeLoad = Schema.decodeUnknownEffect(
+  Schema.Struct({ module: Schema.String, load: Schema.Number }),
+);
+const decodeCheck = Schema.decodeUnknownEffect(
+  Schema.Struct({ schema: Schema.Record(Schema.String, Schema.Json), json: Schema.String }),
+);
 
 /** One of the errors of `Workflows`, from its fields. */
 export const workflowError = (error: unknown): Workflows.WorkflowError => {
@@ -81,6 +107,20 @@ export const workflowError = (error: unknown): Workflows.WorkflowError => {
 
 const millisOf = (input: Duration.Input) =>
   Math.min(Duration.toMillis(Duration.fromInputUnsafe(input)), Number.MAX_SAFE_INTEGER);
+
+/** What ortresd keeps of a definition. The rest is its code. */
+const describe = (id: string, definition: WorkflowDefinition) =>
+  wireInput({
+    id,
+    name: definition.name,
+    version: definition.version,
+    resumeAfterMs: definition.resumeAfter.map((rest) => millisOf(rest)),
+    triggers: definition.triggers.map((trigger) =>
+      trigger.kind === "webhook" ? { kind: trigger.kind, name: trigger.name } : { ...trigger },
+    ),
+    asks: definition.asks,
+    hasOnEnd: definition.onEnd !== undefined,
+  });
 
 /** The options of a signal as ortresd reads them. */
 export const signalOptions = (options: { readonly id: string; readonly ttl?: Duration.Input }) => ({
@@ -265,8 +305,8 @@ const answerOf = (exit: Exit.Exit<unknown, unknown>) =>
     ? { value: exit.value ?? null }
     : { error: text(Cause.squash(exit.cause)) || "The step broke." };
 
-export const make = Effect.fn("OrtresdWorkflowBodies.make")(function* () {
-  const ortresd = yield* OrtresdInternal.OrtresdThreadCalls;
+export const make = Effect.fn("OrtresdWorkflowBodies.make")(function* (ortresd: OrtresdCalls) {
+  const path = yield* Path.Path;
   const agents = yield* WorkflowAgents;
   const forge = yield* WorkflowForge;
   const scope = yield* Scope.Scope;
@@ -433,6 +473,33 @@ export const make = Effect.fn("OrtresdWorkflowBodies.make")(function* () {
     const registered = { definition, workflow, execute };
     byId.set(id, registered);
     byTag.set(engineTag(definition), registered);
+  });
+
+  /** An id is the same in every process that loads the file as the same `load`. */
+  const load = Effect.fn("OrtresdWorkflowBodies.load")(function* (input: unknown) {
+    const { module, load: count } = yield* Effect.orDie(decodeLoad(input));
+    const loaded = yield* Effect.result(
+      loadDefinitions(module, count).pipe(Effect.provideService(Path.Path, path)),
+    );
+    if (Result.isFailure(loaded)) {
+      const { cause } = loaded.failure;
+      return {
+        error: { cause: text(cause), stack: cause instanceof Error ? (cause.stack ?? "") : "" },
+      };
+    }
+    const described: Array<unknown> = [];
+    for (const [index, definition] of loaded.success.entries()) {
+      const id = `definition-${count}-${index + 1}`;
+      yield* register(id, definition);
+      described.push(describe(id, definition));
+    }
+    return { definitions: described };
+  });
+
+  const check = Effect.fn("OrtresdWorkflowBodies.check")(function* (input: unknown) {
+    const { schema, json } = yield* Effect.orDie(decodeCheck(input));
+    const checked = yield* checkOutput(schema, json);
+    return Result.isSuccess(checked) ? { value: null } : { error: rejectionText(checked.failure) };
   });
 
   const registeredAs = (id: unknown) => {
@@ -610,5 +677,18 @@ export const make = Effect.fn("OrtresdWorkflowBodies.make")(function* () {
     );
   });
 
-  return { register, start, stop, encode, hookKey };
+  return {
+    register,
+    /** The definitions that are loaded under `ids`. */
+    definitions: (ids: ReadonlyArray<string>) =>
+      ids.flatMap((id) => byId.get(id)?.definition ?? []),
+    handlers: {
+      workflowLoad: load,
+      workflowEncode: encode,
+      workflowHookKey: hookKey,
+      workflowCheckOutput: check,
+      workflowJob: start,
+      workflowJobStop: stop,
+    },
+  };
 });

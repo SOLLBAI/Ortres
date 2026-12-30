@@ -28,6 +28,7 @@ fn node(secrets: ServerSecretStore) -> NodeCalls {
         secrets: Arc::new(secrets),
         secrets_dir: PathBuf::new(),
         http: failing(Some("ECONNREFUSED")),
+        workflow_code: WorkflowCode::own(watch::channel(None).1, Arc::default()),
     }));
     node
 }
@@ -95,27 +96,5 @@ async fn leaves_what_needs_the_threads_unanswered_until_they_run() {
     ] {
         let answer = node.call(tag, json!({ "op": "ready", "projectId": "p" }), LONG);
         assert_eq!(answer.await, Err(NodeCallError::NotConnected), "{tag}");
-    }
-}
-
-#[tokio::test]
-async fn refuses_to_run_a_workflow_and_goes_on_without_one() {
-    let node = node(ServerSecretStore::in_memory());
-    let call = |tag: &'static str, payload: Value| {
-        let node = &node;
-        async move { node.call(tag, payload, LONG).await.unwrap() }
-    };
-    let load = call("workflowLoad", json!({ "module": "/w/a.ts", "load": 1 })).await;
-    assert!(load["error"]["cause"].as_str().unwrap().contains("Node"));
-    assert_eq!(
-        call("workflowBuild", json!({ "definitions": [] })).await,
-        Value::Null
-    );
-    assert_eq!(call("workflowClose", json!({})).await, Value::Null);
-    let hooks = call("workflowCall", json!({ "method": "hooks", "args": {} })).await;
-    assert_eq!(hooks, json!({ "value": [] }));
-    for method in ["start", "signal", "answer", "resume", "cancel", "sweep"] {
-        let refused = call("workflowCall", json!({ "method": method, "args": {} })).await;
-        assert_eq!(refused["error"]["_tag"], "WorkflowInputError", "{method}");
     }
 }

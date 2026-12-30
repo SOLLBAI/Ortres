@@ -17,7 +17,7 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
-import { wireInput } from "./OrtresdTables.ts";
+import { wireInput } from "./wireInput.ts";
 
 /**
  * When ortresd started this server it is the one scheduler and the one writer of the scheduled

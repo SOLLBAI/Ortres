@@ -19,11 +19,10 @@ import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
-import { checkOutput, rejectionText } from "../orchestration-v2/runOutput.ts";
 import { ThreadsOwner } from "../orchestration-v2/ThreadsOwner.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { text, type WorkflowDefinition } from "../workflows/workflow.ts";
+import { text } from "../workflows/workflow.ts";
 import * as WorkflowAgentThreads from "../workflows/WorkflowAgentThreads.ts";
 import type * as WorkflowAgents from "../workflows/WorkflowAgents.ts";
 import type * as WorkflowEngine from "../workflows/WorkflowEngine.ts";
@@ -31,8 +30,9 @@ import * as WorkflowForge from "../workflows/WorkflowForge.ts";
 import * as WorkflowRuntime from "../workflows/WorkflowRuntime.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import * as WorkflowStore from "../workflows/WorkflowStore.ts";
+import * as WorkflowStoreLive from "../workflows/WorkflowStoreLive.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
-import { wireInput } from "./OrtresdTables.ts";
+import { wireInput } from "./wireInput.ts";
 import * as OrtresdWorkflowBodies from "./OrtresdWorkflowBodies.ts";
 
 /**
@@ -85,34 +85,12 @@ const definitionsOverride = Config.String("ORTRES_WORKFLOWS").pipe(Config.option
 const isUnanswered = Schema.is(RpcClientError.RpcClientError);
 
 type Fields = Readonly<Record<string, unknown>>;
-const decodeLoad = Schema.decodeUnknownEffect(
-  Schema.Struct({ module: Schema.String, load: Schema.Number }),
-);
 const decodeBuild = Schema.decodeUnknownEffect(
   Schema.Struct({ definitions: Schema.Array(Schema.String) }),
 );
 const decodeCall = Schema.decodeUnknownEffect(
   Schema.Struct({ method: Schema.String, args: Schema.Unknown }),
 );
-const decodeCheck = Schema.decodeUnknownEffect(
-  Schema.Struct({ schema: Schema.Record(Schema.String, Schema.Json), json: Schema.String }),
-);
-
-/** What ortresd keeps of a definition. The rest is its code. */
-const describe = (id: string, definition: WorkflowDefinition) =>
-  wireInput({
-    id,
-    name: definition.name,
-    version: definition.version,
-    resumeAfterMs: definition.resumeAfter.map((rest) =>
-      Math.min(Duration.toMillis(Duration.fromInputUnsafe(rest)), Number.MAX_SAFE_INTEGER),
-    ),
-    triggers: definition.triggers.map((trigger) =>
-      trigger.kind === "webhook" ? { kind: trigger.kind, name: trigger.name } : { ...trigger },
-    ),
-    asks: definition.asks,
-    hasOnEnd: definition.onEnd !== undefined,
-  });
 
 /** Runs `method` of this server's own engine, for ortresd. */
 const callHere = (
@@ -157,7 +135,7 @@ const makeCollaboratorHandlers = Effect.fn("OrtresdWorkflows.makeCollaboratorHan
     const ortresd = yield* OrtresdInternal.OrtresdThreadCalls;
     const settings = yield* ServerSettings.ServerSettingsService;
     const hub = yield* Effect.serviceOption(MilestoneHub.MilestoneHub);
-    const bodies = yield* OrtresdWorkflowBodies.make().pipe(
+    const bodies = yield* OrtresdWorkflowBodies.make(ortresd).pipe(
       Effect.provide(WorkflowAgentThreads.layer),
     );
     const outer = yield* Scope.Scope;
@@ -170,31 +148,6 @@ const makeCollaboratorHandlers = Effect.fn("OrtresdWorkflows.makeCollaboratorHan
       | Path.Path
     >();
     const forge = Layer.succeed(WorkflowForge.WorkflowForge, yield* WorkflowForge.WorkflowForge);
-
-    const definitions = new Map<string, WorkflowDefinition>();
-    let known = 0;
-    const load = Effect.fn("OrtresdWorkflows.load")(function* (payload: unknown) {
-      const input = yield* Effect.orDie(decodeLoad(payload));
-      const loaded = yield* Effect.result(
-        WorkflowRuntime.loadDefinitions(input.module, input.load).pipe(
-          Effect.provideContext(context),
-        ),
-      );
-      if (Result.isFailure(loaded)) {
-        const { cause } = loaded.failure;
-        return {
-          error: { cause: text(cause), stack: cause instanceof Error ? (cause.stack ?? "") : "" },
-        };
-      }
-      const described: Array<unknown> = [];
-      for (const definition of loaded.success) {
-        const id = `definition-${++known}`;
-        definitions.set(id, definition);
-        yield* bodies.register(id, definition);
-        described.push(describe(id, definition));
-      }
-      return { definitions: described };
-    });
 
     // ortresd hears of each run the engine here changes, several at a time in a burst.
     const layerStore = Layer.effectDiscard(
@@ -214,7 +167,7 @@ const makeCollaboratorHandlers = Effect.fn("OrtresdWorkflows.makeCollaboratorHan
           Effect.forkScoped,
         );
       }),
-    ).pipe(Layer.provideMerge(WorkflowStore.layer));
+    ).pipe(Layer.provideMerge(WorkflowStoreLive.layer));
 
     const building = yield* Semaphore.make(1);
     let engine:
@@ -234,10 +187,10 @@ const makeCollaboratorHandlers = Effect.fn("OrtresdWorkflows.makeCollaboratorHan
         );
         const scope = yield* Scope.fork(outer);
         const built = yield* Layer.build(
-          layerEngine(
-            input.definitions.flatMap((id) => definitions.get(id) ?? []),
-            layerStore,
-          ).pipe(Layer.provide(WorkflowAgentThreads.layer), Layer.provide(forge)),
+          layerEngine(bodies.definitions(input.definitions), layerStore).pipe(
+            Layer.provide(WorkflowAgentThreads.layer),
+            Layer.provide(forge),
+          ),
         ).pipe(Scope.provide(scope), Effect.provideContext(context), Effect.exit);
         if (Exit.isFailure(built)) {
           yield* Scope.close(scope, Exit.void);
@@ -260,19 +213,10 @@ const makeCollaboratorHandlers = Effect.fn("OrtresdWorkflows.makeCollaboratorHan
     });
 
     return {
-      workflowLoad: load,
       workflowBuild: build,
       workflowClose: () => building.withPermits(1)(Effect.uninterruptible(Effect.as(close, null))),
       workflowCall: call,
-      workflowEncode: bodies.encode,
-      workflowHookKey: bodies.hookKey,
-      workflowCheckOutput: Effect.fnUntraced(function* (payload) {
-        const { schema, json } = yield* Effect.orDie(decodeCheck(payload));
-        const checked = yield* checkOutput(schema, json);
-        return Result.isSuccess(checked)
-          ? { value: null }
-          : { error: rejectionText(checked.failure) };
-      }),
+      ...bodies.handlers,
       workflowSkippedRunsKept: () =>
         settings.getSettings.pipe(
           Effect.map((current) => current.workflowSkippedRunsKept),
@@ -287,8 +231,6 @@ const makeCollaboratorHandlers = Effect.fn("OrtresdWorkflows.makeCollaboratorHan
               null,
             ),
         }),
-      workflowJob: bodies.start,
-      workflowJobStop: bodies.stop,
     } satisfies Record<(typeof REQUESTS)[number], Handlers[string]>;
   },
 );

@@ -36,7 +36,6 @@ use crate::server_settings_codec::patch::decode_server_patch;
 use crate::server_update_settings::Update;
 use crate::watch_directory_replacements::AbortOnDrop;
 use crate::without_node::session_instances::tests::providers;
-use crate::workflows::workflows::WorkflowsService as _;
 
 const CHILD_HOME: &str = "ORTRES_TEST_WORK_START_HOME";
 const DONE: &str = "<the start was walked through>";
@@ -267,15 +266,8 @@ async fn walk(home: &Path) {
     start(&options, &prepared, &settings).await.unwrap();
     assert!(SCHEDULED_TASKS.get().is_some());
     assert!(peer::rpc::owned().is_some());
-    assert!(!are_on().await);
     // The tasks are here, and the threads that they start are not.
     assert_eq!(deliver(&origin, 1).await, held_back);
-
-    let _following = AbortOnDrop(tokio::spawn(follow(settings.clone())));
-    set_workflows(&settings, true).await;
-    turned(true).await;
-    set_workflows(&settings, false).await;
-    turned(false).await;
 
     let ask = |tag: &'static str, payload: Value| {
         let node = Arc::clone(&node);
@@ -328,6 +320,15 @@ async fn walk(home: &Path) {
         .await
         .unwrap();
     let threads = run::running().unwrap();
+    start_workflows(&options, &prepared, &settings)
+        .await
+        .unwrap();
+    assert!(!are_on().await);
+    let _following = AbortOnDrop(tokio::spawn(follow(settings.clone())));
+    set_workflows(&settings, true).await;
+    turned(true).await;
+    set_workflows(&settings, false).await;
+    turned(false).await;
     assert_eq!(ask("scheduledTaskReady", json!({})).await, Ok(Value::Null));
     let lab = json!({ "instanceId": "lab" });
     let closed = ask("acpManagementCloseSessions", lab).await;

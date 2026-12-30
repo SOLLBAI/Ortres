@@ -3,6 +3,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { store } from "../workflows/stepServices.ts";
@@ -10,7 +11,6 @@ import { webhook } from "../workflows/triggers.ts";
 import { sleep, step, workflow, type WorkflowDefinition } from "../workflows/workflow.ts";
 import { WorkflowAgentError, WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import { WorkflowForge } from "../workflows/WorkflowForge.ts";
-import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdWorkflowBodies from "./OrtresdWorkflowBodies.ts";
 
 type Fields = Readonly<Record<string, any>>;
@@ -47,46 +47,47 @@ const setup = Effect.fn("setup")(function* (definition: WorkflowDefinition) {
   const job = Effect.fnUntraced(function* (kind: string, payload: Fields, id = `job-${++jobs}`) {
     const done = yield* Deferred.make<Fields>();
     waiting.set(id, done);
-    yield* bodies.start({ id, kind, payload });
+    yield* bodies.handlers.workflowJob({ id, kind, payload });
     return yield* Deferred.await(done);
   });
+  const calls = {
+    "internal.workflows.store": ({ method, args }: Fields) =>
+      Effect.sync(() => {
+        asked.push(method);
+        return answers[method]?.(args) ?? { value: null };
+      }),
+    "internal.workflows.journal": ({ pass, method, args }: Fields) =>
+      Effect.gen(function* () {
+        if (method === "succeed") {
+          kept.set("woken", args.value);
+          return { value: null };
+        }
+        const key = `${method}/${args.name}`;
+        if (method === "clock") asked.push(`clock ${args.ms}`);
+        if (kept.has(key)) return { value: kept.get(key) };
+        if (method !== "activity") return { suspended: true };
+        const answer = yield* job("activity", { pass, name: args.name });
+        if ("error" in answer) {
+          kept.set("failed", answer.error);
+          return { suspended: true };
+        }
+        kept.set(key, answer.value);
+        return { value: answer.value };
+      }),
+    "internal.workflows.jobDone": ({ id, answer }: Fields) =>
+      Effect.gen(function* () {
+        yield* Deferred.succeed(waiting.get(id)!, answer as Fields);
+        return null;
+      }),
+  } as OrtresdWorkflowBodies.OrtresdCalls;
   const layer = Layer.mergeAll(
-    Layer.mock(OrtresdInternal.OrtresdThreadCalls)({
-      "internal.workflows.store": ({ method, args }: Fields) =>
-        Effect.sync(() => {
-          asked.push(method);
-          return answers[method]?.(args) ?? { value: null };
-        }),
-      "internal.workflows.journal": ({ pass, method, args }: Fields) =>
-        Effect.gen(function* () {
-          if (method === "succeed") {
-            kept.set("woken", args.value);
-            return { value: null };
-          }
-          const key = `${method}/${args.name}`;
-          if (method === "clock") asked.push(`clock ${args.ms}`);
-          if (kept.has(key)) return { value: kept.get(key) };
-          if (method !== "activity") return { suspended: true };
-          const answer = yield* job("activity", { pass, name: args.name });
-          if ("error" in answer) {
-            kept.set("failed", answer.error);
-            return { suspended: true };
-          }
-          kept.set(key, answer.value);
-          return { value: answer.value };
-        }),
-      "internal.workflows.jobDone": ({ id, answer }: Fields) =>
-        Effect.gen(function* () {
-          yield* Deferred.succeed(waiting.get(id)!, answer as Fields);
-          return null;
-        }),
-    } as never),
+    Path.layer,
     Layer.mock(WorkflowAgents)({
       result: () => Effect.fail(new WorkflowAgentError({ reason: "The agent left." })),
     }),
     Layer.mock(WorkflowForge)({} as never),
   );
-  bodies = yield* OrtresdWorkflowBodies.make().pipe(Effect.provide(layer));
+  bodies = yield* OrtresdWorkflowBodies.make(calls).pipe(Effect.provide(layer));
   yield* bodies.register("one", definition);
   let passes = 0;
   return {
@@ -224,8 +225,8 @@ it.effect("a job given twice runs once, and one nobody waits for stops", () =>
     };
     yield* Effect.forkScoped(run.job("body", payload, "same"));
     yield* Deferred.await(inside);
-    yield* run.bodies.start({ id: "same", kind: "body", payload });
-    yield* run.bodies.stop({ id: "same" });
+    yield* run.bodies.handlers.workflowJob({ id: "same", kind: "body", payload });
+    yield* run.bodies.handlers.workflowJobStop({ id: "same" });
     yield* Deferred.await(left);
     assert.equal(entered, 1);
     assert.isTrue(stopped);
@@ -251,10 +252,13 @@ it.effect("answers what only a definition's code knows", () =>
         () => Effect.void,
       ) as never,
     );
-    const bad = yield* run.bodies.encode({ definition: "one", input: { at: "soon" } });
+    const bad = yield* run.bodies.handlers.workflowEncode({
+      definition: "one",
+      input: { at: "soon" },
+    });
     assert.property(bad, "error");
     assert.deepEqual(
-      yield* run.bodies.hookKey({
+      yield* run.bodies.handlers.workflowHookKey({
         definition: "one",
         hook: "hook",
         request: { headers: { "x-id": "7" }, body: null, query: {} },

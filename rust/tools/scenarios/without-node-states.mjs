@@ -4,9 +4,6 @@ const runs = { state: "runs" };
 const fails = (why, how) => ({ state: "expected to fail", why, how });
 const notApplicable = (why) => ({ state: "not applicable", why });
 
-const JAVASCRIPT_BODIES =
-  "workflow definitions and bodies are JavaScript, which only the Node server runs";
-
 export const WITHOUT_NODE_STATES = {
   smoke: runs,
   "smoke-old-database": runs,
@@ -57,7 +54,7 @@ export const WITHOUT_NODE_STATES = {
   "mcp-thread-tools": runs,
   "mcp-team-tools": runs,
   "mcp-environment-tools": runs,
-  "mcp-workflow-tools": fails(JAVASCRIPT_BODIES, /the workflow definition to load/),
+  "mcp-workflow-tools": runs,
   "mcp-preview-tools": fails(
     "the browser of the server runs in Node",
     /Every preview tool says: Browser tabs on the server need Node/,
@@ -96,8 +93,8 @@ export const WITHOUT_NODE_STATES = {
   "thread-launch": runs,
   "thread-owners": runs,
   "settings-owners": runs,
-  "workflow-flow": fails(JAVASCRIPT_BODIES, /the workflow definition to load/),
-  "workflow-definitions": fails(JAVASCRIPT_BODIES, /workflows\.|definition/),
+  "workflow-flow": runs,
+  "workflow-definitions": runs,
   "tasks-and-team": runs,
   "command-project": runs,
   "command-thread": runs,

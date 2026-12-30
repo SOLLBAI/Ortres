@@ -18,7 +18,7 @@ import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
-import { wireInput } from "./OrtresdTables.ts";
+import { wireInput } from "./wireInput.ts";
 
 /**
  * When ortresd started this server it is the one writer of the links and their secrets, and holds

@@ -9,10 +9,11 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { StepReferences } from "./runReferences.ts";
 import * as WorkflowForge from "./WorkflowForge.ts";
+import * as WorkflowForgeLive from "./WorkflowForgeLive.ts";
 import type { ReferenceInput } from "./WorkflowStore.ts";
 
 const projectId = ProjectId.make("project-1");
-const forge = WorkflowForge.layer.pipe(
+const forge = WorkflowForgeLive.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       Layer.mock(IssueService.IssueService)({ comment: () => Effect.void }),
@@ -116,7 +117,7 @@ it("a step's pull requests are the ones its thread was linked to while it ran", 
     linkedAt,
     snapshot: null,
   });
-  const references = WorkflowForge.linkedPullRequestReferences(
+  const references = WorkflowForgeLive.linkedPullRequestReferences(
     {
       projectId,
       pullRequests: [

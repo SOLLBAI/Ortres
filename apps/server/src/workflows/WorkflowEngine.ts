@@ -44,7 +44,7 @@ import {
   type WorkflowDefinition,
 } from "./workflow.ts";
 import { issueReference, noteFor, stepReferences } from "./runReferences.ts";
-import { forStep, KeyValues, layerKeyValues, EngineLink, layerEngineLink } from "./stepServices.ts";
+import { forStep, KeyValues, EngineLink, layerEngineLink } from "./stepServices.ts";
 import { WorkflowAgents } from "./WorkflowAgents.ts";
 import { settleTurn, TurnEnd, TurnWatch } from "./workflowAgent.ts";
 import {
@@ -53,7 +53,6 @@ import {
   type PullRequest,
   type PullRequestAddress,
   type PullRequestWatch,
-  pullRequestReferenceOf,
   standingOf,
   unavailable,
   WorkflowForge,
@@ -67,7 +66,9 @@ import {
   Workflows,
 } from "./Workflows.ts";
 import { layerTaken } from "./ortresdJournal.ts";
+import * as WorkflowForgeLive from "./WorkflowForgeLive.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
+import * as WorkflowStoreLive from "./WorkflowStoreLive.ts";
 
 const SWEEP_EVERY = Duration.seconds(15);
 const LOOK_EVERY = Duration.minutes(1);
@@ -476,7 +477,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                         null,
                         "tracker" in entry
                           ? issueReference(entry, entry)
-                          : pullRequestReferenceOf(entry, entry),
+                          : WorkflowForgeLive.pullRequestReferenceOf(entry, entry),
                       ),
                     ),
                     Effect.catchTags({
@@ -1134,7 +1135,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
  */
 export const layer = (
   definitions: ReadonlyArray<WorkflowDefinition>,
-  store: typeof WorkflowStore.layer = WorkflowStore.layer,
+  store: typeof WorkflowStoreLive.layer = WorkflowStoreLive.layer,
 ) => {
   const registered = definitions.map(
     (definition) => [definition, engineWorkflow(definition)] as const,
@@ -1146,7 +1147,7 @@ export const layer = (
   return Layer.effect(Workflows, make(registered)).pipe(
     Layer.provide(layerDefinitions),
     Layer.provide(store),
-    Layer.provide(Layer.merge(layerKeyValues, layerEngineLink)),
+    Layer.provide(Layer.merge(WorkflowStoreLive.layerKeyValues, layerEngineLink)),
     Layer.provide(
       registered.length === 0
         ? WorkflowEngine.layerMemory

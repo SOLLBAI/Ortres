@@ -24,7 +24,7 @@ import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 import type { BrowserProfileCatalog } from "./OrtresdPreviewsRpcs.ts";
-import { wireInput } from "./OrtresdTables.ts";
+import { wireInput } from "./wireInput.ts";
 
 /**
  * ortresd holds the preview sessions, the reported profiles and the broker of the agents' requests

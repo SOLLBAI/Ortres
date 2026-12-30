@@ -123,6 +123,13 @@ impl Host {
             .map_err(|_| died("Workflows did not start in ortresd"))
     }
 
+    /// One of `store`, `journal` and `jobDone`, for workflow code that runs outside Node. The first
+    /// turn already asks for them.
+    pub async fn serve_code(&self, method: &'static str, payload: Value) -> Result<Value, Failure> {
+        let hosted = self.hosted.get().cloned().ok_or_else(not_active)?;
+        answer(hosted, method, payload).await
+    }
+
     /// Ends this process's engine while the threads are still there; its runs go on after the next start.
     pub async fn close(&self) {
         if let Some(hosted) = self.hosted.get().filter(|hosted| hosted.ours) {

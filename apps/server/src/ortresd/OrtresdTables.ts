@@ -18,6 +18,9 @@ import * as TaskService from "../tasks/TaskService.ts";
 import * as TeamWorkspaceService from "../team/TeamWorkspaceService.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
+import { wireInput } from "./wireInput.ts";
+
+export { wireInput };
 
 /**
  * Sends every task, team and task folder write to ortresd, their one writer (owned_tables.rs);
@@ -29,24 +32,6 @@ import * as OrtresdInternal from "./OrtresdInternal.ts";
 const WRITE_TIMEOUT = Duration.seconds(45);
 
 const isUnanswered = Schema.is(RpcClientError.RpcClientError);
-
-/**
- * `input` as ortresd can read it: without `undefined`, which would arrive as the `null` that
- * clears a field, and with half an emoji replaced as SQLite's UTF-8 replaces it.
- */
-export function wireInput<A>(input: A): A {
-  const convert = (value: unknown): unknown => {
-    if (typeof value === "string") return value.toWellFormed();
-    if (Array.isArray(value)) return value.map(convert);
-    if (typeof value !== "object" || value === null) return value;
-    return Object.fromEntries(
-      Object.entries(value).flatMap(([key, item]) =>
-        item === undefined ? [] : [[key, convert(item)]],
-      ),
-    );
-  };
-  return convert(input) as A;
-}
 
 /** Runs `write` in ortresd, or `here` when it defers. `unanswered` is the error without an answer. */
 const forward = <A, E>(

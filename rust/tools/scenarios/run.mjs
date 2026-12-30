@@ -63,7 +63,13 @@ import { gaps, judge, WITHOUT_NODE_STATES } from "./without-node-states.mjs";
 import { workflowDefinitionsFlow } from "./workflow-definitions-flow.mjs";
 import { workflowFlow } from "./workflow-flow.mjs";
 
-const JS_HELPER_FLOWS = new Set(["cursor-turns", "muse-turns"]);
+const JS_HELPER_FLOWS = new Set([
+  "cursor-turns",
+  "muse-turns",
+  "mcp-workflow-tools",
+  "workflow-definitions",
+  "workflow-flow",
+]);
 const codexFlows = new Set([codexFlow, codexLimitFlow]);
 const flows = [
   ...smokeFlows,

@@ -30,7 +30,7 @@ import * as TerminalManager from "../terminal/Manager.ts";
 import { makePrepareTerminalLaunch } from "../workspace/restoreMissingWorktree.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
-import { wireInput } from "./OrtresdTables.ts";
+import { wireInput } from "./wireInput.ts";
 
 /**
  * Terminals run in ortresd when it started this server: it alone owns the shells and their history
