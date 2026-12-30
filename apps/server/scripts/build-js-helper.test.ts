@@ -36,6 +36,51 @@ describe("ortres-js-helper.mjs", () => {
     expect(JSON.parse(stdout)).toEqual({ type: "response", id: 1, ok: true, result: null });
   });
 
+  it("loads a workflow file and runs a pass of its code", async () => {
+    const file = NodePath.join(outDir, "greet.ts");
+    NodeFS.writeFileSync(
+      file,
+      `console.log("printed by the file");
+       T3.workflow("greet", { version: 1, payload: Schema.Struct({ who: Schema.String }) }, (input) =>
+         T3.step("say", { returns: Schema.String }, Effect.succeed("hi " + input.who)));`,
+    );
+    const child = NodeChildProcess.spawn(process.execPath, [helper, "workflows"]);
+    const send = (message: object) => child.stdin.write(`${JSON.stringify(message)}\n`);
+    child.stderr.resume();
+    const seen: Array<unknown> = [];
+    const steps = new Map<string, number>();
+    const job = (id: string, kind: string, payload: object) =>
+      send({ id: 2, tag: "workflowJob", payload: { id, kind, payload } });
+    send({ id: 1, tag: "workflowLoad", payload: { module: file, load: 7 } });
+    for await (const line of NodeReadline.createInterface({ input: child.stdout })) {
+      const message = JSON.parse(line);
+      if (message.answer === 1) {
+        seen.push(message.value.definitions[0].id);
+        job("body", "body", {
+          pass: "p",
+          definition: "definition-7-1",
+          runId: "r",
+          payload: { idempotencyKey: "k", input: { who: "you" } },
+        });
+      } else if (message.tag === "journal") {
+        const id = `step ${message.id}`;
+        steps.set(id, message.id);
+        job(id, "activity", { pass: "p", name: message.payload.args.name });
+      } else if (message.tag === "store") {
+        send({ answer: message.id, value: { value: 1 } });
+      } else if (message.tag === "jobDone") {
+        const { id, answer } = message.payload;
+        send({ answer: message.id, value: null });
+        if (steps.has(id)) send({ answer: steps.get(id), value: answer });
+        else {
+          seen.push(answer);
+          child.stdin.end();
+        }
+      }
+    }
+    expect(seen).toEqual(["definition-7-1", { value: { outcome: "completed", value: "hi you" } }]);
+  });
+
   it("refuses a worker it does not have", () => {
     expect(run("codex")).toMatchObject({ status: 2, stdout: "" });
   });

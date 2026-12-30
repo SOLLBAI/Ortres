@@ -152,8 +152,8 @@ its first server with one line that says so.
 The run fails when a Node server ran under such an ortresd. Each program of Node there notes its own
 start, so that one that has ended is found too, and the processes under ortresd are looked at when it
 has started and before it stops. The fake agents are programs of Node as well and do not count, nor
-does the `t3 auth` command that the runner itself uses to sign in. Cursor and Muse run in
-`ortres-js-helper.mjs`, which the runner builds first when one of their flows is among those to run.
+does the `t3 auth` command that the runner itself uses to sign in. Cursor, Muse and the code of
+workflows run in `ortres-js-helper.mjs`, which the runner builds first when one of their flows is among those to run.
 
 `without-node-states.mjs` has a line for each flow: it runs, it has to fail with an error that a
 pattern matches, or it does not apply. `run.mjs --states` prints them. The run is red when a flow

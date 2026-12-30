@@ -13,6 +13,7 @@ use crate::issue::issue_service::{
     IssueError, IssueListInput, IssueListResult, IssueScopeRef, IssueService,
     IssueUnavailableReason,
 };
+use crate::project::project_service::ProjectService;
 use crate::pull_request::pull_request_service::pull_request_merge_event::PullRequestService;
 use crate::server_issue_tracker::IssueCreateResult;
 
@@ -164,6 +165,17 @@ impl WorkflowForgePullRequests for PullRequestService {
         async move {
             let acted = self.run_action(input).await;
             acted.map(drop).map_err(pull_request_error_message)
+        }
+        .boxed()
+    }
+}
+
+impl WorkflowForgeProjects for ProjectService {
+    fn get_by_workspace_root<'a>(&'a self, workspace_root: &'a str) -> Reply<'a, Option<String>> {
+        async move {
+            let project = ProjectService::get_by_workspace_root(self, workspace_root, false).await;
+            let project = project.map_err(|cause| cause.to_string())?;
+            Ok(project.map(|project| project.id))
         }
         .boxed()
     }

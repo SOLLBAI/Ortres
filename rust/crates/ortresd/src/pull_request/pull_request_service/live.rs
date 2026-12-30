@@ -400,6 +400,10 @@ impl PullRequestLive {
         live
     }
 
+    pub fn service(&self) -> PullRequestService {
+        self.rpc.pull_requests.clone()
+    }
+
     /// `servesProject`.
     pub async fn serves_project(&self, project_id: &str) -> bool {
         self.rpc.pull_requests.serves_project(project_id).await

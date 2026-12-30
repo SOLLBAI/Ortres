@@ -11,7 +11,8 @@ use ortres_store::shell_snapshot::get_thread_shell_by_value;
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use super::{work_clones, work_team, work_workflows};
+use super::work_workflows::WorkflowCode;
+use super::{work_clones, work_team};
 use crate::auth_server_secret_store::ServerSecretStore;
 use crate::cloud::config::{
     CLOUD_ENDPOINT_RUNTIME_CONFIG, RELAY_URL_SECRET, decode_runtime_config,
@@ -43,6 +44,7 @@ pub struct Inputs {
     pub secrets_dir: PathBuf,
     /// Fails with the code of Node's network stack.
     pub http: HttpClient,
+    pub workflow_code: Arc<WorkflowCode>,
 }
 
 /// For [`crate::node_calls::NodeCalls::answer_here`].
@@ -75,7 +77,7 @@ pub fn answer_here(inputs: Inputs) -> AnswerHere {
                 let (threads, input) = (threads()?, input());
                 async move { work_clones::clone_done(&threads.projects, &input).await }.boxed()
             }
-            _ => std::future::ready(Ok(work_workflows::answer(tag, payload)?)).boxed(),
+            _ => return inputs.workflow_code.answer(tag, payload),
         })
     })
 }

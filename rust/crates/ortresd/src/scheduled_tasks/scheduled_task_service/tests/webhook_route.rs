@@ -17,6 +17,7 @@ use crate::auth_server_secret_store::ServerSecretStore;
 use crate::net::{SIDECAR_E2EE_HEADER, SIDECAR_HEADER};
 use crate::scheduled_tasks::webhook_route::{Found, WebhookRoute, find};
 use crate::without_node::web_app::{self, WebApp};
+use crate::workflows::workflows::{WorkflowError, WorkflowInputError};
 
 const NODE: &str = include_str!("../../../../../../fixtures/golden/webhook_route/node.json");
 const NO_ENGINE: &str = "Workflows need Node to run, and this server runs without it.";
@@ -44,7 +45,12 @@ impl Server {
                 let service = Arc::clone(&hosted);
                 async move { Some(service.trigger_webhook(request).await) }.boxed()
             }),
-            workflow_refusal: NO_ENGINE,
+            workflow: Arc::new(|_| {
+                let refused = WorkflowInputError {
+                    problem: NO_ENGINE.to_owned(),
+                };
+                async move { Some(Err(WorkflowError::Input(refused))) }.boxed()
+            }),
             now: Arc::new(move || now.load(Ordering::SeqCst)),
         };
         Self {

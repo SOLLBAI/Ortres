@@ -12,7 +12,7 @@ use futures::future::BoxFuture;
 use ortres_provider::provider_failure::encode_uri_component;
 use ortres_shared::js_text::js_trim;
 use ortres_shared::managed_policy_file::run::decode_text;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::relay_delivery_proof;
 use super::scheduled_task_service::{
@@ -24,6 +24,7 @@ use crate::auth_server_secret_store::ServerSecretStore;
 use crate::net::{SIDECAR_E2EE_HEADER, SIDECAR_HEADER};
 use crate::settings_plain::utf16_len;
 use crate::webhook_template::WebhookRequest;
+use crate::workflows::workflows::{Delivery, StartResult, WorkflowError};
 
 /// The relay enforces the same cap.
 const WEBHOOK_MAX_BODY_BYTES: usize = 1024 * 1024;
@@ -67,12 +68,18 @@ pub type Trigger = Arc<
         + Sync,
 >;
 
+/// `None` while the workflows do not run here.
+pub type DeliverToWorkflow = Arc<
+    dyn Fn(Delivery) -> BoxFuture<'static, Option<Result<Option<StartResult>, WorkflowError>>>
+        + Send
+        + Sync,
+>;
+
 pub struct WebhookRoute {
     pub secrets: Arc<ServerSecretStore>,
     pub environment_id: Arc<dyn Fn() -> BoxFuture<'static, Option<String>> + Send + Sync>,
     pub trigger: Trigger,
-    /// Why nothing here starts a workflow.
-    pub workflow_refusal: &'static str,
+    pub workflow: DeliverToWorkflow,
     pub now: Arc<dyn Fn() -> i64 + Send + Sync>,
 }
 
@@ -256,15 +263,32 @@ impl WebhookRoute {
         let Some(body) = body else {
             return refused(413, "body_too_large_or_unreadable", "body_too_large");
         };
-        if hook_id.starts_with(WORKFLOW_HOOK_PREFIX) {
-            let refusal = json!({ "error": "invalid_request", "problem": self.workflow_refusal });
-            return json_response(400, &refusal, "invalid");
-        }
         let headers = hook_headers(&parts.headers);
         let relay = self.relay_delivery(&headers, &hook_id).await;
         let (relay_delivery_id, received_at) = relay
             .map(|relay| (relay.delivery_id, relay.received_at))
             .unzip();
+        if hook_id.starts_with(WORKFLOW_HOOK_PREFIX) {
+            let headers: Map<String, Value> = headers
+                .into_iter()
+                .map(|(name, value)| (name, json!(value)))
+                .collect();
+            let delivery = Delivery {
+                hook_id: hook_id.clone(),
+                token,
+                request: json!({
+                    "method": parts.method.as_str(),
+                    "headers": headers,
+                    "query": parts.uri.query().unwrap_or_default(),
+                    "body": decode_text(&body),
+                }),
+                delivery_id: relay_delivery_id.map(|id| format!("relay:{id}")),
+            };
+            return match (self.workflow)(delivery).await {
+                Some(started) => answer_of_workflow(&hook_id, started),
+                None => not_ready(),
+            };
+        }
         let request = WebhookTriggerRequest {
             request: WebhookRequest {
                 method: parts.method.as_str().to_owned(),
@@ -309,6 +333,29 @@ fn not_ready() -> AssetResponse {
     let mut response = refused(503, "not_ready", "not_ready");
     response.set("retry-after", "5");
     response
+}
+
+fn answer_of_workflow(
+    hook_id: &str,
+    started: Result<Option<StartResult>, WorkflowError>,
+) -> AssetResponse {
+    match started {
+        Ok(Some(run)) => json_response(202, &json!({ "runId": run.run_id }), "accepted"),
+        Ok(None) => refused(404, "hook_not_found", "not_found"),
+        Err(WorkflowError::Input(error)) => {
+            let refusal = json!({ "error": "invalid_request", "problem": error.problem });
+            json_response(400, &refusal, "invalid")
+        }
+        Err(WorkflowError::HookBusy(_)) => {
+            let mut response = refused(429, "rate_limited", "rate_limited");
+            response.set("retry-after", "60");
+            response
+        }
+        Err(_) => {
+            tracing::warn!(%hook_id, "Workflow hook delivery failed");
+            refused(500, "internal_error", "error")
+        }
+    }
 }
 
 fn answer_of(result: &WebhookTriggerResult) -> AssetResponse {

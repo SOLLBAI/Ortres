@@ -17,8 +17,10 @@
   "dependencies": {
     "@cursor/sdk": "1.5.0",
     "@effect/platform-node": "catalog:",
+    "@ortres/contracts": "workspace:*",
     "@ortres/provider-cursor": "workspace:*",
     "@ortres/provider-muse": "workspace:*",
+    "@ortres/shared": "workspace:*",
     "effect": "catalog:",
     "transcribe-cpp": "0.4.1",
     "undici": "catalog:",
@@ -27,7 +29,6 @@
   "devDependencies": {
     "@effect/vitest": "catalog:",
     "@handy-computer/models": "0.2.3",
-    "@ortres/shared": "workspace:*",
     "@types/node": "catalog:",
     "effect-acp": "workspace:*",
     "vite-plus": "catalog:"

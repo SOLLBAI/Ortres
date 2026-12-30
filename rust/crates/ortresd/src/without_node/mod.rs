@@ -210,6 +210,7 @@ async fn run(given: &Given, held: &mut Option<ServerOwnership>) -> anyhow::Resul
     // where this does not.
     let threads = tokio::spawn(async {
         crate::workflows::host::WORKFLOWS.close().await;
+        work_workflows::close().await;
         crate::orchestrator_runtime::run::stop().await;
     });
     let limit = shutdown::within(CLOSE_WAIT, AFTER_THREADS);
@@ -354,6 +355,8 @@ async fn serve_home(
                 Arc::clone(&prepared.vcs),
                 prepared.background.should_run_opportunistic_work(),
             );
+            // Its runs start threads, and nobody asks for a workflow before the sign-in.
+            work_start::start_workflows(&options, &prepared, &settings).await?;
             maintain_database(&options, &prepared.tables, restart).await?;
             Some((linked, following, looking))
         } else {
@@ -394,13 +397,13 @@ async fn serve_home(
         if let Some(link) = pairing_link.filter(|_| options.opens_browser) {
             work_welcome::open_browser(&link).await;
         }
-        std::future::pending::<anyhow::Result<()>>().await
+        work_start::follow(settings.clone()).await;
+        anyhow::Ok(())
     };
     let telling = settings::answers::tell_followers(settings.clone(), caches);
     tokio::select! {
         failed = Box::pin(providers) => failed?,
         () = telling => {}
-        () = work_start::follow(settings.clone()) => {}
         () = devices.follow(&options.base_dir, told(settings.changes())) => {}
         ended = servers.join_next() => {
             if let Some(ended) = ended {
@@ -581,6 +584,7 @@ async fn own_settings(
     );
     let of_threads = providers.clone();
     let registered = providers.clone();
+    let of_workflows = providers.clone();
     let of_speech = providers.clone();
     let of_guests = snapshots_of(providers.clone());
     let told_settings = settings.clone();
@@ -673,6 +677,10 @@ async fn own_settings(
         secrets: Arc::new(ServerSecretStore::open(&secrets_dir)?),
         secrets_dir,
         http: crate::fetch_client::direct_client(),
+        workflow_code: work_workflows::WorkflowCode::own(
+            of_workflows,
+            Arc::clone(prepared.vcs.node()),
+        ),
     });
     let vcs = Arc::clone(&prepared.vcs);
     let about_texts = texts_without_node::answer_here(texts_without_node::Inputs {
