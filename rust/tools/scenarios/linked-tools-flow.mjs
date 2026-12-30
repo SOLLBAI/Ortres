@@ -95,7 +95,16 @@ export async function linkedTools({ startPeer, repoRoot, pair, enable }, record)
         /(\\?"status\\?":\\?")(?:starting|running)(\\?")/gu,
         "$1running$2",
       );
-      record(`linkedTools.${as}`, even(JSON.parse(answer)));
+      const parsed = JSON.parse(answer);
+      if (as === "threadsThere") {
+        const threads = parsed.result?.structuredContent?.threads;
+        if (Array.isArray(threads)) {
+          threads.sort((left, right) => left.title.localeCompare(right.title));
+          const text = parsed.result?.content?.[0];
+          if (text?.type === "text") text.text = JSON.stringify(parsed.result.structuredContent);
+        }
+      }
+      record(`linkedTools.${as}`, even(parsed));
       return result?.structuredContent;
     };
     const target = (model) => ({
