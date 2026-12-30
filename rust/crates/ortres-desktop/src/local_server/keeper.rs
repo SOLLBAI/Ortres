@@ -94,7 +94,7 @@ enum Said {
     Serving,
     /// ortresd alone runs, and this version of it signs nobody in.
     NobodySignsIn,
-    Migrating(bool),
+    Migrating,
     /// The server is still copying or checking its data before it is ready.
     Progress(String),
 }
@@ -706,7 +706,7 @@ impl Keeper {
                             .to_owned(),
                     ));
                 }
-                Some(Said::Migrating(_)) => {
+                Some(Said::Migrating) => {
                     deadline = Instant::now() + READY_TIMEOUT;
                 }
                 Some(Said::Progress(message)) => {
@@ -818,7 +818,7 @@ fn understand(line: &str) -> Option<Said> {
         return Some(Said::NobodySignsIn);
     }
     if line.contains(DATABASE_MIGRATIONS_FINISHED_MESSAGE) {
-        return Some(Said::Migrating(false));
+        return Some(Said::Migrating);
     }
     [
         DATABASE_MIGRATIONS_STARTED_MESSAGE,
@@ -828,7 +828,7 @@ fn understand(line: &str) -> Option<Said> {
     ]
     .iter()
     .any(|start| line.contains(start))
-    .then_some(Said::Migrating(true))
+    .then_some(Said::Migrating)
 }
 
 #[cfg(test)]
@@ -858,11 +858,11 @@ mod tests {
         ));
         assert!(matches!(
             understand("Reclaiming database space. This can take minutes."),
-            Some(Said::Migrating(true))
+            Some(Said::Migrating)
         ));
         assert!(matches!(
             understand("INFO Running database migrations"),
-            Some(Said::Migrating(true))
+            Some(Said::Migrating)
         ));
         let progress = ortres_shared::startup_progress::StartupProgress {
             pid: 7,

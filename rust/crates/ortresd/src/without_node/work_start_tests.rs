@@ -234,7 +234,7 @@ async fn walk(home: &Path) {
         desktop_bootstrap: None,
     };
     let mut held = None;
-    let listen = prepare_home(&options, &mut held).await.unwrap();
+    let listen = prepare_home(&options, &mut held, &mut None).await.unwrap();
     ortres_fs::collation::sort_alone(&listen.collation_locale);
     let logging = Scope::default();
     native_events::start(Path::new(&listen.state_dir), &logging).await;
