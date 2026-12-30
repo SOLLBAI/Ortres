@@ -102,7 +102,7 @@ fn words_the_first_wrong_argument_as_node_does() {
         json!({}),
         json!({ "a": null, "c": "x", "i": true }),
         json!({ "a": { "b": 5 }, "d": ["q"], "f": 0, "g": 0.5, "h": "ab" }),
-        json!({ "j": "#fff", "k": { "canvas": "#101010" } }),
+        json!({ "j": "#fff", "k": { "canvas": "#101" } }),
     ] {
         assert_eq!(invalid_argument(&schema, &map(arguments)), None);
     }

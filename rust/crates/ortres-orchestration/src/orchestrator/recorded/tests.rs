@@ -280,6 +280,14 @@ async fn a_difference_names_the_operation_and_the_path() {
     );
 }
 
+/// An operation ends with a result or an error, never with both.
+fn ends_with(line: &mut Value, field: &str, node: Value) {
+    if field == "error" {
+        line.as_object_mut().unwrap().remove("result");
+    }
+    line[field] = node;
+}
+
 #[tokio::test]
 async fn an_answer_that_differs_is_found_although_the_rows_agree() {
     for (field, node, path) in [
@@ -293,7 +301,7 @@ async fn an_answer_that_differs_is_found_although_the_rows_agree() {
     ] {
         let mut sequence = named("creates a thread");
         let service = Stored::new(&sequence);
-        sequence.operations[1].line[field] = node;
+        ends_with(&mut sequence.operations[1].line, field, node);
         let Outcome::Differs(found) = replay(&sequence, &service).await else {
             panic!("a different {field} was not found");
         };
@@ -387,7 +395,7 @@ async fn a_reaction_without_a_port_excuses_only_what_the_command_did_not_do() {
         let mut sequence = named("creates a thread");
         let mut service = Stored::new(&sequence);
         service.reaches = Some((2, BY_A_REACTION));
-        sequence.operations[1].line[field] = node;
+        ends_with(&mut sequence.operations[1].line, field, node);
         let outcome = replay(&sequence, &service).await;
         assert!(matches!(outcome, Outcome::Differs(_)), "{outcome:?}");
     }

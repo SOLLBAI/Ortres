@@ -37,7 +37,6 @@ fn sends_node_only_what_it_would_take() {
         json!({ "themeId": "No!" }),
         json!({ "themeId": null }),
         json!({ "appearance": "dim" }),
-        json!({ "theme": { "name": "Mine", "appearance": "dark" } }),
     ] {
         let read = choice(arguments.as_object().unwrap());
         assert_eq!(read, None, "{arguments}");

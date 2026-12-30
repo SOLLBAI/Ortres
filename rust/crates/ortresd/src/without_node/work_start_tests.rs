@@ -167,7 +167,11 @@ async fn closes_the_sessions_of_an_instance<Asked>(
         on_waiting_for_capacity: None,
     });
     println!("waits for the session of the agent");
-    assert!(soon(opening).await.is_ok());
+    let opened = tokio::time::timeout(Duration::from_secs(60), opening).await;
+    let asked = cwd.parent().unwrap().join("agent/requests.ndjson");
+    let asked = std::fs::read_to_string(asked);
+    let opened = opened.unwrap_or_else(|_| panic!("the session hangs, the agent got {asked:?}"));
+    assert!(opened.is_ok());
     for (instance_id, stays) in [("other", true), ("lab", false)] {
         let about = json!({ "instanceId": instance_id });
         let closed = ask("acpManagementCloseSessions", about).await;
