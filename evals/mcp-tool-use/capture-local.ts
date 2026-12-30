@@ -14,9 +14,11 @@ import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
 import * as NodeZlib from "node:zlib";
 
-import { codexModelCatalog } from "../../apps/server/src/provider/codexGateway.ts";
+import * as Effect from "effect/Effect";
+
 import { OPENCODE_THREAD_ID, openCodeToolsHash, type OpenCodeVariant } from "./opencode.ts";
 import { visibleT3Tools } from "./run.ts";
+import { askT3, connectT3 } from "./t3-source.ts";
 
 const MODEL = "GLM-5.3-Flash";
 const CWD = "/home/user/app";
@@ -141,7 +143,10 @@ const captureCodex = async (scratch: string) => {
     displayName: "rtx",
     models: [{ id: MODEL, contextWindow: 813_056, reasoningEfforts: ["max", "high", "low"] }],
   };
-  NodeFS.writeFileSync(catalog, JSON.stringify(codexModelCatalog(server as never)));
+  const modelCatalog = await Effect.runPromise(
+    Effect.scoped(Effect.andThen(connectT3([]), askT3("codexModelCatalog", { server }))),
+  );
+  NodeFS.writeFileSync(catalog, JSON.stringify(modelCatalog));
   const toolsFile = NodePath.join(scratch, "tools.json");
   NodeFS.writeFileSync(toolsFile, JSON.stringify(mcpTools({ subagent: false, links: false })));
   const model = await startModel("responses", {

@@ -6,7 +6,10 @@ The model sees what it sees in Ortres. A trimmed capture of a real harness turn 
 
 ## Run
 
+The eval asks `ortresd` for T3's text and tool handlers, so build it first. Set `ORTRES_ORTRESD_PATH` to use another debug build. Without one, the tests that need it are skipped.
+
 ```sh
+(cd rust && cargo build --locked -p ortresd)
 cd evals
 pnpm mcp-tool-use --case review-round-uses-thread-send --samples 1 --out runs/check
 pnpm mcp-tool-use --model claude-opus-5-5 --out runs/opus
@@ -18,7 +21,7 @@ pnpm mcp-tool-use --model claude-opus-5-5 --out runs/opus
 - Flags: `--case <ids>`, `--cases <file.ndjson>`, `--samples <n>` (default 2, and a 3rd when the first 2 disagree), `--concurrency <n>` (samples in flight, default 8), `--max-steps <n>`, `--effort <level>`, `--dry-run` (prints request bodies, no model calls), and `--context` (prints the size of T3's text and schemas, no key needed).
 - Pi runs against an OpenAI-compatible server, such as a local model: `--model openai-compatible:<model id> --base-url http://localhost:8888/v1`. `--shell-model openai-compatible:<model id>` lets the same server play the shell, so the run needs no key and costs nothing. Pi's prompt and native tools come from `templates/pi.json.gz`; T3's section and tools come from this checkout, all declared directly as the bridge does for `openai-completions` models. Pi has no native subagents, so `native-subagent` cases are skipped. Keep a local GPU at about 2 samples in flight per server.
 - `--harness <claude|codex|pi|opencode>` picks the harness apart from the model. Unset, it follows the model: Codex for `gpt-*`, Pi for `openai-compatible:*`, Claude Code otherwise. An `openai-compatible:` model also runs on `codex` or `opencode`, as T3 runs them on a server linked through its inference gateway; see [Local harnesses](#local-harnesses).
-- `--tool-profile lean` advertises only the lean tools, filtered the way Pi's bridge filters them (`packages/provider-core/src/server/mcpToolProfile.ts`). Cases whose prior turns call a tool the profile leaves out are skipped. Compare a lean run with a full run of the same cases, model and shell model.
+- `--tool-profile lean` advertises only the lean tools, filtered the way Pi's bridge filters them (`rust/crates/ortres-provider/src/provider_core/server_mcp_tool_profile.rs`). Cases whose prior turns call a tool the profile leaves out are skipped. Compare a lean run with a full run of the same cases, model and shell model.
 - `--baseline <results.jsonl> --stop-on-regression` stops as soon as a case that passed every baseline sample fails. Use it to test one copy change against a baseline run.
 - Cost: the existing non-device suite costs about $9 on Sonnet and $17 on Opus. The 16 device cases at 3 samples each cost about $5.70–5.90 on Opus and $2.90–3.40 on Sonnet (main's text–#25661), including the Haiku shell simulator; dry runs cost $0. Results record token costs for the agent and shell simulator. Codex proxy charges are outside that total; only its shell simulator is priced here, about $0.60–0.70 for the device cases.
 - A rate limit or overload (429, 529 or another 5xx) is retried with backoff for up to about 4 minutes. A sample that still fails gets an `error` in `results.jsonl`, is left out of every pass rate, and is listed in the summary; the tokens it spent still count toward the cost.
@@ -242,7 +245,7 @@ Passes per case, main's text → the request_secret guidance change stacked on t
 
 ## Tool profiles
 
-A Pi instance linked to an enabled inference server defaults to the lean profile (`packages/provider-core/src/server/mcpToolProfile.ts`), which leaves device, preview, HTML, pull request, attachment and queue tools out. Re-run this comparison before you add a tool to the lean list or make lean the default anywhere else:
+A Pi instance linked to an enabled inference server defaults to the lean profile (`rust/crates/ortres-provider/src/provider_core/server_mcp_tool_profile.rs`), which leaves device, preview, HTML, pull request, attachment and queue tools out. Re-run this comparison before you add a tool to the lean list or make lean the default anywhere else:
 
 ```sh
 pnpm mcp-tool-use --model openai-compatible:GLM-5.3-Flash --shell-model openai-compatible:GLM-5.3-Flash \
@@ -349,11 +352,10 @@ Limits: the shell is simulated, so a CLI's output is the simulator's reading of 
 
 ## Where T3's text lives
 
-- `packages/provider-core/src/server/runtimeInstructions.ts`
-- `packages/provider-core/src/server/orchestrationInstructions.ts`
-- `apps/server/src/provider/CodexDeveloperInstructions.ts`
-- `apps/server/src/mcp/toolkits/*/tools.ts` (tool descriptions)
-- `packages/contracts/src/*Mcp.ts` (parameter descriptions and result text)
+- `rust/crates/ortres-provider/src/runtime_instructions.rs`
+- `rust/crates/ortres-provider/src/codex_developer_instructions.rs`
+- `rust/schema/mcp-tools.json` (tool names, descriptions and parameters)
+- `rust/crates/ortresd/src/mcp/toolkits/` (result text and errors)
 
 ## Templates
 
