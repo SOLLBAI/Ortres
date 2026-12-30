@@ -128,7 +128,7 @@ export function usesChatGptSharing(provider: ServerProvider | null | undefined):
   return provider?.auth.status === "authenticated" && provider.auth.subscriptionSharing === true;
 }
 
-export const CURSOR_USAGE_WINDOWS = [
+const CURSOR_USAGE_WINDOWS = [
   {
     id: "totalPercentUsed",
     label: "Overall",
@@ -902,7 +902,7 @@ export function sameUsageLimitCommandCoverage(
 }
 
 /** Advertise on workspace catalogs too, which replace the global command list. */
-export function withUsageLimitsCommand(provider: ServerProvider): ServerProvider {
+function withUsageLimitsCommand(provider: ServerProvider): ServerProvider {
   const commands = (items: readonly ServerProviderSlashCommand[]) => [
     ...items.filter((command) => command.name !== USAGE_LIMITS_COMMAND.name),
     USAGE_LIMITS_COMMAND,

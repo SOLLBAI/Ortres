@@ -3,9 +3,6 @@ import * as Schema from "effect/Schema";
 
 import { isLocalLoopbackHost } from "./hostClassification.ts";
 
-const TAB_ID_PREFIX = "tab_";
-let nextPreviewTabSequence = 0;
-
 export function previewPdfAssetUrl(rawUrl: string, httpBaseUrl: string | null): string | null {
   if (httpBaseUrl === null) return null;
   try {
@@ -35,19 +32,7 @@ export function previewPdfAssetUrl(rawUrl: string, httpBaseUrl: string | null): 
   }
 }
 
-export function newPreviewTabId(): string {
-  nextPreviewTabSequence += 1;
-  return `${TAB_ID_PREFIX}${nextPreviewTabSequence.toString(36)}`;
-}
-
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["localhost", "127.0.0.1", "0.0.0.0", "::1"]);
-
-export const LSOF_LOCAL_HOST_TOKENS: ReadonlySet<string> = new Set([
-  ...LOOPBACK_HOSTS,
-  "*",
-  "[::]",
-  "[::1]",
-]);
 
 const LOOPBACK_PREFIX_PATTERN = /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\])(?::|\/|$)/i;
 

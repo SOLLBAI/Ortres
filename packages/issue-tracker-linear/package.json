@@ -13,8 +13,7 @@
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
-    "@ortres/contracts": "workspace:*",
-    "effect": "catalog:"
+    "@ortres/contracts": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "catalog:",

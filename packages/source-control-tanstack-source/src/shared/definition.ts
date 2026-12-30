@@ -15,7 +15,7 @@ import {
 
 import { icon } from "./icon.ts";
 
-export const TANSTACK_SOURCE_HOST = "source.tanstack.com";
+const TANSTACK_SOURCE_HOST = "source.tanstack.com";
 
 /** Every web page and clone URL names the owner with a leading `@`, as `/@TanStack/router`. */
 const CHANGE_REQUEST_PATH = /^\/(?:@|%40)?([^/@%]+\/[^/]+)\/pull\/(\d+)(?:\/|$)/u;
@@ -41,7 +41,7 @@ function parseChangeRequestUrl(url: URL) {
  * `owner/name` as the API names it. The web spells it `@owner/name`, and a client without this
  * definition percent-encodes that as `%40owner/name`.
  */
-export const withoutOwnerMark = (repository: string) => repository.replace(/^(?:@|%40)/iu, "");
+const withoutOwnerMark = (repository: string) => repository.replace(/^(?:@|%40)/iu, "");
 
 /** Links stored with the web's spelling compare equal to the project's own key. */
 function canonicalRepositoryKey(key: string): string | null {

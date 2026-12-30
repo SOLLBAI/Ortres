@@ -15,7 +15,7 @@ import type {
   CursorAgentSdkTextGenerateInput,
   CursorContextUsage,
 } from "./CursorAgentSdk.ts";
-import { type CursorSdkErrorKind, getCursorSdkErrorKind, tagCursorSdkError } from "./sdk.ts";
+import { type CursorSdkErrorKind, getCursorSdkErrorKind } from "./sdk.ts";
 
 export type SerializedBackgroundShellEvent =
   | {
@@ -247,29 +247,6 @@ export function serializeWorkerError(
   };
 }
 
-export function deserializeWorkerError(serialized: SerializedWorkerError): Error {
-  const error = new Error(
-    serialized.message,
-    serialized.cause === undefined
-      ? undefined
-      : { cause: deserializeWorkerError(serialized.cause) },
-  );
-  error.name = serialized.name;
-  if (serialized.stack !== undefined) {
-    error.stack = serialized.stack;
-  }
-  if (serialized.code !== undefined) {
-    Reflect.set(error, "code", serialized.code);
-  }
-  if (serialized.status !== undefined) {
-    Reflect.set(error, "status", serialized.status);
-  }
-  if (serialized.sdkErrorKind !== undefined) {
-    tagCursorSdkError(error, serialized.sdkErrorKind);
-  }
-  return error;
-}
-
 export function serializeRunResult(result: RunResult): SerializedRunResult {
   if (result.error === undefined) {
     return result as SerializedRunResult;
@@ -278,16 +255,6 @@ export function serializeRunResult(result: RunResult): SerializedRunResult {
     ...result,
     error: serializeWorkerError(result.error),
   };
-}
-
-export function deserializeRunResult(result: SerializedRunResult): RunResult {
-  if (result.error === undefined) {
-    return result as RunResult;
-  }
-  return {
-    ...result,
-    error: deserializeWorkerError(result.error),
-  } as RunResult;
 }
 
 function jsonReplacer(_key: string, value: unknown): unknown {

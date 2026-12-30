@@ -8,23 +8,11 @@ import type {
   ThreadPullRequestLink,
 } from "@ortres/contracts";
 import { isOrchestrationV2WorkActive } from "@ortres/contracts";
-import * as Predicate from "effect/Predicate";
-
-import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
 
 const BACKGROUND_TURN_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
   "command_execution",
   "dynamic_tool",
   "subagent",
-]);
-
-// Plans and text streams can stay open across tool calls without executing work.
-const EXECUTION_TURN_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
-  ...BACKGROUND_TURN_ITEM_TYPES,
-  "file_change",
-  "file_search",
-  "web_search",
-  "compaction",
 ]);
 
 const TERMINAL_RUN_STATUSES = new Set<OrchestrationV2Run["status"]>([
@@ -47,57 +35,6 @@ const SETTLED_FOR_BACKGROUND_WAIT_RUN_STATUSES = new Set<OrchestrationV2Run["sta
 void TERMINAL_RUN_STATUSES;
 
 export type PendingBackgroundWorkTask = OrchestrationV2PendingBackgroundTask;
-
-export function turnItemUpdateCanEndBackgroundWork(
-  item: Pick<OrchestrationV2TurnItem, "type" | "status">,
-): boolean {
-  return BACKGROUND_TURN_ITEM_TYPES.has(item.type) && !isOrchestrationV2WorkActive(item.status);
-}
-
-export function deriveBlockedOnThreadWait(input: {
-  readonly activeRun: Pick<OrchestrationV2Run, "id" | "status"> | null;
-  readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
-}): boolean {
-  if (input.activeRun?.status !== "running") return false;
-  let hasWait = false;
-  for (const item of input.turnItems) {
-    if (
-      item.runId !== input.activeRun.id ||
-      !EXECUTION_TURN_ITEM_TYPES.has(item.type) ||
-      (item.status !== "running" && item.status !== "waiting") ||
-      // App-owned rows track the child, including the child a blocking delegate is waiting for.
-      (item.type === "subagent" && item.origin === "app_owned")
-    ) {
-      continue;
-    }
-    if (item.type !== "dynamic_tool") return false;
-    const tool = resolveT3McpToolId(item.toolName);
-    if (
-      tool !== "t3_thread_wait" &&
-      !(
-        tool === "delegate_task" &&
-        Predicate.isObject(item.input) &&
-        Reflect.get(item.input, "mode") === "wait"
-      )
-    ) {
-      return false;
-    }
-    hasWait = true;
-  }
-  return hasWait;
-}
-
-/** A provider instance's background subagent outlives its run and still calls tools. */
-export function hasPendingBackgroundSubagent(
-  tasks: ReadonlyArray<PendingBackgroundWorkTask> | undefined,
-  providerInstanceId: OrchestrationV2ProviderThread["providerInstanceId"] | undefined,
-): boolean {
-  return (
-    tasks?.some(
-      (task) => task.kind === "subagent" && task.providerInstanceId === providerInstanceId,
-    ) ?? false
-  );
-}
 
 export function backgroundWorkHoldsCompletion(
   tasks: ReadonlyArray<Pick<PendingBackgroundWorkTask, "kind" | "awaited">>,
@@ -122,7 +59,7 @@ function backgroundWorkKindHoldsCompletion(kind: PendingBackgroundWorkTask["kind
 
 const PULL_REQUEST_WATCH_TASK_ID = "pull-request-watch:";
 
-export const isPullRequestWatchTask = (task: Pick<PendingBackgroundWorkTask, "taskId">) =>
+const isPullRequestWatchTask = (task: Pick<PendingBackgroundWorkTask, "taskId">) =>
   task.taskId.startsWith(PULL_REQUEST_WATCH_TASK_ID);
 
 /**

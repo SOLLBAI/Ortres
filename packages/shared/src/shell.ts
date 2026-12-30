@@ -184,21 +184,6 @@ export function listLoginShellCandidates(
   return candidates;
 }
 
-export function readPathFromLaunchctl(
-  execFile: ExecFileSyncLike = NodeChildProcess.execFileSync,
-): string | undefined {
-  try {
-    return trimNonEmpty(
-      execFile("/bin/launchctl", ["getenv", "PATH"], {
-        encoding: "utf8",
-        timeout: 2000,
-      }),
-    );
-  } catch {
-    return undefined;
-  }
-}
-
 export function mergePathEntries(
   preferredPath: string | undefined,
   inheritedPath: string | undefined,
@@ -361,7 +346,7 @@ function extractEnvironmentValue(output: string, name: string): string | undefin
 }
 
 /** Reads the values `buildEnvironmentCaptureCommand` printed; unset or empty names are omitted. */
-export function extractEnvironmentValues(
+function extractEnvironmentValues(
   output: string,
   names: ReadonlyArray<string>,
 ): Partial<Record<string, string>> {

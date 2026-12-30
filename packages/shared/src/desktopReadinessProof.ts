@@ -5,8 +5,6 @@ import * as Hex from "effect/encoding/Hex";
 /** Where a backend launched without a control channel proves which launch it belongs to. */
 export const DESKTOP_READINESS_PROOF_PATH = "/.well-known/t3/desktop-readiness";
 export const DESKTOP_READINESS_CHALLENGE_PARAM = "challenge";
-export const DESKTOP_READINESS_CHALLENGE_MAX_LENGTH = 128;
-
 const utf8 = (value: string) => new TextEncoder().encode(value);
 
 export const desktopReadinessProof = Effect.fn("desktopReadinessProof.derive")(function* (

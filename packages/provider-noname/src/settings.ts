@@ -3,7 +3,7 @@ import { CustomModelSetting, makeProviderSettingsSchema, TrimmedString } from "@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-export const NONAME_DEFAULT_SERVER_URL = "http://127.0.0.1:8890";
+const NONAME_DEFAULT_SERVER_URL = "http://127.0.0.1:8890";
 
 export const NoNameSettings = makeProviderSettingsSchema(
   {
@@ -32,7 +32,3 @@ export const NoNameSettings = makeProviderSettingsSchema(
   },
 );
 export type NoNameSettings = typeof NoNameSettings.Type;
-
-export function noNameServerUrl(settings: Pick<NoNameSettings, "serverUrl">): string {
-  return (settings.serverUrl || NONAME_DEFAULT_SERVER_URL).replace(/\/+$/, "");
-}
