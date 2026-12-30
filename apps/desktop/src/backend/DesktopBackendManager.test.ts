@@ -423,7 +423,7 @@ describe("DesktopBackendManager", () => {
 
   it.effect("delivers fd3 bootstrap while ownership recording is pending", () =>
     Effect.gen(function* () {
-      const recording = yield* Deferred.make<void>();
+      const recording = yield* Deferred.make<string>();
       const finishRecording = yield* Deferred.make<void>();
       const receivedBootstrap = yield* Deferred.make<Option.Option<string>>();
       const exitObserved = yield* Deferred.make<void>();
@@ -455,14 +455,14 @@ describe("DesktopBackendManager", () => {
         ...baseConfig,
         desktopHostStream: Stream.empty,
         onExitObserved: () => Deferred.succeed(exitObserved, undefined).pipe(Effect.asVoid),
-        trackProcess: () =>
-          Deferred.succeed(recording, undefined).pipe(
+        trackProcess: (_pid, executablePath) =>
+          Deferred.succeed(recording, executablePath).pipe(
             Effect.andThen(Deferred.await(finishRecording)),
             Effect.as(Ref.set(forgotten, true)),
           ),
       }).pipe(Effect.provide(Layer.merge(layerSpawner, layerHealthyHttpClient)), Effect.forkChild);
 
-      yield* Deferred.await(recording);
+      assert.equal(yield* Deferred.await(recording), baseConfig.executablePath);
       yield* TestClock.adjust(Duration.seconds(2));
       const payload = yield* Deferred.await(receivedBootstrap);
       assert.isTrue(Option.isSome(payload), "desktop bootstrap missed the reader deadline");

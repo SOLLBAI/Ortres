@@ -1,3 +1,4 @@
+import * as HostProcess from "@ortres/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -20,9 +21,10 @@ const cmdWord = (value: string) => `"${cmdText(value)}"`;
 
 const MOVED = "Ortres has moved or been removed. Open the app once to update this command.";
 
+/** `runtime` is the app's Electron, which ortresd falls back to when the user has no Node.js. */
 export type CliShimTarget =
-  | { readonly kind: "appimage"; readonly appImage: string }
-  | { readonly kind: "direct" | "windows"; readonly executable: string };
+  | { readonly kind: "appimage"; readonly appImage: string; readonly executableName: string }
+  | { readonly kind: "direct" | "windows"; readonly executable: string; readonly runtime: string };
 
 /** Embed this install's home and executable path so `sudo`, which clears the environment, uses the same install. */
 export const renderCliShim = (input: {
@@ -32,7 +34,7 @@ export const renderCliShim = (input: {
 }) => {
   const { target } = input;
   if (target.kind === "windows") {
-    const utf8 = [target.executable, input.shimPath, input.t3Home].some((value) =>
+    const utf8 = [target.executable, target.runtime, input.shimPath, input.t3Home].some((value) =>
       [...value].some((character) => character.codePointAt(0)! > 0x7f),
     );
     const restore = utf8 ? ["chcp %t3_codepage% >nul"] : [];
@@ -49,6 +51,7 @@ export const renderCliShim = (input: {
           ]
         : []),
       `set "ORTRES_CLI_PATH=${cmdText(input.shimPath)}"`,
+      `set "ORTRES_FALLBACK_NODE_PATH=${cmdText(target.runtime)}"`,
       `if not defined ORTRES_HOME if not defined T3CODE_HOME set "ORTRES_HOME=${cmdText(input.t3Home)}"`,
       // A goto, not a parenthesized block: "Program Files (x86)" would close the block early.
       `if exist ${cmdWord(target.executable)} goto run`,
@@ -86,8 +89,13 @@ export const renderCliShim = (input: {
     // After `--without-node` ortresd needs a command; an option or a folder means `start`.
     'case "${1-}" in ""|-*|.|..|"~"|*/*) set -- start "$@" ;; esac',
   ];
-  if (target.kind === "direct") {
-    return [...header, 'exec "$app" --without-node "$@"', ""].join("\n");
+  if (target.kind !== "appimage") {
+    return [
+      ...header,
+      `export ORTRES_FALLBACK_NODE_PATH=${shellWord(target.runtime)}`,
+      'exec "$app" --without-node "$@"',
+      "",
+    ].join("\n");
   }
   return [
     ...header,
@@ -122,7 +130,8 @@ export const renderCliShim = (input: {
     // Ctrl-C to the CLI directly. A background child would read /dev/null, so pass stdin on fd 9.
     // With stdin closed, `exec 9<&0` would end the shell; `command` makes it a normal error.
     "{ command exec 9<&0; } 2>/dev/null || exec 9</dev/null",
-    '"$mount/resources/ortresd/ortresd" --without-node "$@" <&9 9<&- &',
+    // The mount is new each run, so the runtime is named from it.
+    `ORTRES_FALLBACK_NODE_PATH="$mount"/${shellWord(target.executableName)} "$mount/resources/ortresd/ortresd" --without-node "$@" <&9 9<&- &`,
     "cli=$!",
     "exec 9<&-",
     `trap 'kill -TERM "$cli" 2>/dev/null' TERM`,
@@ -163,11 +172,16 @@ export const install = Effect.gen(function* () {
   const windows = environment.platform === "win32";
   const shimPath = launcherPath(environment);
   const executable = DesktopOrtresd.packagedBinaryPath(environment);
+  const runtime = yield* HostProcess.ExecutablePath;
   const target: CliShimTarget = windows
-    ? { kind: "windows", executable }
+    ? { kind: "windows", executable, runtime }
     : Option.match(environment.appImagePath, {
-        onSome: (appImage) => ({ kind: "appimage" as const, appImage }),
-        onNone: () => ({ kind: "direct" as const, executable }),
+        onSome: (appImage) => ({
+          kind: "appimage" as const,
+          appImage,
+          executableName: path.basename(runtime),
+        }),
+        onNone: () => ({ kind: "direct" as const, executable, runtime }),
       });
   const content = renderCliShim({ target, shimPath, t3Home: environment.baseDir });
 

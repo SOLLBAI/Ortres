@@ -5,6 +5,7 @@ import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
+import * as HostProcess from "@ortres/shared/HostProcess";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { buildJsHelper } from "./build-js-helper.ts";
@@ -18,7 +19,7 @@ beforeAll(async () => {
   outDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ortres-js-helper-"));
   helper = await buildJsHelper({
     outDir,
-    speechPlatform: `${process.platform}-${process.arch}`,
+    speechPlatform: `${HostProcess.Platform.defaultValue()}-${HostProcess.Architecture.defaultValue()}`,
   });
 }, 60_000);
 afterAll(() => NodeFS.rmSync(outDir, { recursive: true, force: true }));
@@ -79,6 +80,30 @@ describe("ortres-js-helper.mjs", () => {
       }
     }
     expect(seen).toEqual(["definition-7-1", { value: { outcome: "completed", value: "hi you" } }]);
+  });
+
+  it("does not pass on what let Electron run it", () => {
+    const file = NodePath.join(outDir, "environment.ts");
+    NodeFS.writeFileSync(
+      file,
+      `console.log("seen", process.env.ELECTRON_RUN_AS_NODE, process.env.ORTRES_FALLBACK_NODE_PATH);`,
+    );
+    const load = { id: 1, tag: "workflowLoad", payload: { module: file, load: 1 } };
+    const child = NodeChildProcess.spawn(process.execPath, [helper, "workflows"], {
+      env: {
+        ...process.env,
+        ELECTRON_RUN_AS_NODE: "1",
+        ORTRES_FALLBACK_NODE_PATH: "/app/Ortres",
+      },
+    });
+    let printed = "";
+    child.stderr.setEncoding("utf8").on("data", (chunk) => (printed += chunk));
+    // The answer comes after the file ran; the helper ends with its input.
+    child.stdout.once("data", () => child.stdin.end());
+    child.stdin.write(`${JSON.stringify(load)}\n`);
+    return new Promise<void>((resolve) => child.once("close", () => resolve())).then(() =>
+      expect(printed).toContain("seen undefined undefined"),
+    );
   });
 
   it("refuses a worker it does not have", () => {

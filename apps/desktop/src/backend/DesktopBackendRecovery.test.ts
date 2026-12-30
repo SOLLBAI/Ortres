@@ -33,7 +33,7 @@ const launcherCode = `
   import { spawn } from "node:child_process";
   import { once } from "node:events";
   import { unlink } from "node:fs/promises";
-  const [moduleUrl, appDataDirectory, stateDir, childCode] = process.argv.slice(1);
+  const [moduleUrl, appDataDirectory, stateDir, childCode, program] = process.argv.slice(1);
   const { make } = await import(moduleUrl);
   const recovery = make({
     appDataDirectory,
@@ -42,12 +42,12 @@ const launcherCode = `
     onRecovery: () => {},
     onError: (operation, error) => { throw new Error(operation, { cause: error }); },
   });
-  const backend = spawn(process.execPath, ["--input-type=module", "-e", childCode], {
+  const backend = spawn(program, ["--input-type=module", "-e", childCode], {
     stdio: ["ignore", "ignore", "inherit", "ipc"],
     detached: true,
   });
   await once(backend, "spawn");
-  const record = await recovery.track(backend.pid);
+  const record = await recovery.track(backend.pid, program);
   if (!record) throw new Error("Backend fixture was not recorded");
   const listening = once(backend, "message");
   backend.send("start");
@@ -64,9 +64,22 @@ async function spawnTrackedBackend(
   options: { readonly execPath?: string; readonly env?: NodeJS.ProcessEnv } = {},
 ) {
   const moduleUrl = new URL("./DesktopBackendRecovery.ts", import.meta.url).href;
+  // The desktop starts ortresd, which is not the program the desktop itself runs.
+  const program = NodePath.join(appDataDirectory, "ortresd");
+  // Once: macOS kills a program whose file is written over while it runs.
+  if (!NodeFS.existsSync(program)) await NodeFSP.copyFile(NodeProcess.execPath, program);
   const launcher = NodeChildProcess.spawn(
     options.execPath ?? NodeProcess.execPath,
-    ["--input-type=module", "-e", launcherCode, moduleUrl, appDataDirectory, stateDir, childCode],
+    [
+      "--input-type=module",
+      "-e",
+      launcherCode,
+      moduleUrl,
+      appDataDirectory,
+      stateDir,
+      childCode,
+      program,
+    ],
     { stdio: ["ignore", "ignore", "inherit", "ipc"], env: options.env ?? NodeProcess.env },
   );
   const exited = NodeEvents.EventEmitter.once(launcher, "exit");

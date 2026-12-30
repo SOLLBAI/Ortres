@@ -199,6 +199,7 @@ describe("DesktopBackendConfiguration", () => {
         assert.isTrue("VITE_DEV_SERVER_URL" in first.env);
         assert.isUndefined(first.env.VITE_DEV_SERVER_URL);
         assert.equal(first.env.ORTRES_DESKTOP_SHELL_DISCOVERY_PENDING, "1");
+        assert.equal(first.env.ORTRES_FALLBACK_NODE_PATH, "/Applications/Ortres");
         assert.isUndefined(first.env.ORTRES_PORT);
         assert.isUndefined(first.env.ORTRES_MODE);
         assert.isUndefined(first.env.ORTRES_DESKTOP_LAN_HOST);
@@ -226,7 +227,7 @@ describe("DesktopBackendConfiguration", () => {
           yield* configuration.currentBootstrapToken,
           first.bootstrap.desktopBootstrapToken,
         );
-      }),
+      }).pipe(Effect.provideService(HostProcess.ExecutablePath, "/Applications/Ortres")),
     ),
   );
 
@@ -444,8 +445,17 @@ describe("DesktopBackendConfiguration", () => {
         const wsl = yield* configuration.resolveWsl({ port: 5050, distro: null });
         assert.equal(wsl.env.ORTRES_DESKTOP_HOST_SCOPE, primary.env.ORTRES_DESKTOP_HOST_SCOPE);
         assert.include((wsl.env.WSLENV ?? "").split(":"), "ORTRES_DESKTOP_HOST_SCOPE");
+        // The server in WSL is Linux, where this app's Electron does not run.
+        assert.equal(primary.env.ORTRES_FALLBACK_NODE_PATH, "C:\\Apps\\Ortres.exe");
+        assert.isUndefined(wsl.env.ORTRES_FALLBACK_NODE_PATH);
+        assert.notInclude(wsl.env.WSLENV ?? "", "ORTRES_FALLBACK_NODE_PATH");
         return primary.env.ORTRES_DESKTOP_HOST_SCOPE;
       }).pipe(
+        Effect.provideService(HostProcess.ExecutablePath, "C:\\Apps\\Ortres.exe"),
+        // An app that was started from an Ortres terminal.
+        Effect.provideService(HostProcess.Environment, {
+          ORTRES_FALLBACK_NODE_PATH: "/inherited",
+        }),
         Effect.provide(
           layerBackendConfiguration().pipe(
             Layer.provideMerge(layerServerExposure),

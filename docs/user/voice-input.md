@@ -56,6 +56,9 @@ until you choose another.
 
 ## Set up a model
 
+The desktop app brings what a model needs to run; a server installed without it needs
+Node.js 22.13 or newer on its `PATH`.
+
 In **Settings → Voice → Transcription**, download a model and choose **Use model** if it
 isn’t already selected. **Test model** lets you try it without sending a message.
 If you use the composer microphone before a model is installed, it offers to download one.

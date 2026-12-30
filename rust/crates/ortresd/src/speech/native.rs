@@ -41,7 +41,7 @@ pub type StartWorker =
 impl Worker {
     pub fn spawn(launch: &SdkWorker, task: Task) -> std::io::Result<Self> {
         let mut command = Command::new(&launch.command);
-        command.args(&launch.args);
+        command.args(&launch.args).envs(&launch.env);
         match task {
             Task::Discover => command.arg("discover"),
             Task::Model { .. } => command.arg("model"),
