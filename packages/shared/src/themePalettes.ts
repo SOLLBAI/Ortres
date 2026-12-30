@@ -17,12 +17,6 @@ export const RESERVED_THEME_IDS: ReadonlySet<string> = new Set([
   "t3-iris",
 ]);
 
-/** The mobile default id is valid in saved themes but cannot be published because web/desktop cannot resolve it. */
-export const UNPUBLISHABLE_THEME_IDS: ReadonlySet<string> = new Set([
-  ...RESERVED_THEME_IDS,
-  MOBILE_DEFAULT_THEME_ID,
-]);
-
 export type BuiltInThemeId = (typeof BUILT_IN_THEME_IDS)[number];
 export type MobileThemeId = (typeof MOBILE_THEME_IDS)[number];
 export type ThemeAppearance = "light" | "dark";

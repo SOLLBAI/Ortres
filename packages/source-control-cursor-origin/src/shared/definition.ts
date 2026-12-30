@@ -9,8 +9,8 @@ import {
 import { icon } from "./icon.ts";
 
 /** Origin's git host; its browser pages live under `cursor.com/codebase` instead. */
-export const CURSOR_ORIGIN_GIT_HOST = "origin.cursor.com";
-export const CURSOR_ORIGIN_WEB_BASE_URL = "https://cursor.com/codebase";
+const CURSOR_ORIGIN_GIT_HOST = "origin.cursor.com";
+const CURSOR_ORIGIN_WEB_BASE_URL = "https://cursor.com/codebase";
 
 const CHECKOUT_COMMAND = /^origin\s+pr\s+checkout\s+(.+)$/i;
 const CHANGE_REQUEST_PATH = /^\/codebase\/([^/]+\/[^/]+)\/pull\/(\d+)(?:\/|$)/u;
@@ -18,7 +18,7 @@ const CHANGE_REQUEST_PATH = /^\/codebase\/([^/]+\/[^/]+)\/pull\/(\d+)(?:\/|$)/u;
 const KIND = SourceControlProviderKind.make("cursor-origin");
 
 /** A cursor.com page names a repository on Origin's git host, which is what projects key under. */
-export function parseChangeRequestUrl(url: URL): ParsedChangeRequestUrl | null {
+function parseChangeRequestUrl(url: URL): ParsedChangeRequestUrl | null {
   const hostname = url.hostname.toLowerCase();
   if (url.protocol !== "https:" && url.protocol !== "http:") return null;
   if (hostname !== "cursor.com" && hostname !== "www.cursor.com") return null;

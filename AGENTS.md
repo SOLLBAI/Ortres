@@ -1,6 +1,6 @@
 # Ortres
 
-Ortres is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.
+Ortres is a minimal GUI for coding agents. `ortresd`, a WebSocket server in Rust, wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.
 
 You can think of Ortres as an open source "bring-your-own-subscription" alternative to apps like Claude Desktop, Codex App, Cursor Glass and Conductor.
 
@@ -71,14 +71,14 @@ See [00_development.md](docs/operations/00_development.md) for setup, ports, see
 
 - **Worktree setup:** Wait while `.t3/setup-running` names a live PID; do not run `vp i` concurrently. If no `.t3/setup-*` marker exists, run `vp i` yourself.
 - **Process lifecycle:** Start dev servers, Metro, and builds from your own shell so they exit with your session—never detach with `systemd-run`, `nohup`, `setsid`, or `tmux` unless asked. Stop background tasks with your harness's own stop (`vp` does not forward SIGTERM to child Vite/server processes).
-- **Sharing (`vp run dev --share`):** Wait for `pairingUrl:` and hand the full URL to the user. Never wire `tailscale serve` by hand, open the URL yourself, or consume the user's one-time pairing link. Mint another with `node apps/server/src/bin.ts pair` if needed.
+- **Sharing (`vp run dev --share`):** Wait for `pairingUrl:` and hand the full URL to the user. Never wire `tailscale serve` by hand, open the URL yourself, or consume the user's one-time pairing link. Mint another with `rust/target/debug/ortresd --without-node pair` if needed.
 - **Test data:** Always copy in (never symlink) and refresh `statev2.sqlite`, not `state.sqlite`. Bring `secrets` / `settings.json` only if the flow under test needs them.
 - **Extra checkouts:** If your cwd is already a linked worktree (`git rev-parse --git-dir` differs from `--git-common-dir`), work there; do not create another. If you truly need one inside Ortres, use `t3_worktree_handoff` (move this thread) or `t3_thread_launch` with `workspaceStrategy` (new agent) so the app tracks it. Otherwise create it under `~/.ortres/worktrees/<repo>/<name>` (the app-managed folder; legacy `~/.t3/worktrees` where the home has not migrated), never in `/tmp` or a sibling folder. Do not remove worktrees yourself—not your cwd, not one you did not create, nothing under `~/.ortres/worktrees`; the app cleans them up after merge. Name the worktree path and branch in your final message.
 
 ## Verifying
 
-- A pre-push hook runs `vp run check:changed` and blocks the push on failure; there is no CI gate on pull requests. For an emergency, skip one push with `VP_GIT_HOOKS=0 git push`. **Do not run repo-wide checks** (`vp check`, `vp run -r test`, `vp run -r typecheck`) unless asked—CI owns the full suite.
-- Iterate with `vp test run <files>` (add `-t "<name>"` for large files) and `vp run typecheck` (`effect-tsgo tsrs --noEmit`). Run `node -e` snippets from the owning package (`effect` does not resolve from repo root).
+- A pre-push hook runs `vp run check:changed` and blocks the push on failure; CI on pull requests covers only the Rust workspace, when `rust/` changes. For an emergency, skip one push with `VP_GIT_HOOKS=0 git push`. **Do not run repo-wide checks** (`vp check`, `vp run -r test`, `vp run -r typecheck`) unless asked—CI owns the full suite.
+- Iterate with `vp test run <files>` (add `-t "<name>"` for large files) and `vp run typecheck` (`effect-tsgo tsrs --noEmit`). Run `node -e` snippets from the owning package (`effect` does not resolve from repo root). Rust: `cargo test --locked -p <crate> -- <filter>` from `rust/`.
 - Follow [15_testing.md](docs/internals/15_testing.md) for what to test, bug-fix proof, draining async work (no sleeps/polling), web browser tests (`await using screen = await render(...)`), and real-app [Scenarios](docs/internals/15_testing.md#scenarios) (`vp run scenarios:prove`).
 - Give user-visible frontend changes one integrated pass in a real client: `test-t3-app` for web, `test-t3-mobile` for mobile (primary agent only; subagents do not launch dev servers). Inspect the rendered result and walk the flow as a user using the feature—checking layout, visual hierarchy, and ergonomics—and fix anything rough until you are satisfied before handing back. Use the free `Replay (dev)` provider unless the change depends on a real provider (then pick its cheapest model, e.g. Haiku or Luna). On mobile, run `vp run mobile:install <ios|android> [device-id]` before Metro rather than rebuilding from scratch.
 
@@ -115,7 +115,8 @@ Most code changes do not need an internal documentation change. Agents can read 
 
 ## Where code lives
 
-- `apps/server` - WebSocket, event-sourced orchestration (`Orchestrator` → `EventSink` → `EffectWorker`), providers, checkpointing. Read [02_effect-services.md](docs/internals/02_effect-services.md) and `.repos/effect/LLMS.md`.
+- `rust/crates` - the server. `ortresd` holds the WebSocket, HTTP, MCP and CLI entry points and the start of the server; `ortres-orchestration` the event-sourced orchestration (`Orchestrator` → `EventSink` → `EffectWorker`); `ortres-provider` the providers. Read [01_architecture.md](docs/internals/01_architecture.md).
+- `apps/server` - only the JavaScript helper that `ortresd` starts, with the user's own Node, for the SDKs of Cursor and Muse Code, speech and workflows.
 - `apps/web` - React/Vite UI. `apps/desktop` wraps it; `apps/mobile` is React Native; `apps/marketing` is the site.
 - `packages/contracts` - Effect/Schema wire contracts plus small derived helpers. No heavy runtime logic.
 - `packages/shared` - shared runtime utils, subpath exports, no barrel.
@@ -129,7 +130,7 @@ Read the matching doc before changing code in that area; code review enforces th
 | Area                                       | Read first                                                                                                                                                                                        |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Architecture & orchestration               | [00_glossary.md](docs/internals/00_glossary.md), [01_architecture.md](docs/internals/01_architecture.md)                                                                                          |
-| Server Effect services & errors            | [02_effect-services.md](docs/internals/02_effect-services.md)                                                                                                                                     |
+| Server features & Effect services          | [02_effect-services.md](docs/internals/02_effect-services.md)                                                                                                                                     |
 | Providers & ACP                            | [03_providers.md](docs/internals/03_providers.md)                                                                                                                                                 |
 | Auth, MCP, guest links, assets, security   | [04_environment-auth.md](docs/internals/04_environment-auth.md), [SECURITY.md](SECURITY.md)                                                                                                       |
 | Remote routes, peer links, previews        | [05_remote.md](docs/internals/05_remote.md)                                                                                                                                                       |
@@ -148,7 +149,7 @@ Read the matching doc before changing code in that area; code review enforces th
 
 - Complexity belongs at the adapter boundary. Orchestration stays pure, UI stays dumb.
 - Client mutations use `createEnvironmentRpcCommand`, declare protected methods in `CLIENT_GUARDED_RPC_SCOPES`, and gate UI with `permissionAtom` (server stays authoritative). Keep raw RPC clients inside `rpc/`.
-- Server features are Effect services using `Effect.fn("Service.operation")` with thin transport handlers; see [02_effect-services.md](docs/internals/02_effect-services.md).
+- A server feature lives in the Rust module that owns its domain, with thin transport handlers. TypeScript services are Effect services using `Effect.fn("Service.operation")`; read `.repos/effect/LLMS.md` before you write one. See [02_effect-services.md](docs/internals/02_effect-services.md).
 - `apps/web/src/components/ui` exports own their look (`shadcn/no-restyle` enforces this); see [10_web-ui.md](docs/internals/10_web-ui.md).
 - Inferred types over annotations. `any` is the enemy.
 - Default to no comment. Write one only for a constraint, external quirk, or invariant the code can't show (1–4 lines max; `t3code/no-low-value-comments` enforces this).

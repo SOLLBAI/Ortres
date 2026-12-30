@@ -2,7 +2,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { createProject, launchThread, makeIds } from "./flows.mjs";
-import { createPathMask, makeGitRepository, sleep, unwrapExit } from "./harness.mjs";
+import { createPathMask, makeGitRepository, replayModels, sleep, unwrapExit } from "./harness.mjs";
 import {
   AGENT,
   call,
@@ -83,6 +83,7 @@ export const mcpScheduleToolsFlow = {
       },
     });
     const { client } = server;
+    await replayModels(client);
     const hasNode = server.backend !== "without-node";
     const takenOver =
       hasNode &&

@@ -82,7 +82,7 @@ export function museVerbatimPath(path: string): string {
 }
 
 // Native realpath corrects filesystem case as well as resolving symlinks.
-export const museCanonicalPath = Effect.fn("museCanonicalPath")(function* (path: string) {
+const museCanonicalPath = Effect.fn("museCanonicalPath")(function* (path: string) {
   return yield* Effect.tryPromise({
     try: () => NodeFSP.realpath(path),
     catch: (cause) => new MuseSdkError({ operation: "realpath", cause }),
@@ -138,12 +138,7 @@ export function museApprovalMode(runtimeMode: RuntimeMode) {
   return runtimeMode === "full-access" ? "allowAll" : "promptUnmatched";
 }
 
-// Select explicitly; Muse defaults may let an AI reviewer decide approvals.
-export function musePermissionProfile(runtimeMode: RuntimeMode) {
-  return runtimeMode === "full-access" ? ":unrestricted" : ":ask-me";
-}
-
-export function museServeArgs(
+function museServeArgs(
   options: Pick<MuseSdkHostOptions, "readOnly" | "sessionLogging" | "runtimeMode">,
 ) {
   const args = ["serve"];
@@ -157,7 +152,7 @@ export function museServeArgs(
   return args;
 }
 
-export function museInitializeParams(readOnly = false) {
+function museInitializeParams(readOnly = false) {
   return {
     clientInfo: { name: "t3_code", title: "Ortres", version: "1" },
     capabilities: { requestedCapabilities: readOnly ? [] : ["sessionMcp"] },

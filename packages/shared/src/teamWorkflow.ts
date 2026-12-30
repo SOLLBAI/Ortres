@@ -209,7 +209,7 @@ export interface WorkflowEdgeExport {
 }
 
 /** Member id -> the Mermaid node id `workflowToMermaid` draws for it. */
-export function workflowNodeIdMap(
+function workflowNodeIdMap(
   agents: ReadonlyArray<WorkflowAgentExport>,
 ): Readonly<Record<string, string>> {
   const used = new Set<string>();

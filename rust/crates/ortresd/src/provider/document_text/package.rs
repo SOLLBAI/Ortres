@@ -7,7 +7,7 @@ use std::time::Instant;
 use ortres_paths::normalize_posix_path;
 use zip::{CompressionMethod, ZipArchive};
 
-use super::output::{Output, Stop};
+use super::output::{MAX_OUTPUT, Output, Stop};
 use super::tree::{self, Node};
 
 const MAX_EXPANDED: u64 = 32 * 1024 * 1024;
@@ -65,6 +65,10 @@ impl Files {
         let mut archive = ZipArchive::new(reader).map_err(|_| invalid("Invalid archive"))?;
         if archive.len() as u64 > MAX_ENTRIES {
             return Err(Stop::Truncated);
+        }
+        // The crate finds an archive that other bytes precede; yauzl does not.
+        if archive.offset() != 0 {
+            return Err(Stop::Rejected("Invalid archive"));
         }
         let mut files = Self {
             parts: HashMap::new(),
@@ -209,13 +213,19 @@ pub struct Package<'a> {
     pub entities: Option<&'a HashMap<String, String>>,
     /// Parts without a text, named at the end.
     pub skipped: Vec<String>,
+    /// How long `skipped` is, in UTF-16 units.
+    pub noted: usize,
 }
 
 impl<'a> Package<'a> {
     pub fn skip(&mut self, name: &str) {
-        self.skipped.push(format!(
-            "\n[Skipped document part: {name} (missing or invalid XML).]\n"
-        ));
+        // Notes past the longest text are never shown, and one part can be named many times.
+        if self.noted >= MAX_OUTPUT {
+            return;
+        }
+        let note = format!("\n[Skipped document part: {name} (missing or invalid XML).]\n");
+        self.noted += note.encode_utf16().count();
+        self.skipped.push(note);
     }
 
     /// A part that is missing or broken counts as an empty one.

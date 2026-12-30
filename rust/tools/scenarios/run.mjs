@@ -26,6 +26,7 @@ import {
   createPathMask,
   deepEqual,
   NoTakeover,
+  replayModels,
   SignInShut,
   sleep,
   startBackend,
@@ -388,6 +389,7 @@ async function runBackend(backendName, options, flowList) {
     gaveUp = false;
     const { tmp, token } = backend ?? {};
     backend = await start({ tmp, token });
+    await replayModels(backend.client);
     replacements = replacementList(backend);
     maskPaths = createPathMask(replacements);
   };

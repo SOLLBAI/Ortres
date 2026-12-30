@@ -1,9 +1,7 @@
 import * as Predicate from "effect/Predicate";
 
 export const MCP_APP_PROTOCOL_VERSION = "2026-01-26";
-export const MCP_APP_MIME_TYPE = "text/html;profile=mcp-app";
-export const MCP_APP_EXTENSION_ID = "io.modelcontextprotocol/ui";
-export const MCP_APP_RESOURCE_SCHEME = "ui://";
+const MCP_APP_RESOURCE_SCHEME = "ui://";
 export const MCP_APP_OUTPUT_KEY = "t3McpApp";
 /** Frame URL query parameter carrying the host's color scheme before `ui/initialize`. */
 export const MCP_APP_COLOR_SCHEME_PARAM = "t3-color-scheme";
@@ -11,7 +9,6 @@ export const MCP_APP_COLOR_SCHEME_PARAM = "t3-color-scheme";
 const MCP_APP_MIN_HEIGHT = 80;
 export const MCP_APP_DEFAULT_HEIGHT = 320;
 export const MCP_APP_MAX_HEIGHT = 2000;
-export const MCP_APP_MAX_HTML_BYTES = 5 * 1024 * 1024;
 const MAX_DOMAINS = 32;
 const MAX_DOMAIN_LENGTH = 256;
 const MAX_NAME_LENGTH = 256;
@@ -79,7 +76,7 @@ export function readMcpAppCsp(value: unknown): McpAppCsp | undefined {
 
 const PERMISSION_KEYS = ["camera", "microphone", "geolocation", "clipboardWrite"] as const;
 
-export function readMcpAppPermissions(value: unknown): McpAppPermissions | undefined {
+function readMcpAppPermissions(value: unknown): McpAppPermissions | undefined {
   if (!Predicate.isObject(value)) return undefined;
   const permissions: Partial<Record<(typeof PERMISSION_KEYS)[number], Record<string, never>>> = {};
   for (const key of PERMISSION_KEYS) {
@@ -145,10 +142,10 @@ export function mcpAppToolResourceUri(meta: unknown): string | undefined {
     : undefined;
 }
 
-export const claudeMcpToolNamePart = (name: string) => name.replace(/[^a-zA-Z0-9_-]/g, "_");
+const claudeMcpToolNamePart = (name: string) => name.replace(/[^a-zA-Z0-9_-]/g, "_");
 
 /** Claude Code's `mcp__<server>__` prefix; it also collapses and trims `_` in `claude.ai ` connector names. */
-export function claudeMcpToolPrefix(server: string): string {
+function claudeMcpToolPrefix(server: string): string {
   const part = claudeMcpToolNamePart(server);
   return `mcp__${server.startsWith("claude.ai ") ? part.replace(/_+/g, "_").replace(/^_|_$/g, "") : part}__`;
 }

@@ -48,7 +48,7 @@ function isRepositoryPath(repository: string): boolean {
 }
 
 /** Signing in through the Ortres for GitHub app lifts the per-user API rate limit to the app's. */
-export const APP_SIGN_IN: SourceControlAppSignIn = {
+const APP_SIGN_IN: SourceControlAppSignIn = {
   appName: "Ortres for GitHub",
   hosts: ["github.com"],
   installUrl: "https://github.com/apps/t3-code-for-github/installations/new",

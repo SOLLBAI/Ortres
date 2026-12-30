@@ -201,6 +201,7 @@ pub struct Joined {
 pub struct World {
     pub guests: GuestShareService,
     pub orchestrator: Arc<OrchestratorV2>,
+    pub command_outputs: CommandOutputHub,
     pub clock: Arc<TestClock>,
     /// The Connect hostname the fake tunnel reports, `None` for an unlink.
     pub hostname: Arc<Mutex<Option<String>>>,
@@ -261,9 +262,10 @@ impl World {
         let attachments_dir = directory.path().join("attachments");
         std::fs::create_dir(&attachments_dir).unwrap();
         let attachments_dir = attachments_dir.to_str().unwrap().to_owned();
+        let command_outputs = CommandOutputHub::new(HubDeps::new(Arc::clone(&sink), sql));
         let guests = GuestShareService::new(GuestShareInputs {
             orchestrator: Arc::clone(&orchestrator),
-            command_outputs: CommandOutputHub::new(HubDeps::new(Arc::clone(&sink), sql)),
+            command_outputs: command_outputs.clone(),
             get_providers: Arc::new(|| ready(Vec::new()).boxed()),
             get_settings: {
                 let enabled = Arc::clone(&enabled);
@@ -284,6 +286,7 @@ impl World {
         Self {
             guests,
             orchestrator,
+            command_outputs,
             clock,
             hostname,
             enabled,

@@ -89,20 +89,3 @@ export const AcpRegistrySettings = makeProviderSettingsSchema(
   },
 );
 export type AcpRegistrySettings = typeof AcpRegistrySettings.Type;
-
-/**
- * Sources that launch a fixed executable instead of an ACP Registry agent: a user-configured
- * command (`local`) or the bundled native agent host (`m3-native`).
- */
-export function isLocalAcpSource(source: AcpRegistrySettings["source"]): boolean {
-  return source !== "registry";
-}
-
-/** Whether these settings run Kilo Code, from the registry or as a local command. */
-export function isKiloAcpAgent(
-  settings: Pick<AcpRegistrySettings, "source" | "agentId" | "commandPath">,
-): boolean {
-  return isLocalAcpSource(settings.source)
-    ? /^kilo(?:code)?(\.exe|\.cmd)?$/i.test(settings.commandPath.split(/[\\/]/).pop() ?? "")
-    : settings.agentId === "kilo" || settings.agentId === "kilo-code";
-}
