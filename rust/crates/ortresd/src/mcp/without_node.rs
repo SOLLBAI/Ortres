@@ -89,7 +89,112 @@ fn listed_constraints(tool: &str, schema: &mut Value) {
         "t3_worktree_list" => {
             schema["properties"]["limit"]["x-separate-bounds"] = json!(true);
         }
+        "t3_task_list" => {
+            for field in ["assignedAgent", "teamId"] {
+                mark_trimmed(schema, &["properties", field]);
+            }
+        }
+        "t3_task_create" => {
+            for field in [
+                "title",
+                "teamId",
+                "assignedAgent",
+                "expectedOutput",
+                "timezone",
+            ] {
+                mark_trimmed(schema, &["properties", field]);
+            }
+            mark_item_strings(schema, &["properties", "dependencies"]);
+            mark_criterion_label(schema, &["properties", "criteria"]);
+        }
+        "t3_task_claim" => mark_trimmed(schema, &["properties", "teamId"]),
+        "t3_task_add_update" => {
+            mark_trimmed(schema, &["properties", "message"]);
+            for field in ["label", "path", "url"] {
+                mark_trimmed(schema, &["properties", "artifact", "properties", field]);
+            }
+        }
+        "list_issues" => mark_trimmed(schema, &["properties", "query"]),
+        "read_issue" | "comment_on_issue" | "link_issue" | "unlink_issue" => {
+            for field in ["url", "key"] {
+                mark_trimmed(schema, &["properties", field]);
+            }
+        }
+        "create_issue" => {
+            for field in ["scope", "title"] {
+                mark_trimmed(schema, &["properties", field]);
+            }
+            for field in ["labels", "assignees"] {
+                mark_item_strings(schema, &["properties", field]);
+            }
+        }
+        "set_issue_state" => {
+            for field in ["url", "key", "state"] {
+                mark_trimmed(schema, &["properties", field]);
+            }
+        }
         _ => {}
+    }
+}
+
+fn value_at_mut<'a>(schema: &'a mut Value, path: &[&str]) -> Option<&'a mut Value> {
+    let mut current = schema;
+    for key in path {
+        current = current.as_object_mut()?.get_mut(*key)?;
+    }
+    Some(current)
+}
+
+fn mark_trimmed(schema: &mut Value, path: &[&str]) {
+    if let Some(value) = value_at_mut(schema, path)
+        && let Some(object) = value.as_object_mut()
+    {
+        object.insert("pattern".to_owned(), json!(TRIMMED));
+    }
+}
+
+fn mark_item_strings(schema: &mut Value, path: &[&str]) {
+    let Some(items) = value_at_mut(schema, path).and_then(|value| value.get_mut("items")) else {
+        return;
+    };
+    if items.get("anyOf").is_some() {
+        if let Some(branches) = items.get_mut("anyOf").and_then(Value::as_array_mut) {
+            for branch in branches {
+                if branch["type"] == "string"
+                    && let Some(object) = branch.as_object_mut()
+                {
+                    object.insert("pattern".to_owned(), json!(TRIMMED));
+                }
+            }
+        }
+    } else if let Some(object) = items.as_object_mut() {
+        object.insert("pattern".to_owned(), json!(TRIMMED));
+    }
+}
+
+fn mark_criterion_label(schema: &mut Value, path: &[&str]) {
+    let Some(items) = value_at_mut(schema, path).and_then(|value| value.get_mut("items")) else {
+        return;
+    };
+    if items.get("anyOf").is_some() {
+        if let Some(branches) = items.get_mut("anyOf").and_then(Value::as_array_mut) {
+            for branch in branches {
+                mark_object_label(branch);
+            }
+        }
+    } else {
+        mark_object_label(items);
+    }
+}
+
+fn mark_object_label(branch: &mut Value) {
+    if branch["type"] == "object"
+        && let Some(label) = branch
+            .get_mut("properties")
+            .and_then(|properties| properties.get_mut("label"))
+        && let Some(object) = label.as_object_mut()
+    {
+        object.insert("pattern".to_owned(), json!(TRIMMED));
     }
 }
 
@@ -104,24 +209,57 @@ pub fn as_decoded(schema: &Value, arguments: &Map<String, Value>) -> Option<Map<
     }
 }
 
+fn is_id_name(name: &str) -> bool {
+    name == "id" || name.ends_with("Id") || name.ends_with("Ids")
+}
+
+fn trims(schema: &Value) -> bool {
+    schema["pattern"].as_str() == Some(TRIMMED)
+}
+
 fn decode(schema: &Value, value: &mut Value) {
+    if let Some(branches) = schema["anyOf"].as_array() {
+        if let Some(branch) = branches
+            .iter()
+            .find(|branch| branch["type"].is_string() && is_kind(branch, value))
+        {
+            decode(branch, value);
+        }
+        return;
+    }
+    if let Value::String(text) = value {
+        if trims(schema) {
+            *text = js_trim(text).to_owned();
+        }
+        return;
+    }
     match value {
         Value::Object(fields) => {
-            let Some(properties) = schema["properties"].as_object() else {
-                return;
-            };
+            let none = Map::new();
+            let properties = schema["properties"].as_object().unwrap_or(&none);
             fields.retain(|name, value| {
                 !value.is_null()
                     || !properties.contains_key(name)
                     || !may_be_null(schema, name)
                     || NULL_SAYS_SOMETHING.contains(&name.as_str())
             });
+            if schema
+                .get("propertyNames")
+                .is_some_and(|names| trims(names))
+            {
+                let old = std::mem::take(fields);
+                for (name, value) in old {
+                    fields.insert(js_trim(&name).to_owned(), value);
+                }
+            }
+            let additional = schema.get("additionalProperties").filter(|value| value.is_object());
             for (name, value) in fields {
-                if name == "id" || name.ends_with("Id") || name.ends_with("Ids") {
+                if is_id_name(name) {
                     trim(value);
                 }
-                if let Some(schema) = properties.get(name) {
-                    decode(schema, value);
+                let property = properties.get(name).or(additional);
+                if let Some(property) = property {
+                    decode(property, value);
                 }
             }
         }

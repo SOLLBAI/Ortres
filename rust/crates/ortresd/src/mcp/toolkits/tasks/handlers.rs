@@ -240,6 +240,25 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn creates_a_task_with_a_padded_title_trimmed() {
+        let tables = tables();
+        let tools = crate::mcp::tool_listing::advertised().await.unwrap();
+        let tool = tools
+            .iter()
+            .find(|tool| tool.listed.name == "t3_task_create")
+            .unwrap();
+        let schema = crate::mcp::without_node::input_schema(tool).unwrap();
+        let arguments = json!({ "id": "padded", "projectId": "p", "title": " Spaced " });
+        let decoded = crate::mcp::without_node::as_decoded(
+            &schema,
+            arguments.as_object().unwrap(),
+        )
+        .unwrap();
+        let created = success(call(&tables, "create", Value::Object(decoded)).await);
+        assert_eq!(created["task"]["title"], "Spaced");
+    }
+
+    #[tokio::test]
     async fn acts_as_the_calling_agent_and_returns_the_services_refusal() {
         let tables = tables();
         let backlog = json!({
