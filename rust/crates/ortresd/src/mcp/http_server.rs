@@ -102,7 +102,7 @@ struct Answer {
 }
 
 /// The `CallToolResult`; `None` for a call that Node answers.
-fn call_result(outcome: ToolOutcome) -> Option<Value> {
+pub fn call_result(outcome: ToolOutcome) -> Option<Value> {
     let text = |value: &Value| Some(json!([{ "type": "text", "text": stringify(value).ok()? }]));
     let result = match outcome {
         ToolOutcome::ToNode => return None,
@@ -180,6 +180,25 @@ fn cut_name(name: &str) -> Cow<'_, str> {
         kept.pop();
     }
     Cow::Owned(String::from_utf16_lossy(&kept) + "\u{2026}")
+}
+
+/// Why a tool refuses arguments that no handler took: one it does not list, else a wrong value.
+pub fn argument_refusal(
+    tool: &AdvertisedTool,
+    names: &[String],
+    schema: Option<&Value>,
+    arguments: &Map<String, Value>,
+    of_preview: Option<&preview_input::Refusal>,
+) -> Option<String> {
+    let name = tool.listed.name.as_str();
+    unknown_arguments(tool, names).or_else(|| {
+        let wrong = without_node::invalid_argument(schema?, arguments);
+        let wrong = wrong.or_else(|| match of_preview {
+            Some(preview_input::Refusal::Arguments(wrong)) => Some(wrong.clone()),
+            _ => None,
+        })?;
+        Some(format!("Invalid parameters for tool '{name}': {wrong}"))
+    })
 }
 
 /// `advertisedArgumentsOnly`: the refusal of arguments that the tool does not list. Node checks
@@ -792,19 +811,17 @@ impl McpEndpoint {
             let result = stringify(&result).unwrap_or_else(|_| DEFECT_RESULT.to_string());
             return Some(Said::Result(result));
         }
-        let unknown = unknown_arguments(tool, &names);
         let of_preview = unanswered.as_ref();
         let of_preview = of_preview.and_then(|arguments| preview_input::refusal(name, arguments));
         let refusal = match &unanswered {
-            None => Some(unknown.filter(|_| !IMAGE_TOOLS.contains(&name))?),
-            Some(arguments) => unknown.or_else(|| {
-                let wrong = without_node::invalid_argument(schema.as_ref()?, arguments);
-                let wrong = wrong.or_else(|| match &of_preview {
-                    Some(preview_input::Refusal::Arguments(wrong)) => Some(wrong.clone()),
-                    _ => None,
-                })?;
-                Some(format!("Invalid parameters for tool '{name}': {wrong}"))
-            }),
+            None => Some(unknown_arguments(tool, &names).filter(|_| !IMAGE_TOOLS.contains(&name))?),
+            Some(arguments) => argument_refusal(
+                tool,
+                &names,
+                schema.as_ref(),
+                arguments,
+                of_preview.as_ref(),
+            ),
         };
         if let Some((capture, input)) = captured {
             capture.keep(name, &input, &json!({ "isError": true }));

@@ -4,7 +4,7 @@
  * checkout. The bridge eagerly declares every T3 tool for `openai-completions` models, so they are
  * all direct here too.
  */
-import { T3_CODE_ORCHESTRATION_INSTRUCTIONS } from "@ortres/provider-core/server/orchestrationInstructions";
+import { t3Text } from "./t3-source.ts";
 
 export const OPENAI_COMPATIBLE_PREFIX = "openai-compatible:";
 export type OpenAiCompatibleModel = `openai-compatible:${string}`;
@@ -70,7 +70,7 @@ export const piSystemPrompt = (template: PiTemplate) => {
   return text
     .replace(
       SECTION,
-      `<t3_code_orchestration>\n${T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim()}\n</t3_code_orchestration>`,
+      `<t3_code_orchestration>\n${t3Text().orchestrationInstructions.trim()}\n</t3_code_orchestration>`,
     )
     .replace(/<cwd>\n.*\n<\/cwd>/, `<cwd>\n${PI_CWD}\n</cwd>`);
 };

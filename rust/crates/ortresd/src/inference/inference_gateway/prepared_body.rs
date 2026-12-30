@@ -57,7 +57,7 @@ fn token_count(value: Option<&Value>) -> f64 {
 }
 
 /// The canonical static prefix that is hashed for prompt cache health.
-fn static_prefix(
+pub fn static_prefix(
     protocol: InferenceApiProtocol,
     json: &JsonText,
     body: &Map<String, Value>,

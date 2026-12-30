@@ -54,6 +54,10 @@ pub mod node_host;
 mod prompt;
 mod query;
 mod selection;
+#[cfg(debug_assertions)]
+pub use callbacks::subagent_start_output;
+#[cfg(debug_assertions)]
+pub use selection::options_selection;
 mod session;
 pub mod settings;
 

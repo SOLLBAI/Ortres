@@ -33,7 +33,7 @@ const REJECTED_HINT: &str =
     " Call device_list to check the device state, and device_open if it needs to be reopened.";
 
 /// What the tools use of the device service: its `internal.devices.*` methods, as Node calls them.
-trait DeviceCalls: Send + Sync {
+pub trait DeviceCalls: Send + Sync {
     fn call(&self, method: &str, payload: Value) -> BoxFuture<'_, Result<Value, Failure>>;
 
     /// `threadWorkspaceRoot`: `None` also when it cannot be read.
@@ -152,6 +152,28 @@ async fn start(call: ToolCall, tool: Tool) -> ToolOutcome {
     } else {
         work.await
     }
+}
+
+/// [`start`] over other device calls and thread reads, for `ortresd model-text`.
+#[cfg(debug_assertions)]
+pub async fn call_over<T: ThreadAccessReads + ?Sized>(
+    name: &str,
+    calls: &dyn DeviceCalls,
+    threads: &T,
+    scope: &McpInvocationScope,
+    arguments: &Map<String, Value>,
+) -> Option<ToolOutcome> {
+    let tool = match name {
+        "device_list" => Tool::List,
+        "device_open" => Tool::Open,
+        "device_screenshot" => Tool::Screenshot,
+        "device_close" => Tool::Close,
+        _ => return None,
+    };
+    Some(match decode(tool, arguments) {
+        Some(input) => run(calls, threads, scope, tool, &input).await,
+        None => ToolOutcome::ToNode,
+    })
 }
 
 /// Why a call has no result.

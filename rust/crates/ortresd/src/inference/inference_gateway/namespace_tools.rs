@@ -10,13 +10,13 @@ use serde_json::{Map, Value, json};
 
 use super::json_text::JsonText;
 
-struct NamespacedName {
-    namespace: String,
-    name: String,
+pub struct NamespacedName {
+    pub namespace: String,
+    pub name: String,
 }
 
 /// Flat name to the namespaced tool it stands for, for one request.
-pub struct NamespaceNames(HashMap<String, NamespacedName>);
+pub struct NamespaceNames(pub HashMap<String, NamespacedName>);
 
 const SEPARATOR: &str = "__";
 /// OpenAI's limit on function names; longer flat names keep a stable hash so history still maps.

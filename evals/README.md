@@ -16,12 +16,13 @@ Write or run an eval when a change affects what a model sees or does: agent inst
 ## Run an eval
 
 1. Run `vp i` at the repo root.
-2. Put the API keys the eval needs in the repo root `.env`. It is gitignored, and the eval scripts load it. Never print or commit a key.
-3. From `evals/`, run `pnpm <eval> --out runs/<name>`. `runs/` is gitignored.
+2. Build the server once: `cargo build --locked -p ortresd` in `rust/`. The evals ask that debug build (`ortresd model-text`) for the text and tool handlers under test. Set `ORTRES_ORTRESD_PATH` to use another debug build.
+3. Put the API keys the eval needs in the repo root `.env`. It is gitignored, and the eval scripts load it. Never print or commit a key.
+4. From `evals/`, run `pnpm <eval> --out runs/<name>`. `runs/` is gitignored.
 
 Each eval's README lists its models, flags, and cost. Start with one case and one sample to check the setup.
 
-Evals call paid models, so CI does not run them. CI typechecks this package and runs the graders' unit tests.
+Evals call paid models, so CI does not run them. Run `vp run typecheck` and `vp test run` here yourself. Tests that need the debug build are skipped without it.
 
 ## The shape of an eval
 
@@ -30,10 +31,10 @@ Every eval follows the same shape, so a new one is easy to write and an old one 
 - `evals/<eval>/run.ts` is the entry point. `package.json` has a script with the eval's name.
 - `evals/<eval>/README.md` says what the eval measures, how to run it, how to add a case, and what a run costs.
 - Cases are data, in `cases/` or `cases.ts`. Each case has an `id`, says where it came from (a PR, issue, or thread), and has its checks or rubric.
-- The eval imports the code under test from source. Never copy prompts, tool descriptions, or schemas into an eval. Then the eval always tests the current text.
+- The eval gets the code under test from source or from `shared/ortresd.ts`. Never copy prompts, tool descriptions, or schemas into an eval. Then the eval always tests the current text.
 - Flags: `--out <dir>` (required), `--model <id>`, and `--baseline <earlier results>` to compare. Add `--case <ids>` when a full run is slow or costly.
 - A run writes results rows to `--out`, plus a summary or review file for a person.
-- When the eval grades itself, `run.test.ts` tests the grader, which is plain logic. It runs in CI. When a person grades, the run hides which output is new.
+- When the eval grades itself, `run.test.ts` tests the grader, which is plain logic. When a person grades, the run hides which output is new.
 
 ## Rules for cases
 

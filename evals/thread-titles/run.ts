@@ -2,33 +2,16 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeUtil from "node:util";
 import * as NodeCrypto from "node:crypto";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { CodexSettings, ProviderInstanceId } from "@ortres/contracts";
-import * as FeatureFlags from "@ortres/shared/FeatureFlags";
+import type { ThreadTitleMessage } from "@ortres/provider-core/server/threadTitleContext";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Duration from "effect/Duration";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import * as CodexTextGeneration from "../../apps/server/src/textGeneration/CodexTextGeneration.ts";
+import { openOrtresd } from "../shared/ortresd.ts";
 import { threadTitleEvaluationCases } from "./cases.ts";
-import {
-  formatThreadTitleContext,
-  type ThreadTitleMessage,
-} from "@ortres/provider-core/server/threadTitleContext";
-import * as ThreadTitleLinks from "../../apps/server/src/textGeneration/ThreadTitleLinks.ts";
-import * as SourceControlProviderRegistry from "../../apps/server/src/sourceControl/SourceControlProviderRegistry.ts";
-import * as SourceControlBuiltInDrivers from "../../apps/server/src/sourceControl/builtInDrivers.ts";
-import * as ServerSettings from "../../apps/server/src/serverSettings.ts";
-import * as VcsProcess from "../../apps/server/src/vcs/VcsProcess.ts";
-import * as VcsDriverRegistry from "../../apps/server/src/vcs/VcsDriverRegistry.ts";
-import * as VcsProjectConfig from "../../apps/server/src/vcs/VcsProjectConfig.ts";
-import * as GitVcsDriver from "../../apps/server/src/vcs/GitVcsDriver.ts";
-import * as ProcessRunner from "../../apps/server/src/processRunner.ts";
-import * as ServerConfig from "../../apps/server/src/config.ts";
 
 const { values } = NodeUtil.parseArgs({
   options: {
@@ -60,6 +43,13 @@ const Results = Schema.fromJsonString(
 );
 const decodeResults = Schema.decodeUnknownEffect(Results);
 const decodeSettings = Schema.decodeUnknownEffect(CodexSettings);
+const decodeContext = Schema.decodeUnknownEffect(
+  Schema.Struct({ message: Schema.String, attachments: Schema.Array(Schema.Unknown) }),
+);
+const decodeLinks = Schema.decodeUnknownEffect(Schema.NullOr(Schema.String));
+const decodeGenerated = Schema.decodeUnknownEffect(
+  Schema.Struct({ title: Schema.String, needsRefinement: Schema.optionalKey(Schema.Boolean) }),
+);
 const encodeReport = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 await Effect.runPromise(
@@ -67,9 +57,8 @@ await Effect.runPromise(
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-title-evaluation-" });
-    const generation = yield* CodexTextGeneration.makeCodexTextGeneration(
-      yield* decodeSettings({}),
-    );
+    const ortresd = yield* openOrtresd();
+    const settings = yield* decodeSettings({});
     const baseline = values.baseline
       ? yield* fs.readFileString(values.baseline).pipe(Effect.flatMap(decodeResults))
       : [];
@@ -84,14 +73,16 @@ await Effect.runPromise(
         (message) => message.role === "user",
       );
       if (!firstMessage) throw new Error(`Fixture ${fixture.id} has no user message.`);
-      const context = formatThreadTitleContext(fixture.messages);
+      const context = yield* ortresd
+        .ask("formatThreadTitleContext", { messages: fixture.messages })
+        .pipe(Effect.flatMap(decodeContext));
       const message = values.initial ? firstMessage.text : context.message;
       const attachments = values.initial ? firstMessage.attachments : context.attachments;
       const [elapsed, { generated, linkedContextDigest }] = yield* Effect.gen(function* () {
-        const linkedContext = yield* ThreadTitleLinks.resolveThreadTitleLinks({
-          cwd,
-          message,
-        });
+        const linkedContext =
+          (yield* ortresd
+            .ask("resolveThreadTitleLinks", { cwd, message })
+            .pipe(Effect.flatMap(decodeLinks))) ?? undefined;
         const linkedContextDigest = NodeCrypto.createHash("sha256")
           .update(linkedContext ?? "")
           .digest("hex");
@@ -100,7 +91,8 @@ await Effect.runPromise(
             `Linked context changed for ${fixture.id}. Record a new baseline before comparing titles.`,
           );
         }
-        const generated = yield* generation.generateThreadTitle({
+        const answer = yield* ortresd.ask("generateThreadTitle", {
+          settings,
           cwd,
           message,
           ...("projectTitle" in fixture ? { projectTitle: fixture.projectTitle } : {}),
@@ -110,6 +102,7 @@ await Effect.runPromise(
           linkedContext,
           modelSelection: { instanceId: ProviderInstanceId.make("codex"), model },
         });
+        const generated = yield* decodeGenerated(answer);
         return { generated, linkedContextDigest };
       }).pipe(Effect.timed);
       const oldTitle = previous?.title ?? fixture.previousTitle;
@@ -148,26 +141,5 @@ await Effect.runPromise(
     yield* Effect.log(
       `Wrote ${results.length} cases to ${outputDirectory}. Score review.json before opening answer-key.json. Latency is in results.json.`,
     );
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        ProcessRunner.layer,
-        SourceControlProviderRegistry.layer.pipe(
-          Layer.provide(SourceControlBuiltInDrivers.layer),
-          Layer.provide(FeatureFlags.layer),
-          Layer.provide(ServerSettings.layerTest()),
-          Layer.provide(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer))),
-          Layer.provide(GitVcsDriver.layer),
-          Layer.provide(VcsProcess.layer),
-          Layer.provide(FetchHttpClient.layer),
-        ),
-      ).pipe(
-        Layer.provideMerge(
-          ServerConfig.layerTest(process.cwd(), { prefix: "t3-title-evaluation-state-" }),
-        ),
-        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
-      ),
-    ),
-    Effect.scoped,
-  ),
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

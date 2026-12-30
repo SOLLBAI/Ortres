@@ -1,6 +1,7 @@
 //! Port of `apps/server/src/mcp/toolkits/orchestrator/handlers.ts`: the thread tools, over the
 //! threads that run here. The other tools of the toolkit stay with Node.
 
+use crate::mcp::thread_access::ThreadAccessReads;
 use std::error::Error;
 use std::sync::Arc;
 
@@ -40,28 +41,37 @@ pub(super) struct Decoded<T> {
     team: Teams,
 }
 
-/// `None` leaves the call to Node: another environment, an argument the tool does not declare or
-/// its schema refuses, or no threads here.
+/// The arguments without the environment id. `None` leaves the call to Node: another environment, or
+/// an argument the tool does not declare.
+pub(super) fn arguments_of(
+    arguments: &serde_json::Map<String, Value>,
+    scope: &McpInvocationScope,
+    tool: &str,
+    declared: &[&str],
+) -> Option<serde_json::Map<String, Value>> {
+    let mut arguments = Value::Object(arguments.clone());
+    let environment = take_environment_id(tool, &mut arguments);
+    if environment.is_some_and(|environment| environment != scope.environment_id) {
+        return None;
+    }
+    let Value::Object(arguments) = arguments else {
+        return None;
+    };
+    arguments
+        .keys()
+        .all(|name| declared.contains(&name.as_str()))
+        .then_some(arguments)
+}
+
+/// `None` leaves the call to Node: as [`arguments_of`], an argument the tool's schema refuses, or no
+/// threads here.
 pub(super) fn decoded<T>(
     call: &ToolCall,
     tool: &str,
     declared: &[&str],
     decode: impl FnOnce(&serde_json::Map<String, Value>) -> Option<T>,
 ) -> Option<Decoded<T>> {
-    let mut arguments = Value::Object(call.arguments.clone());
-    let environment = take_environment_id(tool, &mut arguments);
-    if environment.is_some_and(|environment| environment != call.scope.environment_id) {
-        return None;
-    }
-    let Value::Object(arguments) = arguments else {
-        return None;
-    };
-    if !arguments
-        .keys()
-        .all(|name| declared.contains(&name.as_str()))
-    {
-        return None;
-    }
+    let arguments = arguments_of(&call.arguments, &call.scope, tool, declared)?;
     let input = decode(&arguments)?;
     let running = call.host.threads()?;
     Some(Decoded {
@@ -85,12 +95,13 @@ pub(super) fn outcome(result: Result<Value>) -> ToolOutcome {
 }
 
 /// Checks the tool's access rule, then runs it under the caller's dispatch limit.
-pub(super) async fn checked<T>(
-    call: &Decoded<T>,
+pub(super) async fn checked_for<R: ThreadAccessReads + ?Sized>(
+    scope: &McpInvocationScope,
+    threads: &R,
     access: Access<'_>,
     handler: impl Future<Output = Result<Value>>,
 ) -> ToolOutcome {
-    let checked = match check_here(&access, &call.scope, call.service.threads.as_ref()).await {
+    let checked = match check_here(&access, scope, threads).await {
         Ok(checked) => checked,
         Err(refused) => return refused.into(),
     };
@@ -99,6 +110,15 @@ pub(super) async fn checked<T>(
         (Err(_), Some(denied)) => denied.into(),
         (result, _) => outcome(result),
     }
+}
+
+/// [`checked_for`] over the threads that run here.
+pub(super) async fn checked<T>(
+    call: &Decoded<T>,
+    access: Access<'_>,
+    handler: impl Future<Output = Result<Value>>,
+) -> ToolOutcome {
+    checked_for(&call.scope, call.service.threads.as_ref(), access, handler).await
 }
 
 async fn capabilities(call: ToolCall) -> ToolOutcome {

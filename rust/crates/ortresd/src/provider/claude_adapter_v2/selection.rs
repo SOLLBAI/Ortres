@@ -74,9 +74,7 @@ pub(super) fn live_selection_flag_settings(selection: &CompiledClaudeModelSelect
 }
 
 /// The compiled selection as `makeClaudeQueryOptions` reads it.
-pub(super) fn options_selection(
-    selection: &CompiledClaudeModelSelection,
-) -> CompiledClaudeSelection {
+pub fn options_selection(selection: &CompiledClaudeModelSelection) -> CompiledClaudeSelection {
     CompiledClaudeSelection {
         api_model_id: selection.api_model_id.clone(),
         effort: selection.effort.clone(),

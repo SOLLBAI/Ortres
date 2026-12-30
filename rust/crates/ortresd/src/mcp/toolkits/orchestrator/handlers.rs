@@ -9,6 +9,9 @@ mod scheduled_tasks;
 mod thread_update;
 mod threads;
 
+#[cfg(debug_assertions)]
+pub use background_wait::{AwaitsBackground, call_over};
+
 use crate::mcp::tool_handler::ToolHandler;
 
 pub fn handler(tool: &str) -> Option<ToolHandler> {
