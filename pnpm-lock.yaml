@@ -841,9 +841,6 @@ importers:
       '@handy-computer/models':
         specifier: 0.2.3
         version: 0.2.3
-      '@ortres/shared':
-        specifier: workspace:*
-        version: link:../../packages/shared
       '@types/node':
         specifier: 24.12.4
         version: 24.12.4
