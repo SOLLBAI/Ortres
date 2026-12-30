@@ -9,7 +9,13 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { awaitCliNotarization, signMacArchiveContents } from "./build-cli-archive.ts";
+import {
+  awaitCliNotarization,
+  CliArchiveInputMissingError,
+  requireArchiveFiles,
+  signMacArchiveContents,
+} from "./build-cli-archive.ts";
+import { cliArchiveFiles, jsHelperArguments } from "./lib/cli-archive-files.ts";
 
 const signedEnv = {
   ORTRES_CLI_MAC_SIGN_IDENTITY: "Developer ID Application: Test (TEAM)",
@@ -71,6 +77,45 @@ const makeContent = Effect.fn("test.makeContent")(function* () {
 
 const notarySubcommands = (calls: ReadonlyArray<ReadonlyArray<string>>) =>
   calls.filter((argv) => argv[1] === "notarytool").map((argv) => argv.slice(2));
+
+it("asks for the helper's programs of the archive's platform, where there are any", () => {
+  assert.deepEqual(jsHelperArguments("darwin-x64", "out"), [
+    "--out",
+    "out",
+    "--sdk-platform",
+    "darwin-x64",
+    "--speech-platform",
+    "darwin-x64",
+  ]);
+  assert.notInclude(jsHelperArguments("win32-arm64", "out"), "--sdk-platform");
+});
+
+it.layer(NodeServices.layer)("build-cli-archive contents", (it) => {
+  it.effect.each(["darwin-x64", "linux-arm64", "win32-arm64", "win32-x64"])(
+    "refuses an archive for %s that lacks any file ortresd looks for",
+    (platformKey) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const contentDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-contents-" });
+        const files = cliArchiveFiles(platformKey);
+        assert.include(files, "client/index.html");
+        assert.include(files, "ortres-js-helper.mjs");
+        for (const file of files) {
+          yield* fs.makeDirectory(path.dirname(path.join(contentDir, file)), { recursive: true });
+          yield* fs.writeFileString(path.join(contentDir, file), "");
+        }
+        yield* requireArchiveFiles(contentDir, platformKey);
+        for (const file of files) {
+          yield* fs.remove(path.join(contentDir, file));
+          const error = yield* requireArchiveFiles(contentDir, platformKey).pipe(Effect.flip);
+          assert.instanceOf(error, CliArchiveInputMissingError);
+          assert.equal(error.inputPath, path.join(contentDir, file));
+          yield* fs.writeFileString(path.join(contentDir, file), "");
+        }
+      }).pipe(Effect.scoped),
+  );
+});
 
 it.layer(NodeServices.layer)("build-cli-archive notarization", (it) => {
   it.effect("records a deferred submission without waiting, then gates on Accepted", () =>

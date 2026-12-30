@@ -5,7 +5,7 @@ import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 
 /** The native library for each platform; others have no engine. */
-const LIBRARIES: Readonly<Record<string, string>> = {
+export const SPEECH_LIBRARIES: Readonly<Record<string, string>> = {
   "darwin-arm64": "darwin-arm64-metal",
   "darwin-x64": "darwin-x64-cpu",
   "linux-arm64": "linux-arm64-cpu-vulkan",
@@ -39,7 +39,7 @@ export function copySpeechEngine(input: {
     }
   };
   for (const platform of input.platforms) {
-    const library = LIBRARIES[platform];
+    const library = SPEECH_LIBRARIES[platform];
     if (library === undefined) continue;
     const engine = packageDir(input.from, "transcribe-cpp");
     const ofEngine = NodePath.join(engine, "package.json");

@@ -1,5 +1,8 @@
 #!/usr/bin/env node
-/** Packs ortresd, under the name `t3`, with the web app and the resource monitor beside it. */
+/**
+ * Packs ortresd, under the name `t3`, with the web app, the resource monitor and the JavaScript
+ * helper beside it.
+ */
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Config from "effect/Config";
@@ -17,6 +20,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@ortres/shared/HostProcess";
 
 import { resolveResourceMonitorRustTargets } from "./build-desktop-artifact.ts";
+import { cliArchiveFiles, jsHelperArguments } from "./lib/cli-archive-files.ts";
 import { signWithJsign } from "./lib/windows-jsign.ts";
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 
@@ -97,6 +101,17 @@ const stageWebClient = Effect.fn("stageWebClient")(function* (source: string, ta
   );
   for (const entry of maps) {
     yield* fs.remove(path.join(target, entry), { force: true });
+  }
+});
+
+/** Fails for the first file that an archive for `platformKey` needs and `contentDir` lacks. */
+export const requireArchiveFiles = Effect.fn("requireArchiveFiles")(function* (
+  contentDir: string,
+  platformKey: string,
+) {
+  const path = yield* Path.Path;
+  for (const file of cliArchiveFiles(platformKey)) {
+    yield* requireInput(path.join(contentDir, file), `The archive for ${platformKey} needs it.`);
   }
 });
 
@@ -361,6 +376,19 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   yield* fs.copyFile(ortresd, path.join(contentDir, executableName));
   yield* stageWebClient(webClient, path.join(contentDir, "client"));
   yield* fs.copy(input.resourceMonitorDir, path.join(contentDir, "resource-monitor"));
+  const platformKey = cliArchivePlatformKey(input.platform, input.arch);
+  yield* runCommand(
+    ChildProcess.make(
+      "node",
+      [
+        path.join(repoRoot, "apps/server/scripts/build-js-helper.ts"),
+        ...jsHelperArguments(platformKey, contentDir),
+      ],
+      { cwd: repoRoot },
+    ),
+    "build-js-helper",
+  );
+  yield* requireArchiveFiles(contentDir, platformKey);
 
   const executablePath = path.join(contentDir, executableName);
   if (input.platform === "mac") {
