@@ -7,7 +7,7 @@ use ortres_protocol::Session;
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::methods::{is_local, may_hand_back};
+use crate::methods::is_local;
 use crate::shared_file_turn::tests::FakeNode;
 use crate::vcs_write::WRITE_RELEASE;
 
@@ -343,7 +343,6 @@ fn takes_only_what_node_decodes_and_this_build_knows() {
         });
         is_local(&request, &session)
     };
-    assert!(may_hand_back(UPDATE_SETTINGS));
     assert!(taken(json!({ "patch": {} })));
     assert!(taken(
         json!({ "patch": { "deviceHosts": [], "environmentIcon": null } })

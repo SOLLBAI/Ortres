@@ -451,20 +451,12 @@ type RunningSessions = (
     Arc<dyn ProviderAuthSessions>,
 );
 
-/// Who runs the sessions that a change of credentials stops.
-#[derive(Clone)]
-enum SessionOwner {
-    /// Another process, for every provider here.
-    Elsewhere,
-    /// This process. Empty until it can start one, so there is none to stop before that.
-    Here(Arc<OnceLock<RunningSessions>>),
-}
-
 /// `ProviderAuthService`
 #[derive(Clone)]
 pub struct ProviderAuthService {
     registry: Arc<dyn ProviderAuthInstances>,
-    sessions: SessionOwner,
+    /// Empty until this process can start one, so there is none to stop before that.
+    sessions: Arc<OnceLock<RunningSessions>>,
     /// How often the sessions of an instance were stopped for a change.
     session_stops: Arc<Mutex<HashMap<String, u64>>>,
     credential_changes: Arc<tokio::sync::Mutex<()>>,
@@ -477,7 +469,7 @@ pub fn make_provider_auth_service(
     provider_sessions: Arc<dyn ProviderAuthSessions>,
 ) -> ProviderAuthService {
     let running = OnceLock::from((projections, provider_sessions));
-    with_sessions(registry, SessionOwner::Here(Arc::new(running)))
+    with_sessions(registry, Arc::new(running))
 }
 
 /// `makeProviderAuthService` before the sessions can run: [`ProviderAuthService::run_sessions`]
@@ -485,19 +477,12 @@ pub fn make_provider_auth_service(
 pub fn make_auth_service_before_sessions(
     registry: Arc<dyn ProviderAuthInstances>,
 ) -> ProviderAuthService {
-    with_sessions(registry, SessionOwner::Here(Arc::default()))
-}
-
-/// `makeProviderAuthService` for controllers that all have `stop_sessions`.
-pub fn make_remote_sessions_auth_service(
-    registry: Arc<dyn ProviderAuthInstances>,
-) -> ProviderAuthService {
-    with_sessions(registry, SessionOwner::Elsewhere)
+    with_sessions(registry, Arc::default())
 }
 
 fn with_sessions(
     registry: Arc<dyn ProviderAuthInstances>,
-    sessions: SessionOwner,
+    sessions: Arc<OnceLock<RunningSessions>>,
 ) -> ProviderAuthService {
     ProviderAuthService {
         registry,
@@ -516,10 +501,7 @@ impl ProviderAuthService {
         projections: Arc<dyn ProviderAuthProjections>,
         provider_sessions: Arc<dyn ProviderAuthSessions>,
     ) -> bool {
-        match &self.sessions {
-            SessionOwner::Elsewhere => false,
-            SessionOwner::Here(running) => running.set((projections, provider_sessions)).is_ok(),
-        }
+        self.sessions.set((projections, provider_sessions)).is_ok()
     }
 
     /// How often the sessions of the instance were stopped for a change of credentials. A session
@@ -571,9 +553,6 @@ impl ProviderAuthService {
             let failure = |detail: &str| setup_error(&instance_id, "stopSessions", detail);
             let stop_failure =
                 || failure("Could not stop all sessions for this provider. Try again.");
-            let SessionOwner::Here(running) = &service.sessions else {
-                return Err(stop_failure());
-            };
             let mut affected_ids = HashSet::from([instance_id.clone()]);
             if let Some(binding) = &binding {
                 affected_ids.extend(
@@ -587,7 +566,7 @@ impl ProviderAuthService {
             }
             // Before the look at who runs them, so that no session starts unseen in between.
             service.count_session_stops(&affected_ids);
-            let running = running.get().cloned();
+            let running = service.sessions.get().cloned();
             let (projections, provider_sessions) =
                 running.unwrap_or_else(|| (Arc::new(NoSessions), Arc::new(NoSessions)));
             let thread_ids = projections

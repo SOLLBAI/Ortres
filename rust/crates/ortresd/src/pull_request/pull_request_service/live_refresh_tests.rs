@@ -12,7 +12,7 @@ use pretty_assertions::assert_eq;
 use super::super::super::pull_request_rpc::STREAMS;
 use super::golden::{Replay, fixture, replaying};
 use super::*;
-use crate::methods::{is_local, may_hand_back, with_pull_requests};
+use crate::methods::{is_local, with_pull_requests};
 
 type Told = mpsc::UnboundedReceiver<(String, Value)>;
 
@@ -405,6 +405,5 @@ fn a_payload_that_is_no_object_goes_to_node() {
         assert!(is_local(&request(json!({})), &session), "{method}");
         assert!(!is_local(&request(Value::Null), &session), "{method}");
         assert!(!is_local(&request(json!([])), &session), "{method}");
-        assert!(may_hand_back(method), "{method}");
     }
 }

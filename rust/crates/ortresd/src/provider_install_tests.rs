@@ -538,7 +538,6 @@ fn the_installs_are_answered_here_only_for_input_node_would_accept() {
     for tag in [START, SUBSCRIBE, REMOVE] {
         assert!(is_local(tag, instance.clone()), "{tag}");
         assert!(!is_local(tag, json!({})), "{tag}");
-        assert!(crate::methods::may_hand_back(tag), "{tag}");
     }
     let cancel = json!({ "instanceId": "codex", "operationId": "operation" });
     assert!(is_local(CANCEL, cancel));

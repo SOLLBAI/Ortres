@@ -78,7 +78,7 @@ use super::upkeep_answers::Upkeep;
 use super::{cursor_login, no_name_client, probe_commands};
 use crate::acp_registry_host::kilo_serve_host::{KiloProcess, close_at_exit, post_json};
 use crate::acp_registry_host::{acp_driver_services, agent_process_host, open_code_host};
-use crate::acp_registry_routes::sign_in::pty::SignInPty;
+use crate::acp_registry_routes::pty::SignInPty;
 use crate::antigravity_auth_support::rule_copies_json::AntigravityProfileServices;
 use crate::auth_server_secret_store::ServerSecretStore;
 use crate::background::background_policy::BackgroundScope;

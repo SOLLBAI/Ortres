@@ -842,168 +842,6 @@ fn is_device_service_method(tag: &str) -> bool {
     tag == SUBSCRIBE_DEVICE_STATE || UNARY.iter().any(|(method, _)| *method == tag)
 }
 
-/// Methods whose handler may hand its request back to Node.
-pub fn may_hand_back(tag: &str) -> bool {
-    if tag == crate::auth::access_stream::SUBSCRIBE_AUTH_ACCESS
-        || tag == crate::server_get_config::SERVER_GET_CONFIG
-        || tag == crate::server_refresh_providers::REFRESH_PROVIDERS
-        || tag == crate::subscribe_server_config::SUBSCRIBE_SERVER_CONFIG
-        || crate::resource_monitor::resource_monitor::methods::handles(tag)
-        || crate::acp_registry_management::handles(tag)
-        || crate::provider_sign_in::handles(tag)
-        || crate::server_methods::handles(tag)
-        || card_methods::may_hand_back(tag)
-        || crate::workflows_rpc::handles(tag)
-    {
-        return true;
-    }
-    if crate::marketplace::manager::rpc::UNARY.contains(&tag)
-        || crate::agent_profiles::agent_profile_service::rpc::UNARY.contains(&tag)
-    {
-        return true;
-    }
-    if is_issue_method(tag)
-        || is_repository_method(tag)
-        || is_pull_request_method(tag)
-        || review_guides::handles(tag)
-        || is_project_clone_method(tag)
-        || is_device_service_method(tag)
-        || crate::server_keybindings::handles(tag)
-        || crate::peer::rpc::handles(tag)
-        || preview_sessions::handles(tag)
-    {
-        return true;
-    }
-    matches!(
-        tag,
-        relay_client_rpc::STATUS
-            | relay_client_rpc::INSTALL
-            | secret_host::CHECK
-            | import_session::IMPORT
-            | usage_limits::CONSUME_RESET_CREDIT
-            | server_update_provider::METHOD
-            | READ_FILE
-            | LIST_ENTRIES
-            | crate::device_eas_account::DEVICE_EAS_ACCOUNT
-            | crate::device_simlock_identity::DEVICE_SIMLOCK_IDENTITY
-            | crate::device_test_host::DEVICE_TEST_HOST
-            | SEARCH_ENTRIES
-            | SEARCH_CONTENTS
-            | GET_DIFF_PREVIEW
-            | SEARCH_ACP_REGISTRY
-            | PREPARE_ACP_AGENT
-            | provider_install::START
-            | provider_install::CANCEL
-            | provider_install::SUBSCRIBE
-            | provider_install::REMOVE
-            | preview_ports::STOP_LOCAL_SERVER
-            | preview_ports::SUBSCRIBE_LOCAL_SERVERS
-            | UNINSTALL_ACP_BINARY
-            | DISCOVER_HARNESSES
-            | DISCOVER_INFERENCE_SERVERS
-            | REPORT_CLIENT_ACTIVITY
-            | LIST_AGENT_ASSETS
-            | INSTALL_AGENT_SKILL
-            | REMOVE_AGENT_SKILL
-            | UPDATE_AGENT_SKILL
-            | REMOVE_AGENT_MCP_SERVER
-            | SET_AGENT_MCP_SERVER_ENABLED
-            | GET_THREAD_INFERENCE_REQUEST
-            | GET_THREAD_INFERENCE_STOP
-            | GET_INFERENCE_USAGE
-            | GET_USAGE_SUMMARY
-            | REFRESH_USAGE_RATES
-            | PEER_LINK_NAMES
-            | LIST_IGNORED_FILES
-            | BROWSE
-            | GET_THREAD_TITLES
-            | GET_THREAD_LINK_METADATA
-            | SEARCH_THREADS
-            | SEARCH_THREAD
-            | SEARCH_THREAD_STREAM
-            | PROJECTS_ENSURE_SCRATCH
-            | PROJECTS_CREATE_NEW
-            | PROJECTS_CREATE_FROM_THREAD
-            | GUEST_SHARE_CREATE
-            | GET_TURN_ITEM
-            | GET_THREAD_PROJECTION
-            | GET_THREAD_FAMILY
-            | GET_ARCHIVED_SHELL_SNAPSHOT
-            | GET_OLDER_SETTLED_THREADS
-            | GET_NATIVE_CHILD_WORK
-            | GET_WORKTREE_THREAD_IDS
-            | GET_TURN_DIFF
-            | GET_FULL_THREAD_DIFF
-            | GET_WORKFLOW_SCRIPT
-            | LIST_REFS
-            | REVIEW_BRANCH_COMMITS
-            | GET_DIFF_FILE_CONTENTS
-            | ISSUES_LINKED_THREADS
-            | PULL_REQUESTS_LINKED_THREADS
-            | TASKS_GET_DETAIL
-            | TASKS_SUBSCRIBE
-            | TASKS_CREATE
-            | TASKS_UPDATE
-            | TASKS_SET_STATUS
-            | TASKS_CLAIM
-            | TASKS_CONFIRM
-            | TASKS_ASSIGN
-            | TASKS_ADD_UPDATE
-            | TASKS_DELETE
-            | TEAM_WORKSPACE_SAVE
-            | TEAM_WORKSPACE_CLAIM_REQUEST
-            | TEAM_WORKSPACE_RELEASE_REQUEST
-            | TEAM_WORKSPACE_MOVE_TEAM
-            | LIST_WEBHOOK_DELIVERIES
-            | GET_WEBHOOK_DELIVERY
-            | SCHEDULED_TASKS_SUBSCRIBE
-            | SCHEDULED_TASKS_UPSERT
-            | SCHEDULED_TASKS_SET_ENABLED
-            | SCHEDULED_TASKS_DELETE
-            | SCHEDULED_TASKS_RUN_NOW
-            | SCHEDULED_TASKS_ROTATE_WEBHOOK_TOKEN
-            | TEAM_WORKSPACE_GET
-            | WORKSPACE_TASK_FOLDER
-            | WORKSPACE_LAYOUT_COMMANDS
-            | WORKSPACE_APPROVE_LAYOUT_COMMANDS
-            | WORKSPACE_LIST_FOLDERS
-            | WORKSPACE_SCAN_FOLDERS
-            | PROJECTS_WRITE_FILE
-            | MARKETPLACE_LIST
-            | MARKETPLACE_SUBSCRIBE
-            | AGENT_PROFILES_SUBSCRIBE
-            | GIT_RUN_STACKED_ACTION
-            | PROVIDER_CHATGPT_HANDOFF_SUBSCRIBE
-            | AGENT_SESSIONS_SCAN
-            | AGENT_SESSIONS_IMPORT
-            | ATTACHMENTS_CREATE_UPLOAD_URL
-            | ATTACHMENTS_DELETE
-            | ASSETS_CREATE_URL
-            | ASSETS_PERSIST_CHAT_ATTACHMENTS
-            | GET_SETTINGS
-            | UPDATE_SETTINGS
-            | LIST_TEXT_GENERATOR_MODELS
-            | PROVIDER_CHATGPT_RECONNECT_PROFILE
-            | SUBSCRIBE_VCS_BRANCH
-            | SUBSCRIBE_VCS_STATUS
-            | VCS_REFRESH_STATUS
-            | VCS_CREATE_REF
-            | VCS_INIT
-            | VCS_CREATE_WORKTREE
-            | VCS_REMOVE_WORKTREE
-            | VCS_PULL
-            | VCS_SWITCH_REF
-            | GIT_RESOLVE_PULL_REQUEST
-            | GIT_PREPARE_PULL_REQUEST_THREAD
-            | WORKSPACE_ADD_TASK_FOLDER_REPOSITORY
-            | SERVER_GET_STORAGE_CLEANUP_REPORT
-            | SERVER_RUN_STORAGE_CLEANUP
-            | SERVER_GET_DATABASE_STORAGE
-            | SERVER_RECLAIM_DATABASE_SPACE
-            | SERVER_PREPARE_TRIAGE
-    )
-}
-
 /// Why a local method hands its request back to Node, for the local RPC log
 /// (`rpc_log`). Only the code is recorded, never the request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1122,23 +960,6 @@ pub fn deferred_reason(reply: &FromServer) -> Option<&str> {
             .and_then(Value::as_str)
             .unwrap_or(HandBack::Other.code())
     })
-}
-
-/// Drops the reason from a hand-back the client receives (a stream's after its first
-/// chunk), so its bytes are the defect Node's clients always got.
-pub fn strip_reason(reply: &mut FromServer) {
-    let FromServer::Exit {
-        exit: Exit::Failure(reasons),
-        ..
-    } = reply
-    else {
-        return;
-    };
-    if let [CauseReason::Die(Value::Object(defect))] = reasons.as_mut_slice()
-        && defect.get("_tag").and_then(Value::as_str) == Some(DEFER_TAG)
-    {
-        defect.remove("reason");
-    }
 }
 
 fn metadata_json(entry: Option<EntryMetadata>) -> Value {
@@ -3577,7 +3398,6 @@ mod tests {
             &request(MARKETPLACE_SUBSCRIBE, json!([])),
             &session
         ));
-        assert!(may_hand_back(MARKETPLACE_SUBSCRIBE));
         assert!(is_local(
             &request(AGENT_PROFILES_SUBSCRIBE, json!({})),
             &session
@@ -3586,7 +3406,6 @@ mod tests {
             &request(AGENT_PROFILES_SUBSCRIBE, json!([])),
             &session
         ));
-        assert!(may_hand_back(AGENT_PROFILES_SUBSCRIBE));
         let commit = json!({
             "actionId": "a", "cwd": env!("CARGO_MANIFEST_DIR"), "action": "commit",
             "commitMessage": "Message",
@@ -3604,7 +3423,6 @@ mod tests {
         // A model writes the message.
         push["commitMessage"] = Value::Null;
         assert!(!is_local(&request(GIT_RUN_STACKED_ACTION, push), &session));
-        assert!(may_hand_back(GIT_RUN_STACKED_ACTION));
         let valid = json!({
             "itemId": "mcp:memory", "scope": "global", "projectIds": [], "agentIds": [],
             "configuration": [], "credentials": [], "enabled": true, "toolName": "t",
@@ -3616,7 +3434,6 @@ mod tests {
         for tag in marketplace.into_iter().chain(profiles) {
             assert!(is_local(&request(tag, valid.clone()), &session), "{tag}");
             assert!(!is_local(&request(tag, json!({})), &session), "{tag}");
-            assert!(may_hand_back(tag), "{tag}");
         }
     }
 
@@ -3642,7 +3459,6 @@ mod tests {
             assert!(is_local(&request(tag, valid), &session), "{tag}");
             assert!(!is_local(&request(tag, refused), &session), "{tag}");
             assert!(!is_local(&request(tag, json!({})), &session), "{tag}");
-            assert!(may_hand_back(tag), "{tag}");
         }
     }
 
@@ -3809,7 +3625,6 @@ mod tests {
         ] {
             assert!(!takes(&payload), "{payload}");
         }
-        assert!(may_hand_back(tag));
         let scope = usage_limits::CONSUME_SCOPE;
         assert_eq!(crate::rpc_scopes::required_scope(tag), Some(scope));
         let scopes = Arc::new(vec!["orchestration:operate".to_owned()]);
@@ -3841,7 +3656,6 @@ mod tests {
         ] {
             assert!(is_local(&request(tag, valid), &session), "{tag}");
             assert!(!is_local(&request(tag, refused), &session), "{tag}");
-            assert!(may_hand_back(tag), "{tag}");
         }
     }
 
@@ -3859,7 +3673,6 @@ mod tests {
             };
             assert!(is_local(&request(tag, valid.clone()), &session), "{tag}");
             assert!(!is_local(&request(tag, json!([])), &session), "{tag}");
-            assert!(!may_hand_back(tag), "{tag}");
         }
         let logs = json!({ "kind": "ollama", "limit": -1 });
         assert!(!is_local(&request("localEngines.getLogs", logs), &session));
@@ -3884,7 +3697,6 @@ mod tests {
         assert!(!takes(json!({ "provider": "vault", "reference": " " })));
         assert!(!takes(json!({ "provider": "va ult", "reference": "a" })));
         assert!(!takes(json!({ "provider": "vault", "reference": "a\nb" })));
-        assert!(may_hand_back(secret_host::CHECK));
         assert_eq!(
             crate::rpc_scopes::required_scope(secret_host::CHECK),
             Some(secret_host::CHECK_SCOPE)
@@ -3905,7 +3717,6 @@ mod tests {
         ];
         for (tag, payload) in taken {
             assert!(is_local(&request(tag, payload), &session), "{tag}");
-            assert!(!may_hand_back(tag), "{tag}");
         }
         let refused = [
             (inference_host::REFRESH, json!([])),
@@ -3934,7 +3745,6 @@ mod tests {
         for (tag, valid) in [(WORKSPACE_SCAN_FOLDERS, scan), (PROJECTS_WRITE_FILE, write)] {
             assert!(is_local(&request(tag, valid), &session), "{tag}");
             assert!(!is_local(&request(tag, json!({})), &session), "{tag}");
-            assert!(may_hand_back(tag), "{tag}");
         }
     }
 
@@ -3947,7 +3757,6 @@ mod tests {
         let tags = rpc::UNARY.iter().map(|(tag, _)| *tag);
         for tag in tags.chain([rpc::SUBSCRIBE_DEVICE_STATE]) {
             assert!(is_local(&request(tag, valid.clone()), &session), "{tag}");
-            assert!(may_hand_back(tag), "{tag}");
         }
         let blank = json!({ "deviceId": "" });
         assert!(!is_local(&request(rpc::DEVICE_DETAIL, blank), &session));
@@ -3971,13 +3780,11 @@ mod tests {
             );
             let payload = json!({ field: secret.clone() });
             assert!(!is_local(&request(tag, payload), &session), "{tag}");
-            assert!(may_hand_back(tag), "{tag}");
         }
         let tag = crate::device_test_host::DEVICE_TEST_HOST;
         let host = |id: &str| json!({ "kind": "ssh", "id": id, "label": "Mac", "target": "mac" });
         assert!(is_local(&request(tag, host("mac")), &session));
         assert!(!is_local(&request(tag, host("local")), &session));
-        assert!(may_hand_back(tag));
     }
 
     #[test]
@@ -4115,7 +3922,6 @@ mod tests {
                 valid["assignedAgent"] = json!(null);
             }
             assert!(is_local(&request(&valid), &session), "{tag}");
-            assert!(may_hand_back(tag), "{tag}");
             for bad in [json!(" x "), json!(""), json!(1), json!(null)] {
                 let mut payload = valid.clone();
                 payload[key] = bad;
@@ -4132,7 +3938,6 @@ mod tests {
             assert!(is_local(&request(json!({})), &session), "{tag}");
             assert!(!is_local(&request(json!(null)), &session), "{tag}");
             assert!(!is_local(&request(json!([])), &session), "{tag}");
-            assert!(may_hand_back(tag), "{tag}");
         }
     }
 
@@ -4143,7 +3948,6 @@ mod tests {
         const REFRESH_VCS_BRANCH: &str = "vcs.refreshBranch";
         let refresh = json!({ "_tag": "Request", "id": "1", "tag": REFRESH_VCS_BRANCH, "payload": { "cwd": "C:/r" }, "headers": [] });
         assert!(!is_local(&refresh, &session));
-        assert!(!may_hand_back(REFRESH_VCS_BRANCH));
         {
             let tag = SUBSCRIBE_VCS_BRANCH;
             let request = |payload: Value| json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [] });
@@ -4161,7 +3965,6 @@ mod tests {
             ] {
                 assert!(!is_local(&request(payload.clone()), &session), "{payload}");
             }
-            assert!(may_hand_back(tag));
         }
     }
 
@@ -4206,7 +4009,6 @@ mod tests {
             .as_object_mut()
             .map(|payload| payload.remove("headRef"));
         assert!(!is_local(&request(missing), &session));
-        assert!(may_hand_back(GET_DIFF_FILE_CONTENTS));
     }
 
     #[test]
@@ -4217,7 +4019,6 @@ mod tests {
         assert!(is_local(&request(json!({})), &session));
         assert!(!is_local(&request(json!([])), &session));
         assert!(!is_local(&request(Value::Null), &session));
-        assert!(may_hand_back(tag));
     }
 
     #[test]
@@ -4249,7 +4050,6 @@ mod tests {
         assert!(is_local(&request(json!({ "extra": 1 })), &session));
         assert!(!is_local(&request(json!(null)), &session));
         assert!(!is_local(&request(json!([])), &session));
-        assert!(!may_hand_back(SERVER_PROBE));
     }
 
     #[test]
@@ -4259,7 +4059,6 @@ mod tests {
         assert!(is_local(&request(json!({})), &session));
         assert!(!is_local(&request(json!(null)), &session));
         assert!(!is_local(&request(json!([])), &session));
-        assert!(may_hand_back(AGENT_SESSIONS_SCAN));
     }
 
     #[test]
@@ -4275,7 +4074,6 @@ mod tests {
         ] {
             assert!(!is_local(&request(refused), &session));
         }
-        assert!(may_hand_back(AGENT_SESSIONS_IMPORT));
     }
 
     #[test]
@@ -4288,7 +4086,6 @@ mod tests {
         // The handler scans or hands back.
         assert!(is_local(&request(input("2026-03-01")), &session));
         assert!(!is_local(&request(json!(null)), &session));
-        assert!(may_hand_back(GET_USAGE_SUMMARY));
     }
 
     #[test]
@@ -4299,14 +4096,12 @@ mod tests {
         assert!(!is_local(&request(json!(null)), &session));
         assert!(!is_local(&request(json!([])), &session));
         // The handler loads saved rates or hands back.
-        assert!(may_hand_back(REFRESH_USAGE_RATES));
     }
 
     #[test]
     fn takes_environment_tool_inputs_node_decodes() {
         let session = Session::new(Arc::new(Router::new()), Vec::new());
         let taken = |tag: &str, payload: Value| {
-            assert!(may_hand_back(tag), "{tag}");
             is_local(
                 &json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [] }),
                 &session,
@@ -4367,7 +4162,6 @@ mod tests {
             &request(json!({ "cwd": "", "directoryPath": "" })),
             &session
         ));
-        assert!(may_hand_back(LIST_ENTRIES));
         assert!(!is_local(&json!({ "_tag": "Ping" }), &session));
         assert!(!is_local(
             &json!({ "_tag": "Ack", "requestId": "1" }),
@@ -4422,7 +4216,6 @@ mod tests {
             &request(json!({ "cwd": "C:/r", "baseRef": null })),
             &session
         ));
-        assert!(may_hand_back(REVIEW_BRANCH_COMMITS));
     }
 
     #[test]
@@ -4481,7 +4274,6 @@ mod tests {
             &request(json!({ "threadId": "t-1", "itemId": "i-1", "revision": null })),
             &session
         ));
-        assert!(may_hand_back(GET_TURN_ITEM));
     }
 
     #[test]
@@ -4558,7 +4350,6 @@ mod tests {
             GET_NATIVE_CHILD_WORK,
             GET_WORKTREE_THREAD_IDS,
         ] {
-            assert!(may_hand_back(tag));
             assert!(crate::rpc_scopes::required_scope(tag).is_some(), "{tag}");
         }
     }
@@ -4579,7 +4370,6 @@ mod tests {
         ] {
             assert!(!is_local(&request(payload.clone()), &session), "{payload}");
         }
-        assert!(may_hand_back(tag));
         assert_eq!(
             crate::rpc_scopes::required_scope(tag),
             Some("source-control:write")
@@ -4737,23 +4527,5 @@ mod tests {
             assert!(deferred_request(&reply).is_some(), "{code}");
             assert_eq!(deferred_reason(&reply), Some(code));
         }
-    }
-
-    #[test]
-    fn a_stripped_hand_back_encodes_as_before() {
-        let mut reply = exit_with(hand_back_because(HandBack::Locale));
-        strip_reason(&mut reply);
-        assert_eq!(
-            reply.encode().to_string(),
-            exit_with(hand_back()).encode().to_string()
-        );
-        // Other defects keep every field.
-        let mut other = FromServer::Exit {
-            request_id: RequestId::String("8".into()),
-            exit: Exit::die(json!({ "_tag": "Other", "reason": "x" })),
-        };
-        let before = other.clone();
-        strip_reason(&mut other);
-        assert_eq!(other, before);
     }
 }

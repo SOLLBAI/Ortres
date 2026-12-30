@@ -17,7 +17,6 @@ use ortres_protocol::{Failure, Router};
 use ortres_store::auth_sessions::{self, GetAuthSessionByIdInput};
 use ortres_store::thread_records::records::{ThreadRecords, get_thread_records};
 use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
-use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
 use tokio::sync::OnceCell;
@@ -62,18 +61,6 @@ const UNARY: [&str; 8] = [
     THREAD_ITEM,
     PAIR_CLIENT,
     PAIR_LINK,
-];
-
-/// What Node's own callers ask of the owner.
-const INTERNAL: [&str; 8] = [
-    "peerLinks.list",
-    "peerLinks.link",
-    "peerLinks.unlink",
-    "peerLinks.answerRequest",
-    "peerLinks.request",
-    "peerLinks.resolve",
-    "peerLinks.recordOutcome",
-    "peerLinks.recordExpiry",
 ];
 
 const ANSWER: Duration = Duration::from_secs(10);
@@ -227,10 +214,6 @@ fn encoded(value: &impl serde::Serialize) -> Result<Value, Failure> {
     serde_json::to_value(value).map_err(|error| defect(&error.to_string()))
 }
 
-fn decoded<T: DeserializeOwned>(value: &Value) -> Result<T, Failure> {
-    serde_json::from_value(value.clone()).map_err(|error| defect(&error.to_string()))
-}
-
 /// Runs to its end also when the client goes away, so that no link is left half made.
 async fn detached<T: Send + 'static>(
     work: impl Future<Output = T> + Send + 'static,
@@ -366,48 +349,6 @@ impl PeerRpc {
                     .map_err(|error| Failure::Fail(error.encode()))
             })
             .boxed()
-    }
-
-    /// `method` of [`INTERNAL`].
-    async fn answer_node(&self, method: &str, payload: &Value) -> Result<Value, Failure> {
-        let environment_id = || {
-            let id = payload["environmentId"].as_str();
-            id.ok_or_else(|| defect("Expected an environment id"))
-        };
-        match method {
-            "peerLinks.request" => {
-                let asker = decoded(&payload["asker"])?;
-                let input = decoded(&payload["input"])?;
-                let requests = Arc::clone(&self.requests);
-                let asked = detached(async move { requests.request(&asker, input).await }).await?;
-                let asked = asked.map_err(|failure| {
-                    Failure::Fail(json!({
-                        "_tag": "OrchestratorMcpFailure",
-                        "code": failure.code,
-                        "message": failure.message,
-                    }))
-                })?;
-                encoded(&asked)
-            }
-            "peerLinks.resolve" => {
-                let resolved = self.links.resolve_encoded(environment_id()?).await;
-                resolved.map_err(link_failure)
-            }
-            "peerLinks.recordOutcome" => {
-                let error = payload["error"].as_str();
-                self.links.record_outcome(environment_id()?, error).await;
-                Ok(Value::Null)
-            }
-            "peerLinks.recordExpiry" => {
-                let expires_at = payload["expiresAt"].as_str().and_then(crate::iso::parse);
-                let expires_at = expires_at.ok_or_else(|| defect("Expected a time"))?;
-                self.links
-                    .record_expiry(environment_id()?, expires_at)
-                    .await;
-                Ok(Value::Null)
-            }
-            _ => self.answer(method, payload).await,
-        }
     }
 }
 
@@ -637,25 +578,6 @@ pub fn routes(router: Router, client: &SessionClient) -> Router {
     let client = client.clone();
     router.stream(SUBSCRIBE_THREAD, move |payload, _| {
         subscribe_client(owner(), &payload, &client)
-    })
-}
-
-/// `internal.peerLinks.*`, for Node.
-pub fn internal_routes(router: Router, tables: &Arc<OwnedTables>, node: &Arc<NodeCalls>) -> Router {
-    let (tables, node) = (Arc::clone(tables), Arc::clone(node));
-    let router = router.unary("internal.peerLinks.activate", move |payload, _| {
-        let (tables, node) = (Arc::clone(&tables), Arc::clone(&node));
-        async move {
-            activate(&tables, &node, &payload)
-                .await
-                .map(|()| Value::Null)
-        }
-        .boxed()
-    });
-    INTERNAL.iter().fold(router, |router, method| {
-        router.unary(&format!("internal.{method}"), move |payload, _| {
-            async move { owner()?.answer_node(method, &payload).await }.boxed()
-        })
     })
 }
 

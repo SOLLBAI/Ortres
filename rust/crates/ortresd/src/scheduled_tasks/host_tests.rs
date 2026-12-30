@@ -4,7 +4,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::*;
 use crate::owned_tables::testing::{HEAD, tables_expecting};
+use crate::scheduled_tasks::scheduled_task_service::rpc;
 use ortres_forge::node_calls::ChunkStream;
+use ortres_protocol::Router;
 use ortres_protocol::message::{Exit, FromServer};
 use ortres_protocol::server::Session;
 use ortres_store::migrations::{MIGRATION_ENTRIES, run_migration_module};
@@ -179,19 +181,6 @@ async fn leaves_a_newer_database_to_node() {
         ))
     );
     assert!(host.get().is_none());
-}
-
-#[test]
-fn reads_the_webhook_request_node_sends() {
-    let request = webhook_request(&json!({
-        "hookId": "h", "token": "t", "method": "POST", "path": "/api/hooks/h",
-        "query": "a=1", "headers": { "content-type": "text/plain" },
-        "body": "aGk", "bodyText": "hi", "relayDeliveryId": "d",
-    }))
-    .expect("request");
-    assert_eq!(request.body, b"hi");
-    assert_eq!(request.relay_delivery_id.as_deref(), Some("d"));
-    assert_eq!(request.received_at, None);
 }
 
 /// Node's end of the socket, answered by hand so that a test decides when a tick runs.

@@ -11,22 +11,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::StreamExt as _;
-use ortres_orchestration::event_store::OrchestrationEventStore as _;
 use ortres_orchestration::runtime_layer::OrchestrationRuntime;
 use ortres_orchestration::thread_launch_service::{
-    CheckWorktreeBaseInput, ThreadLaunchInput, ThreadLaunchPreparationInput, ThreadLaunchService,
-    ThreadLaunchServices, layer,
+    ThreadLaunchService, ThreadLaunchServices, layer,
 };
 use ortres_orchestration::worktree_setup_tracker::{self, WorktreeSetupTracker};
-use ortres_protocol::Failure;
 use ortres_protocol::server::ChunkStream;
 use ortres_provider::provider_core::server_id_allocator::IdAllocatorV2;
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::node_instances::NodeInstances;
 use super::node_settings::NodeServerSettings;
-use super::node_threads::{Answer, dispatched, invalid, read, text};
 use crate::node_calls::NodeCalls;
 use crate::orchestrator_host_ports::launch::{
     LaunchPorts, LaunchedProviders, is_git_clone_progress_line,
@@ -38,17 +33,6 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(3);
 pub struct NodeLaunches {
     pub launches: Arc<ThreadLaunchService>,
     pub setups: WorktreeSetupTracker,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct OfThread {
-    thread_id: String,
-}
-
-/// A defect has no encoded form.
-fn failed(encoded: Option<Value>, error: &impl std::fmt::Display) -> Failure {
-    encoded.map_or_else(|| Failure::Die(json!(error.to_string())), Failure::Fail)
 }
 
 impl NodeLaunches {
@@ -103,59 +87,4 @@ impl NodeLaunches {
         let setup = self.setups.stream(thread_id);
         setup.map(|snapshot| Ok(vec![json!(snapshot)])).boxed()
     }
-
-    pub async fn call(&self, runtime: &OrchestrationRuntime, method: &str, input: Value) -> Answer {
-        let launches = &self.launches;
-        match method {
-            "launch" => {
-                let input = ThreadLaunchInput::read(&input).ok_or_else(|| invalid(method))?;
-                let launched = launches.launch(input).await;
-                let launched = launched.map_err(|error| failed(error.to_value(), &error))?;
-                let mut receipt = launched.to_receipt();
-                let events = &runtime.stores.event_sink.events;
-                let latest = events.latest_application_sequence().await;
-                receipt["publishThrough"] = json!(latest.map_err(Failure::Die)?);
-                Ok(receipt)
-            }
-            "checkWorktreeBase" => {
-                let input: CheckWorktreeBaseInput = read(method, input)?;
-                let checked = launches.check_worktree_base(&input).await;
-                checked
-                    .map(|()| Value::Null)
-                    .map_err(|error| Failure::Fail(error.to_value()))
-            }
-            "isNonGitProject" => {
-                let project_id = text(method, &input)?;
-                Ok(json!(launches.is_non_git_project(&project_id).await))
-            }
-            "retryPreparation" => {
-                let input: ThreadLaunchPreparationInput = read(method, input)?;
-                let retried = launches.retry_preparation(input).await;
-                retried
-                    .map(dispatched)
-                    .map_err(|error| failed(error.to_value(), &error))
-            }
-            "prepareRun" => {
-                launches.prepare_run(read(method, input)?).await;
-                Ok(Value::Null)
-            }
-            "cancelSetup" => {
-                let OfThread { thread_id } = read(method, input)?;
-                Ok(json!(self.setups.cancel(&thread_id).await))
-            }
-            _ => Err(invalid(method)),
-        }
-    }
-}
-
-pub fn is_launch_method(method: &str) -> bool {
-    matches!(
-        method,
-        "launch"
-            | "checkWorktreeBase"
-            | "isNonGitProject"
-            | "retryPreparation"
-            | "prepareRun"
-            | "cancelSetup"
-    )
 }

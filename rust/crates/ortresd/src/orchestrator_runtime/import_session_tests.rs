@@ -5,7 +5,7 @@ use ortres_protocol::{Exit, Session};
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::methods::{is_local, may_hand_back};
+use crate::methods::is_local;
 use crate::provider::acp_registry_sessions::tests::{fixture, input};
 
 fn payload() -> Value {
@@ -45,7 +45,6 @@ fn node_answers_while_it_runs_the_threads() {
     assert!(!is_here(&payload()));
     let request = json!({ "_tag": "Request", "id": "1", "tag": IMPORT, "payload": payload() });
     assert!(!is_local(&request, &session));
-    assert!(may_hand_back(IMPORT));
 }
 
 #[test]

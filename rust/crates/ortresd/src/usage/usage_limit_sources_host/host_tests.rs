@@ -111,9 +111,20 @@ fn host_over(node: &FakeNode) -> Arc<UsageLimitSourcesHost> {
     Arc::new(host)
 }
 
-async fn send(host: &UsageLimitSourcesHost, settings: &Value) {
-    let taken = answer(host, SETTINGS, &json!({ "settings": settings })).await;
-    assert_eq!(taken, Ok(Value::Null));
+fn send(host: &UsageLimitSourcesHost, settings: &Value) {
+    let payload = json!({ "settings": settings });
+    assert_eq!(host.receive_settings(&payload), Some(()));
+}
+
+fn current(host: &UsageLimitSourcesHost) -> Value {
+    let current = host.current().map(|service| service.current());
+    Value::Array(current.unwrap_or_default())
+}
+
+async fn refresh(host: &UsageLimitSourcesHost) -> Value {
+    let service = host.started().await.unwrap();
+    service.refresh().await;
+    Value::Array(service.current())
 }
 
 /// JSON has one kind of number, and the time of a reading is not a part of it.
@@ -152,13 +163,13 @@ async fn answers_as_node_does() {
     let settings = sent(&fixture()["settings"]);
     let node = node_with(&Arc::new(Mutex::new(settings.clone())));
     let host = host_over(&node);
-    send(&host, &settings).await;
+    send(&host, &settings);
     let recorded = golden("node.ndjson");
     let mut lines = recorded
         .lines()
         .map(|line| serde_json::from_str::<Value>(line).unwrap());
     let theirs = lines.next().unwrap();
-    let ours = answer(&host, REFRESH, &json!({})).await.unwrap();
+    let ours = refresh(&host).await;
     assert_eq!(comparable(&ours), comparable(&theirs["snapshots"]));
     let mut compared = 0;
     for case in lines {
@@ -167,9 +178,6 @@ async fn answers_as_node_does() {
         assert!(is_valid_consume(payload));
         let ours = exit(consume_for_client(Some(&host), payload).await);
         assert_eq!(ours, case["exit"], "{}", case["name"]);
-        // Node's own callers get the same.
-        let internal = exit(answer(&host, CONSUME, payload).await);
-        assert_eq!(internal, case["exit"], "{}", case["name"]);
         compared += 1;
     }
     assert_eq!(compared, 15);
@@ -182,14 +190,13 @@ async fn reads_the_settings_node_has_now() {
     let node = node_with(&now);
     let host = host_over(&node);
     // Nothing is read before Node has sent its settings.
-    assert_eq!(answer(&host, CURRENT, &json!({})).await, Ok(json!([])));
-    send(&host, &empty).await;
-    let refresh = async || answer(&host, REFRESH, &json!({})).await.unwrap();
-    assert_eq!(refresh().await, json!([]));
+    assert_eq!(current(&host), json!([]));
+    send(&host, &empty);
+    assert_eq!(refresh(&host).await, json!([]));
     *now.lock().unwrap() = sent(&fixture()["settings"]);
-    let read = refresh().await;
+    let read = refresh(&host).await;
     assert_eq!(read.as_array().unwrap().len(), 4);
-    let current = answer(&host, CURRENT, &json!({})).await.unwrap();
+    let current = current(&host);
     assert_eq!(current, read);
     assert!(!current.to_string().contains("made-up-key"));
 }
@@ -206,8 +213,8 @@ async fn reads_a_key_from_the_secret_provider_node_sent() {
     });
     let node = node_with(&Arc::new(Mutex::new(settings.clone())));
     let host = host_over(&node);
-    send(&host, &settings).await;
-    let read = answer(&host, REFRESH, &json!({})).await.unwrap();
+    send(&host, &settings);
+    let read = refresh(&host).await;
     assert_eq!(read[0].get("error"), None, "{read}");
     assert_eq!(read[0]["accounts"].as_array().unwrap().len(), 4);
 }
@@ -218,17 +225,17 @@ async fn follows_the_settings_node_sends() {
     let now = Arc::new(Mutex::new(empty.clone()));
     let node = node_with(&now);
     let host = host_over(&node);
-    let mut seen = changes(Arc::clone(&host));
+    send(&host, &empty);
+    let mut seen = host.when_started().await.unwrap().stream_changes();
     let mut next = async || {
         let next = tokio::time::timeout(Duration::from_secs(20), seen.next());
-        next.await.unwrap().unwrap().unwrap()
+        next.await.unwrap().unwrap()
     };
-    send(&host, &empty).await;
-    assert_eq!(next().await, [json!([])]);
+    assert_eq!(next().await, Vec::<Value>::new());
     let settings = sent(&fixture()["settings"]);
     *now.lock().unwrap() = settings.clone();
-    send(&host, &settings).await;
-    assert_eq!(next().await[0].as_array().unwrap().len(), 4);
+    send(&host, &settings);
+    assert_eq!(next().await.len(), 4);
 }
 
 #[tokio::test]
@@ -239,7 +246,6 @@ async fn leaves_a_client_to_node_until_it_has_started() {
     let handed_back = Err(hand_back_because(HandBack::Unsupported));
     assert_eq!(consume_for_client(None, &credit).await, handed_back);
     assert_eq!(consume_for_client(Some(&host), &credit).await, handed_back);
-    let refused = answer(&host, SETTINGS, &json!({ "settings": null })).await;
-    assert_eq!(refused, Err(invalid(SETTINGS)));
+    assert_eq!(host.receive_settings(&json!({ "settings": null })), None);
     assert!(host.current().is_none());
 }

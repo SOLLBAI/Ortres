@@ -1156,39 +1156,6 @@ async fn run_queued_refreshes(state: Arc<VcsState>, raw_cwd: String, first: Shar
     }
 }
 
-/// `getStatus`: the cached status, read once when missing.
-pub async fn get_status(state: &Arc<VcsState>, raw_cwd: String) -> R<Value> {
-    status_git(state)?;
-    let cwd = normalize_cwd(raw_cwd).await;
-    let _demand = Lease::new(state, &cwd, LeaseKind::BranchChanges);
-    get_or_load_local(state, &cwd).await?;
-    if let Some(Entry {
-        local: Some(local),
-        remote: Some(remote),
-    }) = state.owner().cached(&cwd)
-    {
-        return Ok(merge(&local.value, &remote.value));
-    }
-    with_remote_write_lock(state, &cwd, async {
-        let latest = state.owner().cached(&cwd).and_then(|entry| entry.remote);
-        let remote = match latest {
-            Some(remote) => Some(remote),
-            None => {
-                let refresh_upstream = !policy(state, &[]).await.fetch_interval.is_zero();
-                let options = RemoteOptions {
-                    refresh_upstream,
-                    ..RemoteOptions::default()
-                };
-                read_remote_status(state, &cwd, options).await?
-            }
-        };
-        update_cached_remote(state, &cwd, remote, false);
-        let (local, remote) = status_parts(state, &cwd).await?;
-        Ok(merge(&local, &remote))
-    })
-    .await
-}
-
 /// `refreshAfterCheckout`: returns once the new branch is published, and
 /// finishes the slower remote read on its own, so a client leaving mid-switch
 /// still leaves status correct.
@@ -1319,14 +1286,6 @@ fn active_interval(configured: Duration) -> Duration {
         DEFAULT_FETCH_INTERVAL
     } else {
         configured
-    }
-}
-
-/// Values of a request Node already decoded, for the handlers in internal.rs and methods.rs.
-pub fn flag(payload: &Value, key: &str) -> Option<bool> {
-    match payload.get(key) {
-        None => Some(false),
-        Some(value) => value.as_bool(),
     }
 }
 
@@ -1818,9 +1777,6 @@ mod tests {
         assert!(tags.contains(&AUTO_PULL.to_string()));
         assert!(tags.contains(&INVALIDATE_STATUS.to_string()));
 
-        // The cached status now carries the remote.
-        let cached = get_status(&state, cwd.clone()).await?;
-        assert_eq!(cached["behindCount"], json!(1));
         assert_eq!(
             refresh_pull_request_status(&state, cwd.clone()).await?["behindCount"],
             json!(1)

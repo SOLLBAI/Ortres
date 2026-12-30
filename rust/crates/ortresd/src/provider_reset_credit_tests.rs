@@ -212,21 +212,6 @@ async fn answers_node_s_refusal_and_a_missing_credit_without_a_claim() {
 }
 
 #[tokio::test]
-async fn an_unanswered_claim_keeps_its_id_also_for_the_request_node_answers() {
-    let http = FakeHttp::answering(None);
-    let fixture = fixture(http.clone(), planned, Some(json!({})));
-    let answer = fixture.host.clone().answer(&payload()).await;
-    assert_eq!(detail(answer), "Claude could not redeem the reset.");
-    let claim = claude_claim(fixture._home.path());
-    let from_node = json!({ "instanceId": "claudeAgent", "claim": claim });
-    let answer = fixture.host.clone().answer_node(&from_node).await;
-    assert_eq!(detail(answer), "Claude could not redeem the reset.");
-    let ids = http.request_ids();
-    assert_eq!(ids.len(), 2);
-    assert_eq!(ids[0], ids[1]);
-}
-
-#[tokio::test]
 async fn a_client_that_goes_away_does_not_cut_a_claim() {
     let http = Arc::new(FakeHttp {
         result: Some("reset"),
@@ -248,6 +233,19 @@ async fn a_client_that_goes_away_does_not_cut_a_claim() {
 }
 
 #[tokio::test]
+async fn an_unanswered_claim_keeps_its_id() {
+    let http = FakeHttp::answering(None);
+    let fixture = fixture(http.clone(), planned, Some(json!({})));
+    let answer = fixture.host.clone().answer(&payload()).await;
+    assert_eq!(detail(answer), "Claude could not redeem the reset.");
+    let answer = fixture.host.clone().answer(&payload()).await;
+    assert_eq!(detail(answer), "Claude could not redeem the reset.");
+    let ids = http.request_ids();
+    assert_eq!(ids.len(), 2);
+    assert_eq!(ids[0], ids[1]);
+}
+
+#[tokio::test]
 async fn a_click_while_a_claim_is_on_its_way_sends_no_second_claim() {
     let http = Arc::new(FakeHttp {
         result: Some("reset"),
@@ -255,17 +253,15 @@ async fn a_click_while_a_claim_is_on_its_way_sends_no_second_claim() {
         gate: Arc::new(Semaphore::new(0)),
     });
     let fixture = fixture(http.clone(), planned, Some(json!({})));
-    let claim = claude_claim(fixture._home.path());
-    let from_node = json!({ "instanceId": "claudeAgent", "claim": claim });
-    let (host, first) = (fixture.host.clone(), from_node.clone());
-    let gone = tokio::spawn(async move { host.answer_node(&first).await });
+    let host = fixture.host.clone();
+    let gone = tokio::spawn(async move { host.answer(&payload()).await });
     while lock(&http.requests).is_empty() {
         tokio::task::yield_now().await;
     }
     gone.abort();
     assert!(gone.await.is_err());
     let host = fixture.host.clone();
-    let again = tokio::spawn(async move { host.answer_node(&from_node).await });
+    let again = tokio::spawn(async move { host.answer(&payload()).await });
     // The second click joins before the answer comes.
     for _ in 0..100 {
         tokio::task::yield_now().await;
@@ -292,44 +288,6 @@ async fn says_so_when_a_reset_s_new_limits_are_not_confirmed() {
     );
     let answer = refusing.host.clone().answer(&payload()).await;
     assert_eq!(detail(answer), "stale");
-}
-
-#[tokio::test]
-async fn starts_the_codex_node_named_for_a_codex_claim() {
-    let http = FakeHttp::answering(Some("reset"));
-    let fixture = fixture(http, planned, None);
-    let commands = Arc::new(Mutex::new(Vec::new()));
-    let mut codex = codex_services();
-    codex.open_app_server = Arc::new({
-        let commands = commands.clone();
-        move |command| {
-            lock(&commands).push((command.command, command.args));
-            Err(std::io::Error::other("fake"))
-        }
-    });
-    let host = Arc::new(ResetCredits {
-        node: fixture.host.node.clone(),
-        coordinator: make(),
-        http: fixture.host.http.clone(),
-        platform: "linux".to_owned(),
-        codex,
-        in_flight: Flights::default(),
-    });
-    let claim = json!({
-        "driver": "codex",
-        "accountKey": "/fake/codex",
-        "binaryPath": "/fake/bin/codex",
-        "homePath": "/fake/codex",
-        "launchArgs": "",
-        "environment": {},
-    });
-    let answer = host
-        .answer_node(&json!({ "instanceId": "codex", "claim": claim }))
-        .await;
-    assert_eq!(detail(answer), "Codex could not redeem the reset credit.");
-    let commands = lock(&commands);
-    assert_eq!(commands.len(), 1);
-    assert!(commands[0].0.contains("codex"), "{}", commands[0].0);
 }
 
 #[test]

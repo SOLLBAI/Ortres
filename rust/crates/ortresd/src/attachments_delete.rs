@@ -4,15 +4,14 @@
 //! Only `pending-…` uploads are deleted. An attachment a thread claimed has that thread's
 //! segment in its id and is left alone, with the same empty answer.
 
-use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use ortres_protocol::Failure;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::assets::attachment_upload::{
     delete_pending_attachment, parse_thread_segment_from_attachment_id,
-    resolve_attachment_cleanup_path, resolve_attachment_path_by_id,
+    resolve_attachment_path_by_id,
 };
 use crate::methods::{HandBack, hand_back_because};
 
@@ -32,52 +31,6 @@ fn is_valid_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-}
-
-/// Executes `attachment.cleanup` on ids already checked for references by the worker.
-pub fn cleanup_effect(attachments_dir: &Path, attachment_ids: &[Value]) -> Result<Value, Failure> {
-    let attachments_dir = attachments_dir
-        .to_str()
-        .ok_or_else(|| hand_back_because(HandBack::Io))?;
-    let ids = attachment_ids
-        .iter()
-        .map(|id| {
-            id.as_str()
-                .filter(|id| is_valid_id(id))
-                .ok_or_else(|| hand_back_because(HandBack::Gate))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    match std::fs::symlink_metadata(attachments_dir) {
-        Ok(metadata) if metadata.is_dir() => {}
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Value::Null),
-        _ => return Err(hand_back_because(HandBack::Io)),
-    }
-    let mut files = Vec::new();
-    for id in ids {
-        let Some(path) = resolve_attachment_cleanup_path(attachments_dir, id) else {
-            continue;
-        };
-        let extracted_text = format!("{path}.txt");
-        for file in [path, extracted_text] {
-            match std::fs::symlink_metadata(&file) {
-                Ok(metadata) if metadata.is_file() && !metadata.permissions().readonly() => {
-                    files.push((id, file))
-                }
-                Err(error) if error.kind() == ErrorKind::NotFound => {}
-                _ => return Err(hand_back_because(HandBack::Io)),
-            }
-        }
-    }
-    for (id, file) in files {
-        if let Err(error) = std::fs::remove_file(file)
-            && error.kind() != ErrorKind::NotFound
-        {
-            return Err(Failure::Fail(
-                json!({"attachmentId": id, "message": error.to_string()}),
-            ));
-        }
-    }
-    Ok(Value::Null)
 }
 
 /// Deletes the upload and its extracted text. Deleting is idempotent, so a file Rust may not
@@ -192,7 +145,6 @@ mod tests {
         ] {
             assert!(!is_local(payload.clone()), "{payload}");
         }
-        assert!(crate::methods::may_hand_back("attachments.delete"));
     }
 
     #[tokio::test]

@@ -1,23 +1,16 @@
 use std::sync::Mutex;
-use std::time::Duration;
 
-use futures::StreamExt as _;
-use ortres_protocol::server::ChunkStream;
-use ortres_protocol::{Exit, Failure};
+use ortres_protocol::Exit;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
-use super::rpc::{CHECK_IMAGES, REFRESH, admit, answer, answer_internal, changes};
+use super::rpc::{REFRESH, answer};
 use super::*;
 use crate::forge::source_control_github::server_git_hub_rest::{HttpRequest, fetch_http_client};
 use crate::inference::inference_image_checks::{COLOURS, challenge_image_url};
 use crate::inference::inference_server_registry::test_support::respond;
 use crate::project::project_clone_node::test_node::{FakeNode, start};
 use crate::server_settings_codec::decode_server_settings;
-
-const SETTINGS: &str = "internal.inference.settings";
-const CURRENT: &str = "internal.inference.current";
-const INTERNAL_REFRESH: &str = "internal.inference.refresh";
 
 fn golden(name: &str) -> String {
     let folder = concat!(
@@ -112,8 +105,7 @@ fn host_over(node: &Arc<NodeCalls>) -> Arc<InferenceHost> {
 
 async fn send(host: &InferenceHost, cache: &tempfile::TempDir, settings: &Value) {
     let payload = json!({ "cacheDir": cache.path(), "settings": settings });
-    let taken = answer_internal(host, SETTINGS, &payload).await;
-    assert_eq!(taken, Ok(Value::Null));
+    assert_eq!(host.receive_settings(&payload), Some(()));
 }
 
 fn without_times(value: &mut Value) {
@@ -130,16 +122,6 @@ fn without_times(value: &mut Value) {
         }
         _ => {}
     }
-}
-
-async fn next(stream: &mut ChunkStream) -> Vec<Value> {
-    let next = tokio::time::timeout(Duration::from_secs(20), stream.next());
-    next.await.unwrap().unwrap().unwrap()
-}
-
-/// Waits for the queue on the first server's snapshot. A probe can change the snapshot in between.
-async fn until_queue(seen: &mut ChunkStream, wanted: Option<&Value>) {
-    while next(seen).await[0][0].get("gatewayQueue") != wanted {}
 }
 
 /// One server called `gpu`, which runs one request at a time.
@@ -190,8 +172,10 @@ async fn probes_the_settings_node_has_now() {
     let host = host_over(&node.node);
     send(&host, &cache, &empty).await;
     let refresh = async || {
-        let servers = answer_internal(&host, INTERNAL_REFRESH, &json!({ "id": "gpu" })).await;
-        servers.unwrap()
+        let mut answer = answer(&host, REFRESH, &json!({ "id": "gpu" }))
+            .await
+            .unwrap();
+        answer["inferenceServers"].take()
     };
     assert_eq!(refresh().await, json!([]));
     *now.lock().unwrap() = one_server();
@@ -200,69 +184,4 @@ async fn probes_the_settings_node_has_now() {
     // Node cannot read its settings: what is known stays.
     *now.lock().unwrap() = Value::Null;
     assert_eq!(refresh().await, servers);
-    let current = answer_internal(&host, CURRENT, &json!({})).await;
-    assert_eq!(current, Ok(servers));
-}
-
-#[tokio::test]
-async fn follows_the_settings_node_sends() {
-    let cache = tempfile::tempdir().unwrap();
-    let host = host_over(&Arc::default());
-    let mut seen = changes(Arc::clone(&host));
-    send(&host, &cache, &sent(&json!({}))).await;
-    assert_eq!(next(&mut seen).await, [json!([])]);
-    send(&host, &cache, &one_server()).await;
-    let checking = next(&mut seen).await;
-    assert_eq!(checking[0][0]["status"], "checking");
-    let probed = next(&mut seen).await;
-    assert_eq!(probed[0][0]["status"], "ready");
-}
-
-#[tokio::test]
-async fn hands_out_a_slot_until_its_stream_ends() {
-    let cache = tempfile::tempdir().unwrap();
-    let host = host_over(&Arc::default());
-    send(&host, &cache, &one_server()).await;
-    answer(&host, REFRESH, &json!({})).await.unwrap();
-    let mut seen = changes(Arc::clone(&host));
-
-    let ticket = |thread: &str| {
-        let ticket = json!({ "serverId": "gpu", "purpose": "interactive", "threadId": thread });
-        admit(Arc::clone(&host), &ticket)
-    };
-    let request = |thread: &str| json!({ "threadId": thread, "purpose": "interactive" });
-    let mut first = ticket("t1");
-    assert_eq!(next(&mut first).await, [Value::Null]);
-    let running = json!({ "capacity": 1, "active": [request("t1")], "waiting": [] });
-    until_queue(&mut seen, Some(&running)).await;
-    let mut second = ticket("t2");
-    assert!(second.next().now_or_never().is_none());
-    let mut waiting = request("t2");
-    waiting["position"] = json!(1);
-    let both = json!({ "capacity": 1, "active": [request("t1")], "waiting": [waiting] });
-    until_queue(&mut seen, Some(&both)).await;
-
-    drop(first);
-    assert_eq!(next(&mut second).await, [Value::Null]);
-    let running = json!({ "capacity": 1, "active": [request("t2")], "waiting": [] });
-    until_queue(&mut seen, Some(&running)).await;
-    drop(second);
-    until_queue(&mut seen, None).await;
-
-    let mut refused = admit(Arc::clone(&host), &json!({ "serverId": "gpu" }));
-    assert!(matches!(refused.next().await, Some(Err(Failure::Die(_)))));
-}
-
-#[tokio::test(start_paused = true)]
-async fn knows_no_server_before_node_sent_its_settings() {
-    let host = host_over(&Arc::default());
-    let current = answer_internal(&host, CURRENT, &json!({})).await;
-    assert_eq!(current, Ok(json!([])));
-    let input = json!({ "serverId": "gpu", "model": "m" });
-    for (tag, input) in [(REFRESH, json!({})), (CHECK_IMAGES, input)] {
-        let unanswered = answer(&host, tag, &input).await;
-        assert!(matches!(unanswered, Err(Failure::Die(_))), "{tag}");
-    }
-    let unread = answer_internal(&host, SETTINGS, &json!({ "settings": {} })).await;
-    assert!(unread.is_err());
 }

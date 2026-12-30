@@ -36,7 +36,6 @@ use ortres_provider::server_mcp_provider_sessions::{
 use ortres_shared::composer_context_references::project_composer_context_for_provider;
 use ortres_shared::host_process;
 use serde::Deserialize;
-use serde_json::Value;
 use tokio::sync::{Mutex, watch};
 
 use super::client_files::{self, ClientFiles};
@@ -202,14 +201,6 @@ impl RunningThreads {
 
     pub fn setup_script_runner(&self) -> &Arc<ProjectSetupScriptRunner> {
         &self.reactor_inputs.setup_script_runner
-    }
-
-    /// Has a pull request read soon. Before the start nobody has to: the first sweep reads it.
-    pub async fn sync_pull_request(&self, key: &Value) {
-        let work = self.work.lock().await;
-        if let Some(reactors) = work.as_ref().and_then(|work| work.reactors.as_ref()) {
-            reactors.sync_pull_request(key);
-        }
     }
 }
 

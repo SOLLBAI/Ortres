@@ -13,7 +13,6 @@ use std::time::Duration;
 
 use futures::future::FutureExt as _;
 use futures::stream::{self, BoxStream, StreamExt as _};
-use ortres_protocol::{Failure, Router};
 use ortres_provider::provider_core::server_provider_auth_flow::ProviderSetupError;
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -30,9 +29,7 @@ use crate::provider::codex_installation::{
     ProviderInstallState, fetch_http_client,
 };
 use crate::provider::model_manifest::BUNDLED_MODEL_MANIFEST;
-use crate::provider::provider_auth_rpc::read_instance;
 use crate::provider::provider_installation::{InstallationError, ManagedInstallation};
-use crate::provider::provider_installation_rpc;
 use crate::provider::provider_installation_rpc::ProviderInstallationMethods;
 use crate::provider::runtime_hold::{RuntimeHold, node_hold};
 
@@ -40,11 +37,6 @@ pub const START: &str = "provider.install.start";
 pub const CANCEL: &str = "provider.install.cancel";
 pub const SUBSCRIBE: &str = "provider.install.subscribe";
 pub const REMOVE: &str = "provider.install.remove";
-
-const INTERNAL_START: &str = "internal.providerInstall.start";
-const INTERNAL_CANCEL: &str = "internal.providerInstall.cancel";
-const INTERNAL_REMOVE: &str = "internal.providerInstall.remove";
-const INTERNAL_SUBSCRIBE: &str = "internal.providerInstall.subscribe";
 
 const PLAN: &str = "providerInstallPlan";
 const CHANGED: &str = "providerInstallChanged";
@@ -78,43 +70,6 @@ static HOST: OnceLock<Arc<ProviderInstalls>> = OnceLock::new();
 /// The installs of this process; `None` while Node owns them.
 pub fn host() -> Option<Arc<ProviderInstalls>> {
     HOST.get().cloned()
-}
-
-fn owned() -> Result<Arc<ProviderInstalls>, Failure> {
-    host().ok_or_else(|| Failure::Die(json!("Provider installs are not owned here")))
-}
-
-/// `internal.providerInstall.*`: Node passes on what reaches it, as from an encrypted client or
-/// its provider updater, so that it never installs or removes beside this owner.
-pub fn internal_routes(mut router: Router) -> Router {
-    for tag in [INTERNAL_START, INTERNAL_CANCEL, INTERNAL_REMOVE] {
-        router = router.unary(tag, move |payload, _| {
-            async move {
-                let host = owned()?;
-                let invalid = || Failure::Die(json!("Invalid provider install request"));
-                if tag == INTERNAL_CANCEL {
-                    let input = provider_installation_rpc::read_cancel(&payload);
-                    let input = input.ok_or_else(invalid)?;
-                    return provider_installation_rpc::cancel(&host, input).await;
-                }
-                let instance_id = read_instance(&payload).ok_or_else(invalid)?;
-                if tag == INTERNAL_START {
-                    provider_installation_rpc::start(&host, instance_id).await
-                } else {
-                    provider_installation_rpc::remove(&host, instance_id).await
-                }
-            }
-            .boxed()
-        });
-    }
-    router.stream(INTERNAL_SUBSCRIBE, |payload, _| {
-        let watched = owned().and_then(|host| {
-            let invalid = || Failure::Die(json!("Invalid provider install request"));
-            let instance_id = read_instance(&payload).ok_or_else(invalid)?;
-            Ok(provider_installation_rpc::subscribe(&host, &instance_id))
-        });
-        watched.unwrap_or_else(|failure| stream::once(async { Err(failure) }).boxed())
-    })
 }
 
 /// Takes the installs over: resumes what is on disk, updates an older Codex and drops old

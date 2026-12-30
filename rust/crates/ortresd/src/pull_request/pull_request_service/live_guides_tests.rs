@@ -17,7 +17,7 @@ use pretty_assertions::assert_eq;
 
 use super::golden::{Replay, fixture, replaying};
 use super::*;
-use crate::methods::{is_local, may_hand_back, require_scope};
+use crate::methods::{is_local, require_scope};
 use crate::owned_tables::testing::{TestTables, tables, tables_expecting};
 use crate::owned_tables::{Caller, OwnedTables};
 use guides::{ReviewGuideInputs, ReviewGuides, ReviewGuidesHost};
@@ -445,6 +445,5 @@ fn an_input_node_would_refuse_goes_to_node() {
         for payload in [Value::Null, json!([]), json!({}), unnumbered] {
             assert!(!local(payload.clone()), "{method} {payload}");
         }
-        assert!(may_hand_back(method), "{method}");
     }
 }

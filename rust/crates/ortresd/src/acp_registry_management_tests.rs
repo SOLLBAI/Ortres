@@ -9,7 +9,7 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::acp_registry_host::tests::test_process_host;
-use crate::methods::{is_local, may_hand_back};
+use crate::methods::is_local;
 
 pub(crate) const FIXTURE: &str = "server.acpRegistryManagement";
 pub(crate) const SCOPES: [&str; 3] = [
@@ -317,7 +317,6 @@ async fn hands_back_while_node_is_not_connected() {
             panic!("a hand-back dies");
         };
         assert_eq!(exit["cause"][0]["defect"], defect, "{tag}");
-        assert!(may_hand_back(tag), "{tag}");
     }
 }
 

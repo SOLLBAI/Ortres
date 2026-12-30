@@ -28,8 +28,6 @@ static LOG: OnceLock<RpcLog> = OnceLock::new();
 pub enum Outcome {
     Answered,
     Failed,
-    HandedBack,
-    Forwarded,
 }
 
 impl Outcome {
@@ -37,8 +35,6 @@ impl Outcome {
         match self {
             Self::Answered => "answered",
             Self::Failed => "failed",
-            Self::HandedBack => "handed_back",
-            Self::Forwarded => "forwarded",
         }
     }
 }
@@ -241,11 +237,7 @@ mod tests {
     #[test]
     fn a_line_has_the_fixed_fields_in_order() {
         assert_eq!(
-            line(&entry(
-                "projects.readFile",
-                Outcome::HandedBack,
-                Some("locale")
-            )),
+            line(&entry("projects.readFile", Outcome::Failed, Some("locale"))),
             r#"{"t":1700000000000,"m":"projects.readFile","o":"handed_back","r":"locale","ms":3}"#
         );
         assert_eq!(
@@ -265,9 +257,9 @@ mod tests {
         });
         let (log, mut entries) = RpcLog::channel(4);
         let tag = request["tag"].as_str().unwrap_or_default();
-        log.record(tag, Outcome::Forwarded, Some("gate"), 0);
+        log.record(tag, Outcome::Failed, Some("gate"), 0);
         // A client's own text in the tag or a reason is not written either.
-        log.record(secret, Outcome::Forwarded, Some("not_ported"), 0);
+        log.record(secret, Outcome::Failed, Some("not_ported"), 0);
         log.record("projects.readFile", Outcome::Failed, Some(secret), 0);
         let mut lines = Vec::new();
         while let Ok(entry) = entries.try_recv() {
@@ -364,7 +356,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let log = RpcLog::start(dir.path()).unwrap();
         log.record("server.getSettings", Outcome::Answered, None, 1);
-        log.record("vcs.pull", Outcome::HandedBack, Some("lease"), 2);
+        log.record("vcs.pull", Outcome::Failed, Some("lease"), 2);
         drop(log);
         let path = dir.path().join(FILE_NAME);
         let mut text = String::new();

@@ -555,10 +555,7 @@ pub async fn close_all() {
         .iter()
         .flat_map(|sessions| stop_sessions(sessions))
         .collect();
-    tokio::join!(
-        wait_all(&ended),
-        crate::acp_registry_routes::close_sign_ins()
-    );
+    wait_all(&ended).await;
     kilo_serve_host::close_all().await;
 }
 

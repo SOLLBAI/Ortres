@@ -21,12 +21,6 @@ fn client(manager: &PreviewManager, scopes: &[&str]) -> Session {
     Session::new(Arc::new(router), Vec::new())
 }
 
-fn node(manager: &PreviewManager) -> Session {
-    let manager = manager.clone();
-    let router = node_routes_with(Router::new(), move || Ok(manager.clone()));
-    Session::new(Arc::new(router), Vec::new())
-}
-
 async fn ask(session: &mut Session, tag: &str, payload: &Value) -> Value {
     static NEXT_ID: AtomicU64 = AtomicU64::new(100);
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed).to_string();
@@ -239,12 +233,6 @@ async fn does_not_let_a_client_speak_for_the_servers_browser() {
     let error = &refused["cause"][0]["error"];
     let expected = json!({ "_tag": "PreviewControlRequiredError", "tabId": opened["tabId"] });
     assert_eq!(error, &expected);
-
-    let mut node = node(&manager);
-    succeed(&mut node, "internal.preview.reportStatus", status).await;
-    let list = json!({ "threadId": "t" });
-    let listed = succeed(&mut session, "preview.list", list).await;
-    assert_eq!(listed["sessions"][0]["canGoBack"], true);
 }
 
 #[tokio::test]
@@ -260,71 +248,6 @@ async fn takes_an_id_without_the_spaces_around_it() {
         let listed = succeed(&mut session, "preview.list", list).await;
         assert_eq!(listed["sessions"][0]["tabId"], opened["tabId"], "{id:?}");
     }
-}
-
-#[tokio::test]
-async fn shows_node_and_clients_the_same_sessions() {
-    let manager = manager::make();
-    let mut session = client(&manager, &ALL_SCOPES);
-    let mut node = node(&manager);
-    let mut following = events(&manager);
-    let list = json!({ "threadId": "t" });
-
-    let open = json!({
-        "threadId": "t", "url": "localhost:3000", "runtime": "server", "automationOwner": "agent",
-        "reveal": false, "zoomFactor": 1,
-    });
-    let prepared = succeed(&mut node, "internal.preview.prepareOpen", open).await;
-    assert_eq!(prepared["automationOwner"], "agent");
-    // Node reserves the tab in between, so nobody may know of it yet.
-    let before = succeed(&mut session, "preview.list", list.clone()).await;
-    assert_eq!(before["sessions"], json!([]));
-    sent(&mut following, 0).await;
-    let publish = json!({ "snapshot": prepared });
-    succeed(&mut node, "internal.preview.publishOpen", publish).await;
-    let listed = succeed(&mut session, "preview.list", list.clone()).await;
-    assert_eq!(listed["sessions"], json!([prepared]));
-    let same = succeed(&mut node, "internal.preview.list", list).await;
-    assert_eq!(same, listed);
-
-    let tab = json!({ "threadId": "t", "tabId": prepared["tabId"] });
-    succeed(&mut node, "internal.preview.markHeadless", tab.clone()).await;
-    succeed(&mut node, "internal.preview.announce", tab.clone()).await;
-    let reveal = json!({ "threadId": "t", "tabId": prepared["tabId"], "force": true });
-    succeed(&mut node, "internal.preview.requestReveal", reveal).await;
-    succeed(&mut session, "preview.close", tab.clone()).await;
-    let sent = sent(&mut following, 5).await;
-    let types: Vec<&Value> = sent.iter().map(|event| &event["type"]).collect();
-    assert_eq!(
-        types,
-        ["opened", "resized", "resized", "navigated", "closed"]
-    );
-    assert_eq!(sent[2]["snapshot"]["headless"], true);
-    assert_eq!(sent[3]["snapshot"]["revealRequest"]["force"], true);
-
-    let exit = ask(&mut node, "internal.preview.announce", &tab).await;
-    let error = &exit["cause"][0]["error"];
-    assert_eq!(error["_tag"], "PreviewSessionLookupError", "{exit}");
-    let exit = ask(&mut session, "internal.preview.announce", &tab).await;
-    assert_eq!(exit["cause"][0]["_tag"], "Die", "{exit}");
-}
-
-#[tokio::test]
-async fn tells_node_it_is_subscribed_before_the_first_event() {
-    let manager = manager::make();
-    let mut node = node(&manager);
-    node.handle_value(&json!({
-        "_tag": "Request", "id": "9", "tag": "internal.preview.events", "payload": null,
-        "headers": [],
-    }));
-    let first = node.next().await.encode();
-    assert_eq!(first["values"], json!([null]), "{first}");
-    node.handle_value(&json!({ "_tag": "Ack", "requestId": "9" }));
-    let open = json!({ "threadId": "t" });
-    let opened = succeed(&mut client(&manager, &ALL_SCOPES), "preview.open", open).await;
-    let next = node.next().await.encode();
-    assert_eq!(next["values"][0]["type"], "opened", "{next}");
-    assert_eq!(next["values"][0]["snapshot"], opened);
 }
 
 #[tokio::test]

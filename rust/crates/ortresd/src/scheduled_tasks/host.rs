@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::future::BoxFuture;
-use futures::stream::{BoxStream, StreamExt};
-use futures::{FutureExt, future, stream};
+use futures::stream::StreamExt;
+use futures::{FutureExt, future};
 use jiff::tz::TimeZone;
 use ortres_forge::node_calls::NodeCalls;
 use ortres_orchestration::orchestrator::{dispatch_mode_limit, with_dispatch_mode_limit};
@@ -21,7 +21,7 @@ use ortres_orchestration::thread_launch_service::ThreadLaunchInput;
 use ortres_orchestration::thread_management_service::{
     ThreadManagementSendInput, ThreadManagementWaitInput, is_terminal_run_status,
 };
-use ortres_protocol::{Failure, Router};
+use ortres_protocol::Failure;
 use ortres_store::control_reads::ControlReadError;
 use ortres_store::thread_records::records::{ThreadRecords, get_thread_records};
 use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
@@ -31,16 +31,13 @@ use tokio::sync::OnceCell;
 
 use crate::managed_settings::make_managed_settings::unmanaged_settings;
 use crate::node_dispatch::dispatch_within;
-use crate::orchestrator_runtime::run;
 use crate::owned_tables::OwnedTables;
-use crate::payload_signer::base64url_decode;
 use crate::policy::managed_policy::ManagedPolicy;
 use crate::policy::managed_providers::unmanaged_providers;
 use crate::scheduled_tasks::scheduled_task_service::{
     ScheduledTaskFolders, ScheduledTaskSecrets, ScheduledTaskService, ScheduledTaskServices,
-    ScheduledTaskThreads, SendFailure, WebhookTriggerRequest, WebhookTriggerResult, rpc,
+    ScheduledTaskThreads, SendFailure,
 };
-use crate::webhook_template::WebhookRequest;
 
 /// `Scheduler.ts`'s tick. A test's stand-in for Node paces the ticks itself.
 const TICK: Duration = if cfg!(test) {
@@ -542,178 +539,6 @@ impl ScheduledTaskSecrets for NodeInputs {
         }
         .boxed()
     }
-}
-
-/// `WebhookTriggerRequest` as Node's webhook route sends it. It holds the URL token.
-fn webhook_request(payload: &Value) -> Option<WebhookTriggerRequest> {
-    let text = |key: &str| payload.get(key)?.as_str().map(str::to_owned);
-    let headers = payload.get("headers")?.as_object()?;
-    Some(WebhookTriggerRequest {
-        request: WebhookRequest {
-            method: text("method")?,
-            path: text("path")?,
-            query: text("query")?,
-            headers: headers
-                .iter()
-                .filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_owned())))
-                .collect(),
-            body_text: text("bodyText")?,
-        },
-        hook_id: text("hookId")?,
-        token: text("token")?,
-        body: base64url_decode(payload.get("body")?.as_str()?)?,
-        relay_delivery_id: text("relayDeliveryId"),
-        received_at: text("receivedAt"),
-    })
-}
-
-fn webhook_result(result: &WebhookTriggerResult) -> Value {
-    match result {
-        WebhookTriggerResult::Accepted {
-            delivery_id,
-            outcome,
-        } => json!({ "_tag": "accepted", "deliveryId": delivery_id, "outcome": outcome }),
-        WebhookTriggerResult::NotReady => json!({ "_tag": "not_ready" }),
-        WebhookTriggerResult::NotFound => json!({ "_tag": "not_found" }),
-        WebhookTriggerResult::RejectedSignature => json!({ "_tag": "rejected_signature" }),
-        WebhookTriggerResult::Disabled => json!({ "_tag": "disabled" }),
-        WebhookTriggerResult::BlockedByPolicy => json!({ "_tag": "blocked_by_policy" }),
-        WebhookTriggerResult::RateLimited { outcome } => {
-            json!({ "_tag": "rate_limited", "outcome": outcome })
-        }
-        WebhookTriggerResult::Expired => json!({ "_tag": "expired" }),
-    }
-}
-
-const PREFIX: &str = "internal.scheduledTasks.";
-/// What Node's `ScheduledTaskService` sends here, beside `activate` and the change stream.
-const METHODS: [&str; 8] = [
-    "upsert",
-    "setEnabled",
-    "delete",
-    "deleteForThread",
-    "moveThreadTasks",
-    "runNow",
-    "rotateWebhookToken",
-    "triggerWebhook",
-];
-
-async fn answer(hosted: Hosted, method: &'static str, payload: Value) -> Result<Value, Failure> {
-    let invalid = || Failure::Die(json!(format!("Invalid payload for {PREFIX}{method}")));
-    let string = |key: &str| {
-        let value = payload.get(key).and_then(Value::as_str);
-        value.map(str::to_owned).ok_or_else(invalid)
-    };
-    match method {
-        "upsert" => {
-            let input = rpc::read_upsert(&payload).ok_or_else(invalid)?;
-            hosted
-                .run(async move |service| rpc::upsert(&service, input).await)
-                .await?
-        }
-        "setEnabled" => {
-            let (id, enabled) = rpc::read_set_enabled(&payload).ok_or_else(invalid)?;
-            hosted
-                .run(async move |service| rpc::set_enabled(&service, id, enabled).await)
-                .await?
-        }
-        "delete" => {
-            let id = rpc::read_id(&payload).ok_or_else(invalid)?;
-            hosted
-                .run(async move |service| rpc::delete(&service, id).await)
-                .await?
-        }
-        "rotateWebhookToken" => {
-            let id = rpc::read_id(&payload).ok_or_else(invalid)?;
-            hosted
-                .run(async move |service| rpc::rotate_webhook_token(&service, id).await)
-                .await?
-        }
-        "runNow" => {
-            let id = rpc::read_id(&payload).ok_or_else(invalid)?;
-            let ran = hosted
-                .run(async move |service| service.run_now(&id).await)
-                .await?
-                .map_err(|error| rpc::failure(&error))?;
-            let task = serde_json::to_value(&ran.task).map_err(|_| invalid())?;
-            Ok(json!({ "task": task, "threadId": ran.thread_id }))
-        }
-        "deleteForThread" => {
-            let thread_id = string("threadId")?;
-            hosted
-                .run(async move |service| service.delete_for_thread(&thread_id).await)
-                .await?
-                .map(|()| Value::Null)
-                .map_err(|error| rpc::failure(&error))
-        }
-        "moveThreadTasks" => {
-            let project_id = string("projectId")?;
-            let thread_ids: Vec<String> = payload
-                .get("threadIds")
-                .and_then(Value::as_array)
-                .ok_or_else(invalid)?
-                .iter()
-                .filter_map(|id| id.as_str().map(str::to_owned))
-                .collect();
-            hosted
-                .run(async move |service| service.move_thread_tasks(&thread_ids, &project_id).await)
-                .await?
-                .map(|()| Value::Null)
-                .map_err(|error| rpc::failure(&error))
-        }
-        "triggerWebhook" => {
-            let request = webhook_request(&payload).ok_or_else(invalid)?;
-            hosted
-                .run(async move |service| service.trigger_webhook(request).await)
-                .await?
-                .map(|result| webhook_result(&result))
-                .map_err(|error| rpc::failure(&error))
-        }
-        _ => Err(invalid()),
-    }
-}
-
-/// The change stream Node reads its own list after.
-fn changes() -> BoxStream<'static, Result<Vec<Value>, Failure>> {
-    match SCHEDULED_TASKS.get() {
-        Some(hosted) => hosted
-            .service
-            .changes()
-            .map(|()| Ok(vec![Value::Null]))
-            .boxed(),
-        None => stream::once(future::ready(Err(not_active()))).boxed(),
-    }
-}
-
-fn not_active() -> Failure {
-    Failure::Die(json!("Scheduled tasks are not active in ortresd"))
-}
-
-/// The `internal.scheduledTasks.*` requests of Node.
-pub fn routes(router: Router, tables: &Arc<OwnedTables>, node: &Arc<NodeCalls>) -> Router {
-    let (tables, node) = (Arc::clone(tables), Arc::clone(node));
-    let router = router
-        .unary(&format!("{PREFIX}activate"), move |payload, _| {
-            let (tables, node) = (Arc::clone(&tables), Arc::clone(&node));
-            async move {
-                let local: FindLocalThreads = Arc::new(run::local_threads);
-                SCHEDULED_TASKS
-                    .activate(&tables, node, local, &payload["policy"])
-                    .await
-                    .map(|()| Value::Null)
-            }
-            .boxed()
-        })
-        .stream(&format!("{PREFIX}streamChanges"), |_, _| changes());
-    METHODS.iter().fold(router, |router, method| {
-        router.unary(&format!("{PREFIX}{method}"), move |payload, _| {
-            async move {
-                let hosted = SCHEDULED_TASKS.get().ok_or_else(not_active)?;
-                answer(hosted, method, payload).await
-            }
-            .boxed()
-        })
-    })
 }
 
 #[cfg(test)]

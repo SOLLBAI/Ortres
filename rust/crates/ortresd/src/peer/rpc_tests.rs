@@ -556,53 +556,6 @@ async fn a_picked_machine_is_linked_only_where_it_answers() {
     );
 }
 
-#[tokio::test(start_paused = true)]
-async fn node_reaches_the_same_links() {
-    let here = here();
-    let link = json!({ "url": "https://box.example", "pairingCode": "code", "access": "auto" });
-    let link = here.rpc.answer_node("peerLinks.link", &link).await.unwrap();
-    let id = json!({ "environmentId": "environment-box" });
-    let resolved = here
-        .rpc
-        .answer_node("peerLinks.resolve", &id)
-        .await
-        .unwrap();
-    assert_eq!(resolved["link"], link);
-    assert_eq!(resolved["token"], "fixture");
-    assert_eq!(resolved["capabilities"]["linkFence"], true);
-
-    let failed = json!({ "environmentId": "environment-box", "error": "Box is busy." });
-    let expiry = json!({
-        "environmentId": "environment-box", "expiresAt": "2031-01-01T00:00:00.000Z",
-    });
-    for (method, payload) in [
-        ("peerLinks.recordOutcome", &failed),
-        ("peerLinks.recordExpiry", &expiry),
-    ] {
-        let recorded = here.rpc.answer_node(method, payload).await;
-        assert_eq!(recorded.unwrap(), Value::Null);
-    }
-    let listed = here.ask(LIST, &json!({})).await.unwrap();
-    assert_eq!(listed["links"][0]["lastError"], "Box is busy.");
-    assert_eq!(listed["links"][0]["expiresAt"], expiry["expiresAt"]);
-
-    let asked = json!({
-        "asker": {
-            "threadId": "thread:laptop", "providerInstanceId": "codex",
-            "requestNamespace": "session",
-        },
-        "input": { "environmentId": "environment-box" },
-    });
-    let asked = here.rpc.answer_node("peerLinks.request", &asked).await;
-    assert_eq!(
-        asked.unwrap(),
-        json!({
-            "status": "linked", "environmentId": "environment-box", "label": "Box",
-            "access": "auto",
-        })
-    );
-}
-
 fn valid(tag: &str) -> Value {
     match tag {
         LIST => json!({}),
@@ -705,11 +658,9 @@ async fn hands_back_until_node_gave_the_links_over_and_without_a_session() {
     for tag in UNARY {
         let answer = answer_client(owner(), tag, &valid(tag), &client(&SCOPES)).await;
         assert!(deferred(&answer.unwrap_err()), "{tag}");
-        assert!(crate::methods::may_hand_back(tag), "{tag}");
     }
     let mut items = subscribe_client(owner(), &valid(SUBSCRIBE_THREAD), &client(&SCOPES));
     assert!(deferred(&items.next().await.unwrap().unwrap_err()));
-    assert!(crate::methods::may_hand_back(SUBSCRIBE_THREAD));
 
     let nameless = SessionClient {
         id: None,

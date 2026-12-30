@@ -47,12 +47,6 @@ impl Harness {
         Session::new(Arc::new(router), Vec::new())
     }
 
-    fn sidecar(&self) -> Session {
-        let store = Arc::clone(&self.store);
-        let router = node_routes_with(Router::new(), move || Ok(Arc::clone(&store)));
-        Session::new(Arc::new(router), Vec::new())
-    }
-
     /// The reported ids and the default.
     fn listed(&self) -> (Vec<String>, String) {
         let reported = self.store.reported().unwrap();
@@ -170,19 +164,15 @@ async fn keeps_each_clients_report_until_it_disconnects() {
     let harness = Harness::new().await;
     let mut reporting = harness.client(&[SCOPE]);
     let mut other = harness.client(&[SCOPE]);
-    let mut sidecar = harness.sidecar();
     succeed(&mut reporting, REPORT, report_of("a")).await;
     succeed(&mut other, REPORT, report_of("b")).await;
-    let mut of_node = report_of("c");
-    of_node["client"] = json!(0);
-    succeed(&mut sidecar, NODE_REPORT, of_node).await;
     assert_eq!(
         harness.listed(),
         (
-            ["default", "incognito", "a", "b", "c"]
+            ["default", "incognito", "a", "b"]
                 .map(str::to_owned)
                 .to_vec(),
-            "c".to_owned()
+            "b".to_owned()
         )
     );
 
@@ -194,46 +184,15 @@ async fn keeps_each_clients_report_until_it_disconnects() {
         let id = request["id"].as_u64().unwrap();
         harness.node.answer(id, Exit::Success(json!({})));
     });
-    let read = succeed(&mut sidecar, NODE_PROFILES, json!({})).await;
-    assert_eq!(read["reported"]["profiles"][2]["id"], "a", "{read}");
+    assert_eq!(harness.listed().0, ["default", "incognito", "a", "b"]);
 
     drop(reporting);
     assert_eq!(harness.listed().0, ["default", "incognito", "b", "c"]);
-    succeed(&mut sidecar, NODE_WITHDRAW, json!({ "client": 0 })).await;
-    assert_eq!(
-        harness.listed(),
-        (
-            vec!["default".into(), "incognito".into(), "b".into()],
-            "b".into()
-        )
-    );
     // The last catalog outlives the last client, and a restart.
     drop(other);
     assert_eq!(harness.listed().1, "b");
     let restarted = ProfileStore::read(harness.dir.path().join("reported-profiles.json")).await;
-    assert_eq!(restarted.reported().unwrap().default_profile_id, "c");
-}
-
-#[tokio::test]
-async fn withdraws_nodes_clients_when_its_socket_ends() {
-    let harness = Harness::new().await;
-    let mut reporting = harness.client(&[SCOPE]);
-    let mut sidecar = harness.sidecar();
-    let mut of_node = report_of("node");
-    of_node["client"] = json!(7);
-    of_node["recordingFrameRate"] = json!(60);
-    succeed(&mut sidecar, NODE_REPORT, of_node).await;
-    succeed(&mut reporting, REPORT, report_of("a")).await;
-    drop(sidecar);
-    assert_eq!(harness.listed().0, ["default", "incognito", "a"]);
-    assert_eq!(harness.store.recording_frame_rate(), 60);
-}
-
-#[tokio::test]
-async fn has_nothing_to_tell_before_a_report() {
-    let harness = Harness::new().await;
-    let read = succeed(&mut harness.sidecar(), NODE_PROFILES, json!({})).await;
-    assert_eq!(read, json!({ "reported": null, "recordingFrameRate": 30 }));
+    assert_eq!(restarted.reported().unwrap().default_profile_id, "b");
 }
 
 #[tokio::test]
