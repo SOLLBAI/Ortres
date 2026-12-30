@@ -1003,25 +1003,6 @@ mod tests {
     }
 
     #[test]
-    fn registers_every_migration_file() {
-        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../apps/server/src/persistence/Migrations");
-        let mut files: Vec<(i64, String)> = std::fs::read_dir(directory)
-            .unwrap()
-            .filter_map(|entry| {
-                let name = entry.unwrap().file_name().into_string().unwrap();
-                let (id, name) = name.strip_suffix(".ts")?.split_once('_')?;
-                let word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
-                name.bytes()
-                    .all(word)
-                    .then(|| Some((id.parse().ok()?, name.to_owned())))?
-            })
-            .collect();
-        files.sort();
-        assert_eq!(files, manifest(|_| true));
-    }
-
-    #[test]
     fn logs_the_lines_the_desktop_waits_for() {
         let conn = at(143);
         let mut lines = Vec::new();

@@ -29,7 +29,7 @@ body:
       description: Which part of the project is affected?
       options:
         - apps/web
-        - apps/server
+        - rust (server)
         - apps/desktop
         - apps/mobile
         - packages/contracts or packages/shared

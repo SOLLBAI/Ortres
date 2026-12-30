@@ -6,10 +6,6 @@
     "./shared/definition": {
       "types": "./src/shared/definition.ts",
       "import": "./src/shared/definition.ts"
-    },
-    "./server/driver": {
-      "types": "./src/server/driver.ts",
-      "import": "./src/server/driver.ts"
     }
   },
   "scripts": {
@@ -19,14 +15,9 @@
   "dependencies": {
     "@ortres/contracts": "workspace:*",
     "@ortres/shared": "workspace:*",
-    "@ortres/source-control-core": "workspace:*",
-    "diff": "8.0.3",
-    "effect": "catalog:"
+    "@ortres/source-control-core": "workspace:*"
   },
   "devDependencies": {
-    "@effect/platform-node": "catalog:",
-    "@effect/vitest": "catalog:",
-    "@ortres/source-control-testing": "workspace:*",
     "@types/node": "catalog:",
     "vite-plus": "catalog:"
   }

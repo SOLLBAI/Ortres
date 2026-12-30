@@ -131,7 +131,7 @@ fn kind(error: &Error) -> ErrorKind {
 }
 
 /// A failure as libuv words it, or in the system's own words.
-fn node_errno_text(error: &Error) -> String {
+pub(crate) fn node_errno_text(error: &Error) -> String {
     const EPERM: i32 = 1;
     let text = match kind(error) {
         ErrorKind::PermissionDenied if cfg!(windows) || error.raw_os_error() == Some(EPERM) => {

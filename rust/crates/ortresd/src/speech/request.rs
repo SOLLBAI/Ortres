@@ -12,11 +12,12 @@ pub const MAX_SPEECH_BYTES: usize = 16_000 * 4 * 300;
 /// `SPEECH_MAX_OPTIONS_BYTES`.
 pub const MAX_OPTIONS_BYTES: usize = 128_000;
 
-/// `SpeechTranscriptionOptions`. Whether to translate is checked and not kept: no cloud provider
-/// is asked to.
+/// `SpeechTranscriptionOptions`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TranscriptionOptions {
     pub language: String,
+    /// No cloud provider is asked to.
+    pub translate_to_english: bool,
     pub custom_words: Vec<CustomWord>,
     pub hints: Vec<String>,
     pub remove_filler_words: bool,
@@ -87,10 +88,10 @@ fn correction_word(fields: &Map<String, Value>) -> Option<Option<String>> {
 impl TranscriptionOptions {
     pub fn decode(encoded: &Value) -> Option<Self> {
         let fields = encoded.as_object()?;
-        fields.get("speechTranslateToEnglish")?.as_bool()?;
         let silence = optional(fields, "speechSilenceFiltering", Value::as_bool)?;
         Some(Self {
             language: text(fields.get("speechLanguage")?, 2, 16)?,
+            translate_to_english: fields.get("speechTranslateToEnglish")?.as_bool()?,
             custom_words: custom_words(fields.get("speechCustomWords")?)?,
             hints: optional(fields, "speechHints", hints)?.unwrap_or_default(),
             remove_filler_words: fields.get("speechRemoveFillerWords")?.as_bool()?,
@@ -147,8 +148,8 @@ pub fn decode_speech_pcm(pcm: &[u8]) -> Option<Vec<f32>> {
     if pcm.is_empty() || pcm.len() > MAX_SPEECH_BYTES || !pcm.len().is_multiple_of(4) {
         return None;
     }
-    let samples = pcm.chunks_exact(4).map(|bytes| {
-        let sample = f32::from_le_bytes(bytes.try_into().ok()?);
+    let samples = pcm.as_chunks::<4>().0.iter().map(|bytes| {
+        let sample = f32::from_le_bytes(*bytes);
         (-1.0..=1.0).contains(&sample).then_some(sample)
     });
     samples.collect()

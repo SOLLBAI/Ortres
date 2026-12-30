@@ -126,17 +126,79 @@ fn refuses_what_it_cannot_do() {
         refusal(&["--base-dir", "home", "--unknown"], &[]),
         "--without-node does not know --unknown"
     );
-    let dev = "--dev-url=http://127.0.0.1:5173";
-    let refused = refusal(&["--base-dir", "home", dev], &[]);
-    assert!(refused.contains(" cannot do what --"), "{refused}");
     assert_eq!(
         refusal(&["--base-dir", "home", "-v"], &[]),
         "--without-node does not know -v"
     );
     assert_eq!(
-        refusal(&home, &[("VITE_DEV_SERVER_URL", "http://127.0.0.1:5173")]),
-        "--without-node cannot do what VITE_DEV_SERVER_URL asks for"
+        refusal(&home, &[("VITE_DEV_SERVER_URL", "nowhere")]),
+        "the value of VITE_DEV_SERVER_URL is not valid"
     );
+}
+
+const DEV_URL: (&str, &str) = ("VITE_DEV_SERVER_URL", "http://127.0.0.1:5173");
+const DEV_TOKEN: &str = "reusable-dev-auth-token-that-is-long-enough";
+
+#[test]
+fn takes_the_reusable_token_of_a_web_development_server() {
+    let padded = format!("  {DEV_TOKEN}  ");
+    let environment = [
+        DEV_URL,
+        ("ORTRES_DEV_AUTH_TOKEN", padded.as_str()),
+        (
+            "ORTRES_DEV_ALLOWED_ORIGINS",
+            " https://one.example, ,https://two.example,",
+        ),
+    ];
+    let options = resolve(&["--base-dir", "home"], &environment, None).unwrap();
+    assert!(!format!("{options:?}").contains(DEV_TOKEN));
+    let dev = options.dev_server.unwrap();
+    assert_eq!(dev.url, "http://127.0.0.1:5173/");
+    assert_eq!(dev.auth_token.unwrap().value(), DEV_TOKEN);
+    assert_eq!(
+        dev.allowed_origins,
+        ["https://one.example", "https://two.example"]
+    );
+
+    let flag = ["--base-dir", "home", "--dev-url", "http://localhost:5733"];
+    let dev = resolve(&flag, &[DEV_URL], None).unwrap().dev_server;
+    let dev = dev.unwrap();
+    assert_eq!(dev.url, "http://localhost:5733/");
+    assert_eq!((dev.auth_token, dev.allowed_origins), (None, Vec::new()));
+}
+
+#[test]
+fn ignores_the_reusable_token_without_a_web_development_server() {
+    let home = ["--base-dir", "home"];
+    // One that is too short is not even an error there.
+    for token in [DEV_TOKEN, "short-secret"] {
+        let token = ("ORTRES_DEV_AUTH_TOKEN", token);
+        let origins = ("ORTRES_DEV_ALLOWED_ORIGINS", "https://one.example");
+        let plain = resolve(&home, &[token, origins], None).unwrap();
+        assert_eq!(plain.dev_server, None);
+        let desktop = ["--base-dir", "home", "--mode=desktop"];
+        let desktop = resolve(&desktop, &[DEV_URL, token], None).unwrap();
+        assert_eq!(desktop.dev_server.unwrap().auth_token, None);
+    }
+    let blank = resolve(&home, &[DEV_URL, ("ORTRES_DEV_AUTH_TOKEN", "   ")], None);
+    assert_eq!(blank.unwrap().dev_server.unwrap().auth_token, None);
+}
+
+#[test]
+fn refuses_a_short_reusable_token_and_never_repeats_it() {
+    let too_short = &DEV_TOKEN[..31];
+    for token in ["short-secret", too_short, &format!("{too_short}   ")] {
+        let environment = [DEV_URL, ("ORTRES_DEV_AUTH_TOKEN", token)];
+        let error = resolve(&["--base-dir", "home"], &environment, None).unwrap_err();
+        assert_eq!(
+            format!("{error:?}").lines().next(),
+            Some("ORTRES_DEV_AUTH_TOKEN must contain at least 32 characters.")
+        );
+        assert!(!format!("{error:?}").contains(token.trim()));
+    }
+    let enough = &DEV_TOKEN[..32];
+    let environment = [DEV_URL, ("ORTRES_DEV_AUTH_TOKEN", enough)];
+    resolve(&["--base-dir", "home"], &environment, None).unwrap();
 }
 
 #[test]

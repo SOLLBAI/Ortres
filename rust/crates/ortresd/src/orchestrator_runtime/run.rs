@@ -71,6 +71,7 @@ use crate::orchestrator_host_ports::reads::{
 use crate::orchestrator_host_ports::settings::NodeSettings;
 use crate::orchestrator_host_ports::workspace::{WorkspaceInputs, workspace_ports};
 use crate::owned_tables::{OwnedTables, now_millis};
+use crate::preview::own_server_browser;
 use crate::preview::port_scanner::discovery::PortDiscovery;
 use crate::preview_agent_activity;
 use crate::process::agent_scope;
@@ -473,7 +474,7 @@ async fn start(granted: Granted) -> Result<(), String> {
         mcp_app_model_context: Arc::new(AppModelContext(sql.clone())),
         agent_scope,
         agent_profiles: Arc::new(AgentProfiles(profiles)),
-        preview_agent_activity: Arc::new(AgentTurns(preview_agent_activity::layer())),
+        preview_agent_activity: Arc::new(AgentTurns(preview_agent_activity::shared())),
         host_resources: Arc::new(Memory(Arc::new(host_resources::make(HostResourcesInput {
             platform: host_process::platform().to_owned(),
             os: host_resources::node_os(),
@@ -484,7 +485,7 @@ async fn start(granted: Granted) -> Result<(), String> {
         session_projects: workspace.session_projects,
         team_workspaces: Arc::new(Teams(sql.clone())),
         session_options: ProviderSessionManagerV2LayerOptions {
-            without_browser: node.answers_here(),
+            without_browser: node.answers_here() && own_server_browser::running().is_none(),
             ..ProviderSessionManagerV2LayerOptions::default()
         },
         continuation_requests: continuation_requests.clone(),

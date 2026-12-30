@@ -23,6 +23,7 @@ import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
+import * as DesktopOrtresd from "../backend/DesktopOrtresd.ts";
 import * as DesktopHomeOwner from "../backend/DesktopHomeOwner.ts";
 import * as DesktopWindowsBackendRecovery from "../backend/DesktopWindowsBackendRecovery.ts";
 import * as DesktopLocalEnvironmentAuth from "../backend/DesktopLocalEnvironmentAuth.ts";
@@ -89,18 +90,13 @@ const { logInfo: logBootstrapInfo, logWarning: logBootstrapWarning } =
 // Windows does not stop a backend when its desktop dies, so one left by a crash or a killed app
 // keeps the home locked (SOLLBAI/Ortres#1043). Stop it when it is ours, then wait for the lock.
 const recoverWindowsOrphanedBackend = Effect.fn("DesktopApp.recoverWindowsOrphanedBackend")(
-  function* (
-    environment: Pick<
-      DesktopEnvironment.DesktopEnvironment["Service"],
-      "platform" | "backendEntryPath"
-    >,
-  ) {
+  function* (environment: Pick<DesktopEnvironment.DesktopEnvironment["Service"], "platform">) {
     if (environment.platform !== "win32") return false;
     const owner = yield* DesktopHomeOwner.readLiveHomeOwner();
     if (Option.isNone(owner) || owner.value.serviceManaged === true) return false;
     const stopped = yield* DesktopWindowsBackendRecovery.stopOrphanedDesktopBackend(
       owner.value.pid,
-      { executablePath: process.execPath, backendEntryPath: environment.backendEntryPath },
+      (yield* DesktopOrtresd.resolveBinary()).path,
     ).pipe(
       Effect.catch((error) =>
         logBootstrapWarning("could not check the server owning the home", {

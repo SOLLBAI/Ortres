@@ -7,60 +7,53 @@ const DOC_RULES = [
   {
     files: "docs/internals/01_architecture.md",
     applyTo:
-      "{apps/server/src/orchestration-v2,apps/server/src/checkpointing,packages/contracts/src,apps/desktop/src/snapShot}/**/*.ts",
+      "{rust/crates/ortresd/src,rust/crates/ortres-orchestration/src,packages/contracts/src,apps/desktop/src/snapShot}/**/*.{ts,rs}",
     instructions:
       "Hold changed code to the architectural boundaries in docs/internals/01_architecture.md.",
   },
   {
     files: "docs/internals/02_effect-services.md",
-    applyTo: "{apps,packages,infra}/**/*.ts",
+    applyTo: "{{apps,packages,infra}/**/*.ts,rust/crates/ortresd/src/**/*.rs}",
     instructions: "Hold changed code to the rules in docs/internals/02_effect-services.md.",
   },
   {
     files: "docs/internals/03_providers.md",
     applyTo:
-      "{packages/provider-*,apps/server/src/provider,apps/server/src/orchestration-v2/Adapters}/**/*.{ts,json}",
+      "{packages/provider-*,rust/crates/ortres-provider/src,rust/crates/ortresd/src/provider,rust/crates/ortresd/src/orchestrator_runtime}/**/*.{ts,json,rs}",
     instructions:
       "Hold provider changes to docs/internals/03_providers.md, including strict ACP spec compliance for non-first-party agents and bumping updatedAt on model-manifest.json edits.",
   },
   {
     files: "docs/internals/04_environment-auth.md",
-    applyTo:
-      "{apps/server/src/auth,apps/server/src/mcp,apps/server/src/guest,apps/server/src/assets,apps/server/src/workspace}/**/*.ts",
+    applyTo: "rust/crates/ortresd/src/{auth,mcp,guest,assets,workspace}/**/*.rs",
     instructions:
       "Hold auth, MCP, guest link, and filesystem boundary changes to docs/internals/04_environment-auth.md.",
   },
   {
     files: "docs/internals/05_remote.md",
     applyTo:
-      "{apps/server/src/peer,apps/server/src/environment,packages/ssh,packages/tailscale,apps/desktop/src/preview,apps/desktop/src/ssh}/**/*.ts",
+      "{rust/crates/ortresd/src/{peer,environment},packages/ssh,packages/tailscale,apps/desktop/src/preview,apps/desktop/src/ssh}/**/*.{ts,rs}",
     instructions:
       "Hold remote route, peer link, SSH, and preview tunnel changes to docs/internals/05_remote.md.",
   },
   {
     files: "docs/internals/06_t3-connect.md",
-    applyTo: "{infra/relay/src,apps/server/src/cloud}/**/*.ts",
+    applyTo: "{infra/relay/src,rust/crates/ortresd/src/cloud}/**/*.{ts,rs}",
     instructions: "Hold relay and T3 Connect changes to docs/internals/06_t3-connect.md.",
   },
   {
     files: "SECURITY.md",
     applyTo:
-      "{apps/server/src/auth,apps/server/src/mcp,apps/server/src/guest,apps/server/src/assets,apps/server/src/peer,apps/server/src/cloud,apps/server/src/policy,infra/relay/src}/**/*.ts",
+      "{rust/crates/ortresd/src/{auth,mcp,guest,assets,peer,cloud,policy},infra/relay/src}/**/*.{ts,rs}",
     instructions:
       "Check security boundary changes against the trust model and real-finding criteria in SECURITY.md.",
   },
   {
     files: "docs/internals/07_server-updates.md",
     applyTo:
-      "apps/server/src/{serviceLauncher.ts,desktopUpdate/**,cloud/serviceSelectionLock.ts,orchestration-v2/ProviderRuntimeRecoveryService.ts,orchestration-v2/RestartContinuation.ts}",
+      "{rust/crates/ortresd/src/{service_launcher,desktop_update}/**,rust/crates/ortresd/src/command_line/service_launcher.rs,rust/crates/ortresd/src/cloud/service_selection_lock.rs,rust/crates/ortres-orchestration/src/{provider_runtime_recovery_service,restart_continuation}/**}",
     instructions:
       "Hold update, rollback, and restart-recovery changes to docs/internals/07_server-updates.md.",
-  },
-  {
-    files: "docs/internals/08_product-analytics.md",
-    applyTo: "{apps/server/src/telemetry,apps/server/src/feedback}/**/*.ts",
-    instructions:
-      "Hold analytics identity, attribution, and privacy boundaries to docs/internals/08_product-analytics.md.",
   },
   {
     files: "docs/internals/09_connection-runtime.md",
@@ -107,7 +100,7 @@ const DOC_RULES = [
   {
     files: "docs/internals/16_performance-regressions.md",
     applyTo:
-      "{apps/server/src/orchestration-v2,apps/server/integration,apps/mobile/src}/**/*.{ts,tsx}",
+      "{rust/crates/ortres-orchestration/src,rust/crates/ortres-store/src,rust/crates/ortresd/src,apps/mobile/src}/**/*.{ts,tsx,rs}",
     instructions:
       "Hold wire payload, indexing, and mobile animation changes to docs/internals/16_performance-regressions.md.",
   },

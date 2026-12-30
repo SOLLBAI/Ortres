@@ -564,7 +564,7 @@ fn service_with_policy(
 
 #[tokio::test]
 async fn applies_the_managed_policy_to_settings_and_providers() {
-    let (_, service) = service_with_policy(
+    let (_folder, service) = service_with_policy(
         &json!({ "file": r#"{"storageCleanup":{"logsAfterDays":7}}"#, "secrets": {} }),
         managed_policy(),
     );
@@ -589,7 +589,7 @@ async fn applies_the_managed_policy_to_settings_and_providers() {
 
 #[tokio::test]
 async fn refuses_writes_a_managed_policy_locks_or_does_not_allow() {
-    let (_, service) = service_with_policy(&json!({}), managed_policy());
+    let (_folder, service) = service_with_policy(&json!({}), managed_policy());
     let locked = Update {
         patch: json!({ "storageCleanup": { "logsAfterDays": 9 } })
             .as_object()

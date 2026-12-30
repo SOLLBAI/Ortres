@@ -36,7 +36,7 @@ pub struct Providers {
     #[allow(dead_code)]
     pub auth: ProviderAuthService,
     pub upkeep: Upkeep,
-    /// Starts the SDKs of Cursor and Muse.
+    /// Starts the SDKs of Cursor and Muse, and the engine for speech.
     pub js_helper: Arc<JsHelper>,
     /// `invalidateSettingsSecrets`.
     pub forget_secrets: Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>,

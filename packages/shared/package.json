@@ -95,10 +95,6 @@
       "types": "./src/sourceControl.ts",
       "import": "./src/sourceControl.ts"
     },
-    "./logging": {
-      "types": "./src/logging.ts",
-      "import": "./src/logging.ts"
-    },
     "./editor": {
       "types": "./src/editor.ts",
       "import": "./src/editor.ts"
@@ -110,10 +106,6 @@
     "./appImageRuntimeEnv": {
       "types": "./src/appImageRuntimeEnv.ts",
       "import": "./src/appImageRuntimeEnv.ts"
-    },
-    "./windowsSystem": {
-      "types": "./src/windowsSystem.ts",
-      "import": "./src/windowsSystem.ts"
     },
     "./envTrampoline": {
       "types": "./src/envTrampoline.ts",
@@ -127,14 +119,6 @@
       "types": "./src/Net.ts",
       "import": "./src/Net.ts"
     },
-    "./DrainableWorker": {
-      "types": "./src/DrainableWorker.ts",
-      "import": "./src/DrainableWorker.ts"
-    },
-    "./KeyedCoalescingWorker": {
-      "types": "./src/KeyedCoalescingWorker.ts",
-      "import": "./src/KeyedCoalescingWorker.ts"
-    },
     "./KeyedLock": {
       "types": "./src/KeyedLock.ts",
       "import": "./src/KeyedLock.ts"
@@ -146,10 +130,6 @@
     "./schemaYaml": {
       "types": "./src/schemaYaml.ts",
       "import": "./src/schemaYaml.ts"
-    },
-    "./grepOutput": {
-      "types": "./src/grepOutput.ts",
-      "import": "./src/grepOutput.ts"
     },
     "./toolActivity": {
       "types": "./src/toolActivity.ts",
@@ -163,10 +143,6 @@
       "types": "./src/toolOutput.ts",
       "import": "./src/toolOutput.ts"
     },
-    "./appLinks": {
-      "types": "./src/appLinks.ts",
-      "import": "./src/appLinks.ts"
-    },
     "./htmlRender": {
       "types": "./src/htmlRender.ts",
       "import": "./src/htmlRender.ts"
@@ -174,10 +150,6 @@
     "./favicon": {
       "types": "./src/favicon.ts",
       "import": "./src/favicon.ts"
-    },
-    "./Struct": {
-      "types": "./src/Struct.ts",
-      "import": "./src/Struct.ts"
     },
     "./serverSettings": {
       "types": "./src/serverSettings.ts",
@@ -263,10 +235,6 @@
       "types": "./src/qrCode.ts",
       "import": "./src/qrCode.ts"
     },
-    "./cliArgs": {
-      "types": "./src/cliArgs.ts",
-      "import": "./src/cliArgs.ts"
-    },
     "./connectAuth": {
       "types": "./src/connectAuth.ts",
       "import": "./src/connectAuth.ts"
@@ -343,10 +311,6 @@
       "types": "./src/terminalLabels.ts",
       "import": "./src/terminalLabels.ts"
     },
-    "./relayClient": {
-      "types": "./src/relayClient.ts",
-      "import": "./src/relayClient.ts"
-    },
     "./preview": {
       "types": "./src/preview.ts",
       "import": "./src/preview.ts"
@@ -379,14 +343,6 @@
       "types": "./src/chatList.ts",
       "import": "./src/chatList.ts"
     },
-    "./nodeRuntime": {
-      "types": "./src/nodeRuntime.ts",
-      "import": "./src/nodeRuntime.ts"
-    },
-    "./AgentScope": {
-      "types": "./src/AgentScope.ts",
-      "import": "./src/AgentScope.ts"
-    },
     "./managedPolicyFile": {
       "types": "./src/managedPolicyFile.ts",
       "import": "./src/managedPolicyFile.ts"
@@ -398,14 +354,6 @@
     "./HostProcess": {
       "types": "./src/HostProcess.ts",
       "import": "./src/HostProcess.ts"
-    },
-    "./testing/gitRepositoryEnv": {
-      "types": "./src/testing/gitRepositoryEnv.ts",
-      "import": "./src/testing/gitRepositoryEnv.ts"
-    },
-    "./testing/longTempDir": {
-      "types": "./src/testing/longTempDir.ts",
-      "import": "./src/testing/longTempDir.ts"
     },
     "./testing/symlinks": {
       "types": "./src/testing/symlinks.ts",
@@ -527,10 +475,6 @@
       "types": "./src/codexAuthHandoff.ts",
       "import": "./src/codexAuthHandoff.ts"
     },
-    "./oauthCallback": {
-      "types": "./src/oauthCallback.ts",
-      "import": "./src/oauthCallback.ts"
-    },
     "./codexArtifactTemplates": {
       "types": "./src/codexArtifactTemplates.ts",
       "import": "./src/codexArtifactTemplates.ts"
@@ -563,10 +507,6 @@
       "types": "./src/markdownTaskList.ts",
       "import": "./src/markdownTaskList.ts"
     },
-    "./markdownListIndentation": {
-      "types": "./src/markdownListIndentation.ts",
-      "import": "./src/markdownListIndentation.ts"
-    },
     "./proposedPlanText": {
       "types": "./src/proposedPlanText.ts",
       "import": "./src/proposedPlanText.ts"
@@ -574,14 +514,6 @@
     "./markdownWindowsPaths": {
       "types": "./src/markdownWindowsPaths.ts",
       "import": "./src/markdownWindowsPaths.ts"
-    },
-    "./generatedImageMarkdown": {
-      "types": "./src/generatedImageMarkdown.ts",
-      "import": "./src/generatedImageMarkdown.ts"
-    },
-    "./markdownPipeline": {
-      "types": "./src/markdownPipeline.ts",
-      "import": "./src/markdownPipeline.ts"
     },
     "./threadFindText": {
       "types": "./src/threadFindText.ts",
@@ -606,22 +538,6 @@
     "./mcpApp": {
       "types": "./src/mcpApp.ts",
       "import": "./src/mcpApp.ts"
-    },
-    "./ortresdAttach": {
-      "types": "./src/ortresdAttach.ts",
-      "import": "./src/ortresdAttach.ts"
-    },
-    "./atomicWrite": {
-      "types": "./src/atomicWrite.ts",
-      "import": "./src/atomicWrite.ts"
-    },
-    "./mcpResponsePayloads": {
-      "types": "./src/mcpResponsePayloads.ts",
-      "import": "./src/mcpResponsePayloads.ts"
-    },
-    "./PtyAdapter": {
-      "types": "./src/PtyAdapter.ts",
-      "import": "./src/PtyAdapter.ts"
     },
     "./markdownMath": {
       "types": "./src/markdownMath.ts",

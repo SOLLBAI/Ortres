@@ -29,7 +29,8 @@ pub struct AssetDirs {
     pub mtls_dir: String,
 }
 
-/// A development server answers for another origin, with credentials; Node knows which.
+/// Beside Node: a development server answers for another origin, with credentials, and Node knows
+/// which.
 pub fn served_here() -> bool {
     !std::env::var_os("VITE_DEV_SERVER_URL").is_some_and(|url| !url.is_empty())
         && !std::env::args_os().any(|argument| {

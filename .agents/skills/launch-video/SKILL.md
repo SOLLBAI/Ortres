@@ -67,7 +67,7 @@ There are two ways to build one:
      app's own drag line and highlight; animate between those beats with `Kit.reveal`.
    - A capped, scrolling modal freezes at different scroll offsets per beat. Freeze at a
      viewport tall enough that nothing scrolls, and size `.app` to match.
-   - Without `claude`, turns go to the dev replay agent (`apps/server/scripts/dev-replay-agent.ts`),
+   - Without `claude`, turns go to the dev replay agent (`scripts/dev-replay-agent.ts`),
      which shows as an ACP provider.
 4. **Create the story:** `scripts/new.sh ~/launch-videos/<slug>`, then copy the beats in, or
    pass that directory as the staging's `<out>`. Add one `<iframe data-beat>` per beat and

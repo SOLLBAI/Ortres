@@ -26,8 +26,15 @@ pub(crate) fn memory_settings(settings: Value) -> (ReadSettings, UpdateSettings)
         std::future::ready(Some(settings)).boxed()
     });
     let update: UpdateSettings = Arc::new(move |patch| {
-        for (provider, key) in patch[CREDENTIALS].as_object().unwrap() {
-            settings.lock().unwrap()[CREDENTIALS][provider] = key.clone();
+        let mut settings = settings.lock().unwrap();
+        for (name, value) in patch.as_object().unwrap() {
+            if name != CREDENTIALS {
+                settings[name] = value.clone();
+                continue;
+            }
+            for (provider, key) in value.as_object().unwrap() {
+                settings[CREDENTIALS][provider] = key.clone();
+            }
         }
         std::future::ready(Ok(())).boxed()
     });

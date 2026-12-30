@@ -183,6 +183,10 @@ jobs:
       - name: Ensure Electron runtime is installed
         run: vp run --filter "@ortres/desktop" ensure:electron
 
+      # ortresd compiles in the version of apps/server/package.json.
+      - name: Align package versions to release version
+        run: node .github/scripts/set-release-version.cjs "${{ needs.resolve.outputs.version }}"
+
       # Unsigned builds; automatic updates stay off because no
       # ORTRES_DESKTOP_UPDATE_REPOSITORY is set.
       - name: Build desktop artifact
