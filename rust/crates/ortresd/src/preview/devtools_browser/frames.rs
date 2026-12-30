@@ -274,12 +274,6 @@ impl PageState {
         }
     }
 
-    pub(super) fn session_of(&self, frame: &str) -> Option<Arc<Session>> {
-        let owner = self.owner_of(frame)?;
-        let owner = self.sessions.get(&owner)?;
-        Some(Arc::clone(&owner.session))
-    }
-
     /// Forgets a session and those attached through it.
     pub(super) fn remove_session(&mut self, key: &str) {
         if let Some(removed) = self.sessions.remove(key) {
