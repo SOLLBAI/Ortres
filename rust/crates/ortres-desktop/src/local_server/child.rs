@@ -24,8 +24,6 @@ pub struct Launch<'a> {
     pub arguments: &'a [OsString],
     pub environment: &'a [(OsString, OsString)],
     pub folder: &'a Path,
-    pub stdin: Option<PipeReader>,
-    /// Not together with `stdin`.
     pub envelope: Option<PipeReader>,
     pub stdout: PipeWriter,
     pub stderr: PipeWriter,
@@ -47,12 +45,8 @@ impl Launch<'_> {
             ortres_winfd::push_argument(&mut line, argument, false);
         }
         let nothing = std::fs::File::open("NUL")?;
-        let stdin = self
-            .stdin
-            .as_ref()
-            .map_or_else(|| nothing.as_handle(), |pipe| pipe.as_handle());
         let mut descriptors = vec![
-            Some(stdin),
+            Some(nothing.as_handle()),
             Some(self.stdout.as_handle()),
             Some(self.stderr.as_handle()),
         ];
@@ -79,11 +73,7 @@ impl Launch<'_> {
             .env_clear()
             .envs(self.environment.iter().cloned())
             .current_dir(self.folder)
-            .stdin(
-                self.stdin
-                    .or(self.envelope)
-                    .map_or_else(Stdio::null, Stdio::from),
-            )
+            .stdin(self.envelope.map_or_else(Stdio::null, Stdio::from))
             .stdout(self.stdout)
             .stderr(self.stderr)
             .spawn()

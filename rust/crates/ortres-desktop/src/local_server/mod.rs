@@ -1,7 +1,6 @@
-//! The server this app starts for itself: the packaged Node server with ortresd in front, or
-//! ortresd alone.
+//! The server this app starts for itself: the packaged ortresd.
 //!
-//! A second process, the keeper ([`keep`]), starts and stops the servers. It ends them when its
+//! A second process, the keeper ([`keep`]), starts and stops the server. It ends it when its
 //! stdin closes, which the system does for an app that crashed, so no server stays behind without
 //! an owner. Secrets only travel on that pipe and the servers' own.
 
@@ -42,17 +41,10 @@ fn executable(folder: &Path, name: &str) -> PathBuf {
 pub struct Programs(PathBuf);
 
 impl Programs {
-    /// `None` for a program without servers beside it, such as a development build.
+    /// `None` for a program without a server beside it, such as a development build.
     pub fn beside(program: &Path) -> Option<Self> {
         let programs = Self(program.parent()?.to_owned());
-        (programs.keeper().is_file()
-            && (programs.ortresd().is_file() || programs.node_server().is_file()))
-        .then_some(programs)
-    }
-
-    /// `false` in a package without the Node server, where ortresd runs alone.
-    pub fn have_node(&self) -> bool {
-        self.node_server().is_file()
+        (programs.keeper().is_file() && programs.ortresd().is_file()).then_some(programs)
     }
 
     fn keeper(&self) -> PathBuf {
@@ -61,14 +53,6 @@ impl Programs {
 
     fn ortresd(&self) -> PathBuf {
         executable(&self.0.join("ortresd"), "ortresd")
-    }
-
-    fn ortresd_version(&self) -> PathBuf {
-        self.0.join("ortresd/ortresd-version.json")
-    }
-
-    fn node_server(&self) -> PathBuf {
-        executable(&self.0.join("server"), "t3")
     }
 
     fn web_app(&self) -> PathBuf {
@@ -89,8 +73,6 @@ impl Programs {
 pub struct Plan {
     pub programs: Programs,
     pub home: Home,
-    /// ortresd alone instead of behind it a Node server.
-    pub without_node: bool,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -138,7 +120,6 @@ pub struct LocalServer {
     secrets: Secrets,
     shared: Arc<Shared>,
     renewed: Option<Instant>,
-    without_node: bool,
 }
 
 impl LocalServer {
@@ -162,7 +143,6 @@ impl LocalServer {
                 changed: Box::new(changed),
             }),
             renewed: None,
-            without_node: plan.without_node,
         };
         let (Some(owner), Some(events)) = (&mut server.owner, events) else {
             return Err(std::io::Error::other("the keeper has no pipes"));
@@ -170,7 +150,6 @@ impl LocalServer {
         let start = Start {
             folder: plan.programs.0.clone(),
             home: plan.home.folder().to_owned(),
-            without_node: plan.without_node,
             secrets: secrets.clone(),
         };
         let mut line = serde_json::to_string(&start)?;
@@ -210,7 +189,7 @@ impl LocalServer {
     }
 
     /// Runs `open` on another thread with the server's address and what signs a browser in there.
-    /// `false` when this server signs no browser in.
+    /// `false` while the server is not ready.
     pub fn open_page(
         &self,
         open: impl FnOnce(&str, Option<&str>) -> Result<(), String> + Send + 'static,
@@ -218,9 +197,6 @@ impl LocalServer {
         let Status::Ready { address, token } = self.status() else {
             return false;
         };
-        if !self.without_node {
-            return false;
-        }
         let shared = Arc::clone(&self.shared);
         std::thread::Builder::new()
             .name("open page".to_owned())
