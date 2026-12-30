@@ -68,8 +68,7 @@ export const layer = Layer.effect(Foo, make);
   `Layer.effect`; use the constructor that fits, like `Layer.succeed` or `Layer.sync`.
 - **Names.** A module named for its implementation uses plain `make` and `layer`
   ([`DesktopAssets.ts`](../../apps/desktop/src/app/DesktopAssets.ts)). A port module that also
-  holds implementations names them, like `makeCloudflaredRelayClient` and `layerCloudflared` in
-  [`relayClient.ts`](../../packages/shared/src/relayClient.ts).
+  holds implementations names each one after it.
 - **Moves.** Moving a service deletes the old files and updates every consumer and test. No
   re-export shims.
 - **Tests** exercise behavior through the service, with test layers only for external dependencies.

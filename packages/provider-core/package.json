@@ -19,10 +19,6 @@
       "types": "./src/server/ProviderEventLoggers.ts",
       "import": "./src/server/ProviderEventLoggers.ts"
     },
-    "./server/textGeneration": {
-      "types": "./src/server/textGeneration.ts",
-      "import": "./src/server/textGeneration.ts"
-    },
     "./server/textGenerationOperations": {
       "types": "./src/server/textGenerationOperations.ts",
       "import": "./src/server/textGenerationOperations.ts"
@@ -30,14 +26,6 @@
     "./server/textGenerationPolicy": {
       "types": "./src/server/textGenerationPolicy.ts",
       "import": "./src/server/textGenerationPolicy.ts"
-    },
-    "./server/textGenerationPrompts": {
-      "types": "./src/server/textGenerationPrompts.ts",
-      "import": "./src/server/textGenerationPrompts.ts"
-    },
-    "./server/textGenerationUtils": {
-      "types": "./src/server/textGenerationUtils.ts",
-      "import": "./src/server/textGenerationUtils.ts"
     },
     "./server/threadTitleContext": {
       "types": "./src/server/threadTitleContext.ts",
@@ -54,7 +42,6 @@
     "effect": "catalog:"
   },
   "devDependencies": {
-    "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
     "@types/node": "catalog:",
     "vite-plus": "catalog:"

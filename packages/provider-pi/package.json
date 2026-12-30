@@ -6,10 +6,6 @@
     "./client": {
       "types": "./src/client.ts",
       "import": "./src/client.ts"
-    },
-    "./settings": {
-      "types": "./src/settings.ts",
-      "import": "./src/settings.ts"
     }
   },
   "scripts": {
@@ -19,12 +15,9 @@
   "dependencies": {
     "@ortres/contracts": "workspace:*",
     "@ortres/provider-core": "workspace:*",
-    "@ortres/shared": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {
-    "@effect/platform-node": "catalog:",
-    "@effect/vitest": "catalog:",
     "@types/node": "catalog:",
     "vite-plus": "catalog:"
   }

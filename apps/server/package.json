@@ -19,7 +19,6 @@
     "@effect/platform-node": "catalog:",
     "@ortres/provider-cursor": "workspace:*",
     "@ortres/provider-muse": "workspace:*",
-    "diff": "8.0.3",
     "effect": "catalog:",
     "transcribe-cpp": "0.4.1",
     "undici": "catalog:",

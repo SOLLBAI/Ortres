@@ -14,13 +14,10 @@
   },
   "dependencies": {
     "@ortres/contracts": "workspace:*",
-    "@ortres/provider-core": "workspace:*",
-    "@ortres/shared": "workspace:*",
     "@ortres/source-control-core": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {
-    "@effect/vitest": "catalog:",
     "@types/node": "catalog:",
     "vite-plus": "catalog:"
   }
