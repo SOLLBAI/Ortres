@@ -1,4 +1,4 @@
-use std::time::SystemTime;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use pretty_assertions::assert_eq;
 
@@ -150,32 +150,70 @@ fn removes_an_unfinished_copy_and_starts_again() {
 }
 
 #[test]
-fn does_not_copy_again_while_rust_owns_the_home() {
+fn copies_again_only_after_node_had_the_home() {
     let home = tempfile::tempdir().unwrap();
     let state = state_with_db(home.path());
     std::fs::write(state.join("settings.json"), "{}").unwrap();
-    let future = now_ms() + 10_000;
-    let first = copy_before_start(&state, "1.2.3", future)
-        .unwrap()
-        .expect("first copy");
-    let second = copy_before_start(&state, "1.2.3", future + 1).unwrap();
-    assert!(second.is_none());
+    let start = |now| copy_before_start(&state, "1.2.3", now).unwrap();
+    let first = start(1).expect("first copy");
+    // What the server itself writes while it runs.
+    std::fs::write(state.join("settings.json"), "{\"changed\":true}").unwrap();
+    let database = rusqlite::Connection::open(state.join(DATABASE)).unwrap();
+    database.execute_batch("CREATE TABLE later (id)").unwrap();
+    drop(database);
+    assert_eq!(start(2), None);
     assert_eq!(backups(&state).len(), 1);
 
-    // A newer state file means Node (or the user) wrote after Rust recorded its marker.
-    let mut marker: OwnerMarker =
-        serde_json::from_slice(&std::fs::read(state.join(MARKER_FILE)).unwrap()).unwrap();
-    marker.recorded_at = 0;
-    std::fs::write(
-        state.join(MARKER_FILE),
-        serde_json::to_vec(&marker).unwrap(),
-    )
-    .unwrap();
-    let third = copy_before_start(&state, "1.2.3", future + 2)
-        .unwrap()
-        .expect("second copy");
-    assert_ne!(third, first);
+    // As a Node server does.
+    std::fs::remove_file(state.join(MARKER_FILE)).unwrap();
+    assert_ne!(start(3).expect("second copy"), first);
+    assert_eq!(start(4), None);
     assert_eq!(backups(&state).len(), 2);
+}
+
+#[test]
+fn copies_a_database_of_an_older_version() {
+    let home = tempfile::tempdir().unwrap();
+    let state = state_with_db(home.path());
+    let database = rusqlite::Connection::open(state.join(DATABASE)).unwrap();
+    let newest = "DELETE FROM effect_sql_migrations
+        WHERE migration_id = (SELECT MAX(migration_id) FROM effect_sql_migrations)";
+    assert_eq!(database.execute(newest, []).unwrap(), 1);
+    drop(database);
+    let copy = copy_before_start(&state, "1.2.3", 1)
+        .unwrap()
+        .expect("copy");
+    assert!(copy.join(DATABASE).is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn copies_what_links_lead_to() {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    let home = tempfile::tempdir().unwrap();
+    let state = state_with_db(home.path());
+    let elsewhere = home.path().join("dotfiles");
+    std::fs::create_dir(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join("dark.json"), "dark").unwrap();
+    std::fs::write(elsewhere.join("settings.json"), "mine").unwrap();
+    let private = std::fs::Permissions::from_mode(0o600);
+    std::fs::set_permissions(elsewhere.join("settings.json"), private).unwrap();
+    symlink(&elsewhere, elsewhere.join("around")).unwrap();
+    symlink(&elsewhere, state.join("themes")).unwrap();
+    symlink(elsewhere.join("settings.json"), state.join("settings.json")).unwrap();
+    symlink(home.path().join("gone"), state.join("keybindings.json")).unwrap();
+
+    let copy = copy_before_start(&state, "1.2.3", 1)
+        .unwrap()
+        .expect("copy");
+    let theme = std::fs::read_to_string(copy.join("themes").join("dark.json")).unwrap();
+    assert_eq!(theme, "dark");
+    assert!(!copy.join("themes").join("around").exists());
+    assert!(!copy.join("keybindings.json").exists());
+    let settings = std::fs::symlink_metadata(copy.join("settings.json")).unwrap();
+    assert!(settings.is_file());
+    assert_eq!(settings.permissions().mode() & 0o777, 0o600);
 }
 
 #[test]

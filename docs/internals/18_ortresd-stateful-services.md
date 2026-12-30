@@ -66,9 +66,9 @@ copy beside the database under `userdata/without-node-backups/first-start-<time>
 not copy `attachments/`, caches or logs; `copy.json` in the copy records the version, time, what was
 copied and what was not. Files keep the permissions of their originals, the copy only gets its final
 name after it is complete, and an unfinished copy is removed and made again on the next start. The
-`userdata/server-owner-kind.json` marker records that Rust owns the home; a start makes a new copy
-only when the marker is missing or not Rust's, or when one of the copied paths changed after the
-marker's time. Free space for the whole copy is checked first (also before the database backup of
+`userdata/server-owner-kind.json` marker records that Rust owns the home, and a start with it makes
+no copy. A Node server removes the marker, so the next start without Node copies again; releases
+from before that rule leave it. Free space for the whole copy is checked first (also before the database backup of
 `orchestrator_runtime/takeover.rs`); a start without enough space refuses and changes nothing.
 
 ## What has moved

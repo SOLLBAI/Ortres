@@ -187,8 +187,7 @@
       "worktreePath": null,
       "createdBy": "user",
       "creationSource": "web",
-      "agentProfileId": null,
-      "createdAt": "2026-01-01T00:00:00.000Z"
+      "agentProfileId": null
     },
     "taken": {
       "type": "thread.create",

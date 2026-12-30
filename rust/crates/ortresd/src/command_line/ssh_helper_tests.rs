@@ -112,10 +112,14 @@ fn reads_the_port_as_node_does() {
 fn passes_a_port_that_is_taken() {
     let folder = tempfile::tempdir().unwrap();
     let port_file = folder.path().join("port");
-    let taken = TcpListener::bind(loopback(0)).unwrap();
+    // Below the ports that a system gives out by itself: Windows gives those in turn, so other
+    // tests would take the ones after it.
+    let taken = (21_000..22_000)
+        .find_map(|port| TcpListener::bind(loopback(port)).ok())
+        .unwrap();
     let port = i64::from(taken.local_addr().unwrap().port());
     assert_eq!(pick_port(&port_file, port, 1), None);
-    // Another test can take a port after it, so any of them will do.
+    // Any of those after it will do.
     let picked = pick_port(&port_file, port, 20).unwrap();
     assert_ne!(picked, port.to_string());
 

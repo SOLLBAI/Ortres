@@ -53,6 +53,22 @@ const forgetCurrentBackup = Effect.gen(function* () {
   ),
 );
 
+/** An `ortresd --without-node` copies the home before it takes one over that Node has used since. */
+const HOME_OWNER_FILE = "server-owner-kind.json";
+const forgetHomeOwner = Effect.gen(function* () {
+  const { dbPath } = yield* ServerConfig.ServerConfig;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fs.remove(path.join(path.dirname(dbPath), HOME_OWNER_FILE), { force: true });
+}).pipe(
+  Effect.catch((cause) =>
+    Effect.logWarning(
+      "Could not record that Node uses this home, so a later server without Node may not copy it first",
+      { cause },
+    ),
+  ),
+);
+
 const keepThreadsHere = (reason: string) =>
   Effect.logWarning(
     `ORTRES_RUST_ORCHESTRATOR has no effect, so this server runs the threads: ${reason}`,
@@ -188,6 +204,7 @@ export const layerOwner = <E, R>(
 ) =>
   Layer.unwrap(
     Effect.gen(function* () {
+      yield* forgetHomeOwner;
       if (!(yield* enabled)) return Layer.effectDiscard(forgetCurrentBackup);
       if (Option.isNone(yield* OrtresdInternal.OrtresdInternalConfig)) {
         return Layer.effectDiscard(keepThreadsHere("ortresd did not start this server"));

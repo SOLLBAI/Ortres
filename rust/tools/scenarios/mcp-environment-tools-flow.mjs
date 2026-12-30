@@ -145,10 +145,10 @@ export const mcpEnvironmentToolsFlow = {
       const unreadable = { themeId: "mine", theme: { ...THEME, canvas: "red" } };
       await tool("theme.set.unreadable", SET, unreadable, NODE);
 
-      // Device access is off, which each says. Node words the failure of the one that answers an image.
+      // Device access is off, which each says.
       await tool("device.list", "device_list", {});
       await tool("device.open", "device_open", { platform: "ios" });
-      await tool("device.screenshot", "device_screenshot", {}, NODE);
+      await tool("device.screenshot", "device_screenshot", {});
       await tool("device.close", "device_close", {});
 
       for (const access of ["full-access", "read-only"]) {

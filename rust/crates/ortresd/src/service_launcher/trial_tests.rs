@@ -617,7 +617,7 @@ async fn takes_over_the_state_of_an_older_launcher() {
     assert_eq!(state.update, Some(ServiceUpdateRecord::Pending(pending)));
 }
 
-/// Node's launchers from before protocol 4 keep the number that they wrote, and so does this one.
+/// A launcher from before protocol 4 wrote it. This one goes on with it, as Node's does.
 #[tokio::test]
 async fn goes_on_with_a_state_of_protocol_3() {
     for (says, active_version, status) in [(Some(ID), NEW, "committed"), (None, OLD, "rolled-back")]
@@ -646,7 +646,8 @@ async fn goes_on_with_a_state_of_protocol_3() {
         );
         let state = std::fs::read_to_string(home.state_path()).unwrap();
         let state: Value = serde_json::from_str(&state).unwrap();
-        assert_eq!(state["protocol"], 3);
+        // Node writes its own protocol too when it saves a state of the older one.
+        assert_eq!(state["protocol"], SERVICE_LAUNCHER_PROTOCOL);
     }
 }
 

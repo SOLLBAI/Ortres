@@ -173,6 +173,11 @@ pub struct PullRequestActor {
     pub avatar_url: Option<String>,
 }
 
+/// TS `text || null`: Forgejo sends "" for what is not set.
+fn non_empty(text: Option<&str>) -> Option<String> {
+    text.filter(|text| !text.is_empty()).map(str::to_owned)
+}
+
 pub fn forgejo_actor(user: Option<&ForgejoUser>) -> Option<PullRequestActor> {
     let user = user?;
     if user.login.is_empty() {
@@ -265,26 +270,15 @@ pub fn forgejo_change_request(pr: &ForgejoPullRequest) -> ProviderChangeRequest 
         .iter()
         .map(|u| u.login.clone())
         .collect();
-    // Actually fix description mapping per TS: description || null means empty string -> null, so need to check
     let labels: Vec<ForgejoLabelMapped> = pr
         .labels
         .as_deref()
         .unwrap_or(&[])
         .iter()
-        .map(|label| {
-            let desc = label.description.as_deref().and_then(|d| {
-                let trimmed = d.trim();
-                if trimmed.is_empty() {
-                    None
-                } else {
-                    Some(trimmed.to_string())
-                }
-            });
-            ForgejoLabelMapped {
-                name: label.name.clone(),
-                color: label.color.clone(),
-                description: desc,
-            }
+        .map(|label| ForgejoLabelMapped {
+            name: label.name.clone(),
+            color: label.color.clone(),
+            description: non_empty(label.description.as_deref()),
         })
         .collect();
 
@@ -343,7 +337,7 @@ pub fn forgejo_comment(comment: &ForgejoComment) -> PullRequestComment {
         body: comment.body.clone(),
         created_at,
         edited_at,
-        url: comment.html_url.clone(),
+        url: non_empty(comment.html_url.as_deref()),
         path: None,
         review_state: None,
     }
@@ -366,7 +360,7 @@ pub fn forgejo_review(review: &ForgejoReview) -> PullRequestComment {
         body: review.body.clone(),
         created_at: to_iso_utc(&review.submitted_at),
         edited_at: None,
-        url: review.html_url.clone(),
+        url: non_empty(review.html_url.as_deref()),
         path: None,
         review_state: Some(review_state),
     }
@@ -451,41 +445,16 @@ pub fn forgejo_check_status(state: &str) -> String {
     }
 }
 
-#[allow(clippy::redundant_closure, clippy::format_push_string)]
 pub fn forgejo_checks(statuses: &[ForgejoStatus], pull_request_url: &str) -> Vec<PullRequestCheck> {
+    let base = reqwest::Url::parse(pull_request_url).ok();
     let entries: Vec<_> = statuses
         .iter()
         .map(|status| {
-            let url = status.target_url.as_deref().map(|target| {
-                // URL.parse(target_url, pullRequestUrl)?.href ?? null
-                // TS uses URL.parse with base - we simplify: if absolute (contains ://) or starts with /, resolve via string concat without url crate
-                // For absolute URLs, keep as is if parsable as http/https
-                if target.starts_with("http://") || target.starts_with("https://") {
-                    target.to_string()
-                } else if target.starts_with('/') {
-                    // Resolve against pull_request_url origin
-                    if let Some(scheme_end) = pull_request_url.find("://") {
-                        let after_scheme = &pull_request_url[scheme_end + 3..];
-                        let host_end = after_scheme.find('/').unwrap_or(after_scheme.len());
-                        let origin =
-                            format!("{}{}", &pull_request_url[..scheme_end + 3 + host_end], "");
-                        format!("{origin}{target}")
-                    } else {
-                        target.to_string()
-                    }
-                } else {
-                    // Try absolute parse fallback: if contains :// keep else None for relative without leading /
-                    if target.contains("://") {
-                        target.to_string()
-                    } else {
-                        // Resolve relative against pull_request_url directory
-                        target.to_string()
-                    }
-                }
-            });
+            let url = non_empty(status.target_url.as_deref())
+                .and_then(|target| Some(base.as_ref()?.join(&target).ok()?.to_string()));
             (
-                status.context.clone(),
-                status.description.clone(),
+                non_empty(Some(status.context.as_str())).unwrap_or_else(|| "check".to_string()),
+                non_empty(status.description.as_deref()),
                 url,
                 forgejo_check_status(&status.status),
                 status.updated_at.clone(),

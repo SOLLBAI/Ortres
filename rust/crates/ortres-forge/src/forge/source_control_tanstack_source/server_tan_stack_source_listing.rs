@@ -2,7 +2,7 @@
 //! Port of `packages/source-control-tanstack-source/src/server/tanStackSourceListing.ts`.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::future::Future;
 
 /// A row of a Source listing, which comes newest first by creation within one state.
@@ -14,11 +14,27 @@ pub struct ListedRow {
 
 const FIRST_PAGE: &str = "";
 
+/// The page of each state, in the order that a cursor writes them.
+type StatePages = Vec<(String, Option<String>)>;
+
+fn page_of<'a>(pages: &'a [(String, Option<String>)], state: &str) -> Option<&'a Option<String>> {
+    let found = pages.iter().find(|(named, _)| named == state);
+    found.map(|(_, page)| page)
+}
+
+/// As a JavaScript object takes a key: one that it has keeps its place.
+fn set_page(pages: &mut StatePages, state: &str, page: Option<String>) {
+    match pages.iter_mut().find(|(named, _)| named == state) {
+        Some((_, held)) => *held = page,
+        None => pages.push((state.to_owned(), page)),
+    }
+}
+
 /// Where a listing carries on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListCursor {
     pub after: Option<ListedRow>,
-    pub pages: BTreeMap<String, Option<String>>,
+    pub pages: StatePages,
 }
 
 const BASE64URL_ALPHABET: &[u8; 64] =
@@ -142,7 +158,7 @@ pub fn decode_cursor(raw: &str) -> Option<ListCursor> {
     if head != "_" && position.is_none() {
         return None;
     }
-    let mut pages = BTreeMap::new();
+    let mut pages = StatePages::new();
     for entry in segments {
         let (state, value) = entry.split_once(':')?;
         if state.is_empty() || !state.bytes().all(|byte| byte.is_ascii_lowercase()) {
@@ -162,7 +178,7 @@ pub fn decode_cursor(raw: &str) -> Option<ListCursor> {
             }
             Some(base64url_decode(token)?)
         };
-        pages.insert(state.to_owned(), page);
+        set_page(&mut pages, state, page);
     }
     let after = if head == "_" { None } else { position };
     Some(ListCursor { after, pages })
@@ -255,13 +271,12 @@ where
         .filter(|state| {
             resumed
                 .as_ref()
-                .is_none_or(|cursor| cursor.pages.get(**state).is_none_or(|page| page.is_some()))
+                .is_none_or(|cursor| page_of(&cursor.pages, state).is_none_or(Option::is_some))
         })
         .map(|state| {
             let page = resumed
                 .as_ref()
-                .and_then(|cursor| cursor.pages.get(*state))
-                .and_then(|page| page.clone())
+                .and_then(|cursor| page_of(&cursor.pages, state)?.clone())
                 .unwrap_or_default();
             read_state(state, page, after.as_ref(), limit, max_pages, &read_page)
         });
@@ -314,7 +329,7 @@ where
         .checked_sub(1)
         .and_then(|index| merged.get(index))
         .map(|row| row.listed());
-    let mut pages: BTreeMap<String, Option<String>> = resumed
+    let mut pages: StatePages = resumed
         .as_ref()
         .map(|cursor| cursor.pages.clone())
         .unwrap_or_default();
@@ -323,15 +338,13 @@ where
             .rows
             .iter()
             .find(|(row, _)| last.as_ref().is_none_or(|last| newer(last, &row.listed())));
-        pages.insert(
-            read.state.clone(),
-            match pending {
-                Some((_, page)) => Some(page.clone()),
-                None => read.next.clone(),
-            },
-        );
+        let page = match pending {
+            Some((_, page)) => Some(page.clone()),
+            None => read.next.clone(),
+        };
+        set_page(&mut pages, &read.state, page);
     }
-    let more = pages.values().any(Option::is_some) || consumed < merged.len();
+    let more = pages.iter().any(|(_, page)| page.is_some()) || consumed < merged.len();
     let next = more.then(|| {
         encode_cursor(&ListCursor {
             after: last.or(after),
@@ -461,9 +474,10 @@ mod tests {
                         || matches!(character, '_' | '.' | ':' | '~' | '+' | '-')
                 })
         };
-        let mut closed_pages = BTreeMap::new();
-        closed_pages.insert("open".to_owned(), Some("2047".to_owned()));
-        closed_pages.insert("closed".to_owned(), None);
+        let closed_pages = vec![
+            ("open".to_owned(), Some("2047".to_owned())),
+            ("closed".to_owned(), None),
+        ];
         let first = ListCursor {
             after: Some(ListedRow {
                 created_at: 1795239489187,
@@ -471,9 +485,10 @@ mod tests {
             }),
             pages: closed_pages,
         };
-        let mut pages = BTreeMap::new();
-        pages.insert("open".to_owned(), Some(String::new()));
-        pages.insert("closed".to_owned(), Some("a/b=c?".to_owned()));
+        let pages = vec![
+            ("open".to_owned(), Some(String::new())),
+            ("closed".to_owned(), Some("a/b=c?".to_owned())),
+        ];
         let second = ListCursor { after: None, pages };
         for cursor in [first, second] {
             let written = encode_cursor(&cursor);

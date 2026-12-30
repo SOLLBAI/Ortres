@@ -290,10 +290,16 @@ async fn removes_the_home_and_the_desktop_app_with_all() {
     let plan = install.plan_all().await.unwrap();
     let complete = plan.complete.as_ref().unwrap();
     assert_eq!(complete.base_dir.as_ref(), Some(&install.home.base_dir));
-    assert_eq!(complete.desktop_shims, [shim.clone()]);
+    assert_eq!(complete.desktop_shims, std::slice::from_ref(&shim));
     let user = Path::new(&install.host.home_directory);
     let expected = [PROFILE, CACHE].map(|path| user.join(path));
-    assert_eq!(complete.others, expected);
+    // On Windows the folder of the install itself is one of them.
+    let own = user.join("AppData").join("Local").join("Ortres");
+    let others = complete.others.iter().filter(|other| **other != own);
+    assert_eq!(
+        others.collect::<Vec<_>>(),
+        expected.iter().collect::<Vec<_>>()
+    );
     let text = plan.text(&install.home);
     let data = format!(
         "  all Ortres data, settings, and versions under {}\n",

@@ -130,6 +130,9 @@ export function closeWorld({ folder, user, identity = false } = {}) {
     GIT_CONFIG_GLOBAL: gitConfig,
     GIT_ALLOW_PROTOCOL: "file",
     GIT_TERMINAL_PROMPT: "0",
+    // A server looks up the newest version of its agents with `npm view`, and npm its own.
+    npm_config_offline: "true",
+    npm_config_update_notifier: "false",
     SCENARIO_REFUSED: refused,
   });
   delete env.HOMEDRIVE;

@@ -200,7 +200,9 @@ fn own_difference(
     let line = &operation.line;
     let own = line["result"].get("events").unwrap_or(&line["result"]);
     let events = own.as_array().map_or(&[][..], Vec::as_slice);
-    difference("error", line.get("error"), outcome.as_ref().err())
+    // Beside a result, `error` is what the operation was given and not what it ended with.
+    let error = line.get("error").filter(|_| line.get("result").is_none());
+    difference("error", error, outcome.as_ref().err())
         .or_else(|| difference("result", line.get("result"), outcome.as_ref().ok()))
         .or_else(|| own_rows_difference(node, rust, events, sent_command_id(line)))
 }

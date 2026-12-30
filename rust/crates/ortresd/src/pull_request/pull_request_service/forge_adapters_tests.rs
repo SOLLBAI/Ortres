@@ -86,7 +86,9 @@ fn asked(input: &SourceControlProcessInput) -> Value {
         asked["stdin"] = parsed(&json!(stdin));
     }
     if let Some(env) = &input.env {
-        asked["env"] = json!(env);
+        // Node unsets a variable with `undefined`, which the recording could not write.
+        let set: HashMap<_, _> = env.iter().filter(|(_, value)| value.is_some()).collect();
+        asked["env"] = json!(set);
     }
     if let Some(bytes) = input.max_output_bytes {
         asked["maxOutputBytes"] = json!(bytes);
@@ -272,8 +274,17 @@ fn web(replay: &Shared) -> HttpClient {
             headers: reply.headers,
             body: futures::stream::iter([Ok(reply.body.into_bytes())]).boxed(),
         });
-        Box::pin(std::future::ready(reply))
+        Box::pin(async move {
+            // As on a network, the requests beside this one are sent before its reply arrives.
+            tokio::task::yield_now().await;
+            reply
+        })
     })
+}
+
+/// The address as the recorder's `URL` writes it, with the `/` of an empty path.
+fn written(url: &str) -> String {
+    reqwest::Url::parse(url).unwrap().to_string()
 }
 
 fn origin_web(replay: &Shared) -> OriginHttpClient {
@@ -291,7 +302,7 @@ fn origin_web(replay: &Shared) -> OriginHttpClient {
             &replay,
             json!({
                 "method": request.method,
-                "url": request.url,
+                "url": written(&request.url),
                 "headers": headers,
                 "body": request.body.unwrap_or(json!("")),
             }),
@@ -460,6 +471,24 @@ fn without_null(mut value: Value) -> Value {
     value
 }
 
+/// What the service always sends to list, where the recorder left it out of the input.
+fn asked_by_the_service(method: &str, input: &Value) -> Value {
+    let mut input = input.clone();
+    if method == "listChangeRequests" {
+        let always = json!({ "state": "open", "involvement": "all", "viewer": "ada", "limit": 20 });
+        for (key, value) in always.as_object().unwrap() {
+            if input.get(key).is_none() {
+                input[key] = value.clone();
+            }
+        }
+        if let Some(cursor) = input.get_mut("cursor").and_then(Value::as_object_mut) {
+            let before = cursor.entry("updatedBefore");
+            before.or_insert_with(|| json!("2026-07-01T10:00:00.000Z"));
+        }
+    }
+    input
+}
+
 async fn ask(adapter: &Arc<dyn PullRequestProviderApi>, method: &str, input: &Value) -> Value {
     if method == FORGET {
         let forgotten = adapter.forget_change_request_reads(Some(input.clone()));
@@ -468,7 +497,8 @@ async fn ask(adapter: &Arc<dyn PullRequestProviderApi>, method: &str, input: &Va
     }
     let methods = ProviderMethod::ALL.iter();
     let named = methods.copied().find(|named| named.name() == method);
-    match adapter.call(named.expect("a method"), input.clone()).await {
+    let input = asked_by_the_service(method, input);
+    match adapter.call(named.expect("a method"), input).await {
         Ok(answer) => json!({ "answer": read(method, &answer) }),
         Err(error) => json!({ "error": without_null(json!({
             "provider": error.provider,

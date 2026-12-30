@@ -136,8 +136,8 @@ async fn names_a_short_search_and_a_wrong_theme_canvas_as_node_does() {
 async fn asks_for_what_a_kind_requires() {
     let schema = schema_of("schedule_task").await;
     let mut arguments = json!({ "schedule": { "type": "interval" } });
-    let required = schema["required"].as_array().unwrap();
-    for name in required.iter().filter_map(Value::as_str) {
+    let required = schema["required"].as_array();
+    for name in required.into_iter().flatten().filter_map(Value::as_str) {
         if name != "schedule" {
             arguments[name] = json!("x");
         }
@@ -261,6 +261,31 @@ fn a_valid_request_with_a_fractional_id_is_answered() {
         "{\"jsonrpc\":\"2.0\",\"id\":1.5,\"result\":{}}\n"
     );
     assert!(refusal.protocol_version);
+}
+
+#[test]
+fn a_notification_gets_no_answer() {
+    for body in [
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1.5}}"#,
+    ] {
+        let refusal = body_refusal(Some(PROTOCOL_VERSION), body.as_bytes());
+        assert_eq!(refusal.status, StatusCode::ACCEPTED, "{body}");
+        assert_eq!(refusal.body, "", "{body}");
+        assert!(refusal.protocol_version, "{body}");
+    }
+}
+
+#[test]
+fn a_request_it_cannot_answer_here_is_not_told_that_its_parameters_are_wrong() {
+    let body = br#"{"jsonrpc":"2.0","id":1.5,"method":"tools/list"}"#;
+    let refusal = body_refusal(Some(PROTOCOL_VERSION), body);
+    assert_eq!(refusal.status, StatusCode::BAD_REQUEST);
+    assert!(
+        refusal.body.contains("cannot read this MCP request"),
+        "{}",
+        refusal.body
+    );
 }
 
 #[test]

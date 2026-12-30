@@ -219,6 +219,17 @@ fn starts_from_what_is_there() {
     }
 }
 
+/// Name, service, environment file, option, what is asked of the service, the file after, access.
+type Case<'a> = (
+    &'a str,
+    BootServiceStatus,
+    &'a str,
+    &'a str,
+    &'a [&'a str],
+    &'a str,
+    &'a str,
+);
+
 #[tokio::test]
 async fn keeps_the_service_and_its_settings_together() {
     let newer = BootServiceStatus {
@@ -231,7 +242,7 @@ async fn keeps_the_service_and_its_settings_together() {
         ..missing()
     };
     let (closed, open) = ("ORTRES_LAN=false\n", "ORTRES_LAN=true\n");
-    let cases: [(&str, BootServiceStatus, &str, &str, &[&str], &str, &str); 8] = [
+    let cases: [Case; 8] = [
         (
             "nothing changed",
             status(),

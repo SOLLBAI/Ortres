@@ -93,7 +93,13 @@ export function commandsOf(server, repoRoot, { home = server.home } = {}) {
       child.once("error", reject);
       child.once("close", resolve);
     }).finally(() => clearTimeout(limit));
-    const plain = (text) => text.replaceAll("\r\n", "\n");
+    // Without Node a hint names this program with its option, where Node's says `t3`.
+    const own = [`${program} --without-node`, `"${program}" --without-node`];
+    const plain = (text) =>
+      own.reduce(
+        (said, command) => said.replaceAll(command, "t3"),
+        text.replaceAll("\r\n", "\n").replace(/^ {2}--(?:wizard|completions) .*\n/gmu, ""),
+      );
     return { code, stdout: plain(texts.stdout), stderr: plain(texts.stderr) };
   };
 

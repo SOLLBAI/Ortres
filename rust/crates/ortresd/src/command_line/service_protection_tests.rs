@@ -304,8 +304,6 @@ fn writes_and_removes_only_its_own_drop_ins() {
     run(&theo, Mode::Apply);
     run(&plan_of(1001, &[]), Mode::Apply);
     let score = std::fs::read_to_string(format!("/proc/{pid}/oom_score_adj")).unwrap();
-    target.kill().unwrap();
-    target.wait().unwrap();
     assert_eq!(score.trim(), "900");
     for drop_in in &theo.system {
         let written = std::fs::read_to_string(&drop_in.path).unwrap();
@@ -328,4 +326,6 @@ fn writes_and_removes_only_its_own_drop_ins() {
         ..theo
     };
     run(&own, Mode::Undo);
+    target.kill().unwrap();
+    target.wait().unwrap();
 }

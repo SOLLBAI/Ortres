@@ -140,7 +140,6 @@ pub const SCOPES: Kind = Kind::Choice(&[
     "relay:configure",
 ]);
 
-const COMPLETION_SHELLS: Kind = Kind::Choice(&["bash", "zsh", "fish", "powershell", "sh", "pwsh"]);
 const LOG_LEVELS: Kind = Kind::Choice(&[
     "all", "trace", "debug", "info", "warn", "warning", "error", "fatal", "none",
 ]);
@@ -765,8 +764,8 @@ pub static ROOT: Command = Command {
     )
 };
 
-/// Allowed anywhere.
-pub static GLOBAL_FLAGS: [Flag; 5] = [
+/// Allowed anywhere. `--wizard` and `--completions` are not here.
+pub static GLOBAL_FLAGS: [Flag; 3] = [
     Flag {
         alias: Some("h"),
         ..flag("help", Kind::Boolean, "Show help information")
@@ -775,12 +774,6 @@ pub static GLOBAL_FLAGS: [Flag; 5] = [
         alias: Some("v"),
         ..flag("version", Kind::Boolean, "Show version information")
     },
-    flag("wizard", Kind::Boolean, "Start wizard mode for a command"),
-    flag(
-        "completions",
-        COMPLETION_SHELLS,
-        "Print shell completion script",
-    ),
     flag("log-level", LOG_LEVELS, "Sets the minimum log level"),
 ];
 

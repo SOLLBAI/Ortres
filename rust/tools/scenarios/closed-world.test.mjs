@@ -73,6 +73,15 @@ NodeTest.test("a program that takes the proxy is reported as well", async () => 
   NodeAssert.deepEqual(takeRefused(), ["a host behind the closed proxy:9"]);
 });
 
+NodeTest.test("npm does not try to reach its registry", async () => {
+  const { stdout, stderr } = NodeChildProcess.spawnSync("npm view ortres version", {
+    encoding: "utf8",
+    shell: true,
+  });
+  NodeAssert.match(`${stdout}${stderr}`, /ENOTCACHED/);
+  NodeAssert.deepEqual(takeRefused(), []);
+});
+
 NodeTest.test("a flow that replaces NODE_OPTIONS and PATH stays closed", async () => {
   const own = NodePath.join(world.root, "own");
   const pathKey = Object.keys(process.env).find((key) => key.toUpperCase() === "PATH");

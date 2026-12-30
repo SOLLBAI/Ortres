@@ -278,7 +278,7 @@ struct Launcher {
 
 enum Next {
     /// Of this version.
-    Server(String, Child),
+    Server(String, Box<Child>),
     Asked,
     Owned,
 }
@@ -366,7 +366,7 @@ impl Launcher {
                 return Ok(());
             }
             let (version, mut child) = match self.next_server().await? {
-                Next::Server(version, child) => (version, child),
+                Next::Server(version, child) => (version, *child),
                 Next::Asked => return Ok(()),
                 Next::Owned => {
                     if !self.wait_for_home().await {
@@ -508,14 +508,14 @@ impl Launcher {
                 }
                 self.forget_awaited_restart(&version);
                 let child = self.spawn(&version, None)?;
-                return Ok(Next::Server(version, child));
+                return Ok(Next::Server(version, Box::new(child)));
             };
             self.forget_awaited_restart(&update.target_version);
             let base_dir = self.base_dir.clone();
             let options = self.selection_options().await;
             match trial::go_on(self, &base_dir, &state, update, options).await? {
                 Outcome::Committed(child) => {
-                    return Ok(Next::Server(update.target_version.clone(), child));
+                    return Ok(Next::Server(update.target_version.clone(), Box::new(child)));
                 }
                 Outcome::Returned => {}
                 Outcome::Owned => return Ok(Next::Owned),

@@ -31,6 +31,10 @@ jobs:
     name: Rust ${{ matrix.part }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    env:
+      # Line numbers of a backtrace are not worth the memory; a failed test names its own line.
+      CARGO_PROFILE_DEV_DEBUG: ${{ matrix.part == 'ortresd' && 'none' || 'line-tables-only' }}
+      CARGO_BUILD_JOBS: ${{ matrix.part == 'ortresd' && '2' || '4' }}
     strategy:
       fail-fast: false
       matrix:
@@ -111,6 +115,17 @@ jobs:
         if: ${{ matrix.lint }}
         working-directory: rust
         run: cargo clippy --locked --workspace --all-targets --keep-going --exclude ortres-types -- -D warnings
+
+      # The unit tests of ortresd are one program, and compiling it takes about all the memory of the
+      # Linux runner, which GitHub then shuts down without a word. As in rust-branch-check.yml.
+      - name: Add swap space
+        if: ${{ matrix.part == 'ortresd' && runner.os == 'Linux' }}
+        run: |
+          sudo dd if=/dev/zero of=/mnt/more.swap bs=1M count=10240 status=none
+          sudo chmod 600 /mnt/more.swap
+          sudo mkswap /mnt/more.swap
+          sudo swapon /mnt/more.swap
+          free -m
 
       # Without this step Cargo builds ortresd and its unit tests at once, which
       # takes 14 GB. The Linux runner has 16 GB and was shut down.

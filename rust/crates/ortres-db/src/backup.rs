@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{Connection, OpenFlags};
 
-use crate::{Database, OpenError};
+use crate::{OpenError, connect};
 
 /// The copy in progress. One name, so that what a crash left is found and replaced.
 const UNFINISHED: &str = "unfinished.sqlite";
@@ -39,12 +39,30 @@ pub fn back_up(
     folder: &Path,
     name: &str,
 ) -> Result<PathBuf, BackupError> {
+    back_up_checked(source, Some(expected_head), folder, name)
+}
+
+/// [`back_up`] of a database of any version, such as one that is upgraded next.
+pub fn back_up_any_version(
+    source: &Path,
+    folder: &Path,
+    name: &str,
+) -> Result<PathBuf, BackupError> {
+    back_up_checked(source, None, folder, name)
+}
+
+fn back_up_checked(
+    source: &Path,
+    expected_head: Option<i64>,
+    folder: &Path,
+    name: &str,
+) -> Result<PathBuf, BackupError> {
     let finished = folder.join(name);
     if finished.try_exists()? {
         return Err(BackupError::Exists(finished));
     }
     // Before the folder, which must not appear when there is nothing to copy.
-    let database = Database::open(source, expected_head)?;
+    let database = connect(source, expected_head, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     fs::create_dir_all(folder)?;
     let unfinished = folder.join(UNFINISHED);
     remove_copy(&unfinished)?;
@@ -86,17 +104,15 @@ pub fn copy_pages(source: &Connection, source_path: &Path, to: &Path) -> Result<
 }
 
 fn copy(
-    database: &Database,
+    database: &Connection,
     source: &Path,
-    expected_head: i64,
+    expected_head: Option<i64>,
     to: &Path,
 ) -> Result<(), BackupError> {
-    copy_pages(database.connection(), source, to)?;
+    copy_pages(database, source, to)?;
     // Opened again, so that the check reads the file and not the pages just written.
-    let copy = Database::open(to, expected_head)?;
-    let verdict: String = copy
-        .connection()
-        .query_row("PRAGMA integrity_check(1)", [], |row| row.get(0))?;
+    let copy = connect(to, expected_head, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let verdict: String = copy.query_row("PRAGMA integrity_check(1)", [], |row| row.get(0))?;
     if verdict != "ok" {
         return Err(BackupError::Damaged(verdict));
     }
@@ -138,6 +154,7 @@ fn sync_folder(_: &Path) -> io::Result<()> {
 #[allow(clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use crate::Database;
 
     const HEAD: i64 = 7;
 
@@ -192,6 +209,19 @@ mod tests {
         assert_eq!(files(&folder), ["one.sqlite"]);
         node.execute("INSERT INTO messages VALUES ('later')", [])
             .expect("the source stays writable");
+        assert_eq!(rows(&copy).len(), 2);
+    }
+
+    #[test]
+    fn copies_a_database_of_another_version_only_when_asked() {
+        let dir = tempfile::tempdir().expect("dir");
+        let (path, _node) = database(dir.path());
+        let folder = dir.path().join("backups");
+        assert!(matches!(
+            back_up(&path, HEAD + 1, &folder, "one.sqlite"),
+            Err(BackupError::Open(OpenError::MigrationHead { .. }))
+        ));
+        let copy = back_up_any_version(&path, &folder, "one.sqlite").expect("backup");
         assert_eq!(rows(&copy).len(), 2);
     }
 

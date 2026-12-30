@@ -440,6 +440,30 @@ pub fn request_answer(body: &[u8]) -> Result<&'static str, (i32, String)> {
     Err(refusal.unwrap_or_else(|| (INVALID_PARAMS, "Invalid method parameters".to_owned())))
 }
 
+/// Whether [`request_answer`] says of a request with this method what Node says.
+fn is_answered(method: &str) -> bool {
+    matches!(
+        method,
+        "ping"
+            | "logging/setLevel"
+            | "resources/read"
+            | "resources/subscribe"
+            | "resources/unsubscribe"
+            | "resources/directory/read"
+            | "prompts/get"
+            | "skills/get"
+            | "skills/list"
+    )
+}
+
+fn accepted(protocol_version: bool) -> BodyRefusal {
+    BodyRefusal {
+        status: StatusCode::ACCEPTED,
+        body: String::new(),
+        protocol_version,
+    }
+}
+
 /// The HTTP status, body and whether Node's version header goes with it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct BodyRefusal {
@@ -558,16 +582,17 @@ pub fn body_refusal(version: Option<&str>, body: &[u8]) -> BodyRefusal {
             return invalid_initialize(echo);
         }
         if id.is_none() {
-            return BodyRefusal {
-                status: StatusCode::ACCEPTED,
-                body: String::new(),
-                protocol_version: false,
-            };
+            return accepted(false);
         }
     }
-    let is_request = json_rpc && (id.is_none() || named) && method.is_some();
-    if is_request {
-        return answered_request(echo, request_answer(body));
+    if json_rpc && let Some(method) = method {
+        // Nothing may answer a notification.
+        if id.is_none() {
+            return accepted(true);
+        }
+        if named && is_answered(method) {
+            return answered_request(echo, request_answer(body));
+        }
     }
     let message = format!(
         "This server cannot read this MCP request. Send one uncompressed JSON-RPC message per request, for protocol version {PROTOCOL_VERSION}."
