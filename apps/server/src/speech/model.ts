@@ -1,5 +1,5 @@
 import type { EnvironmentSpeechModel } from "@ortres/contracts";
-import catalog from "./catalog.json" with { type: "json" };
+import catalog from "../../../../rust/crates/ortresd/src/speech/catalog.json" with { type: "json" };
 
 export type SpeechModel = {
   readonly id: string;

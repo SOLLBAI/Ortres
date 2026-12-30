@@ -19,7 +19,7 @@ const sourceManifest = Schema.decodeSync(
 if (sourceManifest.version !== manifest.devDependencies["@handy-computer/models"]) {
   throw new Error("Install the exact pinned @handy-computer/models version before generating.");
 }
-const target = new URL("../src/speech/catalog.json", import.meta.url);
+const target = new URL("../../../rust/crates/ortresd/src/speech/catalog.json", import.meta.url);
 const expected = await renderSpeechCatalog(
   catalog.data,
   sourceManifest.version,

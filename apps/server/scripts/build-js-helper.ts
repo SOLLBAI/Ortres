@@ -1,17 +1,19 @@
 #!/usr/bin/env node
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off -- a build step without Effect services.
-// Builds what an ortresd without Node starts for Cursor and Muse Code, into the folder of ortresd:
+// Builds what an ortresd without Node starts for Cursor, Muse Code and speech, into the folder of ortresd:
 //
-//   node apps/server/scripts/build-js-helper.ts --out <folder> [--sdk-platform win32-x64]
+//   node apps/server/scripts/build-js-helper.ts --out <folder> [--sdk-platform win32-x64] [--speech-platform win32-x64]
 //
 // `--sdk-platform` also copies the Cursor SDK's programs for that platform, for a package that has
-// them nowhere above the folder.
+// them nowhere above the folder. `--speech-platform` copies the engine for speech.
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
 import { Rolldown } from "vite-plus/pack";
+
+import { copySpeechEngine } from "../../../scripts/lib/speech-engine.ts";
 
 const JS_HELPER_FILE = "ortres-js-helper.mjs";
 
@@ -105,20 +107,35 @@ async function copyCursorSdk(outDir: string, platform: string | undefined): Prom
 export async function buildJsHelper(input: {
   readonly outDir: string;
   readonly sdkPlatform?: string | undefined;
+  readonly speechPlatform?: string | undefined;
 }): Promise<string> {
   const { outDir } = input;
   NodeFS.mkdirSync(outDir, { recursive: true });
   NodeFS.rmSync(NodePath.join(outDir, "node_modules"), { recursive: true, force: true });
   await buildWorkers(outDir);
   await copyCursorSdk(outDir, input.sdkPlatform);
+  copySpeechEngine({
+    from: NodePath.join(SERVER_DIR, "package.json"),
+    modules: NodePath.join(outDir, "node_modules"),
+    platforms: input.speechPlatform === undefined ? [] : [input.speechPlatform],
+  });
   return NodePath.join(outDir, JS_HELPER_FILE);
 }
 
 if (import.meta.main) {
   const { values } = NodeUtil.parseArgs({
-    options: { out: { type: "string" }, "sdk-platform": { type: "string" } },
+    options: {
+      out: { type: "string" },
+      "sdk-platform": { type: "string" },
+      "speech-platform": { type: "string" },
+    },
   });
   if (!values.out) throw new Error("Name the folder with --out <folder>.");
   const outDir = NodePath.resolve(values.out);
-  console.log(`Wrote ${await buildJsHelper({ outDir, sdkPlatform: values["sdk-platform"] })}`);
+  const helper = await buildJsHelper({
+    outDir,
+    sdkPlatform: values["sdk-platform"],
+    speechPlatform: values["speech-platform"],
+  });
+  console.log(`Wrote ${helper}`);
 }
