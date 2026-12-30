@@ -41,8 +41,8 @@ pub(super) struct Decoded<T> {
     team: Teams,
 }
 
-/// `None` leaves the call to Node: another environment, an argument the tool does not declare or
-/// its schema refuses, or no threads here.
+/// The arguments without the environment id. `None` leaves the call to Node: another environment, or
+/// an argument the tool does not declare.
 pub(super) fn arguments_of(
     arguments: &serde_json::Map<String, Value>,
     scope: &McpInvocationScope,
@@ -63,6 +63,8 @@ pub(super) fn arguments_of(
         .then_some(arguments)
 }
 
+/// `None` leaves the call to Node: as [`arguments_of`], an argument the tool's schema refuses, or no
+/// threads here.
 pub(super) fn decoded<T>(
     call: &ToolCall,
     tool: &str,
@@ -110,6 +112,7 @@ pub(super) async fn checked_for<R: ThreadAccessReads + ?Sized>(
     }
 }
 
+/// [`checked_for`] over the threads that run here.
 pub(super) async fn checked<T>(
     call: &Decoded<T>,
     access: Access<'_>,
