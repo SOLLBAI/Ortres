@@ -30,6 +30,7 @@ import { getDefaultBuildArch } from "./lib/build-target-arch.ts";
 import { loadRepoEnv } from "./lib/public-config.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
+import { copySpeechEngine } from "./lib/speech-engine.ts";
 import { resolveTaggedSourceVersion } from "./lib/tagged-source-version.ts";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -2110,7 +2111,7 @@ export const stageOrtresd = Effect.fn("stageOrtresd")(function* (
   }
 });
 
-/** What ortresd starts for Cursor and Muse Code; it looks beside its own program. */
+/** What ortresd starts for Cursor, Muse Code and speech; it looks beside its own program. */
 const JS_HELPER_FILES = [
   "ortresd/ortres-js-helper.mjs",
   "ortresd/node_modules/@cursor/sdk/package.json",
@@ -3314,6 +3315,15 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     { label: "vp install --prod", verbose: options.verbose },
   );
   yield* stageKeyringNativeBinaries(stageAppDir, options.platform, options.arch);
+
+  const speechOs = { mac: "darwin", linux: "linux", win: "win32" }[options.platform];
+  copySpeechEngine({
+    from: path.join(repoRoot, "apps/server/package.json"),
+    modules: path.join(stageProdResourcesDir, "ortresd/node_modules"),
+    platforms: (options.arch === "universal" ? ["arm64", "x64"] : [options.arch]).map(
+      (arch) => `${speechOs}-${arch}`,
+    ),
+  });
 
   // electron-builder treats empty signing variables as enabled; scrub them before spawning.
   const buildEnv: NodeJS.ProcessEnv = {

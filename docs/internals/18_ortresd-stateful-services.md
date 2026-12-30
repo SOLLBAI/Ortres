@@ -41,10 +41,15 @@ that stamps them.
 Several services are mostly orchestration around programs that are not part of `ortresd`: the
 Node/npm device toolchain (`expo-device-hub`, `agent-device`), `cloudflared`, local inference
 engines, the resource-monitor binary, and the [JavaScript SDK helper](../../apps/server/src/jsHelper.ts)
-that runs Cursor and Muse with the user's own Node
+that runs Cursor, Muse and speech with the user's own Node
 ([js_helper.rs](../../rust/crates/ortresd/src/without_node/js_helper.rs)). Keep their pinned versions, checksums, install locks
 and timeouts. Any new outbound request is governed by
 [network-calls.md](../user/network-calls.md).
 
 The resource monitor and the preview browser talk to the desktop app over Electron's private pipe.
 A headless server reports desktop metrics and browser state as unavailable.
+
+No allowed Rust crate drives a browser the way the preview tools need, so `preview/devtools_browser`
+implements the required part of Playwright over CDP. Selectors, actionability checks and
+accessibility trees run Playwright's own page script, vendored unchanged: agents depend on its exact
+answers and error texts, and it only works with the matching version of the code that calls it.

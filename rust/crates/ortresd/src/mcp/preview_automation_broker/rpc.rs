@@ -1,5 +1,5 @@
 //! The one broker of this server, and `internal.previewAutomation.*`, with which Node reaches it
-//! (apps/server/src/ortresd/OrtresdPreviews.ts). The browser still runs in Node and connects as the
+//! (apps/server/src/ortresd/OrtresdPreviews.ts). Beside Node the browser runs there and connects as the
 //! broker's host. The tools that Node answers itself ask this broker too.
 
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};

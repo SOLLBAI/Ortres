@@ -10,6 +10,7 @@ use crate::auth::environment_auth::http_routes::tests::server;
 use crate::auth::environment_auth::{EnvironmentAuth, IssueBearerSessionInput};
 use crate::speech::cloud_speech::Inputs;
 use crate::speech::cloud_speech::tests::{Calls, memory_settings, upstream};
+use crate::speech::local_speech::tests as local;
 use crate::speech::request::tests::{default_options, encoded};
 use crate::texts_without_node::tests::{Asked, fake_providers, fake_settings, fake_writer};
 
@@ -66,6 +67,7 @@ impl Host {
         Self {
             voice: Voice {
                 cloud,
+                local: local::unsupported("no engine").speech,
                 settings,
                 writer,
             },
@@ -241,11 +243,15 @@ async fn every_endpoint_refuses_a_caller_without_a_session_or_a_scope() {
         let token = host.token(&needed).await;
         let got = host.ask(&token, method, path, kind, body()).await;
         assert!(!matches!(got.status, 401 | 403), "{path}: {}", got.body);
-        let is_local = matches!(path, "transcribe" | "acceleration" | "model-unload-timeout")
-            || path.starts_with("models");
-        if is_local {
-            let refusal = (400, "speech_unavailable".to_owned());
-            assert_eq!(got.reason(), refusal, "{path}");
+        let refusal = match path {
+            "transcribe" | "models/prepare" | "models/download" | "models/link" => {
+                Some("speech_unavailable")
+            }
+            "models/select" | "models/remove" => Some("invalid_command"),
+            _ => None,
+        };
+        if let Some(refusal) = refusal {
+            assert_eq!(got.reason(), (400, refusal.to_owned()), "{path}");
         } else {
             // No key was saved for the recording.
             let is_missing_key = path == "cloud/openai/transcribe" && got.status == 422;
@@ -256,13 +262,45 @@ async fn every_endpoint_refuses_a_caller_without_a_session_or_a_scope() {
 }
 
 #[tokio::test]
-async fn says_that_this_computer_writes_nothing_down() {
+async fn says_why_this_computer_writes_nothing_down() {
     let host = Host::open(200, "", Value::Null).await;
     let token = host.token(&[OPERATE]).await;
     let status = host.get(&token, "status").await;
     assert_eq!(status.status, 200);
-    let expected = json!({ "supported": false, "reason": NO_LOCAL_SPEECH });
+    let expected = json!({ "supported": false, "reason": "no engine" });
     assert_eq!(status.json(), expected);
+}
+
+#[tokio::test]
+async fn writes_down_on_this_computer() {
+    let mut host = Host::open(200, "", Value::Null).await;
+    let here = local::fixture("hello");
+    host.voice.local = here.speech.clone();
+    let token = host.token(&[OPERATE]).await;
+    let prepared = host.post(&token, "models/prepare", &Value::Null).await;
+    assert_eq!((prepared.status, prepared.body.as_str()), (204, ""));
+    let written = host.record(&token, "transcribe").await;
+    let expected = (200, json!({ "text": "hello" }));
+    assert_eq!((written.status, written.json()), expected);
+    let status = host.get(&token, "status").await.json();
+    assert_eq!(status["state"], "ready");
+    let listed = host.get(&token, "models?benchmarks=1").await.json();
+    assert!(listed["models"][0]["benchmark"].is_object());
+
+    // Where a linked file is, is for who may read files.
+    let file = here.folder.path().join("speech/models/test.gguf");
+    let theirs = here.folder.path().join("theirs.gguf");
+    std::fs::rename(file, &theirs).unwrap();
+    let token = host.token(&[OPERATE, SETTINGS, FILES]).await;
+    let source = json!({ "path": theirs });
+    let linked = host.post(&token, "models/link", &source).await.json();
+    assert_eq!(linked["models"][0]["linkedFrom"], source["path"]);
+    let listed = host.get(&token, "models").await.json();
+    assert_eq!(listed, linked);
+    let token = host.token(&[OPERATE]).await;
+    let listed = host.get(&token, "models").await.json();
+    assert_eq!(listed["models"][0]["state"], "installed");
+    assert_eq!(listed["models"][0].get("linkedFrom"), None);
 }
 
 #[tokio::test]

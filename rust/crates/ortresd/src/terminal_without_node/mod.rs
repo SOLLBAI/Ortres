@@ -18,6 +18,7 @@ use crate::device::device_service::live::{READ_SECRETS, UPDATE_SETTINGS};
 use crate::git_without_node::ReadSettings;
 use crate::node_calls::{AnswerHere, NodeCalls};
 use crate::orchestrator_runtime::run::{made_services, running};
+use crate::preview::own_server_browser;
 use crate::terminal_launch::{PORTS, PROVIDER_ENVIRONMENT, RESTORE_WORKTREE};
 use crate::terminal_native_pty::NativePty;
 use crate::terminal_rpc::{PREPARE_LAUNCH, TERMINALS};
@@ -94,9 +95,27 @@ fn ports(input: &Value) -> Answer {
     Ok(Value::Null)
 }
 
-/// `ServerBrowserContexts.clearProfile`. No browser of this server holds the profile open.
-async fn clear_profile(profiles_dir: PathBuf, input: Value) -> Answer {
+fn not_cleared(profile_id: &str, message: &str) -> Value {
+    json!({
+        "error": {
+            "_tag": "PreviewClearProfileError",
+            "profileId": profile_id,
+            "cause": { "name": "Error", "message": message },
+        },
+    })
+}
+
+/// `ServerBrowser.clearProfile`.
+async fn clear_profile(state_dir: PathBuf, input: Value) -> Answer {
     let profile_id = text(&input, "profileId")?;
+    if let Some(browser) = own_server_browser::running_in(&state_dir) {
+        let cleared = browser.clear_profile(profile_id).await;
+        return Ok(cleared.map_or_else(
+            |error| not_cleared(profile_id, &error.cause.to_string()),
+            |()| json!({}),
+        ));
+    }
+    let profiles_dir = state_dir.join("server-browser").join("profiles");
     if profile_id == INCOGNITO_PROFILE {
         return Ok(json!({}));
     }
@@ -111,13 +130,9 @@ async fn clear_profile(profiles_dir: PathBuf, input: Value) -> Answer {
     let removed = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(folder)).await;
     let removed = removed.map_err(|error| error.to_string())?;
     Ok(match removed {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => json!({
-            "error": {
-                "_tag": "PreviewClearProfileError",
-                "profileId": profile_id,
-                "cause": { "name": "Error", "message": error.to_string() },
-            },
-        }),
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            not_cleared(profile_id, &error.to_string())
+        }
         _ => json!({}),
     })
 }
@@ -131,7 +146,6 @@ pub struct Inputs {
 
 /// For [`crate::node_calls::NodeCalls::answer_here`].
 pub fn answer_here(inputs: Inputs) -> AnswerHere {
-    let profiles_dir = inputs.state_dir.join("server-browser").join("profiles");
     Box::new(move |tag, payload| {
         let input = payload.clone();
         let answer: BoxFuture<'static, Answer> = match tag {
@@ -150,8 +164,8 @@ pub fn answer_here(inputs: Inputs) -> AnswerHere {
                     .boxed()
             }
             PORTS => async move { ports(&input) }.boxed(),
-            // Only pages of the browser in Node are unloaded first, and only agents that run in
-            // Node stand behind a command.
+            // The browser here unloads its pages itself, and only agents that run in Node stand
+            // behind a command.
             "previewBeforeClose" | "previewCommandStop" => {
                 std::future::ready(Ok(Value::Null)).boxed()
             }
@@ -159,7 +173,7 @@ pub fn answer_here(inputs: Inputs) -> AnswerHere {
                 let state = json!({ "pids": [std::process::id()], "commandVariables": [] });
                 std::future::ready(Ok(state)).boxed()
             }
-            "previewClearProfile" => clear_profile(profiles_dir.clone(), input).boxed(),
+            "previewClearProfile" => clear_profile(inputs.state_dir.clone(), input).boxed(),
             UPDATE_SETTINGS => {
                 let devices = Arc::clone(&inputs.devices);
                 async move { devices.update(input).await }.boxed()
