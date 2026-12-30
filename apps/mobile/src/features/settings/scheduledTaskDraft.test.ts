@@ -123,7 +123,14 @@ describe("scheduled task model defaults", () => {
   };
   const projectSelection = { instanceId, model: "project-model" };
   const config = {
-    settings: { ...DEFAULT_SERVER_SETTINGS, defaultModelSelection: environmentSelection },
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      // Every provider is off until it is turned on in settings.
+      providerInstances: {
+        [instanceId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+      },
+      defaultModelSelection: environmentSelection,
+    },
     providers: [
       {
         instanceId,

@@ -159,6 +159,7 @@ it.effect("carries a host's calls, notifications and server requests until it is
 it.effect("stops a host that is still starting, and says why one did not start", () =>
   Effect.gen(function* () {
     let aborted = false;
+    const starting = Promise.withResolvers<void>();
     const { send, next } = yield* startWorker(async ({ signal, onProcessExit, launchArgs }) => {
       if (launchArgs !== undefined) {
         onProcessExit?.({ code: 1, signal: null });
@@ -169,9 +170,12 @@ it.effect("stops a host that is still starting, and says why one did not start",
           aborted = true;
           reject(new Error("aborted"));
         });
+        starting.resolve();
       });
     });
     yield* send(open(1));
+    // Linux probes `env` before it spawns; a close sent earlier has no host to abort.
+    yield* Effect.promise(() => starting.promise);
     yield* send({ type: "closeHost", id: 2, hostId: 1 });
     const ended = [yield* next, yield* next];
     expect(ended).toContainEqual({ type: "response", id: 2, ok: true, result: null });
