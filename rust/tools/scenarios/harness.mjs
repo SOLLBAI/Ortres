@@ -111,6 +111,8 @@ function replaySettings(repoRoot) {
     // As Node leaves the file at the first start with a project. Until then ortresd leaves the
     // settings to Node.
     projectSettingsFolded: true,
+    // fx and Muse ask hosts of their own for their newest version, and a run has no network.
+    enableProviderUpdateChecks: false,
     defaultModelSelection: { instanceId: "devReplay", model: "multi-turn" },
     providerInstances: {
       devReplay: {
