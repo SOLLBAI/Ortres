@@ -4,9 +4,7 @@
 //
 //   node scripts/build-native-installer.ts --build-version 0.3.0 --arch x64 \
 //     --desktop-dir rust/target/release --ortresd rust/target/release/ortresd.exe \
-//     --server-dir <unpacked build-cli-archive zip> --helpers-dir <folder of the native helpers>
-//
-// --web-app-dir <built web app> in the place of --server-dir leaves the Node server out.
+//     --web-app-dir apps/web/dist --helpers-dir <folder of the native helpers>
 //
 // The output folder gets the installer, its package/ folder for verify-native-installer.ts and,
 // with --update-feed, the feed file. Nothing is published.
@@ -63,8 +61,7 @@ const { values } = NodeUtil.parseArgs({
     arch: { type: "string", default: "x64" },
     "desktop-dir": { type: "string", default: "rust/target/release" },
     ortresd: { type: "string", default: "rust/target/release/ortresd.exe" },
-    "server-dir": { type: "string" },
-    "web-app-dir": { type: "string" },
+    "web-app-dir": { type: "string", default: "apps/web/dist" },
     "helpers-dir": { type: "string" },
     "output-dir": { type: "string", default: "release/native" },
     // Azure Trusted Signing through jsign, as scripts/lib/windows-jsign.ts reads it.
@@ -76,20 +73,13 @@ const { values } = NodeUtil.parseArgs({
 });
 const {
   "build-version": version,
-  "server-dir": serverDir,
   "web-app-dir": webAppDir,
   "helpers-dir": helpersDir,
   arch,
 } = values;
-const server = serverDir
-  ? NodePath.resolve(serverDir)
-  : webAppDir
-    ? { webApp: NodePath.resolve(webAppDir) }
-    : undefined;
-const isBoth = Boolean(serverDir && webAppDir);
-if (!version || !server || isBoth || !helpersDir || (arch !== "x64" && arch !== "arm64")) {
+if (!version || !helpersDir || (arch !== "x64" && arch !== "arm64")) {
   throw new Error(
-    "Usage: build-native-installer.ts --build-version <version> (--server-dir|--web-app-dir) <folder> --helpers-dir <folder> [--arch x64|arm64]",
+    "Usage: build-native-installer.ts --build-version <version> --helpers-dir <folder> [--web-app-dir <folder>] [--arch x64|arm64]",
   );
 }
 // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone Node tooling has no Effect runtime.
@@ -113,15 +103,10 @@ stagePackage({
   inputs: {
     desktopDir: NodePath.resolve(values["desktop-dir"]),
     ortresd: NodePath.resolve(values.ortresd),
-    serverDir: server,
+    webAppDir: NodePath.resolve(webAppDir),
     helpersDir: NodePath.resolve(helpersDir),
   },
-  package: {
-    version,
-    arch,
-    updates,
-    ...(typeof server === "string" ? {} : { withoutNode: true as const }),
-  },
+  package: { version, arch, updates },
   ortresdVersion: ortresdAttachVersion(crateVersion, process.env.ORTRESD_GIT_SHA),
 });
 if (values.signed) {

@@ -37,8 +37,6 @@ function program(machine: number): Buffer {
   return bytes;
 }
 
-const CURSOR_SDK = "node_modules/@cursor/sdk-win32-x64/package.json";
-
 let temp: string;
 const write = (path: string, contents: string | Buffer) => {
   const file = NodePath.join(temp, path);
@@ -52,9 +50,7 @@ beforeEach(() => {
   write("built/ortres-desktop.exe", program(0x8664));
   write("built/ortres-launcher.exe", program(0x8664));
   write("built/ortresd.exe", program(0x8664));
-  write("t3/t3.exe", program(0x8664));
-  write("t3/client/index.html", "<html>");
-  write(`t3/${CURSOR_SDK}`, "{}");
+  write("web/index.html", "<html>");
   write("helpers/m3-agent-host.exe", program(0x8664));
   write("helpers/t3-acp-mcp-bridge.exe", program(0x8664));
   write("helpers/t3-resource-monitor.exe", program(0x8664));
@@ -65,23 +61,16 @@ beforeEach(() => {
 });
 afterEach(() => NodeFS.rmSync(temp, { recursive: true, force: true }));
 
-const stage = (folder = NodePath.join(temp, "out/package"), withoutNode = false) => {
+const stage = (folder = NodePath.join(temp, "out/package")) => {
   stagePackage({
     folder,
     inputs: {
       desktopDir: NodePath.join(temp, "built"),
       ortresd: NodePath.join(temp, "built/ortresd.exe"),
-      serverDir: withoutNode
-        ? { webApp: NodePath.join(temp, "t3/client") }
-        : NodePath.join(temp, "t3"),
+      webAppDir: NodePath.join(temp, "web"),
       helpersDir: NodePath.join(temp, "helpers"),
     },
-    package: {
-      version: "1.2.3",
-      arch: "x64",
-      updates: null,
-      ...(withoutNode ? { withoutNode } : {}),
-    },
+    package: { version: "1.2.3", arch: "x64", updates: null },
     ortresdVersion: "0.1.0",
   });
   writeFileList(folder);
@@ -99,30 +88,30 @@ describe("the native app's package", () => {
       "ortres-desktop.exe",
       "ortres-launcher.exe",
       PACKAGE_FILE,
+      "ortresd/node_modules/@cursor/sdk-win32-x64/package.json",
+      "ortresd/node_modules/@cursor/sdk/package.json",
+      "ortresd/ortres-js-helper.mjs",
       "ortresd/ortresd-version.json",
       "ortresd/ortresd.exe",
+      "resource-monitor/t3-resource-monitor.exe",
       "server/client/index.html",
-      `server/${CURSOR_SDK}`,
-      "server/t3.exe",
     ]);
     expect(signableFiles(folder)).toHaveLength(6);
   });
 
-  it("can leave the Node server out, but not the web app", () => {
-    const folder = stage(undefined, true);
+  it("needs every helper and the web app, and refuses Node", () => {
+    const folder = stage();
     expect(checkPackage(folder)).toEqual([]);
-    expect(NodeFS.readdirSync(NodePath.join(folder, "server"))).toEqual(["client"]);
     const sampler = "resource-monitor/t3-resource-monitor.exe";
-    expect(NodeFS.existsSync(NodePath.join(folder, sampler))).toBe(true);
     NodeFS.rmSync(NodePath.join(folder, sampler));
     expect(checkPackage(folder)).toContain(`${sampler} is missing or not a program, not x64`);
     const jsHelper = "ortresd/ortres-js-helper.mjs";
     NodeFS.rmSync(NodePath.join(folder, jsHelper));
     expect(checkPackage(folder)).toContain(`${jsHelper} is missing`);
 
-    write("t3/client/node.exe", program(0x8664));
-    NodeFS.rmSync(NodePath.join(temp, "t3/client/index.html"));
-    expect(checkPackage(stage(undefined, true))).toEqual([
+    write("web/node.exe", program(0x8664));
+    NodeFS.rmSync(NodePath.join(temp, "web/index.html"));
+    expect(checkPackage(stage())).toEqual([
       "server/client/index.html is missing",
       "server/client/node.exe belongs to Node",
     ]);
@@ -156,17 +145,12 @@ describe("the native app's package", () => {
 
   it("refuses Electron's files and paths Windows cannot install", () => {
     const long = `${"d/".repeat(LONGEST_PATH / 2)}f`;
-    write("t3/resources/app.asar", "");
-    write(`t3/${long}`, "");
+    write("web/resources/app.asar", "");
+    write(`web/${long}`, "");
     expect(checkPackage(stage())).toEqual([
-      `server/${long} is too long to install`,
-      "server/resources/app.asar belongs to Electron",
+      `server/client/${long} is too long to install`,
+      "server/client/resources/app.asar belongs to Electron",
     ]);
-  });
-
-  it("needs the Cursor SDK's own programs", () => {
-    NodeFS.rmSync(NodePath.join(temp, "t3", CURSOR_SDK));
-    expect(checkPackage(stage())).toEqual([`server/${CURSOR_SDK} is missing`]);
   });
 
   it("does not start without a part", () => {
@@ -243,9 +227,9 @@ describe("the parts written in other languages", () => {
   it("agree on where the app finds its servers", () => {
     const servers = readSource("rust/crates/ortres-desktop/src/local_server/mod.rs");
     const name = (path: string) => NodePath.posix.basename(path, ".exe");
-    for (const { program: path, onlyWithoutNode } of NATIVE_PARTS) {
-      // ortresd finds the last one itself, beside its own folder.
-      if (path === "ortres-desktop.exe" || onlyWithoutNode) continue;
+    for (const { program: path } of NATIVE_PARTS) {
+      // ortresd finds the resource monitor itself, beside its own folder.
+      if (path === "ortres-desktop.exe" || path.startsWith("resource-monitor/")) continue;
       expect(servers, path).toContain(`"${name(path)}")`);
       const folder = NodePath.posix.dirname(path);
       if (folder !== ".") expect(servers, path).toContain(`self.0.join("${folder}")`);

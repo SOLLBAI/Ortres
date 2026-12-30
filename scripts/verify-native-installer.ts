@@ -163,7 +163,7 @@ function lastConnection(home: string): string {
 }
 
 /** Runs the installed app with its server in a data folder of its own, ends it and crashes it. */
-async function checkApp(root: string, versionFolder: string, home: string, withoutNode: boolean) {
+async function checkApp(root: string, versionFolder: string, home: string) {
   const launcher = NodePath.join(root, `${NATIVE_APP.productName}.exe`);
   const app = NodePath.join(versionFolder, "ortres-desktop.exe");
   const address = NodePath.join(home, "app.json");
@@ -207,7 +207,7 @@ async function checkApp(root: string, versionFolder: string, home: string, witho
     options = ["--background"];
     NodeAssert.ok((await start(options)) !== undefined, "the app ended without a window too");
   }
-  // ortresd is in front, so the app did not have to go on without it. The launcher and the server
+  // The launcher and the server
   // run from the version folder inside the install folder, so their paths are relative to it.
   const running = names();
   console.log(`Programs running below ${root}: ${JSON.stringify(rootNames())}`);
@@ -217,7 +217,6 @@ async function checkApp(root: string, versionFolder: string, home: string, witho
       `${name} does not run; programs below ${root}: ${JSON.stringify(rootNames())}; of this version: ${JSON.stringify(running)}`,
     );
   }
-  NodeAssert.equal(running.includes("server/t3.exe"), !withoutNode);
 
   console.log("A second start hands over to the first");
   const second = NodeChildProcess.spawnSync(app, ["--home", home, ...options]);
@@ -244,9 +243,9 @@ async function checkApp(root: string, versionFolder: string, home: string, witho
 
 /**
  * Runs the installed ortresd alone under the app's keeper, twice in one data folder: a lock that
- * stays behind would stop the second start. False when this build signs nobody in without Node.
+ * stays behind would stop the second start.
  */
-async function checkKeeper(root: string, versionFolder: string, home: string): Promise<boolean> {
+async function checkKeeper(root: string, versionFolder: string, home: string): Promise<void> {
   const names = () => [...runningPrograms(versionFolder).values()].toSorted();
   const start = () =>
     startKeeper({
@@ -263,15 +262,11 @@ async function checkKeeper(root: string, versionFolder: string, home: string): P
   const secrets: Array<string> = [];
   let token: string | undefined;
   for (const round of ["first", "second"]) {
-    console.log(`The ${round} start of ortresd without Node`);
+    console.log(`The ${round} start of ortresd`);
     const keeper = await start();
     secrets.push(...Object.values(keeper.secrets));
     try {
-      if (keeper.first.event === "failed") {
-        const isShut = keeper.first.reason.includes("cannot sign this app in without Node");
-        NodeAssert.ok(isShut && token === undefined, keeper.first.reason);
-        return false;
-      }
+      if (keeper.first.event === "failed") throw new Error(keeper.first.reason);
       const { address } = keeper.first;
       NodeAssert.deepEqual(names(), ["ortres-launcher.exe", "ortresd/ortresd.exe"]);
       NodeAssert.ok(await servesWebApp(address), "the web app is not served");
@@ -292,7 +287,6 @@ async function checkKeeper(root: string, versionFolder: string, home: string): P
   }
   const log = NodeFS.readFileSync(NodePath.join(home, "userdata/logs/native-server.log"), "utf8");
   NodeAssert.ok(!secrets.some((secret) => log.includes(secret)), "a secret is in the log");
-  return true;
 }
 
 function printLog(home: string) {
@@ -301,7 +295,7 @@ function printLog(home: string) {
   if (NodeFS.existsSync(log)) console.log(NodeFS.readFileSync(log, "utf8").slice(-20_000));
 }
 
-async function checkInstall(installer: string, version: string, withoutNode: boolean) {
+async function checkInstall(installer: string, version: string) {
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone Node tooling has no Effect runtime.
   if (process.platform !== "win32" || process.env.GITHUB_ACTIONS !== "true") {
     throw new Error("--install changes the registry and the start menu, so it only runs in CI.");
@@ -362,20 +356,10 @@ async function checkInstall(installer: string, version: string, withoutNode: boo
   NodeAssert.deepEqual(checkPackage(versionFolder), []);
   NodeAssert.deepEqual(readJson(state), installed);
 
-  console.log("The Node server starts from its folder");
-  const server = NodePath.join(versionFolder, "server/t3.exe");
-  if (NodeFS.existsSync(server)) {
-    NodeChildProcess.execFileSync(server, ["--version"], { stdio: "inherit", timeout: 60_000 });
-  }
-
-  console.log("The app's keeper runs ortresd without Node");
-  const alone = NodePath.join(temp, "home-without-node");
+  console.log("The app's keeper runs ortresd");
+  const alone = NodePath.join(temp, "home-alone");
   try {
-    if (!(await checkKeeper(root, versionFolder, alone))) {
-      const shut = "sign-in is shut in this ortresd (OPENER in auth/owner.rs)";
-      NodeAssert.ok(!withoutNode, `Without Node nobody can use this package: ${shut}`);
-      console.log(`::warning::ortresd without Node was NOT tested: ${shut}.`);
-    }
+    await checkKeeper(root, versionFolder, alone);
   } catch (error) {
     printLog(alone);
     throw error;
@@ -384,7 +368,7 @@ async function checkInstall(installer: string, version: string, withoutNode: boo
   console.log("The app starts its server and signs in");
   const home = NodePath.join(temp, "home");
   try {
-    await checkApp(root, versionFolder, home, withoutNode);
+    await checkApp(root, versionFolder, home);
   } catch (error) {
     printLog(home);
     throw error;
@@ -432,7 +416,6 @@ const {
   version,
   arch,
   updates,
-  withoutNode = false,
 } = readJson(NodePath.join(packageDir, PACKAGE_FILE)) as NativePackage;
 for (const program of signableFiles(packageDir)) {
   // The runner has this library, and a fresh Windows does not: the program would not start there.
@@ -456,5 +439,5 @@ if (updates !== null) {
 if (values["expect-signed"] || updates !== null) {
   checkSignatures([...signableFiles(packageDir), installer], updates?.publisher);
 }
-if (values.install) await checkInstall(installer, version, withoutNode);
+if (values.install) await checkInstall(installer, version);
 console.log(`${installer} passed.`);
