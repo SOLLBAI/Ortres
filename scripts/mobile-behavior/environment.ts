@@ -30,6 +30,8 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } fr
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 
+import { resolveOrtresd, t3Arguments } from "../lib/ortresd.ts";
+
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "../..");
 export const EVAL_INSTANCE = ProviderInstanceId.make("evalbot");
 export const EVAL_MODEL = "eval/scripted";
@@ -65,10 +67,10 @@ const waitForPort = Effect.fn("environment.waitForPort")(function* (port: number
 });
 
 /** Runs a server CLI command and returns both output streams. */
-const runCli = (args: ReadonlyArray<string>) =>
+const runCli = (ortresd: string, args: ReadonlyArray<string>) =>
   Effect.try({
     try: () => {
-      const result = NodeChildProcess.spawnSync("node", ["apps/server/src/bin.ts", ...args], {
+      const result = NodeChildProcess.spawnSync(ortresd, t3Arguments(args), {
         cwd: REPO_ROOT,
         encoding: "utf8",
       });
@@ -76,7 +78,7 @@ const runCli = (args: ReadonlyArray<string>) =>
       return { stdout: result.stdout, stderr: result.stderr };
     },
     catch: (cause) =>
-      new EnvironmentError({ message: `bin.ts ${args.join(" ")} failed: ${cause}` }),
+      new EnvironmentError({ message: `t3 ${args.join(" ")} failed: ${cause}` }),
   });
 
 function writeScratch(baseDir: string) {
@@ -131,13 +133,13 @@ export const startEnvironment = Effect.fn("environment.start")(function* (input:
   const home = NodePath.join(input.baseDir, "home");
   NodeFS.mkdirSync(home, { recursive: true });
   const port = yield* freePort();
+  const ortresd = yield* resolveOrtresd(REPO_ROOT);
   const log = NodeFS.openSync(NodePath.join(input.baseDir, "server.log"), "w");
   yield* Effect.acquireRelease(
     Effect.sync(() =>
       NodeChildProcess.spawn(
-        "node",
-        [
-          "apps/server/src/bin.ts",
+        ortresd,
+        t3Arguments([
           "serve",
           "--host",
           "0.0.0.0",
@@ -149,7 +151,7 @@ export const startEnvironment = Effect.fn("environment.start")(function* (input:
           "--log-level",
           "warn",
           workspace,
-        ],
+        ]),
         // A scratch HOME keeps the user's own skills and config out of the app under test.
         { cwd: REPO_ROOT, stdio: ["ignore", log, log], env: { ...process.env, HOME: home } },
       ),
@@ -158,7 +160,7 @@ export const startEnvironment = Effect.fn("environment.start")(function* (input:
   );
   yield* waitForPort(port);
   const origin = `http://127.0.0.1:${port}`;
-  const issued = yield* runCli([
+  const issued = yield* runCli(ortresd, [
     "auth",
     "session",
     "issue",
@@ -394,7 +396,7 @@ export const startEnvironment = Effect.fn("environment.start")(function* (input:
     release: (key: string) =>
       Effect.sync(() => NodeFS.writeFileSync(NodePath.join(control, `release-${key}`), "")),
     pairingUrl: () =>
-      runCli([
+      runCli(ortresd, [
         "auth",
         "pairing",
         "create",

@@ -11,28 +11,29 @@ import * as Fiber from "effect/Fiber";
 import * as Path from "effect/Path";
 
 import { APP_DIR, T3_HOME } from "../e2e.config.ts";
+import { resolveOrtresd, t3Arguments } from "../lib/ortresd.ts";
+import { seedReplayProvider } from "../lib/replay-provider.ts";
 import { ScenarioError } from "./shell.ts";
 import { prepareHome, SCENARIO_MACHINE_ENV, start } from "./start-app.ts";
 
 export const SECOND_HOME = `${T3_HOME}-second-environment`;
 
-/** A second server on its own T3 home, running until interrupted. `--dev-url` admits the web
- * origin through CORS and registers the replay agent; `paired` gets the Add environment input. */
+/** A second server on its own T3 home, running until interrupted. `paired` gets the Add
+ * environment input. */
 const runSecondServer = Effect.fn("scenario.secondServer")(function* (
-  devUrl: string,
   paired: (target: { readonly host: string; readonly token: string }) => void,
 ) {
   const path = yield* Path.Path;
-  const node = yield* HostProcess.ExecutablePath;
+  const ortresd = yield* resolveOrtresd(APP_DIR);
   const hostEnvironment = yield* HostProcess.Environment;
   const port = yield* (yield* NetService.NetService).reserveLoopbackPort();
   yield* prepareHome(SECOND_HOME);
+  yield* seedReplayProvider(SECOND_HOME);
   const token = yield* Deferred.make<string>();
   const server = yield* start({
     cwd: APP_DIR,
-    command: node,
-    args: [
-      "apps/server/src/bin.ts",
+    command: ortresd,
+    args: t3Arguments([
       "serve",
       "--host",
       "127.0.0.1",
@@ -40,9 +41,7 @@ const runSecondServer = Effect.fn("scenario.secondServer")(function* (
       String(port),
       "--base-dir",
       SECOND_HOME,
-      "--dev-url",
-      devUrl,
-    ],
+    ]),
     env: {
       PATH: `${path.join(SECOND_HOME, "bin")}:${hostEnvironment.PATH ?? ""}`,
       HOME: hostEnvironment.HOME,
@@ -68,11 +67,11 @@ const runSecondServer = Effect.fn("scenario.secondServer")(function* (
   return yield* Effect.never;
 });
 
-/** Starts the second server for the web app at `devUrl`. `ready` settles with its pairing input. */
-export function startSecondServer(devUrl: string) {
+/** Starts the second server. `ready` settles with its pairing input. */
+export function startSecondServer() {
   const pairing = Promise.withResolvers<{ readonly host: string; readonly token: string }>();
   const server = Effect.runFork(
-    runSecondServer(devUrl, pairing.resolve).pipe(
+    runSecondServer(pairing.resolve).pipe(
       Effect.scoped,
       Effect.provide([NodeServices.layer, NetService.layer]),
     ),

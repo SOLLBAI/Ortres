@@ -1,26 +1,47 @@
 #!/usr/bin/env node
 
-// Runs the native-load probes a cross-built Windows desktop artifact skipped,
-// on a host of the target's architecture.
+// Checks the signatures of a Windows desktop artifact, which a cross build cannot,
+// and that its ortresd starts, on a Windows host.
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
+import { ChildProcess } from "effect/process";
 
 import {
   resolveDesktopProductName,
-  verifyWindowsPackagedRuntime,
   verifyWindowsResourceSignatures,
 } from "./build-desktop-artifact.ts";
+
+class PackagedOrtresdStartError extends Schema.TaggedError<PackagedOrtresdStartError>()(
+  "PackagedOrtresdStartError",
+  { exitCode: Schema.Number },
+) {
+  override get message(): string {
+    return `The packaged ortresd.exe could not print its version (exit code ${this.exitCode}).`;
+  }
+}
+
+const checkOrtresdStarts = Effect.fn("checkOrtresdStarts")(function* (appDir: string) {
+  const path = yield* Path.Path;
+  const child = yield* ChildProcess.make(
+    path.join(appDir, "resources", "ortresd", "ortresd.exe"),
+    ["--without-node", "--version"],
+    { stdout: "inherit", stderr: "inherit" },
+  );
+  const exitCode = yield* child.exitCode;
+  if (exitCode !== 0) return yield* new PackagedOrtresdStartError({ exitCode });
+});
 
 const verifyWindowsDesktopArtifactCli = Command.make("verify-windows-desktop-artifact", {
   appDir: Flag.String("app-dir").pipe(
     Flag.withDescription("The electron-builder `win-<arch>-unpacked` directory."),
   ),
-  arch: Flag.Literals("arch", ["arm64", "x64"] as const),
   buildVersion: Flag.String("build-version").pipe(
     Flag.withDescription("The artifact's build version."),
   ),
@@ -30,18 +51,12 @@ const verifyWindowsDesktopArtifactCli = Command.make("verify-windows-desktop-art
     ),
     Flag.withDefault(false),
   ),
-  verbose: Flag.Boolean("verbose").pipe(Flag.withDefault(false)),
 }).pipe(
-  Command.withDescription("Verify a Windows desktop artifact's packaged natives load."),
-  Command.withHandler(({ appDir, arch, buildVersion, expectSigned, verbose }) =>
+  Command.withDescription("Verify that a Windows desktop artifact's ortresd starts, and its signatures."),
+  Command.withHandler(({ appDir, buildVersion, expectSigned }) =>
     Effect.gen(function* () {
       const appExecutableName = `${resolveDesktopProductName(buildVersion)}.exe`;
-      yield* verifyWindowsPackagedRuntime({
-        packagedAppDir: appDir,
-        appExecutableName,
-        targetArch: arch,
-        verbose,
-      });
+      yield* checkOrtresdStarts(appDir);
       if (expectSigned) {
         yield* verifyWindowsResourceSignatures({ packagedAppDir: appDir, appExecutableName });
       }

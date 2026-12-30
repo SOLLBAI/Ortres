@@ -7,19 +7,10 @@ import * as NodeURL from "node:url";
 
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import { generateThirdPartyLicenseManifest } from "./third-party-licenses.js";
+import { generateThirdPartyLicenseManifest, readDeviceToolVersions } from "./third-party-licenses.js";
 
 const tempDirectories: string[] = [];
-const REPOSITORY_ROOT = NodePath.resolve(
-  NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
-  "../..",
-);
-const DEVICE_TOOL_VERSIONS = JSON.parse(
-  await NodeFSP.readFile(
-    NodePath.join(REPOSITORY_ROOT, "apps/server/src/device/deviceToolVersions.json"),
-    "utf8",
-  ),
-) as { readonly "agent-device": string; readonly "expo-device-hub": string };
+const DEVICE_TOOL_VERSIONS = await readDeviceToolVersions();
 
 async function writeJson(path: string, value: unknown): Promise<void> {
   await NodeFSP.mkdir(NodePath.dirname(path), { recursive: true });

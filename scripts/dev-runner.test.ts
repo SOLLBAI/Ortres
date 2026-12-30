@@ -6,7 +6,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NetService from "@ortres/shared/Net";
 import * as HostProcess from "@ortres/shared/HostProcess";
-import { assert, describe, it } from "@effect/vitest";
+import { afterAll, assert, describe, it, vi } from "@effect/vitest";
 import * as ByteSize from "effect/ByteSize";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
@@ -23,9 +23,11 @@ import {
   checkPortAvailabilityOnHosts,
   createDevRunnerEnv,
   DEFAULT_T3_HOME,
+  resolveServerHome,
   findFirstAvailableOffset,
   resolveModePortOffsets,
   runDevRunnerWithInput,
+  withWebOrigin,
 } from "./dev-runner.ts";
 
 const emptyConfigLayer = ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }));
@@ -56,9 +58,12 @@ function mockProcess(exit: number | PlatformError.PlatformError) {
   });
 }
 
+const devHome = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-devrunner-home-"));
+afterAll(() => NodeFS.rmSync(devHome, { recursive: true, force: true }));
+
 const devServerInput = {
   mode: "dev:server",
-  t3Home: "/tmp/t3code-dev-runner",
+  t3Home: devHome,
   browser: undefined,
   autoBootstrapProjectFromCwd: undefined,
   logWebSocketEvents: undefined,
@@ -70,6 +75,22 @@ const devServerInput = {
   built: false,
   runArgs: ["--inspect", "secret-token-value"],
 } as const;
+
+// Any file stands in for ortresd: the spawners here start nothing.
+const ortresdEnv = { ORTRES_ORTRESD_PATH: process.execPath };
+vi.stubEnv("ORTRES_ORTRESD_PATH", process.execPath);
+
+
+it("prints the pairing URL with the origin of the web server", () => {
+  assert.equal(
+    withWebOrigin(
+      "  pairingUrl: http://localhost:13773/pair#token=abc",
+      "https://host.example.ts.net:5733/",
+    ),
+    "  pairingUrl: https://host.example.ts.net:5733/pair#token=abc",
+  );
+  assert.equal(withWebOrigin("Ready on http://localhost:13773", "http://localhost:5733"), "Ready on http://localhost:13773");
+});
 
 it.layer(NodeServices.layer)("dev-runner", (it) => {
   describe("createDevRunnerEnv", () => {
@@ -385,7 +406,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         _tag: "NotFound",
         module: "ChildProcess",
         method: "spawn",
-        description: "vp was not found",
+        description: "ortresd was not found",
       });
       const spawnerLayer = Layer.succeed(
         ChildProcessSpawner.ChildProcessSpawner,
@@ -404,8 +425,8 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         }
         assert.equal(error.operation, "spawn");
         assert.equal(error.mode, "dev:server");
-        assert.equal(error.executable, "vp");
-        assert.equal(error.argumentCount, 5);
+        assert.equal(error.executable, "ortresd");
+        assert.equal(error.argumentCount, 4);
         assert.equal(error.shell, false);
         assert.equal(error.cause, cause);
         assert.ok(!error.message.includes(cause.message));
@@ -473,7 +494,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           assert.lengthOf(warnings, cargoFails ? 1 : 0);
           if (cargoFails) assert.include(warnings[0]!, "vp run build:resource-monitor");
           // A failed build never blocks dev.
-          assert.equal(spawned.at(-1)?.command, "vp");
+          assert.equal(spawned.at(-1)?.command, process.execPath);
         }),
     );
 
@@ -526,11 +547,41 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         assert.equal(yield* homeFor("relative/t3-dev"), path.resolve("relative/t3-dev"));
         assert.equal(yield* homeFor("/tmp/t3-dev"), path.resolve("/tmp/t3-dev"));
         // An explicit ~/.ortres or legacy ~/.t3 would put state in the live userdata;
-        // leaving it implicit selects <home>/dev under the default ~/.ortres.
+        // leaving it implicit makes the runner pass ~/.ortres/dev as the server's home.
         assert.equal(yield* homeFor("~/.ortres"), undefined);
         assert.equal(yield* homeFor("/home/dev/.ortres/"), undefined);
         assert.equal(yield* homeFor("~/.t3"), undefined);
         assert.equal(yield* homeFor("/home/dev/.t3/"), undefined);
+      }),
+    );
+
+    it.effect("never gives ortresd the live install's home", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const serverHome = (t3Home: string | undefined, platform: NodeJS.Platform = "linux") =>
+          createDevRunnerEnv({
+            mode: "dev",
+            baseEnv: { ORTRES_HOME: "~/.ortres" },
+            serverOffset: 0,
+            webOffset: 0,
+            t3Home,
+            browser: undefined,
+            autoBootstrapProjectFromCwd: undefined,
+            logWebSocketEvents: undefined,
+            host: undefined,
+            port: undefined,
+            devUrl: undefined,
+          }).pipe(
+            Effect.flatMap(resolveServerHome),
+            Effect.provideService(HostProcess.HomeDirectory, NodeOS.homedir()),
+            Effect.provideService(HostProcess.Platform, platform),
+          );
+        const expected = path.join(NodeOS.homedir(), ".ortres", "dev");
+
+        assert.equal(yield* serverHome(undefined), expected);
+        assert.equal(yield* serverHome("~/.ortres"), expected);
+        assert.equal(yield* serverHome(path.join(NodeOS.homedir(), ".t3")), expected);
+        assert.equal(yield* serverHome("~/.ORTRES", "win32"), expected);
       }),
     );
 
@@ -634,8 +685,8 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
             Effect.provideService(
               HostProcess.Environment,
               input.ambientBundledDev === undefined
-                ? {}
-                : { ORTRES_BUNDLED_DEV: input.ambientBundledDev },
+                ? ortresdEnv
+                : { ...ortresdEnv, ORTRES_BUNDLED_DEV: input.ambientBundledDev },
             ),
           );
 
@@ -737,8 +788,8 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           assert.fail(`Unexpected error: ${error._tag}`);
         }
         assert.equal(error.mode, "dev:server");
-        assert.equal(error.executable, "vp");
-        assert.equal(error.argumentCount, 5);
+        assert.equal(error.executable, "ortresd");
+        assert.equal(error.argumentCount, 4);
         assert.equal(error.shell, false);
         assert.equal(error.exitCode, 17);
         assert.ok(!("cause" in error));
@@ -787,7 +838,9 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
             Effect.provideService(HostProcess.HomeDirectory, NodePath.join(input.cwd, "home")),
             Effect.provideService(
               HostProcess.Environment,
-              input.ambientHome === undefined ? {} : { ORTRES_HOME: input.ambientHome },
+              input.ambientHome === undefined
+                ? ortresdEnv
+                : { ...ortresdEnv, ORTRES_HOME: input.ambientHome },
             ),
           );
 
@@ -799,11 +852,11 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           const path = yield* Path.Path;
           const root = yield* makeWorktree;
           const home = yield* spawnedHome({
-            t3Home: "/tmp/explicit-home",
+            t3Home: path.join(root, "explicit-home"),
             cwd: root,
             ambientHome: "/home/user/.t3",
           });
-          assert.equal(home, path.resolve("/tmp/explicit-home"));
+          assert.equal(home, path.join(root, "explicit-home"));
         }).pipe(Effect.scoped),
       );
 
@@ -862,7 +915,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
                   Effect.provideService(HostProcess.Platform, "linux"),
                   Effect.provideService(HostProcess.WorkingDirectory, root),
                   Effect.provideService(HostProcess.HomeDirectory, home),
-                  Effect.provideService(HostProcess.Environment, {}),
+                  Effect.provideService(HostProcess.Environment, ortresdEnv),
                 );
                 return spawned.filter((args) =>
                   args.some((arg) => arg.endsWith("migrate-dev-db.ts")),
@@ -944,7 +997,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
               Effect.provideService(HostProcess.Platform, "linux"),
               Effect.provideService(HostProcess.WorkingDirectory, root),
               Effect.provideService(HostProcess.HomeDirectory, home),
-              Effect.provideService(HostProcess.Environment, {}),
+              Effect.provideService(HostProcess.Environment, ortresdEnv),
             );
 
             assert.equal(
@@ -952,9 +1005,8 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
               shouldSeed,
             );
             assert.deepStrictEqual(spawned.at(-1), [
-              "run",
-              "--filter=ortres",
-              "dev",
+              "--without-node",
+              `--base-dir=${path.join(root, ".t3")}`,
               ...devServerInput.runArgs,
             ]);
             if (shouldSeed) {
@@ -971,12 +1023,9 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
       it.effect("falls back to an ambient ORTRES_HOME outside a worktree", () =>
         Effect.gen(function* () {
           const path = yield* Path.Path;
-          const home = yield* spawnedHome({
-            t3Home: undefined,
-            cwd: NodeOS.tmpdir(),
-            ambientHome: "/home/user/.ortres",
-          });
-          assert.equal(home, path.resolve("/home/user/.ortres"));
+          const ambientHome = path.join(devHome, "ambient");
+          const home = yield* spawnedHome({ t3Home: undefined, cwd: devHome, ambientHome });
+          assert.equal(home, ambientHome);
         }),
       );
     });

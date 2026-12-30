@@ -34,6 +34,7 @@ import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 
 import { APP_DIR, T3_HOME } from "../e2e.config.ts";
+import { resolveOrtresd, t3Arguments } from "../lib/ortresd.ts";
 import { run, ScenarioError } from "./shell.ts";
 
 export interface T3State {
@@ -75,6 +76,10 @@ const decodeLaunched = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ threadId: Schema.String })),
 );
 
+const decodePairing = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ credential: Schema.String })),
+);
+
 const decodeRuntimeState = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ origin: Schema.String, startedAt: Schema.String })),
 );
@@ -104,8 +109,8 @@ export function makeState(home: string, env: NodeJS.ProcessEnv = {}) {
   ) {
     const hostEnvironment = yield* HostProcess.Environment;
     return yield* run(
-      yield* HostProcess.ExecutablePath,
-      ["apps/server/src/bin.ts", ...args, "--base-dir", home],
+      yield* resolveOrtresd(APP_DIR),
+      t3Arguments([...args, "--base-dir", home]),
       {
         cwd: APP_DIR,
         env: { PATH: hostEnvironment.PATH, HOME: hostEnvironment.HOME, ...env },
@@ -242,9 +247,8 @@ const sameSite = { lax: "Lax", strict: "Strict", none: "None" } as const;
  * instead races its reload after sign-in against the test's next `app.open`.
  */
 const signIn = Effect.fn("scenario.signIn")(function* (baseUrl: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const credential = yield* fs.readFileString(path.join(T3_HOME, "browser-dev-token"));
+  const issued = yield* makeState(T3_HOME).cli(["auth", "pairing", "create", "--json"]);
+  const { credential } = yield* decodePairing(issued.stdout);
   const client = yield* HttpApiClient.make(EnvironmentHttpApi, { baseUrl });
   // Only the cookies are read: a proof runs this against a base server whose body may differ.
   const response = yield* client.auth
