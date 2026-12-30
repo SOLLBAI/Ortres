@@ -17,7 +17,7 @@ use crate::mcp::tool_handler::{ToolCall, ToolHandler, ToolOutcome};
 use crate::methods::{HandBack, hand_back_because};
 use crate::owned_tables::{Caller, OwnedTables};
 use crate::task_input::{Source, TaskWrite, list_input};
-use crate::tasks::task_service::GONE;
+use crate::task_service::GONE;
 
 const LIST_KEYS: &[&str] = &[
     "projectId",
