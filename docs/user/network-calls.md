@@ -36,6 +36,10 @@ you or your tools explicitly initiate:
   repository belongs to an owner you manage: Issues and Pull requests read/write, Contents
   read/write, Checks read, Actions read, and Metadata read-only, with Actions write only to
   approve or re-run workflows. Prefer it over a classic `repo` token.
+- **MCP webhooks**: when an [outside agent](./outside-agents.md) you signed in subscribes to
+  milestones with a webhook, the server sends those milestones to the address the agent gave, until
+  the subscription runs out or you revoke the agent. The address must be public HTTPS, unless you
+  list its host in `ORTRES_MCP_WEBHOOK_ALLOWED_HOSTS`.
 - **Explicit update / release lookups**: if you explicitly trigger a provider CLI update check or
   open the update-track dialog, Ortres queries your configured npm registry.
 - **Remote access**: Ortres Connect links your devices through a relay, and reaches your machine

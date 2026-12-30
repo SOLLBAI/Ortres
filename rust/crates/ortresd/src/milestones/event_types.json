@@ -1,0 +1,903 @@
+[
+  {
+    "name": "thread.run_settled",
+    "description": "A thread's turn ended: completed, failed, interrupted or cancelled.",
+    "delivery": ["poll", "push", "webhook"],
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "projectIds": {
+          "anyOf": [{ "type": "array", "items": { "type": "string" } }, { "type": "null" }]
+        },
+        "threadIds": {
+          "anyOf": [{ "type": "array", "items": { "type": "string" } }, { "type": "null" }]
+        },
+        "workflowRunIds": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Workflow runs, for the threads that are their agent steps."
+            },
+            { "type": "null" }
+          ]
+        },
+        "includeSubagentChildren": {
+          "anyOf": [
+            {
+              "type": "boolean",
+              "description": "Also subagent threads and runs another run invoked."
+            },
+            { "type": "null" }
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "payloadSchema": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "occurredAt": { "type": "string" },
+        "projectId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "threadId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "parentThreadId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "type": { "type": "string", "enum": ["user", "agent", "system", "guest"] },
+            "id": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+            "label": { "anyOf": [{ "type": "string" }, { "type": "null" }] }
+          },
+          "required": ["type"],
+          "additionalProperties": true
+        },
+        "isSubagentChild": { "type": "boolean" },
+        "workflowRunId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "type": { "type": "string", "enum": ["thread.run_settled"] },
+        "runId": { "type": "string" },
+        "outcome": { "type": "string", "enum": ["completed", "failed", "interrupted", "cancelled"] }
+      },
+      "required": [
+        "id",
+        "occurredAt",
+        "projectId",
+        "threadId",
+        "parentThreadId",
+        "actor",
+        "isSubagentChild",
+        "type",
+        "runId",
+        "outcome"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "thread.needs_input",
+    "description": "An agent waits on a person to answer a question or approve an action.",
+    "delivery": ["poll", "push", "webhook"],
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "projectIds": {
+          "anyOf": [{ "type": "array", "items": { "type": "string" } }, { "type": "null" }]
+        },
+        "threadIds": {
+          "anyOf": [{ "type": "array", "items": { "type": "string" } }, { "type": "null" }]
+        },
+        "workflowRunIds": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Workflow runs, for the threads that are their agent steps."
+            },
+            { "type": "null" }
+          ]
+        },
+        "includeSubagentChildren": {
+          "anyOf": [
+            {
+              "type": "boolean",
+              "description": "Also subagent threads and runs another run invoked."
+            },
+            { "type": "null" }
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "payloadSchema": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "occurredAt": { "type": "string" },
+        "projectId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "threadId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "parentThreadId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "type": { "type": "string", "enum": ["user", "agent", "system", "guest"] },
+            "id": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+            "label": { "anyOf": [{ "type": "string" }, { "type": "null" }] }
+          },
+          "required": ["type"],
+          "additionalProperties": true
+        },
+        "isSubagentChild": { "type": "boolean" },
+        "workflowRunId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "type": { "type": "string", "enum": ["thread.needs_input"] },
+        "requestId": { "type": "string" },
+        "kind": { "type": "string", "enum": ["user_input", "approval"] }
+      },
+      "required": [
+        "id",
+        "occurredAt",
+        "projectId",
+        "threadId",
+        "parentThreadId",
+        "actor",
+        "isSubagentChild",
+        "type",
+        "requestId",
+        "kind"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "thread.input_resolved",
+    "description": "A question or approval an agent waited on was answered, or lapsed.",
+    "delivery": ["poll", "push", "webhook"],
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "projectIds": {
+          "anyOf": [{ "type": "array", "items": { "type": "string" } }, { "type": "null" }]
+        },
+        "threadIds": {
+          "anyOf": [{ "type": "array", "items": { "type": "string" } }, { "type": "null" }]
+        },
+        "workflowRunIds": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Workflow runs, for the threads that are their agent steps."
+            },
+            { "type": "null" }
+          ]
+        },
+        "includeSubagentChildren": {
+          "anyOf": [
+            {
+              "type": "boolean",
+              "description": "Also subagent threads and runs another run invoked."
+            },
+            { "type": "null" }
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "payloadSchema": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "occurredAt": { "type": "string" },
+        "projectId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "threadId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "parentThreadId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "type": { "type": "string", "enum": ["user", "agent", "system", "guest"] },
+            "id": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+            "label": { "anyOf": [{ "type": "string" }, { "type": "null" }] }
+          },
+          "required": ["type"],
+          "additionalProperties": true
+        },
+        "isSubagentChild": { "type": "boolean" },
+        "workflowRunId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "type": { "type": "string", "enum": ["thread.input_resolved"] },
+        "requestId": { "type": "string" },
+        "kind": { "type": "string", "enum": ["user_input", "approval"] },
+        "resolution": { "type": "string", "enum": ["resolved", "expired", "cancelled"] }
+      },
+      "required": [
+        "id",
+        "occurredAt",
+        "projectId",
+        "threadId",
+        "parentThreadId",
+        "actor",
+        "isSubagentChild",
+        "type",
+        "requestId",
+        "kind",
+        "resolution"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "thread.guest_request",
+    "description": "A guest on a shared thread asked for something.",
+    "delivery": ["poll", "push", "webhook"],
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "projectIds": {
+          "anyOf": [{ "type": "array", "items": { "type": "string" } }, { "type": "null" }]
+        },
+        "threadIds": {
+          "anyOf": [{ "type": "array", "items": { "type": "string" } }, { "type": "null" }]
+        },
+        "workflowRunIds": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Workflow runs, for the threads that are their agent steps."
+            },
+            { "type": "null" }
+          ]
+        },
+        "includeSubagentChildren": {
+          "anyOf": [
+            {
+              "type": "boolean",
+              "description": "Also subagent threads and runs another run invoked."
+            },
+            { "type": "null" }
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "payloadSchema": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "occurredAt": { "type": "string" },
+        "projectId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "threadId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "parentThreadId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "type": { "type": "string", "enum": ["user", "agent", "system", "guest"] },
+            "id": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+            "label": { "anyOf": [{ "type": "string" }, { "type": "null" }] }
+          },
+          "required": ["type"],
+          "additionalProperties": true
+        },
+        "isSubagentChild": { "type": "boolean" },
+        "workflowRunId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "type": { "type": "string", "enum": ["thread.guest_request"] },
+        "shareId": { "type": "string" },
+        "guestMessageId": { "type": "string" }
+      },
+      "required": [
+        "id",
+        "occurredAt",
+        "projectId",
+        "threadId",
+        "parentThreadId",
+        "actor",
+        "isSubagentChild",
+        "type",
+        "shareId",
+        "guestMessageId"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "thread.guest_request_resolved",
+    "description": "A guest's request was sent, dismissed, or its link closed.",
+    "delivery": ["poll", "push", "webhook"],
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "projectIds": {
+          "anyOf": [{ "type": "array", "items": { "type": "string" } }, { "type": "null" }]
+        },
+        "threadIds": {
+          "anyOf": [{ "type": "array", "items": { "type": "string" } }, { "type": "null" }]
+        },
+        "workflowRunIds": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Workflow runs, for the threads that are their agent steps."
+            },
+            { "type": "null" }
+          ]
+        },
+        "includeSubagentChildren": {
+          "anyOf": [
+            {
+              "type": "boolean",
+              "description": "Also subagent threads and runs another run invoked."
+            },
+            { "type": "null" }
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "payloadSchema": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "occurredAt": { "type": "string" },
+        "projectId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "threadId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "parentThreadId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "type": { "type": "string", "enum": ["user", "agent", "system", "guest"] },
+            "id": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+            "label": { "anyOf": [{ "type": "string" }, { "type": "null" }] }
+          },
+          "required": ["type"],
+          "additionalProperties": true
+        },
+        "isSubagentChild": { "type": "boolean" },
+        "workflowRunId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "type": { "type": "string", "enum": ["thread.guest_request_resolved"] },
+        "shareId": { "type": "string" },
+        "guestMessageId": { "type": "string" },
+        "resolution": { "type": "string", "enum": ["sent", "dismissed", "closed"] }
+      },
+      "required": [
+        "id",
+        "occurredAt",
+        "projectId",
+        "threadId",
+        "parentThreadId",
+        "actor",
+        "isSubagentChild",
+        "type",
+        "shareId",
+        "guestMessageId",
+        "resolution"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "pr.watch_wake",
+    "description": "A watched pull request changed and woke its thread.",
+    "delivery": ["poll", "push", "webhook"],
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "projectIds": {
+          "anyOf": [{ "type": "array", "items": { "type": "string" } }, { "type": "null" }]
+        },
+        "threadIds": {
+          "anyOf": [{ "type": "array", "items": { "type": "string" } }, { "type": "null" }]
+        },
+        "workflowRunIds": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Workflow runs, for the threads that are their agent steps."
+            },
+            { "type": "null" }
+          ]
+        },
+        "includeSubagentChildren": {
+          "anyOf": [
+            {
+              "type": "boolean",
+              "description": "Also subagent threads and runs another run invoked."
+            },
+            { "type": "null" }
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "payloadSchema": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "occurredAt": { "type": "string" },
+        "projectId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "threadId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "parentThreadId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "type": { "type": "string", "enum": ["user", "agent", "system", "guest"] },
+            "id": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+            "label": { "anyOf": [{ "type": "string" }, { "type": "null" }] }
+          },
+          "required": ["type"],
+          "additionalProperties": true
+        },
+        "isSubagentChild": { "type": "boolean" },
+        "workflowRunId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "type": { "type": "string", "enum": ["pr.watch_wake"] },
+        "pullRequests": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "host": { "type": "string" },
+              "repository": { "type": "string" },
+              "number": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+            },
+            "required": ["host", "repository", "number"],
+            "additionalProperties": true
+          }
+        },
+        "outcome": {
+          "type": "string",
+          "enum": ["completed", "failed", "cancelled", "updated", "unknown"]
+        },
+        "summary": { "type": "string" },
+        "watchEnded": { "type": "boolean" }
+      },
+      "required": [
+        "id",
+        "occurredAt",
+        "projectId",
+        "threadId",
+        "parentThreadId",
+        "actor",
+        "isSubagentChild",
+        "type",
+        "pullRequests",
+        "outcome",
+        "summary",
+        "watchEnded"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "workflow.run_started",
+    "description": "A workflow run started.",
+    "delivery": ["poll", "push", "webhook"],
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "workflows": {
+          "anyOf": [
+            { "type": "array", "items": { "type": "string" }, "description": "Workflow names." },
+            { "type": "null" }
+          ]
+        },
+        "workflowRunIds": {
+          "anyOf": [{ "type": "array", "items": { "type": "string" } }, { "type": "null" }]
+        },
+        "includeSubagentChildren": {
+          "anyOf": [
+            {
+              "type": "boolean",
+              "description": "Also subagent threads and runs another run invoked."
+            },
+            { "type": "null" }
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "payloadSchema": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "occurredAt": { "type": "string" },
+        "projectId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "threadId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "parentThreadId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "type": { "type": "string", "enum": ["user", "agent", "system", "guest"] },
+            "id": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+            "label": { "anyOf": [{ "type": "string" }, { "type": "null" }] }
+          },
+          "required": ["type"],
+          "additionalProperties": true
+        },
+        "isSubagentChild": { "type": "boolean" },
+        "workflowRunId": { "type": "string" },
+        "workflow": { "type": "string" },
+        "runTitle": { "type": "string" },
+        "parentWorkflowRunId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "type": { "type": "string", "enum": ["workflow.run_started"] }
+      },
+      "required": [
+        "id",
+        "occurredAt",
+        "projectId",
+        "threadId",
+        "parentThreadId",
+        "actor",
+        "isSubagentChild",
+        "workflowRunId",
+        "workflow",
+        "runTitle",
+        "parentWorkflowRunId",
+        "type"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "workflow.needs_input",
+    "description": "A workflow run asks a person a question.",
+    "delivery": ["poll", "push", "webhook"],
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "workflows": {
+          "anyOf": [
+            { "type": "array", "items": { "type": "string" }, "description": "Workflow names." },
+            { "type": "null" }
+          ]
+        },
+        "workflowRunIds": {
+          "anyOf": [{ "type": "array", "items": { "type": "string" } }, { "type": "null" }]
+        },
+        "includeSubagentChildren": {
+          "anyOf": [
+            {
+              "type": "boolean",
+              "description": "Also subagent threads and runs another run invoked."
+            },
+            { "type": "null" }
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "payloadSchema": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "occurredAt": { "type": "string" },
+        "projectId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "threadId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "parentThreadId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "type": { "type": "string", "enum": ["user", "agent", "system", "guest"] },
+            "id": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+            "label": { "anyOf": [{ "type": "string" }, { "type": "null" }] }
+          },
+          "required": ["type"],
+          "additionalProperties": true
+        },
+        "isSubagentChild": { "type": "boolean" },
+        "workflowRunId": { "type": "string" },
+        "workflow": { "type": "string" },
+        "runTitle": { "type": "string" },
+        "parentWorkflowRunId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "type": { "type": "string", "enum": ["workflow.needs_input"] },
+        "step": { "type": "string" },
+        "question": { "type": "string" }
+      },
+      "required": [
+        "id",
+        "occurredAt",
+        "projectId",
+        "threadId",
+        "parentThreadId",
+        "actor",
+        "isSubagentChild",
+        "workflowRunId",
+        "workflow",
+        "runTitle",
+        "parentWorkflowRunId",
+        "type",
+        "step",
+        "question"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "workflow.input_resolved",
+    "description": "A workflow run's question was answered, timed out, or ended with its run.",
+    "delivery": ["poll", "push", "webhook"],
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "workflows": {
+          "anyOf": [
+            { "type": "array", "items": { "type": "string" }, "description": "Workflow names." },
+            { "type": "null" }
+          ]
+        },
+        "workflowRunIds": {
+          "anyOf": [{ "type": "array", "items": { "type": "string" } }, { "type": "null" }]
+        },
+        "includeSubagentChildren": {
+          "anyOf": [
+            {
+              "type": "boolean",
+              "description": "Also subagent threads and runs another run invoked."
+            },
+            { "type": "null" }
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "payloadSchema": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "occurredAt": { "type": "string" },
+        "projectId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "threadId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "parentThreadId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "type": { "type": "string", "enum": ["user", "agent", "system", "guest"] },
+            "id": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+            "label": { "anyOf": [{ "type": "string" }, { "type": "null" }] }
+          },
+          "required": ["type"],
+          "additionalProperties": true
+        },
+        "isSubagentChild": { "type": "boolean" },
+        "workflowRunId": { "type": "string" },
+        "workflow": { "type": "string" },
+        "runTitle": { "type": "string" },
+        "parentWorkflowRunId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "type": { "type": "string", "enum": ["workflow.input_resolved"] },
+        "step": { "type": "string" },
+        "resolution": { "type": "string", "enum": ["answered", "expired", "cancelled"] }
+      },
+      "required": [
+        "id",
+        "occurredAt",
+        "projectId",
+        "threadId",
+        "parentThreadId",
+        "actor",
+        "isSubagentChild",
+        "workflowRunId",
+        "workflow",
+        "runTitle",
+        "parentWorkflowRunId",
+        "type",
+        "step",
+        "resolution"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "workflow.run_paused",
+    "description": "A workflow run paused: a step failed, or someone paused it.",
+    "delivery": ["poll", "push", "webhook"],
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "workflows": {
+          "anyOf": [
+            { "type": "array", "items": { "type": "string" }, "description": "Workflow names." },
+            { "type": "null" }
+          ]
+        },
+        "workflowRunIds": {
+          "anyOf": [{ "type": "array", "items": { "type": "string" } }, { "type": "null" }]
+        },
+        "includeSubagentChildren": {
+          "anyOf": [
+            {
+              "type": "boolean",
+              "description": "Also subagent threads and runs another run invoked."
+            },
+            { "type": "null" }
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "payloadSchema": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "occurredAt": { "type": "string" },
+        "projectId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "threadId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "parentThreadId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "type": { "type": "string", "enum": ["user", "agent", "system", "guest"] },
+            "id": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+            "label": { "anyOf": [{ "type": "string" }, { "type": "null" }] }
+          },
+          "required": ["type"],
+          "additionalProperties": true
+        },
+        "isSubagentChild": { "type": "boolean" },
+        "workflowRunId": { "type": "string" },
+        "workflow": { "type": "string" },
+        "runTitle": { "type": "string" },
+        "parentWorkflowRunId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "type": { "type": "string", "enum": ["workflow.run_paused"] },
+        "reason": { "type": "string" }
+      },
+      "required": [
+        "id",
+        "occurredAt",
+        "projectId",
+        "threadId",
+        "parentThreadId",
+        "actor",
+        "isSubagentChild",
+        "workflowRunId",
+        "workflow",
+        "runTitle",
+        "parentWorkflowRunId",
+        "type",
+        "reason"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "workflow.run_resumed",
+    "description": "A paused workflow run went on again.",
+    "delivery": ["poll", "push", "webhook"],
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "workflows": {
+          "anyOf": [
+            { "type": "array", "items": { "type": "string" }, "description": "Workflow names." },
+            { "type": "null" }
+          ]
+        },
+        "workflowRunIds": {
+          "anyOf": [{ "type": "array", "items": { "type": "string" } }, { "type": "null" }]
+        },
+        "includeSubagentChildren": {
+          "anyOf": [
+            {
+              "type": "boolean",
+              "description": "Also subagent threads and runs another run invoked."
+            },
+            { "type": "null" }
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "payloadSchema": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "occurredAt": { "type": "string" },
+        "projectId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "threadId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "parentThreadId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "type": { "type": "string", "enum": ["user", "agent", "system", "guest"] },
+            "id": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+            "label": { "anyOf": [{ "type": "string" }, { "type": "null" }] }
+          },
+          "required": ["type"],
+          "additionalProperties": true
+        },
+        "isSubagentChild": { "type": "boolean" },
+        "workflowRunId": { "type": "string" },
+        "workflow": { "type": "string" },
+        "runTitle": { "type": "string" },
+        "parentWorkflowRunId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "type": { "type": "string", "enum": ["workflow.run_resumed"] }
+      },
+      "required": [
+        "id",
+        "occurredAt",
+        "projectId",
+        "threadId",
+        "parentThreadId",
+        "actor",
+        "isSubagentChild",
+        "workflowRunId",
+        "workflow",
+        "runTitle",
+        "parentWorkflowRunId",
+        "type"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "workflow.run_ended",
+    "description": "A workflow run ended: completed, stopped, skipped or cancelled.",
+    "delivery": ["poll", "push", "webhook"],
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "workflows": {
+          "anyOf": [
+            { "type": "array", "items": { "type": "string" }, "description": "Workflow names." },
+            { "type": "null" }
+          ]
+        },
+        "workflowRunIds": {
+          "anyOf": [{ "type": "array", "items": { "type": "string" } }, { "type": "null" }]
+        },
+        "includeSubagentChildren": {
+          "anyOf": [
+            {
+              "type": "boolean",
+              "description": "Also subagent threads and runs another run invoked."
+            },
+            { "type": "null" }
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "payloadSchema": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "occurredAt": { "type": "string" },
+        "projectId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "threadId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "parentThreadId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "actor": {
+          "type": "object",
+          "properties": {
+            "type": { "type": "string", "enum": ["user", "agent", "system", "guest"] },
+            "id": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+            "label": { "anyOf": [{ "type": "string" }, { "type": "null" }] }
+          },
+          "required": ["type"],
+          "additionalProperties": true
+        },
+        "isSubagentChild": { "type": "boolean" },
+        "workflowRunId": { "type": "string" },
+        "workflow": { "type": "string" },
+        "runTitle": { "type": "string" },
+        "parentWorkflowRunId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "type": { "type": "string", "enum": ["workflow.run_ended"] },
+        "outcome": { "type": "string", "enum": ["completed", "stopped", "skipped", "cancelled"] },
+        "detail": { "anyOf": [{ "type": "string" }, { "type": "null" }] }
+      },
+      "required": [
+        "id",
+        "occurredAt",
+        "projectId",
+        "threadId",
+        "parentThreadId",
+        "actor",
+        "isSubagentChild",
+        "workflowRunId",
+        "workflow",
+        "runTitle",
+        "parentWorkflowRunId",
+        "type",
+        "outcome",
+        "detail"
+      ],
+      "additionalProperties": true
+    }
+  }
+]

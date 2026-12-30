@@ -192,8 +192,14 @@ fn open(
     let clock: Clock = Arc::new(crate::owned_tables::now_millis);
     let sleep: Sleep = Arc::new(|length| tokio::time::sleep(length).boxed());
     let engine: Arc<dyn Engine<RemoteDefinition>> = if activation.ours {
-        let hub = milestone_hub::layer();
-        tokio::spawn(tell_milestones(hub.clone(), Arc::clone(&node)));
+        // Without Node this process has the hub that clients read.
+        let hub = if node.answers_here() {
+            crate::milestones::HUB.clone()
+        } else {
+            let hub = milestone_hub::layer();
+            tokio::spawn(tell_milestones(hub.clone(), Arc::clone(&node)));
+            hub
+        };
         let settings = Arc::clone(&node);
         Arc::new(workflow_engine::layer(EngineOptions {
             sql: sql.clone(),

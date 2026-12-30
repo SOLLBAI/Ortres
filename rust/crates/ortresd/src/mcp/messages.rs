@@ -8,9 +8,9 @@ use serde_json::{Map, Value, json};
 pub const VERSION_HEADER: &str = "mcp-protocol-version";
 /// The only version that has sessions, so every client agrees to it on `initialize`.
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
-/// This one has none. Node answers it.
-const STATELESS_VERSION: &str = "2026-07-28";
-const VERSION_CLAIM: &str = "io.modelcontextprotocol/protocolVersion";
+/// This one has none. `stateless` answers it without Node.
+pub const STATELESS_VERSION: &str = "2026-07-28";
+pub const VERSION_CLAIM: &str = "io.modelcontextprotocol/protocolVersion";
 pub const MAX_BODY_BYTES: usize = 1024 * 1024;
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
