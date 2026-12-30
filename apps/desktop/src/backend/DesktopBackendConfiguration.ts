@@ -447,6 +447,34 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       }),
     };
 
+    const alone = Option.filter(input.ortresd, (ortresd) => ortresd.withoutNode !== undefined);
+    if (Option.isSome(alone)) {
+      const { binaryPath, withoutNode } = alone.value;
+      return {
+        executablePath: binaryPath,
+        args: [
+          "--without-node",
+          "--bootstrap-fd",
+          "3",
+          ...(withoutNode === undefined ? [] : ["--static-dir", withoutNode.webAppPath]),
+        ],
+        entryPath: binaryPath,
+        cwd: environment.backendCwd,
+        env: {
+          ...backendChildEnvPatch(),
+          ORTRES_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
+          ORTRES_CLI_PATH: Option.getOrUndefined(input.cliPath),
+          [DESKTOP_HOST_SCOPE_ENV]: input.hostScope,
+        },
+        extendEnv: true,
+        bootstrap,
+        bootstrapDelivery: "fd3",
+        httpBaseUrl: backendExposure.httpBaseUrl,
+        captureOutput: true,
+        preflightFailure: Option.none(),
+      } satisfies DesktopBackendManager.DesktopBackendStartConfig;
+    }
+
     return {
       executablePath: process.execPath,
       // Packaged builds have a separate cache; --require prevents cache settings leaking to provider subprocesses.

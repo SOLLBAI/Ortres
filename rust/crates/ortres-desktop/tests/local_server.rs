@@ -215,7 +215,7 @@ fn ready(server: &LocalServer) -> (String, String) {
             true
         }
         Status::Failed(reason) => panic!("it failed: {reason}"),
-        Status::Starting => false,
+        Status::Starting | Status::Progress(_) => false,
     });
     found.unwrap()
 }

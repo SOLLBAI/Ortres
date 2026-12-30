@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use futures::future::BoxFuture;
 use ortres_shared::host_process;
+use ortres_shared::startup_progress::STARTUP_PROGRESS_FILE;
 
 use super::boot_service_unit_path::{
     BootService, BootServiceContext, BootServiceDowngradeRefusedError, BootServiceError,
@@ -116,6 +117,10 @@ pub fn owner_text(state_dir: &Path) -> String {
 
 fn runtime_state(state_dir: &Path) -> PathBuf {
     state_dir.join("server-runtime.json")
+}
+
+fn progress_stamp(path: &Path) -> Option<Vec<u8>> {
+    std::fs::read(path).ok()
 }
 
 async fn read_if_present(path: &str) -> Result<Option<Vec<u8>>, String> {
@@ -537,22 +542,33 @@ impl BootService {
         before: Option<(i64, String)>,
         runtime_state: &Path,
     ) -> Result<(), String> {
-        for _ in 0..ANSWER_ATTEMPTS {
+        let progress_path = runtime_state.with_file_name(STARTUP_PROGRESS_FILE);
+        let mut silent = 0_usize;
+        let mut last_progress = progress_stamp(&progress_path);
+        loop {
             system.sleep(RETRY).await;
             let now = server_at(runtime_state);
-            if now.is_none() || now == before {
-                continue;
-            }
-            if let Some(state) = read_live_server_runtime_state(runtime_state)
+            if now.is_some()
+                && now != before
+                && let Some(state) = read_live_server_runtime_state(runtime_state)
                 && system.answers(&state.origin).await
             {
                 return Ok(());
             }
+            let progress = progress_stamp(&progress_path);
+            if progress.is_some() && progress != last_progress {
+                last_progress = progress;
+                silent = 0;
+            } else {
+                silent += 1;
+                if silent >= ANSWER_ATTEMPTS {
+                    return Err(format!(
+                        "The new server did not answer within two minutes. See {}.",
+                        self.0.log_path
+                    ));
+                }
+            }
         }
-        Err(format!(
-            "The new server did not answer within two minutes. See {}.",
-            self.0.log_path
-        ))
     }
 
     async fn put_back(

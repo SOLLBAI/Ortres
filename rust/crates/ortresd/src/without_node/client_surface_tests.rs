@@ -273,7 +273,7 @@ async fn ask_everything() {
     std::fs::write(web.join("index.html"), "the page").unwrap();
     let options = options(home.path(), Some(web));
     let mut held = None;
-    let listen = prepare_home(&options, &mut held).await.unwrap();
+    let listen = prepare_home(&options, &mut held, &mut None).await.unwrap();
     ortres_fs::collation::sort_alone(&listen.collation_locale);
     let mut prepared = crate::prepare().await.unwrap();
     let (_registered, registration) = watch::channel(None);

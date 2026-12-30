@@ -1498,6 +1498,11 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
   it("turns ortresd on by default, and lets --ortresd-force-off set only forceOff", () => {
     assert.deepStrictEqual(resolveOrtresdPolicy(false), { defaultOn: true, forceOff: false });
     assert.deepStrictEqual(resolveOrtresdPolicy(true), { defaultOn: true, forceOff: true });
+    assert.deepStrictEqual(resolveOrtresdPolicy(false, true), {
+      defaultOn: true,
+      forceOff: false,
+      withoutNode: true,
+    });
   });
 
   it.effect("refuses to stage ortresd without a literal crate version", () =>
@@ -2365,6 +2370,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
             mockUpdateServerPort: Option.none(),
             wslRuntime: Option.none(),
             ortresdForceOff: Option.none(),
+            withoutNode: Option.none(),
           }),
         );
 
@@ -2390,6 +2396,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         mockUpdateServerPort: Option.none(),
         wslRuntime: Option.none(),
         ortresdForceOff: Option.some(false),
+        withoutNode: Option.some(true),
       }).pipe(
         Effect.provide(
           ConfigProvider.layer(
@@ -2413,6 +2420,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.equal(resolved.verbose, false);
       assert.equal(resolved.mockUpdates, false);
       assert.equal(resolved.ortresdForceOff, false);
+      assert.equal(resolved.withoutNode, true);
     }),
   );
 
@@ -2433,6 +2441,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           mockUpdateServerPort: Option.none(),
           wslRuntime: Option.none(),
           ortresdForceOff,
+          withoutNode: Option.none(),
         }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))));
 
       assert.equal((yield* resolve(Option.none(), {})).ortresdForceOff, false);

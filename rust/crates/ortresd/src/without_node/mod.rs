@@ -42,6 +42,7 @@ pub mod server_log;
 mod session_instances;
 pub(crate) mod settings;
 mod sign_in;
+mod startup_progress;
 mod switched_off_drivers;
 mod tailscale_serve;
 mod thread_answers;
@@ -239,7 +240,8 @@ async fn serve_home(
     restart: &Arc<Notify>,
 ) -> anyhow::Result<()> {
     let options = options::read(given).await?;
-    let listen = prepare_home(&options, held).await?;
+    let mut startup_progress = None;
+    let listen = prepare_home(&options, held, &mut startup_progress).await?;
     server_log::start(Path::new(&listen.state_dir), options.log_level);
     // Before the providers, so that it closes after them.
     native_events::start(Path::new(&listen.state_dir), agents).await;
@@ -352,6 +354,7 @@ async fn serve_home(
             None
         };
         let signed_in = sign_in::start(&options, &listen, held.as_ref(), port).await?;
+        drop(startup_progress);
         let pairing_link = match signed_in {
             sign_in::SignIn::Closed => {
                 println!("Nobody can sign in here yet, so only the web page itself loads.");
@@ -746,6 +749,7 @@ fn git_command(git: ResolvedSpawnCommand) -> String {
 async fn prepare_home(
     options: &Options,
     held: &mut Option<ServerOwnership>,
+    progress_out: &mut Option<startup_progress::StartupProgressReporter>,
 ) -> anyhow::Result<Listen> {
     // Node listens everywhere then and still calls itself reachable from this machine only.
     if options.host.as_deref() == Some("") {
@@ -757,12 +761,18 @@ async fn prepare_home(
     let base_dir = &options.base_dir;
     let state_dir = base_dir.join("userdata");
     *held = Some(own_home(&state_dir).await?);
+    let first_start = first_start::copy_expected(&state_dir);
+    let progress = startup_progress::StartupProgressReporter::start(&state_dir, first_start);
     let version = facts::app_version().unwrap_or_default();
     if let Some(copy) =
         first_start::copy_before_start(&state_dir, &version, crate::owned_tables::now_millis())?
     {
         println!("Copied the state of this home to {}", copy.display());
     }
+    if first_start {
+        progress.checking();
+    }
+    *progress_out = Some(progress);
 
     let database = state_dir.join("statev2.sqlite");
     std::fs::create_dir_all(&options.cwd)
@@ -999,7 +1009,7 @@ mod tests {
         let mut options = options(home.path(), None);
         options.mtls = Some(TlsFiles::default());
         let mut held = None;
-        let listen = prepare_home(&options, &mut held).await.unwrap();
+        let listen = prepare_home(&options, &mut held, &mut None).await.unwrap();
         assert!(listen.mtls);
         assert_eq!(listen.tls, Some(TlsFiles::default()));
         let certificate = Path::new(&listen.mtls_dir).join("server-cert.pem");
@@ -1018,7 +1028,9 @@ mod tests {
             cert_path: Some("cert.pem".to_owned()),
             ..TlsFiles::default()
         });
-        let refused = prepare_home(&options, &mut None).await.unwrap_err();
+        let refused = prepare_home(&options, &mut None, &mut None)
+            .await
+            .unwrap_err();
         assert!(refused.to_string().contains("--tls-key"), "{refused}");
     }
 
@@ -1029,7 +1041,7 @@ mod tests {
             let mut options = options(home.path(), None);
             options.is_supervised = supervised;
             let mut held = None;
-            let listen = prepare_home(&options, &mut held).await.unwrap();
+            let listen = prepare_home(&options, &mut held, &mut None).await.unwrap();
             assert_eq!(listen.no_self_update, !supervised);
             assert_eq!(
                 listen.server_facts.as_ref().unwrap()["serverSelfUpdate"],
@@ -1051,7 +1063,7 @@ mod tests {
         std::fs::write(web.join("index.html"), "the page").unwrap();
         let options = options(home.path(), Some(web));
         let mut held = None;
-        let mut listen = prepare_home(&options, &mut held).await.unwrap();
+        let mut listen = prepare_home(&options, &mut held, &mut None).await.unwrap();
         let state_dir = options.base_dir.join("userdata");
         assert!(
             state_dir
@@ -1060,7 +1072,9 @@ mod tests {
         );
         assert!(state_dir.join("statev2.sqlite").is_file());
 
-        let second = prepare_home(&options, &mut None).await.unwrap_err();
+        let second = prepare_home(&options, &mut None, &mut None)
+            .await
+            .unwrap_err();
         let second = second.downcast_ref::<AcquireServerOwnershipError>();
         assert!(matches!(
             second,
@@ -1135,10 +1149,10 @@ mod tests {
             .base_dir
             .join("userdata/secrets/e2ee-identity-seed-v1.bin");
         let mut held = None;
-        prepare_home(&options, &mut held).await.unwrap();
+        prepare_home(&options, &mut held, &mut None).await.unwrap();
         let first = std::fs::read(&seed).unwrap();
         drop(held.take());
-        prepare_home(&options, &mut held).await.unwrap();
+        prepare_home(&options, &mut held, &mut None).await.unwrap();
         assert_eq!(std::fs::read(&seed).unwrap(), first);
     }
 }

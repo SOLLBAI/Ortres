@@ -280,6 +280,8 @@ const BACKENDS = {
   [WITHOUT_NODE]: [WITHOUT_NODE],
 };
 /** Most flows would wait forever for an answer that never comes, and hide the ones after them. */
+/** Where the server looks for the newest fx and Muse whenever it refreshes them. Never reached. */
+const VERSION_HOSTS = new Set(["releases.fx.sh:443", "api.meta.ai:443"]);
 const FLOW_LIMIT_MS = 8 * 60_000;
 const LONG_MEMORY_LIMIT_MS = 25 * 60_000;
 
@@ -434,7 +436,7 @@ async function runBackend(backendName, options, flowList) {
         });
         const node = withoutNode ? takeNodeSeen() : "";
         if (node !== "") throw new Error(`A Node server ran: ${node}`);
-        const hosts = takeRefused();
+        const hosts = takeRefused().filter((host) => !VERSION_HOSTS.has(host));
         if (hosts.length > 0) throw new Error(`It asked for another host: ${hosts.join(", ")}`);
         results.push({ name: flow.name, ok: true, steps });
         const took = Math.round((Date.now() - began) / 1000);

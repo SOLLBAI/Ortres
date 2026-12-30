@@ -26,6 +26,9 @@ use tokio::time::Instant;
 
 use self::home::{Home, HomeFiles};
 use self::load::Loaded;
+use crate::managed_settings::make_managed_settings::SettingsWriteVerdict;
+use crate::policy::managed_policy::ManagedPolicy;
+use crate::policy::managed_providers::{ProviderWriteVerdict, disallowed_provider_message};
 use crate::server_update_settings::Update;
 use crate::server_update_settings::plan::{self, Refused, file_text};
 use crate::server_update_settings::secrets::{self, NotApplied, SecretChange};
@@ -83,6 +86,7 @@ struct Cached {
 
 struct Owner {
     home: Box<dyn Home>,
+    policy: Option<Arc<ManagedPolicy>>,
     /// Empty before the first read and after one that failed.
     cached: Mutex<Option<Cached>>,
     changes: watch::Sender<Option<Settings>>,
@@ -97,7 +101,7 @@ impl Owner {
 
     fn read_again(&self, cached: &mut Option<Cached>) -> Result<Loaded, SettingsError> {
         *cached = None;
-        let loaded = load::load(&*self.home)?;
+        let loaded = load::load_with_policy(&*self.home, self.policy.as_deref())?;
         *cached = Some(Cached {
             stored: loaded.settings.clone(),
             in_force: None,
@@ -116,7 +120,11 @@ impl Owner {
         if let Some(settings) = &cached.in_force {
             return Ok(Arc::clone(settings));
         }
-        let settings = Arc::new(view::in_force(&cached.stored, &*self.home)?);
+        let settings = Arc::new(view::in_force_with_policy(
+            &cached.stored,
+            &*self.home,
+            self.policy.as_deref(),
+        )?);
         cached.in_force = Some(Arc::clone(&settings));
         Ok(settings)
     }
@@ -128,7 +136,7 @@ impl Owner {
         if loaded.broken {
             return Err(SettingsError::new("read-file", load::BROKEN));
         }
-        let (next, changes) =
+        let (mut next, changes) =
             plan::updated(&loaded.settings, update).map_err(|refused| match refused {
                 Refused::SecretProvider => SettingsError::new(
                     "write-secret-provider",
@@ -140,11 +148,50 @@ impl Owner {
                 },
                 Refused::Invalid => SettingsError::new("normalize", "the settings are not valid"),
             })?;
+        if let Some(policy) = &self.policy {
+            let patch = Value::Object(update.patch.clone());
+            let vetted = policy
+                .settings
+                .vet_write(&loaded.settings, &next, &patch)
+                .map_err(|cause| SettingsError::new("normalize", cause))?;
+            let vetted = match vetted {
+                SettingsWriteVerdict::Allowed { settings } => settings,
+                SettingsWriteVerdict::Locked { path } => {
+                    return Err(SettingsError::new(
+                        "write-managed-setting",
+                        format!("{path} is locked by the managed policy"),
+                    ));
+                }
+            };
+            next = match policy.providers.vet_write(&loaded.settings, &vetted) {
+                ProviderWriteVerdict::Allowed { settings } => settings,
+                ProviderWriteVerdict::Locked { path } => {
+                    return Err(SettingsError::new(
+                        "write-managed-setting",
+                        format!("{path} is locked by the managed policy"),
+                    ));
+                }
+                ProviderWriteVerdict::Disallowed { instance_id, label } => {
+                    let organization = policy
+                        .summary
+                        .as_ref()
+                        .and_then(|summary| summary.get("organization"))
+                        .and_then(Value::as_str);
+                    return Err(SettingsError {
+                        operation: "use-disallowed-provider",
+                        provider_instance_id: Some(instance_id),
+                        environment_variable: None,
+                        cause: disallowed_provider_message(organization, &label),
+                    });
+                }
+            };
+        }
         let written = secrets::apply(&*self.home, &changes, || true).map_err(not_applied)?;
-        let saved = view::in_force(&next, &*self.home).and_then(|settings| {
-            write(&*self.home, &next)?;
-            Ok(Arc::new(settings))
-        });
+        let saved = view::in_force_with_policy(&next, &*self.home, self.policy.as_deref())
+            .and_then(|settings| {
+                write(&*self.home, &next)?;
+                Ok(Arc::new(settings))
+            });
         let settings = match saved {
             Ok(settings) => settings,
             Err(error) => {
@@ -170,7 +217,9 @@ impl Owner {
                 return;
             }
         };
-        let settings = view::in_force(&loaded.settings, &*self.home).map(Arc::new);
+        let settings =
+            view::in_force_with_policy(&loaded.settings, &*self.home, self.policy.as_deref())
+                .map(Arc::new);
         if let (Ok(settings), Some(cached)) = (&settings, cached.as_mut()) {
             cached.in_force = Some(Arc::clone(settings));
         }
@@ -216,16 +265,48 @@ pub struct SettingsService(Arc<Owner>);
 impl SettingsService {
     /// The settings of a home whose folders and database are there.
     pub fn open(state_dir: &Path, database: PathBuf) -> anyhow::Result<Self> {
-        Ok(Self::of(Box::new(HomeFiles::open(state_dir, database)?)))
+        Self::open_with_policy(state_dir, database, None)
     }
 
+    #[allow(dead_code)]
+    pub fn open_with_policy(
+        state_dir: &Path,
+        database: PathBuf,
+        policy: Option<Arc<ManagedPolicy>>,
+    ) -> anyhow::Result<Self> {
+        Ok(Self::of_with_policy(
+            Box::new(HomeFiles::open(state_dir, database)?),
+            policy,
+        ))
+    }
+
+    #[cfg(test)]
     fn of(home: Box<dyn Home>) -> Self {
+        Self::of_with_policy(home, None)
+    }
+
+    fn of_with_policy(home: Box<dyn Home>, policy: Option<Arc<ManagedPolicy>>) -> Self {
         Self(Arc::new(Owner {
             home,
+            policy,
             cached: Mutex::default(),
             changes: watch::Sender::new(None),
             writes: Arc::new(Semaphore::new(1)),
         }))
+    }
+
+    /// The policy in force, when there is one.
+    #[allow(dead_code)]
+    pub fn managed_policy(&self) -> Option<Arc<ManagedPolicy>> {
+        self.0.policy.clone()
+    }
+
+    /// `ServerSettingsService.managedPolicy`: what clients see of the policy.
+    pub fn managed_policy_summary(&self) -> Option<Value> {
+        self.0
+            .policy
+            .as_ref()
+            .and_then(|policy| policy.summary.clone())
     }
 
     /// On a thread of its own, where a caller that goes away does not end a write halfway.

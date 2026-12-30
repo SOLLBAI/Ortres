@@ -102,10 +102,53 @@ fn words_the_first_wrong_argument_as_node_does() {
         json!({}),
         json!({ "a": null, "c": "x", "i": true }),
         json!({ "a": { "b": 5 }, "d": ["q"], "f": 0, "g": 0.5, "h": "ab" }),
-        json!({ "j": "#fff", "k": { "canvas": "#101010" } }),
+        json!({ "j": "#fff", "k": { "canvas": "#101" } }),
     ] {
         assert_eq!(invalid_argument(&schema, &map(arguments)), None);
     }
+}
+
+#[tokio::test]
+async fn trims_the_task_and_issue_texts_their_schema_trims() {
+    let schema = schema_of("t3_task_create").await;
+    let arguments = map(json!({
+        "projectId": " p ",
+        "title": " Spaced ",
+        "description": " keep ",
+        "teamId": " t ",
+        "assignedAgent": " a ",
+        "expectedOutput": " e ",
+        "timezone": " z ",
+        "dependencies": [" d "],
+        "criteria": [{ "label": " c ", "satisfied": false }],
+    }));
+    let decoded = as_decoded(&schema, &arguments).unwrap();
+    assert_eq!(decoded["projectId"], "p");
+    assert_eq!(decoded["title"], "Spaced");
+    assert_eq!(decoded["description"], " keep ");
+    assert_eq!(decoded["teamId"], "t");
+    assert_eq!(decoded["assignedAgent"], "a");
+    assert_eq!(decoded["expectedOutput"], "e");
+    assert_eq!(decoded["timezone"], "z");
+    assert_eq!(decoded["dependencies"][0], "d");
+    assert_eq!(decoded["criteria"][0]["label"], "c");
+
+    let schema = schema_of("create_issue").await;
+    let arguments = map(json!({
+        "projectId": " p ",
+        "scope": " s ",
+        "title": " T ",
+        "body": " keep ",
+        "labels": [" l "],
+        "assignees": [" a "],
+    }));
+    let decoded = as_decoded(&schema, &arguments).unwrap();
+    assert_eq!(decoded["projectId"], "p");
+    assert_eq!(decoded["scope"], "s");
+    assert_eq!(decoded["title"], "T");
+    assert_eq!(decoded["body"], " keep ");
+    assert_eq!(decoded["labels"][0], "l");
+    assert_eq!(decoded["assignees"][0], "a");
 }
 
 #[tokio::test]

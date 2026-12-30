@@ -252,12 +252,16 @@ const install = {
   name: "command-install",
   async run({ backend, repoRoot }, record) {
     const t3 = commandsOf(backend, repoRoot, { home: false });
-    const before = NodeFS.readdirSync(t3.user, { recursive: true }).toSorted();
+    // Node keeps its compiled code in the user's cache folder.
+    const files = () =>
+      NodeFS.readdirSync(t3.user, { recursive: true })
+        .filter((file) => !/^\.cache(?:$|[\\/])/u.test(file))
+        .toSorted();
+    const before = files();
     record("help", await t3.ok(["install", "--help"]));
     record("refused", await t3.refused(["install"]));
     record("unknownOption", await t3.refused(["install", "--nope"]));
-    const after = NodeFS.readdirSync(t3.user, { recursive: true }).toSorted();
-    expectEqual(after, before, "The files of the user after t3 install");
+    expectEqual(files(), before, "The files of the user after t3 install");
   },
 };
 

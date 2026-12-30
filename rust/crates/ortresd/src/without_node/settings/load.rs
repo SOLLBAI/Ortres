@@ -13,6 +13,7 @@ use super::home::{Home, ProjectRow};
 use super::{SettingsError, write};
 use crate::auth_utils::base64_url_encode;
 use crate::lenient_json::parse_lenient_json;
+use crate::policy::managed_policy::ManagedPolicy;
 use crate::server_settings::SECRET_REDACTED;
 use crate::server_settings_codec::{
     decode_model_selection_json, decode_project_scripts_json, default_server_settings,
@@ -58,20 +59,23 @@ impl Legacy {
 }
 
 /// The settings of a file and what is legacy in it. No settings when either cannot be read.
-fn read(bytes: &[u8]) -> (Option<Value>, Legacy) {
+fn read(bytes: &[u8], policy: Option<&ManagedPolicy>) -> (Option<Value>, Legacy) {
     let text = String::from_utf8_lossy(bytes);
-    let Some(file) = parse_lenient_json(text.strip_prefix('\u{feff}').unwrap_or(&text)) else {
+    let Some(mut file) = parse_lenient_json(text.strip_prefix('\u{feff}').unwrap_or(&text)) else {
         return (None, Legacy::default());
     };
-    match Legacy::read(&file) {
-        Some(legacy) => (decode_file(file), legacy),
-        None => (None, Legacy::default()),
+    let Some(legacy) = Legacy::read(&file) else {
+        return (None, Legacy::default());
+    };
+    if let Some(policy) = policy {
+        file = policy.settings.with_defaults(&file);
     }
+    (decode_file(file), legacy)
 }
 
 /// The file may hold choices that cannot be read any more, so opt-in behaviour stays off.
-fn stand_ins() -> Map<String, Value> {
-    let mut settings = defaults();
+fn stand_ins(policy: Option<&ManagedPolicy>) -> Map<String, Value> {
+    let mut settings = base_defaults(policy);
     for (key, value) in [
         ("continueThreadsAfterServerUpdate", json!(false)),
         ("usageHistoryRetentionDays", json!("unlimited")),
@@ -85,6 +89,12 @@ fn stand_ins() -> Map<String, Value> {
     settings
 }
 
+fn base_defaults(policy: Option<&ManagedPolicy>) -> Map<String, Value> {
+    policy
+        .and_then(|policy| policy.settings.defaults.as_object().cloned())
+        .unwrap_or_else(defaults)
+}
+
 fn defaults() -> Map<String, Value> {
     let mut settings = default_server_settings()
         .as_object()
@@ -94,17 +104,25 @@ fn defaults() -> Map<String, Value> {
     settings
 }
 
-pub fn load(home: &dyn Home) -> Result<Loaded, SettingsError> {
+pub fn load_with_policy(
+    home: &dyn Home,
+    policy: Option<&ManagedPolicy>,
+) -> Result<Loaded, SettingsError> {
     let file = home
         .read_file()
         .map_err(|error| SettingsError::new("read-file", error.to_string()))?;
     let (decoded, legacy) = file.map_or_else(
-        || (Some(Value::Object(defaults())), Legacy::default()),
-        |bytes| read(&bytes),
+        || {
+            (
+                Some(Value::Object(base_defaults(policy))),
+                Legacy::default(),
+            )
+        },
+        |bytes| read(&bytes, policy),
     );
     let (mut settings, broken) = match decoded {
         Some(Value::Object(settings)) => (settings, false),
-        _ => (stand_ins(), true),
+        _ => (stand_ins(policy), true),
     };
     let used = home
         .used_providers()

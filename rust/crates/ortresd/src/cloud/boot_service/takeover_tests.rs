@@ -21,6 +21,9 @@ struct MadeUp {
     starts: AtomicBool,
     blocked: AtomicBool,
     slept: AtomicUsize,
+    progress_sleeps: AtomicUsize,
+    progress_removed_at: AtomicUsize,
+    answer_after: AtomicUsize,
 }
 
 fn is_start(command: &str) -> bool {
@@ -54,13 +57,24 @@ impl System for MadeUp {
     }
 
     fn sleep(&self, _: Duration) -> BoxFuture<'static, ()> {
-        self.slept.fetch_add(1, Ordering::SeqCst);
+        let slept = self.slept.fetch_add(1, Ordering::SeqCst) + 1;
         let is_started = self.harness.commands().iter().any(|line| is_start(line));
         if is_started && database_text(&self.state_dir) != "new" {
             // As the new server upgrades it, also when it fails later.
             write_database(&self.state_dir, "new");
         }
         if is_started && self.starts.load(Ordering::SeqCst) {
+            record_server(&self.state_dir, "2026-02-02T00:00:00.000Z");
+        }
+        let progress_path = self.state_dir.join(STARTUP_PROGRESS_FILE);
+        if slept <= self.progress_sleeps.load(Ordering::SeqCst) {
+            std::fs::write(&progress_path, format!("{{\"sequence\":{slept}}}")).unwrap();
+        }
+        if self.progress_removed_at.load(Ordering::SeqCst) == slept {
+            let _ = std::fs::remove_file(&progress_path);
+        }
+        let answer_after = self.answer_after.load(Ordering::SeqCst);
+        if answer_after > 0 && slept >= answer_after {
             record_server(&self.state_dir, "2026-02-02T00:00:00.000Z");
         }
         Box::pin(std::future::ready(()))
@@ -138,6 +152,9 @@ impl Machine {
             starts: AtomicBool::new(true),
             blocked: AtomicBool::new(false),
             slept: AtomicUsize::new(0),
+            progress_sleeps: AtomicUsize::new(0),
+            progress_removed_at: AtomicUsize::new(0),
+            answer_after: AtomicUsize::new(0),
         });
         Self {
             service: service.await,
@@ -381,4 +398,44 @@ async fn stops_and_starts_only_the_service_of_this_home() {
     }
     let (machine, _) = Machine::with_node("linux").await;
     assert_eq!(machine.service.start().await, Ok(Some(false)));
+}
+
+#[tokio::test]
+async fn waits_while_a_slow_first_start_reports_and_then_answers() {
+    let (machine, _) = Machine::with_node("linux").await;
+    machine.made_up.starts.store(false, Ordering::SeqCst);
+    machine.made_up.progress_sleeps.store(300, Ordering::SeqCst);
+    machine.made_up.answer_after.store(300, Ordering::SeqCst);
+    machine.take_over().await.unwrap();
+    assert_eq!(machine.made_up.slept.load(Ordering::SeqCst), 300);
+}
+
+#[tokio::test]
+async fn gives_up_after_the_limit_once_the_new_server_stops_reporting() {
+    let (machine, _) = Machine::with_node("linux").await;
+    machine.made_up.starts.store(false, Ordering::SeqCst);
+    machine.made_up.progress_sleeps.store(100, Ordering::SeqCst);
+    let error = machine.take_over().await.unwrap_err();
+    assert!(
+        error.starts_with("The new server did not answer within two minutes."),
+        "{error}"
+    );
+    assert_eq!(machine.made_up.slept.load(Ordering::SeqCst), 340);
+}
+
+#[tokio::test]
+async fn gives_up_after_the_limit_when_the_new_server_ends() {
+    let (machine, _) = Machine::with_node("linux").await;
+    machine.made_up.starts.store(false, Ordering::SeqCst);
+    machine.made_up.progress_sleeps.store(60, Ordering::SeqCst);
+    machine
+        .made_up
+        .progress_removed_at
+        .store(61, Ordering::SeqCst);
+    let error = machine.take_over().await.unwrap_err();
+    assert!(
+        error.starts_with("The new server did not answer within two minutes."),
+        "{error}"
+    );
+    assert_eq!(machine.made_up.slept.load(Ordering::SeqCst), 300);
 }

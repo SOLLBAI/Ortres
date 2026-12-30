@@ -32,6 +32,11 @@ on:
         required: false
         default: true
         type: boolean
+      without_node:
+        description: "Run the Rust server alone, without Node (beta only)"
+        required: false
+        default: false
+        type: boolean
 
 # One release at a time, so two pushes never pick the same version.
 concurrency:
@@ -159,8 +164,15 @@ jobs:
       # reports updates as unavailable instead of pointing at a missing feed.
       - name: Build installer
         shell: bash
+        env:
+          ORTRES_DESKTOP_WITHOUT_NODE: ${{ inputs.without_node == true }}
+          PRERELEASE: ${{ github.event_name == 'push' && 'true' || inputs.prerelease }}
         run: |
           set -euo pipefail
+          if [[ "$ORTRES_DESKTOP_WITHOUT_NODE" == true && "$PRERELEASE" != true ]]; then
+            echo "::error::A build without Node is only for a beta."
+            exit 1
+          fi
           node scripts/build-desktop-artifact.ts \
             --platform win \
             --target nsis \
