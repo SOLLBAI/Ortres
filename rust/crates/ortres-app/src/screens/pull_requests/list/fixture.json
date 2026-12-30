@@ -1,0 +1,78 @@
+{
+  "connection": "ready",
+  "canRead": true,
+  "hasProjects": true,
+  "projectTitle": "Example Project",
+  "viewers": { "logins": ["alice"], "teams": [] },
+  "hosts": [
+    { "host": "github.com", "environmentId": "env-1", "label": "github.com", "unavailable": null },
+    { "host": "github.example", "environmentId": "env-2", "label": "github.example", "unavailable": "This host could not be read." }
+  ],
+  "savedViews": [
+    { "id": "view-all", "label": "All", "filters": { "state": "all" } },
+    { "id": "view-mine", "label": "Review requested", "filters": { "involvement": "review-requested", "state": "open" } }
+  ],
+  "entries": [
+    {
+      "id": "pr-1",
+      "environmentId": "env-1",
+      "host": "github.com",
+      "repository": "example/project",
+      "number": 12,
+      "title": "Add saved views to the pull request list",
+      "state": "open",
+      "isDraft": false,
+      "author": { "login": "bob", "name": "Bob", "avatarUrl": null },
+      "assignees": ["alice"],
+      "labels": [{ "name": "feature", "color": "#0e8a16" }],
+      "checks": "passing",
+      "reviewDecision": "review-required",
+      "involvement": "review-requested",
+      "updatedAt": "2026-01-01T12:00:00Z",
+      "additions": 120,
+      "deletions": 30
+    },
+    {
+      "id": "pr-2",
+      "environmentId": "env-1",
+      "host": "github.com",
+      "repository": "example/project",
+      "number": 9,
+      "title": "Fix login timeout",
+      "state": "open",
+      "isDraft": true,
+      "author": { "login": "alice", "name": "Alice", "avatarUrl": null },
+      "assignees": [],
+      "labels": [{ "name": "bug", "color": "#d73a4a" }],
+      "checks": "failing",
+      "reviewDecision": "changes-requested",
+      "involvement": "authored",
+      "updatedAt": "2026-01-01T11:00:00Z",
+      "additions": 20,
+      "deletions": 15
+    },
+    {
+      "id": "pr-3",
+      "environmentId": "env-2",
+      "host": "github.example",
+      "repository": "team/library",
+      "number": 4,
+      "title": "Refactor parser",
+      "state": "merged",
+      "isDraft": false,
+      "author": { "login": "carol", "name": null, "avatarUrl": null },
+      "assignees": [],
+      "labels": [],
+      "checks": "passing",
+      "reviewDecision": "approved",
+      "involvement": "others",
+      "updatedAt": "2026-01-01T10:00:00Z",
+      "additions": 200,
+      "deletions": 80
+    }
+  ],
+  "errors": [
+    { "environmentId": "env-2", "projectId": "project-2", "projectTitle": "Team library", "repository": "team/library", "reason": "rate-limited", "message": "Rate limited" }
+  ],
+  "cursors": { "next": null, "loaded": 3, "total": 3 }
+}
