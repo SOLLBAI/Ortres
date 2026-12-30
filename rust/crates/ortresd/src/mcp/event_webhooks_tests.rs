@@ -1,11 +1,11 @@
 //! The webhook cases of `MilestoneEvents.test.ts`, against an endpoint on this machine.
 
 use std::net::Ipv4Addr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::{Arc, Mutex};
 
 use axum::Router;
-use axum::body::Bytes;
+use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use pretty_assertions::assert_eq;
@@ -88,26 +88,49 @@ impl Delivery {
     }
 }
 
+/// How the endpoint answers a verification.
+#[derive(Clone, Copy, Default)]
+pub enum Challenge {
+    #[default]
+    Echo,
+    Wrong,
+    /// The right answer in a body of this many bytes.
+    Sized(usize),
+    /// A body past the cap that never ends.
+    Endless,
+}
+
 #[derive(Clone)]
 struct Receiving {
     got: mpsc::UnboundedSender<Delivery>,
     status: Arc<AtomicU16>,
+    challenge: Arc<Mutex<Challenge>>,
 }
 
 async fn receive(
     State(receiving): State<Receiving>,
     headers: HeaderMap,
     body: Bytes,
-) -> (StatusCode, String) {
+) -> (StatusCode, Body) {
     let body = String::from_utf8(body.to_vec()).unwrap();
     let message: Value = serde_json::from_str(&body).unwrap();
     let _ = receiving.got.send(Delivery { headers, body });
     if message["type"] == "verification" {
-        let challenge = json!({ "challenge": message["challenge"] });
-        return (StatusCode::OK, challenge.to_string());
+        let echoed = json!({ "challenge": message["challenge"] }).to_string();
+        let reply = match *receiving.challenge.lock().unwrap() {
+            Challenge::Echo => Body::from(echoed),
+            Challenge::Wrong => Body::from(r#"{"challenge":"wrong"}"#),
+            Challenge::Sized(size) => Body::from(format!("{echoed:<size$}")),
+            Challenge::Endless => {
+                let start = Bytes::from(format!("{echoed:<9000}"));
+                let start = futures::stream::iter([Ok::<_, std::io::Error>(start)]);
+                Body::from_stream(start.chain(futures::stream::pending()))
+            }
+        };
+        return (StatusCode::OK, reply);
     }
     let status = receiving.status.load(Ordering::SeqCst);
-    (StatusCode::from_u16(status).unwrap(), String::new())
+    (StatusCode::from_u16(status).unwrap(), Body::empty())
 }
 
 /// An endpoint that echoes each challenge and answers the rest with `status`.
@@ -115,15 +138,18 @@ pub struct Receiver {
     pub url: String,
     pub got: mpsc::UnboundedReceiver<Delivery>,
     pub status: Arc<AtomicU16>,
+    pub challenge: Arc<Mutex<Challenge>>,
 }
 
 impl Receiver {
     pub async fn listen() -> Self {
         let (got, received) = mpsc::unbounded_channel();
         let status = Arc::new(AtomicU16::new(200));
+        let challenge = Arc::<Mutex<Challenge>>::default();
         let receiving = Receiving {
             got,
             status: Arc::clone(&status),
+            challenge: Arc::clone(&challenge),
         };
         let app = Router::new().fallback(receive).with_state(receiving);
         let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
@@ -135,6 +161,7 @@ impl Receiver {
             url,
             got: received,
             status,
+            challenge,
         }
     }
 
@@ -181,7 +208,18 @@ impl Fixture {
         ttl_ms: Option<&Value>,
         ends: BoxFuture<'static, ()>,
     ) -> Result<Value, Refusal> {
-        let arguments = Map::new();
+        let delivery = (principal, url, secret);
+        self.ask(delivery, ttl_ms, ends, Map::new(), None).await
+    }
+
+    async fn ask(
+        &self,
+        (principal, url, secret): (&str, &str, &str),
+        ttl_ms: Option<&Value>,
+        ends: BoxFuture<'static, ()>,
+        arguments: Map<String, Value>,
+        cursor: Option<&str>,
+    ) -> Result<Value, Refusal> {
         let delivery = json!({ "mode": "webhook", "url": url, "secret": secret });
         let decode = || Ok(json!({ "types": ["thread.run_settled"] }));
         let hub = self.hub.clone();
@@ -197,7 +235,7 @@ impl Fixture {
                 arguments: &arguments,
                 delivery: delivery.as_object().unwrap(),
             },
-            cursor: None,
+            cursor,
             ttl_ms,
             decode: &decode,
             open: &open,
@@ -428,4 +466,161 @@ async fn refuses_what_it_may_not_reach_or_keep() {
         refusal.data,
         Some(json!({ "limit": "subscriptions", "max": 100 }))
     );
+}
+
+fn never() -> BoxFuture<'static, ()> {
+    Box::pin(std::future::pending())
+}
+
+/// Each number is a subscription of its own to one URL.
+fn numbered(number: usize) -> Map<String, Value> {
+    let mut arguments = Map::new();
+    arguments.insert("n".to_owned(), json!(number));
+    arguments
+}
+
+impl Fixture {
+    async fn lasting(&self, ttl_ms: u64) -> Result<Value, Refusal> {
+        let url = self.receiver.url.clone();
+        let ttl_ms = json!(ttl_ms);
+        self.subscribe_with("client-session", &url, SECRET, Some(&ttl_ms), never())
+            .await
+    }
+
+    fn kept(&self) -> usize {
+        lock(&self.webhooks.owner.0.kept).subscriptions.len()
+    }
+
+    /// Lets the delivery tasks run until the subscriptions are gone.
+    async fn gone(&self) {
+        while self.kept() > 0 {
+            tokio::task::yield_now().await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn refuses_a_wrong_challenge_and_answers_it_from_memory_for_a_while() {
+    let mut fixture = Fixture::new().await;
+    *fixture.receiver.challenge.lock().unwrap() = Challenge::Wrong;
+    let refusal = fixture.subscribe().await.unwrap_err();
+    assert_eq!(refusal.code, -32027);
+    assert_eq!(refusal.data, Some(json!({ "reason": "challenge_failed" })));
+    fixture.receiver.next().await;
+
+    *fixture.receiver.challenge.lock().unwrap() = Challenge::Echo;
+    assert_eq!(fixture.subscribe().await.unwrap_err().code, -32027);
+    assert!(fixture.receiver.got.try_recv().is_err());
+
+    fixture.time.advance(FAILED_FOR_MS);
+    fixture.subscribe().await.unwrap();
+}
+
+#[tokio::test]
+async fn reads_no_more_of_a_challenge_answer_than_8192_bytes() {
+    for (challenge, accepted) in [
+        (Challenge::Sized(8_192), true),
+        (Challenge::Sized(8_193), false),
+        (Challenge::Endless, false),
+    ] {
+        let fixture = Fixture::new().await;
+        *fixture.receiver.challenge.lock().unwrap() = challenge;
+        assert_eq!(fixture.subscribe().await.is_ok(), accepted);
+    }
+}
+
+#[tokio::test]
+async fn says_it_left_a_gap_until_the_client_shows_it_saw_past_it() {
+    let mut fixture = Fixture::new().await;
+    let url = fixture.receiver.url.clone();
+    fixture.subscribe().await.unwrap();
+    fixture.receiver.next().await;
+    fixture.receiver.status.store(410, Ordering::SeqCst);
+    // More than the follower keeps, before it runs.
+    for number in 0..300 {
+        let mut elsewhere = milestone(&number.to_string());
+        elsewhere["type"] = json!("thread.needs_input");
+        fixture.hub.publish(elsewhere);
+    }
+    let gap = fixture.receiver.next().await;
+    assert!(gap.header("webhook-id").starts_with("msg_gap_"));
+    assert_eq!(gap.json()["type"], "gap");
+    let cursor = gap.json()["cursor"].as_str().unwrap().to_owned();
+
+    let delivery = ("client-session", url.as_str(), SECRET);
+    let refresh = async |cursor: Option<&str>| {
+        let refreshed = fixture.ask(delivery, None, never(), Map::new(), cursor);
+        refreshed.await.unwrap()
+    };
+    // The task keeps the gap once it has read the 410.
+    let mut refreshed = refresh(None).await;
+    while refreshed["truncated"] == false {
+        tokio::task::yield_now().await;
+        refreshed = refresh(None).await;
+    }
+    assert_eq!(refresh(None).await["truncated"], true);
+    assert_eq!(refresh(Some(&cursor)).await["truncated"], false);
+}
+
+#[tokio::test]
+async fn gives_each_subscription_its_own_delivery_id() {
+    let mut fixture = Fixture::new().await;
+    let url = fixture.receiver.url.clone();
+    for number in [1, 2] {
+        let delivery = ("client-session", url.as_str(), SECRET);
+        let subscribed = fixture.ask(delivery, None, never(), numbered(number), None);
+        subscribed.await.unwrap();
+    }
+    fixture.receiver.next().await;
+    fixture.hub.publish(milestone("one"));
+    let first = fixture.receiver.next().await;
+    let second = fixture.receiver.next().await;
+    assert_eq!(first.json()["data"], second.json()["data"]);
+    assert_ne!(first.header("webhook-id"), second.header("webhook-id"));
+}
+
+#[tokio::test]
+async fn ends_a_subscription_when_its_time_runs_out() {
+    let fixture = Fixture::new().await;
+    fixture.lasting(1_000).await.unwrap();
+    fixture.time.pass_to_sleeper(MIN_TTL_MS).await;
+    fixture.gone().await;
+}
+
+#[tokio::test]
+async fn follows_a_deadline_that_a_refresh_moves() {
+    let fixture = Fixture::new().await;
+    fixture.lasting(120_000).await.unwrap();
+    fixture.lasting(60_000).await.unwrap();
+    fixture.time.pass_to_sleeper(60_000).await;
+    fixture.gone().await;
+
+    // A refresh at the deadline keeps it.
+    fixture.lasting(60_000).await.unwrap();
+    fixture.time.advance(60_000);
+    fixture.lasting(60_000).await.unwrap();
+    fixture.time.advance(30_000);
+    tokio::task::yield_now().await;
+    assert_eq!(fixture.kept(), 1);
+}
+
+#[tokio::test]
+async fn holds_the_cap_against_subscribes_at_once() {
+    let fixture = Fixture::new().await;
+    let url = fixture.receiver.url.clone();
+    let delivery = ("client-session", url.as_str(), SECRET);
+    for number in 0..MAX_SUBSCRIPTIONS_PER_PRINCIPAL - 1 {
+        let subscribed = fixture.ask(delivery, None, never(), numbered(number), None);
+        subscribed.await.unwrap();
+    }
+    // A new URL, so that both wait for its handshake.
+    let other = format!("{url}?other");
+    let delivery = ("client-session", other.as_str(), SECRET);
+    let (one, two) = tokio::join!(
+        fixture.ask(delivery, None, never(), numbered(100), None),
+        fixture.ask(delivery, None, never(), numbered(101), None),
+    );
+    assert!(one.is_ok() != two.is_ok());
+    assert_eq!(one.and(two).unwrap_err().code, -32025);
+    assert_eq!(fixture.kept(), MAX_SUBSCRIPTIONS_PER_PRINCIPAL);
 }

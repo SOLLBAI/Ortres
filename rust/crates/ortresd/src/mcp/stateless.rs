@@ -110,6 +110,17 @@ pub fn takes(headers: &HeaderMap, scope: &McpInvocationScope) -> bool {
             || header(headers, "mcp-method").is_some_and(|method| method.starts_with("events/")))
 }
 
+/// An `initialize` that claims no version of its own starts a session, whatever its header says.
+fn opens_a_session(body: &[u8]) -> bool {
+    let Ok(message) = serde_json::from_slice::<Value>(body) else {
+        return false;
+    };
+    let id = &message["id"];
+    message["method"] == "initialize"
+        && (id.is_string() || id.is_number())
+        && message["params"]["_meta"].get(VERSION_CLAIM).is_none()
+}
+
 /// `decodeRoutingHeader`: plain, or `=?base64?…?=` for what a header cannot carry.
 fn decoded_header(value: &str) -> Option<String> {
     let value = value.trim_matches([' ', '\t']);
@@ -497,8 +508,10 @@ async fn subscribe(
     let delivery = request.params.get("delivery").and_then(Value::as_object);
     let delivery = delivery.ok_or_else(bad_parameters)?;
     let cursor = request.cursor()?;
+    let max_age_ms = optional(request.params, "maxAgeMs", natural)?
+        .map(|age| i64::try_from(age).unwrap_or(i64::MAX));
     let ttl_ms = optional(request.params, "ttlMs", |value| {
-        (value.is_null() || value.is_number()).then_some(value)
+        (value.is_null() || natural(value).is_some()).then_some(value)
     })?;
     let principal = principal(scope)?;
     let name = request.name;
@@ -509,7 +522,7 @@ async fn subscribe(
     let open = move |filter: Value| -> Opened {
         hub.follow(&MilestoneReadOptions {
             cursor: from.clone(),
-            max_age_ms: None,
+            max_age_ms,
             filter: Some(filter),
         })
     };
@@ -563,21 +576,24 @@ impl McpEndpoint {
         scope: McpInvocationScope,
         parts: Parts,
         body: Body,
-    ) -> Response<Body> {
+    ) -> Result<Response<Body>, Box<(Parts, Body)>> {
         let kind = header(&parts.headers, "content-type").unwrap_or_default();
         let kind = kind.split(';').next().unwrap_or_default().trim();
         if !kind.eq_ignore_ascii_case("application/json") {
-            return status(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+            return Ok(status(StatusCode::UNSUPPORTED_MEDIA_TYPE));
         }
         let accept = header(&parts.headers, "accept");
         if accept.is_none_or(accept_refuses) {
-            return status(StatusCode::NOT_ACCEPTABLE);
+            return Ok(status(StatusCode::NOT_ACCEPTABLE));
         }
         let body = match timeout(BODY_TIMEOUT, to_bytes(body, MAX_BODY_BYTES)).await {
             Ok(Ok(body)) => body,
-            Ok(Err(_)) => return status(StatusCode::BAD_REQUEST),
-            Err(_) => return status(StatusCode::REQUEST_TIMEOUT),
+            Ok(Err(_)) => return Ok(status(StatusCode::BAD_REQUEST)),
+            Err(_) => return Ok(status(StatusCode::REQUEST_TIMEOUT)),
         };
+        if opens_a_session(&body) {
+            return Err(Box::new((parts, Body::from(body))));
+        }
         let scope = Arc::new(scope);
         let encoding = header(&parts.headers, "accept-encoding");
         let reply = self.reply(sign_in, &scope, &parts.headers, &body).await;
@@ -588,7 +604,7 @@ impl McpEndpoint {
             Reply::Stream(body) => streamed_response(body),
             Reply::Accepted => write(StatusCode::ACCEPTED, Vec::new(), false, None).await,
         };
-        linked(response, link_expires_at(&scope))
+        Ok(linked(response, link_expires_at(&scope)))
     }
 
     async fn reply(
@@ -697,7 +713,9 @@ impl McpEndpoint {
                 Said::Result(cached(list).to_string())
             }),
             Some(Asked::Call { tool, arguments }) => {
-                self.call(scope, &tool, arguments).await.map(completed_said)
+                let unknown = format!("Tool '{tool}' not found");
+                let said = self.call(scope, &tool, arguments).await;
+                said.map(|said| completed_said(told_in_result(said, &unknown)))
             }
             Some(Asked::Empty(entries)) => {
                 Some(Said::Result(cached(json!({ entries: [] })).to_string()))
@@ -719,6 +737,17 @@ impl McpEndpoint {
             }
         };
         Reply::Message(StatusCode::OK, text)
+    }
+}
+
+/// This revision tells a refused call of a tool that exists in its result.
+fn told_in_result(said: Said, unknown: &str) -> Said {
+    match said {
+        Said::Error { message, .. } if message != unknown => {
+            let content = json!([{ "type": "text", "text": message }]);
+            Said::Result(json!({ "content": content, "isError": true }).to_string())
+        }
+        said => said,
     }
 }
 

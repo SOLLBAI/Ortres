@@ -423,6 +423,18 @@ impl McpEndpoint {
             set(response.headers_mut(), "allow", "POST, DELETE");
             return response;
         }
+        // Before the session, whose header this revision ignores.
+        let mut body = body;
+        if is_alone
+            && parts.method == Method::POST
+            && let Some(scope) = self.scope(caller, &parts).await
+            && stateless::takes(&parts.headers, &scope)
+        {
+            match self.stateless(sign_in, scope, parts, body).await {
+                Ok(response) => return response,
+                Err(of_a_session) => (parts, body) = *of_a_session,
+            }
+        }
         let session = header(&parts.headers, SESSION_HEADER).and_then(|id| self.sessions.find(id));
         if session.is_none() && parts.headers.contains_key(SESSION_HEADER) {
             if !is_alone {
@@ -439,13 +451,6 @@ impl McpEndpoint {
         }
         if parts.method == Method::DELETE {
             return self.end(caller, session, parts, body, forward).await;
-        }
-        if is_alone
-            && session.is_none()
-            && let Some(scope) = self.scope(caller, &parts).await
-            && stateless::takes(&parts.headers, &scope)
-        {
-            return self.stateless(sign_in, scope, parts, body).await;
         }
         match judge(&parts.headers) {
             Judged::Unusual => to_node(session.as_deref(), parts, body, forward).await,

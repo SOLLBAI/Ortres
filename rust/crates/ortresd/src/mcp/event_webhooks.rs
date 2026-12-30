@@ -196,16 +196,32 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 struct Slot<'a> {
     inner: &'a Inner,
     principal: &'a str,
+    held: bool,
+}
+
+impl Slot<'_> {
+    /// Under the lock that adds the subscription, so that nothing counts neither.
+    fn give_back(mut self, kept: &mut Kept) {
+        self.held = false;
+        kept.free_slot(self.principal);
+    }
+}
+
+impl Kept {
+    fn free_slot(&mut self, principal: &str) {
+        if let Some(held) = self.pending.get_mut(principal) {
+            *held = held.saturating_sub(1);
+            if *held == 0 {
+                self.pending.remove(principal);
+            }
+        }
+    }
 }
 
 impl Drop for Slot<'_> {
     fn drop(&mut self) {
-        let mut kept = lock(&self.inner.kept);
-        if let Some(held) = kept.pending.get_mut(self.principal) {
-            *held = held.saturating_sub(1);
-            if *held == 0 {
-                kept.pending.remove(self.principal);
-            }
+        if self.held {
+            lock(&self.inner.kept).free_slot(self.principal);
         }
     }
 }
@@ -442,7 +458,11 @@ impl Webhooks {
                 );
             }
             *kept.pending.entry(principal.to_owned()).or_default() += 1;
-            Slot { inner, principal }
+            Slot {
+                inner,
+                principal,
+                held: true,
+            }
         };
         // One answer whether the host is private or does not resolve, so it reveals neither.
         if inner.transport.check(&url).await.is_err() {
@@ -465,8 +485,8 @@ impl Webhooks {
         });
         let filter = (subscribe.decode)()?;
         self.verify(&subscription).await?;
-        drop(slot);
         let mut kept = lock(&inner.kept);
+        slot.give_back(&mut kept);
         // A concurrent subscribe for the same key may have finished while this one verified.
         if let Some(live) = kept.subscriptions.get(&id) {
             let secret = lock(&subscription.state).secret.text.clone();
@@ -804,10 +824,20 @@ async fn run(
     }
 }
 
-async fn expiry(inner: &Inner, subscription: &Subscription) {
+/// Returns once the grant has run out and the subscription is gone.
+async fn expiry(inner: &Inner, subscription: &Arc<Subscription>) {
     loop {
-        let left = lock(&subscription.state).expires_at - (inner.clock)();
-        let Some(left) = u64::try_from(left).ok().filter(|left| *left > 0) else {
+        let left = {
+            // A refresh holds this lock, so none comes between the last look and the removal.
+            let mut kept = lock(&inner.kept);
+            let left = lock(&subscription.state).expires_at - (inner.clock)();
+            let left = u64::try_from(left).ok().filter(|left| *left > 0);
+            if left.is_none() {
+                drop(remove(&mut kept, subscription));
+            }
+            left
+        };
+        let Some(left) = left else {
             return;
         };
         tokio::select! {
@@ -818,7 +848,11 @@ async fn expiry(inner: &Inner, subscription: &Subscription) {
 }
 
 fn forget(inner: &Inner, subscription: &Arc<Subscription>) -> Option<Live> {
-    let mut kept = lock(&inner.kept);
+    remove(&mut lock(&inner.kept), subscription)
+}
+
+/// Not one that has replaced it under its id.
+fn remove(kept: &mut Kept, subscription: &Arc<Subscription>) -> Option<Live> {
     let is_this = kept
         .subscriptions
         .get(&subscription.id)

@@ -103,6 +103,25 @@ impl Events {
             .await
     }
 
+    /// Any request of the client with the version header of this revision.
+    async fn post(&self, body: &Value, more: &[(&str, &str)]) -> Response<Body> {
+        let bearer = format!("Bearer {}", self.client);
+        let mut headers = vec![
+            ("content-type", "application/json"),
+            ("accept", "application/json, text/event-stream"),
+            ("host", "localhost"),
+            ("authorization", bearer.as_str()),
+            ("mcp-protocol-version", "2026-07-28"),
+        ];
+        headers.extend_from_slice(more);
+        let forward = |_: Parts, _: Body| -> BoxFuture<'static, Response<Body>> {
+            panic!("nothing goes to Node")
+        };
+        self.door
+            .serve(Method::POST, &headers, &body.to_string(), &forward)
+            .await
+    }
+
     async fn ask(&self, token: &str, method: &str, params: Value) -> (u16, Value) {
         answer(self.send(token, method, params).await).await
     }
@@ -384,4 +403,134 @@ async fn ends_a_stream_and_a_webhook_of_a_revoked_client() {
 
     let (status, _) = events.ask(&events.client, "events/list", json!({})).await;
     assert_eq!(status, 401);
+}
+
+fn hook(url: &str) -> Value {
+    json!({ "url": url, "secret": SECRET })
+}
+
+#[tokio::test]
+async fn replays_to_a_webhook_no_older_than_it_asks() {
+    let events = Events::new().await;
+    let mut receiver = Receiver::listen().await;
+    events.hub.publish(milestone("old"));
+    events.time.advance(10 * 60_000);
+    let mut fresh = milestone("fresh");
+    fresh["occurredAt"] = json!(crate::iso::format(events.time.now() as f64));
+    events.hub.publish(fresh);
+
+    let subscribe = json!({
+        "name": "thread.run_settled",
+        "delivery": hook(&receiver.url),
+        "cursor": "previous-boot.1",
+        "maxAgeMs": 60_000,
+    });
+    let subscribed = events.result("events/subscribe", subscribe.clone()).await;
+    assert_eq!(subscribed["truncated"], true);
+    receiver.next().await;
+    assert_eq!(receiver.next().await.json()["data"]["id"], "fresh");
+
+    for (key, value) in [
+        ("maxAgeMs", json!(-1)),
+        ("maxAgeMs", json!(1.5)),
+        ("ttlMs", json!(-1)),
+        ("ttlMs", json!(1.5)),
+    ] {
+        let mut refused = subscribe.clone();
+        refused[key] = value;
+        let error = events
+            .error(&events.client, "events/subscribe", refused)
+            .await;
+        assert_eq!(error["message"], "Invalid method parameters", "{key}");
+    }
+}
+
+#[tokio::test]
+async fn tells_a_refused_tool_call_in_its_result() {
+    let events = Events::new().await;
+    let tools = events.result("tools/list", json!({})).await;
+    let name = tools["tools"][0]["name"].as_str().unwrap().to_owned();
+    let call = json!({ "name": name, "arguments": { "not_an_argument": 1 } });
+    let result = events.result("tools/call", call).await;
+    assert_eq!(result["isError"], true);
+    let text = result["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("Unknown argument"), "{text}");
+
+    let call = json!({ "name": "nope", "arguments": {} });
+    let error = events.error(&events.client, "tools/call", call).await;
+    assert_eq!(error["message"], "Tool 'nope' not found");
+}
+
+#[tokio::test]
+async fn ignores_the_session_header_of_a_stateless_request() {
+    let events = Events::new().await;
+    let body = json!({
+        "jsonrpc": "2.0",
+        "id": 7,
+        "method": "events/list",
+        "params": { "_meta": {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+        } },
+    });
+    let more = [
+        ("mcp-method", "events/list"),
+        ("mcp-session-id", "of-before"),
+    ];
+    let (status, answered) = answer(events.post(&body, &more).await).await;
+    assert_eq!(status, 200);
+    assert_eq!(listed_names(&answered["result"]), THREAD_TYPES);
+}
+
+#[tokio::test]
+async fn opens_a_session_for_an_initialize_that_claims_no_version() {
+    let events = Events::new().await;
+    let body: Value = serde_json::from_str(OPEN).unwrap();
+    let response = events.post(&body, &[]).await;
+    assert_eq!(response.status(), 200);
+    assert!(response.headers().contains_key(SESSION_HEADER));
+    assert_eq!(response.headers()[VERSION_HEADER], "2025-06-18");
+}
+
+#[tokio::test]
+async fn subscribes_without_an_mcp_name_but_not_with_a_wrong_one() {
+    let events = Events::new().await;
+    let receiver = Receiver::listen().await;
+    let subscribe = json!({ "name": "thread.run_settled", "delivery": hook(&receiver.url) });
+    let wrong = events.send_named(
+        &events.client,
+        "events/subscribe",
+        subscribe.clone(),
+        Some("thread.needs_input"),
+    );
+    let (status, refused) = answer(wrong.await).await;
+    assert_eq!(
+        (status, refused["error"]["code"].clone()),
+        (400, json!(-32020))
+    );
+    let without = events.send_named(&events.client, "events/subscribe", subscribe, None);
+    let (status, subscribed) = answer(without.await).await;
+    assert_eq!(status, 200);
+    assert!(
+        subscribed["result"]["id"]
+            .as_str()
+            .unwrap()
+            .starts_with("sub_")
+    );
+}
+
+#[tokio::test]
+async fn refuses_bad_arguments_before_it_contacts_the_endpoint() {
+    let events = Events::new().await;
+    let mut receiver = Receiver::listen().await;
+    let subscribe = json!({
+        "name": "thread.run_settled",
+        "arguments": { "projectIds": "a" },
+        "delivery": hook(&receiver.url),
+    });
+    let error = events
+        .error(&events.client, "events/subscribe", subscribe)
+        .await;
+    assert_eq!(error["code"], -32602);
+    assert!(receiver.got.try_recv().is_err());
 }
