@@ -6,7 +6,10 @@ import * as NodePath from "node:path";
 
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import { generateThirdPartyLicenseManifest, readDeviceToolVersions } from "./third-party-licenses.js";
+import {
+  generateThirdPartyLicenseManifest,
+  readDeviceToolVersions,
+} from "./third-party-licenses.js";
 
 const tempDirectories: string[] = [];
 const DEVICE_TOOL_VERSIONS = await readDeviceToolVersions();

@@ -403,9 +403,7 @@ export const migrateDevDbCommand = Command.make(
       }
       yield* Console.log("The server migrates it when it starts.");
     }),
-).pipe(
-  Command.withDescription("Rebuild the dev database from a pruned copy of the live one."),
-);
+).pipe(Command.withDescription("Rebuild the dev database from a pruned copy of the live one."));
 
 if (import.meta.main) {
   Command.run(migrateDevDbCommand, { version: "0.0.0" }).pipe(

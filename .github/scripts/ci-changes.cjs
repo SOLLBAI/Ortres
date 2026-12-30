@@ -75,10 +75,7 @@ function readWorkspace() {
       name: manifest.name,
       dir,
       hasTest: Boolean(manifest.scripts?.test),
-      deps: Object.keys(deps).filter(
-        (dep) =>
-          String(deps[dep]).startsWith("workspace:"),
-      ),
+      deps: Object.keys(deps).filter((dep) => String(deps[dep]).startsWith("workspace:")),
     });
   }
   return packages;

@@ -152,10 +152,7 @@ describe("check:changed", () => {
       ]),
       {
         vitestTests: ["packages/shared/src/shell.test.ts", "scripts/check-changed.test.ts"],
-        nodeTests: [
-          ".github/scripts/ci-changes.test.cjs",
-          ".github\\scripts\\test-delta.test.cjs",
-        ],
+        nodeTests: [".github/scripts/ci-changes.test.cjs", ".github\\scripts\\test-delta.test.cjs"],
       },
     );
   });

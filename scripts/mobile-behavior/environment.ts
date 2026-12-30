@@ -77,8 +77,7 @@ const runCli = (ortresd: string, args: ReadonlyArray<string>) =>
       if (result.status !== 0) throw new Error(result.stderr);
       return { stdout: result.stdout, stderr: result.stderr };
     },
-    catch: (cause) =>
-      new EnvironmentError({ message: `t3 ${args.join(" ")} failed: ${cause}` }),
+    catch: (cause) => new EnvironmentError({ message: `t3 ${args.join(" ")} failed: ${cause}` }),
   });
 
 function writeScratch(baseDir: string) {

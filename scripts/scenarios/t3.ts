@@ -108,15 +108,11 @@ export function makeState(home: string, env: NodeJS.ProcessEnv = {}) {
     allowExit: ReadonlyArray<number> = [0],
   ) {
     const hostEnvironment = yield* HostProcess.Environment;
-    return yield* run(
-      yield* resolveOrtresd(APP_DIR),
-      t3Arguments([...args, "--base-dir", home]),
-      {
-        cwd: APP_DIR,
-        env: { PATH: hostEnvironment.PATH, HOME: hostEnvironment.HOME, ...env },
-        allowExit,
-      },
-    );
+    return yield* run(yield* resolveOrtresd(APP_DIR), t3Arguments([...args, "--base-dir", home]), {
+      cwd: APP_DIR,
+      env: { PATH: hostEnvironment.PATH, HOME: hostEnvironment.HOME, ...env },
+      allowExit,
+    });
   });
 
   // The server writes its origin beside its database once it listens. It also prints its pairing

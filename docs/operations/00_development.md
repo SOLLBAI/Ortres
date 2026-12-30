@@ -15,6 +15,19 @@ On Windows, clone with long paths enabled so `.repos/` checks out cleanly:
 git clone -c core.longpaths=true https://github.com/SOLLBAI/Ortres.git
 ```
 
+The server is `ortresd`, a Rust program that no task here builds. Build it, or take the one of a CI run:
+
+```sh
+(cd rust && cargo build -p ortresd)   # rust/target/debug/ortresd, also found in rust/target/release
+
+# Without a Rust toolchain; the artifact is ortresd-Windows, ortresd-macOS or ortresd-Linux
+gh run list --workflow rust-workspace.yml --branch main --status success --limit 1
+gh run download <run-id> --name ortresd-Windows --dir <folder>
+export ORTRES_ORTRESD_PATH=<folder>/ortresd.exe
+```
+
+macOS builds come from `rust-macos.yml`. The desktop app starts a Linux build in WSL: `rust/target/x86_64-unknown-linux-gnu/debug/ortresd`, or the file that `ORTRES_ORTRESD_LINUX_PATH` names.
+
 From the repository root:
 
 ```sh
@@ -28,10 +41,9 @@ Open the pairing URL printed by the dev runner (the bare origin does not authent
 
 - `vp run dev` (server + web), `vp run dev:desktop` (Electron), `vp run dev:server`, `vp run dev:web`. See [apps/mobile/README.md](../../apps/mobile/README.md) for mobile.
 - Pass flags directly after the task name (e.g. `vp run dev --home-dir /tmp/t3code-dev`, `--browser`).
-- **State and ports:** Linked worktrees default to `<worktree>/.t3/userdata` (outranking `ORTRES_HOME`) and seed on first start from a read-only snapshot of `~/.ortres/userdata/statev2.sqlite` (falling back to the legacy `~/.t3/userdata/statev2.sqlite` when the home has not migrated yet) when it is at most 500 MiB (`--no-seed` or `ORTRES_DEV_SEED=0` skips; `vp run migrate-dev-db` refreshes manually). Plain clones and the main checkout default to `~/.ortres/dev`. Never point a dev server at `~/.ortres/userdata` or the legacy `~/.t3/userdata`. Read actual ports from `[dev-runner]` output (`ORTRES_PORT_OFFSET` / `ORTRES_DEV_INSTANCE` override).
+- **State and ports:** Linked worktrees default to `<worktree>/.t3/userdata` (outranking `ORTRES_HOME`) and seed on first start from a read-only snapshot of `~/.ortres/userdata/statev2.sqlite` (falling back to the legacy `~/.t3/userdata/statev2.sqlite` when the home has not migrated yet) when it is at most 500 MiB (`--no-seed` or `ORTRES_DEV_SEED=0` skips; `vp run migrate-dev-db` refreshes manually). Plain clones and the main checkout default to `~/.ortres/dev/userdata`. Never point a dev server at `~/.ortres/userdata` or the legacy `~/.t3/userdata`. Read actual ports from `[dev-runner]` output (`ORTRES_PORT_OFFSET` / `ORTRES_DEV_INSTANCE` override).
 - **Resource monitor:** First start builds `native/resource-monitor` via Cargo when missing; without Rust, dev starts without process telemetry.
 - **Sharing:** `vp run dev --share` exposes the web port over Tailscale and prints a pairing URL. Add `--built` to serve `apps/web/dist` via `vp build --watch` (no HMR, faster over slow links). Never set `VITE_HTTP_URL` or `VITE_WS_URL` in dev—Vite proxies `/api` and `/ws` single-origin.
-- **Startup profiling:** `vp run profile:startup` captures the first 20 s of Node processes under `.t3/startup-profiles/<timestamp>`.
 
 ### Dev server memory
 
@@ -45,7 +57,7 @@ The dev stack is for changing code. Measured on 2026-12-08, it costs about 1 to 
 
 ```sh
 vp i
-vp run build:desktop   # builds apps/web, the server (t3) and apps/desktop
+vp run build:desktop   # builds apps/web and apps/desktop; ortresd comes from Cargo, see above
 vp run start:desktop   # runs Electron on the build, with no Vite and no DevTools
 ```
 
@@ -63,20 +75,9 @@ Every live provider session owns one agent process, so two environment variables
 
 Both are read when the server starts. Use the resource monitor to confirm the per-process cost before lowering them.
 
-### Replay provider
+### Replay agent
 
-`vp run dev` registers `Replay (dev)` ([dev-replay-agent.ts](../../apps/server/scripts/dev-replay-agent.ts)), a local ACP agent that streams recorded transcripts without calling a paid model. Add scenarios under `SCENARIOS` pointing at a generic ACP fixture (`registry_transcript.ndjson`) or a file in `apps/server/scripts/dev-replay`.
-
-### Reusable dev credential
-
-Only use this on a hostname where you trust every service (browsers share cookies across ports on the same hostname). Generate one secret once and put it in the main checkout's gitignored `.env` (which `t3.json` links into worktrees):
-
-```sh
-openssl rand -hex 32
-# Add to .env: ORTRES_DEV_AUTH_TOKEN=<value>
-```
-
-Restart `vp run dev --share` and open its printed pairing URL once per browser profile. Never commit or publish the token or startup URLs. Desktop and non-dev servers ignore it; see [environment auth](../internals/04_environment-auth.md#reusable-dev-credential).
+[dev-replay-agent.ts](../../scripts/dev-replay-agent.ts) is a local ACP agent that streams recorded transcripts without calling a paid model. Add it in Settings as an ACP provider with the command `node <repository>/scripts/dev-replay-agent.ts`. Add scenarios under `SCENARIOS` pointing at a generic ACP fixture (`registry_transcript.ndjson`) or a file in `scripts/dev-replay`.
 
 ## Checks
 
@@ -130,4 +131,4 @@ Install Rust, Python 3, and Visual Studio Build Tools (**Desktop development wit
 rustup target add x86_64-pc-windows-msvc   # or aarch64-pc-windows-msvc
 ```
 
-WSL support also requires passing the Linux CLI archive via `--wsl-runtime`; see [release runbook](./03_release.md#windows-payload-topology-and-update-validation). For signing and macOS passkeys, see [release](./03_release.md) and [Connect setup](./02_connect-setup.md#desktop-passkeys).
+WSL support also needs a Linux ortresd, passed with `--linux-ortresd <file>`. [`scripts/build-linux-ortresd.sh`](../../scripts/build-linux-ortresd.sh) builds one with Docker against an old glibc. For signing and macOS passkeys, see [release](./03_release.md) and [Connect setup](./02_connect-setup.md#desktop-passkeys).

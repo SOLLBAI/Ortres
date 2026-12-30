@@ -1028,10 +1028,10 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         const { stageDistDir } = yield* makeWindowsPayloadFixture();
         const input = { stageDistDir, targetArch: "x64" } as const;
         assert.equal(
-          (yield* validateWindowsPackagedPayload({ ...input, fileLimit: 3 })).fileCount,
-          3,
+          (yield* validateWindowsPackagedPayload({ ...input, fileLimit: 5 })).fileCount,
+          5,
         );
-        const error = yield* validateWindowsPackagedPayload({ ...input, fileLimit: 2 }).pipe(
+        const error = yield* validateWindowsPackagedPayload({ ...input, fileLimit: 4 }).pipe(
           Effect.flip,
         );
         assert.instanceOf(error, WindowsPackagedPayloadValidationError);
