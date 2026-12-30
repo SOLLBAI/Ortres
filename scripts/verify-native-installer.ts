@@ -268,7 +268,9 @@ async function checkKeeper(root: string, versionFolder: string, home: string): P
     try {
       if (keeper.first.event === "failed") throw new Error(keeper.first.reason);
       const { address } = keeper.first;
-      NodeAssert.deepEqual(names(), ["ortres-launcher.exe", "ortresd/ortresd.exe"]);
+      // ortresd starts its own resource monitor, soon after it serves.
+      const servers = names().filter((name) => !name.startsWith("resource-monitor/"));
+      NodeAssert.deepEqual(servers, ["ortres-launcher.exe", "ortresd/ortresd.exe"]);
       NodeAssert.ok(await servesWebApp(address), "the web app is not served");
       NodeAssert.equal(await isSignedIn(address), false);
       NodeAssert.equal(typeof (await signIn(address, "another secret")), "number");
