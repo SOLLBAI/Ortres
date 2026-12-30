@@ -47,8 +47,13 @@ jobs:
         with:
           workspaces: rust
 
+      # With link-time optimization this machine no longer finishes within the hour. Linux and Windows
+      # build main with the settings we ship.
       - name: Build ortresd (release)
         working-directory: rust
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
         run: cargo build --locked --release -p ortresd
 
       - name: Upload ortresd
