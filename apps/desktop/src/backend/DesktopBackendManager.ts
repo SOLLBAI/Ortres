@@ -206,7 +206,10 @@ export const BackendProcessError = Schema.Union([
 ]);
 export type BackendProcessError = typeof BackendProcessError.Type;
 
-type TrackBackendProcess = (pid: number) => Effect.Effect<Effect.Effect<void>>;
+type TrackBackendProcess = (
+  pid: number,
+  executablePath: string,
+) => Effect.Effect<Effect.Effect<void>>;
 
 interface RunBackendProcessOptions extends DesktopBackendStartConfig {
   readonly desktopHostStream: Stream.Stream<Uint8Array>;
@@ -525,7 +528,7 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
   );
   // The child has a deadline for reading fd 3. Keep recovery bookkeeping off its startup path.
   const tracking = options.trackProcess
-    ? yield* options.trackProcess(handle.pid).pipe(Effect.forkScoped)
+    ? yield* options.trackProcess(handle.pid, options.executablePath).pipe(Effect.forkScoped)
     : undefined;
   const outputFibers: Array<Fiber.Fiber<void, never>> = [];
   const serverReady = yield* Deferred.make<void>();
