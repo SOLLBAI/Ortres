@@ -115,6 +115,11 @@ async fn names_a_short_search_and_a_wrong_theme_canvas_as_node_does() {
         invalid_argument(&schema_of("t3_thread_search").await, &short).as_deref(),
         Some("Expected a value with a length of at least 2\n  at [\"query\"]")
     );
+    let bad = map(json!({ "limit": -1 }));
+    assert_eq!(
+        invalid_argument(&schema_of("t3_worktree_list").await, &bad).as_deref(),
+        Some("Expected a value greater than or equal to 1\n  at [\"limit\"]")
+    );
     let canvas = map(json!({
         "themeId": "mine",
         "theme": { "name": "Mine", "appearance": "dark", "canvas": "red" },

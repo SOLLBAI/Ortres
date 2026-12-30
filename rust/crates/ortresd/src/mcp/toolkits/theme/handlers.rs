@@ -124,7 +124,9 @@ async fn set(call: ToolCall) -> ToolOutcome {
         return ToolOutcome::ToNode;
     };
     if missing_theme_id(&call.arguments) {
-        return invalid_request("Give `themeId`, `appearance`, or both. `theme` needs a `themeId`.");
+        return invalid_request(
+            "Give `themeId`, `appearance`, or both. `theme` needs a `themeId`.",
+        );
     }
     let Some(running) = call.host.threads() else {
         return ToolOutcome::ToNode;

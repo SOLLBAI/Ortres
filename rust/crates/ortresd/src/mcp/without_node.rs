@@ -71,16 +71,23 @@ fn listed_constraints(tool: &str, schema: &mut Value) {
             query["maxLength"] = json!(THREAD_SEARCH_QUERY_MAX_LENGTH);
         }
         "t3_theme_read" | "t3_theme_set" => {
-            if let Some(theme) = schema["properties"]["theme"].as_object_mut() {
+            let fields = schema["properties"]
+                .get_mut("theme")
+                .and_then(|theme| theme.get_mut("properties"))
+                .and_then(Value::as_object_mut);
+            if let Some(fields) = fields {
                 for field in ["canvas", "accent"] {
-                    if let Some(color) = theme.get_mut(field) {
+                    if let Some(color) = fields.get_mut(field) {
                         color["pattern"] = json!(THEME_COLOR);
                     }
                 }
-                if let Some(colors) = theme.get_mut("colors") {
+                if let Some(colors) = fields.get_mut("colors") {
                     colors["propertyNames"] = json!({ "pattern": "^[a-zA-Z][a-zA-Z0-9]{0,63}$" });
                 }
             }
+        }
+        "t3_worktree_list" => {
+            schema["properties"]["limit"]["x-separate-bounds"] = json!(true);
         }
         _ => {}
     }
@@ -316,17 +323,26 @@ fn range_refusal(schema: &Value, number: f64) -> Option<String> {
     let (least, most) = (bound("minimum"), bound("maximum"));
     let below = least.is_some_and(|(at, _)| number < at);
     let above = most.is_some_and(|(at, _)| number > at);
-    match (least, most) {
-        (Some((_, least)), Some((_, most))) if below || above => {
-            return Some(format!("Expected a value between {least} and {most}"));
-        }
-        (Some((_, least)), _) if below => {
+    if schema["x-separate-bounds"].as_bool() == Some(true) {
+        if let Some((_, least)) = least.filter(|_| below) {
             return Some(format!("Expected a value greater than or equal to {least}"));
         }
-        (_, Some((_, most))) if above => {
+        if let Some((_, most)) = most.filter(|_| above) {
             return Some(format!("Expected a value less than or equal to {most}"));
         }
-        _ => {}
+    } else {
+        match (least, most) {
+            (Some((_, least)), Some((_, most))) if below || above => {
+                return Some(format!("Expected a value between {least} and {most}"));
+            }
+            (Some((_, least)), _) if below => {
+                return Some(format!("Expected a value greater than or equal to {least}"));
+            }
+            (_, Some((_, most))) if above => {
+                return Some(format!("Expected a value less than or equal to {most}"));
+            }
+            _ => {}
+        }
     }
     let (_, over) = bound("exclusiveMinimum").filter(|(at, _)| number <= *at)?;
     Some(format!("Expected a value greater than {over}"))
