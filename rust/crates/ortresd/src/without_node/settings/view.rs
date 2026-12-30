@@ -88,7 +88,7 @@ pub fn with_text_generation(settings: Value) -> Value {
 }
 
 fn selection_allowed(
-    settings: &Value,
+    settings: &Map<String, Value>,
     selection: &ModelSelection,
     policy: Option<&ManagedPolicy>,
 ) -> bool {
@@ -107,7 +107,7 @@ fn selection_allowed(
     policy.providers.is_driver_allowed(driver)
 }
 
-fn with_text_generation_policy(settings: Value, policy: Option<&ManagedPolicy>) -> Value {
+fn with_text_generation_policy(mut settings: Value, policy: Option<&ManagedPolicy>) -> Value {
     if let Some(selection) = settings
         .as_object()
         .and_then(|settings| text_generation_fallback(settings, policy))
@@ -125,13 +125,12 @@ fn text_generation_fallback(
     let selection =
         |key: &str| serde_json::from_value::<ModelSelection>(settings.get(key)?.clone()).ok();
     let current = selection("textGenerationModelSelection")?;
-    let as_value = Value::Object(settings.clone());
-    if selection_allowed(&as_value, &current, policy) {
+    if selection_allowed(settings, &current, policy) {
         return None;
     }
     let instances = settings.get("providerInstances")?.as_object()?;
     let default = selection("defaultModelSelection")
-        .filter(|selection| selection_allowed(&as_value, selection, policy));
+        .filter(|selection| selection_allowed(settings, selection, policy));
     fallback_text_generation_model_selection(
         instances,
         |id, driver, _| {

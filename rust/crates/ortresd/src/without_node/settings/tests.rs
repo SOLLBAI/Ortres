@@ -532,7 +532,7 @@ async fn answers_a_client_that_reads_after_a_write() {
 }
 
 fn managed_policy() -> ManagedPolicy {
-    ManagedPolicy::from_document(
+    crate::policy::managed_policy::from_document(
         "/test/policy.json",
         Some(json!({
             "schemaVersion": 1,

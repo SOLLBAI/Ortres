@@ -26,9 +26,9 @@ use tokio::time::Instant;
 
 use self::home::{Home, HomeFiles};
 use self::load::Loaded;
+use crate::managed_settings::make_managed_settings::SettingsWriteVerdict;
 use crate::policy::managed_policy::ManagedPolicy;
 use crate::policy::managed_providers::{ProviderWriteVerdict, disallowed_provider_message};
-use crate::policy::managed_settings::make_managed_settings::SettingsWriteVerdict;
 use crate::server_update_settings::Update;
 use crate::server_update_settings::plan::{self, Refused, file_text};
 use crate::server_update_settings::secrets::{self, NotApplied, SecretChange};
@@ -268,6 +268,7 @@ impl SettingsService {
         Self::open_with_policy(state_dir, database, None)
     }
 
+    #[allow(dead_code)]
     pub fn open_with_policy(
         state_dir: &Path,
         database: PathBuf,
@@ -294,6 +295,7 @@ impl SettingsService {
     }
 
     /// The policy in force, when there is one.
+    #[allow(dead_code)]
     pub fn managed_policy(&self) -> Option<Arc<ManagedPolicy>> {
         self.0.policy.clone()
     }
