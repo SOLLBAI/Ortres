@@ -18,7 +18,6 @@ import { type Activity, DurableDeferred, Workflow, WorkflowEngine } from "effect
 
 import { checkOutput, rejectionText } from "./runOutput.ts";
 import { loadDefinitions } from "./definitionModule.ts";
-import { StepReferences } from "./runReferences.ts";
 import { EngineLink, forStep, KeyValues } from "./stepServices.ts";
 import {
   END_STEP,
@@ -29,13 +28,8 @@ import {
   text,
   type WorkflowDefinition,
 } from "./workflow.ts";
-import { AgentTurn, WorkflowAgents } from "./WorkflowAgents.ts";
-import {
-  type IssueQuery,
-  type PullRequestAddress,
-  type PullRequestQuery,
-  WorkflowForge,
-} from "./WorkflowForge.ts";
+import { WorkflowAgents } from "./WorkflowAgents.ts";
+import { WorkflowForge } from "./WorkflowForge.ts";
 import * as Workflows from "./Workflows.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 import { wireInput } from "./wireInput.ts";
@@ -174,7 +168,7 @@ interface Overlay {
   readonly parent: Overlay | undefined;
 }
 const Transaction = Context.Reference<Overlay | undefined>(
-  "ortres/ortresd/OrtresdWorkflowBodies/Transaction",
+  "ortres/jsHelper/workflows/OrtresdWorkflowBodies/Transaction",
   { defaultValue: () => undefined },
 );
 
@@ -280,7 +274,7 @@ interface Registered {
 }
 
 /** The pass a body is run in, by the instance it is given. */
-const Pass = Context.Reference<string>("ortres/ortresd/OrtresdWorkflowBodies/Pass", {
+const Pass = Context.Reference<string>("ortres/jsHelper/workflows/OrtresdWorkflowBodies/Pass", {
   defaultValue: () => "",
 });
 

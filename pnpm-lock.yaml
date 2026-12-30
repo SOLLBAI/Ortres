@@ -810,12 +810,18 @@ importers:
       '@effect/platform-node':
         specifier: 4.1.5
         version: 4.1.5(bufferutil@4.1.0)(effect@4.1.5(patch_hash=14a7acd734809d8dddbf2c19c4ec01fdd2ffae60a612de42b5ed29860216052a))(redis@6.2.1)(utf-8-validate@6.0.6)
+      '@ortres/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@ortres/provider-cursor':
         specifier: workspace:*
         version: link:../../packages/provider-cursor
       '@ortres/provider-muse':
         specifier: workspace:*
         version: link:../../packages/provider-muse
+      '@ortres/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       effect:
         specifier: 4.1.5
         version: 4.1.5(patch_hash=14a7acd734809d8dddbf2c19c4ec01fdd2ffae60a612de42b5ed29860216052a)

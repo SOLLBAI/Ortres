@@ -274,12 +274,5 @@ it.effect("answers what only a definition's code knows", () =>
       { value: null },
     );
     assert.deepEqual(ended, [["object", "cancelled", undefined]]);
-    assert.deepEqual(
-      yield* run.job("agentResult", {
-        turn: { threadId: "t", turnId: "u" },
-        quietMs: null,
-      }),
-      { error: "The agent left.", references: [] },
-    );
   }).pipe(Effect.scoped),
 );

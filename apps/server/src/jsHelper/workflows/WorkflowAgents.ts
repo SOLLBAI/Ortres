@@ -116,4 +116,4 @@ export class WorkflowAgents extends Context.Service<
       readonly turnId?: string | undefined;
     }) => Effect.Effect<"stopped" | "ended", WorkflowAgentError>;
   }
->()("ortres/workflows/WorkflowAgents") {}
+>()("ortres/jsHelper/workflows/WorkflowAgents") {}

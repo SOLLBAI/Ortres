@@ -166,7 +166,7 @@ export class WorkflowForge extends Context.Service<
       ) => Effect.Effect<void, WorkflowForgeError>;
     };
   }
->()("ortres/workflows/WorkflowForge") {}
+>()("ortres/jsHelper/workflows/WorkflowForge") {}
 
 const missing = (what: string) => () =>
   Effect.fail(
