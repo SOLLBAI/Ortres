@@ -7,14 +7,6 @@
       "types": "./src/client.ts",
       "import": "./src/client.ts"
     },
-    "./settings": {
-      "types": "./src/settings.ts",
-      "import": "./src/settings.ts"
-    },
-    "./server/CursorAgentSdk": {
-      "types": "./src/server/CursorAgentSdk.ts",
-      "import": "./src/server/CursorAgentSdk.ts"
-    },
     "./server/worker": {
       "types": "./src/server/CursorAgentSdkWorker.ts",
       "import": "./src/server/CursorAgentSdkWorker.ts"
