@@ -97,32 +97,11 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
   }
   const contentDir = path.join(scratch, root);
   const executable = path.join(contentDir, platform === "win32" ? "t3.exe" : "t3");
-  const bundledLibatomic = path.join(contentDir, "lib/libatomic.so.1");
-  for (const required of [
-    executable,
-    path.join(contentDir, "client/index.html"),
-    ...(platform === "linux" ? [bundledLibatomic, `${bundledLibatomic}.LICENSE`] : []),
-  ]) {
+  for (const required of [executable, path.join(contentDir, "client/index.html")]) {
     if (!(yield* fs.exists(required))) {
       return yield* new CliArchiveSmokeError({
         step: "checking the archive layout",
         detail: `missing ${path.relative(contentDir, required)}`,
-      });
-    }
-  }
-
-  // The runner has libatomic installed; fresh Ubuntu servers do not.
-  if (platform === "linux") {
-    const ldd = yield* spawner.string(ChildProcess.make("ldd", [executable]));
-    // Older glibc prints the path as given, newer prints it resolved; compare both resolved.
-    const loaded = /libatomic\.so\.1 => (\/.*) \(0x[0-9a-f]+\)/.exec(ldd)?.[1];
-    if (
-      loaded === undefined ||
-      (yield* fs.realPath(loaded)) !== (yield* fs.realPath(bundledLibatomic))
-    ) {
-      return yield* new CliArchiveSmokeError({
-        step: "checking that t3 loads the bundled libatomic",
-        detail: ldd,
       });
     }
   }
@@ -132,15 +111,6 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
     return yield* new CliArchiveSmokeError({
       step: "running --version",
       detail: `exit ${String(version.exitCode)}\n${version.stdout}${version.stderr}`,
-    });
-  }
-
-  // The service launcher loads outside the embedded CLI; without ORTRES_HOME it exits right away.
-  const launcher = yield* runExecutable(executable, ["__service-launcher"], contentDir);
-  if (launcher.exitCode !== 1 || !launcher.stderr.includes("ORTRES_HOME is required")) {
-    return yield* new CliArchiveSmokeError({
-      step: "running __service-launcher",
-      detail: `exit ${String(launcher.exitCode)}\n${launcher.stdout}${launcher.stderr}`,
     });
   }
 
@@ -198,7 +168,7 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
     });
   }
   yield* Effect.log(
-    `[cli-smoke] ${root}: --version and __service-launcher passed, and serve answered on ${String(port)}.`,
+    `[cli-smoke] ${root}: --version passed, and serve answered on ${String(port)}.`,
   );
 });
 

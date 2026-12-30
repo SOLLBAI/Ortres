@@ -92,13 +92,7 @@ export const resolveServerHome = Effect.fn("dev-runner.resolveServerHome")(funct
 
 // What Vite+ runs. The dev runner itself starts ortresd for `dev` and `dev:server`.
 const MODE_ARGS = {
-  dev: [
-    "run",
-    "--filter=@ortres/contracts",
-    "--filter=@ortres/web",
-    "--parallel",
-    "dev",
-  ],
+  dev: ["run", "--filter=@ortres/contracts", "--filter=@ortres/web", "--parallel", "dev"],
   "dev:server": undefined,
   "dev:web": ["run", "--filter=@ortres/web", "dev"],
   "dev:desktop": ["run", "--filter=@ortres/desktop", "--filter=@ortres/web", "dev"],
@@ -993,7 +987,10 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
   });
 
   const running: Array<
-    Effect.Effect<void, DevRunnerProcessError | DevRunnerProcessExitError | DevRunnerMemoryLimitError>
+    Effect.Effect<
+      void,
+      DevRunnerProcessError | DevRunnerProcessExitError | DevRunnerMemoryLimitError
+    >
   > = [];
   if (ortresd !== undefined && input.mode !== "dev:desktop") {
     const args = [

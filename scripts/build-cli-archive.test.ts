@@ -91,7 +91,6 @@ it.layer(NodeServices.layer)("build-cli-archive notarization", (it) => {
 
         yield* withStubs(
           signMacArchiveContents({
-            repoRoot: content.root,
             contentDir: content.contentDir,
             executablePath: content.executablePath,
             notarySubmissionFile: Option.some(content.submissionFile),
@@ -202,7 +201,6 @@ it.layer(NodeServices.layer)("build-cli-archive notarization", (it) => {
       const stub = stubSpawner(() => ({ exitCode: 0, stdout: '{"id":"sub","status":"Invalid"}' }));
       const error = yield* withStubs(
         signMacArchiveContents({
-          repoRoot: content.root,
           contentDir: content.contentDir,
           executablePath: content.executablePath,
           notarySubmissionFile: Option.none(),

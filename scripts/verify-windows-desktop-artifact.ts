@@ -52,7 +52,9 @@ const verifyWindowsDesktopArtifactCli = Command.make("verify-windows-desktop-art
     Flag.withDefault(false),
   ),
 }).pipe(
-  Command.withDescription("Verify that a Windows desktop artifact's ortresd starts, and its signatures."),
+  Command.withDescription(
+    "Verify that a Windows desktop artifact's ortresd starts, and its signatures.",
+  ),
   Command.withHandler(({ appDir, buildVersion, expectSigned }) =>
     Effect.gen(function* () {
       const appExecutableName = `${resolveDesktopProductName(buildVersion)}.exe`;

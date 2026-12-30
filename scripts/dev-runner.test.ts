@@ -80,7 +80,6 @@ const devServerInput = {
 const ortresdEnv = { ORTRES_ORTRESD_PATH: process.execPath };
 vi.stubEnv("ORTRES_ORTRESD_PATH", process.execPath);
 
-
 it("prints the pairing URL with the origin of the web server", () => {
   assert.equal(
     withWebOrigin(
@@ -89,7 +88,10 @@ it("prints the pairing URL with the origin of the web server", () => {
     ),
     "  pairingUrl: https://host.example.ts.net:5733/pair#token=abc",
   );
-  assert.equal(withWebOrigin("Ready on http://localhost:13773", "http://localhost:5733"), "Ready on http://localhost:13773");
+  assert.equal(
+    withWebOrigin("Ready on http://localhost:13773", "http://localhost:5733"),
+    "Ready on http://localhost:13773",
+  );
 });
 
 it.layer(NodeServices.layer)("dev-runner", (it) => {

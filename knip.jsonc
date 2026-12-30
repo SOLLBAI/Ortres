@@ -9,8 +9,6 @@
   // these files keep applying cleanly.
   "ignoreIssues": {
     "apps/desktop/src/app/DesktopUninstall.ts": ["exports"],
-    "apps/server/src/cli/uninstall.ts": ["exports"],
-    "apps/server/src/serverSettings.ts": ["exports"],
     "packages/shared/src/socketE2ee.ts": ["exports"],
     "packages/source-control-github/src/server/GitHubAppSignIn.ts": ["exports"],
     // Ours: `composerLabel` is used in its own file only. That file's browser test fails on main, so the push hook refuses a change to it.
@@ -27,7 +25,6 @@
       "entry": [
         // CodeRabbit loads its configuration by filename.
         ".coderabbit.config.ts",
-        ".github/scripts/thread-transfer-report.cjs",
         ".github/scripts/pr-limits.cjs",
         // release.yml runs this inside a shell command that knip does not trace.
         ".github/scripts/mirror-play-apk.cjs",
@@ -64,7 +61,6 @@
         "scenarios/*.ts",
         "setup-worktree.ts",
         "sign-macos.ts",
-        "prepare-server-compile-cache.cjs",
         "smoke-desktop-app.ts",
         "verify-windows-desktop-artifact.ts",
         // native-installer.yml runs these two by path.
@@ -83,74 +79,8 @@
       "ignore": ["npm-launcher/**", ".knip-test-*/**"],
     },
     "apps/server": {
-      // Vite+ pack entries and the launcher used by installed background services.
-      "entry": [
-        "src/bin.ts!",
-        "src/claude-history-worker.ts!",
-        "src/process-launcher.ts!",
-        "scripts/cli.ts",
-        "scripts/export-rust-mcp-tools.ts",
-        "scripts/probe-claude-fork-local-rollback-replay.ts",
-        "scripts/rust-agent-sessions-golden.ts",
-        "scripts/rust-claude-history-golden.ts",
-        "scripts/rust-rpc-scopes-golden.ts",
-        "scripts/rust-mcp-oauth-golden.ts",
-        "scripts/rust-connect-golden.ts",
-        "scripts/rust-connect-relay-golden.ts",
-        "scripts/rust-link-threads-golden.ts",
-        "scripts/rust-migration-rows-golden.ts",
-        "scripts/rust-web-app-golden.ts",
-        "scripts/rust-without-node-golden.ts",
-        "scripts/rust-sign-in-without-node-golden.ts",
-        "scripts/rust-server-options-golden.ts",
-        "scripts/rust-settings-golden.ts",
-        "scripts/rust-keybindings-golden.ts",
-        "scripts/rust-provider-answers-golden.ts",
-        "scripts/rust-turn-answers-golden.ts",
-        "scripts/rust-git-without-node-golden.ts",
-        "scripts/rust-forge-without-node-golden.ts",
-        "scripts/rust-texts-without-node-golden.ts",
-        "scripts/rust-thread-credentials-golden.ts",
-        "scripts/rust-inference-gateway-golden.ts",
-        "scripts/rust-event-pruning-golden.ts",
-        "scripts/rust-server-answers-golden.ts",
-        "scripts/rust-work-without-node-golden.ts",
-        "scripts/rust-command-line-golden.ts",
-        "scripts/rust-command-line-connect-golden.ts",
-        "scripts/rust-command-line-environment-golden.ts",
-        "scripts/rust-command-line-theme-golden.ts",
-        "scripts/rust-command-line-install-golden.ts",
-        "scripts/rust-command-line-ssh-helper-golden.ts",
-        "scripts/rust-command-line-update-golden.ts",
-        "scripts/rust-command-line-thread-golden.ts",
-        "scripts/rust-command-line-doctor-golden.ts",
-        "scripts/rust-command-line-policy-golden.ts",
-        "scripts/rust-command-line-uninstall-golden.ts",
-        "scripts/rust-acp-without-node-golden.ts",
-        "scripts/rust-webhook-route-golden.ts",
-        "scripts/rust-acp-mcp-commands-golden.ts",
-        "scripts/rust-noname-agent-golden.ts",
-        "scripts/rust-agent-device-launcher-golden.ts",
-        "scripts/rust-cursor-usage-golden.ts",
-        "scripts/rust-browser-setup-golden.ts",
-        "scripts/rust-document-text-golden.ts",
-        "scripts/rust-pull-request-host-golden.ts",
-        "scripts/update-test-shard-weights.ts",
-        "scripts/verify-background-live.ts",
-        "src/provider/testFixtures/*.mjs",
-        "scripts/fleet-metrics.ts",
-      ],
-      // Keep the transitive Effect runtime pinned for standalone npm installs.
-      // The Vite+ web build prerequisite.
-      // Native and disk-loaded provider packages stay external to the bundle; the
-      // CLI archive and desktop sidecar stage them from this manifest.
-      "ignoreDependencies": [
-        "@effect/platform-node-shared",
-        "@ortres/web",
-        "@napi-rs/keyring",
-        "ffi-rs",
-        "transcribe-cpp",
-      ],
+      // The JavaScript helper of ortresd.
+      "entry": ["src/jsHelper.ts!", "scripts/build-js-helper.ts"],
     },
     "apps/desktop": {
       // Electron loads these bundles by filename rather than importing them.

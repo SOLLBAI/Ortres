@@ -351,14 +351,15 @@ export const migrateDevDb = Effect.fn("migrateDevDb")(function* (input: MigrateD
       return kept;
     }).pipe(
       Effect.provide(NodeSqliteClient.layer({ filename: snapshotPath })),
-      Effect.catchTag("SqlError", (cause) =>
-        Effect.fail(
-          new MigrateDevDbError({
-            reason: `Could not prune the copy of '${source}'. If an older version wrote it, start this version once on a home with a copy of it and pass that database as --source.`,
-            cause,
-          }),
-        ),
-      ),
+      Effect.catchTags({
+        SqlError: (cause) =>
+          Effect.fail(
+            new MigrateDevDbError({
+              reason: `Could not prune the copy of '${source}'. If an older version wrote it, start this version once on a home with a copy of it and pass that database as --source.`,
+              cause,
+            }),
+          ),
+      }),
     );
   }).pipe(Effect.ensuring(removeDatabaseFiles(snapshotPath).pipe(Effect.ignore)));
   yield* fs.chmod(databasePath, 0o600);

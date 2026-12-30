@@ -5,20 +5,14 @@ name: Rust branch check
 #   gh workflow run rust-branch-check.yml --ref <branch>                   the whole workspace
 #   gh workflow run rust-branch-check.yml --ref <branch> -f package=<crate>  one crate, much sooner
 #   … -f package="<crate> <crate>"                                        several in one build
-# With -f node=true it also runs the tests that start the real Node server's workers.
 # With -f os=windows-latest it runs the tests on Windows instead of Linux, without lint.
-# With -f scenarios=true it also builds ortresd and runs the scenario suite on the same system, with
-# the threads in ortresd (rust/tools/scenarios, --rust-orchestrator), in parts beside each other, and
-# the ChatGPT sign-in.
-# -f flows=<a,b> picks the flows and leaves the sign-in out. Add -f rust-orchestrator=false to run
-# the suite as rust-workspace.yml does, first without the switch.
 # With -f compile-check=true a job of its own runs only `cargo check`, which names the errors of the
 # compiler sooner than the lint and the tests.
-# With -f without-node=true it builds ortresd and runs the scenario suite against it with no Node
-# server behind it: first the smoke flows with the memory of both servers, beside them all others in
-# parts, or those of -f flows. Sign-in has to be open in the branch (OPENER in auth/owner.rs).
-# With -f release-memory=true it builds ortresd as it ships and measures its memory without Node
-# beside that of the built Node server, on Linux and on Windows. It needs no other input, but a run on
+# With -f without-node=true it builds ortresd and runs the scenario suite against it: first the smoke
+# flows with the memory of the server, beside them all others in parts, or those of -f flows. Sign-in has
+# to be open in the branch (OPENER in auth/owner.rs).
+# With -f release-memory=true it builds ortresd as it ships and measures its memory, on Linux
+# and on Windows. It needs no other input, but a run on
 # the same branch and system ends the one before it.
 # With -f trial=true it builds ortresd and runs rust/tools/trial on made-up homes, one with today's
 # database and one at migration 80. Sign-in has to be open in the branch here too.
@@ -36,25 +30,17 @@ on:
         type: choice
         options: [ubuntu-24.04, windows-latest]
         default: ubuntu-24.04
-      node:
-        description: Install the Node server too, for the tests that skip without ORTRES_NODE_CHECKOUT.
-        type: boolean
-        default: false
-      scenarios:
-        description: Also run the scenario suite with the threads in ortresd.
-        type: boolean
-        default: false
       flows:
         description: Flows of the scenario suite, with commas between them. Empty runs all.
         type: string
         default: ""
 
       without-node:
-        description: Also run the scenario suite against ortresd with no Node server behind it.
+        description: Also run the scenario suite against ortresd.
         type: boolean
         default: false
       release-memory:
-        description: Also measure the memory of a release build without Node, on Linux and Windows.
+        description: Also measure the memory of a release build, on Linux and Windows.
         type: boolean
         default: false
       trial:
@@ -67,14 +53,6 @@ on:
         default: false
       compile-check:
         description: Also run only cargo check, in a job that reports before the others.
-        type: boolean
-        default: false
-      rust-orchestrator:
-        description: In the scenario suite, run the threads of all flows in ortresd.
-        type: boolean
-        default: true
-      rust-auth:
-        description: In the scenario suite, let ortresd sign clients in, or fail.
         type: boolean
         default: false
 
@@ -149,18 +127,6 @@ jobs:
           cargo check --locked "${packages[@]}" --keep-going
           cargo check --locked "${packages[@]}" --all-targets --keep-going
 
-      - name: Install the Node server
-        if: ${{ inputs.node && matrix.check == 'test' }}
-        uses: ./.github/actions/setup-ci-deps
-        with:
-          install-args: --filter ortres...
-          save-pnpm-store: "false"
-
-      - name: Name the Node server's checkout
-        if: ${{ inputs.node && matrix.check == 'test' }}
-        shell: bash
-        run: echo "ORTRES_NODE_CHECKOUT=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
-
       # rust-workspace.yml gives the memory reasons for leaving ortres-types out and for building
       # the unit tests first.
       - name: Clippy
@@ -216,7 +182,7 @@ jobs:
   # One ortresd for all jobs with scenarios below.
   scenarios-build:
     name: Rust branch check (scenarios, build)
-    if: ${{ inputs.scenarios || inputs.without-node || inputs.trial || inputs.service-trial }}
+    if: ${{ inputs.without-node || inputs.trial || inputs.service-trial }}
     runs-on: ${{ inputs.os }}
     timeout-minutes: 45
     steps:
@@ -254,106 +220,6 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  scenarios:
-    name: Rust branch check (scenarios, ${{ matrix.part }})
-    needs: scenarios-build
-    if: ${{ inputs.scenarios }}
-    runs-on: ${{ inputs.os }}
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        part: ${{ fromJSON(inputs.flows != '' && '["flows"]' || '["1/8", "2/8", "3/8", "4/8", "5/8", "6/8", "7/8", "8/8"]') }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          sparse-checkout: |
-            /*
-            !/.repos/
-            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
-          sparse-checkout-cone-mode: false
-
-      - name: Setup Vite+
-        uses: ./.github/actions/setup-ci-deps
-
-      - name: Download ortresd
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ortresd
-          path: ${{ runner.temp }}/ortresd
-
-      - name: Name ortresd
-        shell: bash
-        run: |
-          program="$RUNNER_TEMP/ortresd/ortresd${{ inputs.os == 'windows-latest' && '.exe' || '' }}"
-          chmod +x "$program"
-          echo "ORTRESD=$program" >> "$GITHUB_ENV"
-
-      - name: Scenario suite (Node vs ortresd with the threads)
-        shell: bash
-        env:
-          FLOWS: ${{ inputs.flows }}
-          PART: ${{ matrix.part }}
-          SWITCH: ${{ inputs.rust-orchestrator && '--rust-orchestrator' || '' }} ${{ inputs.rust-auth && '--rust-auth' || '' }}
-        run: |
-          if [ -n "$FLOWS" ]; then picked=(--flows "$FLOWS"); else picked=(--part "$PART"); fi
-          status=0
-          for backend in both t3 desktop; do
-            node rust/tools/scenarios/run.mjs --backend "$backend" $SWITCH --verbose \
-              "${picked[@]}" --ortresd "$ORTRESD" \
-              --out "$RUNNER_TEMP/scenario-results-$backend.json" || status=1
-          done
-          exit "$status"
-
-      - name: Upload scenario results
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: scenario-results-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/scenario-results-*.json
-          if-no-files-found: ignore
-          retention-days: 7
-
-  scenarios-sign-in:
-    name: Rust branch check (scenarios, ChatGPT sign-in)
-    needs: scenarios-build
-    if: ${{ inputs.scenarios && inputs.flows == '' }}
-    runs-on: ${{ inputs.os }}
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          sparse-checkout: |
-            /*
-            !/.repos/
-            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
-          sparse-checkout-cone-mode: false
-
-      - name: Setup Vite+
-        uses: ./.github/actions/setup-ci-deps
-
-      - name: Download ortresd
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ortresd
-          path: ${{ runner.temp }}/ortresd
-
-      - name: Name ortresd
-        shell: bash
-        run: |
-          program="$RUNNER_TEMP/ortresd/ortresd${{ inputs.os == 'windows-latest' && '.exe' || '' }}"
-          chmod +x "$program"
-          echo "ORTRESD=$program" >> "$GITHUB_ENV"
-
-      - name: ChatGPT sign-in (Node and ortresd on one home)
-        shell: bash
-        env:
-          TMP: ${{ runner.temp }}
-          TEMP: ${{ runner.temp }}
-        run: node rust/tools/scenarios/chatgpt.mjs --ortresd "$ORTRESD"
-
   without-node-smoke:
     name: Rust branch check (ortresd without Node, smoke and memory)
     needs: scenarios-build
@@ -389,22 +255,13 @@ jobs:
       - name: Test the runner
         run: node --test rust/tools/scenarios/without-node.test.mjs rust/tools/scenarios/auth-access-feed.test.mjs
 
-      - name: Smoke flows (ortresd without Node vs Node)
+      - name: Smoke flows (ortresd)
         if: ${{ !cancelled() }}
         shell: bash
         run: |
-          node rust/tools/scenarios/run.mjs --backend both-without-node --memory --verbose \
+          node rust/tools/scenarios/run.mjs --backend without-node --memory --verbose \
             --flows smoke,smoke-old-database --ortresd "$ORTRESD" \
             --out "$RUNNER_TEMP/without-node-smoke.json"
-
-      # The server above runs from its sources, which takes more memory than the one people install.
-      - name: Memory of the built Node server
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: |
-          (cd apps/server && vp pack)
-          node rust/tools/scenarios/run.mjs --backend node --node-entry apps/server/dist/bin.mjs \
-            --memory --flows smoke --out "$RUNNER_TEMP/without-node-smoke-built-node.json"
 
       - name: Upload the results
         if: ${{ !cancelled() }}
@@ -451,14 +308,14 @@ jobs:
           chmod +x "$program"
           echo "ORTRESD=$program" >> "$GITHUB_ENV"
 
-      - name: Scenario suite (ortresd without Node vs Node)
+      - name: Scenario suite (ortresd)
         shell: bash
         env:
           FLOWS: ${{ inputs.flows }}
           PART: ${{ matrix.part }}
         run: |
           if [ -n "$FLOWS" ]; then picked=(--flows "$FLOWS"); else picked=(--part "$PART"); fi
-          node rust/tools/scenarios/run.mjs --backend both-without-node --verbose \
+          node rust/tools/scenarios/run.mjs --backend without-node --verbose \
             "${picked[@]}" --ortresd "$ORTRESD" --out "$RUNNER_TEMP/without-node-flows.json"
 
       - name: Upload the results
@@ -509,18 +366,14 @@ jobs:
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
 
-      - name: Build the Node server
-        shell: bash
-        run: cd apps/server && vp pack
-
-      - name: Memory (ortresd without Node vs the built Node server)
+      - name: Memory of ortresd
         shell: bash
         env:
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
         run: |
-          node rust/tools/scenarios/run.mjs --backend both-without-node --memory-long --verbose \
-            --flows smoke --node-entry apps/server/dist/bin.mjs \
+          node rust/tools/scenarios/run.mjs --backend without-node --memory-long --verbose \
+            --flows smoke \
             --ortresd "rust/target/release/ortresd${{ matrix.os == 'windows-latest' && '.exe' || '' }}" \
             --out "$RUNNER_TEMP/release-memory.json"
 

@@ -23,12 +23,9 @@ OUT="$REPO_ROOT/release/remote-runtime"
 WORK="$REPO_ROOT/release/remote-runtime-work"
 echo "[ortres] Building server archives $VERSION"
 
-# The hosts these archives reach (LAN machines) ship libatomic1; bundling it needs patchelf.
-command -v patchelf >/dev/null || export ORTRES_CLI_SYSTEM_LIBATOMIC=1
-
 build_x64() {
-  vp run --filter ortres build
-  node apps/server/scripts/cli.ts build-exe
+  vp run --filter @ortres/web build
+  (cd rust && cargo build --locked --release -p ortresd --target x86_64-unknown-linux-gnu)
   vp run build:resource-monitor
   rm -rf "$WORK/x64" && mkdir -p "$WORK/x64/rm/linux-x64" "$WORK/x64/out"
   cp native/resource-monitor/target/release/t3-resource-monitor "$WORK/x64/rm/linux-x64/"
@@ -46,10 +43,9 @@ git checkout -q --detach "\$1"
 export PATH="\$PWD/node_modules/.bin:\$PATH"
 command -v pnpm >/dev/null || npm install -g --prefix "\$HOME/.local" pnpm@12.14.0
 [ -x node_modules/.bin/vp ] || pnpm install --frozen-lockfile
-command -v patchelf >/dev/null || export ORTRES_CLI_SYSTEM_LIBATOMIC=1
 vp i
-vp run --filter ortres build
-node apps/server/scripts/cli.ts build-exe
+vp run --filter @ortres/web build
+(cd rust && cargo build --locked --release -p ortresd --target aarch64-unknown-linux-gnu)
 vp run build:resource-monitor
 rm -rf "\$HOME/src/ortres-runtime" && mkdir -p "\$HOME/src/ortres-runtime/rm/linux-arm64"
 cp native/resource-monitor/target/release/t3-resource-monitor "\$HOME/src/ortres-runtime/rm/linux-arm64/"

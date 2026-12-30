@@ -41,7 +41,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
-import type { PlatformError } from "effect/PlatformError";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -1827,45 +1826,45 @@ function windowsVswherePrerequisiteScript(arch: typeof BuildArch.Type): string {
   ].join("; ");
 }
 
-export const preflightWindowsDesktopBuild = Effect.fn("preflightWindowsDesktopBuild")(
-  function* (arch: typeof BuildArch.Type) {
-    const rustTarget = resolveResourceMonitorRustTargets("win", arch)[0]!;
-    const reuseResourceMonitor = yield* Config.Boolean(
-      "ORTRES_DESKTOP_REUSE_RESOURCE_MONITOR",
-    ).pipe(Config.withDefault(false));
-    const python = yield* resolvePythonForNodeGyp();
-    const checks = yield* Effect.all(
-      {
-        rust: reuseResourceMonitor
-          ? Effect.succeed(true)
-          : Effect.all([
-              desktopBuildProbeSucceeds(ChildProcess.make("cargo", ["--version"]), "cargo"),
-              rustTargetIsInstalled(rustTarget),
-            ]).pipe(Effect.map(([cargo, target]) => cargo && target)),
-        python: Effect.succeed(python !== undefined),
-        msvc: reuseResourceMonitor
-          ? Effect.succeed(true)
-          : desktopBuildProbeSucceeds(
-              ChildProcess.make("powershell.exe", [
-                "-NoLogo",
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                windowsVswherePrerequisiteScript(arch),
-              ]),
-              "Visual Studio Build Tools",
-            ),
-      },
-      { concurrency: "unbounded" },
-    );
-    const missing = WINDOWS_DESKTOP_BUILD_PREREQUISITES.filter(
-      (requirement) => !checks[requirement.id],
-    ).map((requirement) => requirement.id);
-    if (missing.length > 0) {
-      return yield* new WindowsDesktopBuildPrerequisitesMissingError({ missing, rustTarget });
-    }
-  },
-);
+export const preflightWindowsDesktopBuild = Effect.fn("preflightWindowsDesktopBuild")(function* (
+  arch: typeof BuildArch.Type,
+) {
+  const rustTarget = resolveResourceMonitorRustTargets("win", arch)[0]!;
+  const reuseResourceMonitor = yield* Config.Boolean("ORTRES_DESKTOP_REUSE_RESOURCE_MONITOR").pipe(
+    Config.withDefault(false),
+  );
+  const python = yield* resolvePythonForNodeGyp();
+  const checks = yield* Effect.all(
+    {
+      rust: reuseResourceMonitor
+        ? Effect.succeed(true)
+        : Effect.all([
+            desktopBuildProbeSucceeds(ChildProcess.make("cargo", ["--version"]), "cargo"),
+            rustTargetIsInstalled(rustTarget),
+          ]).pipe(Effect.map(([cargo, target]) => cargo && target)),
+      python: Effect.succeed(python !== undefined),
+      msvc: reuseResourceMonitor
+        ? Effect.succeed(true)
+        : desktopBuildProbeSucceeds(
+            ChildProcess.make("powershell.exe", [
+              "-NoLogo",
+              "-NoProfile",
+              "-NonInteractive",
+              "-Command",
+              windowsVswherePrerequisiteScript(arch),
+            ]),
+            "Visual Studio Build Tools",
+          ),
+    },
+    { concurrency: "unbounded" },
+  );
+  const missing = WINDOWS_DESKTOP_BUILD_PREREQUISITES.filter(
+    (requirement) => !checks[requirement.id],
+  ).map((requirement) => requirement.id);
+  if (missing.length > 0) {
+    return yield* new WindowsDesktopBuildPrerequisitesMissingError({ missing, rustTarget });
+  }
+});
 
 export const stageLinuxCaptureHelper = Effect.fn("stageLinuxCaptureHelper")(function* (input: {
   readonly backend: "kde" | "hyprland";
@@ -1992,13 +1991,7 @@ const stageNativeBinary = Effect.fn("stageNativeBinary")(function* (
       );
     }
 
-    const binaryPath = path.join(
-      input.repoRoot,
-      targetDir,
-      rustTarget,
-      "release",
-      executableName,
-    );
+    const binaryPath = path.join(input.repoRoot, targetDir, rustTarget, "release", executableName);
     if (!(yield* fs.exists(binaryPath))) {
       return yield* new ResourceMonitorBuildOutputMissingError({
         binaryPath,
