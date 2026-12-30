@@ -260,7 +260,7 @@ pub(super) fn num(value: Option<&Value>, fallback: f64) -> f64 {
 }
 
 /// A number as JavaScript writes it: `1280`, not `1280.0`.
-pub(super) fn js_number(value: f64) -> Value {
+pub(crate) fn js_number(value: f64) -> Value {
     crate::inference::js_number(value).unwrap_or_else(|| json!(value))
 }
 

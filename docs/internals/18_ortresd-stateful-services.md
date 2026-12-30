@@ -169,10 +169,15 @@ does without a desktop host.
 ## Server-side browser automation
 
 `ServerBrowser` is built on `playwright-core` and drives Chromium over CDP for contexts, pages,
-screencast, downloads, dialogs, PDF and PDF navigation. No allowed Rust crate provides this, so it
-stays in Node. There it is the host of ortresd's automation broker, reads the reported profiles from
-ortresd, and deletes a profile's data when ortresd asks for `preview.clearProfile`. Moving it means implementing the required CDP subset over
-the existing WebSocket dependency.
+screencast, downloads, dialogs, PDF and PDF navigation. In production it still runs in Node. There it
+is the host of ortresd's automation broker, reads the reported profiles from ortresd, and deletes a
+profile's data when ortresd asks for `preview.clearProfile`.
+
+No allowed Rust crate provides this, so `preview/devtools_browser` implements the required part of
+Playwright over CDP. Selectors, actionability checks and accessibility trees run Playwright's own
+page script, vendored unchanged: agents depend on its exact answers and error texts, and it only
+works with the matching version of the code that calls it. Recordings, downloads and file choosers
+are not there yet, and nothing in production uses it until they are.
 
 ## Porting order constraints
 

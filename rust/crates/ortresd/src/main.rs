@@ -408,6 +408,8 @@ mod project {
 mod project_shells;
 mod preview {
     pub mod desktop_browser_channel;
+    #[path = "devtools_browser/mod.rs"]
+    pub mod devtools_browser;
     #[path = "manager/mod.rs"]
     pub mod manager;
     pub mod port_scanner;

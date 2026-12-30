@@ -2,6 +2,7 @@
 //! and captures an untrusted page. The caller passes an installed browser and a running
 //! `publicProxy`.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
@@ -26,7 +27,7 @@ use crate::spawn_worker::thread_worker::{self, Running};
 use crate::terminal_pty::Utf8Stream;
 use ortres_forge::process::node_child_process_spawner::end_left_behind;
 
-mod devtools;
+pub(crate) mod devtools;
 
 const MAX_CAPTURE_HEIGHT: u64 = 4_000;
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(20);
@@ -143,9 +144,7 @@ pub async fn measure_html_heights(
 ) -> Result<Vec<(u32, u64)>, HtmlRenderBrowserError> {
     let program = Program::installed(&input.executable);
     let (ready, closer) = launch_browser(
-        program,
-        input.no_sandbox,
-        input.proxy.port,
+        html_browser(program, input.no_sandbox, input.proxy.port),
         input.proxy.server,
     );
     let result = async {
@@ -175,7 +174,7 @@ async fn capture_with(
         fake_ip_hosts,
         server,
     } = input.proxy;
-    let (ready, closer) = launch_browser(program, input.no_sandbox, port, server);
+    let (ready, closer) = launch_browser(html_browser(program, input.no_sandbox, port), server);
     let result = timeout(CAPTURE_TIMEOUT, async {
         let devtools = ready.devtools().await?;
         let context = devtools.create_browser_context().await?;
@@ -298,10 +297,41 @@ fn browser_args(no_sandbox: bool, proxy_port: u16, profile_directory: &str) -> V
     .collect()
 }
 
-struct Ready(oneshot::Receiver<Result<DevTools, HtmlRenderBrowserError>>);
+/// How to start one browser.
+pub(crate) struct BrowserCommand {
+    pub executable: String,
+    /// Given the profile directory.
+    pub args: Box<dyn FnOnce(&str) -> Vec<String> + Send>,
+    /// `None` inherits this process's.
+    pub env: Option<HashMap<String, String>>,
+    /// A profile to keep; without one the browser gets a directory that is removed after it.
+    pub profile: Option<String>,
+    /// How long the browser has to quit when asked, before it is terminated.
+    pub quit_timeout: Duration,
+}
+
+fn html_browser(program: Program, no_sandbox: bool, proxy_port: u16) -> BrowserCommand {
+    let Program {
+        executable,
+        leading_args,
+    } = program;
+    BrowserCommand {
+        executable,
+        args: Box::new(move |profile| {
+            let mut args = leading_args;
+            args.extend(browser_args(no_sandbox, proxy_port, profile));
+            args
+        }),
+        env: None,
+        profile: None,
+        quit_timeout: QUIT_TIMEOUT,
+    }
+}
+
+pub(crate) struct Ready(oneshot::Receiver<Result<DevTools, HtmlRenderBrowserError>>);
 
 impl Ready {
-    async fn devtools(self) -> Result<DevTools, HtmlRenderBrowserError> {
+    pub(crate) async fn devtools(self) -> Result<DevTools, HtmlRenderBrowserError> {
         self.0.await.unwrap_or_else(|_| {
             Err(HtmlRenderBrowserError::new(
                 "the browser could not be started",
@@ -311,13 +341,13 @@ impl Ready {
 }
 
 /// Dropping it ends the browser too, without waiting for that.
-struct Closer {
+pub(crate) struct Closer {
     done: oneshot::Sender<()>,
     owner: JoinHandle<()>,
 }
 
 impl Closer {
-    async fn close(self) {
+    pub(crate) async fn close(self) {
         drop(self.done);
         let _ = self.owner.await;
     }
@@ -325,16 +355,11 @@ impl Closer {
 
 /// The browser lives in a task of its own, so that a caller dropped at any point, even while the
 /// process starts, still gets it ended and its profile removed.
-fn launch_browser(
-    program: Program,
-    no_sandbox: bool,
-    proxy_port: u16,
-    server: Box<dyn Send>,
-) -> (Ready, Closer) {
+pub(crate) fn launch_browser(command: BrowserCommand, server: Box<dyn Send>) -> (Ready, Closer) {
     let (ready, on_ready) = oneshot::channel();
     let (done, on_done) = oneshot::channel();
     let owner = tokio::spawn(async move {
-        own_browser(program, no_sandbox, proxy_port, ready, on_done).await;
+        own_browser(command, ready, on_done).await;
         drop(server);
     });
     (Ready(on_ready), Closer { done, owner })
@@ -347,6 +372,7 @@ struct Browser {
     exited: bool,
     /// Removed after the process has ended.
     directory: Option<tempfile::TempDir>,
+    quit_timeout: Duration,
 }
 
 impl Drop for Browser {
@@ -406,7 +432,7 @@ impl Browser {
         // Signals can miss a confined browser (AppArmor in LXC), so ask it to quit first.
         if !self.exited && !devtools.disconnected() {
             devtools.post("Browser.close", json!({}), None);
-            self.exits_within(QUIT_TIMEOUT).await;
+            self.exits_within(self.quit_timeout).await;
         }
         if !self.exited {
             self.terminate();
@@ -447,28 +473,28 @@ struct Spawned {
 }
 
 // CDP pipe uses fd 3 in, fd 4 out and NUL-delimited JSON.
-async fn spawn_browser(
-    program: Program,
-    no_sandbox: bool,
-    proxy_port: u16,
-) -> Result<Spawned, HtmlRenderBrowserError> {
+async fn spawn_browser(command: BrowserCommand) -> Result<Spawned, HtmlRenderBrowserError> {
     let failed = |reason: &str, cause: String| HtmlRenderBrowserError {
         cause: Some(cause),
         ..HtmlRenderBrowserError::new(reason)
     };
     let no_directory = "a temporary directory could not be created";
-    let directory = tokio::task::spawn_blocking(scratch_directory)
-        .await
-        .map_err(|error| failed(no_directory, error.to_string()))?
-        .map_err(|error| failed(no_directory, error.to_string()))?;
-    let profile = directory.path().join("profile");
-    let mut args = program.leading_args;
-    args.extend(browser_args(
-        no_sandbox,
-        proxy_port,
-        &profile.to_string_lossy(),
-    ));
-    let executable = program.executable;
+    let (directory, profile) = match command.profile {
+        Some(profile) => (None, profile),
+        None => {
+            let directory = tokio::task::spawn_blocking(scratch_directory)
+                .await
+                .map_err(|error| failed(no_directory, error.to_string()))?
+                .map_err(|error| failed(no_directory, error.to_string()))?;
+            let profile = directory.path().join("profile");
+            let profile = profile.to_string_lossy().into_owned();
+            (Some(directory), profile)
+        }
+    };
+    let args = (command.args)(&profile);
+    let executable = command.executable;
+    let env = command.env;
+    let quit_timeout = command.quit_timeout;
     let started = tokio::task::spawn_blocking(move || {
         let mut options = Map::new();
         options.insert(
@@ -476,6 +502,9 @@ async fn spawn_browser(
             json!(["ignore", "ignore", "pipe", "pipe", "pipe"]),
         );
         options.insert("detached".to_owned(), Value::Bool(cfg!(unix)));
+        if let Some(env) = env {
+            options.insert("env".to_owned(), json!(env));
+        }
         thread_worker::start(&executable, &args, &options)
     })
     .await
@@ -487,22 +516,21 @@ async fn spawn_browser(
                 group: started.child.id(),
                 child: started.child,
                 exited: false,
-                directory: Some(directory),
+                directory,
+                quit_timeout,
             },
             stderr: started.stderr,
             pipes: started.extra,
         }),
         Err(cause) => {
-            remove_directory(Some(directory)).await;
+            remove_directory(directory).await;
             Err(failed("the browser could not be started", cause))
         }
     }
 }
 
 async fn own_browser(
-    program: Program,
-    no_sandbox: bool,
-    proxy_port: u16,
+    command: BrowserCommand,
     ready: oneshot::Sender<Result<DevTools, HtmlRenderBrowserError>>,
     mut done: oneshot::Receiver<()>,
 ) {
@@ -510,7 +538,7 @@ async fn own_browser(
         mut browser,
         stderr,
         pipes,
-    } = match spawn_browser(program, no_sandbox, proxy_port).await {
+    } = match spawn_browser(command).await {
         Ok(spawned) => spawned,
         Err(error) => {
             let _ = ready.send(Err(error));
@@ -553,6 +581,10 @@ async fn own_browser(
         _ = &mut done => {}
     }
     browser.end(&devtools).await;
+    // The reading task may not get to the end of the pipe before it is dropped.
+    devtools.disconnect(HtmlRenderBrowserError::new(
+        "the browser exited unexpectedly",
+    ));
     // Ends the tasks: a grandchild of the browser can hold a pipe open after it.
     drop((tasks, stderr_reader, unused));
 }

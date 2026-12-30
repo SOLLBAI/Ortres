@@ -16,6 +16,7 @@
 //! redefining them.
 
 use std::future::Future;
+use std::ops::Range;
 use std::pin::Pin;
 
 use regex::Regex;
@@ -227,7 +228,11 @@ fn round_half_up(value: f64) -> u32 {
 }
 
 /// `shrinkPng` (lines 614-634).
-pub async fn shrink_png(cdp: &dyn CdpSession, png: &str, scale: f64) -> Result<String, Error> {
+pub async fn shrink_png(
+    cdp: &(impl CdpSession + ?Sized),
+    png: &str,
+    scale: f64,
+) -> Result<String, Error> {
     let (width, height) = png_size(png);
     let frame_tree = cdp.get_frame_tree().await?;
     let frame_id = extract_frame_id(&frame_tree);
@@ -298,51 +303,85 @@ pub fn frame_unanswered() -> ServerBrowserOperationError {
     )
 }
 
-/// Short values need word boundaries to avoid masking unrelated text.
-/// Returns a compiled regex, or the `VALUE_TOO_LONG` error when compilation
-/// fails for one-/two-byte strings (mirrors the TS try/catch).
-pub fn dotted_pattern(values: &[String]) -> Result<Option<Regex>, ServerBrowserOperationError> {
+/// The forms hidden values can take in a page's text (`dottedPattern`).
+#[derive(Debug, Clone)]
+pub struct Dotted {
+    /// Finds where a form may start. The `regex` crate has no lookaround for the word boundaries.
+    pattern: Regex,
+    /// Longest first, so a form inside another never leaves the rest showing. The flag marks forms
+    /// of short values, which only count as whole words to avoid masking unrelated text.
+    forms: Vec<(String, bool)>,
+}
+
+impl Dotted {
+    fn matches(&self, text: &str) -> Vec<Range<usize>> {
+        let mut found = Vec::new();
+        let mut at = 0;
+        while let Some(start) = self.pattern.find_at(text, at).map(|found| found.start()) {
+            let (before, rest) = text.split_at(start);
+            let after_word = before.chars().next_back().is_some_and(is_word_char);
+            let form = self.forms.iter().find(|(form, word)| {
+                rest.strip_prefix(form.as_str()).is_some_and(|after| {
+                    !word || !(after_word || after.chars().next().is_some_and(is_word_char))
+                })
+            });
+            at = match form {
+                Some((form, _)) => {
+                    found.push(start..start + form.len());
+                    start + form.len()
+                }
+                None => start + rest.chars().next().map_or(1, char::len_utf8),
+            };
+        }
+        found
+    }
+
+    pub fn mask(&self, text: &str) -> String {
+        self.mask_except(text, |_| false)
+    }
+
+    fn mask_except(&self, text: &str, kept: impl Fn(&Range<usize>) -> bool) -> String {
+        let mut masked = String::with_capacity(text.len());
+        let mut at = 0;
+        for found in self.matches(text) {
+            masked.push_str(&text[at..found.start]);
+            at = found.end;
+            masked.push_str(if kept(&found) {
+                &text[found]
+            } else {
+                MASKED_VALUE
+            });
+        }
+        masked.push_str(&text[at..]);
+        masked
+    }
+}
+
+/// `dottedPattern`: `None` without values, `VALUE_TOO_LONG` when the pattern gets too big.
+pub fn dotted_pattern(values: &[String]) -> Result<Option<Dotted>, ServerBrowserOperationError> {
     let mut forms: Vec<(String, bool)> = Vec::new();
-    for value in values {
-        let json_form = serde_json::to_string(value).unwrap_or_default();
-        let json_inner = strip_json_quotes(&json_form);
-        let quoted = quoted_form(value);
-        let mut candidates = vec![value.clone(), json_inner, quoted];
-        candidates.retain(|c| !c.is_empty());
-        let mut with_doubled: Vec<String> = Vec::new();
-        for c in &candidates {
-            with_doubled.push(c.clone());
-            let doubled = c.replace('\'', "''");
-            if doubled != *c {
-                with_doubled.push(doubled);
+    for value in values.iter().filter(|value| !value.is_empty()) {
+        let json = serde_json::to_string(value).unwrap_or_default();
+        let word = value.encode_utf16().count() < 4;
+        for form in [value.clone(), strip_json_quotes(&json), quoted_form(value)] {
+            let doubled = form.replace('\'', "''");
+            for form in [form, doubled] {
+                if !forms.iter().any(|known| known.0 == form && known.1 == word) {
+                    forms.push((form, word));
+                }
             }
         }
-        with_doubled.sort();
-        with_doubled.dedup();
-        let word = value.chars().count() < 4;
-        for form in with_doubled {
-            forms.push((form, word));
-        }
     }
-    // Longest first, so a form inside another never leaves the rest showing.
-    forms.sort_by_key(|a| std::cmp::Reverse(a.0.chars().count()));
-    // The `regex` crate has no lookaround, so short values use a plain
-    // literal here and `mask_tree` enforces the word-boundary check
-    // (`(?<![\p{L}\p{N}_])` / `(?![\p{L}\p{N}_])`) manually per match.
-    let _ = forms.iter().map(|(_, word)| *word).collect::<Vec<_>>();
-    let sources: Vec<String> = forms
-        .iter()
-        .map(|(form, _word)| escape_regex_literal(form))
-        .collect();
-    if sources.is_empty() {
+    if forms.is_empty() {
         return Ok(None);
     }
-    let pattern =
-        Regex::new(&format!("(?u){}", sources.join("|"))).map_err(|_| value_too_long_error())?;
-    // Force compilation for one-byte and two-byte strings now; size errors name every value.
-    let _ = pattern.is_match("");
-    let _ = pattern.is_match("\u{2022}");
-    Ok(Some(pattern))
+    forms.sort_by_key(|(form, _)| std::cmp::Reverse(form.encode_utf16().count()));
+    let sources: Vec<String> = forms
+        .iter()
+        .map(|(form, _)| escape_regex_literal(form))
+        .collect();
+    let pattern = Regex::new(&sources.join("|")).map_err(|_| value_too_long_error())?;
+    Ok(Some(Dotted { pattern, forms }))
 }
 
 fn is_word_char(ch: char) -> bool {
@@ -396,7 +435,7 @@ fn tree_line_regex() -> Option<Regex> {
 
 /// Preserve roles and attributes so refs work; unquoted /.../ names can make
 /// matches cross boundaries (`maskTree`, lines 465-478).
-pub fn mask_tree(tree: &str, dotted: &Regex) -> String {
+pub fn mask_tree(tree: &str, dotted: &Dotted) -> String {
     let pattern = tree_line_regex();
     tree.split('\n')
         .map(|line| {
@@ -410,28 +449,9 @@ pub fn mask_tree(tree: &str, dotted: &Regex) -> String {
                     }
                     None => (0, 0, 0),
                 };
-            let kept =
-                |from: usize, to: usize| to <= name_end || (from >= attrs_end && to <= line_end);
-            let mut out = String::with_capacity(line.len());
-            let mut pos = 0_usize;
-            for m in dotted.find_iter(line) {
-                out.push_str(&line[pos..m.start()]);
-                // Word-boundary check the TS lookarounds express: a match
-                // touching a letter/digit/underscore is not masked.
-                let before_word = line[..m.start()]
-                    .chars()
-                    .next_back()
-                    .is_some_and(is_word_char);
-                let after_word = line[m.end()..].chars().next().is_some_and(is_word_char);
-                if before_word || after_word || kept(m.start(), m.end()) {
-                    out.push_str(m.as_str());
-                } else {
-                    out.push_str(MASKED_VALUE);
-                }
-                pos = m.end();
-            }
-            out.push_str(&line[pos..]);
-            out
+            dotted.mask_except(line, |found| {
+                found.end <= name_end || (found.start >= attrs_end && found.end <= line_end)
+            })
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -512,8 +532,8 @@ pub struct FocusCandidate {
     pub shadow_root: Option<Box<FocusCandidate>>,
 }
 
-const NON_TEXT_TYPES: [&str; 9] = [
-    "button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset",
+const NON_TEXT_TYPES: [&str; 10] = [
+    "button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit",
 ];
 
 /// `focusTextTarget` (lines 908-942) without the browser: descend shadow
@@ -603,13 +623,14 @@ mod tests {
         let long = dotted_pattern(&["hunter2secret".to_owned()])
             .expect("pattern")
             .expect("some");
-        assert!(long.is_match("the password is hunter2secret ok"));
-        // Word-boundary filtering happens in mask_tree (regex crate has no
-        // lookaround); the pattern itself matches the literal anywhere.
+        assert_eq!(
+            long.mask("the password is hunter2secretly ok"),
+            "the password is ••••••••ly ok"
+        );
         let short = dotted_pattern(&["ab".to_owned()])
             .expect("pattern")
             .expect("some");
-        assert!(short.is_match(" ab "));
+        assert_eq!(short.mask("ab cab ab_ (ab)"), "•••••••• cab ab_ (••••••••)");
         // In a tree line the name segment is kept; only matches outside it
         // mask, and only with clean word boundaries (`xabx` touches word
         // chars on both sides so it stays verbatim).
