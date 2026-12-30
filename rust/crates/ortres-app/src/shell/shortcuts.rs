@@ -220,7 +220,11 @@ pub const DEFAULT_SHORTCUTS: &[ShortcutBinding] = &[
     binding("terminal.toggle", "mod+j", None),
     binding("rightPanel.toggle", "mod+alt+b", None),
     binding("threadPanel.toggle", "mod+shift+b", Some("!terminalFocus")),
-    binding("rightPanel.new", "mod+t", Some("rightPanelOpen && !terminalFocus")),
+    binding(
+        "rightPanel.new",
+        "mod+t",
+        Some("rightPanelOpen && !terminalFocus"),
+    ),
     binding("rightPanel.close", "mod+w", Some("!terminalFocus")),
     binding("terminal.new", "mod+n", Some("terminalFocus")),
     binding("terminal.close", "mod+w", Some("terminalFocus")),
@@ -242,12 +246,20 @@ pub const DEFAULT_SHORTCUTS: &[ShortcutBinding] = &[
     binding("preview.find", "mod+f", Some("previewFocus")),
     binding("commandPalette.toggle", "mod+k", Some("!terminalFocus")),
     binding("filePicker.toggle", "mod+p", Some("!terminalFocus")),
-    binding("projectSearch.toggle", "mod+shift+f", Some("!terminalFocus")),
+    binding(
+        "projectSearch.toggle",
+        "mod+shift+f",
+        Some("!terminalFocus"),
+    ),
     binding("usage.open", "mod+u", Some("!terminalFocus")),
     binding("chat.new", "mod+n", Some("!terminalFocus")),
     binding("chat.new", "mod+shift+o", Some("!terminalFocus")),
     binding("chat.newLocal", "mod+shift+n", Some("!terminalFocus")),
-    binding("chat.newWithoutProject", "mod+alt+n", Some("!terminalFocus")),
+    binding(
+        "chat.newWithoutProject",
+        "mod+alt+n",
+        Some("!terminalFocus"),
+    ),
     binding(
         "chat.find",
         "mod+f",
@@ -255,7 +267,11 @@ pub const DEFAULT_SHORTCUTS: &[ShortcutBinding] = &[
     ),
     binding("modelPicker.toggle", "mod+shift+m", Some("!terminalFocus")),
     binding("theme.select", "mod+alt+a", Some("!terminalFocus")),
-    binding("appearance.cycle", "mod+alt+shift+a", Some("!terminalFocus")),
+    binding(
+        "appearance.cycle",
+        "mod+alt+shift+a",
+        Some("!terminalFocus"),
+    ),
     binding("themeEditor.toggle", "mod+alt+shift+t", None),
     binding("composer.stash", "mod+s", Some("!terminalFocus")),
     binding("composer.dictation", "mod+shift+d", Some("!terminalFocus")),
@@ -384,7 +400,10 @@ pub fn command_action(command: &str) -> CommandAction {
             CommandAction::OpenOverlay("C5")
         }
         "threadPanel.toggle" => CommandAction::OpenOverlay("C12"),
-        "terminal.toggle" | "terminal.new" | "terminal.close" | "terminal.split"
+        "terminal.toggle"
+        | "terminal.new"
+        | "terminal.close"
+        | "terminal.split"
         | "terminal.splitVertical" => CommandAction::OpenOverlay("T1"),
         "preview.toggle" | "preview.refresh" | "preview.focusUrl" | "preview.zoomIn"
         | "preview.zoomOut" | "preview.resetZoom" | "preview.find" => {
@@ -395,8 +414,12 @@ pub fn command_action(command: &str) -> CommandAction {
         "themeEditor.toggle" => CommandAction::OpenScreen("S7"),
         "composer.stash" => CommandAction::OpenOverlay("C11"),
         "composer.dictation" => CommandAction::OpenOverlay("T4"),
-        "composer.host" | "composer.effort" | "composer.mode" | "composer.workspace"
-        | "composer.branch" | "composer.previousWorktree" => CommandAction::OpenOverlay("C2"),
+        "composer.host"
+        | "composer.effort"
+        | "composer.mode"
+        | "composer.workspace"
+        | "composer.branch"
+        | "composer.previousWorktree" => CommandAction::OpenOverlay("C2"),
         _ => CommandAction::Noop,
     }
 }
@@ -418,19 +441,15 @@ mod tests {
     fn parses_chords_and_modifiers() {
         let chord = KeyChord::parse("mod+shift+i").unwrap();
         assert_eq!(chord.key(), "i");
-        assert!(chord.matches(
-            "I",
-            state(false, false, true, true),
-            true
-        ));
-        assert!(chord.matches(
-            "i",
-            state(true, false, true, false),
-            false
-        ));
+        assert!(chord.matches("I", state(false, false, true, true), true));
+        assert!(chord.matches("i", state(true, false, true, false), false));
         assert!(!chord.matches("i", state(true, false, false, false), false));
         assert!(KeyChord::parse("mod++").unwrap().key() == "+");
-        assert!(KeyChord::parse("mod+[") .unwrap().matches("[", state(true, false, false, false), false));
+        assert!(KeyChord::parse("mod+[").unwrap().matches(
+            "[",
+            state(true, false, false, false),
+            false
+        ));
         assert!(KeyChord::parse("").is_none());
         assert!(KeyChord::parse("bogus+x").is_none());
     }
@@ -443,10 +462,7 @@ mod tests {
         let plain = KeyChord::parse("f6").unwrap();
         assert_eq!(plain.display(true), "F6");
         assert_eq!(plain.display(false), "F6");
-        assert_eq!(
-            KeyChord::parse("mod+,").unwrap().display(false),
-            "Ctrl+,"
-        );
+        assert_eq!(KeyChord::parse("mod+,").unwrap().display(false), "Ctrl+,");
     }
 
     #[test]
@@ -485,12 +501,15 @@ mod tests {
         }
         assert!(binding_for_command("usage.open").is_some());
         assert!(chords_for_command("chat.new").len() >= 2);
-        assert_eq!(command_action("usage.open"), CommandAction::OpenScreen("U1"));
-        assert_eq!(command_action("sidebar.toggle"), CommandAction::ToggleSidebar);
-        assert_eq!(command_action("unknown.command"), CommandAction::Noop);
         assert_eq!(
-            label_for_command("sidebar.toggle", "", false),
-            "Ctrl+B"
+            command_action("usage.open"),
+            CommandAction::OpenScreen("U1")
         );
+        assert_eq!(
+            command_action("sidebar.toggle"),
+            CommandAction::ToggleSidebar
+        );
+        assert_eq!(command_action("unknown.command"), CommandAction::Noop);
+        assert_eq!(label_for_command("sidebar.toggle", "", false), "Ctrl+B");
     }
 }

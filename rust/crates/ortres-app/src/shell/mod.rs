@@ -6,25 +6,36 @@
 //! application window; call [`open_shell_window`] from `lib.rs` (or construct
 //! [`Shell::new`]) to render this shell instead of the placeholder `AppRoot`.
 //!
-//! F2 (`theme.rs`) and F3 (`ui/`) are not on this branch yet: layout values live
-//! in `shell/layout.rs` and the shell uses the design tokens from `gpui-base`
-//! (`ColorTokens::light()`) so no colour or font name is written here. Replace
-//! those token reads and `div` controls when the theme and ui modules merge.
+//! Colours, radii and type come from `crate::theme::Theme` (F2); controls come
+//! from `crate::ui` (F3). The shell keeps only the frame numbers that the web
+//! layout itself defines (`shell/layout.rs`: 40px title bar, sidebar widths).
+//!
+//! Screen folders match each issue's `Where` path under `src/screens/` (and
+//! `src/shell/` for the sidebar, palette, notifications and updates overlays).
+//! Until a screen is written its folder calls [`render_placeholder`], which
+//! opens the web app at the same route in the external browser using the F4
+//! base URL.
 
 pub mod layout;
 pub mod navigator;
+pub mod notifications;
+pub mod palette;
 pub mod placeholder;
 pub mod rail;
 pub mod registry;
 pub mod route;
 pub mod screen;
 pub mod shortcuts;
+pub mod sidebar;
 pub mod titlebar;
+pub mod updates;
 
-use gpui_kit::base::theme_tokens::ColorTokens;
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+
+use crate::theme::Theme;
+use crate::ui::{Button, ButtonSize, ButtonVariant, Empty};
 
 use navigator::Navigator;
 use rail::RailCapabilities;
@@ -32,8 +43,9 @@ use route::Route;
 use shortcuts::{CommandAction, ModifierState as KeyModifiers};
 use titlebar::{MenuAction, MenuId, MenuRow};
 
-/// The shell application view. It owns navigation, sidebar state and the open
-/// title-bar menu; screens render through [`registry::ScreenSpec::render`].
+/// The shell application view. It owns navigation, sidebar state, the active
+/// theme and the open title-bar menu; screens render through
+/// [`registry::ScreenSpec::render`] and read the theme with [`Shell::theme`].
 pub struct Shell {
     navigator: Navigator,
     sidebar_open: bool,
@@ -44,6 +56,7 @@ pub struct Shell {
     capabilities: RailCapabilities,
     plugins_count: usize,
     is_mac: bool,
+    theme: Theme,
     focus_handle: FocusHandle,
 }
 
@@ -61,8 +74,14 @@ impl Shell {
             capabilities: RailCapabilities::default(),
             plugins_count: 0,
             is_mac: cfg!(target_os = "macos"),
+            theme: Theme::light(),
             focus_handle,
         }
+    }
+
+    pub fn with_theme(mut self, theme: Theme) -> Self {
+        self.theme = theme;
+        self
     }
 
     pub fn with_web_base_url(mut self, base: Option<String>) -> Self {
@@ -83,6 +102,15 @@ impl Shell {
     pub fn set_web_base_url(&mut self, base: Option<String>, cx: &mut Context<Self>) {
         self.web_base_url = base;
         cx.notify();
+    }
+
+    pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
+        self.theme = theme;
+        cx.notify();
+    }
+
+    pub fn theme(&self) -> &Theme {
+        &self.theme
     }
 
     pub fn route(&self) -> &Route {
@@ -111,6 +139,15 @@ impl Shell {
 
     pub fn open_menu(&self) -> Option<MenuId> {
         self.open_menu
+    }
+
+    pub fn plugins_count(&self) -> usize {
+        self.plugins_count
+    }
+
+    pub fn set_plugins_count(&mut self, count: usize, cx: &mut Context<Self>) {
+        self.plugins_count = count;
+        cx.notify();
     }
 
     pub fn navigate_to(&mut self, route: Route, cx: &mut Context<Self>) {
@@ -201,12 +238,7 @@ impl Shell {
         }
     }
 
-    fn on_key_down(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.keystroke.key == "escape" {
             if self.open_menu.is_some() {
                 self.open_menu = None;
@@ -297,7 +329,8 @@ impl Shell {
 
     fn set_zoom(&mut self, zoom: f32, window: &mut Window, cx: &mut Context<Self>) {
         self.zoom = zoom;
-        window.set_rem_size(px(16.0 * zoom));
+        let base = self.theme.typography.interface_size;
+        window.set_rem_size(base * zoom);
         cx.notify();
     }
 
@@ -329,74 +362,66 @@ impl Shell {
         }
     }
 
-    fn render_titlebar(
-        &mut self,
-        tokens: ColorTokens,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_titlebar(&mut self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let is_mac = self.is_mac;
         let mut nav = h_flex().items_center().gap_1();
         nav = nav.child(
-            div()
-                .id("toggle-sidebar")
-                .size(px(layout::TITLEBAR_CONTROL_SIZE))
-                .flex_shrink_0()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.))
-                .cursor_pointer()
-                .child("☰")
-                .on_click(cx.listener(|shell, _, window, cx| {
-                    shell.perform_action(CommandAction::ToggleSidebar, window, cx)
-                })),
+            Button::new("toggle-sidebar")
+                .label("☰")
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::IconSm)
+                .tooltip("Toggle Sidebar")
+                .on_click(cx.listener(
+                    |shell: &mut Shell,
+                     _: &ClickEvent,
+                     window: &mut Window,
+                     cx: &mut Context<Shell>| {
+                        shell.perform_action(CommandAction::ToggleSidebar, window, cx)
+                    },
+                )),
         );
         nav = nav.child(div().px_1().child("Ortres"));
 
         for menu in titlebar::MENUS {
             let active = self.open_menu == Some(menu.id);
             let menu_id = menu.id;
-            let button = div()
-                .id(format!("menubar-{}", menu.id.label()))
-                .px_2()
-                .py_1()
-                .rounded(px(6.))
-                .cursor_pointer()
-                .when(active, |el| el.bg(tokens.accent))
-                .child(menu.id.label())
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.toggle_menu(menu_id, cx)
-                }));
+            let button = Button::new(format!("menubar-{}", menu.id.label()))
+                .label(menu.id.label())
+                .variant(if active {
+                    ButtonVariant::Secondary
+                } else {
+                    ButtonVariant::Ghost
+                })
+                .size(ButtonSize::Xs)
+                .on_click(cx.listener(
+                    move |shell: &mut Shell,
+                          _: &ClickEvent,
+                          _: &mut Window,
+                          cx: &mut Context<Shell>| {
+                        shell.toggle_menu(menu_id, cx)
+                    },
+                ));
             let mut wrapper = div().relative().child(button);
             if active {
-                wrapper = wrapper.child(self.render_menu_popup(menu, tokens, cx));
+                wrapper = wrapper.child(self.render_menu_popup(menu, theme, cx));
             }
             nav = nav.child(wrapper);
         }
 
-        let search_label = shortcuts::label_for_command(
-            "commandPalette.toggle",
-            "mod+k",
-            is_mac,
-        );
-        let search = h_flex()
-            .id("titlebar-search")
-            .h(px(28.))
-            .min_w(px(160.))
-            .items_center()
-            .gap_2()
-            .px_2()
-            .rounded(px(6.))
-            .cursor_pointer()
-            .child("Search")
-            .child(div().text_color(tokens.muted_foreground).child(search_label))
-            .on_click(cx.listener(|shell, _, window, cx| {
-                shell.perform_action(
-                    CommandAction::OpenOverlay("U5"),
-                    window,
-                    cx,
-                )
-            }));
+        let search_label = shortcuts::label_for_command("commandPalette.toggle", "mod+k", is_mac);
+        let search = Button::new("titlebar-search")
+            .label(format!("Search  {search_label}"))
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Sm)
+            .tooltip("Command Palette")
+            .on_click(cx.listener(
+                |shell: &mut Shell,
+                 _: &ClickEvent,
+                 window: &mut Window,
+                 cx: &mut Context<Shell>| {
+                    shell.perform_action(CommandAction::OpenOverlay("U5"), window, cx)
+                },
+            ));
 
         h_flex()
             .h(px(layout::TITLEBAR_HEIGHT))
@@ -406,9 +431,10 @@ impl Shell {
             .gap_1()
             .px_2()
             .border_b_1()
-            .border_color(tokens.border)
-            .bg(tokens.background)
-            .text_color(tokens.foreground)
+            .border_color(theme.colors.title_bar_border)
+            .bg(theme.colors.title_bar)
+            .text_color(theme.colors.foreground)
+            .text_size(theme.typography.interface_size)
             .child(nav)
             .child(div().flex_1())
             .child(search)
@@ -419,7 +445,7 @@ impl Shell {
     fn render_menu_popup(
         &mut self,
         menu: &'static titlebar::MenuSpec,
-        tokens: ColorTokens,
+        theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let has_thread = self.route().has_thread();
@@ -432,16 +458,14 @@ impl Shell {
                         div()
                             .h(px(1.))
                             .my_1()
-                            .bg(tokens.border)
+                            .bg(theme.colors.border)
                             .into_any_element(),
                     );
                 }
                 MenuRow::Item(item) => {
                     let disabled = item.requires_thread && !has_thread;
                     let shortcut = match (item.command, item.chord) {
-                        (Some(command), _) => {
-                            shortcuts::label_for_command(command, "", is_mac)
-                        }
+                        (Some(command), _) => shortcuts::label_for_command(command, "", is_mac),
                         (None, Some(chord)) => shortcuts::KeyChord::parse(chord)
                             .map(|parsed| parsed.display(is_mac))
                             .unwrap_or_else(|| chord.to_string()),
@@ -449,53 +473,56 @@ impl Shell {
                     };
                     let action = item.action;
                     let row_id = format!("menu-{}-row-{index}", menu.id.label());
-                    let mut el = h_flex()
-                        .id(row_id)
-                        .h(px(28.))
-                        .w_full()
-                        .items_center()
-                        .justify_between()
-                        .gap_4()
-                        .px_2()
-                        .rounded(px(4.))
-                        .child(item.label)
-                        .child(
-                            div()
-                                .text_color(tokens.muted_foreground)
-                                .child(shortcut),
-                        );
-                    if disabled {
-                        el = el.text_color(tokens.muted_foreground);
-                    } else {
-                        el = el.cursor_pointer().on_click(cx.listener(
-                            move |shell, _, window, cx| {
+                    let button = Button::new(row_id)
+                        .label(item.label)
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Sm)
+                        .disabled(disabled)
+                        .on_click(cx.listener(
+                            move |shell: &mut Shell,
+                                  _: &ClickEvent,
+                                  window: &mut Window,
+                                  cx: &mut Context<Shell>| {
                                 shell.open_menu = None;
                                 shell.perform_menu_action(action, window, cx);
                                 cx.notify();
                             },
                         ));
-                    }
-                    rows.push(el.into_any_element());
+                    rows.push(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .gap_4()
+                            .child(button)
+                            .child(
+                                div()
+                                    .text_color(theme.colors.muted_foreground)
+                                    .text_size(theme.typography.text_2xs)
+                                    .child(shortcut),
+                            )
+                            .into_any_element(),
+                    );
                 }
             }
         }
         v_flex()
             .absolute()
-            .top(px(30.))
+            .top(px(layout::TITLEBAR_CONTROL_SIZE + 2.0))
             .left(px(0.))
             .w(px(224.))
             .p_1()
             .gap_1()
-            .rounded(px(8.))
+            .rounded(theme.sizes.radius_lg)
             .border_1()
-            .border_color(tokens.border)
-            .bg(tokens.surface)
-            .text_color(tokens.foreground)
+            .border_color(theme.colors.border)
+            .bg(theme.colors.popover)
+            .text_color(theme.colors.popover_foreground)
             .children(rows)
             .into_any_element()
     }
 
-    fn render_rail(&mut self, tokens: ColorTokens, cx: &mut Context<Self>) -> AnyElement {
+    fn render_rail(&mut self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let route = self.route().clone();
         let capabilities = self.capabilities;
         let mut top: Vec<AnyElement> = Vec::new();
@@ -503,29 +530,25 @@ impl Shell {
             let active = rail::is_active(item.id, &route);
             let label = rail::label_for(item, capabilities);
             let screen = item.screen;
-            top.push(
-                div()
-                    .id(format!("rail-{}", item.id))
-                    .size(px(40.))
-                    .flex_shrink_0()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(8.))
-                    .cursor_pointer()
-                    .when(active, |el| el.bg(tokens.accent))
-                    .text_color(if active {
-                        tokens.foreground
-                    } else {
-                        tokens.muted_foreground
-                    })
-                    .child(div().text_xs().child(label))
-                    .on_click(cx.listener(move |shell, _, _, cx| {
+            let button = Button::new(format!("rail-{}", item.id))
+                .label(label)
+                .variant(if active {
+                    ButtonVariant::Secondary
+                } else {
+                    ButtonVariant::Ghost
+                })
+                .size(ButtonSize::Xs)
+                .on_click(cx.listener(
+                    move |shell: &mut Shell,
+                          _: &ClickEvent,
+                          _: &mut Window,
+                          cx: &mut Context<Shell>| {
                         if let Some(screen) = screen {
                             shell.navigate_to_screen(screen, cx);
                         }
-                    }))
-                    .into_any_element(),
-            );
+                    },
+                ));
+            top.push(div().w_full().px_1().child(button).into_any_element());
         }
 
         let mut bottom: Vec<AnyElement> = Vec::new();
@@ -533,49 +556,45 @@ impl Shell {
             let active = rail::is_active(item.id, &route);
             let label = rail::label_for(item, capabilities);
             let screen = item.screen;
-            let mut el = div()
-                .id(format!("rail-{}", item.id))
-                .size(px(40.))
-                .flex_shrink_0()
-                .items_center()
-                .justify_center()
-                .rounded(px(8.))
-                .when(active, |el| el.bg(tokens.accent))
-                .text_color(if active {
-                    tokens.foreground
+            let button = Button::new(format!("rail-{}", item.id))
+                .label(label)
+                .variant(if active {
+                    ButtonVariant::Secondary
                 } else {
-                    tokens.muted_foreground
+                    ButtonVariant::Ghost
                 })
-                .child(div().text_xs().child(label));
-            if let Some(screen) = screen {
-                el = el.cursor_pointer().on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.navigate_to_screen(screen, cx);
-                }));
-            }
-            bottom.push(el.into_any_element());
+                .size(ButtonSize::Xs)
+                .disabled(screen.is_none())
+                .on_click(cx.listener(
+                    move |shell: &mut Shell,
+                          _: &ClickEvent,
+                          _: &mut Window,
+                          cx: &mut Context<Shell>| {
+                        if let Some(screen) = screen {
+                            shell.navigate_to_screen(screen, cx);
+                        }
+                    },
+                ));
+            bottom.push(div().w_full().px_1().child(button).into_any_element());
         }
 
         v_flex()
-            .w(px(layout::RAIL_WIDTH))
+            .w(theme.sizes.app_rail_width)
             .h_full()
             .flex_shrink_0()
             .items_center()
             .gap_1()
             .py_2()
             .border_r_1()
-            .border_color(tokens.border)
-            .bg(tokens.surface)
-            .children(top)
+            .border_color(theme.colors.sidebar_border)
+            .bg(theme.colors.sidebar)
+            .child(v_flex().w_full().gap_1().children(top))
             .child(div().flex_1())
-            .children(bottom)
+            .child(v_flex().w_full().gap_1().children(bottom))
             .into_any_element()
     }
 
-    fn render_sidebar(
-        &mut self,
-        tokens: ColorTokens,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_sidebar(&mut self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let can_back = self.navigator.can_go_back();
         let can_forward = self.navigator.can_go_forward();
         let capabilities = self.capabilities;
@@ -585,103 +604,104 @@ impl Shell {
             "Pull requests"
         };
 
-        let new_thread = div()
-            .id("sidebar-new-thread")
-            .h(px(28.))
-            .w_full()
-            .px_2()
-            .items_center()
-            .rounded(px(6.))
-            .cursor_pointer()
-            .bg(tokens.secondary)
-            .text_color(tokens.secondary_foreground)
-            .child("New thread")
-            .on_click(cx.listener(|shell, _, _, cx| {
-                shell.navigate_to_path("/new", cx)
-            }));
-        let new_project = div()
-            .id("sidebar-new-project")
-            .h(px(28.))
-            .w_full()
-            .px_2()
-            .items_center()
-            .rounded(px(6.))
-            .cursor_pointer()
-            .child("New project")
-            .on_click(cx.listener(|shell, _, _, cx| {
-                shell.navigate_to_screen("U7", cx)
-            }));
-
-        let back = div()
-            .id("sidebar-back")
-            .size(px(24.))
-            .items_center()
-            .justify_center()
-            .rounded(px(4.))
-            .when(can_back, |el| el.cursor_pointer())
-            .when(!can_back, |el| el.text_color(tokens.muted_foreground))
-            .child("←")
-            .on_click(cx.listener(|shell, _, window, cx| {
-                if shell.navigator.can_go_back() {
-                    shell.perform_action(CommandAction::Back, window, cx);
-                }
-            }));
-        let forward = div()
-            .id("sidebar-forward")
-            .size(px(24.))
-            .items_center()
-            .justify_center()
-            .rounded(px(4.))
-            .when(can_forward, |el| el.cursor_pointer())
-            .when(!can_forward, |el| el.text_color(tokens.muted_foreground))
-            .child("→")
-            .on_click(cx.listener(|shell, _, window, cx| {
-                if shell.navigator.can_go_forward() {
-                    shell.perform_action(CommandAction::Forward, window, cx);
-                }
-            }));
+        let new_thread = Button::new("sidebar-new-thread")
+            .label("New thread")
+            .variant(ButtonVariant::Secondary)
+            .size(ButtonSize::Sm)
+            .on_click(cx.listener(
+                |shell: &mut Shell, _: &ClickEvent, _: &mut Window, cx: &mut Context<Shell>| {
+                    shell.navigate_to_path("/new", cx)
+                },
+            ));
+        let new_project = Button::new("sidebar-new-project")
+            .label("New project")
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Sm)
+            .on_click(cx.listener(
+                |shell: &mut Shell, _: &ClickEvent, _: &mut Window, cx: &mut Context<Shell>| {
+                    shell.navigate_to_screen("U7", cx)
+                },
+            ));
+        let back = Button::new("sidebar-back")
+            .label("←")
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::IconXs)
+            .tooltip("Back")
+            .disabled(!can_back)
+            .on_click(cx.listener(
+                |shell: &mut Shell,
+                 _: &ClickEvent,
+                 window: &mut Window,
+                 cx: &mut Context<Shell>| {
+                    if shell.navigator.can_go_back() {
+                        shell.perform_action(CommandAction::Back, window, cx);
+                    }
+                },
+            ));
+        let forward = Button::new("sidebar-forward")
+            .label("→")
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::IconXs)
+            .tooltip("Forward")
+            .disabled(!can_forward)
+            .on_click(cx.listener(
+                |shell: &mut Shell,
+                 _: &ClickEvent,
+                 window: &mut Window,
+                 cx: &mut Context<Shell>| {
+                    if shell.navigator.can_go_forward() {
+                        shell.perform_action(CommandAction::Forward, window, cx);
+                    }
+                },
+            ));
 
         let footer = h_flex()
             .p_2()
             .gap_1()
             .flex_wrap()
             .border_t_1()
-            .border_color(tokens.border)
+            .border_color(theme.colors.sidebar_border)
             .child(
-                div()
-                    .id("sidebar-settings")
-                    .px_2()
-                    .py_1()
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .child("Settings")
-                    .on_click(cx.listener(|shell, _, _, cx| {
-                        shell.navigate_to_screen("F8", cx)
-                    })),
+                Button::new("sidebar-settings")
+                    .label("Settings")
+                    .variant(ButtonVariant::GhostMuted)
+                    .size(ButtonSize::Xs)
+                    .on_click(cx.listener(
+                        |shell: &mut Shell,
+                         _: &ClickEvent,
+                         _: &mut Window,
+                         cx: &mut Context<Shell>| {
+                            shell.navigate_to_screen("F8", cx)
+                        },
+                    )),
             )
             .child(
-                div()
-                    .id("sidebar-pull-requests")
-                    .px_2()
-                    .py_1()
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .child(pr_label)
-                    .on_click(cx.listener(|shell, _, _, cx| {
-                        shell.navigate_to_screen("P3", cx)
-                    })),
+                Button::new("sidebar-pull-requests")
+                    .label(pr_label)
+                    .variant(ButtonVariant::GhostMuted)
+                    .size(ButtonSize::Xs)
+                    .on_click(cx.listener(
+                        |shell: &mut Shell,
+                         _: &ClickEvent,
+                         _: &mut Window,
+                         cx: &mut Context<Shell>| {
+                            shell.navigate_to_screen("P3", cx)
+                        },
+                    )),
             )
             .child(
-                div()
-                    .id("sidebar-usage")
-                    .px_2()
-                    .py_1()
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .child("Usage")
-                    .on_click(cx.listener(|shell, _, _, cx| {
-                        shell.navigate_to_screen("U1", cx)
-                    })),
+                Button::new("sidebar-usage")
+                    .label("Usage")
+                    .variant(ButtonVariant::GhostMuted)
+                    .size(ButtonSize::Xs)
+                    .on_click(cx.listener(
+                        |shell: &mut Shell,
+                         _: &ClickEvent,
+                         _: &mut Window,
+                         cx: &mut Context<Shell>| {
+                            shell.navigate_to_screen("U1", cx)
+                        },
+                    )),
             );
 
         v_flex()
@@ -689,8 +709,9 @@ impl Shell {
             .h_full()
             .flex_shrink_0()
             .border_r_1()
-            .border_color(tokens.border)
-            .bg(tokens.surface)
+            .border_color(theme.colors.sidebar_border)
+            .bg(theme.colors.sidebar)
+            .text_color(theme.colors.sidebar_foreground)
             .child(
                 v_flex()
                     .px_2()
@@ -701,7 +722,7 @@ impl Shell {
                             .items_center()
                             .justify_between()
                             .gap_2()
-                            .child(div().child("Ortres"))
+                            .child(div().font_weight(FontWeight::MEDIUM).child("Ortres"))
                             .child(h_flex().gap_1().child(back).child(forward)),
                     )
                     .child(new_thread)
@@ -714,96 +735,100 @@ impl Shell {
 
     pub fn render_placeholder_view(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let route = self.route().clone();
         let screen = registry::screen_for_route(&route);
-        let title = screen.map(|screen| screen.title).unwrap_or("Page not found");
+        let title = screen
+            .map(|screen| screen.title)
+            .unwrap_or("Page not found");
         let is_modal = route.is_app_modal_page();
-        let open = div()
-            .id("placeholder-open")
-            .px_3()
-            .py_1()
-            .rounded(px(6.))
-            .cursor_pointer()
-            .bg(tokens_accent())
-            .child("Open")
-            .on_click(cx.listener(|shell, _, _, cx| shell.open_web_at_current(cx)));
-        let mut card = v_flex()
-            .gap_3()
-            .items_center()
-            .justify_center()
-            .px_6()
-            .py_6()
-            .rounded(px(12.))
-            .border_1()
-            .border_color(tokens_border())
-            .child(div().font_weight(gpui_kit::FontWeight::MEDIUM).child(title))
-            .child(div().text_color(tokens_muted()).child(route.href()))
-            .child(open);
+        let mut actions = h_flex().gap_2();
+        actions = actions.child(
+            Button::new("placeholder-open")
+                .label("Open")
+                .variant(ButtonVariant::Default)
+                .size(ButtonSize::Sm)
+                .tooltip("Open in the web app")
+                .on_click(cx.listener(
+                    |shell: &mut Shell, _: &ClickEvent, _: &mut Window, cx: &mut Context<Shell>| {
+                        shell.open_web_at_current(cx)
+                    },
+                )),
+        );
         if is_modal {
-            card = card.child(
-                div()
-                    .id("modal-close")
-                    .px_3()
-                    .py_1()
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .child("Close")
-                    .on_click(cx.listener(|shell, _, _, cx| shell.close_modal(cx))),
+            actions = actions.child(
+                Button::new("modal-close")
+                    .label("Close")
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Sm)
+                    .on_click(cx.listener(
+                        |shell: &mut Shell,
+                         _: &ClickEvent,
+                         _: &mut Window,
+                         cx: &mut Context<Shell>| { shell.close_modal(cx) },
+                    )),
             );
         }
         if screen.is_none() {
-            card = card.child(
-                div()
-                    .id("not-found-home")
-                    .px_3()
-                    .py_1()
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .child("Go home")
-                    .on_click(cx.listener(|shell, _, _, cx| {
-                        shell.navigate_to_path("/", cx)
-                    })),
+            actions = actions.child(
+                Button::new("not-found-home")
+                    .label("Go home")
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Sm)
+                    .on_click(cx.listener(
+                        |shell: &mut Shell,
+                         _: &ClickEvent,
+                         _: &mut Window,
+                         cx: &mut Context<Shell>| {
+                            shell.navigate_to_path("/", cx)
+                        },
+                    )),
             );
         }
+        let theme = self.theme.clone();
         v_flex()
             .flex_1()
             .min_h_0()
             .w_full()
             .items_center()
             .justify_center()
-            .child(card)
+            .child(
+                Empty::new("screen-placeholder")
+                    .title(title)
+                    .description(route.href())
+                    .action(actions),
+            )
+            .bg(theme.colors.background)
+            .text_color(theme.colors.foreground)
             .into_any_element()
     }
 
-    fn render_not_found(&self, tokens: ColorTokens, cx: &mut Context<Self>) -> AnyElement {
+    fn render_not_found(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         v_flex()
             .flex_1()
             .min_h_0()
             .w_full()
             .items_center()
             .justify_center()
-            .gap_3()
-            .text_color(tokens.foreground)
+            .bg(theme.colors.background)
+            .text_color(theme.colors.foreground)
             .child(
-                div()
-                    .font_weight(gpui_kit::FontWeight::MEDIUM)
-                    .child("Page not found"),
-            )
-            .child(
-                div()
-                    .id("not-found-home")
-                    .px_3()
-                    .py_1()
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .bg(tokens.accent)
-                    .child("Go home")
-                    .on_click(cx.listener(|shell, _, _, cx| {
-                        shell.navigate_to_path("/", cx)
-                    })),
+                Empty::new("not-found").title("Page not found").action(
+                    Button::new("not-found-home")
+                        .label("Go home")
+                        .variant(ButtonVariant::Default)
+                        .size(ButtonSize::Sm)
+                        .on_click(cx.listener(
+                            |shell: &mut Shell,
+                             _: &ClickEvent,
+                             _: &mut Window,
+                             cx: &mut Context<Shell>| {
+                                shell.navigate_to_path("/", cx)
+                            },
+                        )),
+                ),
             )
             .into_any_element()
     }
@@ -817,22 +842,22 @@ impl Focusable for Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tokens = ColorTokens::light();
+        let theme = self.theme.clone();
         let route = self.route().clone();
         let shell_less = route.is_shell_less();
-        let titlebar = self.render_titlebar(tokens, window, cx);
+        let titlebar = self.render_titlebar(&theme, cx);
         let content = if shell_less {
             self.render_placeholder_view(window, cx)
         } else {
             let show_rail_sidebar = true;
             let show_sidebar = self.sidebar_open;
             let show_thread_sidebar = show_sidebar && route.shows_thread_sidebar();
-            let rail = show_rail_sidebar.then(|| self.render_rail(tokens, cx));
-            let sidebar = show_thread_sidebar.then(|| self.render_sidebar(tokens, cx));
+            let rail = show_rail_sidebar.then(|| self.render_rail(&theme, cx));
+            let sidebar = show_thread_sidebar.then(|| self.render_sidebar(&theme, cx));
             let screen = registry::screen_for_route(&route);
             let main = match screen {
                 Some(spec) => (spec.render)(self, window, cx),
-                None => self.render_not_found(tokens, cx),
+                None => self.render_not_found(&theme, cx),
             };
             let mut body = h_flex().flex_1().min_h_0().w_full();
             if let Some(rail) = rail {
@@ -841,21 +866,15 @@ impl Render for Shell {
             if let Some(sidebar) = sidebar {
                 body = body.child(sidebar);
             }
-            body.child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .w_full()
-                    .child(main),
-            )
-            .into_any_element()
+            body.child(v_flex().flex_1().min_w_0().min_h_0().w_full().child(main))
+                .into_any_element()
         };
 
         let root = v_flex()
             .size_full()
-            .bg(tokens.background)
-            .text_color(tokens.foreground)
+            .bg(theme.colors.background)
+            .text_color(theme.colors.foreground)
+            .text_size(theme.typography.interface_size)
             .id("shell-root")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down));
@@ -876,30 +895,41 @@ pub fn render_placeholder(
     shell.render_placeholder_view(window, cx)
 }
 
-/// Open the single application window with the shell (F1 calls this from
-/// `open_app_window` once `mod shell; mod screens;` are declared in `lib.rs`).
-pub fn open_shell_window(
-    cx: &mut App,
-) -> Task<Result<(AnyWindowHandle, Entity<Shell>)>> {
-    gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-        cx.new(|cx| Shell::new(window, cx))
+/// Open the single application window with the shell. F1 calls this from
+/// `open_app_window` once `mod shell; mod screens;` are declared in `lib.rs`.
+/// Applies the shell's `Theme` to GPUI Kit so the `crate::ui` controls in the
+/// title bar, rail and sidebar share the same tokens as the screens.
+pub fn open_shell_window(cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<Shell>)>> {
+    let theme = Theme::light();
+    gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+        crate::theme::apply_to_gpui_kit(&theme, cx);
+        let shell_theme = theme.clone();
+        cx.new(move |cx| Shell::new(window, cx).with_theme(shell_theme))
     })
 }
 
-// Helper token values keep the placeholder card readable while the shell does
-// not yet import the shared theme tokens. F2 will replace these with
-// `crate::theme` calls.
-fn tokens_accent() -> gpui_kit::Hsla {
-    use gpui_kit::base::theme_tokens::ColorTokens;
-    ColorTokens::light().accent
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn tokens_border() -> gpui_kit::Hsla {
-    use gpui_kit::base::theme_tokens::ColorTokens;
-    ColorTokens::light().border
-}
+    #[test]
+    fn shell_layout_keeps_forty_pixel_titlebar_and_rail_width() {
+        assert_eq!(layout::TITLEBAR_HEIGHT, 40.0);
+        assert_eq!(layout::RAIL_WIDTH, 56.0);
+        let theme = Theme::light();
+        assert_eq!(theme.sizes.app_rail_width, px(layout::RAIL_WIDTH));
+        assert_eq!(
+            theme.sizes.titlebar_control_size,
+            px(layout::TITLEBAR_CONTROL_SIZE)
+        );
+    }
 
-fn tokens_muted() -> gpui_kit::Hsla {
-    use gpui_kit::base::theme_tokens::ColorTokens;
-    ColorTokens::light().muted_foreground
+    #[test]
+    fn every_planned_route_has_a_registered_folder() {
+        for id in ["C1", "C3", "D8", "P9", "P10", "T8", "U5", "U6", "U8", "U9"] {
+            let spec = registry::screen_by_id(id).unwrap();
+            assert!(!spec.slug.is_empty());
+            assert!(!spec.route.is_empty());
+        }
+    }
 }

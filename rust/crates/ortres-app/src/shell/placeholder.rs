@@ -1,7 +1,8 @@
 //! Web fallback of an unwritten screen (F5, #4147).
 //!
-//! Until a screen issue fills its folder under `src/screens/`, its folder opens
-//! the web app on the same page in the external browser. The base address comes
+//! Until a screen issue fills its folder under `src/screens/` (or `src/shell/`
+//! for the shell overlays), its folder opens the web app on the same page in
+//! the external browser. The base address comes
 //! from the connection layer (F4 `data/`); this module only joins it with the
 //! route so the URL rules are testable without a server.
 

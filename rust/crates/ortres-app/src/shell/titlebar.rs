@@ -102,11 +102,7 @@ const fn item(label: &'static str, action: MenuAction) -> MenuRow {
     })
 }
 
-const fn command_item(
-    label: &'static str,
-    action: MenuAction,
-    command: &'static str,
-) -> MenuRow {
+const fn command_item(label: &'static str, action: MenuAction, command: &'static str) -> MenuRow {
     MenuRow::Item(TitleMenuItem {
         label,
         action,
@@ -140,11 +136,7 @@ const FILE_ROWS: &[MenuRow] = &[
     item("New Thread", MenuAction::NavigatePath("/new")),
     item("Add Project…", MenuAction::NavigateScreen("U7")),
     MenuRow::Separator,
-    chord_item(
-        "Settings…",
-        MenuAction::NavigateScreen("F8"),
-        "mod+,",
-    ),
+    chord_item("Settings…", MenuAction::NavigateScreen("F8"), "mod+,"),
     MenuRow::Separator,
     item("Close Window", MenuAction::CloseWindow),
 ];
@@ -156,7 +148,11 @@ const EDIT_ROWS: &[MenuRow] = &[
     chord_item("Cut", MenuAction::Edit(EditAction::Cut), "mod+x"),
     chord_item("Copy", MenuAction::Edit(EditAction::Copy), "mod+c"),
     chord_item("Paste", MenuAction::Edit(EditAction::Paste), "mod+v"),
-    chord_item("Select All", MenuAction::Edit(EditAction::SelectAll), "mod+a"),
+    chord_item(
+        "Select All",
+        MenuAction::Edit(EditAction::SelectAll),
+        "mod+a",
+    ),
 ];
 
 const VIEW_ROWS: &[MenuRow] = &[
@@ -264,44 +260,56 @@ mod tests {
     #[test]
     fn menus_match_app_menubar_order_and_words() {
         assert_eq!(MenuId::ALL.len(), 5);
-        assert_eq!(labels(MenuId::File), vec![
-            Some("New Thread"),
-            Some("Add Project…"),
-            None,
-            Some("Settings…"),
-            None,
-            Some("Close Window"),
-        ]);
-        assert_eq!(labels(MenuId::Edit), vec![
-            Some("Undo"),
-            Some("Redo"),
-            None,
-            Some("Cut"),
-            Some("Copy"),
-            Some("Paste"),
-            Some("Select All"),
-        ]);
-        assert_eq!(labels(MenuId::View), vec![
-            Some("Toggle Sidebar"),
-            Some("Command Palette…"),
-            None,
-            Some("Reload"),
-            None,
-            Some("Zoom In"),
-            Some("Zoom Out"),
-            Some("Actual Size"),
-        ]);
-        assert_eq!(labels(MenuId::Terminal), vec![
-            Some("New Terminal"),
-            Some("Toggle Terminal"),
-            None,
-            Some("Split Terminal"),
-            Some("Split Terminal Vertically"),
-        ]);
-        assert_eq!(labels(MenuId::Help), vec![
-            Some("Command Palette"),
-            Some("Keyboard Shortcuts"),
-        ]);
+        assert_eq!(
+            labels(MenuId::File),
+            vec![
+                Some("New Thread"),
+                Some("Add Project…"),
+                None,
+                Some("Settings…"),
+                None,
+                Some("Close Window"),
+            ]
+        );
+        assert_eq!(
+            labels(MenuId::Edit),
+            vec![
+                Some("Undo"),
+                Some("Redo"),
+                None,
+                Some("Cut"),
+                Some("Copy"),
+                Some("Paste"),
+                Some("Select All"),
+            ]
+        );
+        assert_eq!(
+            labels(MenuId::View),
+            vec![
+                Some("Toggle Sidebar"),
+                Some("Command Palette…"),
+                None,
+                Some("Reload"),
+                None,
+                Some("Zoom In"),
+                Some("Zoom Out"),
+                Some("Actual Size"),
+            ]
+        );
+        assert_eq!(
+            labels(MenuId::Terminal),
+            vec![
+                Some("New Terminal"),
+                Some("Toggle Terminal"),
+                None,
+                Some("Split Terminal"),
+                Some("Split Terminal Vertically"),
+            ]
+        );
+        assert_eq!(
+            labels(MenuId::Help),
+            vec![Some("Command Palette"), Some("Keyboard Shortcuts"),]
+        );
     }
 
     #[test]
@@ -327,14 +335,8 @@ mod tests {
                 MenuRow::Separator => None,
             })
             .collect();
-        assert_eq!(
-            file_items[1].action,
-            MenuAction::NavigateScreen("U7")
-        );
-        assert_eq!(
-            file_items[2].action,
-            MenuAction::NavigateScreen("F8")
-        );
+        assert_eq!(file_items[1].action, MenuAction::NavigateScreen("U7"));
+        assert_eq!(file_items[2].action, MenuAction::NavigateScreen("F8"));
         assert_eq!(file_items[2].chord, Some("mod+,"));
         assert_eq!(
             menu(MenuId::View).rows[1],

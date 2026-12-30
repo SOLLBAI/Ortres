@@ -1,9 +1,10 @@
 //! Layout numbers of the shell frame, taken from `apps/web/src/index.css` and
 //! `AppSidebarLayout.tsx` (F5, #4147).
 //!
-//! F2 (`theme.rs`) owns the shared tokens; these are the shell-specific layout
-//! values until the shell reads them from `theme`. The helpers here are pure so
-//! sidebar sizing and persistence behaviour are tested without a window.
+//! F2 (`theme.rs`) owns every shared colour, radius and type token; these are
+//! the shell frame numbers the web layout itself fixes (40px title bar, rail
+//! and sidebar widths). The helpers here are pure so sidebar sizing and
+//! persistence behaviour are tested without a window.
 
 pub const TITLEBAR_HEIGHT: f32 = 40.0;
 pub const RAIL_WIDTH: f32 = 56.0;
@@ -31,8 +32,7 @@ pub fn accept_sidebar_width(
     viewport_width: f32,
     _brand_width: f32,
 ) -> bool {
-    requested <= current
-        || viewport_width - RAIL_WIDTH - requested >= MAIN_CONTENT_MIN_WIDTH
+    requested <= current || viewport_width - RAIL_WIDTH - requested >= MAIN_CONTENT_MIN_WIDTH
 }
 
 /// `chat_thread_sidebar_width`, in memory for now; F4/desktop persistence can

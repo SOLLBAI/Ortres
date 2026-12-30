@@ -1,9 +1,0 @@
-﻿pub mod add_project;
-pub mod command_palette;
-pub mod marketplace;
-pub mod notifications;
-pub mod related_threads;
-pub mod snooze;
-pub mod updates;
-pub mod welcome;
-pub mod worktrees;

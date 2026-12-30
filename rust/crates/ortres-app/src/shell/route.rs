@@ -423,10 +423,7 @@ mod tests {
             Route::canonical("/settings/storage").href(),
             "/settings/maintenance"
         );
-        assert_eq!(
-            Route::canonical("/settings/beta").href(),
-            "/settings/labs"
-        );
+        assert_eq!(Route::canonical("/settings/beta").href(), "/settings/labs");
         assert_eq!(
             Route::canonical("/settings/general#authorized-clients").pathname(),
             "/settings/access"

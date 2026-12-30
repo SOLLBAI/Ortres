@@ -1,8 +1,8 @@
 //! Every screen of the native app: folder, route, menu entry, shortcuts and
 //! the folder's render function (F5, #4147).
 //!
-//! Each folder under `src/screens/` exposes `render`, `SCREEN_ID` and
-//! `IMPLEMENTED`. F5 creates all folders as placeholders that open the web app
+//! Each folder under `src/screens/` (or `src/shell/` for the sidebar, palette,
+//! notifications and updates) exposes `render`, `SCREEN_ID` and `IMPLEMENTED`. F5 creates all folders as placeholders that open the web app
 //! on the same page; a later screen issue replaces only its own folder and sets
 //! `IMPLEMENTED = true`, without editing this list.
 
@@ -84,7 +84,7 @@ const fn title_menu(menu: MenuId, label: &'static str) -> MenuEntry {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScreenSpec {
     pub id: &'static str,
-    /// Folder under `src/screens/` (also the module path in `src/screens/`).
+    /// Folder under `src/screens/` (or `src/shell/` for shell overlays), matching the issue Where path.
     pub slug: &'static str,
     pub title: &'static str,
     pub group: ScreenGroup,
@@ -104,7 +104,11 @@ pub struct ScreenSpec {
 
 impl ScreenSpec {
     pub fn folder(&self) -> String {
-        format!("src/screens/{}", self.slug)
+        if self.slug.starts_with("shell/") || self.slug.starts_with("screens/") {
+            format!("src/{}", self.slug)
+        } else {
+            format!("src/screens/{}", self.slug)
+        }
     }
 
     pub fn default_route(&self) -> Route {
@@ -118,7 +122,7 @@ impl ScreenSpec {
 
 macro_rules! screen {
     (
-        $id:literal, $group:ident, $group_mod:ident, $module:ident, $slug:literal,
+        $id:literal, $group:ident, $path:path, $slug:literal,
         $title:literal, $route:literal, $extra:expr, $menus:expr, $shortcuts:expr
     ) => {
         ScreenSpec {
@@ -130,8 +134,8 @@ macro_rules! screen {
             extra_routes: $extra,
             menus: $menus,
             shortcuts: $shortcuts,
-            render: crate::screens::$group_mod::$module::render,
-            implemented: crate::screens::$group_mod::$module::IMPLEMENTED,
+            render: $path::render,
+            implemented: $path::IMPLEMENTED,
         }
     };
 }
@@ -140,80 +144,176 @@ macro_rules! screen {
 pub const SCREENS: &[ScreenSpec] = &[
     // Chat (C1-C14)
     screen!(
-        "C1", Chat, chat, timeline, "chat/timeline", "Chat: the timeline", "/",
+        "C1",
+        Chat,
+        crate::screens::thread::timeline,
+        "screens/thread/timeline",
+        "Chat: the timeline",
+        "/",
         &[],
         &[rail("Threads"), title_menu(MenuId::File, "New Thread")],
         &["chat.new", "chat.newLocal", "chat.newWithoutProject"]
     ),
     screen!(
-        "C2", Chat, chat, message_box, "chat/message_box", "Chat: the message box",
-        "/<environmentId>/<threadId>", &[], &[],
+        "C2",
+        Chat,
+        crate::screens::thread::composer,
+        "screens/thread/composer",
+        "Chat: the message box",
+        "/<environmentId>/<threadId>",
+        &[],
+        &[],
         &[
-            "composer.stash", "composer.host", "composer.effort", "composer.mode",
-            "composer.workspace", "composer.branch", "composer.previousWorktree"
+            "composer.stash",
+            "composer.host",
+            "composer.effort",
+            "composer.mode",
+            "composer.workspace",
+            "composer.branch",
+            "composer.previousWorktree"
         ]
     ),
     screen!(
-        "C3", Chat, chat, sidebar, "chat/sidebar", "Sidebar: projects and threads",
-        "*", &[], &[title_menu(MenuId::View, "Toggle Sidebar")],
+        "C3",
+        Chat,
+        crate::shell::sidebar,
+        "shell/sidebar",
+        "Sidebar: projects and threads",
+        "*",
+        &[],
+        &[title_menu(MenuId::View, "Toggle Sidebar")],
         &["sidebar.toggle"]
     ),
     screen!(
-        "C4", Chat, chat, approvals, "chat/approvals", "Chat: approvals and questions",
-        "/<environmentId>/<threadId>", &[], &[], &[]
+        "C4",
+        Chat,
+        crate::screens::thread::requests,
+        "screens/thread/requests",
+        "Chat: approvals and questions",
+        "/<environmentId>/<threadId>",
+        &[],
+        &[],
+        &[]
     ),
     screen!(
-        "C5", Chat, chat, right_panel, "chat/right_panel",
-        "Chat: the right panel and its tabs", "/<environmentId>/<threadId>", &[],
-        &[], &["rightPanel.toggle", "rightPanel.new", "rightPanel.close"]
+        "C5",
+        Chat,
+        crate::screens::thread::panel,
+        "screens/thread/panel",
+        "Chat: the right panel and its tabs",
+        "/<environmentId>/<threadId>",
+        &[],
+        &[],
+        &["rightPanel.toggle", "rightPanel.new", "rightPanel.close"]
     ),
     screen!(
-        "C6", Chat, chat, branch_bar, "chat/branch_bar",
-        "Chat: branch bar and Git actions", "/<environmentId>/<threadId>", &[],
-        &[], &[]
+        "C6",
+        Chat,
+        crate::screens::thread::git,
+        "screens/thread/git",
+        "Chat: branch bar and Git actions",
+        "/<environmentId>/<threadId>",
+        &[],
+        &[],
+        &[]
     ),
     screen!(
-        "C7", Chat, chat, tool_rows, "chat/tool_rows", "Chat: rows of tool calls",
-        "/<environmentId>/<threadId>", &[], &[], &[]
+        "C7",
+        Chat,
+        crate::screens::thread::timeline::tools,
+        "screens/thread/timeline/tools",
+        "Chat: rows of tool calls",
+        "/<environmentId>/<threadId>",
+        &[],
+        &[],
+        &[]
     ),
     screen!(
-        "C8", Chat, chat, model_picker, "chat/model_picker",
-        "Chat: choosing the model and effort", "/<environmentId>/<threadId>", &[],
-        &[], &["modelPicker.toggle"]
+        "C8",
+        Chat,
+        crate::screens::thread::composer::model,
+        "screens/thread/composer/model",
+        "Chat: choosing the model and effort",
+        "/<environmentId>/<threadId>",
+        &[],
+        &[],
+        &["modelPicker.toggle"]
     ),
     screen!(
-        "C9", Chat, chat, attachments, "chat/attachments",
-        "Chat: attachments and the image viewer", "/<environmentId>/<threadId>",
-        &[], &[], &[]
+        "C9",
+        Chat,
+        crate::screens::thread::attachments,
+        "screens/thread/attachments",
+        "Chat: attachments and the image viewer",
+        "/<environmentId>/<threadId>",
+        &[],
+        &[],
+        &[]
     ),
     screen!(
-        "C10", Chat, chat, mention_menus, "chat/mention_menus",
-        "Chat: the menus for @, $ and /", "/<environmentId>/<threadId>", &[],
-        &[], &[]
+        "C10",
+        Chat,
+        crate::screens::thread::composer::menu,
+        "screens/thread/composer/menu",
+        "Chat: the menus for @, $ and /",
+        "/<environmentId>/<threadId>",
+        &[],
+        &[],
+        &[]
     ),
     screen!(
-        "C11", Chat, chat, queued_messages, "chat/queued_messages",
-        "Chat: queued messages and stashed drafts", "/<environmentId>/<threadId>",
-        &[], &[], &["composer.stash"]
+        "C11",
+        Chat,
+        crate::screens::thread::queue,
+        "screens/thread/queue",
+        "Chat: queued messages and stashed drafts",
+        "/<environmentId>/<threadId>",
+        &[],
+        &[],
+        &["composer.stash"]
     ),
     screen!(
-        "C12", Chat, chat, thread_details, "chat/thread_details",
-        "Chat: thread details", "/<environmentId>/<threadId>", &[], &[],
+        "C12",
+        Chat,
+        crate::screens::thread::panel::details,
+        "screens/thread/panel/details",
+        "Chat: thread details",
+        "/<environmentId>/<threadId>",
+        &[],
+        &[],
         &["threadPanel.toggle"]
     ),
     screen!(
-        "C13", Chat, chat, find_minimap, "chat/find_minimap",
-        "Chat: find in the thread and the minimap", "/<environmentId>/<threadId>",
-        &[], &[], &["chat.find"]
+        "C13",
+        Chat,
+        crate::screens::thread::find,
+        "screens/thread/find",
+        "Chat: find in the thread and the minimap",
+        "/<environmentId>/<threadId>",
+        &[],
+        &[],
+        &["chat.find"]
     ),
     screen!(
-        "C14", Chat, chat, banners, "chat/banners", "Chat: banners",
-        "/<environmentId>/<threadId>", &[], &[], &[]
+        "C14",
+        Chat,
+        crate::screens::thread::banners,
+        "screens/thread/banners",
+        "Chat: banners",
+        "/<environmentId>/<threadId>",
+        &[],
+        &[],
+        &[]
     ),
     // Settings (F8 sample + S1-S25)
     screen!(
-        "F8", Settings, settings, general, "settings/general", "General",
-        "/settings/general", &[],
+        "F8",
+        Settings,
+        crate::screens::settings::general,
+        "screens/settings/general",
+        "General",
+        "/settings/general",
+        &[],
         &[
             rail_bottom("Settings"),
             settings_nav("Preferences", "General"),
@@ -222,31 +322,66 @@ pub const SCREENS: &[ScreenSpec] = &[
         &[]
     ),
     screen!(
-        "S1", Settings, settings, providers, "settings/providers", "Providers",
-        "/settings/providers", &[],
-        &[settings_nav("Agents", "Providers"), command_palette("Providers")],
+        "S1",
+        Settings,
+        crate::screens::settings::providers,
+        "screens/settings/providers",
+        "Providers",
+        "/settings/providers",
+        &[],
+        &[
+            settings_nav("Agents", "Providers"),
+            command_palette("Providers")
+        ],
         &[]
     ),
     screen!(
-        "S2", Settings, settings, connections, "settings/connections", "Environments",
-        "/settings/connections", &[],
-        &[settings_nav("Connections", "Environments"), command_palette("Environments")],
+        "S2",
+        Settings,
+        crate::screens::settings::connections,
+        "screens/settings/connections",
+        "Environments",
+        "/settings/connections",
+        &[],
+        &[
+            settings_nav("Connections", "Environments"),
+            command_palette("Environments")
+        ],
         &[]
     ),
     screen!(
-        "S3", Settings, settings, about, "settings/about", "About",
-        "/settings/about", &["/settings/open-source-licenses"],
-        &[settings_nav("More", "About"), command_palette("About")], &[]
-    ),
-    screen!(
-        "S4", Settings, settings, access, "settings/access", "Sharing & access",
-        "/settings/access", &[],
-        &[settings_nav("Connections", "Sharing & access"), command_palette("Sharing & access")],
+        "S3",
+        Settings,
+        crate::screens::settings::about,
+        "screens/settings/about",
+        "About",
+        "/settings/about",
+        &["/settings/open-source-licenses"],
+        &[settings_nav("More", "About"), command_palette("About")],
         &[]
     ),
     screen!(
-        "S5", Settings, settings, agent_profiles, "settings/agent_profiles",
-        "Agent profiles", "/settings/agent-profiles", &[],
+        "S4",
+        Settings,
+        crate::screens::settings::access,
+        "screens/settings/access",
+        "Sharing & access",
+        "/settings/access",
+        &[],
+        &[
+            settings_nav("Connections", "Sharing & access"),
+            command_palette("Sharing & access")
+        ],
+        &[]
+    ),
+    screen!(
+        "S5",
+        Settings,
+        crate::screens::settings::agent_profiles,
+        "screens/settings/agent_profiles",
+        "Agent profiles",
+        "/settings/agent-profiles",
+        &[],
         &[
             settings_nav("Agents", "Agent profiles"),
             command_palette("Agent profiles")
@@ -254,29 +389,63 @@ pub const SCREENS: &[ScreenSpec] = &[
         &[]
     ),
     screen!(
-        "S6", Settings, settings, appearance, "settings/appearance", "Appearance",
-        "/settings/appearance", &[],
-        &[settings_nav("Preferences", "Appearance"), command_palette("Appearance")],
+        "S6",
+        Settings,
+        crate::screens::settings::appearance,
+        "screens/settings/appearance",
+        "Appearance",
+        "/settings/appearance",
+        &[],
+        &[
+            settings_nav("Preferences", "Appearance"),
+            command_palette("Appearance")
+        ],
         &["theme.select", "appearance.cycle"]
     ),
     screen!(
-        "S7", Settings, settings, themes, "settings/themes", "Themes",
-        "/settings/appearance", &[], &[command_palette("Themes")],
+        "S7",
+        Settings,
+        crate::screens::settings::themes,
+        "screens/settings/themes",
+        "Themes",
+        "/settings/appearance",
+        &[],
+        &[command_palette("Themes")],
         &["themeEditor.toggle"]
     ),
     screen!(
-        "S8", Settings, settings, archived, "settings/archived", "Archive",
-        "/settings/archived", &[],
-        &[settings_nav("More", "Archive"), command_palette("Archive")], &[]
+        "S8",
+        Settings,
+        crate::screens::settings::archived,
+        "screens/settings/archived",
+        "Archive",
+        "/settings/archived",
+        &[],
+        &[settings_nav("More", "Archive"), command_palette("Archive")],
+        &[]
     ),
     screen!(
-        "S9", Settings, settings, browser, "settings/browser", "Browser",
-        "/settings/browser", &[],
-        &[settings_nav("Agents", "Browser"), command_palette("Browser")], &[]
+        "S9",
+        Settings,
+        crate::screens::settings::browser,
+        "screens/settings/browser",
+        "Browser",
+        "/settings/browser",
+        &[],
+        &[
+            settings_nav("Agents", "Browser"),
+            command_palette("Browser")
+        ],
+        &[]
     ),
     screen!(
-        "S10", Settings, settings, chat_threads, "settings/chat_threads",
-        "Chat and threads", "/settings/chat", &["/settings/threads"],
+        "S10",
+        Settings,
+        crate::screens::settings::chat,
+        "screens/settings/chat",
+        "Chat and threads",
+        "/settings/chat",
+        &["/settings/threads"],
         &[
             settings_nav("Preferences", "Chat"),
             settings_nav("Agents", "Threads"),
@@ -285,17 +454,38 @@ pub const SCREENS: &[ScreenSpec] = &[
         &[]
     ),
     screen!(
-        "S11", Settings, settings, devices, "settings/devices", "Devices",
-        "/settings/devices", &[],
-        &[settings_nav("Agents", "Devices"), command_palette("Devices")], &[]
+        "S11",
+        Settings,
+        crate::screens::settings::devices,
+        "screens/settings/devices",
+        "Devices",
+        "/settings/devices",
+        &[],
+        &[
+            settings_nav("Agents", "Devices"),
+            command_palette("Devices")
+        ],
+        &[]
     ),
     screen!(
-        "S12", Settings, settings, diagnostics, "settings/diagnostics", "Diagnostics",
-        "/settings/diagnostics", &[], &[command_palette("Diagnostics")], &[]
+        "S12",
+        Settings,
+        crate::screens::settings::diagnostics,
+        "screens/settings/diagnostics",
+        "Diagnostics",
+        "/settings/diagnostics",
+        &[],
+        &[command_palette("Diagnostics")],
+        &[]
     ),
     screen!(
-        "S13", Settings, settings, diffs_worktrees, "settings/diffs_worktrees",
-        "Diffs & pull requests", "/settings/diffs", &["/settings/worktrees"],
+        "S13",
+        Settings,
+        crate::screens::settings::diffs,
+        "screens/settings/diffs",
+        "Diffs & pull requests",
+        "/settings/diffs",
+        &["/settings/worktrees"],
         &[
             settings_nav("Preferences", "Diffs & pull requests"),
             settings_nav("Code", "Worktrees"),
@@ -304,18 +494,38 @@ pub const SCREENS: &[ScreenSpec] = &[
         &[]
     ),
     screen!(
-        "S14", Settings, settings, local_models, "settings/local_models", "Inference",
-        "/settings/inference", &[],
-        &[settings_nav("Agents", "Inference"), command_palette("Inference")], &[]
+        "S14",
+        Settings,
+        crate::screens::settings::inference,
+        "screens/settings/inference",
+        "Inference",
+        "/settings/inference",
+        &[],
+        &[
+            settings_nav("Agents", "Inference"),
+            command_palette("Inference")
+        ],
+        &[]
     ),
     screen!(
-        "S15", Settings, settings, integrations, "settings/integrations",
-        "Integrations", "/settings/integrations", &[],
-        &[command_palette("Integrations")], &[]
+        "S15",
+        Settings,
+        crate::screens::settings::integrations,
+        "screens/settings/integrations",
+        "Integrations",
+        "/settings/integrations",
+        &[],
+        &[command_palette("Integrations")],
+        &[]
     ),
     screen!(
-        "S16", Settings, settings, keybindings, "settings/keybindings", "Keybindings",
-        "/settings/keybindings", &[],
+        "S16",
+        Settings,
+        crate::screens::settings::keybindings,
+        "screens/settings/keybindings",
+        "Keybindings",
+        "/settings/keybindings",
+        &[],
         &[
             settings_nav("Preferences", "Keybindings"),
             title_menu(MenuId::Help, "Keyboard Shortcuts"),
@@ -324,45 +534,108 @@ pub const SCREENS: &[ScreenSpec] = &[
         &[]
     ),
     screen!(
-        "S17", Settings, settings, labs_beta, "settings/labs_beta", "Labs",
-        "/settings/labs", &[],
-        &[settings_nav("More", "Labs"), command_palette("Labs")], &[]
-    ),
-    screen!(
-        "S18", Settings, settings, storage_maintenance, "settings/storage_maintenance",
-        "Maintenance", "/settings/maintenance", &[],
-        &[settings_nav("More", "Maintenance"), command_palette("Maintenance")], &[]
-    ),
-    screen!(
-        "S19", Settings, settings, projects, "settings/projects", "Projects",
-        "/settings/projects", &[],
-        &[settings_nav("Code", "Projects"), command_palette("Projects")], &[]
-    ),
-    screen!(
-        "S20", Settings, settings, scheduled_tasks, "settings/scheduled_tasks",
-        "Scheduled tasks", "/settings/scheduled-tasks", &[],
-        &[settings_nav("Agents", "Scheduled tasks"), command_palette("Scheduled tasks")],
+        "S17",
+        Settings,
+        crate::screens::settings::labs,
+        "screens/settings/labs",
+        "Labs",
+        "/settings/labs",
+        &[],
+        &[settings_nav("More", "Labs"), command_palette("Labs")],
         &[]
     ),
     screen!(
-        "S21", Settings, settings, secrets, "settings/secrets", "Secrets",
-        "/settings/secrets", &[],
-        &[settings_nav("Connections", "Secrets"), command_palette("Secrets")], &[]
-    ),
-    screen!(
-        "S22", Settings, settings, skills, "settings/skills", "Skills & MCP",
-        "/settings/skills", &[],
-        &[settings_nav("Agents", "Skills & MCP"), command_palette("Skills & MCP")],
+        "S18",
+        Settings,
+        crate::screens::settings::storage,
+        "screens/settings/storage",
+        "Maintenance",
+        "/settings/maintenance",
+        &[],
+        &[
+            settings_nav("More", "Maintenance"),
+            command_palette("Maintenance")
+        ],
         &[]
     ),
     screen!(
-        "S23", Settings, settings, snap_shot, "settings/snap_shot", "SnapShots",
-        "/settings/snap-shot", &[],
-        &[settings_nav("Preferences", "SnapShots"), command_palette("SnapShots")], &[]
+        "S19",
+        Settings,
+        crate::screens::settings::projects,
+        "screens/settings/projects",
+        "Projects",
+        "/settings/projects",
+        &[],
+        &[
+            settings_nav("Code", "Projects"),
+            command_palette("Projects")
+        ],
+        &[]
     ),
     screen!(
-        "S24", Settings, settings, source_control, "settings/source_control",
-        "Source control & issues", "/settings/source-control", &[],
+        "S20",
+        Settings,
+        crate::screens::settings::scheduled_tasks,
+        "screens/settings/scheduled_tasks",
+        "Scheduled tasks",
+        "/settings/scheduled-tasks",
+        &[],
+        &[
+            settings_nav("Agents", "Scheduled tasks"),
+            command_palette("Scheduled tasks")
+        ],
+        &[]
+    ),
+    screen!(
+        "S21",
+        Settings,
+        crate::screens::settings::secrets,
+        "screens/settings/secrets",
+        "Secrets",
+        "/settings/secrets",
+        &[],
+        &[
+            settings_nav("Connections", "Secrets"),
+            command_palette("Secrets")
+        ],
+        &[]
+    ),
+    screen!(
+        "S22",
+        Settings,
+        crate::screens::settings::skills,
+        "screens/settings/skills",
+        "Skills & MCP",
+        "/settings/skills",
+        &[],
+        &[
+            settings_nav("Agents", "Skills & MCP"),
+            command_palette("Skills & MCP")
+        ],
+        &[]
+    ),
+    screen!(
+        "S23",
+        Settings,
+        crate::screens::settings::snap_shot,
+        "screens/settings/snap_shot",
+        "SnapShots",
+        "/settings/snap-shot",
+        &[],
+        &[
+            settings_nav("Preferences", "SnapShots"),
+            command_palette("SnapShots")
+        ],
+        &[]
+    ),
+    screen!(
+        "S24",
+        Settings,
+        crate::screens::settings::source_control,
+        "screens/settings/source_control",
+        "Source control & issues",
+        "/settings/source-control",
+        &[],
         &[
             settings_nav("Code", "Source control & issues"),
             command_palette("Source control & issues")
@@ -370,260 +643,636 @@ pub const SCREENS: &[ScreenSpec] = &[
         &[]
     ),
     screen!(
-        "S25", Settings, settings, voice, "settings/voice", "Voice",
-        "/settings/voice", &[],
-        &[settings_nav("Preferences", "Voice"), command_palette("Voice")], &[]
+        "S25",
+        Settings,
+        crate::screens::settings::voice,
+        "screens/settings/voice",
+        "Voice",
+        "/settings/voice",
+        &[],
+        &[
+            settings_nav("Preferences", "Voice"),
+            command_palette("Voice")
+        ],
+        &[]
     ),
     // Agents (A1-A10)
     screen!(
-        "A1", Agents, agents, list, "agents/list", "Agents", "/agents", &[],
-        &[rail("Agents"), command_palette("Agents")], &[]
+        "A1",
+        Agents,
+        crate::screens::agents,
+        "screens/agents",
+        "Agents",
+        "/agents",
+        &[],
+        &[rail("Agents"), command_palette("Agents")],
+        &[]
     ),
     screen!(
-        "A2", Agents, agents, canvas, "agents/canvas", "Agents: the canvas",
-        "/agents", &[], &[], &[]
+        "A2",
+        Agents,
+        crate::screens::agents::canvas,
+        "screens/agents/canvas",
+        "Agents: the canvas",
+        "/agents",
+        &[],
+        &[],
+        &[]
     ),
     screen!(
-        "A3", Agents, agents, team_chat, "agents/team_chat", "Agents: team chat",
-        "/agents", &[], &[], &[]
+        "A3",
+        Agents,
+        crate::screens::agents::chat,
+        "screens/agents/chat",
+        "Agents: team chat",
+        "/agents",
+        &[],
+        &[],
+        &[]
     ),
     screen!(
-        "A4", Agents, agents, tasks, "agents/tasks", "Agents: tasks of a team",
-        "/agents", &[], &[], &[]
+        "A4",
+        Agents,
+        crate::screens::agents::tasks,
+        "screens/agents/tasks",
+        "Agents: tasks of a team",
+        "/agents",
+        &[],
+        &[],
+        &[]
     ),
     screen!(
-        "A5", Agents, agents, rules, "agents/rules", "Agents: rules of a team",
-        "/agents", &[], &[], &[]
+        "A5",
+        Agents,
+        crate::screens::agents::rules,
+        "screens/agents/rules",
+        "Agents: rules of a team",
+        "/agents",
+        &[],
+        &[],
+        &[]
     ),
     screen!(
-        "A6", Agents, agents, edit_agent, "agents/edit_agent",
-        "Agents: create and edit an agent", "/agents/new", &[], &[], &[]
+        "A6",
+        Agents,
+        crate::screens::agents::edit,
+        "screens/agents/edit",
+        "Agents: create and edit an agent",
+        "/agents/new",
+        &[],
+        &[],
+        &[]
     ),
     screen!(
-        "A7", Agents, agents, edit_team, "agents/edit_team",
-        "Agents: create and edit a team", "/agents/new", &[], &[], &[]
+        "A7",
+        Agents,
+        crate::screens::agents::team_edit,
+        "screens/agents/team_edit",
+        "Agents: create and edit a team",
+        "/agents/new",
+        &[],
+        &[],
+        &[]
     ),
     screen!(
-        "A8", Agents, agents, member_settings, "agents/member_settings",
-        "Agents: settings of a member", "/agents", &[], &[], &[]
+        "A8",
+        Agents,
+        crate::screens::agents::member,
+        "screens/agents/member",
+        "Agents: settings of a member",
+        "/agents",
+        &[],
+        &[],
+        &[]
     ),
     screen!(
-        "A9", Agents, agents, team_settings, "agents/team_settings",
+        "A9",
+        Agents,
+        crate::screens::agents::team_settings,
+        "screens/agents/team_settings",
         "Agents: settings of a team and its manager",
-        "/agents/teams/<groupId>/settings", &[], &[], &[]
+        "/agents/teams/<groupId>/settings",
+        &[],
+        &[],
+        &[]
     ),
     screen!(
-        "A10", Agents, agents, overview_sessions, "agents/overview_sessions",
-        "Agents: overview and sessions of a team", "/agents", &[], &[], &[]
+        "A10",
+        Agents,
+        crate::screens::agents::overview,
+        "screens/agents/overview",
+        "Agents: overview and sessions of a team",
+        "/agents",
+        &[],
+        &[],
+        &[]
     ),
     // Pull requests and issues (P1-P10)
     screen!(
-        "P1", PullRequests, pull_requests, one, "pull_requests/one",
-        "Pull requests: one pull request", "/pull-requests", &[], &[],
+        "P1",
+        PullRequests,
+        crate::screens::pull_requests::detail,
+        "screens/pull_requests/detail",
+        "Pull requests: one pull request",
+        "/pull-requests",
+        &[],
+        &[],
         &["pullRequest.copyNumber"]
     ),
     screen!(
-        "P2", PullRequests, pull_requests, review, "pull_requests/review",
-        "Pull requests: review code", "/pull-requests", &[], &[], &[]
-    ),
-    screen!(
-        "P3", PullRequests, pull_requests, list, "pull_requests/list",
-        "Pull requests", "/pull-requests", &[],
-        &[rail("Pull requests and issues"), command_palette("Pull requests")], &[]
-    ),
-    screen!(
-        "P4", PullRequests, pull_requests, timeline, "pull_requests/timeline",
-        "Pull requests: timeline", "/pull-requests", &[], &[], &[]
-    ),
-    screen!(
-        "P5", PullRequests, pull_requests, checks, "pull_requests/checks",
-        "Pull requests: checks and actions", "/pull-requests", &[], &[], &[]
-    ),
-    screen!(
-        "P6", PullRequests, pull_requests, comments, "pull_requests/comments",
-        "Pull requests: comments", "/pull-requests", &[], &[], &[]
-    ),
-    screen!(
-        "P7", PullRequests, pull_requests, guide, "pull_requests/guide",
-        "Pull requests: guide", "/pull-requests", &[], &[], &[]
-    ),
-    screen!(
-        "P8", PullRequests, pull_requests, metadata, "pull_requests/metadata",
-        "Pull requests: reviewers, labels and base", "/pull-requests", &[], &[],
+        "P2",
+        PullRequests,
+        crate::screens::pull_requests::code,
+        "screens/pull_requests/code",
+        "Pull requests: review code",
+        "/pull-requests",
+        &[],
+        &[],
         &[]
     ),
     screen!(
-        "P9", PullRequests, pull_requests, issues_list, "pull_requests/issues_list",
-        "Issues", "/issues", &[], &[command_palette("Issues")], &[]
+        "P3",
+        PullRequests,
+        crate::screens::pull_requests::list,
+        "screens/pull_requests/list",
+        "Pull requests",
+        "/pull-requests",
+        &[],
+        &[
+            rail("Pull requests and issues"),
+            command_palette("Pull requests")
+        ],
+        &[]
     ),
     screen!(
-        "P10", PullRequests, pull_requests, issue, "pull_requests/issue",
-        "Issues: one issue", "/issues", &[], &[], &[]
+        "P4",
+        PullRequests,
+        crate::screens::pull_requests::timeline,
+        "screens/pull_requests/timeline",
+        "Pull requests: timeline",
+        "/pull-requests",
+        &[],
+        &[],
+        &[]
+    ),
+    screen!(
+        "P5",
+        PullRequests,
+        crate::screens::pull_requests::actions,
+        "screens/pull_requests/actions",
+        "Pull requests: checks and actions",
+        "/pull-requests",
+        &[],
+        &[],
+        &[]
+    ),
+    screen!(
+        "P6",
+        PullRequests,
+        crate::screens::pull_requests::comment,
+        "screens/pull_requests/comment",
+        "Pull requests: comments",
+        "/pull-requests",
+        &[],
+        &[],
+        &[]
+    ),
+    screen!(
+        "P7",
+        PullRequests,
+        crate::screens::pull_requests::guide,
+        "screens/pull_requests/guide",
+        "Pull requests: guide",
+        "/pull-requests",
+        &[],
+        &[],
+        &[]
+    ),
+    screen!(
+        "P8",
+        PullRequests,
+        crate::screens::pull_requests::pickers,
+        "screens/pull_requests/pickers",
+        "Pull requests: reviewers, labels and base",
+        "/pull-requests",
+        &[],
+        &[],
+        &[]
+    ),
+    screen!(
+        "P9",
+        PullRequests,
+        crate::screens::issues::list,
+        "screens/issues/list",
+        "Issues",
+        "/issues",
+        &[],
+        &[command_palette("Issues")],
+        &[]
+    ),
+    screen!(
+        "P10",
+        PullRequests,
+        crate::screens::issues::detail,
+        "screens/issues/detail",
+        "Issues: one issue",
+        "/issues",
+        &[],
+        &[],
+        &[]
     ),
     // Files and diffs (D1-D8)
     screen!(
-        "D1", FilesDiffs, files_diffs, diff_viewer, "files_diffs/diff_viewer",
-        "Diffs: the viewer", "/<environmentId>/<threadId>", &[], &[],
+        "D1",
+        FilesDiffs,
+        crate::screens::thread::panel::diff,
+        "screens/thread/panel/diff",
+        "Diffs: the viewer",
+        "/<environmentId>/<threadId>",
+        &[],
+        &[],
         &["diff.toggle"]
     ),
     screen!(
-        "D2", FilesDiffs, files_diffs, text_code, "files_diffs/text_code",
-        "Files: the text and code viewer", "/<environmentId>/<threadId>", &[],
-        &[], &[]
-    ),
-    screen!(
-        "D3", FilesDiffs, files_diffs, tree, "files_diffs/tree", "Files: the tree",
-        "/<environmentId>/<threadId>", &[], &[], &[]
-    ),
-    screen!(
-        "D4", FilesDiffs, files_diffs, file_list_comments,
-        "files_diffs/file_list_comments", "Diffs: list of files and comments",
-        "/<environmentId>/<threadId>", &[], &[], &[]
-    ),
-    screen!(
-        "D5", FilesDiffs, files_diffs, media, "files_diffs/media",
-        "Files: pictures, sound and video", "/<environmentId>/<threadId>", &[],
-        &[], &[]
-    ),
-    screen!(
-        "D6", FilesDiffs, files_diffs, tables_notebooks, "files_diffs/tables_notebooks",
-        "Files: tables and notebooks", "/<environmentId>/<threadId>", &[], &[],
+        "D2",
+        FilesDiffs,
+        crate::screens::thread::panel::file,
+        "screens/thread/panel/file",
+        "Files: the text and code viewer",
+        "/<environmentId>/<threadId>",
+        &[],
+        &[],
         &[]
     ),
     screen!(
-        "D7", FilesDiffs, files_diffs, pdf_office, "files_diffs/pdf_office",
-        "Files: PDF and Office", "/<environmentId>/<threadId>", &[], &[], &[]
+        "D3",
+        FilesDiffs,
+        crate::screens::thread::panel::files,
+        "screens/thread/panel/files",
+        "Files: the tree",
+        "/<environmentId>/<threadId>",
+        &[],
+        &[],
+        &[]
     ),
     screen!(
-        "D8", FilesDiffs, files_diffs, search_file_picker,
-        "files_diffs/search_file_picker", "Files: search in files and the file picker",
-        "/<environmentId>/<threadId>", &[], &[],
+        "D4",
+        FilesDiffs,
+        crate::screens::thread::panel::diff::files,
+        "screens/thread/panel/diff/files",
+        "Diffs: list of files and comments",
+        "/<environmentId>/<threadId>",
+        &[],
+        &[],
+        &[]
+    ),
+    screen!(
+        "D5",
+        FilesDiffs,
+        crate::screens::thread::panel::file::media,
+        "screens/thread/panel/file/media",
+        "Files: pictures, sound and video",
+        "/<environmentId>/<threadId>",
+        &[],
+        &[],
+        &[]
+    ),
+    screen!(
+        "D6",
+        FilesDiffs,
+        crate::screens::thread::panel::file::table,
+        "screens/thread/panel/file/table",
+        "Files: tables and notebooks",
+        "/<environmentId>/<threadId>",
+        &[],
+        &[],
+        &[]
+    ),
+    screen!(
+        "D7",
+        FilesDiffs,
+        crate::screens::thread::panel::file::document,
+        "screens/thread/panel/file/document",
+        "Files: PDF and Office",
+        "/<environmentId>/<threadId>",
+        &[],
+        &[],
+        &[]
+    ),
+    screen!(
+        "D8",
+        FilesDiffs,
+        crate::screens::search,
+        "screens/search",
+        "Files: search in files and the file picker",
+        "/<environmentId>/<threadId>",
+        &[],
+        &[],
         &["filePicker.toggle", "projectSearch.toggle"]
     ),
     // Terminal, browser, voice, workflows and pairing (T1-T10)
     screen!(
-        "T1", Tools, tools, terminal, "tools/terminal", "Terminal",
-        "/<environmentId>/<threadId>", &[],
+        "T1",
+        Tools,
+        crate::screens::thread::terminal,
+        "screens/thread/terminal",
+        "Terminal",
+        "/<environmentId>/<threadId>",
+        &[],
         &[
             title_menu(MenuId::Terminal, "New Terminal"),
             title_menu(MenuId::Terminal, "Toggle Terminal"),
             title_menu(MenuId::Terminal, "Split Terminal"),
             title_menu(MenuId::Terminal, "Split Terminal Vertically")
         ],
-        &["terminal.toggle", "terminal.new", "terminal.split", "terminal.splitVertical", "terminal.close"]
-    ),
-    screen!(
-        "T2", Tools, tools, browser, "tools/browser", "Browser panel",
-        "/<environmentId>/<threadId>", &[], &[],
         &[
-            "preview.toggle", "preview.refresh", "preview.focusUrl",
-            "preview.zoomIn", "preview.zoomOut", "preview.resetZoom", "preview.find"
+            "terminal.toggle",
+            "terminal.new",
+            "terminal.split",
+            "terminal.splitVertical",
+            "terminal.close"
         ]
     ),
     screen!(
-        "T3", Tools, tools, device, "tools/device", "Device panel",
-        "/<environmentId>/<threadId>", &[], &[], &[]
+        "T2",
+        Tools,
+        crate::screens::thread::panel::browser,
+        "screens/thread/panel/browser",
+        "Browser panel",
+        "/<environmentId>/<threadId>",
+        &[],
+        &[],
+        &[
+            "preview.toggle",
+            "preview.refresh",
+            "preview.focusUrl",
+            "preview.zoomIn",
+            "preview.zoomOut",
+            "preview.resetZoom",
+            "preview.find"
+        ]
     ),
     screen!(
-        "T4", Tools, tools, voice_input, "tools/voice_input", "Voice input",
-        "/<environmentId>/<threadId>", &[], &[], &["composer.dictation"]
-    ),
-    screen!(
-        "T5", Tools, tools, workflow_run, "tools/workflow_run",
-        "Workflows: the run and its steps", "/workflows", &[], &[], &[]
-    ),
-    screen!(
-        "T6", Tools, tools, mcp_views, "tools/mcp_views",
-        "Interactive views of MCP servers", "/<environmentId>/<threadId>", &[],
-        &[], &[]
-    ),
-    screen!(
-        "T7", Tools, tools, pairing_connect, "tools/pairing_connect",
-        "Pairing & Connect", "/pair", &[], &[command_palette("Pairing & Connect")],
+        "T3",
+        Tools,
+        crate::screens::thread::panel::device,
+        "screens/thread/panel/device",
+        "Device panel",
+        "/<environmentId>/<threadId>",
+        &[],
+        &[],
         &[]
     ),
     screen!(
-        "T8", Tools, tools, workflows_list, "tools/workflows_list",
-        "Workflows", "/workflows", &[], &[], &[]
+        "T4",
+        Tools,
+        crate::screens::thread::voice,
+        "screens/thread/voice",
+        "Voice input",
+        "/<environmentId>/<threadId>",
+        &[],
+        &[],
+        &["composer.dictation"]
     ),
     screen!(
-        "T9", Tools, tools, thread_servers, "tools/thread_servers",
-        "Chat: servers of a thread", "/<environmentId>/<threadId>", &[], &[],
+        "T5",
+        Tools,
+        crate::screens::workflows::run,
+        "screens/workflows/run",
+        "Workflows: the run and its steps",
+        "/workflows",
+        &[],
+        &[],
         &[]
     ),
     screen!(
-        "T10", Tools, tools, project_scripts, "tools/project_scripts",
-        "Project scripts", "/<environmentId>/<threadId>", &[], &[], &[]
+        "T6",
+        Tools,
+        crate::screens::thread::mcp_view,
+        "screens/thread/mcp_view",
+        "Interactive views of MCP servers",
+        "/<environmentId>/<threadId>",
+        &[],
+        &[],
+        &[]
+    ),
+    screen!(
+        "T7",
+        Tools,
+        crate::screens::connect,
+        "screens/connect",
+        "Pairing & Connect",
+        "/pair",
+        &[],
+        &[command_palette("Pairing & Connect")],
+        &[]
+    ),
+    screen!(
+        "T8",
+        Tools,
+        crate::screens::workflows::list,
+        "screens/workflows/list",
+        "Workflows",
+        "/workflows",
+        &[],
+        &[],
+        &[]
+    ),
+    screen!(
+        "T9",
+        Tools,
+        crate::screens::thread::panel::servers,
+        "screens/thread/panel/servers",
+        "Chat: servers of a thread",
+        "/<environmentId>/<threadId>",
+        &[],
+        &[],
+        &[]
+    ),
+    screen!(
+        "T10",
+        Tools,
+        crate::screens::thread::scripts,
+        "screens/thread/scripts",
+        "Project scripts",
+        "/<environmentId>/<threadId>",
+        &[],
+        &[],
+        &[]
     ),
     // Usage and smaller screens (U1-U11)
     screen!(
-        "U1", Usage, usage, page, "usage/page", "Usage", "/usage", &[],
-        &[rail("Usage"), command_palette("Usage")], &["usage.open"]
+        "U1",
+        Usage,
+        crate::screens::usage,
+        "screens/usage",
+        "Usage",
+        "/usage",
+        &[],
+        &[rail("Usage"), command_palette("Usage")],
+        &["usage.open"]
     ),
     screen!(
-        "U2", Usage, usage, limits_prices, "usage/limits_prices",
-        "Usage: limits and prices", "/usage", &[], &[], &[]
-    ),
-    screen!(
-        "U3", Misc, misc, marketplace, "misc/marketplace", "Marketplace",
-        "/marketplace", &[], &[rail("Marketplace"), command_palette("Marketplace")],
+        "U2",
+        Usage,
+        crate::screens::usage::limits,
+        "screens/usage/limits",
+        "Usage: limits and prices",
+        "/usage",
+        &[],
+        &[],
         &[]
     ),
     screen!(
-        "U4", Misc, misc, welcome, "misc/welcome", "Welcome", "/welcome", &[],
-        &[], &[]
+        "U3",
+        Misc,
+        crate::screens::marketplace,
+        "screens/marketplace",
+        "Marketplace",
+        "/marketplace",
+        &[],
+        &[rail("Marketplace"), command_palette("Marketplace")],
+        &[]
     ),
     screen!(
-        "U5", Misc, misc, command_palette, "misc/command_palette", "Command palette",
-        "*", &[],
+        "U4",
+        Misc,
+        crate::screens::welcome,
+        "screens/welcome",
+        "Welcome",
+        "/welcome",
+        &[],
+        &[],
+        &[]
+    ),
+    screen!(
+        "U5",
+        Misc,
+        crate::shell::palette,
+        "shell/palette",
+        "Command palette",
+        "*",
+        &[],
         &[
             title_menu(MenuId::View, "Command Palette…"),
             title_menu(MenuId::Help, "Command Palette")
         ],
-        &["commandPalette.toggle", "filePicker.toggle", "projectSearch.toggle"]
+        &[
+            "commandPalette.toggle",
+            "filePicker.toggle",
+            "projectSearch.toggle"
+        ]
     ),
     screen!(
-        "U6", Misc, misc, notifications, "misc/notifications", "Notifications",
-        "*", &[], &[], &[]
+        "U6",
+        Misc,
+        crate::shell::notifications,
+        "shell/notifications",
+        "Notifications",
+        "*",
+        &[],
+        &[],
+        &[]
     ),
     screen!(
-        "U7", Misc, misc, add_project, "misc/add_project", "Adding a project",
-        "/settings/projects", &[], &[title_menu(MenuId::File, "Add Project…")], &[]
+        "U7",
+        Misc,
+        crate::screens::add_project,
+        "screens/add_project",
+        "Adding a project",
+        "/settings/projects",
+        &[],
+        &[title_menu(MenuId::File, "Add Project…")],
+        &[]
     ),
     screen!(
-        "U8", Misc, misc, updates, "misc/updates", "Updates", "*", &[],
-        &[command_palette("Updates")], &[]
+        "U8",
+        Misc,
+        crate::shell::updates,
+        "shell/updates",
+        "Updates",
+        "*",
+        &[],
+        &[command_palette("Updates")],
+        &[]
     ),
     screen!(
-        "U9", Misc, misc, snooze, "misc/snooze", "Snoozing at an own time", "*",
-        &[], &[], &[]
+        "U9",
+        Misc,
+        crate::screens::snooze,
+        "screens/snooze",
+        "Snoozing at an own time",
+        "*",
+        &[],
+        &[],
+        &[]
     ),
     screen!(
-        "U10", Misc, misc, worktrees, "misc/worktrees",
-        "Worktrees: several at once and the base branch", "*", &[],
-        &[command_palette("Worktrees")], &[]
+        "U10",
+        Misc,
+        crate::screens::worktrees,
+        "screens/worktrees",
+        "Worktrees: several at once and the base branch",
+        "*",
+        &[],
+        &[command_palette("Worktrees")],
+        &[]
     ),
     screen!(
-        "U11", Misc, misc, related_threads, "misc/related_threads",
-        "Related threads and automations", "/<environmentId>/<threadId>", &[],
-        &[], &[]
+        "U11",
+        Misc,
+        crate::screens::thread::panel::related,
+        "screens/thread/panel/related",
+        "Related threads and automations",
+        "/<environmentId>/<threadId>",
+        &[],
+        &[],
+        &[]
     ),
     // Shell-less utility pages
     screen!(
-        "UT1", Utility, utility, connect, "utility/connect", "Connect", "/connect",
-        &[], &[], &[]
+        "UT1",
+        Utility,
+        crate::screens::utility::connect,
+        "screens/utility/connect",
+        "Connect",
+        "/connect",
+        &[],
+        &[],
+        &[]
     ),
     screen!(
-        "UT2", Utility, utility, connect_agent, "utility/connect_agent",
-        "Connect agent", "/connect-agent", &[], &[], &[]
+        "UT2",
+        Utility,
+        crate::screens::utility::connect_agent,
+        "screens/utility/connect_agent",
+        "Connect agent",
+        "/connect-agent",
+        &[],
+        &[],
+        &[]
     ),
     screen!(
-        "UT3", Utility, utility, approve_agent, "utility/approve_agent",
-        "Approve agent", "/approve-agent", &[], &[], &[]
+        "UT3",
+        Utility,
+        crate::screens::utility::approve_agent,
+        "screens/utility/approve_agent",
+        "Approve agent",
+        "/approve-agent",
+        &[],
+        &[],
+        &[]
     ),
     screen!(
-        "UT4", Utility, utility, guest, "utility/guest", "Guest", "/guest", &[],
-        &[], &[]
+        "UT4",
+        Utility,
+        crate::screens::utility::guest,
+        "screens/utility/guest",
+        "Guest",
+        "/guest",
+        &[],
+        &[],
+        &[]
     ),
 ];
 
@@ -654,7 +1303,11 @@ pub fn screen_for_route(route: &Route) -> Option<&'static ScreenSpec> {
             return screen_by_id(if selected { "P10" } else { "P9" });
         }
         "/workflows" => {
-            return screen_by_id(if route.has_query_key("run") { "T5" } else { "T8" });
+            return screen_by_id(if route.has_query_key("run") {
+                "T5"
+            } else {
+                "T8"
+            });
         }
         _ => {}
     }
@@ -667,7 +1320,11 @@ pub fn screen_for_route(route: &Route) -> Option<&'static ScreenSpec> {
         }
     }
     for screen in SCREENS {
-        if screen.extra_routes.iter().any(|pattern| route_matches(pattern, pathname)) {
+        if screen
+            .extra_routes
+            .iter()
+            .any(|pattern| route_matches(pattern, pathname))
+        {
             return Some(screen);
         }
     }
@@ -699,12 +1356,15 @@ pub fn route_matches(pattern: &str, pathname: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::shortcuts::{DEFAULT_SHORTCUTS, binding_for_command};
     use super::*;
-    use super::super::shortcuts::{binding_for_command, DEFAULT_SHORTCUTS};
     use std::path::Path;
 
     fn screens_in_group(group: ScreenGroup) -> usize {
-        SCREENS.iter().filter(|screen| screen.group == group).count()
+        SCREENS
+            .iter()
+            .filter(|screen| screen.group == group)
+            .count()
     }
 
     #[test]
@@ -738,7 +1398,9 @@ mod tests {
                 assert!(pattern.starts_with('/'), "{} extra route", screen.id);
             }
         }
-        for id in ["C1", "S1", "S25", "F8", "A10", "P10", "D8", "T10", "U11", "UT1"] {
+        for id in [
+            "C1", "S1", "S25", "F8", "A10", "P10", "D8", "T10", "U11", "UT1",
+        ] {
             assert!(screen_by_id(id).is_some(), "missing {id}");
         }
     }
@@ -776,23 +1438,40 @@ mod tests {
     #[test]
     fn routes_resolve_to_the_right_screen() {
         assert_eq!(screen_for_route(&Route::parse("/")).unwrap().id, "C1");
-        assert_eq!(screen_for_route(&Route::parse("/env/thread")).unwrap().id, "C1");
-        assert_eq!(screen_for_route(&Route::parse("/draft/d1")).unwrap().id, "C1");
-        assert_eq!(screen_for_route(&Route::parse("/settings")).unwrap().id, "F8");
         assert_eq!(
-            screen_for_route(&Route::parse("/settings/general")).unwrap().id,
+            screen_for_route(&Route::parse("/env/thread")).unwrap().id,
+            "C1"
+        );
+        assert_eq!(
+            screen_for_route(&Route::parse("/draft/d1")).unwrap().id,
+            "C1"
+        );
+        assert_eq!(
+            screen_for_route(&Route::parse("/settings")).unwrap().id,
             "F8"
         );
         assert_eq!(
-            screen_for_route(&Route::parse("/settings/providers")).unwrap().id,
+            screen_for_route(&Route::parse("/settings/general"))
+                .unwrap()
+                .id,
+            "F8"
+        );
+        assert_eq!(
+            screen_for_route(&Route::parse("/settings/providers"))
+                .unwrap()
+                .id,
             "S1"
         );
         assert_eq!(
-            screen_for_route(&Route::parse("/settings/threads")).unwrap().id,
+            screen_for_route(&Route::parse("/settings/threads"))
+                .unwrap()
+                .id,
             "S10"
         );
         assert_eq!(
-            screen_for_route(&Route::parse("/settings/worktrees")).unwrap().id,
+            screen_for_route(&Route::parse("/settings/worktrees"))
+                .unwrap()
+                .id,
             "S13"
         );
         assert_eq!(
@@ -809,18 +1488,24 @@ mod tests {
             "A9"
         );
         assert_eq!(
-            screen_for_route(&Route::parse("/pull-requests")).unwrap().id,
+            screen_for_route(&Route::parse("/pull-requests"))
+                .unwrap()
+                .id,
             "P3"
         );
         assert_eq!(
-            screen_for_route(&Route::parse("/pull-requests?selectedUrl=https%3A%2F%2Fexample.test%2F1"))
-                .unwrap()
-                .id,
+            screen_for_route(&Route::parse(
+                "/pull-requests?selectedUrl=https%3A%2F%2Fexample.test%2F1"
+            ))
+            .unwrap()
+            .id,
             "P1"
         );
         assert_eq!(screen_for_route(&Route::parse("/issues")).unwrap().id, "P9");
         assert_eq!(
-            screen_for_route(&Route::parse("/issues?key=acme-1")).unwrap().id,
+            screen_for_route(&Route::parse("/issues?key=acme-1"))
+                .unwrap()
+                .id,
             "P10"
         );
         assert_eq!(screen_for_route(&Route::parse("/usage")).unwrap().id, "U1");
@@ -833,19 +1518,20 @@ mod tests {
             "T8"
         );
         assert_eq!(
-            screen_for_route(&Route::parse("/workflows?run=r1")).unwrap().id,
+            screen_for_route(&Route::parse("/workflows?run=r1"))
+                .unwrap()
+                .id,
             "T5"
         );
-        assert_eq!(
-            screen_for_route(&Route::parse("/pair")).unwrap().id,
-            "T7"
-        );
+        assert_eq!(screen_for_route(&Route::parse("/pair")).unwrap().id, "T7");
         assert_eq!(
             screen_for_route(&Route::parse("/connect")).unwrap().id,
             "UT1"
         );
         assert_eq!(
-            screen_for_route(&Route::parse("/approve-agent")).unwrap().id,
+            screen_for_route(&Route::parse("/approve-agent"))
+                .unwrap()
+                .id,
             "UT3"
         );
     }
@@ -871,9 +1557,50 @@ mod tests {
     }
 
     #[test]
+    fn folders_match_issue_where_paths() {
+        for (id, slug, folder) in [
+            (
+                "C1",
+                "screens/thread/timeline",
+                "src/screens/thread/timeline",
+            ),
+            ("C3", "shell/sidebar", "src/shell/sidebar"),
+            ("D8", "screens/search", "src/screens/search"),
+            (
+                "P3",
+                "screens/pull_requests/list",
+                "src/screens/pull_requests/list",
+            ),
+            ("P9", "screens/issues/list", "src/screens/issues/list"),
+            ("P10", "screens/issues/detail", "src/screens/issues/detail"),
+            ("S10", "screens/settings/chat", "src/screens/settings/chat"),
+            ("T8", "screens/workflows/list", "src/screens/workflows/list"),
+            ("U1", "screens/usage", "src/screens/usage"),
+            ("U5", "shell/palette", "src/shell/palette"),
+            ("U6", "shell/notifications", "src/shell/notifications"),
+            ("U8", "shell/updates", "src/shell/updates"),
+            ("U9", "screens/snooze", "src/screens/snooze"),
+        ] {
+            let screen = screen_by_id(id).unwrap();
+            assert_eq!(screen.slug, slug, "{id} slug");
+            assert_eq!(screen.folder(), folder, "{id} folder");
+            assert!(
+                !screen.slug.starts_with("misc/") && !screen.slug.contains("_threads"),
+                "{id} still uses an old plan folder"
+            );
+        }
+    }
+
+    #[test]
     fn route_patterns_match_one_segment_parameters() {
-        assert!(route_matches("/agents/teams/<groupId>/settings", "/agents/teams/t1/settings"));
-        assert!(!route_matches("/agents/teams/<groupId>/settings", "/agents/teams/t1/other"));
+        assert!(route_matches(
+            "/agents/teams/<groupId>/settings",
+            "/agents/teams/t1/settings"
+        ));
+        assert!(!route_matches(
+            "/agents/teams/<groupId>/settings",
+            "/agents/teams/t1/other"
+        ));
         assert!(route_matches(
             "/<environmentId>/<threadId>",
             "/env-1/thread-2"
