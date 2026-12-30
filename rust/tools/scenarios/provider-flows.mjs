@@ -129,7 +129,12 @@ async function agentFlow(name, { agents, instances, serve }, { startPeer, repoRo
             // on the clock.
             ORTRES_PROVIDER_COMMIT_BATCHING: "false",
           },
-          settings: { projectSettingsFolded: true, ...instances(fakes) },
+          settings: {
+            projectSettingsFolded: true,
+            // fx and Muse ask hosts of their own for their newest version, and a run has no network.
+            enableProviderUpdateChecks: false,
+            ...instances(fakes),
+          },
         };
       },
     });
@@ -536,6 +541,7 @@ const updatesFlow = {
         { program: "bun", script: "fake-bun.mjs", kind: "bun", folder: "bun" },
       ],
       instances: (fakes) => ({
+        enableProviderUpdateChecks: true,
         defaultModelSelection: updated[0].selection,
         providerInstances: Object.fromEntries(
           updated.map(({ driver, selection }, index) => [

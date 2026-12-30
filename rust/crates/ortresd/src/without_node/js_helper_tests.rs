@@ -76,7 +76,7 @@ pub(in crate::without_node) fn with_node(
 #[tokio::test]
 async fn a_computer_without_node_is_told_which_one_to_install() {
     let helper = without_node();
-    for sdk in [Sdk::Cursor, Sdk::Muse, Sdk::Workflows] {
+    for sdk in [Sdk::Cursor, Sdk::Muse, Sdk::Speech, Sdk::Workflows] {
         assert_eq!(helper.worker(sdk).await, Err(refusal(sdk)));
         assert_eq!(helper.missing_node(sdk)().await, Some(refusal(sdk)));
     }

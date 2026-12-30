@@ -1,5 +1,5 @@
 //! Port of `apps/server/src/mcp/toolkits/preview/handlers.ts`: the tools that drive the browser of
-//! this server. The browser runs in Node, which is the host of this process's broker.
+//! this server, which is the host of this process's broker.
 
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
@@ -98,9 +98,6 @@ impl Tool {
     }
 }
 
-/// No browser of this server runs without Node. The broker's own refusal says to retry.
-const NEEDS_NODE: &str = "Browser tabs on the server need Node, and this Ortres server runs without it. No preview tool can work here, so do not retry them. To check a page, use a headless browser from the shell, such as Playwright, or curl.";
-
 /// A failure the tools declare.
 #[derive(Debug)]
 pub(crate) struct Refused {
@@ -138,20 +135,14 @@ impl From<Refused> for Stop {
     }
 }
 
-/// The access rule of a tool, and then the capability all of them need. Without Node none is given
-/// it, and the refusal of a missing one would send the user to a setting that does not help.
+/// The access rule of a tool, and then the capability all of them need.
 pub(crate) async fn admit<'a>(
     access: Access<'static>,
     scope: &'a McpInvocationScope,
     threads: &dyn ThreadAccessReads,
-    without_node: bool,
 ) -> Result<McpThreadInvocationScope<'a>, Refused> {
     if let Err(failure) = check_here(&access, scope, threads).await {
         return Err(Refused::new(failure.message.clone(), failure));
-    }
-    if without_node {
-        let error = json!({ "_tag": "PreviewBrowserNeedsNodeError", "message": NEEDS_NODE });
-        return Err(Refused::new(NEEDS_NODE.to_owned(), error));
     }
     require_thread_mcp_capability(scope, McpCapability::Preview)
         .map_err(|error| Refused::new(error.to_string(), error))
@@ -201,7 +192,6 @@ struct Preview<'a> {
     threads: &'a dyn ThreadAccessReads,
     broker: &'a PreviewAutomationBroker,
     state_dir: &'a Path,
-    without_node: bool,
 }
 
 async fn run(call: ToolCall, tool: Tool) -> ToolOutcome {
@@ -214,7 +204,6 @@ async fn run(call: ToolCall, tool: Tool) -> ToolOutcome {
         threads: &*running.runtime.threads,
         broker: &broker,
         state_dir: Path::new(&call.host.state_dir),
-        without_node: call.host.node.answers_here(),
     };
     preview.answer(tool, &call.arguments).await
 }
@@ -233,13 +222,9 @@ impl Preview<'_> {
     }
 
     async fn call(&self, tool: Tool, arguments: &Map<String, Value>) -> Result<ToolOutcome, Stop> {
-        let decoded = input::decode(tool, arguments);
-        // Node words the refusal of other arguments, unless there is none.
-        if decoded.is_none() && !self.without_node {
-            return Err(Stop::ToNode);
-        }
-        let scope = admit(tool.access(), self.scope, self.threads, self.without_node).await?;
-        let mut request = decoded.ok_or(Stop::ToNode)?;
+        // Node words the refusal of other arguments, or the server that runs without it.
+        let mut request = input::decode(tool, arguments).ok_or(Stop::ToNode)?;
+        let scope = admit(tool.access(), self.scope, self.threads).await?;
         let then_target = request.then_target.take();
         let (result, icon) = self.invoke(scope, request).await?;
         let answer = match tool {

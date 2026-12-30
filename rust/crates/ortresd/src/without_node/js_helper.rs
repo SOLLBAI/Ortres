@@ -1,6 +1,7 @@
-//! The Node of the user's own, for the two SDKs and the workflows, which are JavaScript. It runs
-//! `ortres-js-helper.mjs` (apps/server/src/jsHelper.ts) while a session, a text or a status check
-//! of Cursor or Muse needs it, or a workflow's code.
+//! The Node of the user's own, for what is JavaScript: two SDKs, the engine for speech and the code
+//! of the workflows. It runs `ortres-js-helper.mjs` (apps/server/src/jsHelper.ts) while a session, a
+//! text or a status check of Cursor or Muse needs it, while a speech model is loaded and while a
+//! workflow's code runs.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -32,6 +33,8 @@ pub enum Sdk {
     Muse,
     /// Not an SDK: the code of the definition files.
     Workflows,
+    /// Not an SDK: recordings that this computer writes down.
+    Speech,
 }
 
 impl Sdk {
@@ -47,6 +50,7 @@ impl Sdk {
             Self::Cursor => CURSOR_DRIVER_KIND,
             Self::Muse => MUSE_PROVIDER,
             Self::Workflows => "workflows",
+            Self::Speech => "speech",
         }
     }
 
@@ -55,12 +59,13 @@ impl Sdk {
             Self::Cursor => "Cursor",
             Self::Muse => "Muse Code",
             Self::Workflows => "Workflow code",
+            Self::Speech => "Voice transcription",
         }
     }
 
     fn minimum(self) -> (u32, u32) {
         match self {
-            Self::Cursor | Self::Muse => MINIMUM,
+            Self::Cursor | Self::Muse | Self::Speech => MINIMUM,
             Self::Workflows => MINIMUM_FOR_WORKFLOWS,
         }
     }

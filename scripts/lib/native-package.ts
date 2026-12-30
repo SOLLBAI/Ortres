@@ -95,13 +95,17 @@ const SERVER_FILES: Readonly<Record<NativeArch, ReadonlyArray<string>>> = {
   arm64: [],
 };
 
-/** ortresd starts it for Cursor and Muse Code when no Node server is there to do it. */
+/** ortresd starts it for Cursor, Muse Code and speech when no Node server is there to do it. */
 const JS_HELPER_FILES: Readonly<Record<NativeArch, ReadonlyArray<string>>> = {
   x64: [
     "ortresd/ortres-js-helper.mjs",
     "ortresd/node_modules/@cursor/sdk/package.json",
     "ortresd/node_modules/@cursor/sdk-win32-x64/package.json",
+    "ortresd/node_modules/transcribe-cpp/package.json",
+    "ortresd/node_modules/@transcribe-cpp/win32-x64-cpu-vulkan/transcribe.dll",
+    "ortresd/node_modules/@koromix/koffi-win32-x64/package.json",
   ],
+  // Speech has no engine there either.
   arm64: ["ortresd/ortres-js-helper.mjs", "ortresd/node_modules/@cursor/sdk/package.json"],
 };
 

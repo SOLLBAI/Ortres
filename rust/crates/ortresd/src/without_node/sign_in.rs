@@ -249,12 +249,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn this_version_opens_nothing() {
+    async fn a_home_without_a_database_lets_nobody_in() {
         let home = tempfile::tempdir().unwrap();
         let listen = listen(home.path());
         let started = start(&options(None, false), &listen, None, 3773).await;
-        assert!(matches!(started.unwrap(), SignIn::Closed));
-        assert!(!home.path().join("auth-owner.sqlite").exists());
+        let refused = format!("{:#}", started.err().unwrap());
+        assert!(refused.contains("database not found"), "{refused}");
+        // Nothing is made in its place, and no key either.
+        assert!(!home.path().join("statev2.sqlite").exists());
         assert!(!home.path().join("secrets").exists());
     }
 }

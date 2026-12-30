@@ -234,6 +234,7 @@ impl World {
             &["config", "user.email", "task-folders@example.test"],
         );
         git(&folder, &["config", "user.name", "Task folders"]);
+        git(&folder, &["config", "core.autocrlf", "false"]);
         git(&folder, &["add", "."]);
         git(&folder, &["commit", "-q", "-m", "initial"]);
         folder

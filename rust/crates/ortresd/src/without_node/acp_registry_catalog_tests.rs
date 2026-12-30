@@ -84,7 +84,8 @@ pub(crate) fn unpacking_agent(command: &str) -> Value {
 
 pub(crate) async fn until_gone(folder: &str) {
     soon(async {
-        while fs::exists(folder).unwrap() {
+        // Windows denies access to a folder that is being removed.
+        while fs::exists(folder).unwrap_or(true) {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })

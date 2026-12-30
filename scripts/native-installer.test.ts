@@ -62,6 +62,13 @@ beforeEach(() => {
   for (const name of ["sdk", "sdk-win32-x64"]) {
     write(`helpers/js-helper/node_modules/@cursor/${name}/package.json`, "{}");
   }
+  for (const name of [
+    "transcribe-cpp/package.json",
+    "@transcribe-cpp/win32-x64-cpu-vulkan/transcribe.dll",
+    "@koromix/koffi-win32-x64/package.json",
+  ]) {
+    write(`helpers/js-helper/node_modules/${name}`, "{}");
+  }
 });
 afterEach(() => NodeFS.rmSync(temp, { recursive: true, force: true }));
 
