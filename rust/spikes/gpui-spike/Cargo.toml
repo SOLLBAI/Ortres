@@ -1,0 +1,17 @@
+[package]
+name = "gpui-spike"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+gpui-kit = { version = "=1.2.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+
+# Not a member of the rust/ workspace; this spike is not merged.
+[workspace]
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 4
+panic = "abort"
+strip = true
