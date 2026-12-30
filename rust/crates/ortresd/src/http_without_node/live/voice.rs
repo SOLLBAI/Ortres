@@ -21,12 +21,11 @@ use crate::auth::owner::Answering;
 use crate::auth::session_store::AuthWebSocketTicketUse;
 use crate::proxy::status;
 use crate::socket::direct::choose_protocol;
+use crate::speech::local_speech::{LocalSpeech, MAX_CHUNK_BYTES, SpeechError, SpeechStream};
 use crate::speech::request::{MAX_OPTIONS_BYTES, TranscriptionOptions};
 
 /// `SPEECH_STREAM_PATH`.
 pub(super) const PATH: &str = "/ws/voice";
-/// `SPEECH_STREAM_MAX_CHUNK_BYTES`.
-const MAX_CHUNK_BYTES: usize = 64_000;
 const OPERATE: &str = "orchestration:operate";
 const FAILED: &str = "Live transcription failed. Please try recording again.";
 
@@ -59,16 +58,30 @@ trait Recording: Send {
     fn finish(&mut self) -> BoxFuture<'_, Result<String, String>>;
 }
 
-/// This server cannot write anything down by itself.
-struct NoEngine;
+fn in_words(error: SpeechError) -> String {
+    format!("{error:?}")
+}
 
-impl Engine for NoEngine {
+impl Engine for LocalSpeech {
     fn start(
         &self,
-        _options: TranscriptionOptions,
+        options: TranscriptionOptions,
     ) -> BoxFuture<'_, Result<Box<dyn Recording>, String>> {
-        let reason = "voice transcription is not available on this server";
-        std::future::ready(Err(reason.to_owned())).boxed()
+        async move {
+            let stream = self.start_stream(options).await.map_err(in_words)?;
+            Ok(Box::new(stream) as Box<dyn Recording>)
+        }
+        .boxed()
+    }
+}
+
+impl Recording for SpeechStream {
+    fn feed(&mut self, samples: Bytes) -> BoxFuture<'_, Result<(u64, Value), String>> {
+        async move { Self::feed(self, samples).await.map_err(in_words) }.boxed()
+    }
+
+    fn finish(&mut self) -> BoxFuture<'_, Result<String, String>> {
+        async move { Self::finish(self).await.map_err(in_words) }.boxed()
     }
 }
 
@@ -217,7 +230,11 @@ async fn run(socket: WebSocket, engine: Arc<dyn Engine>, limits: Limits) {
 }
 
 pub(super) async fn answer(doors: &Doors, request: &Request, rest: Rest) -> Answer {
-    answer_with(&doors.sign_in, request, rest, Arc::new(NoEngine), LIMITS).await
+    let Some(voice) = super::super::voice::opened() else {
+        return Ok(status(StatusCode::SERVICE_UNAVAILABLE));
+    };
+    let engine = Arc::new(voice.local.clone());
+    answer_with(&doors.sign_in, request, rest, engine, LIMITS).await
 }
 
 async fn answer_with(

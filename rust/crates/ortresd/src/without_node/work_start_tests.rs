@@ -10,6 +10,7 @@ use ortres_orchestration::provider_session_manager::{
 };
 use ortres_provider::provider_core::server_provider_continuation_requests;
 use ortres_provider::server_acp_session_runtime::acp_session_runtime_layer;
+use ortres_provider::server_acp_session_runtime::spawn::AcpProcessHost;
 use ortres_provider::server_mcp_provider_sessions;
 use ortres_store::migrations::LATEST_MIGRATION_ID;
 use pretty_assertions::assert_eq;
@@ -258,9 +259,9 @@ async fn walk(home: &Path) {
     let node = Arc::clone(prepared.vcs.node());
     crate::terminal_without_node::start_terminals(&node, &options.base_dir).unwrap();
     let address = serve(&listen, None, &mut prepared).await.unwrap();
-    credentials
-        .open(Path::new(&listen.state_dir), address)
-        .unwrap();
+    // An open session waits for its credential.
+    let state_dir = Path::new(&listen.state_dir);
+    credentials.open(state_dir, address).unwrap();
     let origin = format!("http://127.0.0.1:{}", address.port());
     let parts = crate::server_get_config::parts().await.unwrap();
     parts.set_interfaces(facts::network_interfaces());
@@ -319,7 +320,15 @@ async fn walk(home: &Path) {
         mcp_sessions: server_mcp_provider_sessions::make(),
         continuation_requests: server_provider_continuation_requests::layer(),
         auth: providers.auth.clone(),
-        session_runtimes: Arc::new(acp_session_runtime_layer),
+        // This test binary cannot start an agent for the threads as ortresd does.
+        session_runtimes: Arc::new(|host| {
+            let test = test_process_host();
+            acp_session_runtime_layer(AcpProcessHost {
+                new_session: test.new_session,
+                process_watch: test.process_watch,
+                ..host
+            })
+        }),
     };
     let running = Home {
         base_dir: &options.base_dir,
