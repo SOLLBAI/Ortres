@@ -121,7 +121,7 @@ jobs:
 
       - name: Build ortresd
         env:
-          CARGO_PROFILE_RELEASE_LTO: ${{ steps.version.outputs.prerelease == 'true' && 'off' || 'thin' }}
+          CARGO_PROFILE_RELEASE_LTO: ${{ steps.version.outputs.prerelease == 'true' && 'off' || 'fat' }}
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ steps.version.outputs.prerelease == 'true' && '16' || '1' }}
         run: scripts/build-linux-ortresd.sh
 
@@ -209,7 +209,7 @@ jobs:
         shell: bash
         env:
           # A beta trades a slightly slower server for a build that is much shorter.
-          CARGO_PROFILE_RELEASE_LTO: ${{ needs.linux_server.outputs.prerelease == 'true' && 'off' || 'thin' }}
+          CARGO_PROFILE_RELEASE_LTO: ${{ needs.linux_server.outputs.prerelease == 'true' && 'off' || 'fat' }}
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ needs.linux_server.outputs.prerelease == 'true' && '16' || '1' }}
         run: |
           set -euo pipefail
