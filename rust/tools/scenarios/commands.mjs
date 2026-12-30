@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 
 import { keepClosed } from "./closed-world.mjs";
 import { killTree, offlineEnv, sanitizedEnv } from "./harness.mjs";
+import { nodeBin } from "./node-reference.mjs";
 
 const COMMAND_LIMIT_MS = 90_000;
 
@@ -53,7 +54,7 @@ export function requireMadeUpHome(env, tmp) {
 export function programOf({ backend, child }, repoRoot) {
   return backend === "without-node"
     ? [child.spawnfile, "--without-node"]
-    : [process.execPath, NodePath.join(repoRoot, "apps/server/src/bin.ts")];
+    : [process.execPath, nodeBin];
 }
 
 /** What a command that failed says: Node may log it with a stack, else it is in a frame. */

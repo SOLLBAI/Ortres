@@ -8,6 +8,7 @@ import * as NodeSqlite from "node:sqlite";
 import { closeWorld, keepClosed } from "./closed-world.mjs";
 import { nodeServers, witnessNode } from "./node-witness.mjs";
 import { threadRefusals } from "./thread-tables.mjs";
+import { nodeBin } from "./node-reference.mjs";
 
 // Before any flow or recorder reads the environment.
 closeWorld({ identity: true });
@@ -119,7 +120,7 @@ function replaySettings(repoRoot) {
         config: {
           source: "local",
           commandPath: process.execPath,
-          commandArgs: [NodePath.join(repoRoot, "apps/server/scripts/dev-replay-agent.ts")],
+          commandArgs: [NodePath.join(repoRoot, "scripts/dev-replay-agent.ts")],
         },
       },
     },
@@ -232,15 +233,11 @@ async function waitForOrtresdExit(home) {
 async function spawnAsDesktop({ repoRoot, ortresdPath, env, home, port, desktopHost }) {
   const options = { cwd: repoRoot, windowsHide: true, detached: NodePath.sep !== "\\" };
   const spawnServer = (attached) => {
-    const server = NodeChildProcess.spawn(
-      process.execPath,
-      ["apps/server/src/bin.ts", "--bootstrap-fd", "3"],
-      {
-        ...options,
-        env: { ...env, ...attached },
-        stdio: ["ignore", "pipe", "pipe", "pipe", ...(desktopHost ? ["pipe", "pipe"] : [])],
-      },
-    );
+    const server = NodeChildProcess.spawn(process.execPath, [nodeBin, "--bootstrap-fd", "3"], {
+      ...options,
+      env: { ...env, ...attached },
+      stdio: ["ignore", "pipe", "pipe", "pipe", ...(desktopHost ? ["pipe", "pipe"] : [])],
+    });
     const bootstrap = {
       mode: "desktop",
       noBrowser: true,
@@ -289,7 +286,7 @@ async function spawnAsDesktop({ repoRoot, ortresdPath, env, home, port, desktopH
 function pairingOrigin(repoRoot, home, env) {
   const { stdout, stderr } = NodeChildProcess.spawnSync(
     process.execPath,
-    ["apps/server/src/bin.ts", "pair", "--base-dir", home],
+    [nodeBin, "pair", "--base-dir", home],
     { cwd: repoRoot, env, encoding: "utf8", timeout: 60_000 },
   );
   const link = /https?:\/\/\S+\/pair\b/.exec(stdout ?? "")?.[0];
@@ -297,14 +294,15 @@ function pairingOrigin(repoRoot, home, env) {
   return new URL(link).origin;
 }
 
-export async function issueToken(repoRoot, home, env, timeoutMs) {
+/** `t3` is the program and first arguments of the server's commands. */
+export async function issueToken(repoRoot, home, env, timeoutMs, t3 = [process.execPath, nodeBin]) {
   const started = Date.now();
   let last = "";
   while (Date.now() - started < timeoutMs) {
     const result = NodeChildProcess.spawnSync(
-      process.execPath,
+      t3[0],
       [
-        "apps/server/src/bin.ts",
+        ...t3.slice(1),
         "auth",
         "session",
         "issue",
@@ -530,7 +528,7 @@ export async function startBackend(options) {
   if (backend === "node" && desktopHost) {
     ({ server: child } = await spawnAsDesktop({ repoRoot, env, home, port, desktopHost }));
   } else if (backend === "node" || backend === "t3") {
-    const entry = options.nodeEntry ?? "apps/server/src/bin.ts";
+    const entry = options.nodeEntry ?? nodeBin;
     child = NodeChildProcess.spawn(process.execPath, [entry, ...flags], {
       cwd: repoRoot,
       env:
@@ -543,7 +541,7 @@ export async function startBackend(options) {
   } else if (backend === "ortresd") {
     child = NodeChildProcess.spawn(
       ortresdPath,
-      ["--node", process.execPath, "--node-entry", "apps/server/src/bin.ts", ...flags],
+      ["--node", process.execPath, "--node-entry", nodeBin, ...flags],
       {
         cwd: repoRoot,
         env,
@@ -642,7 +640,7 @@ export async function startBackend(options) {
     const signIn = async () => {
       if (!withoutNode) return issueToken(repoRoot, home, env, timeoutMs);
       try {
-        return await issueToken(repoRoot, home, env, 10_000);
+        return await issueToken(repoRoot, home, env, 10_000, [ortresdPath, "--without-node"]);
       } catch (error) {
         // The flows of the commands fail by themselves, and the others can still show something.
         console.error(`No \`t3 auth\` beside ortresd, so its link signs in: ${error.message}`);
