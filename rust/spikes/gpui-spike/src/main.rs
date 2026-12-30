@@ -10,7 +10,7 @@ extern crate gpui_kit as gpui;
 
 use std::time::Duration;
 
-use gpui_kit::assets::Assets;
+use gpui_kit::assets::AllAssets;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, Theme, ThemeMode, TitleBar,
     button::{Button, ButtonVariants as _},
@@ -212,7 +212,7 @@ impl Chat {
                         Button::new("new-thread")
                             .ghost()
                             .small()
-                            .icon(IconName::SquarePen)
+                            .icon(lucide("square-pen"))
                             .label("New thread"),
                     )
                     .child(
@@ -309,7 +309,7 @@ impl Chat {
                             Button::new("attach")
                                 .ghost()
                                 .small()
-                                .icon(IconName::Paperclip),
+                                .icon(lucide("paperclip")),
                         )
                         .child(
                             Button::new("model")
@@ -378,7 +378,7 @@ impl Render for Chat {
                                             .gap_1()
                                             .text_xs()
                                             .text_color(muted)
-                                            .child(Icon::new(IconName::GitBranch).xsmall())
+                                            .child(lucide("git-branch").xsmall())
                                             .child("feat/github-sign-in"),
                                     ),
                             )
@@ -393,6 +393,11 @@ impl Render for Chat {
                     ),
             )
     }
+}
+
+/// An icon that the component library has no name for.
+fn lucide(name: &str) -> Icon {
+    Icon::empty().path(format!("icons/{name}.svg"))
 }
 
 struct Empty;
@@ -443,21 +448,24 @@ fn web_colours(cx: &mut App) {
 fn main() {
     let has = |flag: &str| std::env::args().any(|argument| argument == flag);
     let (empty, scroll_test) = (has("--empty"), has("--scroll-test"));
-    gpui_kit::application().with_assets(Assets).run(move |cx| {
-        gpui_kit::init(cx);
-        web_colours(cx);
-        cx.activate(true);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::centered(None, size(px(1280.), px(820.)), cx)),
-            ..TitleBar::window_options()
-        };
-        if empty {
-            gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| Empty)).detach_and_log_err(cx);
-        } else {
-            gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| Chat::new(scroll_test, window, cx))
-            })
-            .detach_and_log_err(cx);
-        }
-    });
+    gpui_kit::application()
+        .with_assets(AllAssets)
+        .run(move |cx| {
+            gpui_kit::init(cx);
+            web_colours(cx);
+            cx.activate(true);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::centered(None, size(px(1280.), px(820.)), cx)),
+                ..TitleBar::window_options()
+            };
+            if empty {
+                gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| Empty))
+                    .detach_and_log_err(cx);
+            } else {
+                gpui_kit::open_window(options, cx, move |window, cx| {
+                    cx.new(|cx| Chat::new(scroll_test, window, cx))
+                })
+                .detach_and_log_err(cx);
+            }
+        });
 }
