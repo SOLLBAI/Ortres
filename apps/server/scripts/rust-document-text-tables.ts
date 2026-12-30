@@ -28,12 +28,14 @@ const FIRST_INVALID = "\0";
 const range = (from: number, to: number) =>
   Array.from({ length: to - from + 1 }, (_, index) => from + index);
 
-const singles = (decoder: TextDecoder) =>
+type Decoder = InstanceType<typeof TextDecoder>;
+
+const singles = (decoder: Decoder) =>
   range(0x80, 0xff)
     .map((byte) => decoder.decode(Uint8Array.of(byte)))
     .join("");
 
-const pair = (decoder: TextDecoder, first: number, second: number) => {
+const pair = (decoder: Decoder, first: number, second: number) => {
   const text = decoder.decode(Uint8Array.of(first, second));
   if (text.length === 1) return text;
   if (text.length !== 2) throw new Error(`Unexpected pair in ${decoder.encoding}`);
