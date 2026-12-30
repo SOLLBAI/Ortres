@@ -1,9 +1,9 @@
+use gpui_kit::AppContext as _;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{
     Input as KitInput, InputState, Textarea as KitTextarea, TextareaState,
 };
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::AppContext as _;
 use gpui_kit::*;
 
 /// Text input size.

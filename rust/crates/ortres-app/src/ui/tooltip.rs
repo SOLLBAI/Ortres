@@ -94,7 +94,10 @@ mod tests {
             .variant(TooltipVariant::Glass)
             .side(TooltipSide::Bottom)
             .delay(Duration::from_millis(200));
-        assert_eq!(tooltip.text(), &SharedString::from("Managed by your organization"));
+        assert_eq!(
+            tooltip.text(),
+            &SharedString::from("Managed by your organization")
+        );
         assert_eq!(tooltip.variant, TooltipVariant::Glass);
         assert_eq!(tooltip.placement(), Placement::Bottom);
         assert_eq!(tooltip.delay_duration(), Some(Duration::from_millis(200)));

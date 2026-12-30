@@ -1,8 +1,8 @@
+use gpui_kit::AppContext as _;
 use gpui_kit::component::searchable_list::{SearchableListDelegate, SearchableListItem};
 use gpui_kit::component::select::{Select as KitSelect, SelectState as KitSelectState};
 use gpui_kit::component::{Disableable as _, IconName, IndexPath, Sizable as _, Size};
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::AppContext as _;
 use gpui_kit::*;
 
 /// One option in a select.

@@ -7,12 +7,18 @@
 pub mod alert;
 pub mod badge;
 pub mod button;
+pub mod closing_positioner;
+pub mod combobox;
+pub mod dialog;
 pub mod empty;
 pub mod input;
+pub mod list;
 pub mod loading;
+pub mod menu;
 pub mod select;
 pub mod settings;
 pub mod switch;
+pub mod tabs;
 pub mod toast;
 pub mod tooltip;
 
@@ -22,9 +28,26 @@ pub use button::{
     Button, ButtonSize, ButtonVariant, IconButton, InlineButton, InlineButtonTone,
     InlineTouchTarget,
 };
+pub use closing_positioner::{ClosingPositioner, PopupAlign, PopupPlacement, PopupSide};
+pub use combobox::{
+    Combobox, ComboboxClear, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList,
+    ComboboxOption, ComboboxPopup, ComboboxSearchInput, ComboboxSize, ComboboxState,
+    ComboboxStatus, ComboboxTrigger, combobox_filter, use_combobox_filter,
+};
+pub use dialog::{
+    AlertDialog, Dialog, DialogAction, DialogFooter, DialogFooterVariant, DialogHeader,
+    DialogPanel, DialogTitleSize, DialogVariant,
+};
 pub use empty::{Empty, EmptyMediaVariant, EmptySize};
 pub use input::{DraftInput, InputField, InputFont, InputSize, TextareaField};
+pub use list::{DiscoveryList, DiscoveryListRow, List, ListRow, RowClickHandler};
 pub use loading::{Skeleton, SkeletonShape, Spinner, SpinnerSize, SpinnerTone};
+pub use menu::{
+    Menu, MenuCheckboxItem, MenuCheckboxVariant, MenuDensity, MenuGroup, MenuGroupLabel, MenuItem,
+    MenuItemDetail, MenuItemLabel, MenuItemVariant, MenuPopup, MenuPopupState, MenuRadioGroup,
+    MenuRadioItem, MenuRadioItemIndicator, MenuSearchInput, MenuSeparator, MenuShortcut, MenuSub,
+    MenuSubPopup, MenuSubTrigger, MenuTrigger, MenuWidth,
+};
 pub use select::{Select, SelectOption, SelectSize};
 pub use settings::{
     FoldedSettingsSection, InheritanceState, PolicyTooltip, SettingResetButton, SettingsGroup,
@@ -32,6 +55,7 @@ pub use settings::{
     SettingsSectionVariant, SettingsUnavailableGroup,
 };
 pub use switch::{Switch, SwitchSize};
+pub use tabs::{SegmentedTab, SegmentedTabs, TabItem, Tabs};
 pub use toast::{
     Toast, ToastAction, ToastData, ToastLayout, ToastManager, ToastPosition, ToastStack, ToastType,
     layout_stack, should_hide_collapsed_content, should_show_for_thread,
