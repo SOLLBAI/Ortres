@@ -1,44 +1,30 @@
-# Effect services
-
-Server features are Effect services. Transports call them: WebSocket RPC handlers in
-[`ws.ts`](../../apps/server/src/ws.ts), HTTP routes, MCP tools, scheduled tasks, and the CLI. This
-page holds the rules for writing them. The
-[Effect Service Conventions](../../.macroscope/check-run-agents/effect-service-conventions.md)
-review check enforces the same rules; keep the two in step.
+# Services
 
 ## Where a feature lives
 
-A server capability is a method on a service in its domain folder (`project/`, `workspace/`, `git/`,
-`provider/`, ...). Extend the service that already owns the domain; add a new one only when none
-does.
-
-A transport handler does three things: decode the request, call one service method, and map the
-service's typed errors to the transport's error. Nothing else. Filesystem, Git, process, or
-persistence work, folder naming, multi-step dispatch, retries, and rollback belong in the service.
+The server is Rust ([`ortresd`](../../rust/crates/ortresd)). WebSocket RPC, HTTP routes, MCP tools, scheduled
+tasks, and the CLI are transports: each decodes the request, calls the code that owns the domain,
+and maps its errors to the transport's error. Filesystem, Git, process, or persistence work, folder
+naming, multi-step dispatch, retries, and rollback belong with the domain, not in a handler.
 
 The reason is reach. Users trigger a capability from the WebSocket, agents reach it through MCP
 tools, and scheduled tasks and the CLI run it too. Logic written into one handler is missing from
-the others, and testing it needs a socket. Plain functions for pure work (a slug, an SVG, a
-message) are fine next to the service; the capability itself is the method.
+the others, and testing it needs a socket. Extend the module that already owns the domain before
+adding a new one. Every RPC method declares its required scope in
+[`rpc_scopes.rs`](../../rust/crates/ortresd/src/rpc_scopes.rs).
 
-```ts
-// ws.ts: a thin handler
-[WS_METHODS.projectsCreateNew]: (input) =>
-  projectFolders
-    .createNamedProject(input)
-    .pipe(Effect.mapError((cause) => new ProjectCreateNewError({ cause }))),
-```
+## Effect services
 
-Handlers don't add their own spans or request metrics. Group middleware authorizes every call
-([`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts)). A handler
-with per-call context, such as a thread id, adds it with `Effect.annotateCurrentSpan`.
+The desktop app, client runtime, shared packages, relay, and repository scripts are TypeScript with
+Effect, and the rules below are for them. The
+[Effect Service Conventions](../../.macroscope/check-run-agents/effect-service-conventions.md)
+review check enforces the same rules; keep the two in step.
 
 ## Shape of a service module
 
 One module per service, in this order: imports, errors and schemas, the `Context.Service` tag with
-its interface inline, `make`, then `layer`. [`WorkspacePaths.ts`](../../apps/server/src/workspace/WorkspacePaths.ts)
-and [`T3ProjectFileLoader.ts`](../../apps/server/src/project/T3ProjectFileLoader.ts) are good
-references.
+its interface inline, `make`, then `layer`. [`DesktopAssets.ts`](../../apps/desktop/src/app/DesktopAssets.ts)
+is a good reference.
 
 ```ts
 export class FooWriteError extends Schema.TaggedError<FooWriteError>()("FooWriteError", {
@@ -81,10 +67,10 @@ export const layer = Layer.effect(Foo, make);
   imports it. Knip fails CI on an unused export. Don't write `make = Effect.succeed(...)` to force
   `Layer.effect`; use the constructor that fits, like `Layer.succeed` or `Layer.sync`.
 - **Names.** A module named for its implementation uses plain `make` and `layer`
-  ([`NodePtyAdapter.ts`](../../apps/server/src/terminal/NodePtyAdapter.ts)). A port module that also
-  holds implementations names them, like `makeCloudflaredRelayClient` and `layerCloudflared`.
-- **Moves.** Moving a service deletes the old files and updates every consumer, including
-  orchestration, MCP, tests, and integration harnesses. No re-export shims.
+  ([`DesktopAssets.ts`](../../apps/desktop/src/app/DesktopAssets.ts)). A port module that also
+  holds implementations names each one after it.
+- **Moves.** Moving a service deletes the old files and updates every consumer and test. No
+  re-export shims.
 - **Tests** exercise behavior through the service, with test layers only for external dependencies.
   Don't mock the logic under test.
 
@@ -153,7 +139,7 @@ optional-service layer. Don't route around the layer with an imperative runtime.
 
 ## Before you push
 
-- Does any handler you touched do more than decode, call, and map errors?
+- Does any handler you touched, in Rust or TypeScript, do more than decode, call, and map errors?
 - Could an agent (MCP) or a scheduled task use this capability? If not, is that deliberate?
 - Did you extend the domain's existing service before adding a new one?
 - Did you run knip? A new export with no importer fails it.

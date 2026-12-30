@@ -365,30 +365,30 @@ impl ServerBrowser {
         .boxed());
         Self {
             inner,
-            tasks,
-            before_close: Some(before_close),
+            running: Mutex::new(Some(Running {
+                tasks,
+                before_close,
+            })),
         }
     }
 
     /// Closes the browser and waits for it.
-    pub async fn close(mut self) {
+    pub async fn close(&self) {
         self.shut_down().await;
     }
 
-    fn shut_down(&mut self) -> Promise<()> {
-        let tasks = std::mem::take(&mut self.tasks);
-        let before_close = self.before_close.take();
-        if before_close.is_none() {
+    fn shut_down(&self) -> Promise<()> {
+        let Some(running) = lock(&self.running).take() else {
             return async {}.boxed().shared();
-        }
+        };
         let inner = Arc::clone(&self.inner);
         self.inner.promise(
             async move {
                 inner.contexts.close().await;
-                for task in tasks {
+                for task in running.tasks {
                     task.abort();
                 }
-                drop(before_close);
+                drop(running.before_close);
             },
             (),
         )

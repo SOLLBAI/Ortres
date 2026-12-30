@@ -1,0 +1,115 @@
+const engines = new Set(["css", "css:light", "xpath", "xpath:light", "text", "text:light", "id", "id:light", "data-testid", "data-testid:light", "data-test-id", "data-test-id:light", "data-test", "data-test:light", "nth", "visible", "internal:control", "internal:has", "internal:has-not", "internal:has-text", "internal:has-not-text", "internal:and", "internal:or", "internal:chain", "role", "internal:attr", "internal:label", "internal:text", "internal:role", "internal:testid", "internal:describe", "aria-ref", "aria-template"]);
+const isControl = (part, body) => part.name === "internal:control" && part.body === body;
+const splitByFrame = (text) => {
+  const selector = parseSelector(text);
+  visitAllSelectorParts(selector, (part, nested) => {
+    if (!engines.has(part.name))
+      throw new InvalidSelectorError(`Unknown engine "${part.name}" while parsing selector ${stringifySelector(selector)}`);
+    if (nested && isControl(part, "enter-frame"))
+      throw new InvalidSelectorError(`Frame locators are not allowed inside composite locators, while querying "${text}"`);
+    if (isControl(part, "any-frame"))
+      throw new InvalidSelectorError(`frameLocator() is not supported here, while parsing selector ${text}`);
+  });
+  const chunks = [];
+  let chunk = { parts: [] };
+  let start = 0;
+  selector.parts.forEach((part, i) => {
+    if (isControl(part, "enter-frame")) {
+      if (!chunk.parts.length)
+        throw new InvalidSelectorError("Selector cannot start with entering frame, select the iframe first");
+      chunks.push(chunk);
+      chunk = { parts: [] };
+      start = i + 1;
+      return;
+    }
+    if (selector.capture === i)
+      chunk.capture = i - start;
+    chunk.parts.push(part);
+  });
+  if (!chunk.parts.length)
+    throw new InvalidSelectorError(`Selector cannot end with entering frame, while parsing selector ${text}`);
+  chunks.push(chunk);
+  if (typeof selector.capture === "number" && typeof chunk.capture !== "number")
+    throw new InvalidSelectorError("Can not capture the selector before diving into the frame. Only use * after the last frame has been selected");
+  return chunks;
+};
+const query = (chunk, strict) => {
+  const elements = injected.querySelectorAll(chunk, document);
+  if (strict && elements.length > 1)
+    throw injected.strictModeViolationError(chunk, elements);
+  return elements;
+};
+return {
+  split(text) {
+    try {
+      return { chunks: splitByFrame(text) };
+    } catch (error) {
+      return { error: error.message };
+    }
+  },
+  count: (chunk) => query(chunk, false).length,
+  find: (chunk) => query(chunk, true)[0] ?? null,
+  findFrame(chunk, strict) {
+    const element = query(chunk, strict)[0] ?? null;
+    if (element && element.nodeName !== "IFRAME" && element.nodeName !== "FRAME")
+      throw injected.createStacklessError(`Selector "${stringifySelector(chunk)}" resolved to ${injected.previewNode(element)}, <iframe> was expected`);
+    return element;
+  },
+  isVisible: (element) => injected.utils.isElementVisible(element),
+  preview: (element) => injected.previewNode(element),
+  states: async (element, states, frameVisible) => (await injected.checkElementStates(element, states, frameVisible)) ?? "done",
+  scrollTo(element, options) {
+    if (element.nodeType === 1)
+      element.scrollIntoView({ ...options, behavior: "instant" });
+    return "done";
+  },
+  iframeStyle: (iframe) => injected.describeIFrameStyle(iframe),
+  hit: (element, point) => injected.expectHitTarget(point, element),
+  intercept: (element, action, point) => injected.setupHitTargetInterceptor(element, action, point ?? undefined, false),
+  stop: (interceptor) => interceptor.stop(),
+  async fill(element, value, frameVisible) {
+    return (await injected.checkElementStates(element, ["visible", "enabled", "editable"], frameVisible)) ?? injected.fill(element, value);
+  },
+  async select(element, options, frameVisible) {
+    return (await injected.checkElementStates(element, ["visible", "enabled"], frameVisible)) ?? injected.selectOptions(element, options);
+  },
+  snapshot(chunk) {
+    const element = query(chunk, false)[0];
+    return element ? injected.ariaSnapshotJSON(element, { mode: "ai", boxes: true }) : null;
+  },
+  render: (snapshot) => renderAriaSnapshotAsYaml(snapshot),
+  viewport: () => ({ width: innerWidth, height: innerHeight }),
+  isPicker(target) {
+    // As fill does, a target that is not a control stands for its label's control.
+    const element = target.tagName === "INPUT" ? target : target.closest("label")?.control;
+    return element?.tagName === "INPUT" && ["color", "date", "datetime-local", "month", "range", "time", "week"].includes(element.type ?? "");
+  },
+  options: (element) => element.tagName === "SELECT"
+    ? Array.from(element.options, ({ value, label }) => ({ value, label: label.trim() }))
+    : null,
+  scrollBy(element, x, y) {
+    element.scrollBy(x, y);
+  },
+  focusText: (element) => focusTextTarget(element),
+  fileInput(element, multiple, directory) {
+    const input = injected.retarget(element, "follow-label");
+    if (!input)
+      return null;
+    if (input.tagName !== "INPUT")
+      throw injected.createStacklessError("Node is not an HTMLInputElement");
+    if (multiple && !input.multiple && !input.webkitdirectory)
+      throw injected.createStacklessError("Non-multiple file input can only accept single file");
+    if (directory && !input.webkitdirectory)
+      throw injected.createStacklessError("File input does not support directories, pass individual files instead");
+    if (!directory && input.webkitdirectory)
+      throw injected.createStacklessError("[webkitdirectory] input requires passing a path to a directory");
+    return input;
+  },
+  setFiles(element, files) {
+    injected.setInputFiles(element, files);
+  },
+  nextInput: (element) => new Promise((resolve) => element.addEventListener("input", () => resolve(), { once: true })),
+  accept: (element) => element.getAttribute("accept"),
+  isMultiple: (element) => !!element.multiple,
+  isInDocument: (element) => element.ownerDocument === document,
+};

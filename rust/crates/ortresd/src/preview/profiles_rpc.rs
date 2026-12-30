@@ -1,6 +1,6 @@
 //! `preview.reportProfiles` and `preview.clearProfile`. ortresd holds the reported profiles, and
-//! Node's `ServerBrowser` reads them here (apps/server/src/ortresd/OrtresdPreviews.ts). The browser
-//! itself runs in Node, so it is Node that closes a cleared profile and deletes its data.
+//! Node's `ServerBrowser` reads them here (apps/server/src/ortresd/OrtresdPreviews.ts). Beside Node
+//! the browser runs there, so it is Node that closes a cleared profile and deletes its data.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -42,9 +42,13 @@ pub async fn start(state_dir: &Path) {
     }
 }
 
+/// The catalog, once it is read.
+pub fn held() -> Option<Arc<ProfileStore>> {
+    STORE.get().cloned()
+}
+
 fn store() -> Result<Arc<ProfileStore>, Failure> {
-    let store = STORE.get().cloned();
-    store.ok_or_else(|| hand_back_because(HandBack::Gate))
+    held().ok_or_else(|| hand_back_because(HandBack::Gate))
 }
 
 pub fn handles(tag: &str) -> bool {
@@ -77,7 +81,7 @@ fn report(reporter: &ProfileReporter, payload: &Value) -> futures::future::BoxFu
     }
 }
 
-/// The browser runs in Node. Deleting twice is deleting once, so an unanswered call goes to Node.
+/// Asks who has the browser. Deleting twice is deleting once, so an unanswered call goes to Node.
 async fn clear(node: &NodeCalls, payload: &Value) -> Result<Value, Failure> {
     let profile_id = profile_id(payload).ok_or_else(|| hand_back_because(HandBack::Gate))?;
     let asked = json!({ "profileId": profile_id });

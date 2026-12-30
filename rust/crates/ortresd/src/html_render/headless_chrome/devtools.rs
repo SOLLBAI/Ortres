@@ -40,6 +40,29 @@ const MEASURE_EXPRESSION: &str = "(() => { const root = document.documentElement
 
 type Reply<T> = Result<T, HtmlRenderBrowserError>;
 
+/// Why a command has no result.
+pub(crate) enum Refusal {
+    /// The browser's own words.
+    Protocol(String),
+    Disconnected(HtmlRenderBrowserError),
+}
+
+/// Runs on the reading task, between the messages before and after the reply.
+type Answer = Box<dyn FnOnce(Result<Value, Refusal>) + Send>;
+
+/// What a client that follows more than the pages of [`DevTools::open_page`] hears.
+pub(crate) enum Heard<'a> {
+    Event {
+        session_id: Option<&'a str>,
+        method: &'a str,
+        params: Value,
+    },
+    /// Nothing more follows.
+    Disconnected,
+}
+
+type Listener = Arc<dyn Fn(Heard<'_>) + Send + Sync>;
+
 enum Outgoing {
     Command(Vec<u8>),
     /// The page's body is shared between the widths, so it is written from where it is.
@@ -61,13 +84,14 @@ struct PageEvents {
 #[derive(Default)]
 struct State {
     next_id: u64,
-    pending: HashMap<u64, (&'static str, oneshot::Sender<Reply<Value>>)>,
+    pending: HashMap<u64, Answer>,
     pages: HashMap<String, PageEvents>,
+    listener: Option<Listener>,
     disconnected: Option<HtmlRenderBrowserError>,
 }
 
 #[derive(Clone)]
-pub(super) struct DevTools {
+pub(crate) struct DevTools {
     outgoing: mpsc::UnboundedSender<Outgoing>,
     state: Arc<Mutex<State>>,
 }
@@ -100,7 +124,7 @@ pub(super) struct Page {
 
 /// Reads and writes on tasks of their own, which end with the returned set. `ended` says why the
 /// browser is gone, once nothing more can be read.
-pub(super) fn connect(
+pub(crate) fn connect(
     reader: impl AsyncRead + Send + Unpin + 'static,
     writer: impl AsyncWrite + Send + Unpin + 'static,
     ended: impl Future<Output = HtmlRenderBrowserError> + Send + 'static,
@@ -171,10 +195,45 @@ impl DevTools {
         self.state().disconnected.is_some()
     }
 
-    pub(super) fn post(&self, method: &str, params: Value, session_id: Option<&str>) {
+    /// Why the browser is gone.
+    pub(crate) fn ended(&self) -> Option<HtmlRenderBrowserError> {
+        self.state().disconnected.clone()
+    }
+
+    pub(crate) fn post(&self, method: &str, params: Value, session_id: Option<&str>) {
         let mut state = self.state();
         state.next_id += 1;
         self.command(state.next_id, method, params, session_id);
+    }
+
+    pub(crate) fn listen(&self, listener: Listener) {
+        let mut state = self.state();
+        if state.disconnected.is_none() {
+            state.listener = Some(listener);
+            return;
+        }
+        drop(state);
+        listener(Heard::Disconnected);
+    }
+
+    /// Sends the command before it returns, so commands go out in the order of the calls.
+    pub(crate) fn request(
+        &self,
+        method: &str,
+        params: Value,
+        session_id: Option<&str>,
+        answer: impl FnOnce(Result<Value, Refusal>) + Send + 'static,
+    ) {
+        let mut state = self.state();
+        if let Some(error) = state.disconnected.clone() {
+            drop(state);
+            answer(Err(Refusal::Disconnected(error)));
+            return;
+        }
+        state.next_id += 1;
+        let id = state.next_id;
+        state.pending.insert(id, Box::new(answer));
+        self.command(id, method, params, session_id);
     }
 
     fn command(&self, id: u64, method: &str, params: Value, session_id: Option<&str>) {
@@ -207,16 +266,15 @@ impl DevTools {
         session_id: Option<&str>,
     ) -> Reply<T> {
         let (reply, replied) = oneshot::channel();
-        {
-            let mut state = self.state();
-            if let Some(error) = &state.disconnected {
-                return Err(error.clone());
-            }
-            state.next_id += 1;
-            let id = state.next_id;
-            state.pending.insert(id, (method, reply));
-            self.command(id, method, params, session_id);
-        }
+        self.request(method, params, session_id, move |answer| {
+            let _ = reply.send(answer.map_err(|refusal| match refusal {
+                Refusal::Protocol(message) => HtmlRenderBrowserError {
+                    cause: Some(message),
+                    ..HtmlRenderBrowserError::new(format!("{method} failed"))
+                },
+                Refusal::Disconnected(error) => error,
+            }));
+        });
         let result = replied.await.unwrap_or_else(|_| Err(self.gone()))?;
         T::deserialize(result).map_err(|error| HtmlRenderBrowserError {
             cause: Some(error.to_string()),
@@ -231,16 +289,26 @@ impl DevTools {
             .unwrap_or_else(|| HtmlRenderBrowserError::new("the browser exited unexpectedly"))
     }
 
-    fn disconnect(&self, error: HtmlRenderBrowserError) {
+    /// Only the first call counts.
+    pub(crate) fn disconnect(&self, error: HtmlRenderBrowserError) {
         let mut state = self.state();
-        state.disconnected = Some(error.clone());
-        for (_, (_, reply)) in state.pending.drain() {
-            let _ = reply.send(Err(error.clone()));
+        if state.disconnected.is_some() {
+            return;
         }
+        state.disconnected = Some(error.clone());
+        let pending = std::mem::take(&mut state.pending);
+        let listener = state.listener.take();
         for page in state.pages.values_mut() {
             if let Some(loaded) = page.loaded.take() {
                 let _ = loaded.send(Err(error.clone()));
             }
+        }
+        drop(state);
+        for answer in pending.into_values() {
+            answer(Err(Refusal::Disconnected(error.clone())));
+        }
+        if let Some(listener) = listener {
+            listener(Heard::Disconnected);
         }
     }
 
@@ -249,16 +317,24 @@ impl DevTools {
             return;
         };
         if let Some(id) = message.id {
-            let Some((method, reply)) = self.state().pending.remove(&id) else {
-                return;
-            };
-            let _ = reply.send(match message.error {
-                Some(error) => Err(HtmlRenderBrowserError {
-                    cause: Some(error.message),
-                    ..HtmlRenderBrowserError::new(format!("{method} failed"))
-                }),
-                None => Ok(message.result),
-            });
+            let answer = self.state().pending.remove(&id);
+            if let Some(answer) = answer {
+                answer(match message.error {
+                    Some(error) => Err(Refusal::Protocol(error.message)),
+                    None => Ok(message.result),
+                });
+            }
+            return;
+        }
+        let listener = self.state().listener.clone();
+        if let Some(listener) = listener {
+            if let Some(method) = &message.method {
+                listener(Heard::Event {
+                    session_id: message.session_id.as_deref(),
+                    method,
+                    params: message.params,
+                });
+            }
             return;
         }
         let (Some(session_id), Some(method)) = (message.session_id, message.method) else {

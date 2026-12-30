@@ -20,7 +20,7 @@ test(
       messages: ["Keep this conversation open"],
     });
     const origin = app.baseUrl ?? "";
-    const server = startSecondServer(origin);
+    const server = startSecondServer();
     try {
       const { host } = await server.ready;
       const second = makeState(SECOND_HOME);

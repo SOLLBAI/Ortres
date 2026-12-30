@@ -17,7 +17,7 @@ test(
   async ({ t3, app, browser, screen }) => {
     await t3.project("primary");
     const origin = app.baseUrl ?? "";
-    const server = startSecondServer(origin);
+    const server = startSecondServer();
     try {
       const { host } = await server.ready;
       await runPromise(

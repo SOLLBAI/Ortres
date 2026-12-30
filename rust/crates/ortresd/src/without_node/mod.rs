@@ -44,6 +44,7 @@ pub mod server_log;
 mod session_instances;
 pub(crate) mod settings;
 mod sign_in;
+mod speech_engine;
 mod startup_progress;
 mod tailscale_serve;
 mod thread_answers;
@@ -580,6 +581,7 @@ async fn own_settings(
     );
     let of_threads = providers.clone();
     let registered = providers.clone();
+    let of_speech = providers.clone();
     let of_guests = snapshots_of(providers.clone());
     let told_settings = settings.clone();
     let about_feeds = feeds::answer_here(Box::new(move |feed| match feed["topic"].as_str()? {
@@ -638,6 +640,12 @@ async fn own_settings(
             }),
             http: crate::fetch_client::direct_client(),
         }),
+        local: speech_engine::open(
+            of_speech,
+            &state_dir,
+            Arc::clone(&read_settings),
+            Arc::clone(&update_settings),
+        ),
         settings: Arc::clone(&read_settings),
         writer: Arc::clone(&writer),
     });
@@ -1012,6 +1020,7 @@ mod tests {
             private_network_only: false,
             port: Some(0),
             static_dir,
+            dev_server: None,
             mtls: None,
             tailscale_serve_port: None,
             bootstraps_project: false,

@@ -22,6 +22,8 @@ use super::{Refusal, Request};
 use crate::auth::owner::{self, Answering};
 use crate::device::device_service::DEVICE_HUB_ROUTE_PREFIX;
 use crate::node_calls::NodeCalls;
+use crate::preview::own_server_browser;
+use crate::preview::server_browser::ServerBrowser;
 use crate::proxy::AppState;
 
 const TUNNEL: &str = "/api/preview/tunnel";
@@ -56,6 +58,8 @@ struct Doors {
     node: Arc<NodeCalls>,
     hosts: Arc<dyn device_hub::Hosts>,
     own_ports: Vec<u16>,
+    /// `None` answers as if every tab were gone.
+    browser: Option<Arc<ServerBrowser>>,
 }
 
 fn is_below(path: &str, prefix: &str) -> bool {
@@ -93,6 +97,7 @@ impl Live {
             node: Arc::clone(state.vcs.node()),
             hosts: Arc::new(device_hub::OwnHosts),
             own_ports: OWN_PORTS.get().cloned().unwrap_or_default(),
+            browser: own_server_browser::running(),
         };
         self.answer(&doors, peer, parts, rest).await
     }
@@ -130,11 +135,11 @@ fn text(status: StatusCode, message: &str) -> Response<Body> {
 }
 
 /// Ends a socket with a close code, once the client has it or after a while.
-async fn close(mut client: WebSocket, code: u16, reason: &'static str) {
+async fn close(mut client: WebSocket, code: u16, reason: impl Into<Utf8Bytes>) {
     let ending = async {
         let frame = CloseFrame {
             code,
-            reason: Utf8Bytes::from_static(reason),
+            reason: reason.into(),
         };
         // Fails when the client closed first; reading on still sends it the answer to that.
         let _ = client.send(Message::Close(Some(frame))).await;

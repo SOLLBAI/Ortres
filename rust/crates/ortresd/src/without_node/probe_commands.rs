@@ -40,6 +40,15 @@ fn limited(max_bytes: usize) -> ProbeCommands {
                     (command, environment)
                 });
                 let (command, environment) = resolved.await.map_err(|error| error.to_string())?;
+                let platform = host_process::platform();
+                // Starting it would look on the PATH of this process too, which Node does not.
+                if platform == "win32"
+                    && !command.shell
+                    && command.command == binary_path
+                    && !binary_path.contains(['/', '\\', ':'])
+                {
+                    return Err(format!("Provider command {binary_path} was not found."));
+                }
                 let child = NodeChildProcessSpawner::default()
                     .spawn(
                         command.command,
@@ -72,7 +81,6 @@ fn limited(max_bytes: usize) -> ProbeCommands {
                     stderr: String::from_utf8_lossy(&stderr.bytes).into_owned(),
                     code: i64::from(code),
                 };
-                let platform = host_process::platform();
                 if is_windows_command_not_found(platform, result.code, &result.stderr) {
                     return Err(format!(
                         "Provider command {binary_path} was not found (exit code {code})."

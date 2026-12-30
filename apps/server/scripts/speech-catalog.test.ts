@@ -19,7 +19,12 @@ const generate = (models = catalog.models) =>
 it("reproduces the bundled registry byte for byte without upstream requests", async () => {
   const { fastCpuMaxWaitSeconds, ...methodology } = catalog.methodology;
   expect(policy).toEqual({ ...methodology, fastMaxWaitSeconds: fastCpuMaxWaitSeconds });
-  expect(NodeFS.readFileSync(new URL("../src/speech/catalog.json", import.meta.url), "utf8")).toBe(
+  expect(
+    NodeFS.readFileSync(
+      new URL("../../../rust/crates/ortresd/src/speech/catalog.json", import.meta.url),
+      "utf8",
+    ),
+  ).toBe(
     await renderSpeechCatalog(
       catalog.data,
       manifest.devDependencies["@handy-computer/models"],

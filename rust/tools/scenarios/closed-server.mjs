@@ -6,6 +6,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { closeWorld } from "./closed-world.mjs";
+import { nodeBin } from "./node-reference.mjs";
 
 const args = process.argv.slice(2);
 const at = args.indexOf("--base-dir");
@@ -18,7 +19,6 @@ const isTemporary =
 if (!isTemporary) throw new Error("--base-dir must be an existing folder in the temporary one");
 
 closeWorld({ identity: true });
-const entry = NodePath.resolve(import.meta.dirname, "../../../apps/server/src/bin.ts");
-const child = NodeChildProcess.spawn(process.execPath, [entry, ...args], { stdio: "inherit" });
+const child = NodeChildProcess.spawn(process.execPath, [nodeBin, ...args], { stdio: "inherit" });
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal));
 child.once("exit", (code) => process.exit(code ?? 1));

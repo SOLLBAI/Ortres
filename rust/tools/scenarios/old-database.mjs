@@ -3,16 +3,17 @@ import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
+import { nodeRoot } from "./node-reference.mjs";
 
 /** Node's own migrations up to `head`, so that the tables are those that version had. */
 async function makeTables(repoRoot, file, head) {
-  const server = NodePath.join(repoRoot, "apps/server");
+  const server = NodePath.join(nodeRoot, "apps/server");
   const { resolve } = NodeModule.createRequire(NodePath.join(server, "package.json"));
   const load = (path) => import(NodeURL.pathToFileURL(path).href);
   const [Effect, Logger, NodeSqliteClient, { runMigrations }] = await Promise.all([
     load(resolve("effect/Effect")),
     load(resolve("effect/Logger")),
-    load(NodePath.join(repoRoot, "packages/shared/src/nodeSqliteClient.ts")),
+    load(NodePath.join(nodeRoot, "packages/shared/src/nodeSqliteClient.ts")),
     load(NodePath.join(server, "src/persistence/Migrations.ts")),
   ]);
   await Effect.runPromise(

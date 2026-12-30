@@ -1,8 +1,8 @@
 name: Release desktop build
 
 # One desktop platform/arch build, called once per target from release.yml so
-# each target is its own job with its own `needs`. The JS bundle (server, web
-# client, Electron main) comes from the `js-bundle` artifact that build_bundle
+# each target is its own job with its own `needs`. The JS bundle (web client and
+# Electron main) comes from the `js-bundle` artifact that build_bundle
 # produced; this job only packages it, builds the native helpers, and, where
 # `cli_archive` is set, the self-contained CLI archive for its platform.
 
@@ -173,7 +173,9 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --filter=@ortres/desktop... --filter=ortres... --filter=@ortres/scripts...
+          # ortres is the package of ortresd's JavaScript helper. That one needs the programs of the
+          # archive's platform beside those of this runner, which can be another platform.
+          install-args: --filter=@ortres/desktop... --filter=ortres... --filter=@ortres/scripts... -- --os=current --os=${{ inputs.platform == 'mac' && 'darwin' || inputs.platform == 'win' && 'win32' || 'linux' }} --cpu=current --cpu=${{ inputs.arch }}
           save-pnpm-store: ${{ inputs.save_pnpm_store }}
         env:
           pnpm_config_cache_dir: ${{ runner.temp }}/pnpm-metadata
@@ -222,16 +224,9 @@ jobs:
           path: native/acp-mcp-bridge/target/${{ inputs.rust_target }}/release/t3-acp-mcp-bridge${{ inputs.platform == 'win' && '.exe' || '' }}
           key: acp-mcp-bridge-${{ inputs.rust_target }}-${{ hashFiles('.cargo/config.toml', 'native/acp-mcp-bridge/Cargo.lock', 'native/acp-mcp-bridge/Cargo.toml', 'native/acp-mcp-bridge/src/**') }}
 
-      - name: Cache SQLite worker
-        id: sqlite_worker_cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: native/sqlite-worker/target/${{ inputs.rust_target }}/release/${{ inputs.platform == 'win' && 'ortres_sqlite_worker.dll' || inputs.platform == 'mac' && 'libortres_sqlite_worker.dylib' || 'libortres_sqlite_worker.so' }}
-          key: sqlite-worker-${{ inputs.rust_target }}-${{ hashFiles('.cargo/config.toml', 'native/sqlite-worker/Cargo.lock', 'native/sqlite-worker/Cargo.toml', 'native/sqlite-worker/build.rs', 'native/sqlite-worker/src/**') }}
-
       # The crate version stays the same between releases, so ortresd also carries the version it is
-      # released in, which it compiles in, and a hash of what it is built from. The cache key, the binary and ortresd-version.json take it from here, and
-      # the desktop app and `t3` refuse a binary whose version differs from that file.
+      # released in, which it compiles in, and a hash of what it is built from. The cache key and the
+      # binary take it from here.
       - name: Identify ortresd's sources
         shell: bash
         env:
@@ -245,8 +240,8 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: rust/target/${{ inputs.rust_target }}/release/ortresd${{ inputs.platform == 'win' && '.exe' || '' }}
-          # v2: the binaries cached before carry no hash.
-          key: ortresd-v2-${{ inputs.rust_target }}-${{ env.ORTRESD_GIT_SHA }}
+          # v3: the Linux binaries cached before need a new glibc.
+          key: ortresd-v3-${{ inputs.rust_target }}-${{ env.ORTRESD_GIT_SHA }}
 
       - name: Cache Linux capture helpers
         if: inputs.platform == 'linux'
@@ -292,7 +287,7 @@ jobs:
 
       # The artifact root is `apps/` (upload-artifact keeps the least common
       # ancestor of its paths), so extracting into `apps` restores
-      # apps/server/dist and apps/desktop/dist-electron at their build paths.
+      # apps/web/dist and apps/desktop/dist-electron at their build paths.
       - name: Download JS bundle
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -300,7 +295,7 @@ jobs:
           path: apps
 
       - name: Install cargo-xwin
-        if: inputs.platform == 'win' && (steps.resource_monitor_cache.outputs.cache-hit != 'true' || steps.agent_host_cache.outputs.cache-hit != 'true' || steps.acp_mcp_bridge_cache.outputs.cache-hit != 'true' || steps.sqlite_worker_cache.outputs.cache-hit != 'true' || steps.ortresd_cache.outputs.cache-hit != 'true')
+        if: inputs.platform == 'win' && (steps.resource_monitor_cache.outputs.cache-hit != 'true' || steps.agent_host_cache.outputs.cache-hit != 'true' || steps.acp_mcp_bridge_cache.outputs.cache-hit != 'true' || steps.ortresd_cache.outputs.cache-hit != 'true')
         uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
           tool: cargo-xwin@0.23.1
@@ -324,17 +319,12 @@ jobs:
         shell: bash
         run: cargo ${{ inputs.platform == 'win' && 'xwin build' || 'build' }} --locked --release --manifest-path native/acp-mcp-bridge/Cargo.toml --target "${{ inputs.rust_target }}"
 
-      # SQLite connections on native threads; the server falls back to node:sqlite workers without it.
-      - name: Build SQLite worker
-        if: steps.sqlite_worker_cache.outputs.cache-hit != 'true'
-        shell: bash
-        run: cargo ${{ inputs.platform == 'win' && 'xwin build' || 'build' }} --locked --release --manifest-path native/sqlite-worker/Cargo.toml --target "${{ inputs.rust_target }}"
-
-      # The Rust backend, staged at resources/ortresd/ with ortresd-version.json.
+      # The Rust backend, staged at resources/ortresd/ and packed as `t3` in the CLI archive.
+      # On Linux it also runs in WSL and on SSH hosts, so it is built against an old glibc.
       - name: Build ortresd
         if: steps.ortresd_cache.outputs.cache-hit != 'true'
         shell: bash
-        run: cargo ${{ inputs.platform == 'win' && 'xwin build' || 'build' }} --locked --release --manifest-path rust/crates/ortresd/Cargo.toml --target "${{ inputs.rust_target }}"
+        run: ${{ inputs.platform == 'linux' && 'scripts/build-linux-ortresd.sh' || format('cargo {0} --locked --release --manifest-path rust/crates/ortresd/Cargo.toml --target "{1}"', inputs.platform == 'win' && 'xwin build' || 'build', inputs.rust_target) }}
 
       # Off Windows, scripts/lib/windows-jsign.ts signs through jsign instead of
       # the TrustedSigning PowerShell module.
@@ -351,7 +341,7 @@ jobs:
           chmod +x "$dir/jsign"
           echo "ORTRES_JSIGN=$dir/jsign" >> "$GITHUB_ENV"
 
-      # The desktop build applies the same branding to apps/server/dist/client
+      # The desktop build applies the same branding to apps/web/dist
       # (resolveDesktopWebAssetBrand in scripts/build-desktop-artifact.ts); the
       # CLI archive below ships that client and is now built first.
       - name: Apply web client branding
@@ -360,76 +350,7 @@ jobs:
         run: |
           brand=production
           if [[ "${{ inputs.version }}" =~ -nightly\.[0-9]{8}\.[0-9]+$ ]]; then brand=nightly; fi
-          node scripts/apply-web-brand-assets.ts "$brand" apps/server/dist/client
-
-      - name: Resolve target Node.js for the CLI executable
-        id: target_node
-        if: inputs.cli_archive && inputs.platform == 'win'
-        shell: bash
-        run: echo "version=$(node -p 'require("./package.json").engines.node')" >> "$GITHUB_OUTPUT"
-
-      # The download only changes with engines.node, so a cached copy keeps
-      # releases off nodejs.org, which stalls on the runners some days.
-      - name: Restore target Node.js for the CLI executable
-        id: target_node_cache
-        if: inputs.cli_archive && inputs.platform == 'win'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/node-download
-          key: node-download-v${{ steps.target_node.outputs.version }}-win-${{ inputs.arch }}
-
-      # tsdown downloads the target Node with one fetch and no retry, and
-      # nodejs.org drops that download often enough to fail releases. Seed
-      # tsdown's cache with a retried, checksum-verified copy instead. A transfer
-      # under 100 KB/s for 30s counts as failed, so a stall retries.
-      - name: Download target Node.js for the CLI executable
-        if: inputs.cli_archive && inputs.platform == 'win' && steps.target_node_cache.outputs.cache-hit != 'true'
-        shell: bash
-        env:
-          VERSION: ${{ steps.target_node.outputs.version }}
-        run: |
-          set -euo pipefail
-          name="node-v$VERSION-win-${{ inputs.arch }}"
-          dir="$RUNNER_TEMP/node-download"
-          mkdir -p "$dir"
-          fetch=(curl -fsSL --retry 5 --retry-all-errors --connect-timeout 10 --speed-limit 102400 --speed-time 30)
-          "${fetch[@]}" -o "$dir/$name.zip" "https://nodejs.org/dist/v$VERSION/$name.zip"
-          "${fetch[@]}" -o "$dir/SHASUMS256.txt" "https://nodejs.org/dist/v$VERSION/SHASUMS256.txt"
-          (cd "$dir" && grep " $name.zip\$" SHASUMS256.txt | sha256sum -c -)
-
-      # Saved right away so a later failure in this job still keeps the download.
-      - name: Save target Node.js for the CLI executable
-        if: inputs.cli_archive && inputs.platform == 'win' && steps.target_node_cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/node-download
-          key: ${{ steps.target_node_cache.outputs.cache-primary-key }}
-
-      - name: Install target Node.js for the CLI executable
-        if: inputs.cli_archive && inputs.platform == 'win'
-        shell: bash
-        env:
-          VERSION: ${{ steps.target_node.outputs.version }}
-        run: |
-          set -euo pipefail
-          name="node-v$VERSION-win-${{ inputs.arch }}"
-          dir="$RUNNER_TEMP/node-download"
-          dest="${XDG_CACHE_HOME:-$HOME/.cache}/tsdown/node/v$VERSION/win-${{ inputs.arch }}"
-          mkdir -p "$dest"
-          (cd "$dir" && grep " $name.zip\$" SHASUMS256.txt | sha256sum -c -)
-          unzip -p "$dir/$name.zip" "$name/node.exe" > "$dest/node.exe"
-
-      # Setup Vite+ selects the exact engines.node version from package.json.
-      # Native builds embed that executable; cross-target builds download the
-      # same version for their target.
-      - name: Build CLI single-executable
-        if: inputs.cli_archive
-        shell: bash
-        env:
-          # The executable bundles the server again, so it needs the same stamp
-          # as release.yml's JS bundle.
-          ORTRES_RELEASE_CHANNEL: ${{ github.repository == 'pingdotgg/t3code' && inputs.release_channel || 'dev' }}
-        run: node apps/server/scripts/cli.ts build-exe --verbose ${{ inputs.platform == 'win' && format('--target win-{0}', inputs.arch) || '' }}
+          node scripts/apply-web-brand-assets.ts "$brand" apps/web/dist
 
       - name: Import macOS signing certificate for the CLI archive
         if: inputs.cli_archive && inputs.platform == 'mac'
@@ -474,18 +395,9 @@ jobs:
           target_dir="$RUNNER_TEMP/cli-resource-monitor/${{ inputs.resource_key }}"
           mkdir -p "$target_dir"
           cp "native/resource-monitor/target/${{ inputs.rust_target }}/release/${binary_name}" "$target_dir/$binary_name"
-          sqlite_dir="$RUNNER_TEMP/cli-sqlite-worker/${{ inputs.resource_key }}"
-          mkdir -p "$sqlite_dir"
-          cp "native/sqlite-worker/target/${{ inputs.rust_target }}/release/${{ inputs.platform == 'win' && 'ortres_sqlite_worker.dll' || inputs.platform == 'mac' && 'libortres_sqlite_worker.dylib' || 'libortres_sqlite_worker.so' }}" "$sqlite_dir/ortres_sqlite_worker.node"
 
       - uses: ./.github/actions/setup-apt-mirrors
         if: inputs.platform == 'linux'
-
-      # The Linux archive ships libatomic.so.1 and points t3's RUNPATH at it.
-      - name: Install patchelf
-        if: inputs.cli_archive && inputs.platform == 'linux'
-        shell: bash
-        run: command -v patchelf || { sudo apt-get update && sudo apt-get install -y patchelf; }
 
       - name: Build CLI archive
         id: build_cli
@@ -527,7 +439,6 @@ jobs:
             --arch "${{ inputs.arch }}" \
             --version "${{ inputs.version }}" \
             --resource-monitor-dir "$RUNNER_TEMP/cli-resource-monitor" \
-            --sqlite-worker-dir "$RUNNER_TEMP/cli-sqlite-worker" \
             --output-dir release-cli \
             ${extra_args[@]+"${extra_args[@]}"}
 
@@ -563,8 +474,7 @@ jobs:
               convert -version
           fi
 
-      # The WSL backend runs the Linux CLI archive inside the distro, so the
-      # Windows desktop embeds the same-arch archive the release attaches.
+      # The WSL backend runs the ortresd that the Linux CLI archive holds as `t3`.
       # This job starts alongside that Linux job instead of after it, and the
       # Linux job uploads the archive partway through, so the wait is placed
       # after all other setup. It stops early if the Linux job ended without
@@ -617,12 +527,17 @@ jobs:
             Start-Sleep -Seconds 10
           }
 
-      - name: Download Linux CLI archive for WSL
+      - name: Download Linux ortresd for WSL
         if: inputs.platform == 'win'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: cli-linux-${{ inputs.arch }}
           path: wsl-runtime
+
+      - name: Unpack Linux ortresd for WSL
+        if: inputs.platform == 'win'
+        shell: bash
+        run: tar -xzf wsl-runtime/t3-*.tar.gz -C wsl-runtime --strip-components=1 --wildcards '*/t3'
 
       - name: Build desktop artifact
         shell: bash
@@ -634,10 +549,8 @@ jobs:
           ORTRES_DESKTOP_REUSE_RESOURCE_MONITOR: true
           ORTRES_DESKTOP_REUSE_AGENT_HOST: true
           ORTRES_DESKTOP_REUSE_ACP_MCP_BRIDGE: true
-          ORTRES_DESKTOP_REUSE_SQLITE_WORKER: true
           ORTRES_DESKTOP_REUSE_ORTRESD: true
           ORTRES_DESKTOP_REUSE_LINUX_CAPTURE_HELPERS: ${{ steps.capture_helper_cache.outputs.cache-hit == 'true' }}
-          ORTRES_DESKTOP_UNTRUSTED_BUNDLE: ${{ inputs.untrusted_bundle }}
           # This workflow uploads latest.yml and the blockmaps, so its builds opt in to the feed.
           ORTRES_DESKTOP_UPDATE_REPOSITORY: ${{ github.repository }}
           CSC_LINK: ${{ secrets.CSC_LINK }}
@@ -700,9 +613,7 @@ jobs:
               echo "macOS signing disabled (missing one or more Apple signing secrets)."
             fi
           elif [[ "${{ inputs.platform }}" == "win" ]]; then
-            # Embed the Linux CLI archive built by the same-arch Linux job as
-            # the WSL runtime. Required for a working WSL backend on Windows.
-            args+=(--wsl-runtime "$GITHUB_WORKSPACE"/wsl-runtime/t3-*-linux-${{ inputs.arch }}.tar.gz)
+            args+=(--linux-ortresd "$GITHUB_WORKSPACE/wsl-runtime/t3")
             if has_all \
               "$AZURE_TENANT_ID" \
               "$AZURE_CLIENT_ID" \
@@ -928,14 +839,14 @@ jobs:
           name: cli-${{ inputs.platform }}-${{ inputs.arch }}
           path: release-cli
 
-      - name: Verify packaged natives
+      - name: Verify packaged ortresd
         shell: bash
         run: |
           set -euo pipefail
           tar -C verify -xf verify/unpacked.tar
           node verify/verify-windows-desktop-artifact.mjs \
             --app-dir "$(cygpath -w "$PWD/verify/$UNPACKED_DIR")" \
-            --arch "${{ inputs.arch }}" --build-version "${{ inputs.version }}" --verbose
+            --build-version "${{ inputs.version }}"
 
       - name: Smoke-test CLI archive
         if: inputs.cli_archive

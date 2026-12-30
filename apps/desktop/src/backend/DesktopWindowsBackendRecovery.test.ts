@@ -5,16 +5,14 @@ import {
   type WindowsOwnerProcess,
 } from "./DesktopWindowsBackendRecovery.ts";
 
-const install = {
-  executablePath: "C:\\Users\\me\\AppData\\Local\\Programs\\t3code\\Ortres.exe",
-  backendEntryPath:
-    "C:\\Users\\me\\AppData\\Local\\Programs\\t3code\\resources\\app.asar.unpacked\\server\\bin.mjs",
-};
+const install = "C:\\Users\\me\\AppData\\Local\\Programs\\t3code\\resources\\ortresd\\ortresd.exe";
+const desktop = "C:\\Users\\me\\AppData\\Local\\Programs\\t3code\\Ortres.exe";
 
 const backend = (parent: WindowsOwnerProcess["parent"]): WindowsOwnerProcess => ({
-  executablePath: "c:\\users\\me\\appdata\\local\\programs\\t3code\\ortres.exe",
+  executablePath:
+    "c:\\users\\me\\appdata\\local\\programs\\t3code\\resources\\ortresd\\ortresd.exe",
   commandLine:
-    '"C:\\Users\\me\\AppData\\Local\\Programs\\t3code\\Ortres.exe" --require cache.cjs C:/Users/me/AppData/Local/Programs/t3code/resources/app.asar.unpacked/server/bin.mjs --bootstrap-fd 3',
+    '"C:\\Users\\me\\AppData\\Local\\Programs\\t3code\\resources\\ortresd\\ortresd.exe" --without-node --bootstrap-fd 3',
   createdAt: 2_000,
   parent,
 });
@@ -31,7 +29,7 @@ describe("isOrphanedDesktopBackend", () => {
   });
 
   it("leaves a backend whose desktop still runs", () => {
-    const live = backend({ executablePath: install.executablePath, createdAt: 1_000 });
+    const live = backend({ executablePath: desktop, createdAt: 1_000 });
     expect(isOrphanedDesktopBackend(live, install)).toBe(false);
   });
 
@@ -44,7 +42,7 @@ describe("isOrphanedDesktopBackend", () => {
     ).toBe(false);
     expect(
       isOrphanedDesktopBackend(
-        { ...backend(null), commandLine: '"C:\\...\\Ortres.exe" --type=renderer' },
+        { ...backend(null), commandLine: '"C:\\...\\ortresd.exe" --without-node serve' },
         install,
       ),
     ).toBe(false);

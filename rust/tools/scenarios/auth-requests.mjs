@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 
 import { createRpcClient, offlineEnv, sanitizedEnv, sleep } from "./harness.mjs";
+import { nodeBin } from "./node-reference.mjs";
 
 export const ACCESS_TOKEN = "urn:ietf:params:oauth:token-type:access_token";
 const BOOTSTRAP = "urn:t3:params:oauth:token-type:environment-bootstrap";
@@ -204,7 +205,7 @@ export function authClient(backend, repoRoot, record) {
   async function cli(...args) {
     const child = NodeChildProcess.spawn(
       process.execPath,
-      ["apps/server/src/bin.ts", "auth", ...args, "--base-dir", home],
+      [nodeBin, "auth", ...args, "--base-dir", home],
       {
         cwd: repoRoot,
         env: sanitizedEnv(offlineEnv(tmp)),

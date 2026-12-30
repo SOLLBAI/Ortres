@@ -3,10 +3,6 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./client": {
-      "types": "./src/client.ts",
-      "import": "./src/client.ts"
-    },
     "./agent": {
       "types": "./src/agent.ts",
       "import": "./src/agent.ts"
@@ -19,21 +15,9 @@
       "types": "./src/compat.ts",
       "import": "./src/compat.ts"
     },
-    "./rpc": {
-      "types": "./src/rpc.ts",
-      "import": "./src/rpc.ts"
-    },
-    "./protocol": {
-      "types": "./src/protocol.ts",
-      "import": "./src/protocol.ts"
-    },
     "./errors": {
       "types": "./src/errors.ts",
       "import": "./src/errors.ts"
-    },
-    "./schema-v1": {
-      "types": "./src/_generated/schema-v1.gen.ts",
-      "import": "./src/_generated/schema-v1.gen.ts"
     }
   },
   "scripts": {
@@ -45,7 +29,6 @@
     "effect": "catalog:"
   },
   "devDependencies": {
-    "@effect/openapi-generator": "catalog:",
     "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
     "@types/node": "catalog:",

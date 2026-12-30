@@ -50,20 +50,15 @@ const samePath = (left: string, right: string) =>
 
 /**
  * Whether the home's owner is a backend this desktop install launched and then lost: the same
- * executable running the same server entry, whose desktop is gone. Windows keeps a dead parent's
+ * server started by a desktop app that is gone. Windows keeps a dead parent's
  * PID on the child, so a parent that started after the child is a reused PID, not the launcher.
  * A server someone started by hand, a service, or one whose desktop still runs is never ours.
  */
-export function isOrphanedDesktopBackend(
-  owner: WindowsOwnerProcess,
-  install: { readonly executablePath: string; readonly backendEntryPath: string },
-): boolean {
+export function isOrphanedDesktopBackend(owner: WindowsOwnerProcess, serverPath: string): boolean {
   if (owner.executablePath === null || owner.commandLine === null) return false;
-  if (!samePath(owner.executablePath, install.executablePath)) return false;
-  const commandLine = owner.commandLine.replaceAll("/", "\\").toLowerCase();
-  if (!commandLine.includes(install.backendEntryPath.replaceAll("/", "\\").toLowerCase())) {
-    return false;
-  }
+  if (!samePath(owner.executablePath, serverPath)) return false;
+  // The `t3` command runs the same program, but only the desktop hands it a bootstrap envelope.
+  if (!owner.commandLine.includes("--bootstrap-fd")) return false;
   const parent = owner.parent;
   if (parent === null) return true;
   return (
@@ -115,13 +110,10 @@ const readOwnerProcess = (pid: number) =>
  */
 export const stopOrphanedDesktopBackend = Effect.fn(
   "DesktopWindowsBackendRecovery.stopOrphanedDesktopBackend",
-)(function* (
-  pid: number,
-  install: { readonly executablePath: string; readonly backendEntryPath: string },
-) {
+)(function* (pid: number, serverPath: string) {
   if (!Number.isInteger(pid) || pid <= 4 || pid === process.pid) return false;
   const owner = yield* readOwnerProcess(pid);
-  if (owner === null || !isOrphanedDesktopBackend(owner, install)) return false;
+  if (owner === null || !isOrphanedDesktopBackend(owner, serverPath)) return false;
   yield* Effect.tryPromise({
     try: () =>
       exec("taskkill.exe", ["/PID", String(pid), "/T", "/F"], {

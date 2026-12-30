@@ -884,18 +884,32 @@ async function packageEntry(
   };
 }
 
+/** The versions that ortresd installs. */
+export async function readDeviceToolVersions(): Promise<{
+  readonly "agent-device": string;
+  readonly "expo-device-hub": string;
+}> {
+  const source = await NodeFSP.readFile(
+    new URL("../../rust/crates/ortresd/src/device/device_toolchain.rs", import.meta.url),
+    "utf8",
+  );
+  const version = (name: string) => {
+    const found = new RegExp(`^pub const ${name}: &str = "([^"]+)";`, "m").exec(source)?.[1];
+    if (found === undefined) throw new Error(`device_toolchain.rs has no ${name}.`);
+    return found;
+  };
+  return {
+    "agent-device": version("AGENT_DEVICE_VERSION"),
+    "expo-device-hub": version("DEVICE_HUB_VERSION"),
+  };
+}
+
 async function customEntries(
   config: ThirdPartyLicensesConfig,
   configDirectory: string,
   includedBundles: ReadonlySet<string>,
 ): Promise<ReadonlyArray<ThirdPartyLicenseEntry>> {
-  const deviceToolVersions: unknown = JSON.parse(
-    await NodeFSP.readFile(
-      new URL("../../apps/server/src/device/deviceToolVersions.json", import.meta.url),
-      "utf8",
-    ),
-  );
-  if (!isRecord(deviceToolVersions)) throw new Error("Device tool versions must be an object.");
+  const deviceToolVersions = await readDeviceToolVersions();
   const entries = await Promise.all(
     config.customNotices
       .filter(

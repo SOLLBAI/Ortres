@@ -10,7 +10,7 @@ test(
   WEB,
   async ({ t3, app, screen, browser }) => {
     await t3.project("demo");
-    const server = startSecondServer(app.baseUrl ?? "");
+    const server = startSecondServer();
     try {
       const { host, token } = await server.ready;
       await makeState(SECOND_HOME).state.project("remote-demo");

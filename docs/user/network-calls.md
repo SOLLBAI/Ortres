@@ -11,6 +11,10 @@ you or your tools explicitly initiate:
   `api.x.ai` or `openrouter.ai`, with the API key saved there. OpenAI and xAI also get your
   vocabulary hints; OpenRouter does not. For OpenRouter the environment also reads its public list
   of speech models, without your key.
+- **Speech models**: when you choose to download a model under Settings → Voice, the environment gets
+  it from `huggingface.co`, which can send it on to Hugging Face's download servers. With the first
+  model, or with a recording that needs it, comes a small model that finds pauses. Ortres checks
+  the SHA-256 of each and keeps them in its home folder. Recordings stay on the environment.
 - **Plan usage**: Ortres asks your signed-in Claude Code and Codex accounts how much of their
   plan is left, and, if you configure a CLIProxyAPI hub, asks the hub. Your Claude organization
   and ChatGPT account IDs go only to Anthropic, OpenAI or your hub. Your devices see only a

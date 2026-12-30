@@ -2,7 +2,7 @@
 //! here. Its cookie opens one share, which `GuestShareService` checks before anything else is read.
 
 mod events;
-mod form;
+pub(super) mod form;
 
 use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::Duration;

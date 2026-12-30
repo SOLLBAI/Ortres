@@ -16,8 +16,9 @@ pub const CLI_RELEASES_PAGE_URL: &str = "https://github.com/SOLLBAI/Ortres/relea
 pub const CLI_RELEASE_CHECKSUMS_FILE: &str = "SHA256SUMS";
 pub const CLI_RELEASE_BASE_URL_ENV: &str = "ORTRES_RELEASE_BASE_URL";
 
-pub const CLI_ARCHIVE_PLATFORM_KEYS: [CliArchivePlatformKey; 5] = [
+pub const CLI_ARCHIVE_PLATFORM_KEYS: [CliArchivePlatformKey; 6] = [
     "darwin-arm64",
+    "darwin-x64",
     "linux-arm64",
     "linux-x64",
     "win32-arm64",
