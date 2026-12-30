@@ -13,7 +13,8 @@ pub const MIN_CONTRAST: u16 = 50;
 pub const DEFAULT_CONTRAST: u16 = 100;
 pub const MAX_CONTRAST: u16 = 200;
 
-pub const DEFAULT_SANS_FONT_STACK: &str = "-apple-system, BlinkMacSystemFont, \"Inter Variable\", \"Segoe UI\", system-ui, sans-serif";
+pub const DEFAULT_SANS_FONT_STACK: &str =
+    "-apple-system, BlinkMacSystemFont, \"Inter Variable\", \"Segoe UI\", system-ui, sans-serif";
 pub const DEFAULT_CODE_FONT_STACK: &str =
     "\"SF Mono\", \"SFMono-Regular\", Menlo, Consolas, \"Liberation Mono\", monospace";
 
@@ -659,18 +660,11 @@ fn mix_oklab(a: Hsla, weight_a: f32, b: Hsla) -> Hsla {
     }
     let first = rgb_to_oklab(a);
     let second = rgb_to_oklab(b);
-    let mix = |i: usize| {
-        (first[i] * a.a * weight_a + second[i] * b.a * weight_b) / alpha
-    };
+    let mix = |i: usize| (first[i] * a.a * weight_a + second[i] * b.a * weight_b) / alpha;
     oklab_to_rgb([mix(0), mix(1), mix(2)], alpha).into()
 }
 
-fn contrast_text(
-    foreground: Hsla,
-    surface: Hsla,
-    target: Hsla,
-    contrast: Contrast,
-) -> Hsla {
+fn contrast_text(foreground: Hsla, surface: Hsla, target: Hsla, contrast: Contrast) -> Hsla {
     let base = mix_oklab(foreground, contrast.base_percent(), surface);
     mix_oklab(base, 1.0 - contrast.boost_percent(), target)
 }
@@ -707,11 +701,7 @@ fn colors_for(appearance: Appearance, dark_style: DarkStyle, contrast: Contrast)
     } else {
         c(0xffffff)
     };
-    let primary: Hsla = if dark {
-        c(0x346bf1)
-    } else {
-        c(0x1b4ed8)
-    };
+    let primary: Hsla = if dark { c(0x346bf1) } else { c(0x1b4ed8) };
     let muted_foreground = if dark { c(0xa3a3a3) } else { c(0x71717b) };
     let secondary = if dark { white(0.03) } else { c(0xfafafa) };
     let muted = if dark { white(0.03) } else { c(0xfafafa) };
@@ -925,10 +915,18 @@ fn colors_for(appearance: Appearance, dark_style: DarkStyle, contrast: Contrast)
             contrast_text(colors.popover_foreground, colors.popover, target, contrast);
         colors.contrast_accent_foreground =
             contrast_text(colors.accent_foreground, colors.accent, target, contrast);
-        colors.contrast_secondary_foreground =
-            contrast_text(colors.secondary_foreground, colors.secondary, target, contrast);
-        colors.contrast_message_foreground =
-            contrast_text(colors.message_foreground, colors.message_surface, target, contrast);
+        colors.contrast_secondary_foreground = contrast_text(
+            colors.secondary_foreground,
+            colors.secondary,
+            target,
+            contrast,
+        );
+        colors.contrast_message_foreground = contrast_text(
+            colors.message_foreground,
+            colors.message_surface,
+            target,
+            contrast,
+        );
         colors.contrast_sidebar_foreground =
             contrast_text(colors.sidebar_foreground, colors.sidebar, target, contrast);
         colors.contrast_sidebar_muted_foreground = contrast_text(
@@ -937,11 +935,8 @@ fn colors_for(appearance: Appearance, dark_style: DarkStyle, contrast: Contrast)
             target,
             contrast,
         );
-        colors.contrast_sidebar_border = contrast_line(
-            colors.sidebar_border,
-            colors.sidebar_foreground,
-            contrast,
-        );
+        colors.contrast_sidebar_border =
+            contrast_line(colors.sidebar_border, colors.sidebar_foreground, contrast);
     }
     colors
 }

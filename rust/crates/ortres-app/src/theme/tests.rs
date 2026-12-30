@@ -67,7 +67,10 @@ fn contrast_scales_from_fifty_to_two_hundred() {
         DiffColorScheme::Default,
         &FontPreferences::default(),
     );
-    assert_ne!(high.colors.contrast_foreground, base.colors.contrast_foreground);
+    assert_ne!(
+        high.colors.contrast_foreground,
+        base.colors.contrast_foreground
+    );
     assert_ne!(high.colors.contrast_border, base.colors.contrast_border);
     assert_eq!(base.colors.contrast_foreground, base.colors.foreground);
 
@@ -78,13 +81,22 @@ fn contrast_scales_from_fifty_to_two_hundred() {
         DiffColorScheme::Default,
         &FontPreferences::default(),
     );
-    assert_ne!(low.colors.contrast_foreground, base.colors.contrast_foreground);
+    assert_ne!(
+        low.colors.contrast_foreground,
+        base.colors.contrast_foreground
+    );
 }
 
 #[test]
 fn typography_and_sizes_follow_web_defaults() {
-    assert_eq!(DEFAULT_SANS_FONT_STACK, "-apple-system, BlinkMacSystemFont, \"Inter Variable\", \"Segoe UI\", system-ui, sans-serif");
-    assert_eq!(DEFAULT_CODE_FONT_STACK, "\"SF Mono\", \"SFMono-Regular\", Menlo, Consolas, \"Liberation Mono\", monospace");
+    assert_eq!(
+        DEFAULT_SANS_FONT_STACK,
+        "-apple-system, BlinkMacSystemFont, \"Inter Variable\", \"Segoe UI\", system-ui, sans-serif"
+    );
+    assert_eq!(
+        DEFAULT_CODE_FONT_STACK,
+        "\"SF Mono\", \"SFMono-Regular\", Menlo, Consolas, \"Liberation Mono\", monospace"
+    );
     let typography = Typography::resolve(&FontPreferences {
         interface_font_size: 99.0,
         prompt_font_size: 1.0,
@@ -179,5 +191,8 @@ fn no_other_crate_file_names_a_colour_or_font() {
     }
     let mut found = Vec::new();
     walk(&root, &root.join("theme"), &mut found);
-    assert!(found.is_empty(), "colour/font literals outside theme: {found:?}");
+    assert!(
+        found.is_empty(),
+        "colour/font literals outside theme: {found:?}"
+    );
 }
