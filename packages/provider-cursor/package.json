@@ -25,9 +25,7 @@
     "@ortres/contracts": "workspace:*",
     "@ortres/provider-core": "workspace:*",
     "@ortres/shared": "workspace:*",
-    "effect": "catalog:",
-    "jsonc-parser": "3.3.1",
-    "yaml": "catalog:"
+    "effect": "catalog:"
   },
   "devDependencies": {
     "@effect/platform-node": "catalog:",
