@@ -397,7 +397,7 @@ async fn serve_home(
             work_welcome::open_browser(&link).await;
         }
         work_start::follow(settings.clone()).await;
-        Ok(())
+        anyhow::Ok(())
     };
     let telling = settings::answers::tell_followers(settings.clone(), caches);
     tokio::select! {
@@ -583,6 +583,7 @@ async fn own_settings(
     );
     let of_threads = providers.clone();
     let registered = providers.clone();
+    let of_workflows = providers.clone();
     let of_guests = snapshots_of(providers.clone());
     let told_settings = settings.clone();
     let about_feeds = feeds::answer_here(Box::new(move |feed| match feed["topic"].as_str()? {
@@ -669,7 +670,7 @@ async fn own_settings(
         secrets_dir,
         http: crate::fetch_client::direct_client(),
         workflow_code: work_workflows::WorkflowCode::own(
-            providers.clone(),
+            of_workflows,
             Arc::clone(prepared.vcs.node()),
         ),
     });

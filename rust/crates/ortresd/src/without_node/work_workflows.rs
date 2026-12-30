@@ -649,20 +649,23 @@ async fn call_forge(forge: &WorkflowForge, method: &str, input: &Value) -> Reply
             created.map(|created| json!(created))
         }
         "pullRequestsList" => {
-            let listed = forge.pull_requests_list(&read::<PullRequestQuery>(input)?);
-            listed.await.map(|listed| json!(listed))
+            let query = read::<PullRequestQuery>(input)?;
+            let listed = forge.pull_requests_list(&query).await;
+            listed.map(|listed| json!(listed))
         }
         "pullRequestsRead" => {
             let pull_request = read::<PullRequestAddress>(input)?;
             forge.pull_requests_read(&pull_request).await
         }
         "pullRequestsComment" => {
-            let commented = forge.pull_requests_comment(&pull_request()?, text("body"));
+            let pull_request = pull_request()?;
+            let commented = forge.pull_requests_comment(&pull_request, text("body"));
             commented.await.map(|()| Value::Null)
         }
         "pullRequestsAct" => {
             let method = input["mergeMethod"].as_str();
-            let acted = forge.pull_requests_act(&pull_request()?, text("action"), method);
+            let pull_request = pull_request()?;
+            let acted = forge.pull_requests_act(&pull_request, text("action"), method);
             acted.await.map(|()| Value::Null)
         }
         _ => return Err(format!("Unknown forge call of a workflow: {method}")),
