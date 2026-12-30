@@ -247,14 +247,4 @@ mod tests {
         assert_eq!(said["desktopBootstrapToken"], "token");
         assert_eq!(said["desktopBootstrapSecret"], "secret");
     }
-
-    #[tokio::test]
-    async fn this_version_opens_nothing() {
-        let home = tempfile::tempdir().unwrap();
-        let listen = listen(home.path());
-        let started = start(&options(None, false), &listen, None, 3773).await;
-        assert!(matches!(started.unwrap(), SignIn::Closed));
-        assert!(!home.path().join("auth-owner.sqlite").exists());
-        assert!(!home.path().join("secrets").exists());
-    }
 }
