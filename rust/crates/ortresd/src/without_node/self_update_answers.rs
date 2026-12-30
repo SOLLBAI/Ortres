@@ -16,10 +16,14 @@ use tokio::sync::Notify;
 use super::options::Options;
 use super::work_answers::{Answer, text as text_of};
 use super::{facts, text};
+use crate::cloud::node_self_update::runner;
+use crate::cloud::pinned_runtime::PinnedRuntimeRunner;
+use crate::cloud::self_update::{SelfUpdateHost, prune_runtimes_on_start};
 use crate::node_calls::AnswerHere;
 use crate::service_launcher::launcher::{Launcher, LauncherSelectionOptions, UpdateRequest};
 use crate::service_launcher::restore_marker_path::{read_service_state, service_state_path};
 use crate::service_launcher::service_log_path::BackupSpaceProbe;
+use crate::watch_directory_replacements::AbortOnDrop;
 
 /// Of every launcher so far that starts a server without Node. The launcher can be older than this
 /// server, so one with another protocol has to say so when it starts a server.
@@ -106,7 +110,7 @@ impl Server {
                 "selfUpdateRequestLauncher" => {
                     return Some(Arc::clone(&server).asked(payload.clone()).boxed());
                 }
-                // Nothing in this server removes runtimes, so an install needs no hold.
+                // This server removes runtimes only at its start, under the lock of an install.
                 "selfUpdateInstallHold" | "selfUpdateInstallHoldRelease" => json!({}),
                 "selfUpdateInstallHoldRenew" => json!(true),
                 _ => return None,
@@ -114,6 +118,37 @@ impl Server {
             Some(std::future::ready(Ok(answer)).boxed())
         })
     }
+}
+
+/// `pruneRuntimesOnStart`, which Node ran when it started its self-update service.
+pub fn prune_on_start(options: &Options) -> Option<AbortOnDrop> {
+    let host = SelfUpdateHost {
+        platform: host_process::platform().to_owned(),
+        arch: host_process::architecture().to_owned(),
+        executable_path: host_process::executable_path(),
+        home_dir: host_process::home_directory(),
+        environment: std::env::vars_os()
+            .map(|(name, value)| {
+                let lossy = |text: std::ffi::OsString| text.to_string_lossy().into_owned();
+                (lossy(name), lossy(value))
+            })
+            .collect(),
+        // Without a version of its own, this server's runtime would look unused.
+        current_version: facts::app_version()?,
+    };
+    let base_dir = options.base_dir.to_str()?.to_owned();
+    Some(prune(base_dir, options.is_supervised, host, runner()))
+}
+
+fn prune(
+    base_dir: String,
+    managed: bool,
+    host: SelfUpdateHost,
+    runner: PinnedRuntimeRunner,
+) -> AbortOnDrop {
+    AbortOnDrop(tokio::spawn(async move {
+        prune_runtimes_on_start(&base_dir, managed, &host, &runner).await;
+    }))
 }
 
 /// `restart` ends the server, which the launcher that started it then notices.

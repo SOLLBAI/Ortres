@@ -7,6 +7,7 @@ use pretty_assertions::assert_eq;
 use super::*;
 use crate::cloud::service_protocol::{ServiceState, ServiceUpdateRecord};
 use crate::node_calls::NodeCalls;
+use crate::process_runner::ProcessRunOutput;
 use crate::server_methods::{ServerMethods, ServerMethodsInput};
 use crate::service_launcher::restore_marker_path::write_service_state;
 use crate::service_launcher::trial::{Event, Machine, Outcome, go_on, prepared_path};
@@ -228,4 +229,48 @@ async fn refuses_an_update_without_a_launcher() {
         "{refused}"
     );
     assert_eq!(home.update().await, None);
+}
+
+#[tokio::test]
+async fn removes_a_runtime_that_no_update_uses_any_more() {
+    let folder = tempfile::tempdir().unwrap();
+    let versions = folder.path().join("runtime").join("versions");
+    let long_ago = std::time::SystemTime::UNIX_EPOCH;
+    for version in [OLD, NEW] {
+        let runtime = versions.join(version);
+        std::fs::create_dir_all(&runtime).unwrap();
+        let installed = runtime.join(".install-complete");
+        std::fs::write(&installed, format!("{version}\n")).unwrap();
+        let installed = std::fs::File::options().write(true).open(installed);
+        installed.unwrap().set_modified(long_ago).unwrap();
+    }
+    let host = SelfUpdateHost {
+        platform: "darwin".to_owned(),
+        arch: "arm64".to_owned(),
+        executable_path: "/usr/local/bin/t3".to_owned(),
+        home_dir: folder.path().to_string_lossy().into_owned(),
+        environment: Default::default(),
+        current_version: NEW.to_owned(),
+    };
+    // The list of processes and every other program answer nothing.
+    let runner = PinnedRuntimeRunner::new(|_| {
+        let output = ProcessRunOutput {
+            stdout: "p42\nftxt\nn/bin/sh\n".to_owned(),
+            stderr: String::new(),
+            code: Some(0),
+            timed_out: false,
+            stdout_truncated: false,
+            stderr_truncated: false,
+            stdout_invalid_utf8: false,
+            stderr_invalid_utf8: false,
+        };
+        std::future::ready(Ok(output)).boxed()
+    });
+    let base_dir = folder.path().to_string_lossy().into_owned();
+
+    let mut pruning = prune(base_dir, true, host, runner);
+    (&mut pruning.0).await.unwrap();
+
+    assert!(!versions.join(OLD).exists());
+    assert!(versions.join(NEW).exists());
 }

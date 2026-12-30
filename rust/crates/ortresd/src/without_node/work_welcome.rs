@@ -115,6 +115,7 @@ pub async fn tell(
     options: &Options,
     settings: &SettingsService,
     lifecycle: &ServerLifecycleEvents,
+    update_outcome: Option<Value>,
 ) -> anyhow::Result<()> {
     let cwd = text(&options.cwd)?;
     let targets = match running() {
@@ -125,12 +126,16 @@ pub async fn tell(
     let parts = parts.context("the server does not know itself")?;
     let own = parts.environment().await.context("no environment")?;
     lifecycle.publish(welcome(&own, cwd, targets));
-    lifecycle.publish(json!({
-        "version": 1,
-        "type": "ready",
-        "payload": { "at": now_iso(), "environment": own },
-    }));
+    lifecycle.publish(ready(&own, update_outcome));
     Ok(())
+}
+
+fn ready(environment: &Value, update_outcome: Option<Value>) -> Value {
+    let mut payload = json!({ "at": now_iso(), "environment": environment });
+    if let Some(outcome) = update_outcome {
+        payload["updateOutcome"] = outcome;
+    }
+    json!({ "version": 1, "type": "ready", "payload": payload })
 }
 
 pub async fn open_browser(pairing_link: &str) {
@@ -225,6 +230,16 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
+
+    #[test]
+    fn ready_says_how_an_update_ended() {
+        let outcome = json!({ "id": "one", "status": "committed" });
+        let told = ready(&json!({}), Some(outcome.clone()));
+        assert_eq!(told["payload"]["updateOutcome"], outcome);
+        let plain = ready(&json!({}), None);
+        let payload = plain["payload"].as_object().unwrap();
+        assert!(!payload.contains_key("updateOutcome"));
+    }
 
     #[test]
     fn names_the_folder_it_serves() {

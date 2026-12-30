@@ -27,6 +27,7 @@ use super::*;
 use crate::acp_registry_host::tests::test_process_host;
 use crate::acp_registry_management::tests::node_program;
 use crate::node_calls::NodeCallError;
+use crate::orchestrator_runtime::card_methods::sweep_secret_requests;
 use crate::orchestrator_runtime::run::RunningThreads;
 use crate::orchestrator_runtime::takeover_rpc::Alone;
 use crate::project::project_service::ProjectCreateInput;
@@ -384,9 +385,17 @@ async fn walk(home: &Path) {
     let scratch = folders.ensure_scratch_project().await.unwrap();
     assert_eq!(folder(&scratch.project_id).await.unwrap()["scratch"], true);
 
+    // What an earlier run left goes at the start, not only at the first answer.
+    let expired = "fedcba9876543210fedcba9876543210";
+    let old = json!({ "projectId": "plain", "value": "made-up", "savedAt": 0 });
+    let secrets = ServerSecretStore::open(&listen.secrets_dir).unwrap();
+    let left = format!("secret-request-{expired}");
+    secrets.set(&left, old.to_string().as_bytes()).unwrap();
+    sweep_secret_requests(Path::new(&listen.secrets_dir));
+    assert!(secrets.get(&left).unwrap().is_none());
+
     let id = "0123456789abcdef0123456789abcdef";
     let stored = json!({ "projectId": "plain", "value": "made-up", "savedAt": now_millis() });
-    let secrets = ServerSecretStore::open(&listen.secrets_dir).unwrap();
     let name = format!("secret-request-{id}");
     secrets.set(&name, stored.to_string().as_bytes()).unwrap();
     let consume = |project: &str| {

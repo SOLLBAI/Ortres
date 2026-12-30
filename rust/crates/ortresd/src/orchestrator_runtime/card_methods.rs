@@ -170,6 +170,17 @@ pub(crate) fn secret_requests(
     Ok(requests)
 }
 
+/// Node made this service at its start: what earlier runs left goes then, and every hour after.
+pub(crate) fn sweep_secret_requests(secrets_dir: &Path) {
+    let (Ok(threads), Some(host)) = (run::running(), SECRETS.get()) else {
+        tracing::warn!("Could not sweep expired secrets");
+        return;
+    };
+    if let Err(cause) = secret_requests(&threads, host, secrets_dir) {
+        tracing::warn!(%cause, "Could not sweep expired secrets");
+    }
+}
+
 /// The agent's tools take the stored answer in Node, from the same secret store.
 async fn answer_secret(
     threads: Arc<RunningThreads>,
