@@ -54,9 +54,9 @@ mod tests {
     use std::task::{Context as TaskContext, Poll};
 
     use gpui_kit::test::TestWindowExt as _;
-    use gpui_kit::{AppContext as _, TestAppContext};
+    use gpui_kit::{AppContext as _, Task, TestAppContext};
 
-    use super::*;
+    use super::open_app_window;
 
     fn ready<T: 'static>(task: Task<T>) -> T {
         let mut task = std::pin::pin!(task);
