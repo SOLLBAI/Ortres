@@ -14,9 +14,10 @@ const sections = [
   title="Privacy Policy | Ortres"
   description="What Ortres sends over the network, and what stays on your machine."
   heading="Ortres Privacy Policy"
-  lede="Ortres runs on your own machines. It sends no analytics, crash reports or traces. This page lists the few connections it makes and where they go."
-  effectiveDate="To be set at sign-off"
-  lastUpdated="To be set at sign-off"
+  publisher="Ortres"
+  lede="Ortres runs on your own machines. It sends no analytics, crash reports or traces. This page lists the connections it makes and where they go."
+  effectiveDate="2026-12-30"
+  lastUpdated="2026-12-30"
   sections={sections}
 >
   <section id="introduction">
@@ -40,8 +41,7 @@ const sections = [
       Ortres sends no product analytics, crash reports or traces. Nothing leaves your machine
       except the traffic you or your tools start. Settings and data under{" "}<code
         >~/.ortres/userdata</code
-      >
-      stay on your devices. Diagnostics such as logs, process CPU and memory history stay there
+      >{" "}stay on your devices. Diagnostics such as logs, process CPU and memory history stay there
       too, until you copy or share them yourself.
     </p>
   </section>
@@ -56,10 +56,16 @@ const sections = [
         process them under their own privacy policies.
       </li>
       <li>
+        <strong>Voice.</strong> Recordings stay on the computer that runs Ortres, unless you choose
+        OpenAI, Grok or OpenRouter under Settings → Voice. Then each recording goes to the one you
+        chose, with the API key you saved. Speech models you download come from huggingface.co.
+      </li>
+      <li>
         <strong>Plan usage.</strong> Ortres asks your signed-in Claude Code and Codex accounts how
         much of their plan is left, and asks your CLIProxyAPI hub if you configure one. Your Claude
         organization and ChatGPT account IDs go only to Anthropic, OpenAI or your hub. Your devices
-        see only a one-way hash of them.
+        see only a one-way hash of them. While a Cursor provider is on, the usage page asks Cursor
+        for that account's usage history.
       </li>
       <li>
         <strong>GitHub.</strong> When GitHub is connected, Ortres asks your GitHub host (github.com
@@ -68,9 +74,18 @@ const sections = [
         and are never sent to your devices. Nothing is requested while GitHub is not connected.
       </li>
       <li>
+        <strong>Outside agents.</strong> When an agent you signed in asks for milestones by webhook,
+        Ortres sends them to the address that agent gave, until the subscription runs out or you
+        revoke the agent.
+      </li>
+      <li>
+        <strong>Browser download.</strong> The first time an agent needs a browser on the server,
+        Ortres downloads Chrome's headless shell from storage.googleapis.com.
+      </li>
+      <li>
         <strong>Explicit update checks.</strong> Ortres queries your configured npm registry only
-        when you trigger a provider CLI update check or open the update-track dialog. Packaged
-        desktop builds from this fork embed no automatic update feed.
+        when you trigger a provider CLI update check or open the update-track dialog. Published
+        desktop builds embed no automatic update feed.
       </li>
     </ul>
   </section>
