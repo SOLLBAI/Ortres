@@ -16,10 +16,19 @@ import {
 } from "./harness.mjs";
 import { nodeServers, witnessNode } from "./node-witness.mjs";
 import { expect, expectEqual } from "./thread-flows.mjs";
-import { storedThreads } from "./thread-tables.mjs";
+import { isQuiet, storedThreads } from "./thread-tables.mjs";
 
 const WITHOUT_NODE = "without-node";
 const TITLES = ["First", "Second", "Third"];
+
+/** `--wait` ends with the run, while the worker may still capture its checkpoint. */
+async function untilQuiet(home, threadIds) {
+  const deadline = Date.now() + 60_000;
+  while (!isQuiet(home, threadIds)) {
+    if (Date.now() > deadline) throw new Error("The old server did not finish its work");
+    await sleep(50);
+  }
+}
 
 /** `t3 start` with no home named. */
 async function startAlone(t3, server, repoRoot) {
@@ -97,6 +106,12 @@ export const homeMoveFlow = {
       }
       const before = storedThreads(old.home);
       expectEqual(before.length, TITLES.length, "The threads in the old home");
+      // Work that is left runs again at the next start and makes its thread the newest one,
+      // also between two of the lists below.
+      await untilQuiet(
+        old.home,
+        before.map(({ id }) => id),
+      );
       await old.stop({ keep: true });
       isStopped = true;
 
@@ -118,8 +133,8 @@ export const homeMoveFlow = {
 
       const list = ["thread", "list", "--project", folder, "--json"];
       const listed = await t3.json(list);
-      // The startup migration refreshes every thread's updatedAt concurrently, so the
-      // newest-first order of equally fresh threads is not stable; compare the set by title.
+      // A server that stops ends the sessions of all threads at once, so which of them is
+      // the newest differs from run to run; compare them by title.
       record(
         "threads",
         listed
