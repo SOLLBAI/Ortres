@@ -66,6 +66,10 @@ impl Files {
         if archive.len() as u64 > MAX_ENTRIES {
             return Err(Stop::Truncated);
         }
+        // The crate finds an archive that other bytes precede; yauzl does not.
+        if archive.offset() != 0 {
+            return Err(Stop::Rejected("Invalid archive"));
+        }
         let mut files = Self {
             parts: HashMap::new(),
             folded: HashMap::new(),
