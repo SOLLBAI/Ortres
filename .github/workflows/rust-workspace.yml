@@ -182,6 +182,10 @@ jobs:
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
 
+      - name: Check out the Node server
+        if: ${{ matrix.half }}
+        uses: ./.github/actions/node-reference
+
       - name: Scenario suite
         if: ${{ matrix.half }}
         run: >-

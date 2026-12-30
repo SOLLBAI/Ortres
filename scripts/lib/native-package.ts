@@ -70,13 +70,18 @@ export const NATIVE_PARTS: ReadonlyArray<NativePart> = [
 /** Where the app finds the web app that ortresd serves (keeper.rs). */
 const WEB_APP = "server/client";
 
-/** ortresd starts it for Cursor and Muse Code. The Cursor SDK has no build for Windows on ARM. */
+/** ortresd starts it for Cursor, Muse Code and speech. Neither Cursor nor speech has a build
+ * for Windows on ARM. */
 const JS_HELPER_FILES: Readonly<Record<NativeArch, ReadonlyArray<string>>> = {
   x64: [
     "ortresd/ortres-js-helper.mjs",
     "ortresd/node_modules/@cursor/sdk/package.json",
     "ortresd/node_modules/@cursor/sdk-win32-x64/package.json",
+    "ortresd/node_modules/transcribe-cpp/package.json",
+    "ortresd/node_modules/@transcribe-cpp/win32-x64-cpu-vulkan/transcribe.dll",
+    "ortresd/node_modules/@koromix/koffi-win32-x64/package.json",
   ],
+  // Speech has no engine there either.
   arm64: ["ortresd/ortres-js-helper.mjs", "ortresd/node_modules/@cursor/sdk/package.json"],
 };
 
@@ -162,7 +167,7 @@ export function stagePackage(input: {
   readonly folder: string;
   readonly inputs: NativeInputs;
   readonly package: NativePackage;
-  /** ortresd's own, which `t3` compares with what the binary says (packages/shared/src/ortresdAttach.ts). */
+  /** ortresd's own, which `t3` compares with what the binary says. */
   readonly ortresdVersion: string;
 }): void {
   const { folder } = input;

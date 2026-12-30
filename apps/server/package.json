@@ -10,20 +10,23 @@
   "type": "module",
   "scripts": {
     "typecheck": "effect-tsgo tsrs --noEmit",
-    "test": "vp test run"
+    "test": "vp test run",
+    "speech:catalog:sync": "node scripts/sync-speech-catalog.ts",
+    "speech:catalog:check": "node scripts/sync-speech-catalog.ts --check"
   },
   "dependencies": {
     "@cursor/sdk": "1.5.0",
     "@effect/platform-node": "catalog:",
     "@ortres/provider-cursor": "workspace:*",
     "@ortres/provider-muse": "workspace:*",
-    "diff": "8.0.3",
     "effect": "catalog:",
+    "transcribe-cpp": "0.4.1",
     "undici": "catalog:",
     "zod": "^4.6.5"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
+    "@handy-computer/models": "0.2.3",
     "@types/node": "catalog:",
     "effect-acp": "workspace:*",
     "vite-plus": "catalog:"

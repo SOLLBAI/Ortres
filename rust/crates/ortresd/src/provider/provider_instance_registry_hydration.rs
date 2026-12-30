@@ -151,7 +151,7 @@ pub const DEV_REPLAY_INSTANCE_ID: &str = "devReplay";
 pub struct DevReplayHost {
     /// `ServerConfig.devUrl`.
     pub dev_url: Option<String>,
-    /// `apps/server/scripts/dev-replay-agent.ts` of the checkout the server runs from.
+    /// `scripts/dev-replay-agent.ts` of the checkout the server runs from.
     pub agent_path: String,
     /// `HostProcess.ExecutablePath`: the Node that runs the agent.
     pub executable_path: String,

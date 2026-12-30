@@ -1,6 +1,6 @@
-//! The Node of the user's own, for the two SDKs that are JavaScript. It runs
-//! `ortres-js-helper.mjs` (apps/server/src/jsHelper.ts) while a session, a text or a status check
-//! of Cursor or Muse needs it.
+//! The Node of the user's own, for what is JavaScript: two SDKs, and the engine for speech. It
+//! runs `ortres-js-helper.mjs` (apps/server/src/jsHelper.ts) while a session, a text or a status
+//! check of Cursor or Muse needs it, and while a speech model is loaded.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -28,6 +28,8 @@ const TIMEOUT_MS: u64 = 8_000;
 pub enum Sdk {
     Cursor,
     Muse,
+    /// Not an SDK: recordings that this computer writes down.
+    Speech,
 }
 
 impl Sdk {
@@ -42,6 +44,7 @@ impl Sdk {
         match self {
             Self::Cursor => CURSOR_DRIVER_KIND,
             Self::Muse => MUSE_PROVIDER,
+            Self::Speech => "speech",
         }
     }
 
@@ -49,6 +52,7 @@ impl Sdk {
         match self {
             Self::Cursor => "Cursor",
             Self::Muse => "Muse Code",
+            Self::Speech => "Voice transcription",
         }
     }
 }

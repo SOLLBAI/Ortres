@@ -58,6 +58,13 @@ beforeEach(() => {
   for (const name of ["sdk", "sdk-win32-x64"]) {
     write(`helpers/js-helper/node_modules/@cursor/${name}/package.json`, "{}");
   }
+  for (const name of [
+    "transcribe-cpp/package.json",
+    "@transcribe-cpp/win32-x64-cpu-vulkan/transcribe.dll",
+    "@koromix/koffi-win32-x64/package.json",
+  ]) {
+    write(`helpers/js-helper/node_modules/${name}`, "{}");
+  }
 });
 afterEach(() => NodeFS.rmSync(temp, { recursive: true, force: true }));
 
@@ -90,13 +97,16 @@ describe("the native app's package", () => {
       PACKAGE_FILE,
       "ortresd/node_modules/@cursor/sdk-win32-x64/package.json",
       "ortresd/node_modules/@cursor/sdk/package.json",
+      "ortresd/node_modules/@koromix/koffi-win32-x64/package.json",
+      "ortresd/node_modules/@transcribe-cpp/win32-x64-cpu-vulkan/transcribe.dll",
+      "ortresd/node_modules/transcribe-cpp/package.json",
       "ortresd/ortres-js-helper.mjs",
       "ortresd/ortresd-version.json",
       "ortresd/ortresd.exe",
       "resource-monitor/t3-resource-monitor.exe",
       "server/client/index.html",
     ]);
-    expect(signableFiles(folder)).toHaveLength(6);
+    expect(signableFiles(folder)).toHaveLength(7);
   });
 
   it("needs every helper and the web app, and refuses Node", () => {

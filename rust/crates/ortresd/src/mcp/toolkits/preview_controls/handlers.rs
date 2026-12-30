@@ -80,7 +80,6 @@ struct Controls<'a> {
     threads: &'a dyn ThreadAccessReads,
     broker: &'a PreviewAutomationBroker,
     manager: PreviewManager,
-    without_node: bool,
 }
 
 async fn run(call: ToolCall, decode: fn(&Map<String, Value>) -> Option<Input>) -> ToolOutcome {
@@ -97,7 +96,6 @@ async fn run(call: ToolCall, decode: fn(&Map<String, Value>) -> Option<Input>) -
         threads: &*running.runtime.threads,
         broker: &broker,
         manager,
-        without_node: call.host.node.answers_here(),
     };
     controls.answer(input).await
 }
@@ -107,7 +105,7 @@ impl Controls<'_> {
         &self,
         access: Access<'static>,
     ) -> Result<McpThreadInvocationScope<'_>, Refused> {
-        admit(access, self.scope, self.threads, self.without_node).await
+        admit(access, self.scope, self.threads).await
     }
 
     async fn answer(&self, input: Input) -> ToolOutcome {

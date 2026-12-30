@@ -63,13 +63,14 @@ the nightly train, run your installed `t3` (for example `t3 connect`), not
 ### Intel Macs
 
 There is no `t3` executable for Intel Macs (the desktop app is available). To
-run a server there, build it from source with `vp`, which provides the Node version it needs
-([Install vp](../operations/00_development.md#first-checkout)):
+run a server there, build it from source with `vp`, which provides the Node version the web build
+needs ([Install vp](../operations/00_development.md#first-checkout)), and with a Rust toolchain:
 
 ```bash
 git clone https://github.com/SOLLBAI/Ortres
-cd t3code && vp i && vp run build:desktop
-node apps/server/dist/bin.mjs
+cd Ortres && vp i && vp run build:desktop
+(cd rust && cargo build --release -p ortresd)
+rust/target/release/ortresd --without-node --base-dir ~/.ortres --static-dir apps/web/dist
 ```
 
 `t3 update` and the background service do not apply to a server run this way;

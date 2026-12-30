@@ -14,12 +14,9 @@
   },
   "dependencies": {
     "@ortres/contracts": "workspace:*",
-    "@ortres/shared": "workspace:*",
-    "@ortres/source-control-core": "workspace:*",
-    "effect": "catalog:"
+    "@ortres/source-control-core": "workspace:*"
   },
   "devDependencies": {
-    "@effect/vitest": "catalog:",
     "@types/node": "catalog:",
     "vite-plus": "catalog:"
   }

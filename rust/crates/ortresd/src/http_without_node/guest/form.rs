@@ -1,5 +1,6 @@
-//! A guest's message as form data. It reads what Effect's multipart parser reads under the limits
-//! of `readSubmission`, and stops a form with too many parts or bytes before it reaches the disk.
+//! Form data: a guest's message, and the files for a page of the server's browser. It reads what
+//! Effect's multipart parser reads under the limits of each, and stops a form with too many parts
+//! or bytes before it reaches the disk.
 
 use std::sync::LazyLock;
 
@@ -14,10 +15,18 @@ use tokio::io::AsyncWriteExt as _;
 use crate::guest_attachments::GuestUpload;
 use crate::guest_share_service::GuestShareAccessError;
 
-const MAX_PARTS: usize = 4 + 4;
-/// With the part's headers.
-const MAX_PART_BYTES: usize = 10 * 1024 * 1024;
-const MAX_TOTAL_BYTES: usize = MAX_PART_BYTES + 64 * 1024;
+pub(in crate::http_without_node) struct Limits {
+    pub parts: usize,
+    /// With the part's headers.
+    pub part_bytes: usize,
+    pub total_bytes: usize,
+}
+
+const GUEST_LIMITS: Limits = Limits {
+    parts: 4 + 4,
+    part_bytes: 10 * 1024 * 1024,
+    total_bytes: 10 * 1024 * 1024 + 64 * 1024,
+};
 const MAX_HEAD_BYTES: usize = 16 * 1024;
 const MAX_HEADERS: usize = 101;
 /// RFC 2046. It also bounds what looking for the boundary costs.
@@ -87,6 +96,7 @@ enum State {
 }
 
 struct Parser {
+    limits: Limits,
     delimiter: Vec<u8>,
     /// What can be the beginning of a delimiter.
     pending: Vec<u8>,
@@ -101,8 +111,9 @@ fn position(bytes: &[u8], wanted: &[u8]) -> Option<usize> {
 }
 
 impl Parser {
-    fn new(boundary: &str) -> Self {
+    fn new(boundary: &str, limits: Limits) -> Self {
         Self {
+            limits,
             delimiter: format!("\r\n--{boundary}").into_bytes(),
             // The first boundary has no line before it.
             pending: LINE_END.to_vec(),
@@ -115,7 +126,7 @@ impl Parser {
 
     fn write(&mut self, chunk: &[u8]) -> Read<Vec<Piece>> {
         self.total_bytes += chunk.len();
-        if self.total_bytes > MAX_TOTAL_BYTES {
+        if self.total_bytes > self.limits.total_bytes {
             return Err(GuestShareAccessError::TooLarge);
         }
         let mut pieces = Vec::new();
@@ -156,7 +167,7 @@ impl Parser {
                 return Ok(());
             }
             self.parts += 1;
-            if self.parts > MAX_PARTS {
+            if self.parts > self.limits.parts {
                 return Err(GuestShareAccessError::TooManyFiles);
             }
             self.part_bytes = 0;
@@ -165,7 +176,7 @@ impl Parser {
             content = bytes.get(2..).unwrap_or_default();
         }
         self.part_bytes += bytes.len();
-        if self.part_bytes > MAX_PART_BYTES {
+        if self.part_bytes > self.limits.part_bytes {
             return Err(GuestShareAccessError::TooLarge);
         }
         match &mut self.state {
@@ -421,7 +432,7 @@ async fn store(form: &mut Form, head: FileHead) -> Read<File> {
 
 pub(super) async fn read(content_type: &str, body: &mut BodyDataStream) -> Read<Form> {
     let boundary = boundary_of(content_type).ok_or(GuestShareAccessError::Rejected)?;
-    let mut parser = Parser::new(&boundary);
+    let mut parser = Parser::new(&boundary, GUEST_LIMITS);
     let mut form = Form::default();
     let mut open: Option<File> = None;
     while let Some(chunk) = body.next().await {
@@ -459,4 +470,48 @@ pub(super) async fn read(content_type: &str, body: &mut BodyDataStream) -> Read<
         stored.flush().await.map_err(unstored)?;
     }
     Ok(form)
+}
+
+pub(in crate::http_without_node) struct SentFile {
+    pub name: String,
+    pub content_type: String,
+    pub bytes: Vec<u8>,
+}
+
+/// Every file of a form, whatever its field. A form that breaks a limit is `TooLarge` or
+/// `TooManyFiles`, and one that cannot be read is `Rejected`.
+pub(in crate::http_without_node) async fn read_files(
+    content_type: &str,
+    body: &mut BodyDataStream,
+    limits: Limits,
+) -> Read<Vec<SentFile>> {
+    let boundary = boundary_of(content_type).ok_or(GuestShareAccessError::Rejected)?;
+    let mut parser = Parser::new(&boundary, limits);
+    let mut files: Vec<SentFile> = Vec::new();
+    let mut is_kept = false;
+    while let Some(chunk) = body.next().await {
+        let chunk = chunk.map_err(|_| GuestShareAccessError::Rejected)?;
+        for piece in parser.write(&chunk)? {
+            match piece {
+                Piece::Field(..) => {}
+                Piece::File(_, head) => {
+                    is_kept = !head.name.is_empty();
+                    if is_kept {
+                        files.push(SentFile {
+                            name: head.name,
+                            content_type: head.content_type,
+                            bytes: Vec::new(),
+                        });
+                    }
+                }
+                Piece::Bytes(bytes) => {
+                    if let Some(file) = files.last_mut().filter(|_| is_kept) {
+                        file.bytes.extend(bytes);
+                    }
+                }
+            }
+        }
+    }
+    parser.end()?;
+    Ok(files)
 }

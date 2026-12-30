@@ -260,10 +260,8 @@ ENV/**
 # definition, or theme) instead; review agents can still read these on demand.
 **/*.generated.ts
 **/*.graphql.ts
-packages/source-control-github/schema/github.graphql
 apps/mobile/generated-uniwind-*
 apps/mobile/clerk-theme.json
-apps/server/src/testUtils/shardWeights.json
 infra/relay/migrations/**/snapshot.json
 
 # Provider transcripts recorded from real CLI runs for the orchestration replay

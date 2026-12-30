@@ -190,9 +190,6 @@ export default defineConfig({
       "pnpm-lock.yaml",
       "*.tsbuildinfo",
       "**/routeTree.gen.ts",
-      "**/*.graphql.ts",
-      "packages/source-control-github/schema/**",
-      "apps/server/schema/**",
       "apps/mobile/android/**",
       "apps/mobile/ios/**",
       "apps/mobile/uniwind-types.d.ts",
@@ -201,9 +198,9 @@ export default defineConfig({
       "rust/schema/rpc/**",
       "rust/schema/mcp-tools.json",
       "rust/schema/acp-decode.json",
-      // Parity cases written one per line by packages/effect-acp/scripts/rust-acp-decode-parity.ts.
+      // Parity cases written one per line.
       "rust/fixtures/acp_decode/**",
-      // The same for packages/contracts/scripts/rust-thread-decode-parity.ts.
+      // The same, written by packages/contracts/scripts/rust-thread-decode-parity.ts.
       "rust/schema/thread-decode.json",
       "rust/fixtures/thread_decode/**",
       // Trees written by packages/shared/scripts/rust-markdown-golden.ts.
@@ -235,9 +232,6 @@ export default defineConfig({
       "pnpm-lock.yaml",
       "*.tsbuildinfo",
       "**/routeTree.gen.ts",
-      "**/*.graphql.ts",
-      "packages/source-control-github/schema/**",
-      "apps/server/schema/**",
       "apps/mobile/android/**",
       "apps/mobile/ios/**",
       "apps/mobile/uniwind-types.d.ts",
@@ -341,7 +335,6 @@ export default defineConfig({
         files: [
           "**/*.{test,spec,testkit}.{ts,tsx}",
           "**/{test,tests,testkit,testing,fixtures,integration}/**",
-          "packages/provider-testing/**",
         ],
         rules: { "t3code/prefer-effect-fn": "off" },
       },

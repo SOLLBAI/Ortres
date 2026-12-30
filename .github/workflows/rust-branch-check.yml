@@ -239,6 +239,9 @@ jobs:
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
 
+      - name: Check out the Node server
+        uses: ./.github/actions/node-reference
+
       - name: Download ortresd
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -295,6 +298,9 @@ jobs:
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
 
+      - name: Check out the Node server
+        uses: ./.github/actions/node-reference
+
       - name: Download ortresd
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -308,14 +314,14 @@ jobs:
           chmod +x "$program"
           echo "ORTRESD=$program" >> "$GITHUB_ENV"
 
-      - name: Scenario suite (ortresd)
+      - name: Scenario suite (ortresd and the last Node server)
         shell: bash
         env:
           FLOWS: ${{ inputs.flows }}
           PART: ${{ matrix.part }}
         run: |
           if [ -n "$FLOWS" ]; then picked=(--flows "$FLOWS"); else picked=(--part "$PART"); fi
-          node rust/tools/scenarios/run.mjs --backend without-node --verbose \
+          node rust/tools/scenarios/run.mjs --backend both-without-node --verbose \
             "${picked[@]}" --ortresd "$ORTRESD" --out "$RUNNER_TEMP/without-node-flows.json"
 
       - name: Upload the results

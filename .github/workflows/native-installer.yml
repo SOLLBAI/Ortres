@@ -127,7 +127,7 @@ jobs:
 
       - name: Build the JavaScript helper of ortresd
         shell: bash
-        run: node apps/server/scripts/build-js-helper.ts --out "$RUNNER_TEMP/helpers/js-helper" --sdk-platform win32-x64
+        run: node apps/server/scripts/build-js-helper.ts --out "$RUNNER_TEMP/helpers/js-helper" --sdk-platform win32-x64 --speech-platform win32-x64
 
       - name: Download the Rust programs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

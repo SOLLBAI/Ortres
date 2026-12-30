@@ -11,6 +11,7 @@ import {
   TERMINAL_RUN_STATUSES,
   unwrapExit,
 } from "./harness.mjs";
+import { nodeBin } from "./node-reference.mjs";
 
 let flowCounter = 0;
 
@@ -771,15 +772,7 @@ export const flows = [
       const pair = (server) => {
         const issued = NodeChildProcess.execFileSync(
           process.execPath,
-          [
-            "apps/server/src/bin.ts",
-            "auth",
-            "pairing",
-            "create",
-            "--base-dir",
-            server.home,
-            "--json",
-          ],
+          [nodeBin, "auth", "pairing", "create", "--base-dir", server.home, "--json"],
           { cwd: repoRoot, env: sanitizedEnv(), encoding: "utf8", timeout: 60_000 },
         );
         return JSON.parse(issued).credential;

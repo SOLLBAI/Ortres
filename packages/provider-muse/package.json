@@ -7,10 +7,6 @@
       "types": "./src/client.ts",
       "import": "./src/client.ts"
     },
-    "./settings": {
-      "types": "./src/settings.ts",
-      "import": "./src/settings.ts"
-    },
     "./server/worker": {
       "types": "./src/server/MuseSdkWorker.ts",
       "import": "./src/server/MuseSdkWorker.ts"
