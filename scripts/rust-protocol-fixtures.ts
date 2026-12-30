@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalJsonInEffect:off
 // Records how effect's RpcServer answers raw WebSocket frames, as golden
 // fixtures for the Rust port in rust/crates/ortres-protocol.
 // Usage: node scripts/rust-protocol-fixtures.ts

@@ -183,8 +183,14 @@ const settingsOwnersFlow = threadFlow("settings-owners", async (flow, record) =>
     }
     throw new Error(`The thread never linked pull request ${number}`);
   };
+  // The flows of one run share a home. `relay-and-sign-in` signs out there and leaves an entry in
+  // `sourceControlHosts`, but it does not run where ortresd has the threads.
   const snapshot = async (label) => {
     const projection = await thread.projection();
+    const { sourceControlHosts: _leftByOthers, ...rpc } = unwrapExit(
+      await flow.client.request("server.getSettings", {}),
+      "server.getSettings",
+    );
     const value = {
       settings: {
         file: {
@@ -193,7 +199,7 @@ const settingsOwnersFlow = threadFlow("settings-owners", async (flow, record) =>
           theme: settingsFile(flow).defaultTheme ?? null,
         },
         secret: secretText(flow),
-        rpc: unwrapExit(await flow.client.request("server.getSettings", {}), "server.getSettings"),
+        rpc,
       },
       keybindings: await keybindings(),
       theme: await theme(),
