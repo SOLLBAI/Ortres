@@ -134,6 +134,10 @@ export async function linkedTools({ startPeer, repoRoot, pair, enable }, record)
       target: target("question"),
     });
     await ask("status", "task_status", { taskId: open.taskId });
+    // Before that, how much the thread there has is up to the two machines.
+    await until("the question there", async () =>
+      (await child(open.taskId)).runtimeRequests.some(({ status }) => status === "pending"),
+    );
     await ask("cancel", "task_cancel", { taskId: open.taskId, reason: "Not needed" });
     await until("the stop there", async () => isOver(await child(open.taskId)));
     await ask("status.cancelled", "task_status", { taskId: open.taskId });
