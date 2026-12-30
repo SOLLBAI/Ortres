@@ -565,7 +565,7 @@ impl LocalSpeech {
         }
         let (sender, done) = watch::channel(None);
         let progress = Arc::<Progress>::default();
-        let mut finish = Finish {
+        let finish = Finish {
             speech: self.clone(),
             outcome: None,
             done: sender,
@@ -578,11 +578,13 @@ impl LocalSpeech {
         });
         // It goes on when the client that asked leaves.
         let task = tokio::spawn(async move {
+            let mut finish = finish;
             let speech = finish.speech.clone();
             let file = speech.0.inputs.store.download(&model.file, &progress);
             let silence = speech.acquire_silence_model(Duration::from_secs(2 * 60));
             let (file, _) = join(file, silence).await;
-            finish.outcome = Some(file.map(drop).map_err(failed("model download")));
+            let outcome = file.map(drop).map_err(failed("model download"));
+            let _ = finish.outcome.insert(outcome);
         });
         if let Some(download) = &mut state.download {
             download.abort = Some(task.abort_handle());

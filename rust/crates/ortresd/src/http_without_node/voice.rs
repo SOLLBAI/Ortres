@@ -215,7 +215,7 @@ impl VoiceRoute {
                 }
                 caller.require(SETTINGS)?;
                 caller.require(FILES)?;
-                told(voice.local.link_models(path).await).await
+                told(voice.local.link_models(&path).await).await
             }
             Self::Acceleration => {
                 let payload = request.json(body).await?;
