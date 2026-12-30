@@ -36,6 +36,11 @@ fn words_the_first_wrong_argument_as_node_does() {
             "g": { "type": "number", "exclusiveMinimum": 0 },
             "h": { "type": "string", "minLength": 2 },
             "i": { "anyOf": [{ "type": "string" }, { "type": "boolean" }] },
+            "j": { "type": "string", "pattern": "^#[0-9a-fA-F]{3}$" },
+            "k": {
+                "type": "object",
+                "properties": { "canvas": { "type": "string", "pattern": "^#[0-9a-fA-F]{3}$" } },
+            },
         },
     });
     for (arguments, said) in [
@@ -81,6 +86,14 @@ fn words_the_first_wrong_argument_as_node_does() {
             json!({ "i": 3 }),
             "Expected string | boolean | null\n  at [\"i\"]",
         ),
+        (
+            json!({ "j": "red" }),
+            "Expected a string matching the RegExp ^#[0-9a-fA-F]{3}$\n  at [\"j\"]",
+        ),
+        (
+            json!({ "k": { "canvas": "red" } }),
+            "Expected a string matching the RegExp ^#[0-9a-fA-F]{3}$\n  at [\"k\"][\"canvas\"]",
+        ),
     ] {
         let wrong = invalid_argument(&schema, &map(arguments.clone()));
         assert_eq!(wrong.as_deref(), Some(said), "{arguments}");
@@ -89,9 +102,29 @@ fn words_the_first_wrong_argument_as_node_does() {
         json!({}),
         json!({ "a": null, "c": "x", "i": true }),
         json!({ "a": { "b": 5 }, "d": ["q"], "f": 0, "g": 0.5, "h": "ab" }),
+        json!({ "j": "#fff", "k": { "canvas": "#101010" } }),
     ] {
         assert_eq!(invalid_argument(&schema, &map(arguments)), None);
     }
+}
+
+#[tokio::test]
+async fn names_a_short_search_and_a_wrong_theme_canvas_as_node_does() {
+    let short = map(json!({ "query": "x" }));
+    assert_eq!(
+        invalid_argument(&schema_of("t3_thread_search").await, &short).as_deref(),
+        Some("Expected a value with a length of at least 2\n  at [\"query\"]")
+    );
+    let canvas = map(json!({
+        "themeId": "mine",
+        "theme": { "name": "Mine", "appearance": "dark", "canvas": "red" },
+    }));
+    assert_eq!(
+        invalid_argument(&schema_of("t3_theme_set").await, &canvas).as_deref(),
+        Some(
+            "Expected a string matching the RegExp ^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$\n  at [\"theme\"][\"canvas\"]"
+        )
+    );
 }
 
 #[tokio::test]

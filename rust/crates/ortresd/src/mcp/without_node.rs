@@ -35,6 +35,9 @@ const NEVER_NULL: [&str; 6] = [
     "themeId",
 ];
 const THEME_ID: &str = "^(?!(?:system|light|dark)$)[a-z0-9](?:[a-z0-9-]{0,47})$";
+const THEME_COLOR: &str = "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$";
+const TRIMMED: &str = "^\\S[\\s\\S]*\\S$|^\\S$|^$";
+const THREAD_SEARCH_QUERY_MAX_LENGTH: u64 = 200;
 const INVALID_REQUEST: i32 = -32600;
 const PARSE_ERROR: i32 = -32700;
 const UNSUPPORTED_VERSION: i32 = -32022;
@@ -53,7 +56,34 @@ const LOG_LEVELS: [&str; 8] = [
 
 pub fn input_schema(tool: &AdvertisedTool) -> Option<Value> {
     let mut entry: Value = serde_json::from_str(&tool.entry).ok()?;
-    Some(entry.get_mut("inputSchema")?.take())
+    let mut schema = entry.get_mut("inputSchema")?.take();
+    listed_constraints(tool.listed.name.as_str(), &mut schema);
+    Some(schema)
+}
+
+/// Constraints of the tool's codec that the listed JSON schema leaves out: a string that keeps
+/// its spaces is only `type: string` there, and a filter on a trimmed string is dropped.
+fn listed_constraints(tool: &str, schema: &mut Value) {
+    match tool {
+        "t3_thread_search" => {
+            let query = &mut schema["properties"]["query"];
+            query["minLength"] = json!(2);
+            query["maxLength"] = json!(THREAD_SEARCH_QUERY_MAX_LENGTH);
+        }
+        "t3_theme_read" | "t3_theme_set" => {
+            if let Some(theme) = schema["properties"]["theme"].as_object_mut() {
+                for field in ["canvas", "accent"] {
+                    if let Some(color) = theme.get_mut(field) {
+                        color["pattern"] = json!(THEME_COLOR);
+                    }
+                }
+                if let Some(colors) = theme.get_mut("colors") {
+                    colors["propertyNames"] = json!({ "pattern": "^[a-zA-Z][a-zA-Z0-9]{0,63}$" });
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The arguments as the tool's JSON codec decodes them: an optional one that is `null` is left out,
@@ -177,9 +207,18 @@ fn refusal(schema: &Value, value: &Value, path: &mut Vec<Value>, optional: bool)
             let Some(text) = value.as_str() else {
                 return Some(expected("string", optional));
             };
-            // Every listed pattern asks for no spaces at either end.
-            if schema["pattern"].is_string() && js_trim(text) != text {
-                return Some("Expected a string with no leading or trailing whitespace".to_owned());
+            if let Some(pattern) = schema["pattern"].as_str() {
+                if pattern == TRIMMED {
+                    if js_trim(text) != text {
+                        return Some(
+                            "Expected a string with no leading or trailing whitespace".to_owned(),
+                        );
+                    }
+                } else if regex::Regex::new(pattern)
+                    .is_ok_and(|expression| !expression.is_match(text))
+                {
+                    return Some(format!("Expected a string matching the RegExp {pattern}"));
+                }
             }
             let length = text.encode_utf16().count();
             length_refusal(schema, length, "minLength", "maxLength")

@@ -109,16 +109,23 @@ fn choice(arguments: &Map<String, Value>) -> Option<Value> {
         let known = matches!(value.as_str()?, "light" | "dark" | "system");
         known.then_some(())
     };
-    let theme_id = read.optional("themeId", is_id)?;
+    read.optional("themeId", is_id)?;
     read.optional("appearance", is_appearance)?;
-    (theme_id.is_some() || !arguments.contains_key("theme"))
-        .then(|| Value::Object(arguments.clone()))
+    Some(Value::Object(arguments.clone()))
+}
+
+fn missing_theme_id(arguments: &Map<String, Value>) -> bool {
+    arguments.get("themeId").is_none()
+        && (arguments.contains_key("theme") || arguments.get("appearance").is_none())
 }
 
 async fn set(call: ToolCall) -> ToolOutcome {
     let Some(choice) = choice(&call.arguments) else {
         return ToolOutcome::ToNode;
     };
+    if missing_theme_id(&call.arguments) {
+        return invalid_request("Give `themeId`, `appearance`, or both. `theme` needs a `themeId`.");
+    }
     let Some(running) = call.host.threads() else {
         return ToolOutcome::ToNode;
     };
@@ -151,7 +158,7 @@ async fn apply(node: &NodeCalls, choice: Value) -> ToolOutcome {
     let theme_id = choice.get("themeId").cloned();
     let appearance = choice.get("appearance").cloned();
     let published = choice.get("theme").is_some();
-    if theme_id.is_none() && appearance.is_none() {
+    if theme_id.is_none() && (published || appearance.is_none()) {
         return invalid_request(
             "Give `themeId`, `appearance`, or both. `theme` needs a `themeId`.",
         );
