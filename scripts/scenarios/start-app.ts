@@ -10,7 +10,6 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -119,7 +118,6 @@ const startApp = Effect.fn("startApp")(function* (input: {
   readonly home: string;
   readonly ports: ReadonlyArray<string>;
 }) {
-  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const net = yield* NetService.NetService;
   const node = yield* HostProcess.ExecutablePath;
@@ -147,23 +145,13 @@ const startApp = Effect.fn("startApp")(function* (input: {
     const [host = "", webPort = ""] = input.ports;
     const origin = `http://${host}:${webPort}`;
     const serverPort = String(yield* net.reserveLoopbackPort());
-    const token = yield* (yield* SecureRandom.SecureRandom).uuidV4();
-    const credential = `${token}${token}`.replaceAll("-", "");
-    // The fixture can retry this credential even if a session response was lost.
-    yield* fs.writeFileString(path.join(input.home, "browser-dev-token"), credential, {
-      mode: 0o600,
-    });
     const ports = ["--port", serverPort, "--dev-url", origin];
     const webEnv = { ...env, ORTRES_PORT_OFFSET: String(Number(webPort) - BASE_WEB_PORT) };
     const server = yield* start({
       cwd: checkout,
       command: node,
       args: devRunner("dev:server", ports),
-      env: {
-        ...webEnv,
-        ORTRES_DEV_ALLOWED_ORIGINS: origin,
-        ORTRES_DEV_AUTH_TOKEN: credential,
-      },
+      env: webEnv,
       onLine: (line) => (line.includes("pairingUrl:") ? Effect.void : Console.log(line)),
     });
     const web = yield* start({

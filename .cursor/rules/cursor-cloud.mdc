@@ -22,14 +22,11 @@ Pre-installed and wired into login shells (`~/.bashrc`/`~/.profile`): Node 24 (v
 
 ## Running the web app
 
-- `npm run dev` (from repo root) starts contracts (watch), web (Vite, port 5733), and the server
-  (`node --watch`, port 13773) together, auto-wiring `VITE_HTTP_URL`/`VITE_WS_URL`. Use
-  `npm run dev:server` / `npm run dev:web` for one side. If base ports are taken it auto-offsets to
-  the next free pair, so read the actual ports from stdout. Avoid production `build`/`start` in dev.
-- Auth/pairing: the server is unauthenticated by default and prints a pairing URL to stdout on startup
-  (e.g. `http://localhost:5733/pair#token=XXXX`). Open that URL in the browser to pair before the web
-  UI can talk to the server. Server state (SQLite, auth, projects) lives under `~/.t3`
-  (`ORTRES_HOME`); multiple `npm run dev` instances bind different ports but share that same DB.
+- `vp run dev` (from repo root) starts contracts, web (Vite, port 5733), and `ortresd` (port 13773).
+  No task builds `ortresd`; see `docs/operations/00_development.md` to build or download it. Use
+  `vp run dev:server` / `vp run dev:web` for one side, and read the actual ports from stdout.
+- Auth/pairing: open the pairing URL printed on startup before the web UI can talk to the server.
+  State lives in `<worktree>/.t3/userdata` in a linked worktree, `~/.ortres/dev/userdata` otherwise.
 - Agent providers are external CLIs (`codex`, `claude`, `cursor-agent`, `opencode`) probed on `PATH`.
   Without one installed the UI loads but no agent can run. Claude Code
   (`npm i -g @anthropic-ai/claude-code`) works headlessly using `ANTHROPIC_API_KEY` from the
@@ -65,8 +62,3 @@ Gradle auto-downloads any additional pinned SDK packages on demand.
   The mobile README documents only iOS for local builds and routes Android through EAS. Fixing local
   Android app builds requires an app/patch change (add the Android Kotlin setters), which is out of
   scope for environment setup.
-
-## Known flaky tests (unrelated to setup)
-
-- `apps/server/src/git/GitManager.test.ts` (cross-repo PR metadata, can time out at 12s).
-- `apps/server/src/provider/ProviderRegistry.test.ts` (codex binaryPath re-probe ordering).

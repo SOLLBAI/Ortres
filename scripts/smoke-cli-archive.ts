@@ -16,6 +16,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as NetService from "@ortres/shared/Net";
 import * as HostProcess from "@ortres/shared/HostProcess";
+import { cliArchiveFiles } from "./lib/cli-archive-files.ts";
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
@@ -41,6 +42,7 @@ const runExecutable = Effect.fn("runExecutable")(function* (
   executable: string,
   args: ReadonlyArray<string>,
   cwd: string,
+  stdin = "",
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const child = yield* spawner.spawn(
@@ -49,6 +51,7 @@ const runExecutable = Effect.fn("runExecutable")(function* (
       // Isolate system Node and inherited launcher context from the archive smoke check.
       env: { PATH: "", HOME: cwd, USERPROFILE: cwd, TMPDIR: cwd, TEMP: cwd },
       extendEnv: false,
+      stdin: Stream.make(new TextEncoder().encode(stdin)),
     }),
   );
   const [stdout, stderr, exitCode] = yield* Effect.all(
@@ -97,32 +100,19 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
   }
   const contentDir = path.join(scratch, root);
   const executable = path.join(contentDir, platform === "win32" ? "t3.exe" : "t3");
-  const bundledLibatomic = path.join(contentDir, "lib/libatomic.so.1");
-  for (const required of [
-    executable,
-    path.join(contentDir, "client/index.html"),
-    ...(platform === "linux" ? [bundledLibatomic, `${bundledLibatomic}.LICENSE`] : []),
-  ]) {
-    if (!(yield* fs.exists(required))) {
+  // An archive for Intel Macs runs under Rosetta here, so the name decides and not this machine.
+  const platformKey = /-((?:darwin|linux|win32)-(?:arm64|x64))$/.exec(root)?.[1];
+  if (platformKey === undefined) {
+    return yield* new CliArchiveSmokeError({
+      step: "checking the archive layout",
+      detail: `${root} names no platform`,
+    });
+  }
+  for (const required of cliArchiveFiles(platformKey)) {
+    if (!(yield* fs.exists(path.join(contentDir, required)))) {
       return yield* new CliArchiveSmokeError({
         step: "checking the archive layout",
-        detail: `missing ${path.relative(contentDir, required)}`,
-      });
-    }
-  }
-
-  // The runner has libatomic installed; fresh Ubuntu servers do not.
-  if (platform === "linux") {
-    const ldd = yield* spawner.string(ChildProcess.make("ldd", [executable]));
-    // Older glibc prints the path as given, newer prints it resolved; compare both resolved.
-    const loaded = /libatomic\.so\.1 => (\/.*) \(0x[0-9a-f]+\)/.exec(ldd)?.[1];
-    if (
-      loaded === undefined ||
-      (yield* fs.realPath(loaded)) !== (yield* fs.realPath(bundledLibatomic))
-    ) {
-      return yield* new CliArchiveSmokeError({
-        step: "checking that t3 loads the bundled libatomic",
-        detail: ldd,
+        detail: `missing ${required}`,
       });
     }
   }
@@ -135,13 +125,20 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
     });
   }
 
-  // The service launcher loads outside the embedded CLI; without ORTRES_HOME it exits right away.
-  const launcher = yield* runExecutable(executable, ["__service-launcher"], contentDir);
-  if (launcher.exitCode !== 1 || !launcher.stderr.includes("ORTRES_HOME is required")) {
-    return yield* new CliArchiveSmokeError({
-      step: "running __service-launcher",
-      detail: `exit ${String(launcher.exitCode)}\n${launcher.stdout}${launcher.stderr}`,
-    });
+  // ortresd starts these with the user's Node.js; each ends when it is told to close.
+  for (const worker of ["cursor", "muse"]) {
+    const helper = yield* runExecutable(
+      process.execPath,
+      [path.join(contentDir, "ortres-js-helper.mjs"), worker],
+      contentDir,
+      '{"id":1,"type":"close"}\n',
+    );
+    if (helper.exitCode !== 0) {
+      return yield* new CliArchiveSmokeError({
+        step: `running the JavaScript helper for ${worker}`,
+        detail: `exit ${String(helper.exitCode)}\n${helper.stdout}${helper.stderr}`,
+      });
+    }
   }
 
   const net = yield* NetService.NetService;
@@ -198,7 +195,7 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
     });
   }
   yield* Effect.log(
-    `[cli-smoke] ${root}: --version and __service-launcher passed, and serve answered on ${String(port)}.`,
+    `[cli-smoke] ${root}: --version passed, and serve answered on ${String(port)}.`,
   );
 });
 

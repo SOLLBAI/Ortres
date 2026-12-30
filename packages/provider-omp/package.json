@@ -6,14 +6,6 @@
     "./client": {
       "types": "./src/client.ts",
       "import": "./src/client.ts"
-    },
-    "./settings": {
-      "types": "./src/settings.ts",
-      "import": "./src/settings.ts"
-    },
-    "./server": {
-      "types": "./src/server.ts",
-      "import": "./src/server.ts"
     }
   },
   "scripts": {
@@ -23,7 +15,6 @@
   "dependencies": {
     "@ortres/contracts": "workspace:*",
     "@ortres/provider-core": "workspace:*",
-    "@ortres/provider-pi": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

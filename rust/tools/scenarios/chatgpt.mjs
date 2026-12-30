@@ -25,6 +25,7 @@ import {
   unwrapExit,
   waitForRuntime,
 } from "./harness.mjs";
+import { nodeBin } from "./node-reference.mjs";
 
 const repoRoot = NodePath.resolve(
   NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
@@ -196,7 +197,7 @@ async function startServer({ withOrtresd }) {
     [
       "--import",
       NodeURL.pathToFileURL(reroute).href,
-      NodePath.join(repoRoot, "apps/server/src/bin.ts"),
+      nodeBin,
       "--base-dir",
       home,
       "--port",

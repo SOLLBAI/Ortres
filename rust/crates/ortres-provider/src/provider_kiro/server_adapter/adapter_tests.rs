@@ -1088,11 +1088,11 @@ async fn shows_t3s_html_render_as_t3s_tool_with_the_page_t3_published() {
     kiro.close().await;
 }
 
-/// `fixtures/kiro_unknown_model/kiro_transcript.ndjson`, recorded live from Kiro 2.27.0 with the
+/// `rust/fixtures/kiro/unknown_model.ndjson`, recorded live from Kiro 2.27.0 with the
 /// thread on a model id the account lacks.
 const UNKNOWN_MODEL: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../apps/server/src/orchestration-v2/testkit/fixtures/kiro_unknown_model/kiro_transcript.ndjson"
+    "/../../fixtures/kiro/unknown_model.ndjson"
 ));
 
 // KiroAdapterV2.test.ts:1359 "fails the turn with Kiro's own unavailable-model message"

@@ -32,11 +32,6 @@ on:
         required: false
         default: true
         type: boolean
-      without_node:
-        description: "Run the Rust server alone, without Node (beta only)"
-        required: false
-        default: false
-        type: boolean
 
 # One release at a time, so two pushes never pick the same version.
 concurrency:
@@ -47,10 +42,16 @@ permissions:
   contents: write
 
 jobs:
-  build:
-    name: Build and publish Windows x64
-    runs-on: windows-latest
-    timeout-minutes: 90
+  # The version, and the server that the WSL backend runs.
+  linux_server:
+    name: Resolve version and build the Linux server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      existing: ${{ steps.version.outputs.existing }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -114,6 +115,39 @@ jobs:
           echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
           echo "Building v$version (prerelease: $prerelease) from $(git rev-parse --short HEAD)"
 
+      # ortresd compiles in the version of apps/server/package.json.
+      - name: Align package versions to release version
+        run: node .github/scripts/set-release-version.cjs "${{ steps.version.outputs.version }}"
+
+      - name: Build ortresd
+        env:
+          CARGO_PROFILE_RELEASE_LTO: ${{ steps.version.outputs.prerelease == 'true' && 'off' || 'thin' }}
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ steps.version.outputs.prerelease == 'true' && '16' || '1' }}
+        run: scripts/build-linux-ortresd.sh
+
+      - name: Upload ortresd
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ortresd-linux-x64
+          path: rust/target/x86_64-unknown-linux-gnu/release/ortresd
+          if-no-files-found: error
+
+  build:
+    name: Build and publish Windows x64
+    needs: [linux_server]
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
       - name: Setup Vite+
         uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
         with:
@@ -150,12 +184,21 @@ jobs:
             native/resource-monitor/target
             native/agent-host/target
             native/acp-mcp-bridge/target
-            native/sqlite-worker/target
-          key: release-windows-native-v1-${{ hashFiles('.cargo/config.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/src/**', 'native/agent-host/Cargo.lock', 'native/agent-host/src/**', 'native/acp-mcp-bridge/Cargo.lock', 'native/acp-mcp-bridge/src/**', 'native/sqlite-worker/Cargo.lock', 'native/sqlite-worker/src/**') }}
-          restore-keys: release-windows-native-v1-
+          key: release-windows-native-v2-${{ hashFiles('.cargo/config.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/src/**', 'native/agent-host/Cargo.lock', 'native/agent-host/src/**', 'native/acp-mcp-bridge/Cargo.lock', 'native/acp-mcp-bridge/src/**') }}
+          restore-keys: release-windows-native-v2-
 
       - name: Ensure Electron runtime is installed
         run: vp run --filter "@ortres/desktop" ensure:electron
+
+      - name: Align package versions to release version
+        shell: bash
+        run: node .github/scripts/set-release-version.cjs "${{ needs.linux_server.outputs.version }}"
+
+      - name: Download Linux ortresd
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ortresd-linux-x64
+          path: linux-ortresd
 
       # Unsigned: Windows SmartScreen shows "Unknown publisher" until a code
       # signing certificate is added.
@@ -165,19 +208,17 @@ jobs:
       - name: Build installer
         shell: bash
         env:
-          ORTRES_DESKTOP_WITHOUT_NODE: ${{ inputs.without_node == true }}
-          PRERELEASE: ${{ github.event_name == 'push' && 'true' || inputs.prerelease }}
+          # A beta trades a slightly slower server for a build that is much shorter.
+          CARGO_PROFILE_RELEASE_LTO: ${{ needs.linux_server.outputs.prerelease == 'true' && 'off' || 'thin' }}
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ needs.linux_server.outputs.prerelease == 'true' && '16' || '1' }}
         run: |
           set -euo pipefail
-          if [[ "$ORTRES_DESKTOP_WITHOUT_NODE" == true && "$PRERELEASE" != true ]]; then
-            echo "::error::A build without Node is only for a beta."
-            exit 1
-          fi
           node scripts/build-desktop-artifact.ts \
             --platform win \
             --target nsis \
             --arch x64 \
-            --build-version "${{ steps.version.outputs.version }}" \
+            --linux-ortresd linux-ortresd/ortresd \
+            --build-version "${{ needs.linux_server.outputs.version }}" \
             --verbose
           ls -la release
 
@@ -186,7 +227,7 @@ jobs:
       - name: Check the installer version
         shell: bash
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.linux_server.outputs.version }}
         run: |
           set -euo pipefail
           installer="release/Ortres-${VERSION}-x64.exe"
@@ -209,7 +250,7 @@ jobs:
       - name: Upload installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ortres-windows-x64-${{ steps.version.outputs.version }}
+          name: ortres-windows-x64-${{ needs.linux_server.outputs.version }}
           path: release/*.exe
           if-no-files-found: error
           compression-level: 0
@@ -219,9 +260,9 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.version.outputs.tag }}
-          PRERELEASE: ${{ steps.version.outputs.prerelease }}
-          EXISTING: ${{ steps.version.outputs.existing }}
+          TAG: ${{ needs.linux_server.outputs.tag }}
+          PRERELEASE: ${{ needs.linux_server.outputs.prerelease }}
+          EXISTING: ${{ needs.linux_server.outputs.existing }}
         run: |
           set -euo pipefail
           if [[ "$EXISTING" == "true" ]]; then

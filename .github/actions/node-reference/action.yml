@@ -1,0 +1,24 @@
+name: Check out the Node server
+description: >-
+  The scenarios compare ortresd with the Node server it replaced. This checks out the last commit
+  that had it, installs its packages, and names the folder in ORTRES_NODE_CHECKOUT.
+runs:
+  using: composite
+  steps:
+    - name: Checkout the last commit with the Node server
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      with:
+        ref: 00c41f920b149f7bd928d1891a8218341a4e8463
+        path: node-reference
+        sparse-checkout: |
+          /*
+          !/.repos/
+          !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+        sparse-checkout-cone-mode: false
+
+    - name: Install its packages
+      shell: bash
+      working-directory: node-reference
+      run: |
+        vp install --filter ortres...
+        echo "ORTRES_NODE_CHECKOUT=$PWD" >> "$GITHUB_ENV"

@@ -346,7 +346,7 @@ it.effect(
       yield* fs.writeFileString(
         launcher,
         DesktopCliShim.renderCliShim({
-          target: { kind: "appimage", appImage: removedAppImage, executableName: "t3code" },
+          target: { kind: "appimage", appImage: removedAppImage },
           shimPath: launcher,
           t3Home: baseDir,
         }),
@@ -361,7 +361,7 @@ it.effect(
         environment: {
           path,
           baseDir,
-          serverRoot: path.join(baseDir, "resources", "app.asar"),
+          resourcesPath: path.join(baseDir, "resources"),
           appImagePath: Option.some(updatedAppImage),
         },
         fileSystem: Layer.succeed(FileSystem.FileSystem, fs),

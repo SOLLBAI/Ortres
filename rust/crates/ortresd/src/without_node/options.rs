@@ -10,7 +10,9 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use ortres_paths::expand_home_path;
 use ortres_shared::host_process;
+use ortres_shared::js_text::js_trim;
 use ortres_shared::ortres_env::{EnvList, apply_ortres_env_aliases};
+use reqwest::Url;
 use serde_json::{Map, Value};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, BufReader};
 use tracing::level_filters::LevelFilter;
@@ -27,6 +29,7 @@ pub const DEFAULT_PORT: u16 = 3773;
 /// `readBootstrapEnvelope`.
 const ENVELOPE_TIMEOUT: Duration = Duration::from_secs(1);
 const MAX_ENVELOPE_BYTES: u64 = 1024 * 1024;
+const MIN_DEV_AUTH_TOKEN_LENGTH: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -47,6 +50,17 @@ impl Mode {
             .into_iter()
             .find(|mode| mode.name() == text)
     }
+}
+
+/// The Vite dev server in front of this one, and who may sign in because of it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct DevServer {
+    /// As `URL.toString()` writes it.
+    pub url: String,
+    /// `ORTRES_DEV_AUTH_TOKEN`, only of a web server.
+    pub auth_token: Option<Redacted>,
+    /// `ORTRES_DEV_ALLOWED_ORIGINS`: more origins that may use a browser session.
+    pub allowed_origins: Vec<String>,
 }
 
 /// What only the desktop app gives: the secrets its windows sign in with, and its host channel.
@@ -73,6 +87,8 @@ pub struct Options {
     /// `None` takes [`DEFAULT_PORT`], or another one when that is in use.
     pub port: Option<u16>,
     pub static_dir: Option<PathBuf>,
+    /// `None` for every server that is not for development.
+    pub dev_server: Option<DevServer>,
     /// `None` without local mTLS; no files at all stand for the certificates of this home.
     pub mtls: Option<TlsFiles>,
     /// The port of Tailscale Serve, `None` while that is not asked for.
@@ -116,10 +132,11 @@ enum Takes {
 /// Not a variable, which every program that the server runs would inherit.
 pub const SUPERVISED: &str = "supervised";
 
-const FLAGS: [(&str, Takes); 18] = [
+const FLAGS: [(&str, Takes); 19] = [
     ("auto-bootstrap-project-from-cwd", Takes::Boolean),
     ("base-dir", Takes::Text),
     ("bootstrap-fd", Takes::Text),
+    ("dev-url", Takes::Text),
     ("host", Takes::Text),
     ("lan", Takes::Boolean),
     ("log-level", Takes::Text),
@@ -137,12 +154,6 @@ const FLAGS: [(&str, Takes); 18] = [
     ("tls-cert", Takes::Text),
     ("tls-key", Takes::Text),
 ];
-
-/// Those of `t3 serve` that are not here, and why.
-const REFUSED_FLAGS: [(&str, &str); 1] = [(
-    "dev-url",
-    "only the Node server works with a Vite dev server",
-)];
 
 fn takes(name: &str) -> Option<Takes> {
     let flag = FLAGS.iter().find(|(flag, _)| *flag == name)?;
@@ -183,9 +194,6 @@ impl Given {
                 Some((name, value)) => (name, Some(value.to_owned())),
                 None => (long, None),
             };
-            if let Some((_, reason)) = REFUSED_FLAGS.iter().find(|(flag, _)| *flag == name) {
-                bail!("{ARGUMENT} cannot do what --{name} asks for: {reason}");
-            }
             let name = match name {
                 "log-ws-events" => "log-websocket-events",
                 name => name,
@@ -255,6 +263,36 @@ impl Given {
         Ok(by_flag.or(by_variable))
     }
 
+    /// The token is read, and has to be right, only where it signs anybody in. An error never
+    /// repeats it.
+    fn dev_server(&self, mode: Mode) -> anyhow::Result<Option<DevServer>> {
+        let url = |text: &str| Url::parse(text).ok().map(String::from);
+        let Some(url) = self.read("dev-url", "VITE_DEV_SERVER_URL", url)? else {
+            return Ok(None);
+        };
+        let token = self
+            .variable("ORTRES_DEV_AUTH_TOKEN")
+            .map(js_trim)
+            .filter(|token| mode == Mode::Web && !token.is_empty());
+        if token.is_some_and(|token| token.encode_utf16().count() < MIN_DEV_AUTH_TOKEN_LENGTH) {
+            bail!(
+                "ORTRES_DEV_AUTH_TOKEN must contain at least {MIN_DEV_AUTH_TOKEN_LENGTH} characters."
+            );
+        }
+        let origins = self.variable("ORTRES_DEV_ALLOWED_ORIGINS");
+        Ok(Some(DevServer {
+            url,
+            auth_token: token.map(|token| Redacted::make(token.to_owned())),
+            allowed_origins: origins
+                .unwrap_or_default()
+                .split(',')
+                .map(js_trim)
+                .filter(|origin| !origin.is_empty())
+                .map(str::to_owned)
+                .collect(),
+        }))
+    }
+
     /// Has to run on a runtime.
     pub async fn read_envelope(&self) -> anyhow::Result<Option<String>> {
         let Some(fd) = self.read("bootstrap-fd", "ORTRES_BOOTSTRAP_FD", integer)? else {
@@ -283,14 +321,12 @@ impl Given {
             Some(line) => Envelope::parse(line)?,
             None => Envelope::default(),
         };
-        if self.variable("VITE_DEV_SERVER_URL").is_some() {
-            bail!("{ARGUMENT} cannot do what VITE_DEV_SERVER_URL asks for");
-        }
 
         let mode = self
             .read("mode", "ORTRES_MODE", Mode::parse)?
             .or(envelope.mode)
             .unwrap_or(Mode::Web);
+        let dev_server = self.dev_server(mode)?;
         let folder = |text: &str| resolve_path(here, &expand_home_path(text.trim(), home));
         // A blank flag hides the variable, as in Node.
         let base_dir = self
@@ -364,6 +400,7 @@ impl Given {
             private_network_only,
             port,
             static_dir: static_dir.or_else(installed_web_app),
+            dev_server,
             mtls: mtls.then_some(files),
             tailscale_serve_port: tailscale_serve.then_some(serve_port),
             bootstraps_project: bootstraps_project.unwrap_or(false),

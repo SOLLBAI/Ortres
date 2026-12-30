@@ -51,70 +51,9 @@ use crate::provider::provider_instance_registry::make_reconcile::{
 use crate::provider::provider_instance_registry_mutator::ProviderInstanceConfigMap;
 use crate::settings_secret_value::SecretReference;
 
-/// The names in `export const <list>: … = [ … ];`.
-fn typescript_list(list: &str) -> Vec<String> {
-    let source = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../apps/server/src/provider/builtInDrivers.ts"
-    );
-    let source = std::fs::read_to_string(source).unwrap();
-    let start = source.find(&format!("export const {list}")).unwrap();
-    let body = &source[start..];
-    let open = body.find("= [").unwrap() + 3;
-    let close = body.find("];").unwrap();
-    body[open..close]
-        .split(',')
-        .map(|name| name.trim().to_owned())
-        .filter(|name| !name.is_empty())
-        .collect()
-}
-
-/// `driverKind` of each driver that `builtInDrivers.ts` imports.
-fn kind_of(name: &str) -> &'static str {
-    match name {
-        "CodexDriver" => "codex",
-        "ClaudeDriver" => "claudeAgent",
-        "CursorDriver" => "cursor",
-        "GrokDriver" => "grok",
-        "FxDriver" => "fx",
-        "OpenCodeDriver" => "opencode",
-        "AntigravityDriver" => "antigravity",
-        "KiroDriver" => "kiro",
-        "PiDriver" => "pi",
-        "OmpDriver" => "omp",
-        "NoNameDriver" => "noname",
-        "MuseDriver" => "muse",
-        "AcpRegistryDriver" => "acpRegistry",
-        _ => panic!("{name} has no Rust driver"),
-    }
-}
-
-fn typescript_kinds(list: &str) -> Vec<&'static str> {
-    typescript_list(list)
-        .iter()
-        .map(|name| kind_of(name))
-        .collect()
-}
-
-fn kinds(drivers: &[BuiltInDriver]) -> Vec<&'static str> {
-    drivers.iter().map(|driver| driver.driver_kind).collect()
-}
-
 #[test]
-fn lists_the_drivers_of_the_typescript_in_its_order() {
-    assert_eq!(
-        kinds(&BUILT_IN_DRIVERS),
-        typescript_kinds("BUILT_IN_DRIVERS")
-    );
+fn lists_every_driver() {
     assert_eq!(BUILT_IN_DRIVERS.len(), 13);
-}
-
-#[test]
-fn lists_the_usage_drivers_of_the_typescript_in_its_order() {
-    assert_eq!(
-        kinds(&BUILT_IN_USAGE_DRIVERS),
-        typescript_kinds("BUILT_IN_USAGE_DRIVERS")
-    );
 }
 
 #[test]

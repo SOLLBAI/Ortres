@@ -126,13 +126,13 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 
 ## Where enforcement lives
 
-- Session issuance, pairing, token exchange: [`auth/http.ts`](apps/server/src/auth/http.ts), [`auth/EnvironmentAuth.ts`](apps/server/src/auth/EnvironmentAuth.ts), [`auth/dpop.ts`](apps/server/src/auth/dpop.ts)
-- Per-RPC scopes: [`auth/RpcAuthorization.ts`](apps/server/src/auth/RpcAuthorization.ts). [`clientRpcPermissions.ts`](packages/contracts/src/clientRpcPermissions.ts) only drives client UI and is never the boundary.
-- MCP: [`auth/McpOAuth.ts`](apps/server/src/auth/McpOAuth.ts), [`mcp/McpToolAccess.ts`](apps/server/src/mcp/McpToolAccess.ts), [`mcp/threadAccess.ts`](apps/server/src/mcp/threadAccess.ts), [`mcp/linkOrigin.ts`](apps/server/src/mcp/linkOrigin.ts)
-- Guest links: [`guest/GuestShareService.ts`](apps/server/src/guest/GuestShareService.ts)
-- Files and assets: [`workspace/WorkspaceFileSystem.ts`](apps/server/src/workspace/WorkspaceFileSystem.ts), [`assets/AssetAccess.ts`](apps/server/src/assets/AssetAccess.ts)
-- Managed policy: [`apps/server/src/policy`](apps/server/src/policy)
-- T3 Connect: [`cloud/CloudLink.ts`](apps/server/src/cloud/CloudLink.ts), [`EnvironmentConnector.ts`](infra/relay/src/environments/EnvironmentConnector.ts)
+- Session issuance, pairing, token exchange: [`auth/environment_auth/http_routes.rs`](rust/crates/ortresd/src/auth/environment_auth/http_routes.rs), [`auth/environment_auth`](rust/crates/ortresd/src/auth/environment_auth/mod.rs), [`auth/dpop.rs`](rust/crates/ortresd/src/auth/dpop.rs)
+- Per-RPC scopes: [`rpc_scopes.rs`](rust/crates/ortresd/src/rpc_scopes.rs), [`rpc_call_scopes.rs`](rust/crates/ortresd/src/rpc_call_scopes.rs). [`clientRpcPermissions.ts`](packages/contracts/src/clientRpcPermissions.ts) only drives client UI and is never the boundary.
+- MCP: [`mcp_oauth.rs`](rust/crates/ortresd/src/auth/environment_auth/http_routes/mcp_oauth.rs), [`mcp/mcp_tool_access.rs`](rust/crates/ortresd/src/mcp/mcp_tool_access.rs), [`mcp/thread_access.rs`](rust/crates/ortresd/src/mcp/thread_access.rs), [`mcp/link_origin.rs`](rust/crates/ortresd/src/mcp/link_origin.rs)
+- Guest links: [`guest/guest_share_service`](rust/crates/ortresd/src/guest/guest_share_service/mod.rs)
+- Files and assets: [`workspace/workspace_paths.rs`](rust/crates/ortresd/src/workspace/workspace_paths.rs), [`assets/asset_access`](rust/crates/ortresd/src/assets/asset_access/mod.rs)
+- Managed policy: [`policy`](rust/crates/ortresd/src/policy)
+- T3 Connect: [`cloud/cloud_link.rs`](rust/crates/ortresd/src/cloud/cloud_link.rs), [`EnvironmentConnector.ts`](infra/relay/src/environments/EnvironmentConnector.ts)
 - Desktop preview isolation: [`preview/WebviewPreferences.ts`](apps/desktop/src/preview/WebviewPreferences.ts)
 
 ## How to audit and triage

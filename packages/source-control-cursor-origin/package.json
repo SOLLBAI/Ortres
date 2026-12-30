@@ -6,10 +6,6 @@
     "./shared/definition": {
       "types": "./src/shared/definition.ts",
       "import": "./src/shared/definition.ts"
-    },
-    "./server/driver": {
-      "types": "./src/server/driver.ts",
-      "import": "./src/server/driver.ts"
     }
   },
   "scripts": {
@@ -17,15 +13,10 @@
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
-    "@effect/platform-node": "catalog:",
     "@ortres/contracts": "workspace:*",
-    "@ortres/provider-core": "workspace:*",
-    "@ortres/shared": "workspace:*",
-    "@ortres/source-control-core": "workspace:*",
-    "effect": "catalog:"
+    "@ortres/source-control-core": "workspace:*"
   },
   "devDependencies": {
-    "@effect/vitest": "catalog:",
     "@types/node": "catalog:",
     "vite-plus": "catalog:"
   }

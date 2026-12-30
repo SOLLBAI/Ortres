@@ -1,7 +1,7 @@
 //! What a client can ask of a server without Node (#1454): every method of its socket and every
 //! HTTP route has an answer here, or stands in a list below with the reason why not.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::process::Command;
 
 use axum::http::Method;
@@ -139,40 +139,6 @@ fn router_routes() -> Vec<(String, String)> {
     routes
         .map(|(method, path)| ((*method).to_owned(), (*path).to_owned()))
         .collect()
-}
-
-fn count_routes(folder: &Path, root: &Path, counts: &mut BTreeMap<String, usize>) {
-    let adds = Regex::new(r"\b(?:HttpRouter|router)\.add\(").unwrap();
-    for entry in std::fs::read_dir(folder).unwrap() {
-        let path = entry.unwrap().path();
-        let name = path.strip_prefix(root).unwrap().to_string_lossy();
-        let name = name.replace('\\', "/");
-        if path.is_dir() {
-            count_routes(&path, root, counts);
-        } else if name.ends_with(".ts")
-            && !name.ends_with(".test.ts")
-            && !name.ends_with("Testkit.ts")
-        {
-            let count = adds
-                .find_iter(&std::fs::read_to_string(&path).unwrap())
-                .count();
-            if count > 0 {
-                counts.insert(name, count);
-            }
-        }
-    }
-}
-
-#[test]
-fn every_route_of_node_is_in_the_list() {
-    let root = repository().join("apps/server/src");
-    let mut counts = BTreeMap::new();
-    count_routes(&root, &root, &mut counts);
-    let listed: BTreeMap<String, usize> = ROUTER_ROUTES
-        .iter()
-        .map(|(file, routes)| ((*file).to_owned(), routes.len()))
-        .collect();
-    assert_eq!(counts, listed);
 }
 
 #[test]
