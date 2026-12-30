@@ -1,8 +1,9 @@
 //! The desktop app's channel to this server, and the background policy that follows it and the live
 //! settings: `DesktopHostChannel.layer`, `HostPowerMonitor.layer` and `OrtresdBackgroundPolicy.ts`.
 
+use std::collections::HashMap;
 use std::io;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use futures::StreamExt as _;
 use futures::stream;
@@ -15,6 +16,7 @@ use tokio::sync::broadcast::error::RecvError;
 use super::feeds::Events;
 use super::options::Options;
 use super::settings::SettingsService;
+use super::shell_environment::ShellEnvironment;
 use crate::background::background_policy::live_policy::LivePolicy;
 use crate::background::host_power_monitor;
 use crate::owned_tables::now_millis;
@@ -38,11 +40,20 @@ fn opened<Descriptor>(
         .ok()
 }
 
+fn inherited() -> HashMap<String, String> {
+    let lossy = |text: std::ffi::OsString| text.to_string_lossy().into_owned();
+    let variables = std::env::vars_os();
+    variables
+        .map(|(name, value)| (lossy(name), lossy(value)))
+        .collect()
+}
+
 /// The policy follows until the second part is dropped. Has to be called on a runtime.
 pub async fn start(
     options: &Options,
     settings: &SettingsService,
     policy: Arc<LivePolicy>,
+    shell: &ShellEnvironment,
 ) -> anyhow::Result<(Arc<DesktopHostChannel>, AbortOnDrop)> {
     let mut changes = settings.changes();
     let activity = |settings: &Value| Some(background_activity_settings(settings.as_object()?));
@@ -59,9 +70,10 @@ pub async fn start(
             given.and_then(|given| given.host_control_fd),
             open_desktop_host_control,
         ),
+        // What this process inherited, to tell whether a snapshot changes PATH.
         shell_environment: make_desktop_shell_environment_updates(
-            Arc::default(),
-            Box::new(|_, _| {}),
+            Arc::new(Mutex::new(inherited())),
+            shell.applier(),
         ),
         settings: SettingsSubscription {
             settings: now,
@@ -176,7 +188,10 @@ mod tests {
         };
         assert!(!runs().await);
 
-        let (channel, mut following) = start(&options, &settings, policy).await.unwrap();
+        let (channel, mut following) =
+            start(&options, &settings, policy, &ShellEnvironment::default())
+                .await
+                .unwrap();
         // Only the performance profile runs scoped work for a hidden client.
         assert!(runs().await);
         assert_eq!(updates(&channel).next().await, Some(Value::Null));

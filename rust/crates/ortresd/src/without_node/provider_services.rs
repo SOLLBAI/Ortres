@@ -64,6 +64,7 @@ use ortres_shared::host_process::{self, repaired_environment};
 use ortres_shared::node_runtime::{HostProcess, SelfInvocation};
 use ortres_shared::shell::resolve_command_path::{SpawnCommandOptions, resolve_spawn_command};
 use serde_json::{Value, json};
+use tokio::sync::watch;
 
 use super::acp_registry_catalog::{AgentPty, AgentRuntimes, Catalog};
 use super::inference_access::{CodexGateway, gateway_access};
@@ -142,6 +143,9 @@ use crate::text_generation::claude_text_generation::CliTextGenerationServices;
 use crate::usage::usage_limit_sources::ShouldRunScopeWork;
 use crate::usage::usage_limit_sources_host::USAGE_LIMIT_SOURCES;
 use crate::usage_instances::node_environment;
+use crate::without_node::shell_environment::{
+    ShellEnvironment, following_drivers, rebuild_on_path_change,
+};
 
 type Environment = HashMap<String, String>;
 
@@ -167,7 +171,11 @@ pub struct Inputs {
     /// What the providers start from.
     pub environment: Environment,
     pub home: String,
+    /// The desktop's late shell environment, and the signal that it changed PATH.
+    pub shell: DesktopShell,
 }
+
+pub type DesktopShell = (ShellEnvironment, watch::Receiver<u64>);
 
 /// `fixPath` for this process: what a login shell sets, which a server started by a desktop or a
 /// service manager lacks. Providers copy it when they are built.
@@ -226,6 +234,7 @@ pub async fn start(inputs: Inputs, scope: &Scope) -> anyhow::Result<Arc<Provider
         host_environment: Arc::clone(&environment),
         secrets: Arc::clone(&secrets) as _,
     };
+    let (shell, path_changes) = inputs.shell.clone();
     let shared = Shared::make(
         inputs,
         http,
@@ -238,12 +247,16 @@ pub async fn start(inputs: Inputs, scope: &Scope) -> anyhow::Result<Arc<Provider
         scope.clone(),
     )
     .await?;
+    shell.follow(Arc::clone(&environment));
+    let shared = Arc::new(shared);
     let instances = layer_with_drivers(
         hydration,
-        |environment| {
-            let environment = environment.variables();
-            let drivers = drivers_without_node(&shared.drivers(environment.clone()));
-            saying_what_needs_node(drivers, environment, &home, &shared.js_helper)
+        |host_environment| {
+            let (shared, home) = (Arc::clone(&shared), home.clone());
+            following_drivers(host_environment, move |environment| {
+                let drivers = drivers_without_node(&shared.drivers(environment.clone()));
+                saying_what_needs_node(drivers, environment, &home, &shared.js_helper)
+            })
         },
         scope,
     )
@@ -264,6 +277,10 @@ pub async fn start(inputs: Inputs, scope: &Scope) -> anyhow::Result<Arc<Provider
     )
     .await
     .map_err(|error| anyhow!(error))?;
+    let watching = rebuild_on_path_change(path_changes, Arc::clone(&registry));
+    scope
+        .add_finalizer(move || async move { drop(watching) })
+        .await;
     let sign_ins = BuiltInAuthInstances::new(Arc::clone(&instances.registry))
         .with_chat_gpt(shared.chat_gpt.owners());
     let checks = InstallationChecks {
@@ -879,12 +896,113 @@ impl ManagedCodexInstallation for ManagedCodex {
 mod tests {
     use ortres_provider::provider_acp_registry::server_acp_registry_runtime_coordinator;
     use ortres_provider::provider_core::server_provider_continuation_requests;
+    use ortres_provider::provider_core::server_snapshot::ServerProvider;
     use ortres_provider::server_mcp_provider_sessions;
     use pretty_assertions::assert_eq;
 
     use super::*;
     use crate::preview::port_scanner::testkit::Host;
+    use crate::resource_monitor::desktop_host_channel::record_desktop_host_sample_health::{
+        DesktopShellEnvironmentSnapshot, make_desktop_shell_environment_updates,
+    };
     use crate::without_node::new_database;
+
+    /// Over a `home` with a `userdata` folder and an `empty` one, which is all of PATH.
+    fn inputs(home: &Path, file: &Value) -> Inputs {
+        let state_dir = home.join("userdata");
+        std::fs::write(state_dir.join("settings.json"), file.to_string()).unwrap();
+        let database = state_dir.join("statev2.sqlite");
+        new_database::ensure(&database, &mut |_| {}).unwrap();
+        let settings = SettingsService::open(&state_dir, database).unwrap();
+        let folder = |name: &str| home.join(name).to_str().unwrap().to_owned();
+        let environment = ["PATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"]
+            .map(|name| (name.to_owned(), folder("empty")));
+        Inputs {
+            node: Arc::default(),
+            settings,
+            secrets: Arc::new(crate::server_secret_resolver::make(
+                Vec::new(),
+                HashMap::new,
+            )),
+            credentials: ThreadCredentials::new(
+                Arc::new(|| ready(None).boxed()),
+                Arc::new(|_| ready(None).boxed()),
+                Arc::new(Vec::new),
+            ),
+            ports: Host::new("linux").discover().0,
+            should_run_scope_work: Arc::new(|_| ready(false).boxed()),
+            mcp_sessions: server_mcp_provider_sessions::make(),
+            continuation_requests: server_provider_continuation_requests::layer(),
+            chat_gpt: OwnChatGpt::offline(Arc::new(
+                ServerSecretStore::open(state_dir.join("secrets")).unwrap(),
+            )),
+            acp_registry: Arc::new(Catalog::new(home).unwrap()),
+            acp_coordinator: server_acp_registry_runtime_coordinator::make(),
+            paths: ProviderHostPaths {
+                cwd: folder("empty"),
+                base_dir: folder("."),
+                state_dir: folder("userdata"),
+                provider_status_cache_dir: folder("caches"),
+                attachments_dir: folder("userdata/attachments"),
+            },
+            environment: HashMap::from(environment),
+            home: folder("empty"),
+            shell: (ShellEnvironment::default(), watch::channel(0).1),
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn finds_a_program_once_the_desktop_sends_its_path() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let home = tempfile::tempdir().unwrap();
+        for folder in ["userdata", "empty", "bin"] {
+            std::fs::create_dir(home.path().join(folder)).unwrap();
+        }
+        let program = home.path().join("bin").join("grok");
+        std::fs::write(&program, "#!/bin/sh\necho 1.0.0\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let file = json!({ "providerInstances": {
+            "grok": { "driver": "grok", "enabled": true },
+        } });
+        let shell = ShellEnvironment::default();
+        let updates = make_desktop_shell_environment_updates(Arc::default(), shell.applier());
+        let inputs = Inputs {
+            shell: (shell, updates.path_changes()),
+            ..inputs(home.path(), &file)
+        };
+        let scope = Scope::default();
+        let providers = start(inputs, &scope).await.unwrap();
+        let installed = |listed: &[ServerProvider]| {
+            let mut listed = listed.iter().map(|provider| json!(provider));
+            listed.any(|listed| listed["instanceId"] == "grok" && listed["installed"] == true)
+        };
+        assert!(!installed(&providers.registry.refresh(None).await));
+        let mut changes = providers.registry.stream_changes();
+
+        // What this process has stays behind it, for the tests that share it.
+        let inherited = std::env::var("PATH").unwrap_or_default();
+        let path = format!("{}:{inherited}", home.path().join("bin").display());
+        updates.apply(&DesktopShellEnvironmentSnapshot {
+            version: 1,
+            discovered: true,
+            platform: host_process::platform().to_owned(),
+            environment: HashMap::from([("PATH".to_owned(), Some(path))]),
+        });
+
+        let found = async {
+            while let Some(listed) = changes.next().await {
+                if installed(&listed) {
+                    return true;
+                }
+            }
+            false
+        };
+        let found = tokio::time::timeout(std::time::Duration::from_secs(60), found).await;
+        scope.close().await;
+        assert_eq!(found, Ok(true));
+    }
 
     /// No agent is installed: what a probe could find is only on a PATH with nothing on it.
     #[tokio::test]
@@ -913,44 +1031,7 @@ mod tests {
             "muse_off": off("muse"),
             "agent": { "driver": "acpRegistry", "enabled": false, "config": { "agentId": "agent" } },
         } });
-        std::fs::write(state_dir.join("settings.json"), file.to_string()).unwrap();
-        let database = state_dir.join("statev2.sqlite");
-        new_database::ensure(&database, &mut |_| {}).unwrap();
-        let settings = SettingsService::open(&state_dir, database).unwrap();
-        let folder = |name: &str| home.path().join(name).to_str().unwrap().to_owned();
-        let environment = ["PATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"]
-            .map(|name| (name.to_owned(), folder("empty")));
-        let inputs = Inputs {
-            node: Arc::default(),
-            settings,
-            secrets: Arc::new(crate::server_secret_resolver::make(
-                Vec::new(),
-                HashMap::new,
-            )),
-            credentials: ThreadCredentials::new(
-                Arc::new(|| ready(None).boxed()),
-                Arc::new(|_| ready(None).boxed()),
-                Arc::new(Vec::new),
-            ),
-            ports: Host::new("linux").discover().0,
-            should_run_scope_work: Arc::new(|_| ready(false).boxed()),
-            mcp_sessions: server_mcp_provider_sessions::make(),
-            continuation_requests: server_provider_continuation_requests::layer(),
-            chat_gpt: OwnChatGpt::offline(Arc::new(
-                ServerSecretStore::open(state_dir.join("secrets")).unwrap(),
-            )),
-            acp_registry: Arc::new(Catalog::new(home.path()).unwrap()),
-            acp_coordinator: server_acp_registry_runtime_coordinator::make(),
-            paths: ProviderHostPaths {
-                cwd: folder("empty"),
-                base_dir: folder("."),
-                state_dir: folder("userdata"),
-                provider_status_cache_dir: folder("caches"),
-                attachments_dir: folder("userdata/attachments"),
-            },
-            environment: HashMap::from(environment),
-            home: folder("empty"),
-        };
+        let inputs = inputs(home.path(), &file);
         let scope = Scope::default();
         let providers = start(inputs, &scope).await.unwrap();
         let mut listed: Vec<(String, bool, String)> = Vec::new();

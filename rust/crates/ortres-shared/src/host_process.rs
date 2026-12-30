@@ -1,6 +1,6 @@
 //! Host process facts, ported from `packages/shared/src/HostProcess.ts`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::net::ToSocketAddrs;
 use std::process::Command;
@@ -206,6 +206,22 @@ impl RepairedEnvironment {
             })
             .collect();
         *self.0.write().unwrap_or_else(PoisonError::into_inner) = variables;
+    }
+
+    /// Takes any name, as `applyShellEnvironment` writes them. A removed variable is no longer
+    /// set over the inherited one.
+    pub fn patch(&self, patch: &HashMap<String, Option<String>>) {
+        let mut variables = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        variables.retain(|(name, _)| {
+            !patch
+                .keys()
+                .any(|patched| same_name(OsStr::new(name), patched))
+        });
+        variables.extend(
+            patch
+                .iter()
+                .filter_map(|(name, value)| Some((name.clone(), value.clone()?))),
+        );
     }
 
     /// What to set on a child process that would otherwise inherit this process's environment.
