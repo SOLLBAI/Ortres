@@ -127,6 +127,7 @@ fn host_setup(cause: &SharedError) -> Option<String> {
     let (need, command) = match cause.downcast_ref::<PreviewBrowserHostError>()? {
         PreviewBrowserHostError::Sandbox(error) => ("sandbox", &error.setup_command),
         PreviewBrowserHostError::Libraries(error) => ("libraries", &error.setup_command),
+        PreviewBrowserHostError::Root(_) => return None,
     };
     Some(json!({ "need": need, "command": command }).to_string())
 }
