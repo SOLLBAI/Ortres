@@ -82,6 +82,16 @@ model.
   than an MCP tool. The same route mints a code that links another environment at a chosen access
   level, and the linking side's RPC requires the caller to hold that level's scopes.
 
+### Reusable dev credential
+
+Web development servers can accept a fixed `ORTRES_DEV_AUTH_TOKEN` across worktrees and ports on one
+hostname (see the [development runbook](../operations/00_development.md#reusable-dev-credential)). It
+grants administrative access and is ignored by desktop and non-development servers.
+
+Each environment hashes the value into its own database record and keeps independent SQLite state,
+signing keys, and revocation state. Normal credentials always take precedence: a rejected normal
+credential never falls back to the reusable dev credential.
+
 ## The environment is the filesystem boundary
 
 Projects are organizational boundaries, not filesystem sandboxes. `filesystem:read` permits reading

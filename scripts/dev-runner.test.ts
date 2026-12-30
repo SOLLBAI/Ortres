@@ -27,7 +27,6 @@ import {
   findFirstAvailableOffset,
   resolveModePortOffsets,
   runDevRunnerWithInput,
-  withWebOrigin,
 } from "./dev-runner.ts";
 
 const emptyConfigLayer = ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }));
@@ -79,20 +78,6 @@ const devServerInput = {
 // Any file stands in for ortresd: the spawners here start nothing.
 const ortresdEnv = { ORTRES_ORTRESD_PATH: process.execPath };
 vi.stubEnv("ORTRES_ORTRESD_PATH", process.execPath);
-
-it("prints the pairing URL with the origin of the web server", () => {
-  assert.equal(
-    withWebOrigin(
-      "  pairingUrl: http://localhost:13773/pair#token=abc",
-      "https://host.example.ts.net:5733/",
-    ),
-    "  pairingUrl: https://host.example.ts.net:5733/pair#token=abc",
-  );
-  assert.equal(
-    withWebOrigin("Ready on http://localhost:13773", "http://localhost:5733"),
-    "Ready on http://localhost:13773",
-  );
-});
 
 it.layer(NodeServices.layer)("dev-runner", (it) => {
   describe("createDevRunnerEnv", () => {
@@ -635,6 +620,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
         Effect.gen(function* () {
           let captured: Record<string, string | undefined> | undefined;
           let vpArgs: ReadonlyArray<string> = [];
+          let serverEnv: Record<string, string | undefined> | undefined;
           const tailscaleCalls: Array<ReadonlyArray<string>> = [];
           const spawnerLayer = Layer.succeed(
             ChildProcessSpawner.ChildProcessSpawner,
@@ -647,6 +633,10 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
               if (spawned.command === "vp") {
                 captured = spawned.options?.env;
                 vpArgs = spawned.args;
+                return Effect.succeed(mockProcess(0));
+              }
+              if (spawned.command === ortresdEnv.ORTRES_ORTRESD_PATH) {
+                serverEnv = spawned.options?.env;
                 return Effect.succeed(mockProcess(0));
               }
               tailscaleCalls.push(spawned.args);
@@ -692,8 +682,17 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
             ),
           );
 
-          return { env: captured, vpArgs, tailscaleCalls };
+          return { env: captured, vpArgs, serverEnv, tailscaleCalls };
         });
+
+      it.effect("tells ortresd the shared web origin", () =>
+        Effect.gen(function* () {
+          const { env, serverEnv } = yield* shareSpawned({});
+          const origin = `https://host.example.ts.net:${env?.PORT}`;
+          assert.equal(serverEnv?.VITE_DEV_SERVER_URL, `${origin}/`);
+          assert.equal(serverEnv?.ORTRES_DEV_ALLOWED_ORIGINS, origin);
+        }),
+      );
 
       it.effect("keeps an explicit ORTRES_BUNDLED_DEV=0 opt-out", () =>
         Effect.gen(function* () {

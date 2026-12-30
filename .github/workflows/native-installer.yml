@@ -58,8 +58,12 @@ jobs:
         shell: bash
         run: node .github/scripts/set-release-version.cjs "$VERSION"
 
+      # A test version builds faster, and somewhat larger, than a release.
       - name: Build
         working-directory: rust
+        env:
+          CARGO_PROFILE_RELEASE_LTO: ${{ contains(inputs.version, '-test.') && 'off' || 'thin' }}
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ contains(inputs.version, '-test.') && '16' || '1' }}
         run: cargo build --locked --release -p ortresd -p ortres-desktop
 
       - name: Upload

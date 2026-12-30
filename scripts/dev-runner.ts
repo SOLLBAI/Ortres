@@ -18,7 +18,6 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Argument, Command, Flag } from "effect/cli";
-import * as Stream from "effect/Stream";
 import { ChildProcess } from "effect/process";
 
 import {
@@ -946,7 +945,6 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
       readonly shell: boolean;
     },
     argumentCount: number,
-    options: { readonly env: NodeJS.ProcessEnv; readonly stdout: "inherit" | "pipe" },
   ) {
     const processContext = {
       mode: input.mode,
@@ -956,9 +954,9 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
     } as const;
     const child = yield* ChildProcess.make(spawnCommand.command, [...spawnCommand.args], {
       stdin: executable === "vp" ? "inherit" : "ignore",
-      stdout: options.stdout,
+      stdout: "inherit",
       stderr: "inherit",
-      env: options.env,
+      env,
       extendEnv: false,
       shell: spawnCommand.shell,
       // Its own process group: teardown signals the whole group, because vp
@@ -972,7 +970,7 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
         (cause) => new DevRunnerProcessError({ ...processContext, operation: "spawn", cause }),
       ),
     );
-    const ended = child.exitCode.pipe(
+    return child.exitCode.pipe(
       Effect.mapError(
         (cause) =>
           new DevRunnerProcessError({ ...processContext, operation: "wait-for-exit", cause }),
@@ -983,7 +981,6 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
           : Effect.fail(new DevRunnerProcessExitError({ ...processContext, exitCode })),
       ),
     );
-    return { child, ended };
   });
 
   const running: Array<
@@ -999,37 +996,17 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
       ...(built ? [`--static-dir=${path.join(repoRoot, "apps/web/dist")}`] : []),
       ...(input.mode === "dev:server" ? input.runArgs : []),
     ];
-    // ortresd refuses a dev server's URL: Vite is in front of it, or serves nothing at all.
-    const { VITE_DEV_SERVER_URL: webUrl, ...serverEnv } = env;
-    const { child, ended } = yield* startProcess(
-      "ortresd",
-      { command: ortresd, args, shell: false },
-      args.length,
-      { env: serverEnv, stdout: "pipe" },
+    // With the web server's URL it prints that one's pairing URL, and takes ORTRES_DEV_AUTH_TOKEN.
+    running.push(
+      yield* startProcess("ortresd", { command: ortresd, args, shell: false }, args.length),
     );
-    const printed = child.stdout.pipe(
-      Stream.decodeText(),
-      Stream.splitLines,
-      Stream.runForEach((line) =>
-        Effect.sync(() => {
-          process.stdout.write(`${withWebOrigin(line, webUrl)}\n`);
-        }),
-      ),
-      Effect.ignore,
-    );
-    // Reads to the end of the output, so an error printed last is not lost.
-    running.push(Effect.all([ended, printed], { concurrency: "unbounded", discard: true }));
   }
   const viteArgs = built ? BUILT_DEV_ARGS : MODE_ARGS[input.mode];
   if (viteArgs !== undefined) {
     const args = [...viteArgs, ...input.runArgs];
-    const { ended } = yield* startProcess(
-      "vp",
-      yield* resolveSpawnCommand("vp", args, { env }),
-      args.length,
-      { env, stdout: "inherit" },
+    running.push(
+      yield* startProcess("vp", yield* resolveSpawnCommand("vp", args, { env }), args.length),
     );
-    running.push(ended);
   }
 
   const memoryLimitBytes =
@@ -1039,14 +1016,6 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
   // Either process ending ends the other with this scope.
   yield* Effect.raceAllFirst([...running, enforceDevMemoryLimit(memoryLimitBytes)]);
 });
-
-/** ortresd prints its pairing URL with its own port; browsers open the web server in front of it. */
-export function withWebOrigin(line: string, webUrl: string | undefined): string {
-  const url = /^\s*pairingUrl:\s*(\S+)/.exec(line)?.[1];
-  if (url === undefined || webUrl === undefined || !URL.canParse(url)) return line;
-  const { pathname, search, hash } = new URL(url);
-  return line.replace(url, () => `${new URL(webUrl).origin}${pathname}${search}${hash}`);
-}
 
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 

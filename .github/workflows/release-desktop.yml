@@ -173,8 +173,9 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          # ortres is the package of ortresd's JavaScript helper.
-          install-args: --filter=@ortres/desktop... --filter=ortres... --filter=@ortres/scripts...
+          # ortres is the package of ortresd's JavaScript helper. That one needs the programs of the
+          # archive's platform beside those of this runner, which can be another platform.
+          install-args: --filter=@ortres/desktop... --filter=ortres... --filter=@ortres/scripts... -- --os=current --os=${{ inputs.platform == 'mac' && 'darwin' || inputs.platform == 'win' && 'win32' || 'linux' }} --cpu=current --cpu=${{ inputs.arch }}
           save-pnpm-store: ${{ inputs.save_pnpm_store }}
         env:
           pnpm_config_cache_dir: ${{ runner.temp }}/pnpm-metadata

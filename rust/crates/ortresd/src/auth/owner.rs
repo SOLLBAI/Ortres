@@ -320,8 +320,7 @@ pub fn answering(path: &str) -> Answering {
     }
 }
 
-/// The real opener, for [`OPENER`]. Node keeps sign-in while a managed policy applies or for a
-/// development server (OrtresdAuth.ts), so neither is read here.
+/// The real opener, for [`OPENER`]. No server with a managed policy gets here, so none is read.
 pub fn open(granted: Granted) -> BoxFuture<'static, Result<AuthRoutes, String>> {
     async move {
         let Granted { database, server } = granted;
@@ -338,7 +337,14 @@ pub fn open(granted: Granted) -> BoxFuture<'static, Result<AuthRoutes, String>> 
             environment_id: needed("environmentId")?,
             desktop_bootstrap_token: text("desktopBootstrapToken").map(Redacted::make),
             desktop_bootstrap_secret: text("desktopBootstrapSecret").map(Redacted::make),
-            ..EnvironmentAuthLayerConfig::default()
+            dev_url: text("devUrl"),
+            dev_auth_token: text("devAuthToken").map(Redacted::make),
+            dev_allowed_origins: server["devAllowedOrigins"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|origin| origin.as_str().map(str::to_owned))
+                .collect(),
         };
         let settings_path = PathBuf::from(needed("settingsPath")?);
         let transport_policy = transport_policy_in(settings_path.clone());

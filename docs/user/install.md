@@ -60,22 +60,6 @@ it asks again at the next minor release, and `npx ortres install` installs it la
 the nightly train, run your installed `t3` (for example `t3 connect`), not
 `npx ortres`, which runs the latest stable release.
 
-### Intel Macs
-
-There is no `t3` executable for Intel Macs (the desktop app is available). To
-run a server there, build it from source with `vp`, which provides the Node version the web build
-needs ([Install vp](../operations/00_development.md#first-checkout)), and with a Rust toolchain:
-
-```bash
-git clone https://github.com/SOLLBAI/Ortres
-cd Ortres && vp i && vp run build:desktop
-(cd rust && cargo build --release -p ortresd)
-rust/target/release/ortresd --without-node --base-dir ~/.ortres --static-dir apps/web/dist
-```
-
-`t3 update` and the background service do not apply to a server run this way;
-update it with `git pull` and a rebuild.
-
 ## Desktop app
 
 Download a release from [GitHub Releases](https://github.com/SOLLBAI/Ortres/releases). On Debian
