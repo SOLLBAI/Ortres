@@ -343,7 +343,7 @@ fn local_failure(error: SpeechError) -> Refusal {
     match error {
         SpeechError::InvalidAudio => invalid("invalid_audio"),
         SpeechError::Unsupported => invalid("speech_unavailable"),
-        SpeechError::Busy | SpeechError::Cancelled => invalid("speech_busy"),
+        SpeechError::Busy => invalid("speech_busy"),
         SpeechError::ModelNotFound => invalid("invalid_command"),
         SpeechError::Operation(operation, cause) => {
             tracing::error!(operation, cause, "local speech failed");

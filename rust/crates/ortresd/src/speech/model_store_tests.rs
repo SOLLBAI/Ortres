@@ -34,10 +34,12 @@ pub(crate) enum Served {
     Stalled(Vec<u8>),
 }
 
+/// The path and the range of a request.
+type Asked = (String, Option<String>);
+
 pub(crate) struct Host {
     pub url: String,
-    /// The path and the range of each request.
-    pub asked: Arc<Mutex<Vec<(String, Option<String>)>>>,
+    pub asked: Arc<Mutex<Vec<Asked>>>,
     pub was_asked: Arc<Notify>,
 }
 

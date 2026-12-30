@@ -42,7 +42,6 @@ pub enum SpeechError {
     Unsupported,
     Busy,
     ModelNotFound,
-    Cancelled,
     /// What failed, and why.
     Operation(&'static str, String),
 }
