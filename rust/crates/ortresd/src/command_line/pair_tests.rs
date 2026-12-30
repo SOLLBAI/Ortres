@@ -106,7 +106,9 @@ fn names_the_address_that_other_devices_reach() {
         ("eth1", "203.0.113.5", ""),
         ("eth0", "192.168.1.5", ""),
     ]);
-    let host = |host, is_private_only| connection_host(host, &all, is_private_only, "linux");
+    let host = |host, is_private_only| {
+        resolve_headless_connection_host(host, &all, is_private_only, "linux")
+    };
     assert_eq!(host(None, false), "127.0.0.1");
     assert_eq!(host(Some("[::1]"), false), "::1");
     assert_eq!(host(Some("10.0.0.7"), true), "10.0.0.7");
@@ -114,12 +116,15 @@ fn names_the_address_that_other_devices_reach() {
     assert_eq!(host(Some("0.0.0.0"), true), "192.168.1.5");
 
     let only_six = interfaces(&[("lo", "::1", ""), ("eth0", "2001:db8::5", "")]);
-    let host = |is_private_only| connection_host(Some("::"), &only_six, is_private_only, "linux");
+    let host = |is_private_only| {
+        resolve_headless_connection_host(Some("::"), &only_six, is_private_only, "linux")
+    };
     assert_eq!(host(false), "2001:db8::5");
     assert_eq!(host(true), "::1");
 
     let adapter = interfaces(&[("VirtualBox", "192.168.56.1", "0a:00:27:00:00:01")]);
-    let host = |platform| connection_host(Some("0.0.0.0"), &adapter, true, platform);
+    let host =
+        |platform| resolve_headless_connection_host(Some("0.0.0.0"), &adapter, true, platform);
     assert_eq!(host("win32"), "127.0.0.1");
     assert_eq!(host("linux"), "192.168.56.1");
 }

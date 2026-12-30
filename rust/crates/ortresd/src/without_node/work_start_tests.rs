@@ -234,6 +234,7 @@ async fn walk(home: &Path) {
         tailscale_serve_port: None,
         bootstraps_project: false,
         opens_browser: false,
+        is_headless: false,
         log_level: tracing::level_filters::LevelFilter::OFF,
         is_supervised: false,
         desktop_bootstrap: None,

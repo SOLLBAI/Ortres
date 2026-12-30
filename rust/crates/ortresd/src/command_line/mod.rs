@@ -194,6 +194,9 @@ fn server_arguments(invocation: &Invocation, host: &Host) -> Vec<String> {
         args.extend(values.iter().map(|value| format!("--{name}={value}")));
     }
     let is_serve = invocation.path == ["serve"];
+    if is_serve {
+        args.push(format!("--{}=true", without_node::options::HEADLESS));
+    }
     let mode = invocation.flag("mode").or(host.variable("ORTRES_MODE"));
     for (name, variable, for_start) in [
         (

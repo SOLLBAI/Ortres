@@ -658,6 +658,7 @@ mod shutdown;
 mod sidecar;
 mod socket;
 mod socket_e2ee;
+mod startup_access;
 mod stored_thread_search;
 mod speech {
     pub mod cloud_speech;
