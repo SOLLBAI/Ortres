@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// @effect-diagnostics nodeBuiltinImport:off globalConsole:off
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 
