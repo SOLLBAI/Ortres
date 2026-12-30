@@ -639,6 +639,29 @@ async fn a_dropped_viewer_releases_its_keys_gives_control_back_and_ends_its_stre
 }
 
 #[tokio::test]
+async fn the_picture_starts_again_when_a_navigation_refused_it() {
+    in_time(async {
+        let (harness, tab_id) = Harness::ready().await;
+        let _viewer = harness.attach(&tab_id, true).await;
+        let session = harness.world.context(0).last_session();
+        let starts = || session.calls_of("Page.startScreencast").len();
+        let before = starts();
+        session.once("Page.startScreencast", || {
+            async { Err("Protocol error: Not attached to an active page".to_owned()) }.boxed()
+        });
+        let snapshot = harness.call(Operation::Snapshot, json!({})).tab(&tab_id);
+        let snapshotting = snapshot.fork();
+        harness.clock.pass(50.0).await;
+        snapshotting
+            .await
+            .expect("the call ran")
+            .expect("a snapshot");
+        assert_eq!(starts(), before + 2);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_streamed_frame_is_acknowledged_no_sooner_than_the_pace() {
     in_time(async {
         let (harness, tab_id) = Harness::ready().await;
