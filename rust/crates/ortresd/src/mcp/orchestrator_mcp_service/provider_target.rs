@@ -1,5 +1,6 @@
 //! Which provider, model and options a call that starts work runs on.
 
+use ortres_provider::provider_acp_registry::server_driver::is_acp_registry_check_running;
 use ortres_provider::provider_options::{
     OptionValue, ProviderOptionDescriptor, ProviderOptionSelection, with_legacy_ultracode_effort,
 };
@@ -145,9 +146,13 @@ fn with_v(version: &str) -> String {
     }
 }
 
-/// `requireAdvertisedModel`: a provider that lists no models accepts any slug.
+/// `requireAdvertisedModel`: a provider that lists no models accepts any slug, as does an agent
+/// that was not asked for its models yet.
 pub fn require_advertised_model(provider: &Value, model: &str) -> Result<()> {
-    if models(provider).is_empty() || advertised_model(provider, model).is_some() {
+    if models(provider).is_empty()
+        || advertised_model(provider, model).is_some()
+        || is_acp_registry_check_running(provider, false)
+    {
         return Ok(());
     }
     let instance = text_of(provider, "instanceId");

@@ -9,7 +9,7 @@ import {
   waitForPendingRequest,
   waitForRun,
 } from "./flows.mjs";
-import { createPathMask, makeGitRepository, sleep, unwrapExit } from "./harness.mjs";
+import { createPathMask, makeGitRepository, replayModels, sleep, unwrapExit } from "./harness.mjs";
 import {
   AGENT,
   call,
@@ -97,6 +97,7 @@ export const mcpThreadToolsFlow = {
       },
     });
     const { client } = server;
+    await replayModels(client);
     const taken = NodeFS.existsSync(
       NodePath.join(server.home, "userdata", "orchestration-backups", "current.json"),
     );
