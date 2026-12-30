@@ -6,7 +6,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 target="$(uname -m)-unknown-linux-gnu"
 # The folder is mounted at its own path: .git and rust/target hold absolute paths.
-docker run --rm -v "$PWD:$PWD" -w "$PWD/rust" -e ORTRESD_GIT_SHA rust:1-bullseye \
+docker run --rm -v "$PWD:$PWD" -w "$PWD/rust" -e ORTRESD_GIT_SHA \
+  -e CARGO_PROFILE_RELEASE_LTO -e CARGO_PROFILE_RELEASE_CODEGEN_UNITS rust:1-bullseye \
   sh -c "rustup target add $target && cargo build --locked --release -p ortresd --target $target &&
     chown -R $(id -u):$(id -g) target"
 echo "Built rust/target/$target/release/ortresd"
