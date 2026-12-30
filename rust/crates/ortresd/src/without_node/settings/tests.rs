@@ -313,6 +313,23 @@ impl Case {
     }
 }
 
+/// Node drops a key it does not know with its next write. This server keeps it.
+fn with_kept_key(case: &Value, expected: &Value) -> Value {
+    const KEY: &str = "fromLater";
+    let mut expected = expected.clone();
+    let given = case["file"].as_str().and_then(js_json::parse);
+    if let Some(kept) = given.as_ref().and_then(|file| file.get(KEY))
+        && let Some(Value::Object(mut file)) =
+            expected["home"]["file"].as_str().and_then(js_json::parse)
+        && !file.contains_key(KEY)
+    {
+        file.insert(KEY.to_owned(), kept.clone());
+        let text = js_json::stringify_pretty(&Value::Object(file)).unwrap();
+        expected["home"]["file"] = json!(format!("{text}\n"));
+    }
+    expected
+}
+
 #[tokio::test]
 async fn owns_the_settings_as_node_does() {
     let cases: Vec<Value> = serde_json::from_str(GOLDEN).unwrap();
@@ -335,7 +352,8 @@ async fn owns_the_settings_as_node_does() {
             });
             result.insert("told".to_owned(), told.into_iter().collect());
             result.insert("home".to_owned(), read_home(&running.state_dir));
-            assert_eq!(Value::from(result), plain(expected), "{name}: {step}");
+            let expected = plain(&with_kept_key(case, expected));
+            assert_eq!(Value::from(result), expected, "{name}: {step}");
         }
 
         let writes = std::mem::take(&mut running.log.lock().unwrap().writes);
@@ -499,6 +517,48 @@ fn names_the_file_that_cannot_be_read() {
             "operation": "read-file",
         }))
     );
+}
+
+#[tokio::test]
+async fn keeps_keys_written_by_hand() {
+    let by_hand = json!({ "kept": "by hand" });
+    // `providers` is moved while the file is loaded, which writes it too.
+    let file = json!({
+        "ownerHandWritten": by_hand,
+        "addProjectBaseDirectory": "~/before",
+        "providers": { "codex": { "enabled": false } },
+    });
+    let given = json!({ "file": file.to_string(), "secrets": {} });
+    let running = Case::new(&json!({}), &given);
+    let saved = || -> Value {
+        let path = running.state_dir.join("settings.json");
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    };
+    running.service.get().await.unwrap();
+    assert_eq!(saved()["ownerHandWritten"], by_hand);
+    assert_eq!(saved().get("providers"), None);
+
+    let update = |directory: &str| {
+        let patch = json!({
+            "addProjectBaseDirectory": directory,
+            "cloudSpeechCredentials": { "openai": "fake-new" },
+        });
+        running.service.update(Update {
+            patch: decode_server_patch(&patch).unwrap(),
+            instance_mutation: None,
+        })
+    };
+    let settings = update("~/after").await.unwrap();
+    assert_eq!(settings.get("ownerHandWritten"), None);
+    assert_eq!(saved()["ownerHandWritten"], by_hand);
+    assert_eq!(saved()["addProjectBaseDirectory"], "~/after");
+
+    // What the user takes out stays out.
+    let mut edited = saved();
+    edited.as_object_mut().unwrap().remove("ownerHandWritten");
+    std::fs::write(running.state_dir.join("settings.json"), edited.to_string()).unwrap();
+    update("~/last").await.unwrap();
+    assert_eq!(saved().get("ownerHandWritten"), None);
 }
 
 /// What a client is shown of each kind of setting is among the golden cases.

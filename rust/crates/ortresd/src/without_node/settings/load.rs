@@ -17,7 +17,7 @@ use crate::policy::managed_policy::ManagedPolicy;
 use crate::server_settings::SECRET_REDACTED;
 use crate::server_settings_codec::{
     decode_model_selection_json, decode_project_scripts_json, default_server_settings,
-    is_instance_id,
+    is_instance_id, server_settings_fields,
 };
 use crate::server_update_settings::plan::{decode_file, fold_instances};
 use crate::settings_secrets::{
@@ -33,7 +33,11 @@ pub struct Loaded {
     pub settings: Value,
     /// These are stand-ins: the file is there, but cannot be read as settings.
     pub broken: bool,
+    /// What the user or a later version put in the file. Every write keeps it.
+    pub unknown: Map<String, Value>,
 }
+
+const LEGACY_KEYS: [&str; 3] = ["providers", "bitbucket", "github"];
 
 /// What the settings no longer hold.
 #[derive(Default)]
@@ -58,19 +62,36 @@ impl Legacy {
     }
 }
 
-/// The settings of a file and what is legacy in it. No settings when either cannot be read.
-fn read(bytes: &[u8], policy: Option<&ManagedPolicy>) -> (Option<Value>, Legacy) {
+/// The settings of a file, what is legacy in it and what is not known. No settings when the first
+/// two cannot be read.
+fn read(
+    bytes: &[u8],
+    policy: Option<&ManagedPolicy>,
+) -> (Option<Value>, Legacy, Map<String, Value>) {
     let text = String::from_utf8_lossy(bytes);
     let Some(mut file) = parse_lenient_json(text.strip_prefix('\u{feff}').unwrap_or(&text)) else {
-        return (None, Legacy::default());
+        return (None, Legacy::default(), Map::new());
     };
     let Some(legacy) = Legacy::read(&file) else {
-        return (None, Legacy::default());
+        return (None, Legacy::default(), Map::new());
     };
+    let unknown = unknown_keys(&file);
     if let Some(policy) = policy {
         file = policy.settings.with_defaults(&file);
     }
-    (decode_file(file), legacy)
+    (decode_file(file), legacy, unknown)
+}
+
+fn unknown_keys(file: &Value) -> Map<String, Value> {
+    let known = |key: &str| {
+        LEGACY_KEYS.contains(&key) || server_settings_fields().iter().any(|it| it.name == key)
+    };
+    file.as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| !known(key))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect()
 }
 
 /// The file may hold choices that cannot be read any more, so opt-in behaviour stays off.
@@ -111,11 +132,12 @@ pub fn load_with_policy(
     let file = home
         .read_file()
         .map_err(|error| SettingsError::new("read-file", error.to_string()))?;
-    let (decoded, legacy) = file.map_or_else(
+    let (decoded, legacy, unknown) = file.map_or_else(
         || {
             (
                 Some(Value::Object(base_defaults(policy))),
                 Legacy::default(),
+                Map::new(),
             )
         },
         |bytes| read(&bytes, policy),
@@ -137,6 +159,7 @@ pub fn load_with_policy(
         return Ok(Loaded {
             settings: Value::Object(settings),
             broken,
+            unknown,
         });
     }
 
@@ -167,13 +190,17 @@ pub fn load_with_policy(
         changed = true;
     }
     if changed {
-        write(home, &settings)?;
+        write(home, &settings, &unknown)?;
         for SecretMove { from, .. } in old_secrets {
             // It is only left over.
             let _ = home.remove(&from);
         }
     }
-    Ok(Loaded { settings, broken })
+    Ok(Loaded {
+        settings,
+        broken,
+        unknown,
+    })
 }
 
 const ONCE_ON_BY_DEFAULT: [&str; 3] = ["cursor", "grok", "opencode"];
