@@ -319,6 +319,11 @@ export const flows = [
 
       const afterFirst = await getProjection(context.client, ids.threadId);
       record("thread.afterFirstTurn", summarizeProjection(afterFirst));
+      if (firstRun.status !== "completed") {
+        const items = afterFirst.turnItems.map((row) => row.item ?? row);
+        const failures = items.filter(({ type }) => type === "error");
+        throw new Error(`The first turn is ${firstRun.status}: ${JSON.stringify(failures)}`);
+      }
 
       const dispatched = unwrapExit(
         await context.client.request("orchestration.dispatchCommand", {
