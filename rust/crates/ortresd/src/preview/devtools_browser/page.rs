@@ -266,11 +266,6 @@ impl Page {
         Arc::clone(&self.main_handle)
     }
 
-    pub(super) fn session_of(&self, frame: &FrameHandle) -> Result<Arc<Session>, Error> {
-        let session = lock(&self.state).session_of(&frame.cdp_id);
-        session.ok_or_else(|| js_error("Frame has been detached."))
-    }
-
     /// The target of a frame that has a process of its own.
     pub(super) fn frame_target(&self, frame: usize) -> Option<String> {
         let state = lock(&self.state);
