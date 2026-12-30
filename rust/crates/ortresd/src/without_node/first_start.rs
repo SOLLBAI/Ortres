@@ -1,12 +1,11 @@
 //! One full copy of a Node home before the first start without Node changes anything.
 
+use std::fs::Metadata;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
 
 use anyhow::{Context, bail};
-use ortres_db::backup::back_up;
-use ortres_store::migrations::LATEST_MIGRATION_ID;
+use ortres_db::backup::back_up_any_version;
 use serde::{Deserialize, Serialize};
 
 use crate::provider::antigravity_installation::free_space::read_disk;
@@ -15,10 +14,11 @@ pub(crate) const MARKER_FILE: &str = "server-owner-kind.json";
 pub(crate) const BACKUP_FOLDER: &str = "without-node-backups";
 const UNFINISHED_PREFIX: &str = ".unfinished-";
 const MANIFEST_FILE: &str = "copy.json";
+const DATABASE: &str = "statev2.sqlite";
 
 /// The state a full copy carries, relative to `userdata`.
 const COPIED: [&str; 8] = [
-    "statev2.sqlite",
+    DATABASE,
     "settings.json",
     "keybindings.json",
     "secrets",
@@ -47,10 +47,10 @@ struct Manifest {
 }
 
 pub(crate) fn ensure_free_space(directory: &Path, needed: u64) -> anyhow::Result<()> {
-    let Some((_, available)) = read_disk(directory) else {
-        bail!("could not check the free space for {}", directory.display());
-    };
-    if available < needed {
+    // `None` where the disk cannot tell, as on some network drives.
+    if let Some((_, available)) = read_disk(directory)
+        && available < needed
+    {
         bail!(
             "not enough free space in {} to make a copy: {needed} bytes are needed, only {available} are free",
             directory.display()
@@ -59,8 +59,8 @@ pub(crate) fn ensure_free_space(directory: &Path, needed: u64) -> anyhow::Result
     Ok(())
 }
 
-/// Copy the state when the last owner was Node (or Node wrote after Rust). Returns the completed
-/// copy folder, or `None` when a copy is not needed.
+/// Copies the state unless the last owner was this server: a Node server takes the marker away
+/// (OrtresdOrchestration.ts). Returns the completed copy, or `None` when none is needed.
 pub(crate) fn copy_before_start(
     state_dir: &Path,
     version: &str,
@@ -84,13 +84,30 @@ fn copy_with_free(
         write_marker(state_dir, version, now_ms)?;
         return Ok(None);
     }
-    if !needs_copy(state_dir)? {
+    if is_ours(state_dir) {
         return Ok(None);
     }
 
+    let parent = state_dir.join(BACKUP_FOLDER);
+    // First, since what a start that was cut off left takes space too.
+    remove_unfinished(&parent)?;
+
+    let database = state_dir.join(DATABASE);
+    let mut files = Vec::new();
+    for name in existing.iter().filter(|name| **name != DATABASE) {
+        collect(
+            &state_dir.join(name),
+            Path::new(name),
+            &mut Vec::new(),
+            &mut files,
+        )?;
+    }
     let mut needed = 4096_u64;
-    for name in &existing {
-        needed = needed.saturating_add(path_size(&state_dir.join(name))?);
+    for path in [database.clone(), state_dir.join("statev2.sqlite-wal")] {
+        needed = needed.saturating_add(std::fs::metadata(path).map_or(0, |it| it.len()));
+    }
+    for file in files.iter().filter(|file| file.metadata.is_file()) {
+        needed = needed.saturating_add(file.metadata.len());
     }
     match free_override {
         Some(available) => {
@@ -103,28 +120,21 @@ fn copy_with_free(
         None => ensure_free_space(state_dir, needed)?,
     }
 
-    let parent = state_dir.join(BACKUP_FOLDER);
     std::fs::create_dir_all(&parent)
         .with_context(|| format!("could not make the folder {}", parent.display()))?;
-    remove_unfinished(&parent)?;
 
     let final_name = unique_name(&parent, now_ms);
     let final_dir = parent.join(&final_name);
     let unfinished = parent.join(format!("{UNFINISHED_PREFIX}{now_ms}"));
     let copied = (|| -> anyhow::Result<()> {
         std::fs::create_dir(&unfinished)?;
-        copy_permissions(state_dir, &unfinished)?;
-        for name in &existing {
-            let source = state_dir.join(name);
-            let target = unfinished.join(name);
-            if *name == "statev2.sqlite" {
-                back_up(&source, LATEST_MIGRATION_ID, &unfinished, name).map_err(|error| {
-                    anyhow::anyhow!("could not back up {}: {error}", source.display())
-                })?;
-            } else {
-                copy_path(&source, &target)?;
-            }
+        std::fs::set_permissions(&unfinished, std::fs::metadata(state_dir)?.permissions())?;
+        if existing.contains(&DATABASE) {
+            back_up_any_version(&database, &unfinished, DATABASE).map_err(|error| {
+                anyhow::anyhow!("could not back up {}: {error}", database.display())
+            })?;
         }
+        copy_all(&files, &unfinished)?;
         let manifest = Manifest {
             version: version.to_owned(),
             copied_at: now_ms,
@@ -150,79 +160,91 @@ fn path_exists(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok()
 }
 
-fn mtime_ms(path: &Path) -> Option<i64> {
-    let metadata = std::fs::symlink_metadata(path).ok()?;
-    let modified = metadata.modified().ok()?;
-    let millis = modified.duration_since(UNIX_EPOCH).ok()?.as_millis();
-    i64::try_from(millis).ok()
-}
-
-fn latest_mtime(path: &Path) -> Option<i64> {
-    let metadata = std::fs::symlink_metadata(path).ok()?;
-    let mut latest = mtime_ms(path)?;
-    if metadata.is_dir() {
-        for entry in std::fs::read_dir(path).ok()?.flatten() {
-            if let Some(child) = latest_mtime(&entry.path()) {
-                latest = latest.max(child);
-            }
-        }
-    }
-    Some(latest)
-}
-
-fn needs_copy(state_dir: &Path) -> anyhow::Result<bool> {
-    let marker_path = state_dir.join(MARKER_FILE);
-    let marker = std::fs::read(&marker_path)
+/// Whether the last server that had the home was one without Node.
+fn is_ours(state_dir: &Path) -> bool {
+    std::fs::read(state_dir.join(MARKER_FILE))
         .ok()
-        .and_then(|bytes| serde_json::from_slice::<OwnerMarker>(&bytes).ok());
-    let Some(marker) = marker.filter(|marker| marker.owner == "rust") else {
-        return Ok(true);
-    };
-    for name in COPIED {
-        let path = state_dir.join(name);
-        if latest_mtime(&path).is_some_and(|mtime| mtime > marker.recorded_at) {
-            return Ok(true);
+        .and_then(|bytes| serde_json::from_slice::<OwnerMarker>(&bytes).ok())
+        .is_some_and(|marker| marker.owner == "rust")
+}
+
+/// A file or folder of the home. Of a link, what it leads to.
+struct Found {
+    source: PathBuf,
+    /// In the copy.
+    name: PathBuf,
+    metadata: Metadata,
+}
+
+/// Lists `source` and what is in it, each folder before its content. `above` are the real paths of
+/// the folders around it, so that a link to one of them does not go on forever.
+fn collect(
+    source: &Path,
+    name: &Path,
+    above: &mut Vec<PathBuf>,
+    found: &mut Vec<Found>,
+) -> anyhow::Result<()> {
+    let metadata = match std::fs::metadata(source) {
+        Ok(metadata) => metadata,
+        // A link that leads nowhere has nothing to copy.
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(error).with_context(|| format!("could not read {}", source.display()));
         }
+    };
+    // Reading a pipe or a socket could wait forever.
+    if !metadata.is_dir() && !metadata.is_file() {
+        return Ok(());
     }
-    Ok(false)
-}
-
-fn path_size(path: &Path) -> anyhow::Result<u64> {
-    let metadata = std::fs::symlink_metadata(path)?;
-    if !metadata.is_dir() {
-        return Ok(metadata.len());
+    let is_folder = metadata.is_dir();
+    let real = is_folder
+        .then(|| std::fs::canonicalize(source))
+        .transpose()?;
+    if real.as_ref().is_some_and(|real| above.contains(real)) {
+        return Ok(());
     }
-    let mut total = 0_u64;
-    for entry in std::fs::read_dir(path)? {
-        total = total.saturating_add(path_size(&entry?.path())?);
+    found.push(Found {
+        source: source.to_owned(),
+        name: name.to_owned(),
+        metadata,
+    });
+    let Some(real) = real else {
+        return Ok(());
+    };
+    above.push(real);
+    for entry in std::fs::read_dir(source)? {
+        let entry = entry?;
+        collect(&entry.path(), &name.join(entry.file_name()), above, found)?;
     }
-    Ok(total)
-}
-
-fn copy_permissions(from: &Path, to: &Path) -> anyhow::Result<()> {
-    let permissions = std::fs::symlink_metadata(from)?.permissions();
-    std::fs::set_permissions(to, permissions)?;
+    above.pop();
     Ok(())
 }
 
-fn copy_path(source: &Path, target: &Path) -> anyhow::Result<()> {
-    let metadata = std::fs::symlink_metadata(source)?;
-    if metadata.is_dir() {
-        std::fs::create_dir_all(target)?;
-        for entry in std::fs::read_dir(source)? {
-            let entry = entry?;
-            copy_path(&entry.path(), &target.join(entry.file_name()))?;
+fn copy_all(files: &[Found], to: &Path) -> anyhow::Result<()> {
+    for file in files {
+        let target = to.join(&file.name);
+        if file.metadata.is_dir() {
+            std::fs::create_dir(&target)?;
+        } else {
+            // With the permissions.
+            std::fs::copy(&file.source, &target)
+                .with_context(|| format!("could not copy {}", file.source.display()))?;
         }
-        copy_permissions(source, target)?;
-    } else {
-        std::fs::copy(source, target)?;
-        copy_permissions(source, target)?;
+    }
+    // Last and from the inside out: a folder may not let anyone write to it.
+    for folder in files.iter().rev().filter(|file| file.metadata.is_dir()) {
+        std::fs::set_permissions(to.join(&folder.name), folder.metadata.permissions())?;
     }
     Ok(())
 }
 
 fn remove_unfinished(parent: &Path) -> anyhow::Result<()> {
-    for entry in std::fs::read_dir(parent)? {
+    let entries = match std::fs::read_dir(parent) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    for entry in entries {
         let entry = entry?;
         if entry
             .file_name()

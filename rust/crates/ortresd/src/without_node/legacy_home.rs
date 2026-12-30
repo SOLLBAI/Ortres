@@ -23,7 +23,7 @@ const STATE_DIRS: [&str; 2] = ["userdata", "dev"];
 #[derive(Debug, PartialEq, Eq)]
 enum Move {
     Moved,
-    NothingToMove,
+    Nothing,
     /// Node takes the new folder then, so that one starts empty and hides what the link leads to.
     IsLink,
     InUse,
@@ -52,7 +52,7 @@ fn leave_pointer(legacy: &Path, new: &Path) {
 
 async fn move_home(legacy: &Path, new: &Path) -> Move {
     if new.exists() || !legacy.is_dir() {
-        return Move::NothingToMove;
+        return Move::Nothing;
     }
     match std::fs::symlink_metadata(legacy) {
         Ok(found) if found.file_type().is_symlink() => return Move::IsLink,
@@ -84,7 +84,7 @@ pub async fn usual_home(home_directory: &str, kept: Option<&str>) -> anyhow::Res
     let (legacy, new) = (user.join(LEGACY_HOME), user.join(HOME));
     let (from, to) = (legacy.display(), new.display());
     match move_home(&legacy, &new).await {
-        Move::NothingToMove => Ok(PathBuf::from(resolve_base_dir(None, kept, home_directory))),
+        Move::Nothing => Ok(PathBuf::from(resolve_base_dir(None, kept, home_directory))),
         Move::Moved => {
             eprintln!("[server] Moved {from} to {to}.");
             Ok(new)

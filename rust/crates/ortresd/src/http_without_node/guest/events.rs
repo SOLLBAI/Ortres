@@ -14,11 +14,13 @@ use futures::{Stream, StreamExt as _};
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(20);
 
 fn heartbeats() -> impl Stream<Item = String> + Send {
-    let interval = tokio::time::interval(HEARTBEAT_INTERVAL);
-    stream::unfold(interval, |mut interval| async move {
-        interval.tick().await;
-        Some((": ping\n\n".to_owned(), interval))
-    })
+    const PING: &str = ": ping\n\n";
+    let later = stream::unfold((), |()| async {
+        tokio::time::sleep(HEARTBEAT_INTERVAL).await;
+        Some((PING.to_owned(), ()))
+    });
+    // The first one is there at once: a timer that is due at once can come after a short answer.
+    stream::iter([PING.to_owned()]).chain(later)
 }
 
 /// `events` are encoded already. The answer ends with them.

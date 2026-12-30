@@ -431,7 +431,8 @@ async fn answers_from_its_own_tree_without_node() {
     assert_eq!(diagnostics["serverPid"], own);
     let shown = diagnostics["processes"].as_array().unwrap().iter();
     let shown: Vec<_> = shown.map(|process| process["pid"].clone()).collect();
-    assert_eq!(shown, [json!(own + 1)]);
+    // The list has all that was sampled, as Node's does. A signal goes to fewer of them.
+    assert_eq!(shown, [json!(own + 1), json!(own + 2)]);
     let window = json!({ "windowMs": 60_000, "bucketMs": 1_000 });
     for tag in [PROCESS_HISTORY, MONITOR_HISTORY] {
         let history = answer(&resources, tag, window.clone()).await.unwrap();

@@ -761,7 +761,7 @@ async fn prepare_home(
     if let Some(copy) =
         first_start::copy_before_start(&state_dir, &version, crate::owned_tables::now_millis())?
     {
-        tracing::info!(copy = %copy.display(), "copied the Node home before the first start without Node");
+        println!("Copied the state of this home to {}", copy.display());
     }
 
     let database = state_dir.join("statev2.sqlite");

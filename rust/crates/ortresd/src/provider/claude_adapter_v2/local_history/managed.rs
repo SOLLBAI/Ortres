@@ -184,10 +184,7 @@ impl Machine {
         let mut admin = admin.into_iter().map(enforced);
         let mut policy = match admin.next() {
             Some(policy) => policy,
-            None => match self.user.filter(carries_policy) {
-                Some(user) => enforced(user),
-                None => return None,
-            },
+            None => enforced(self.user.filter(carries_policy)?),
         };
         for lower in admin {
             let Some(Value::Object(variables)) = lower.get("env") else {

@@ -26,7 +26,7 @@ pub struct Database {
 impl Database {
     /// Opens `path` read-only. `expected_head` is Node's `BUILD_MIGRATION_HEAD`.
     pub fn open(path: &Path, expected_head: i64) -> Result<Database, OpenError> {
-        let connection = connect(path, expected_head, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let connection = connect(path, Some(expected_head), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         Ok(Database { connection })
     }
 
@@ -47,7 +47,7 @@ pub struct WritableDatabase {
 impl WritableDatabase {
     /// Opens `path` read-write, never creating it. `expected_head` as in [`Database::open`].
     pub fn open(path: &Path, expected_head: i64) -> Result<WritableDatabase, OpenError> {
-        let connection = connect(path, expected_head, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let connection = connect(path, Some(expected_head), OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         prepare_writer(&connection)?;
         Ok(WritableDatabase { connection })
     }
@@ -73,7 +73,12 @@ pub fn prepare_writer(connection: &Connection) -> rusqlite::Result<()> {
         .execute_batch("PRAGMA checkpoint_fullfsync = ON; PRAGMA journal_size_limit = 134217728;")
 }
 
-fn connect(path: &Path, expected_head: i64, access: OpenFlags) -> Result<Connection, OpenError> {
+/// Without an `expected_head` the database may be of any version.
+fn connect(
+    path: &Path,
+    expected_head: Option<i64>,
+    access: OpenFlags,
+) -> Result<Connection, OpenError> {
     // Checked first: SQLite must never create the file Node would then find empty.
     if !path.is_file() {
         return Err(OpenError::Missing(path.to_path_buf()));
@@ -84,12 +89,11 @@ fn connect(path: &Path, expected_head: i64, access: OpenFlags) -> Result<Connect
     )?;
     // The same as Node's connections (persistence/Sqlite.ts); file pragmas are Node's.
     connection.execute_batch("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;")?;
-    let found = recorded_head(&connection)?;
-    if found != Some(expected_head) {
-        return Err(OpenError::MigrationHead {
-            expected: expected_head,
-            found,
-        });
+    if let Some(expected) = expected_head {
+        let found = recorded_head(&connection)?;
+        if found != Some(expected) {
+            return Err(OpenError::MigrationHead { expected, found });
+        }
     }
     Ok(connection)
 }

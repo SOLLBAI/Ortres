@@ -33,8 +33,13 @@ fn words(value: &Value) -> Vec<String> {
     serde_json::from_value(value.clone()).unwrap()
 }
 
+/// Node's help has two global flags that are not here.
 fn help_of_node(stdout: &str) -> String {
-    stdout.to_owned()
+    let left_out = ["  --wizard", "  --completions"];
+    let lines = stdout
+        .split_inclusive('\n')
+        .filter(|line| !left_out.iter().any(|start| line.starts_with(start)));
+    lines.collect()
 }
 
 #[test]

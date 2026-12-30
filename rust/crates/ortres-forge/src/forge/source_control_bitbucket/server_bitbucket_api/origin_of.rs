@@ -730,7 +730,12 @@ impl BitbucketApi {
             }
             let status = i64::from(response.status);
             let max_bytes = input.max_bytes.unwrap_or(DEFAULT_MAX_RESPONSE_BYTES);
-            let collected = collect_uint8_stream_text(response.body, max_bytes).await;
+            // `fetch` gives these statuses no body at all, which Node's stream reports as a failure.
+            let collected = if matches!(response.status, 204 | 205) {
+                Err("can not create stream from empty body".to_string())
+            } else {
+                collect_uint8_stream_text(response.body, max_bytes).await
+            };
             let (body, truncated) =
                 collected.map_err(|cause| BitbucketApiError::BitbucketResponseBodyReadError {
                     operation,

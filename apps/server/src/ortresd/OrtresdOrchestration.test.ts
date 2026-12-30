@@ -47,6 +47,8 @@ const start = Effect.fn("start")(function* (
   environment: Record<string, string>,
   options: {
     readonly backedUp?: boolean;
+    /** The last server of the home was an ortresd without Node. */
+    readonly withoutNodeBefore?: boolean;
     readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
     readonly managed?: boolean;
     /** The provider instance of each thread; a leading `-` marks a deleted one. */
@@ -88,6 +90,9 @@ const start = Effect.fn("start")(function* (
     yield* fs.makeDirectory(folder, { recursive: true });
     yield* fs.writeFileString(path.join(folder, "statev2-1.sqlite"), "backup");
     yield* fs.writeFileString(path.join(folder, "current.json"), "{}");
+  }
+  if (options.withoutNodeBefore) {
+    yield* fs.writeFileString(path.join(home, "server-owner-kind.json"), "{}");
   }
   const files = fs
     .readDirectory(home, { recursive: true })
@@ -346,13 +351,15 @@ describe("ORTRES_RUST_ORCHESTRATOR", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.live("makes the next takeover back up again once this server owned the threads", () =>
+  it.live("makes the next takeover and the next server without Node copy again", () =>
     Effect.gen(function* () {
-      const started = yield* start({}, { backedUp: true });
+      const started = yield* start({}, { backedUp: true, withoutNodeBefore: true });
       assert.include(started.before, "orchestration-backups/current.json");
       assert.deepStrictEqual(
         started.after,
-        started.before.filter((name) => !name.endsWith("current.json")),
+        started.before.filter(
+          (name) => !name.endsWith("current.json") && name !== "server-owner-kind.json",
+        ),
       );
     }).pipe(Effect.scoped),
   );

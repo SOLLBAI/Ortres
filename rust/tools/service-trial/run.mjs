@@ -3,9 +3,10 @@
  * a temporary home. The launcher is a child of this script and no service manager is used, except
  * for the systemd case when a user manager is available.
  */
-import { spawn, spawnSync } from "node:child_process";
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
-import * as Net from "node:net";
+import * as NodeNet from "node:net";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
@@ -16,7 +17,9 @@ const APP_VERSION = JSON.parse(
 const [APP_MAJOR, APP_MINOR, APP_PATCH] = APP_VERSION.split(".").map(Number);
 const OLD_VERSION = APP_VERSION === "1.0.0" ? "0.9.0" : "1.0.0";
 const BAD_VERSION = `${APP_MAJOR}.${APP_MINOR + 1}.${APP_PATCH}`;
-const ENTRY = process.platform === "win32" ? "t3.exe" : "t3";
+// oxlint-disable-next-line t3code/no-global-process-runtime -- This standalone script has no Effect runtime.
+const PLATFORM = NodeOS.platform();
+const ENTRY = PLATFORM === "win32" ? "t3.exe" : "t3";
 const INSTALL_SENTINEL = ".install-complete";
 
 const USAGE = `Usage: node rust/tools/service-trial/run.mjs --ortresd <path> --target <folder>
@@ -48,7 +51,7 @@ async function waitFor(check, label, timeoutMs = 60_000, describe = () => "") {
 }
 
 async function freePort() {
-  const server = Net.createServer();
+  const server = NodeNet.createServer();
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
@@ -76,7 +79,7 @@ function baseEnvironment(base, home, port) {
   ]) {
     NodeFS.mkdirSync(folder, { recursive: true, mode: 0o700 });
   }
-  if (process.platform !== "win32") {
+  if (PLATFORM !== "win32") {
     NodeFS.chmodSync(NodePath.join(home, "run"), 0o700);
   }
   return {
@@ -106,7 +109,7 @@ function writeVersions(base, program, versions) {
     NodeFS.mkdirSync(folder, { recursive: true });
     const entry = NodePath.join(folder, ENTRY);
     NodeFS.copyFileSync(program, entry);
-    if (process.platform !== "win32") NodeFS.chmodSync(entry, 0o755);
+    if (PLATFORM !== "win32") NodeFS.chmodSync(entry, 0o755);
     NodeFS.writeFileSync(NodePath.join(folder, INSTALL_SENTINEL), `${version}\n`);
   }
 }
@@ -183,7 +186,7 @@ function databaseDifferences(before, after) {
 }
 
 function startChild(program, args, options) {
-  const child = spawn(program, args, {
+  const child = NodeChildProcess.spawn(program, args, {
     ...options,
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
@@ -218,8 +221,8 @@ function hardKill(pid) {
   try {
     process.kill(pid, "SIGKILL");
   } catch {}
-  if (process.platform === "win32") {
-    spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore" });
+  if (PLATFORM === "win32") {
+    NodeChildProcess.spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore" });
   }
 }
 
@@ -268,11 +271,7 @@ async function initializeHome(base, home, program) {
     if (child.exitCode !== null || child.spawnError() !== undefined) {
       throw new Error(`The initial server ended (${child.exitCode}). Output:\n${child.output()}`);
     }
-    await waitFor(
-      () => NodeFS.existsSync(databasePath(base)),
-      "the database file",
-      10_000,
-    );
+    await waitFor(() => NodeFS.existsSync(databasePath(base)), "the database file", 10_000);
   } finally {
     await stopChild(child);
   }
@@ -281,11 +280,10 @@ async function initializeHome(base, home, program) {
 }
 
 function startLauncher(program, base, home, log, port) {
-  return startChild(
-    program,
-    ["__service-launcher", "--base-dir", base, "--log-file", log],
-    { cwd: home, env: baseEnvironment(base, home, port) },
-  );
+  return startChild(program, ["__service-launcher", "--base-dir", base, "--log-file", log], {
+    cwd: home,
+    env: baseEnvironment(base, home, port),
+  });
 }
 
 async function waitLog(log, check, label, timeoutMs, child) {
@@ -294,7 +292,9 @@ async function waitLog(log, check, label, timeoutMs, child) {
       const contents = text(log);
       if (check(contents)) return contents;
       if (child?.spawnError()) {
-        throw new Error(`The program could not start: ${child.spawnError()?.message ?? child.spawnError()}`);
+        throw new Error(
+          `The program could not start: ${child.spawnError()?.message ?? child.spawnError()}`,
+        );
       }
       if (child && child.exitCode !== null) {
         throw new Error(
@@ -338,7 +338,13 @@ async function caseGoodUpdate(program, target) {
       90_000,
       launcher,
     );
-    await waitLog(log, (contents) => contents.includes("Serving the web app at"), "the new server", 30_000, launcher);
+    await waitLog(
+      log,
+      (contents) => contents.includes("Serving the web app at"),
+      "the new server",
+      30_000,
+      launcher,
+    );
     check(result, "server_served", text(log).includes("Serving the web app at"));
     const state = await waitFor(
       () => {
@@ -490,10 +496,10 @@ async function caseKilledLauncher(program, target) {
 }
 
 function systemdProbe() {
-  if (process.platform !== "linux") {
-    return { available: false, reason: `not Linux (${process.platform})` };
+  if (PLATFORM !== "linux") {
+    return { available: false, reason: `not Linux (${PLATFORM})` };
   }
-  const probe = spawnSync("systemctl", ["--user", "is-system-running"], {
+  const probe = NodeChildProcess.spawnSync("systemctl", ["--user", "is-system-running"], {
     encoding: "utf8",
   });
   if (probe.error) return { available: false, reason: String(probe.error.message ?? probe.error) };
@@ -506,7 +512,7 @@ function systemdProbe() {
 }
 
 function systemdUnitDirectory() {
-  const busctl = spawnSync(
+  const busctl = NodeChildProcess.spawnSync(
     "busctl",
     [
       "--user",
@@ -530,7 +536,7 @@ function systemdUnitDirectory() {
 }
 
 function runSystemctl(args) {
-  const result = spawnSync("systemctl", ["--user", ...args], {
+  const result = NodeChildProcess.spawnSync("systemctl", ["--user", ...args], {
     encoding: "utf8",
     env: process.env,
   });
@@ -656,11 +662,11 @@ async function main() {
   const program = NodePath.resolve(values.ortresd);
   if (!NodeFS.existsSync(program)) throw new Error(`No ortresd at ${program}`);
   const target = NodePath.resolve(values.target);
-  NodeFS.rmSync(target, { recursive: true, force: true });
   NodeFS.mkdirSync(target, { recursive: true });
+  if (NodeFS.readdirSync(target).length > 0) throw new Error(`${target} is not empty`);
 
   const report = {
-    platform: process.platform,
+    platform: PLATFORM,
     appVersion: APP_VERSION,
     oldVersion: OLD_VERSION,
     badVersion: BAD_VERSION,

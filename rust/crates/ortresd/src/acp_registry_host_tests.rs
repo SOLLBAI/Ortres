@@ -147,7 +147,7 @@ pub(crate) fn test_process_host() -> AcpProcessHost {
 #[test]
 fn a_memory_limit_finds_its_supervisor_without_node() {
     let limit = || {
-        let name = "ORTRES_HARNESS_MEMORY_LIMIT_BYTES".to_owned();
+        let name = "T3_HARNESS_MEMORY_LIMIT_BYTES".to_owned();
         vec![(name, Some("1024".to_owned()))]
     };
     let own = Some("/opt/t3-resource-monitor".to_owned());

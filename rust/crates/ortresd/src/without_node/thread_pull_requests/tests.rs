@@ -5,7 +5,7 @@ use std::path::Path;
 
 use pretty_assertions::assert_eq;
 use tokio::sync::{Notify, mpsc};
-use tokio::time::{Instant, sleep, sleep_until};
+use tokio::time::{Instant, sleep};
 
 use super::*;
 use crate::forge::source_control_definitions::registry::built_in_source_control_definitions;
@@ -273,7 +273,6 @@ async fn repeat(case: &Value) {
     let mut expected = case["calls"].as_array().unwrap().iter();
     let seen = settle(&world).await;
     assert_eq!(&seen, expected.next().unwrap(), "{name}, at the start");
-    let mut minutes = 0;
     for (index, step) in case["steps"].as_array().unwrap().iter().enumerate() {
         let seen = if let Some(changes) = step["set"].as_object() {
             for (key, value) in changes {
@@ -291,9 +290,9 @@ async fn repeat(case: &Value) {
             let mut seen = serde_json::Map::new();
             let mut before = json!([]);
             for minute in 1..=step["minutes"].as_u64().unwrap() {
-                minutes += 1;
-                // Between two minutes, so that all that is due by then has run.
-                sleep_until(started + MINUTE * minutes + MINUTE / 2).await;
+                // From here, as the recorder's clock goes. What is due by then has run, since
+                // `settle` waited longer than a sweep that began before it.
+                sleep(MINUTE).await;
                 let calls = world.take_calls();
                 if calls != before {
                     seen.insert(minute.to_string(), calls.clone());

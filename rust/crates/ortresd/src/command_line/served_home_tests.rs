@@ -26,9 +26,12 @@ async fn chosen(args: &[&str], host: &Host) -> Result<Option<PathBuf>, Failure> 
     Ok(home.map(|home| home.base_dir))
 }
 
+/// The words of a command and the variables beside it.
+type Started<'a> = (&'a [&'a str], &'a [(&'a str, &'a str)]);
+
 #[tokio::test]
 async fn moves_the_old_home_only_where_no_other_is_named() {
-    let elsewhere: [(&[&str], &[(&str, &str)]); 7] = [
+    let elsewhere: [Started; 7] = [
         (&["serve", "--base-dir", "other"], &[]),
         (&["serve"], &[("ORTRES_HOME", "other")]),
         (&["serve"], &[("T3CODE_HOME", "other")]),

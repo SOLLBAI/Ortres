@@ -108,6 +108,7 @@ async fn are_on() -> bool {
 
 async fn turned(on: bool) {
     let hosted = WORKFLOWS.get().unwrap();
+    println!("waits until the workflows are on: {on}");
     // Each turn tells the counts again.
     let turned = hosted.run(async move |gate| {
         let mut counts = gate.counts();
@@ -165,6 +166,7 @@ async fn closes_the_sessions_of_an_instance<Asked>(
         initial_provider_item_identity_version: None,
         on_waiting_for_capacity: None,
     });
+    println!("waits for the session of the agent");
     assert!(soon(opening).await.is_ok());
     for (instance_id, stays) in [("other", true), ("lab", false)] {
         let about = json!({ "instanceId": instance_id });
@@ -201,10 +203,11 @@ async fn scans_the_project_of_a_removed_worktree(threads: &RunningThreads, base_
 /// What the agent of [`closes_the_sessions_of_an_instance`] was asked.
 async fn logs_what_the_agent_was_asked(state_dir: &Path, providers: Scope) {
     let path = state_dir.join("logs/provider/events.thread.log");
+    println!("waits for {}", path.display());
     // What an agent tells is on its way to the log for a while.
     soon(async {
         while !path.exists() {
-            tokio::task::yield_now().await;
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
     .await;

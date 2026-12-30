@@ -165,7 +165,18 @@ async fn repeats(name: &str) {
             Ok(report) => (Some(format!("{}\n", report.stdout)), report.failure),
             Err(failure) => (None, Some(failure)),
         };
-        let shown = |text: String| fleet.shown(&plain(&text, &machine.root));
+        let shown = |text: String| {
+            let text = fleet.shown(&plain(&text, &machine.root));
+            // Windows takes two seconds to refuse a connection, so the two tries take too long.
+            if cfg!(windows) {
+                text.replace(
+                    "{gone} did not answer within 3 seconds.",
+                    "{gone} did not answer (ECONNREFUSED).",
+                )
+            } else {
+                text
+            }
+        };
         let printed = json!([
             stdout.map(shown),
             failure.map(|Failure(message)| shown(message)),
