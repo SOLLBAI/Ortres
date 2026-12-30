@@ -1,0 +1,49 @@
+{
+  "access": "ready",
+  "accessError": null,
+  "environments": [
+    {
+      "environmentId": "local",
+      "label": "This computer",
+      "connected": true,
+      "canManage": true,
+      "state": "loaded",
+      "directory": "userdata/agent-profiles",
+      "profiles": [
+        {
+          "id": "reviewer",
+          "name": "Reviewer",
+          "icon": "🔍",
+          "description": "Checks changes for correctness.",
+          "instructions": "Be brief and cite files.",
+          "instructionsVisible": true,
+          "instructionsLength": 25,
+          "runtimeMode": "approval-required",
+          "interactionMode": "plan",
+          "modelSelection": { "model": "recorded-model", "instanceId": "codex" },
+          "accentColor": "#336699",
+          "archivedAt": null,
+          "revision": "r1"
+        },
+        {
+          "id": "archived-helper",
+          "name": "Archived Helper",
+          "icon": null,
+          "description": null,
+          "instructions": "Old instructions.",
+          "instructionsVisible": false,
+          "instructionsLength": 16,
+          "runtimeMode": null,
+          "interactionMode": null,
+          "modelSelection": null,
+          "accentColor": null,
+          "archivedAt": "2026-01-02T00:00:00.000Z",
+          "revision": "r2"
+        }
+      ],
+      "issues": [
+        { "id": "broken-file", "reason": "invalid" }
+      ]
+    }
+  ]
+}
