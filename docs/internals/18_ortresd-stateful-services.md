@@ -41,7 +41,7 @@ that stamps them.
 Several services are mostly orchestration around programs that are not part of `ortresd`: the
 Node/npm device toolchain (`expo-device-hub`, `agent-device`), `cloudflared`, local inference
 engines, the resource-monitor binary, and the [JavaScript SDK helper](../../apps/server/src/jsHelper.ts)
-that runs Cursor, Muse and speech with the user's own Node
+that runs Cursor, Muse and speech with the user's own Node or else the desktop app's runtime
 ([js_helper.rs](../../rust/crates/ortresd/src/without_node/js_helper.rs)). Keep their pinned versions, checksums, install locks
 and timeouts. Any new outbound request is governed by
 [network-calls.md](../user/network-calls.md).
