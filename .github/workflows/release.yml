@@ -538,9 +538,9 @@ jobs:
   # native checks on a Windows runner of their own architecture.
   # The Windows jobs also embed ortresd from the same-arch Linux CLI archive
   # for WSL; they wait for that artifact partway through instead of for the
-  # whole Linux job. Every job builds the desktop app; all but macOS x64 also
-  # build the CLI archive for their platform, so a target either ships fully or
-  # not at all.
+  # whole Linux job. Every job builds the desktop app and
+  # the CLI archive for its platform, so a target either ships fully or not at
+  # all.
   desktop_mac_arm64:
     name: Desktop macOS arm64
     needs: [preflight, relay_public_config, build_bundle]
@@ -588,9 +588,8 @@ jobs:
       arch: x64
       rust_target: x86_64-apple-darwin
       resource_key: darwin-x64
-      # No CLI archive yet: Node could not run there as a single executable.
-      # ortresd can, so this may be turned on.
-      cli_archive: false
+      # Smoke-tested under Rosetta, like everything else this job runs.
+      cli_archive: true
 
   desktop_linux_x64:
     name: Desktop Linux x64
