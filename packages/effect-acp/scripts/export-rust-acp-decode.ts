@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off globalConsole:off
 // Exports the ACP wire decoders Ortres reads (scripts/rust-acp-decode-roots.ts) as a decode table
 // for the Rust port: rust/schema/acp-decode.json. The table is read from the Effect Schema ASTs of
 // the generated schemas, so it follows `pnpm generate`. `--check` fails on drift.

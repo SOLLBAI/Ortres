@@ -139,14 +139,17 @@ it.effect.each([
   Effect.gen(function* () {
     assert.strictEqual(yield* OrtresdInstallOwner.ortresdOwnsInstalls, owns);
   }).pipe(
-    Effect.provide(ManagedPolicy.layerTest(policy)),
     Effect.provide(
-      ConfigProvider.layer(
-        ConfigProvider.fromEnv({
-          env: ortresd
-            ? { ORTRES_ORTRESD_URL: "ws://127.0.0.1:1", ORTRES_SIDECAR_SECRET: "secret" }
-            : {},
-        }),
+      ManagedPolicy.layerTest(policy).pipe(
+        Layer.provideMerge(
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({
+              env: ortresd
+                ? { ORTRES_ORTRESD_URL: "ws://127.0.0.1:1", ORTRES_SIDECAR_SECRET: "secret" }
+                : {},
+            }),
+          ),
+        ),
       ),
     ),
   ),

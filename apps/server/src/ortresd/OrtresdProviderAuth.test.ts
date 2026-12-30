@@ -160,27 +160,30 @@ const setup = Effect.fnUntraced(function* (register?: Register) {
       } satisfies ProviderAuthController),
     )
     .pipe(
-      Effect.provide(services),
       Effect.provide(
-        Layer.mock(AcpRegistrySupport.AcpRegistryCatalog, {
-          inspect: () =>
-            Effect.fail(
-              new AcpRegistrySupport.AcpRegistryError({
-                reason: "runner_unavailable",
-                detail: "No runner",
-              }),
-            ),
-          resolve: (_settings, cwd, env) =>
-            Effect.acquireRelease(
-              log("agent made").pipe(
-                Effect.as({
-                  distribution: "local" as const,
-                  spawn: { command: "agent", args: [], cwd, env: env! },
-                }),
-              ),
-              () => log("agent removed"),
-            ),
-        }),
+        Layer.succeedContext(services).pipe(
+          Layer.provideMerge(
+            Layer.mock(AcpRegistrySupport.AcpRegistryCatalog, {
+              inspect: () =>
+                Effect.fail(
+                  new AcpRegistrySupport.AcpRegistryError({
+                    reason: "runner_unavailable",
+                    detail: "No runner",
+                  }),
+                ),
+              resolve: (_settings, cwd, env) =>
+                Effect.acquireRelease(
+                  log("agent made").pipe(
+                    Effect.as({
+                      distribution: "local" as const,
+                      spawn: { command: "agent", args: [], cwd, env: env! },
+                    }),
+                  ),
+                  () => log("agent removed"),
+                ),
+            }),
+          ),
+        ),
       ),
     );
   const coordinator = Context.get(

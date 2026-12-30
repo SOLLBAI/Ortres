@@ -246,8 +246,7 @@ describe("OrtresdProviderInstances", () => {
     Effect.gen(function* () {
       const { services, startSignIn } = yield* setup;
       const handlers = yield* OrtresdProviderInstances.makeHandlers.pipe(
-        Effect.provide(services),
-        Effect.provide(Path.layer),
+        Effect.provide(Layer.succeedContext(services).pipe(Layer.provideMerge(Path.layer))),
       );
       const signIn = handlers.orchestrationSignInChanging({ instanceId: replay });
       assert.deepStrictEqual(yield* signIn, {
@@ -291,8 +290,7 @@ describe("OrtresdProviderInstances", () => {
     Effect.gen(function* () {
       const { services, antigravityLog, startSignIn } = yield* setup;
       const handlers = yield* OrtresdProviderInstances.makeHandlers.pipe(
-        Effect.provide(services),
-        Effect.provide(Path.layer),
+        Effect.provide(Layer.succeedContext(services).pipe(Layer.provideMerge(Path.layer))),
       );
       assert.deepStrictEqual(
         yield* handlers.orchestrationAntigravity({ instanceId: replay, op: "defaultModel" }),

@@ -223,19 +223,12 @@ describe("agent profiles", () => {
       Effect.gen(function* () {
         const profiles = yield* service;
         const created = yield* profiles.create(reviewer);
-        yield* profiles.setArchived({ id: created.id, archived: true });
-        yield* profiles.delete(created.id);
-        assert.equal(yield* profiles.find(created.id), undefined);
-
-        // Wipe the retired ids file so the id is no longer recorded as retired,
-        // simulating a manual file delete that bypassed the service.
         const fs = yield* FileSystem.FileSystem;
         const { agentProfilesDir } = yield* ServerConfig.ServerConfig;
-        yield* fs.remove(`${agentProfilesDir}/${created.id}.json`, { force: true });
-        yield* fs.remove(`${agentProfilesDir}/.retired-ids.json`, { force: true });
+        yield* fs.remove(`${agentProfilesDir}/${created.id}.json`);
 
-        // A refresh must detect the missing profile and retire its id again.
-        yield* profiles.list;
+        // A refresh must detect the missing profile and retire its id.
+        assert.deepEqual((yield* profiles.list).profiles, []);
 
         const recreated = yield* profiles.create(reviewer);
         assert.notEqual(recreated.id, created.id);
@@ -247,7 +240,13 @@ describe("agent profiles", () => {
     withAgentProfiles(
       {
         ".retired-ids.json": "{ not valid json",
-        "good.json": JSON.stringify({ name: "Good", instructions: "ok" }),
+        "good.json": JSON.stringify({
+          name: "Good",
+          instructions: "ok",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+          archivedAt: null,
+        }),
       },
       Effect.gen(function* () {
         const profiles = yield* service;

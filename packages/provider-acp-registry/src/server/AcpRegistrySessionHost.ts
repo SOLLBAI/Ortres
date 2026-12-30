@@ -19,7 +19,11 @@ export type AcpRegistryHostedSignIn = (
   context: ProviderAuthFlowContext,
 ) => Effect.Effect<boolean, ProviderSetupError>;
 
-/** Optional: opens the sessions of ACP Registry agents outside this process. */
+/**
+ * Optional: opens the sessions of ACP Registry agents outside this process.
+ *
+ * @effect-expect-leaking AcpRegistryCatalog | ProviderEventLoggers | ProviderHost
+ */
 export class AcpRegistrySessionHost extends Context.Service<
   AcpRegistrySessionHost,
   {

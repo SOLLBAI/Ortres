@@ -25,7 +25,7 @@ vi.mock(import("../../state/server"), async (original) => {
       {
         get: () => ({ permissionAtom: () => Atom.make(false) }),
       },
-    ),
+    ) as never,
   };
 });
 

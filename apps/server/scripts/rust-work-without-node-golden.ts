@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalDate:off processEnv:off - Records what this server answers and does for scheduled tasks, clones and team saves, for ortresd without Node.
+// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalDate:off processEnv:off effectFnOpportunity:off globalJsonInEffect:off - Records what this server answers and does for scheduled tasks, clones and team saves, for ortresd without Node.
 import "./rust-golden-home.ts";
 
 import * as NodeFS from "node:fs";
@@ -563,10 +563,7 @@ const runScenario = Effect.fn("runScenario")(function* (steps: ReadonlyArray<Ste
       yield* Scope.close(server(step.stop).scope, Exit.void);
       servers.delete(step.stop);
     } else if ("tick" in step) {
-      yield* Effect.all(
-        step.tick.map((name) => server(name).tick),
-        { concurrency: "unbounded" },
-      );
+      yield* Effect.forEach(step.tick, (name) => server(name).tick, { concurrency: "unbounded" });
     } else if ("runNow" in step) {
       const ran = yield* Effect.exit(
         server(step.on).service.runNow({ id: ScheduledTaskId.make(step.runNow) }),
@@ -602,7 +599,7 @@ const recording = await Effect.runPromise(
     refusals: recordRefusals,
     clones: recordClones,
     schedules: recordSchedules,
-  }).pipe(Effect.scoped, Effect.provide(silent)) as Effect.Effect<Json>,
+  }).pipe(Effect.scoped, Effect.provide(silent)),
 );
 const all = { ...recording, origins };
 NodeFS.mkdirSync(NodePath.dirname(output), { recursive: true });

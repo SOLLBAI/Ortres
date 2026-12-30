@@ -122,7 +122,7 @@ const recorded = await Effect.runPromise(
       lines.push({ name: "again", workspaceRoot, outcomes: redact(Array.from(again)) });
     }
     return lines;
-  }).pipe(Effect.provide(layer), Effect.provide(TestClock.layer())),
+  }).pipe(Effect.provide(layer.pipe(Layer.provideMerge(TestClock.layer())))),
 );
 const output = recorded.map((line) => `${JSON.stringify(line)}\n`).join("");
 NodeFS.rmSync(root, { recursive: true, force: true });

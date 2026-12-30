@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off globalConsole:off
 // Parity cases for the Rust ACP decoders (ortres-provider `acp_decode`): every fixture plus
 // generated messages for each decoder in rust/schema/acp-decode.json (valid ones, then dropped
 // keys, extra keys, wrong types, union edge cases, out-of-order integer keys), each decoded by
@@ -179,7 +180,6 @@ const add = (root: string, input: string) => {
   );
 };
 
-// Fixtures.
 const fixtures = NodePath.join(import.meta.dirname, "../test/fixtures");
 add(
   "response:initialize",

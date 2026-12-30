@@ -67,7 +67,6 @@ export function workspaceSaveJson(
     messages[conversationId] =
       list.length > SAVED_MESSAGE_PAGE ? list.slice(-SAVED_MESSAGE_PAGE) : list;
   }
-  // @effect-diagnostics-next-line globalJsonInEffect:off - this is the opaque workspace document.
   return JSON.stringify({ ...retained, messages });
 }
 

@@ -140,8 +140,7 @@ export function runCli(sidecarEnv: Record<string, string>) {
           }),
     ),
     Effect.scoped,
-    Effect.provide(layerCliRuntime),
-    Effect.provide(layerSidecarEnv(sidecarEnv)),
+    Effect.provide(layerCliRuntime.pipe(Layer.provideMerge(layerSidecarEnv(sidecarEnv)))),
     NodeRuntime.runMain,
   );
 }

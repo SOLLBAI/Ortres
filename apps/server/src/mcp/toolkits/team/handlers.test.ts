@@ -581,7 +581,7 @@ describe("team MCP tools", () => {
         message: expect.stringContaining("card #71 is not waiting in To do"),
       });
       const context = yield* harness.call("t3_team_context", {});
-      expect(context.tasks.map((entry: { card?: number }) => entry.card)).toEqual([70, 71]);
+      expect(context.tasks.map(({ card }) => card)).toEqual([70, 71]);
     }),
   );
 

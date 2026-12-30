@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - Records what the real pull request provider of a forge answers over a made-up host, for ortresd's adapter of that forge.
+// @effect-diagnostics nodeBuiltinImport:off globalConsole:off effectFnOpportunity:off - Records what the real pull request provider of a forge answers over a made-up host, for ortresd's adapter of that forge.
 import { goldenHome } from "./rust-golden-home.ts";
 
 import * as NodeFS from "node:fs";
