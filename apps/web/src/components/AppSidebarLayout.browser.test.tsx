@@ -13,9 +13,21 @@ vi.mock(import("../state/server"), async (original) => {
   return { ...actual, primaryServerKeybindingsAtom: Atom.make(keybindings) };
 });
 // The thread list needs live environments; the shortcut lives in the shell around it.
-vi.mock(import("./Sidebar"), () => ({ default: (() => null) as never }));
+vi.mock(import("./Sidebar"), () => ({ default: (() => <div data-thread-list="" />) as never }));
 
 import { AppSidebarLayout } from "./AppSidebarLayout";
+
+// The sidebar stays mounted for the narrow-screen menu. No CSS is loaded here, so the class that
+// hides it on a wide window is what can be asserted.
+function expectNoThreadSidebar(container: HTMLElement) {
+  expect(container.querySelector("[data-thread-list]")).toBeNull();
+  expect(container.querySelector("[data-app-sidebar]")!.closest(".md\\:hidden")).not.toBeNull();
+}
+
+function expectThreadSidebar(container: HTMLElement) {
+  expect(container.querySelector("[data-thread-list]")).not.toBeNull();
+  expect(container.querySelector("[data-app-sidebar]")!.closest(".md\\:hidden")).toBeNull();
+}
 
 describe("activity rail", () => {
   it("renders its destinations left of the sidebar", async () => {
@@ -46,7 +58,7 @@ describe("activity rail", () => {
     );
 
     expect(screen.container.querySelector("[data-app-rail]")).not.toBeNull();
-    expect(screen.container.querySelector("[data-app-sidebar]")).toBeNull();
+    expectNoThreadSidebar(screen.container);
     expect(screen.getByText("Marketplace content")).toBeTruthy();
   });
 
@@ -60,7 +72,7 @@ describe("activity rail", () => {
     );
 
     expect(screen.container.querySelector("[data-app-rail]")).not.toBeNull();
-    expect(screen.container.querySelector("[data-app-sidebar]")).toBeNull();
+    expectNoThreadSidebar(screen.container);
     expect(screen.getByText("Pull request content")).toBeTruthy();
   });
 
@@ -72,18 +84,16 @@ describe("activity rail", () => {
       </AppSidebarLayout>,
     );
 
-    expect(screen.container.querySelector("[data-app-sidebar]")).not.toBeNull();
+    expectThreadSidebar(screen.container);
 
     await userEvent.click(screen.getByRole("button", { name: "Marketplace" }));
-    await vi.waitFor(() => {
-      expect(screen.container.querySelector("[data-app-sidebar]")).toBeNull();
-    });
+    await vi.waitFor(() => expectNoThreadSidebar(screen.container));
     expect(screen.container.querySelector("[data-app-rail]")).not.toBeNull();
 
-    await userEvent.click(screen.getByRole("button", { name: "Threads" }));
-    await vi.waitFor(() => {
-      expect(screen.container.querySelector("[data-app-sidebar]")).not.toBeNull();
-    });
+    // The narrow-screen menu in the hidden sidebar has a button of the same name.
+    const rail = page.elementLocator(screen.container.querySelector("[data-app-rail]")!);
+    await userEvent.click(rail.getByRole("button", { name: "Threads" }));
+    await vi.waitFor(() => expectThreadSidebar(screen.container));
   });
 });
 

@@ -2771,16 +2771,23 @@ export function settleGroupRequest(
       })
       .map((task) => {
         // A deputy's task waiting to be sent stays queued; a sent one is running.
+        // A late answer of the same run also finishes the card its earlier end left open.
+        const revived =
+          input.revive === true &&
+          task.id === request.handoffTaskId &&
+          task.agentId === request.agentId &&
+          (task.status === "failed" || task.status === "stopped");
         const settles =
           task.id === request.handoffTaskId
-            ? task.status === "running"
+            ? task.status === "running" || revived
             : task.agentId === request.agentId &&
               (task.status === "running" ||
                 (task.status === "queued" && task.assignedBy === undefined));
         const left = task.id === request.handoffTaskId ? unfinished : undefined;
+        const { workSoFar: _partial, unfinished: _left, ...clean } = task;
         return settles
           ? {
-              ...task,
+              ...(revived ? clean : task),
               ...(left === undefined ? {} : { unfinished: left }),
               status:
                 stoppedRun || stoppedWithoutFailure || left !== undefined

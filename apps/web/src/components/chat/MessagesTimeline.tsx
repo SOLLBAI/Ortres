@@ -1011,6 +1011,32 @@ const ConversationTimeline = memo(function ConversationTimeline({
     size: true,
   };
 
+  /** Adds the next older page of ticks, fetching an older history page first when needed. */
+  const requestOlderMinimapItems = () => {
+    if (minimapHasOlderLoaded) {
+      setMinimapWindow((current) =>
+        current.identity === listIdentityKey
+          ? {
+              ...current,
+              pageSize: Math.min(
+                allMinimapItems.length,
+                current.pageSize + TIMELINE_MINIMAP_PAGE_SIZE,
+              ),
+            }
+          : current,
+      );
+      return;
+    }
+    if (
+      historyControls?.hasMoreHistory === true &&
+      !historyControls.loading &&
+      !minimapLoadingOlder
+    ) {
+      setMinimapWantsOlder({ identity: listIdentityKey });
+      requestEarlierHistory();
+    }
+  };
+
   const refreshMinimap = useStableCallback(() => {
     const state = listRef.current?.getState?.();
     if (restoringThreadPosition || state?.data !== rows) return;
@@ -1097,38 +1123,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
   });
 
-  /** Adds the next older page of ticks, fetching an older history page first when needed. */
-  function requestOlderMinimapItems() {
-    if (minimapHasOlderLoaded) {
-      setMinimapWindow((current) =>
-        current.identity === listIdentityKey
-          ? {
-              ...current,
-              pageSize: Math.min(
-                allMinimapItems.length,
-                current.pageSize + TIMELINE_MINIMAP_PAGE_SIZE,
-              ),
-            }
-          : current,
-      );
-      // New strips mount with data-in-view=false; mark the ones already on screen.
-      requestAnimationFrame(() => scheduleMinimapRefresh());
-      return;
-    }
-    if (
-      historyControls?.hasMoreHistory === true &&
-      !historyControls.loading &&
-      !minimapLoadingOlder
-    ) {
-      setMinimapWantsOlder({ identity: listIdentityKey });
-      requestEarlierHistory();
-    }
-  }
-
+  // New strips mount with data-in-view=false, so a longer minimap marks the ones already on screen.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the minimap skips refreshes until the restore commits, and the restore can land without a scroll event
   useLayoutEffect(() => {
-    if (!restoringThreadPosition) scheduleMinimapRefresh();
-  }, [restoringThreadPosition, scheduleMinimapRefresh]);
+    if (!restoringThreadPosition && minimapItems.length > 0) scheduleMinimapRefresh();
+  }, [minimapItems.length, restoringThreadPosition, scheduleMinimapRefresh]);
 
   // The measurement the last remember wrote, so a follow release can rewrite
   // it without reading render state from a listener.

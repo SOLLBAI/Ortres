@@ -3,6 +3,7 @@ import {
   EnvironmentAuthorizationError,
   EnvironmentId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   type ServerSettings,
   type ServerSettingsPatch,
@@ -944,6 +945,10 @@ describe("model selection patches at project scope", () => {
   };
   const customized = environment("Server", {
     settings: {
+      // Codex is off until its CLI is found, and a choice on a disabled provider is not in effect.
+      providerInstances: {
+        [codex]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+      },
       projectSettingsOverrides: {
         [projectId]: {
           defaultModelSelection: saved,

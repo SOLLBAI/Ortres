@@ -318,6 +318,7 @@ describe("replaced and late tasks", () => {
     state = settleGroupRequest(state, {
       requestId: "req-a",
       succeeded: true,
+      revive: true,
       text: "Task A finished after all.",
       at: AT,
       newId,

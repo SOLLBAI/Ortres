@@ -76,6 +76,11 @@ function carryFanoutSelections(
   );
 }
 
+// A move the user did not ask for must not turn "New worktree" into the main checkout.
+function keptCheckoutMode(draft: DraftSessionState | null) {
+  return draft ? { envMode: draft.envMode, startFromOrigin: draft.startFromOrigin } : {};
+}
+
 /**
  * Which machine an unsent draft runs on: automatic load balancing across the
  * project's machines, or a manual switch, which may first open a scratch
@@ -201,6 +206,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
           environmentSelection: "auto",
           loadBalancedEnvironmentId: target.environmentId,
           branch: originalDraft?.branch ?? null,
+          ...keptCheckoutMode(originalDraft),
         }),
       );
       return true;
@@ -219,6 +225,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       projectRef: scopeProjectRef(target.environmentId, target.projectId),
       environmentSelection: "auto",
       loadBalancedEnvironmentId: target.environmentId,
+      ...keptCheckoutMode(draft),
     });
   }, [
     needsLoadBalancing,
