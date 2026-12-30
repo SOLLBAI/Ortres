@@ -1,0 +1,23 @@
+{
+  "connection": "ready",
+  "canWrite": true,
+  "canWriteAll": true,
+  "canApproveLayout": true,
+  "isProjectScope": false,
+  "settings": {
+    "diffLayout": "split",
+    "diffIgnoreWhitespace": true,
+    "diffFilesCollapsed": true,
+    "newWorktreesStartFromOrigin": true,
+    "branchNamingMode": "static",
+    "branchNamePrefix": "ortres",
+    "branchNameInstructions": "",
+    "worktreesDir": "~/.ortres/worktrees",
+    "worktreeSubmodules": false
+  },
+  "layoutCommands": [
+    { "kind": "create", "command": "pnpm install", "approved": true },
+    { "kind": "remove", "command": "rm -rf node_modules", "approved": false }
+  ],
+  "policyDenial": null
+}
