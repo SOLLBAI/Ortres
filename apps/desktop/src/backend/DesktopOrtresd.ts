@@ -4,9 +4,9 @@ import * as Effect from "effect/Effect";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 
 /** Development only: an ortresd to run instead of `rust/target/debug/ortresd`. */
-export const BINARY_PATH_ENV = "ORTRES_ORTRESD_PATH";
+const BINARY_PATH_ENV = "ORTRES_ORTRESD_PATH";
 /** Development only: the Linux ortresd for the WSL backend, as a Windows path. */
-export const LINUX_BINARY_PATH_ENV = "ORTRES_ORTRESD_LINUX_PATH";
+const LINUX_BINARY_PATH_ENV = "ORTRES_ORTRESD_LINUX_PATH";
 
 export interface OrtresdBinary {
   readonly path: string;

@@ -30,11 +30,6 @@ export type CursorSdkErrorKind = "AuthenticationError" | "ConfigurationError" | 
 
 const CURSOR_SDK_ERROR_KIND = Symbol.for("@ortres/provider-cursor/sdkErrorKind");
 
-export function tagCursorSdkError(error: Error, kind: CursorSdkErrorKind): Error {
-  Reflect.set(error, CURSOR_SDK_ERROR_KIND, kind);
-  return error;
-}
-
 export function getCursorSdkErrorKind(cause: unknown): CursorSdkErrorKind | undefined {
   if (typeof cause !== "object" || cause === null) return undefined;
   const tagged = Reflect.get(cause, CURSOR_SDK_ERROR_KIND);

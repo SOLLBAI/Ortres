@@ -1,6 +1,3 @@
-import * as Cause from "effect/Cause";
-import * as Option from "effect/Option";
-
 function isStructuralTag(value: unknown): value is string {
   return (
     typeof value === "string" &&
@@ -22,12 +19,4 @@ export function errorTag(error: unknown): string {
     return "UnknownError";
   }
   return typeof error;
-}
-
-export function causeErrorTag(cause: Cause.Cause<unknown>): string {
-  const failure = Cause.findErrorOption(cause);
-  if (Option.isSome(failure)) {
-    return errorTag(failure.value);
-  }
-  return cause.reasons[0]?._tag ?? "Empty";
 }

@@ -20,7 +20,7 @@ const TEMP_WORKTREE_BRANCH_PATTERN = new RegExp(
   `^(?:(?:${WORKTREE_BRANCH_PREFIX}|${LEGACY_WORKTREE_BRANCH_PREFIXES.join("|")})[-/]${TEMP_WORKTREE_HEX_TOKEN}|t3code\\/${TEMP_WORKTREE_UUID_V4_TOKEN})$`,
 );
 
-export function sanitizeBranchFragment(raw: string): string {
+function sanitizeBranchFragment(raw: string): string {
   const normalized = foldLatinDiacritics(raw)
     .trim()
     .toLowerCase()
@@ -357,7 +357,7 @@ const EMPTY_GIT_STATUS_REMOTE: VcsStatusRemoteResult = {
   pr: null,
 };
 
-export function mergeGitStatusParts(
+function mergeGitStatusParts(
   local: VcsStatusLocalResult,
   remote: VcsStatusRemoteResult | null,
 ): VcsStatusResult {

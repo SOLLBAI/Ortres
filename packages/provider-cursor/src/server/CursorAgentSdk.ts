@@ -29,8 +29,8 @@ import * as Semaphore from "effect/Semaphore";
 import * as CursorSdk from "./CursorSdk.ts";
 import * as ProviderEventLoggers from "@ortres/provider-core/server/ProviderEventLoggers";
 
-export const CURSOR_AGENT_SDK_PROTOCOL = "cursor-agent-sdk.local" as const;
-export const CURSOR_PROVIDER = ProviderDriverKind.make("cursor");
+const CURSOR_AGENT_SDK_PROTOCOL = "cursor-agent-sdk.local" as const;
+const CURSOR_PROVIDER = ProviderDriverKind.make("cursor");
 
 export class CursorAgentSdkRunnerError extends Schema.TaggedError<CursorAgentSdkRunnerError>()(
   "CursorAgentSdkRunnerError",
@@ -42,13 +42,6 @@ export class CursorAgentSdkRunnerError extends Schema.TaggedError<CursorAgentSdk
   override get message(): string {
     return `Cursor Agent SDK ${this.method} failed.`;
   }
-}
-
-export function cursorSdkFailureMessage(error: CursorAgentSdkRunnerError): string {
-  const reason = sdkErrorReason(error.cause);
-  return reason === undefined
-    ? error.message
-    : `Cursor Agent SDK ${error.method} failed: ${reason}`;
 }
 
 // The SDK maps backend details to codes like PRO_USER_USAGE_LIMIT or RATE_LIMITED, without a status.
@@ -64,23 +57,6 @@ export function isCursorUsageLimitError(cause: unknown): boolean {
     Reflect.get(error, "status") === 429 ||
     (typeof code === "string" && CURSOR_USAGE_LIMIT_CODE.test(code))
   );
-}
-
-const GENERIC_SDK_ERROR_CODES = new Set(["", "error", "unknown"]);
-
-function sdkErrorReason(cause: unknown): string | undefined {
-  if (!(cause instanceof Error)) return undefined;
-  const message = cause.message.trim();
-  if (message.length === 0) return undefined;
-  const code = Reflect.get(cause, "code");
-  const status = Reflect.get(cause, "status");
-  const details = [
-    ...(typeof code === "string" && !GENERIC_SDK_ERROR_CODES.has(code) && !message.includes(code)
-      ? [code]
-      : []),
-    ...(typeof status === "number" ? [`HTTP ${status}`] : []),
-  ];
-  return details.length === 0 ? message : `${message} (${details.join(", ")})`;
 }
 
 export const isCursorAgentSdkRunnerError = Schema.is(CursorAgentSdkRunnerError);
@@ -365,7 +341,7 @@ function isActiveRunConflict(cause: unknown): boolean {
   return cause instanceof Error && /already has active run/i.test(cause.message);
 }
 
-export function isCursorCancellationError(cause: unknown): boolean {
+function isCursorCancellationError(cause: unknown): boolean {
   let current = cause;
   const seen = new Set<object>();
 
@@ -380,7 +356,7 @@ export function isCursorCancellationError(cause: unknown): boolean {
   return false;
 }
 
-export function loggedCursorAgentOptions(options: AgentOptions): CursorAgentSdkLoggedAgentOptions {
+function loggedCursorAgentOptions(options: AgentOptions): CursorAgentSdkLoggedAgentOptions {
   return {
     ...(options.model === undefined ? {} : { model: options.model }),
     ...(options.name === undefined ? {} : { hasName: true }),
@@ -409,7 +385,7 @@ export function loggedCursorAgentOptions(options: AgentOptions): CursorAgentSdkL
   };
 }
 
-export function loggedCursorSendOptions(
+function loggedCursorSendOptions(
   options: Omit<SendOptions, "onDelta"> | undefined,
 ): CursorAgentSdkLoggedSendOptions {
   if (options === undefined) {
@@ -433,7 +409,7 @@ export function loggedCursorSendOptions(
   };
 }
 
-export function makeCursorAgentSdkProtocolLogger(input: {
+function makeCursorAgentSdkProtocolLogger(input: {
   readonly nativeEventLogger: ProviderEventLoggers.EventNdjsonLogger | undefined;
   readonly threadId: ThreadId;
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];

@@ -1,7 +1,4 @@
-import {
-  isProviderSendTurnSupportedImageMimeType,
-  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-} from "@ortres/contracts";
+import { isProviderSendTurnSupportedImageMimeType } from "@ortres/contracts";
 import * as Predicate from "effect/Predicate";
 
 import {
@@ -17,7 +14,7 @@ import {
 } from "./mcpApp.ts";
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
 
-export const SEND_TO_USER_TOOL_NAME = "send_to_user";
+const SEND_TO_USER_TOOL_NAME = "send_to_user";
 // 4,000 UTF-16 units stay inside MAX_PARSED_BYTES even as 3-byte characters.
 export const SEND_TO_USER_MAX_LENGTH = 4_000;
 
@@ -264,7 +261,7 @@ export function sentMessageFromToolItem(item: {
 }
 
 /** The thread-owned file `preview_recording_stop` stored for the agent. */
-export function previewRecordingIdFromToolItem(item: {
+function previewRecordingIdFromToolItem(item: {
   readonly toolName: string | null | undefined;
   readonly output?: unknown;
 }): string | undefined {
@@ -329,26 +326,13 @@ export function toolOutputIndicatesFailure(text: string): boolean {
   );
 }
 
-/** Whether a command failed. A reported exit code outranks text in its output. */
-export function commandIndicatesFailure(command: {
-  readonly exitCode?: number | undefined;
-  readonly outputIndicatesFailure?: boolean | undefined;
-  readonly output?: string | undefined;
-}): boolean {
-  if (command.exitCode !== undefined) return command.exitCode !== 0;
-  return (
-    command.outputIndicatesFailure === true ||
-    (command.output !== undefined && toolOutputIndicatesFailure(command.output.slice(0, 32_768)))
-  );
-}
-
 export interface ToolOutputImage {
   readonly mimeType: string;
   readonly data?: string;
 }
 
 /** Raster types only, so agent SVG/HTML cannot be served inline. */
-export function readToolOutputImage(block: unknown): ToolOutputImage | null {
+function readToolOutputImage(block: unknown): ToolOutputImage | null {
   if (!Predicate.isObject(block) || block.type !== "image") return null;
   const source = Predicate.isObject(block.source) ? block.source : undefined;
   if (source !== undefined && source.type !== "base64") return null;
@@ -368,9 +352,6 @@ function outputBlocks(value: unknown): ReadonlyArray<unknown> {
 }
 
 export const MAX_TOOL_OUTPUT_IMAGES = 8;
-
-export const MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH =
-  Math.ceil(PROVIDER_SEND_TURN_MAX_IMAGE_BYTES / 3) * 4;
 
 export function toolOutputImageBlocks(value: unknown): ReadonlyArray<unknown> {
   const blocks: unknown[] = [];
@@ -400,16 +381,4 @@ export function mcpToolResultOutput(result: {
     return { content: result.content, structuredContent };
   }
   return structuredContent ?? result.content;
-}
-
-export function omitToolOutputImageData(value: unknown): unknown {
-  const omit = (block: unknown) => {
-    const image = readToolOutputImage(block);
-    return image?.data === undefined ? block : { type: "image", mimeType: image.mimeType };
-  };
-  if (Array.isArray(value)) return value.map(omit);
-  if (Predicate.isObject(value) && Array.isArray(value.content)) {
-    return { ...value, content: value.content.map(omit) };
-  }
-  return omit(value);
 }

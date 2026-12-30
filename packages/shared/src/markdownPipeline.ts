@@ -11,7 +11,6 @@ import type {
 import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
 import { type PluggableList, type Processor, type Transformer, unified } from "unified";
 import remarkParse from "remark-parse";
-import remarkRehype from "remark-rehype";
 import { find, html } from "property-information";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
@@ -675,44 +674,6 @@ export function remarkAssistantInsights(this: Processor) {
     }
     tree.children = parsed.children;
   };
-}
-
-const imageSourceProcessor = unified()
-  .use(remarkParse)
-  .use(CHAT_MARKDOWN_REMARK_PLUGINS)
-  .use(remarkRehype, { allowDangerousHtml: true })
-  .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
-
-interface ImageSourceNode {
-  readonly type: string;
-  readonly tagName?: string;
-  readonly properties?: ChatMarkdownImageProperties;
-  readonly children?: ReadonlyArray<ImageSourceNode>;
-}
-
-/**
- * Collect the fallback and every theme variant so images are available to all viewers.
- */
-export function chatMarkdownImageSources(markdown: string): Array<string> {
-  const sources: Array<string> = [];
-  const visit = (node: ImageSourceNode) => {
-    if (node.type === "element" && node.tagName === "img") {
-      const properties = node.properties;
-      const fallback = chatMarkdownImageSource(properties);
-      if (fallback) sources.push(fallback.classifiedSrc);
-      for (const [theme, variant] of [
-        ["dark", properties?.dataDarkSrc],
-        ["light", properties?.dataLightSrc],
-      ] as const) {
-        if (typeof variant !== "string") continue;
-        const source = chatMarkdownImageSource(properties, theme);
-        if (source) sources.push(source.classifiedSrc);
-      }
-    }
-    node.children?.forEach(visit);
-  };
-  visit(imageSourceProcessor.runSync(imageSourceProcessor.parse(markdown)) as ImageSourceNode);
-  return sources;
 }
 
 const linkDestinationProcessor = unified().use(remarkParse).use(remarkKeepWindowsPaths);

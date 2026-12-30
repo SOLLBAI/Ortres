@@ -120,7 +120,7 @@ export interface AcpPatchedProtocolOptions {
  * Provided to a request call, settles once that request is queued for writing. Messages queued
  * later are written after it; the call itself returns only with the reply.
  */
-export const AcpOutgoingQueued = Context.Reference<Deferred.Deferred<void> | undefined>(
+const AcpOutgoingQueued = Context.Reference<Deferred.Deferred<void> | undefined>(
   "effect-acp/protocol/AcpOutgoingQueued",
   { defaultValue: () => undefined },
 );
