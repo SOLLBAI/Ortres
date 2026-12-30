@@ -1,5 +1,6 @@
 //! The whole server browser with a real Chrome, as `devtools_browser/real_browser_tests.rs` says.
 
+use pretty_assertions::assert_eq;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 
