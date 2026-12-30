@@ -170,7 +170,6 @@ mod antigravity_session_files;
 mod antigravity_skills;
 mod assets;
 mod assets_persist_chat_attachments;
-mod attach;
 mod attachments_create_upload_url;
 mod attachments_delete;
 mod auth;
@@ -307,7 +306,6 @@ mod inference;
 mod inference_image_verdicts;
 #[path = "inference/inference_stops.rs"]
 mod inference_stops;
-mod internal;
 #[path = "guest/node_guest_shares.rs"]
 mod node_guest_shares;
 pub(crate) use ortres_forge::iso;
@@ -323,6 +321,7 @@ mod list_delta;
 mod list_entries;
 mod list_folders;
 mod list_refs;
+mod listen;
 #[path = "inference/local_engine_adapters/mod.rs"]
 mod local_engine_adapters;
 #[path = "policy/managed_settings/mod.rs"]
@@ -657,7 +656,6 @@ mod shared_file_turn;
 mod shell_open_in_editor;
 mod shell_snapshot_rpcs;
 mod shutdown;
-mod sidecar;
 mod socket;
 mod socket_e2ee;
 mod startup_access;
@@ -843,35 +841,13 @@ mod workspace_paths;
 mod worktree_thread_ids;
 mod worktrees_directory;
 
-use anyhow::{Context, bail};
+use anyhow::bail;
 use axum::Router;
 use axum::serve::Listener;
 use proxy::AppState;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::net::{TcpListener, TcpStream};
-
-struct Args {
-    node: String,
-    entry: String,
-    rest: Vec<String>,
-}
-
-fn parse_args(mut args: impl Iterator<Item = String>) -> anyhow::Result<Args> {
-    let mut parsed = Args {
-        node: "node".into(),
-        entry: "apps/server/src/bin.ts".into(),
-        rest: Vec::new(),
-    };
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--node" => parsed.node = args.next().context("--node needs a value")?,
-            "--node-entry" => parsed.entry = args.next().context("--node-entry needs a value")?,
-            _ => parsed.rest.push(arg),
-        }
-    }
-    Ok(parsed)
-}
 
 fn main() -> anyhow::Result<()> {
     // Before anything starts a thread or reads the arguments as text: the launcher replaces
@@ -902,32 +878,6 @@ fn main() -> anyhow::Result<()> {
     if argv.first().map(String::as_str) == Some(without_node::no_name_agent::ARGUMENT) {
         std::process::exit(without_node::no_name_agent::run());
     }
-    if let Some(requested) = attach::requested(&argv) {
-        let mut held = None;
-        let result = requested
-            .and_then(|options| {
-                held = options.lock.as_deref().map(attach::hold_lock).transpose()?;
-                Ok(())
-            })
-            .map_err(anyhow::Error::from)
-            // After a stop request the blocking read of stdin goes on.
-            .and_then(|()| {
-                let serving = close_agents_after(run_attach());
-                shutdown::run_to_end(runtime()?, serving, shutdown::RUNTIME_GRACE)
-            });
-        let code = match result {
-            Ok(()) => 0,
-            Err(error) => {
-                eprintln!("Error: {error:#}");
-                error
-                    .downcast_ref::<attach::Error>()
-                    .map_or(1, attach::Error::exit_code)
-            }
-        };
-        // Until here, so nothing of this server still writes when the next one gets the lock.
-        drop(held);
-        std::process::exit(code);
-    }
     if argv.first().map(String::as_str) == Some("__process-launcher") {
         std::process::exit(process::process_launcher_worker::run_process_launcher());
     }
@@ -938,12 +888,7 @@ fn main() -> anyhow::Result<()> {
     {
         std::process::exit(command_line::main(args));
     }
-    if argv.first().map(String::as_str) == Some(without_node::ARGUMENT) {
-        std::process::exit(without_node::main(argv));
-    }
-    let args = parse_args(argv.into_iter())?;
-    let serving = close_agents_after(run(args));
-    shutdown::run_to_end(runtime()?, serving, shutdown::RUNTIME_GRACE)
+    std::process::exit(without_node::main(argv));
 }
 
 async fn close_agents_after<T>(serving: impl std::future::Future<Output = T>) -> T {
@@ -1020,13 +965,8 @@ fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
     builder.build()
 }
 
-/// What ortresd sets up before the Node server reports its listener: the
-/// loopback port Node serves on, the secret, and ortresd's internal listener.
+/// What ortresd sets up before it serves a home.
 struct Prepared {
-    internal_port: u16,
-    socket: socket::Behind,
-    secret: String,
-    ortresd_url: String,
     vcs: Arc<vcs_branch::VcsState>,
     lifecycle: server_lifecycle_events::ServerLifecycleEvents,
     tables: Arc<owned_tables::OwnedTables>,
@@ -1036,139 +976,25 @@ struct Prepared {
 }
 
 async fn prepare() -> anyhow::Result<Prepared> {
-    let internal_port = TcpListener::bind("127.0.0.1:0").await?.local_addr()?.port();
-    let secret = format!(
-        "{}{}",
-        uuid::Uuid::new_v4().simple(),
-        uuid::Uuid::new_v4().simple()
-    );
-    let ortresd_listener = TcpListener::bind("127.0.0.1:0").await?;
-    let ortresd_url = internal::url(ortresd_listener.local_addr()?);
     let vcs = Arc::new(vcs_branch::VcsState::default());
-    let lifecycle = server_lifecycle_events::layer();
-    let tables = Arc::<owned_tables::OwnedTables>::default();
-    let read_store = Arc::new(std::sync::OnceLock::new());
-    let background = background::background_policy::live_policy::LivePolicy::new();
+    preview::sessions_rpc::start(vcs.node());
+    // The `t3` commands reach sign-in here, so this is never a public listener.
+    let commands = TcpListener::bind("127.0.0.1:0").await?;
+    let router = auth::cli_channel::router(commands.local_addr()?);
     let mut servers = tokio::task::JoinSet::new();
-    servers.spawn(internal::serve(
-        ortresd_listener,
-        secret.clone(),
-        vcs.clone(),
-        lifecycle.clone(),
-        tables.clone(),
-        read_store.clone(),
-        background.clone(),
-    ));
+    servers.spawn(axum::serve(commands, router).into_future());
     Ok(Prepared {
-        internal_port,
-        socket: socket::Behind::Node,
-        secret,
-        ortresd_url,
         vcs,
-        lifecycle,
-        tables,
-        read_store,
-        background,
+        lifecycle: server_lifecycle_events::layer(),
+        tables: Arc::default(),
+        read_store: Arc::new(std::sync::OnceLock::new()),
+        background: background::background_policy::live_policy::LivePolicy::new(),
         servers,
     })
 }
 
-async fn run(args: Args) -> anyhow::Result<()> {
-    let mut stop = shutdown::StopRequests::new()?;
-    let mut prepared = prepare().await?;
-    let mut node = sidecar::spawn(
-        &args.node,
-        &args.entry,
-        &args.rest,
-        prepared.internal_port,
-        &prepared.secret,
-        &prepared.ortresd_url,
-    )?;
-    let ended = tokio::select! {
-        ended = Box::pin(beside_node(&mut node, &mut prepared)) => ended.map(Some),
-        () = stop.next() => Ok(None),
-    };
-    auth::cli_channel::close();
-    auth::owner::begin_stop();
-    if let Ok(Some(status)) = &ended {
-        stop.exit_when_asked_again(terminal_rpc::TERMINALS.stop_now());
-        close_agents().await;
-        std::process::exit(status.code().unwrap_or(1));
-    }
-    if shutdown::stop_node(&mut node, shutdown::NODE_GRACE, stop.next()).await {
-        terminal_rpc::TERMINALS.stop_now().await;
-        std::process::exit(shutdown::STOPPED_CODE);
-    }
-    stop.exit_when_asked_again(terminal_rpc::TERMINALS.stop_now());
-    ended.map(|_| ())
-}
-
-/// Serves until Node ends, whose status it returns, or a listener of ortresd fails.
-async fn beside_node(
-    node: &mut tokio::process::Child,
-    prepared: &mut Prepared,
-) -> anyhow::Result<std::process::ExitStatus> {
-    let listen = sidecar::listen(node).await?;
-    listen.check_mtls(auth::owner::may_own())?;
-    serve(&listen, prepared).await?;
-    tokio::select! {
-        status = node.wait() => Ok(status?),
-        Some(result) = prepared.servers.join_next() => {
-            result??;
-            bail!("a listener stopped");
-        }
-    }
-}
-
-/// `ortresd --attach` (see `attach`): Node is started by the parent, which
-/// feeds its stdout to our stdin; we serve until stdin closes.
-async fn run_attach() -> anyhow::Result<()> {
-    let mut stop = shutdown::StopRequests::new()?;
-    let ended = tokio::select! {
-        ended = Box::pin(attach_to_node()) => ended,
-        () = stop.next() => Ok(()),
-    };
-    auth::cli_channel::close();
-    auth::owner::begin_stop();
-    stop.exit_when_asked_again(terminal_rpc::TERMINALS.stop_now());
-    ended
-}
-
-async fn attach_to_node() -> anyhow::Result<()> {
-    use std::io::Write;
-    use tokio::io::AsyncBufReadExt;
-
-    let mut prepared = prepare().await?;
-    let header = attach::Header {
-        internal_port: prepared.internal_port,
-        ortresd_url: prepared.ortresd_url.clone(),
-        secret: prepared.secret.clone(),
-        mtls: auth::owner::may_own(),
-    };
-    let mut stdout = std::io::stdout().lock();
-    writeln!(stdout, "{}", header.line())?;
-    stdout.flush()?;
-    drop(stdout);
-    let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
-    let listen = attach::read_listen(&mut lines, header.mtls).await?;
-    let addresses = serve(&listen, &mut prepared).await?;
-    let port = addresses.first().map_or(listen.port, SocketAddr::port);
-    let mut stdout = std::io::stdout().lock();
-    writeln!(stdout, "{}", attach::ready_line(port))?;
-    stdout.flush()?;
-    drop(stdout);
-    tokio::select! {
-        () = attach::until_closed(&mut lines) => {}
-        Some(result) = prepared.servers.join_next() => {
-            result??;
-            bail!("a listener stopped");
-        }
-    }
-    Ok(())
-}
-
 /// `PreviewBrowser.layer`: its installs are shared, so that none is made twice.
-fn preview_browser(listen: &sidecar::Listen) -> preview::preview_browser::PreviewBrowser {
+fn preview_browser(listen: &listen::Listen) -> preview::preview_browser::PreviewBrowser {
     let state_dir = std::path::Path::new(&listen.state_dir);
     preview::preview_browser::make_preview_browser(
         preview::preview_browser::PreviewBrowserOptions {
@@ -1181,7 +1007,7 @@ fn preview_browser(listen: &sidecar::Listen) -> preview::preview_browser::Previe
 
 /// `HtmlRender.layer`.
 fn html_render(
-    listen: &sidecar::Listen,
+    listen: &listen::Listen,
     browser: preview::preview_browser::PreviewBrowser,
     without_node: bool,
 ) -> html_render::HtmlRender {
@@ -1213,23 +1039,23 @@ fn html_render(
     })
 }
 
-/// Everything after Node's listen line: point ortresd's methods at Node's
-/// paths and open the public listeners, which run on `prepared.servers`.
-/// Returns the addresses bound.
+/// Points ortresd's methods at the home of `listen` and opens the public listeners, which run on
+/// `prepared.servers`. `web` answers what no other route takes. Returns the addresses bound.
 async fn serve(
-    listen: &sidecar::Listen,
+    listen: &listen::Listen,
     prepared: &mut Prepared,
+    web: proxy::Web,
 ) -> anyhow::Result<Vec<SocketAddr>> {
-    let state = make_state(listen, prepared).await?;
+    let state = make_state(listen, prepared, web).await?;
     open_listeners(listen, prepared, state).await
 }
 
 async fn make_state(
-    listen: &sidecar::Listen,
+    listen: &listen::Listen,
     prepared: &Prepared,
+    web: proxy::Web,
 ) -> anyhow::Result<Arc<AppState>> {
     rpc_log::start(std::path::Path::new(&listen.state_dir));
-    auth::upgrade_shadow::start(listen);
     preview::profiles_rpc::start(std::path::Path::new(&listen.state_dir)).await;
     let vcs = prepared.vcs.clone();
     vcs.set_git(listen.git_command.clone());
@@ -1443,13 +1269,7 @@ async fn make_state(
         mcp,
         server_methods,
         assets,
-        upstream_port: prepared.internal_port,
-        socket: prepared.socket,
-        secret: prepared.secret.clone(),
-        http: reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?,
+        web,
         files: Arc::new(ortres_fs::metadata::MetadataHost {
             home: listen.home_dir.clone(),
             server: ortres_fs::metadata::ServerDirs {
@@ -1490,7 +1310,7 @@ async fn make_state(
 }
 
 async fn open_listeners(
-    listen: &sidecar::Listen,
+    listen: &listen::Listen,
     prepared: &mut Prepared,
     state: Arc<AppState>,
 ) -> anyhow::Result<Vec<SocketAddr>> {
@@ -1515,7 +1335,7 @@ async fn open_listeners(
                 .spawn(axum::serve(listener, app).into_future());
         }
     }
-    // Agents ask Node, as before, where this listens on no loopback address: their tokens stay on
+    // Agents get no endpoint here where this listens on no loopback address: their tokens stay on
     // this machine. A listener for private networks takes no IPv6 loopback, and one with mTLS none
     // without a client certificate.
     if let Some(address) = addresses.first()
@@ -1532,7 +1352,7 @@ async fn open_listeners(
 
 /// `None` leaves the guides to Node.
 fn make_review_guides(
-    listen: &sidecar::Listen,
+    listen: &listen::Listen,
     prepared: &Prepared,
     pull_requests: Option<&Arc<pull_request::pull_request_service::live::PullRequestLive>>,
 ) -> Option<review_guides::ReviewGuides> {
@@ -1548,7 +1368,7 @@ fn make_review_guides(
 }
 
 fn settings_reader(
-    listen: &sidecar::Listen,
+    listen: &listen::Listen,
 ) -> source_control::server_source_control_host::ReadSettings {
     source_control::source_control_services::settings_file(
         std::path::Path::new(&listen.state_dir).join("settings.json"),
@@ -1558,7 +1378,7 @@ fn settings_reader(
 
 /// What the source control and issue methods read. Nothing is asked of any host here.
 async fn source_control_services(
-    listen: &sidecar::Listen,
+    listen: &listen::Listen,
     git: String,
     vcs: &vcs_branch::VcsState,
 ) -> anyhow::Result<source_control::source_control_services::SourceControlServices> {
@@ -1610,11 +1430,7 @@ async fn source_control_services(
 async fn bind(host: Option<&str>, port: u16) -> anyhow::Result<Vec<TcpListener>> {
     if let Some(host) = host {
         return Ok(vec![TcpListener::bind((host, port)).await.map_err(
-            |error| {
-                anyhow::Error::new(error).context(attach::Error::Bind(format!(
-                    "could not listen on {host}:{port}"
-                )))
-            },
+            |error| anyhow::Error::new(error).context(format!("could not listen on {host}:{port}")),
         )?]);
     }
     let mut listeners = Vec::new();
@@ -1627,9 +1443,7 @@ async fn bind(host: Option<&str>, port: u16) -> anyhow::Result<Vec<TcpListener>>
     }
     if listeners.is_empty() {
         let error = last_error.map_or_else(|| "no address".to_string(), |e| e.to_string());
-        return Err(
-            attach::Error::Bind(format!("could not listen on port {port}: {error}")).into(),
-        );
+        bail!("could not listen on port {port}: {error}");
     }
     Ok(listeners)
 }
@@ -1732,52 +1546,6 @@ mod text_generation {
     pub mod text_generator_drivers;
     pub mod text_generators;
     pub mod thread_title_links;
-}
-
-#[cfg(test)]
-#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
-mod attach_serve_tests {
-    use super::*;
-    use axum::http::HeaderMap;
-
-    /// `serve()` in front of a fake Node: a forwarded GET reaches it carrying
-    /// the sidecar secret, as Node's `isSidecarRequest` expects.
-    #[tokio::test]
-    async fn attach_serve_forwards_to_the_upstream_with_the_sidecar_header() -> anyhow::Result<()> {
-        let upstream = TcpListener::bind("127.0.0.1:0").await?;
-        let upstream_port = upstream.local_addr()?.port();
-        let fake_node = Router::new().fallback(|headers: HeaderMap| async move {
-            headers
-                .get(net::SIDECAR_HEADER)
-                .and_then(|value| value.to_str().ok())
-                .unwrap_or("missing")
-                .to_string()
-        });
-        tokio::spawn(axum::serve(upstream, fake_node).into_future());
-
-        let home = tempfile::tempdir()?;
-        let dir = home.path().to_string_lossy().replace('\\', "/");
-        let listen = sidecar::Listen::parse(&format!(
-            r#"ORTRES_SIDECAR_LISTEN {{"host":"127.0.0.1","port":0,"privateNetworkOnly":false,"mtls":false,"homeDir":"{dir}","stateDir":"{dir}/u","secretsDir":"{dir}/u/secrets","mtlsDir":"{dir}/u/mtls","dbPath":"{dir}/u/state.sqlite","migrationHead":1,"gitCommand":null,"collationLocale":"en-US","managedPolicy":false,"marketplaceLibraryDir":"{dir}/library","marketplaceCatalog":null}}"#
-        ))
-        .context("listen line")?;
-        let mut prepared = prepare().await?;
-        prepared.internal_port = upstream_port;
-        let addresses = serve(&listen, &mut prepared).await?;
-        let address = addresses.first().context("a public listener")?;
-        assert!(address.ip().is_loopback());
-
-        let body = reqwest::Client::builder()
-            .no_proxy()
-            .build()?
-            .get(format!("http://{address}/some/path?x=1"))
-            .send()
-            .await?
-            .text()
-            .await?;
-        assert_eq!(body, prepared.secret);
-        Ok(())
-    }
 }
 
 #[cfg(test)]

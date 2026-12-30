@@ -2,7 +2,6 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use axum::body::{Body, to_bytes};
 use axum::http::Request;
-use ortres_protocol::{Exit, FromServer, Session};
 use ortres_store::migrations::{RunMigrationsOptions, run_migration_module, run_migrations};
 use pretty_assertions::assert_eq;
 
@@ -40,10 +39,6 @@ fn home() -> Home {
 impl Home {
     fn path(&self, name: &str) -> String {
         self.folder.path().join(name).to_string_lossy().into_owned()
-    }
-
-    fn request(&self) -> Value {
-        json!({ "databasePath": self.path("statev2.sqlite"), "migrationHead": self.head })
     }
 
     fn server(&self) -> Value {
@@ -100,10 +95,6 @@ fn failing(_: Granted) -> BoxFuture<'static, Result<AuthRoutes, String>> {
     async { Err("no key".to_owned()) }.boxed()
 }
 
-fn never(_: Granted) -> BoxFuture<'static, Result<AuthRoutes, String>> {
-    std::future::pending().boxed()
-}
-
 fn who(owner: &AuthOwner) -> &'static str {
     match owner.answering() {
         Answering::Node => "node",
@@ -143,173 +134,6 @@ async fn is_signed_in(auth: &EnvironmentAuth, token: &str) -> bool {
 }
 
 #[tokio::test]
-async fn node_keeps_sign_in_without_the_variable_or_an_opener() {
-    for (asked_for, opener) in [(false, Some(open as OpenAuth)), (true, None), (false, None)] {
-        let home = home();
-        let before = home.files();
-        let owner = AuthOwner::new(asked_for, opener);
-        // Node may answer before it asks, as ortresd can never write in this run.
-        assert_eq!(who(&owner), "node");
-        let answer = owner.take_over(&home.request()).await.unwrap();
-        assert_eq!(answer["owner"], json!("node"));
-        assert!(owner.begin(home.server()).await.is_err());
-        assert_eq!(who(&owner), "node");
-        assert_eq!(home.files(), before);
-    }
-}
-
-#[tokio::test]
-async fn a_version_without_an_opener_never_takes_sign_in() {
-    let home = home();
-    let owner = AuthOwner::new(true, None);
-    let answer = owner.take_over(&home.request()).await.unwrap();
-    assert_eq!(answer["owner"], json!("node"));
-}
-
-#[tokio::test]
-async fn node_keeps_sign_in_when_it_says_so() {
-    let home = home();
-    let owner = AuthOwner::new(true, Some(open));
-    let mut kept = home.request();
-    kept["keepReason"] = json!("a policy applies");
-    let answer = owner.take_over(&kept).await.unwrap();
-    assert_eq!(
-        answer,
-        json!({ "owner": "node", "reason": "a policy applies" })
-    );
-    assert_eq!(who(&owner), "node");
-    assert_eq!(home.files(), ["statev2.sqlite"]);
-}
-
-#[tokio::test]
-async fn nobody_signs_in_until_node_confirmed() {
-    let home = home();
-    let owner = AuthOwner::new(true, Some(open));
-    assert_eq!(who(&owner), "nobody");
-    // Confirmed before it was asked.
-    assert!(owner.begin(home.server()).await.is_err());
-    assert_eq!(who(&owner), "nobody");
-
-    let answer = owner.take_over(&home.request()).await.unwrap();
-    assert_eq!(answer, json!({ "owner": "ortresd" }));
-    // Asked again, as after a lost answer: still the same, and nothing is written.
-    assert_eq!(owner.take_over(&home.request()).await.unwrap(), answer);
-    assert_eq!(who(&owner), "nobody");
-    assert_eq!(home.files(), [LOCK_FILE, "statev2.sqlite"]);
-
-    assert_eq!(owner.begin(home.server()).await.unwrap(), Value::Null);
-    assert_eq!(who(&owner), "ortresd");
-    // A second confirmation or question never starts a second writer.
-    assert!(owner.begin(home.server()).await.is_err());
-    assert!(owner.take_over(&home.request()).await.is_err());
-    assert_eq!(who(&owner), "ortresd");
-}
-
-#[tokio::test]
-async fn a_refusal_stands_for_the_whole_run() {
-    let home = home();
-    let owner = AuthOwner::new(true, Some(open));
-    let mut wrong = home.request();
-    wrong["migrationHead"] = json!(home.head + 1);
-    let refused = owner.take_over(&wrong).await.unwrap();
-    assert_eq!(refused["owner"], json!("node"));
-    assert_eq!(who(&owner), "node");
-    // What was wrong is fixed, but Node writes by now.
-    assert_eq!(owner.take_over(&home.request()).await.unwrap(), refused);
-    assert!(owner.begin(home.server()).await.is_err());
-    assert_eq!(who(&owner), "node");
-}
-
-#[tokio::test]
-async fn an_unreadable_question_settles_nothing() {
-    let home = home();
-    let owner = AuthOwner::new(true, Some(open));
-    assert!(owner.take_over(&json!({})).await.is_err());
-    assert_eq!(who(&owner), "nobody");
-    let answer = owner.take_over(&home.request()).await.unwrap();
-    assert_eq!(answer["owner"], json!("ortresd"));
-}
-
-#[tokio::test]
-async fn a_failed_start_leaves_nobody_and_keeps_the_lock() {
-    let home = home();
-    let mut incomplete = home.server();
-    incomplete["environmentId"] = Value::Null;
-    for (opener, server) in [
-        (failing as OpenAuth, home.server()),
-        (open as OpenAuth, incomplete),
-    ] {
-        let owner = AuthOwner::new(true, Some(opener));
-        owner.take_over(&home.request()).await.unwrap();
-        assert!(owner.begin(server).await.is_err());
-        assert!(owner.begin(home.server()).await.is_err());
-        assert!(owner.take_over(&home.request()).await.is_err());
-        assert_eq!(who(&owner), "nobody");
-        assert!(matches!(
-            AuthLock::take(home.folder.path()),
-            Err(Refusal::Owned)
-        ));
-    }
-}
-
-#[tokio::test]
-async fn a_lost_confirmation_leaves_nobody() {
-    let home = home();
-    let owner = AuthOwner::new(true, Some(never));
-    owner.take_over(&home.request()).await.unwrap();
-    // The caller goes away while ortresd starts to write.
-    assert!(owner.begin(home.server()).now_or_never().is_none());
-    assert_eq!(who(&owner), "nobody");
-    assert!(owner.begin(home.server()).await.is_err());
-    assert!(owner.take_over(&home.request()).await.is_err());
-    assert_eq!(who(&owner), "nobody");
-}
-
-#[tokio::test]
-async fn a_second_ortresd_is_refused_until_the_first_ended() {
-    let home = home();
-    let first = AuthOwner::new(true, Some(open));
-    first.take_over(&home.request()).await.unwrap();
-    let second = AuthOwner::new(true, Some(open));
-    let refused = second.take_over(&home.request()).await.unwrap();
-    assert_eq!(refused["owner"], json!("node"));
-    drop(first);
-    let third = AuthOwner::new(true, Some(open));
-    let granted = third.take_over(&home.request()).await.unwrap();
-    assert_eq!(granted["owner"], json!("ortresd"));
-}
-
-#[tokio::test]
-async fn a_command_that_writes_keeps_sign_in_with_node() {
-    let home = home();
-    // How cliAuth.ts holds the lock: shared, so that commands do not wait for each other.
-    let hold = || {
-        let command = Connection::open(home.path(LOCK_FILE)).unwrap();
-        command
-            .execute_batch("BEGIN; SELECT * FROM sqlite_schema;")
-            .unwrap();
-        command
-    };
-    let commands = [hold(), hold()];
-    let owner = AuthOwner::new(true, Some(open));
-    let refused = owner.take_over(&home.request()).await.unwrap();
-    assert_eq!(refused["owner"], json!("node"));
-    assert!(owner.begin(home.server()).await.is_err());
-    drop(commands);
-
-    let next = AuthOwner::new(true, Some(open));
-    let granted = next.take_over(&home.request()).await.unwrap();
-    assert_eq!(granted["owner"], json!("ortresd"));
-    let command = Connection::open(home.path(LOCK_FILE)).unwrap();
-    command.busy_timeout(Duration::ZERO).unwrap();
-    let held = command.execute_batch("BEGIN; SELECT * FROM sqlite_schema;");
-    assert_eq!(
-        held.unwrap_err().sqlite_error_code(),
-        Some(ErrorCode::DatabaseBusy)
-    );
-}
-
-#[tokio::test]
 async fn node_and_ortresd_go_on_from_each_other() {
     let home = home();
     let node = home.as_node().await;
@@ -319,13 +143,12 @@ async fn node_and_ortresd_go_on_from_each_other() {
     ];
     drop(node);
 
-    let owner = AuthOwner::new(true, Some(open));
-    owner.take_over(&home.request()).await.unwrap();
-    owner.begin(home.server()).await.unwrap();
+    let owner = AuthOwner::new(Some(open));
+    alone(&owner, &home).await.unwrap();
     let token = sign_in(&owner, codes[0].credential.value()).await.unwrap();
     drop(owner);
 
-    // Without the variable: no conversion, the session stands and the spent code stays spent.
+    // No conversion, the session stands and the spent code stays spent.
     let node = home.as_node().await;
     assert!(is_signed_in(&node, &token).await);
     let spent = node
@@ -334,9 +157,8 @@ async fn node_and_ortresd_go_on_from_each_other() {
     assert!(spent.is_err());
     drop(node);
 
-    let owner = AuthOwner::new(true, Some(open));
-    owner.take_over(&home.request()).await.unwrap();
-    owner.begin(home.server()).await.unwrap();
+    let owner = AuthOwner::new(Some(open));
+    alone(&owner, &home).await.unwrap();
     assert_eq!(sign_in(&owner, codes[0].credential.value()).await, None);
     assert!(sign_in(&owner, codes[1].credential.value()).await.is_some());
 }
@@ -349,8 +171,7 @@ async fn alone(owner: &AuthOwner, home: &Home) -> Result<Option<Arc<AuthRoutes>>
 #[tokio::test]
 async fn a_server_without_node_signs_its_first_administrator_in() {
     let home = home();
-    // Whether Node may hand sign-in over says nothing about a server that has none.
-    let owner = AuthOwner::new(false, Some(open));
+    let owner = AuthOwner::new(Some(open));
     let routes = alone(&owner, &home).await.unwrap().unwrap();
     assert_eq!(who(&owner), "ortresd");
     let link = routes
@@ -364,10 +185,8 @@ async fn a_server_without_node_signs_its_first_administrator_in() {
         AuthLock::take(home.folder.path()),
         Err(Refusal::Owned)
     ));
-    // Neither again, nor for a Node that asks after all.
+    // Never a second writer.
     assert!(alone(&owner, &home).await.is_err());
-    assert!(owner.take_over(&home.request()).await.is_err());
-    assert!(owner.begin(home.server()).await.is_err());
     assert_eq!(who(&owner), "ortresd");
 }
 
@@ -381,7 +200,7 @@ async fn alone_with_dev_token(home: &Home, mode: &str, dev_url: Value) -> Arc<Au
     server["devAuthToken"] = json!(DEV_TOKEN);
     server["devAllowedOrigins"] = json!(["https://allowed.example"]);
     let database = home.folder.path().join("statev2.sqlite");
-    let owner = AuthOwner::new(false, Some(open));
+    let owner = AuthOwner::new(Some(open));
     let routes = owner.own_alone(&database, home.head, server).await;
     routes.unwrap().unwrap()
 }
@@ -445,11 +264,9 @@ async fn no_other_server_takes_the_reusable_token() {
 #[tokio::test]
 async fn a_server_without_node_opens_nothing_without_an_opener() {
     let home = home();
-    for asked_for in [false, true] {
-        let owner = AuthOwner::new(asked_for, None);
-        assert!(alone(&owner, &home).await.unwrap().is_none());
-        assert_eq!(home.files(), ["statev2.sqlite"]);
-    }
+    let owner = AuthOwner::new(None);
+    assert!(alone(&owner, &home).await.unwrap().is_none());
+    assert_eq!(home.files(), ["statev2.sqlite"]);
 }
 
 #[tokio::test]
@@ -459,7 +276,7 @@ async fn a_server_without_node_waits_for_a_command() {
     command
         .execute_batch("BEGIN; SELECT * FROM sqlite_schema;")
         .unwrap();
-    let owner = AuthOwner::new(false, Some(open));
+    let owner = AuthOwner::new(Some(open));
     let (opened, ()) = tokio::join!(alone(&owner, &home), async {
         tokio::time::sleep(LOCK_WAIT * 2).await;
         assert_eq!(who(&owner), "nobody");
@@ -473,14 +290,14 @@ async fn a_server_without_node_has_nobody_after_a_failure() {
     let home = home();
     let mut incomplete = home.server();
     incomplete["environmentId"] = Value::Null;
-    let owner = AuthOwner::new(false, Some(open));
+    let owner = AuthOwner::new(Some(open));
     let database = home.folder.path().join("statev2.sqlite");
     let opened = owner.own_alone(&database, home.head, incomplete).await;
     assert!(opened.is_err());
     assert_eq!(who(&owner), "nobody");
     assert!(alone(&owner, &home).await.is_err());
 
-    let other = AuthOwner::new(false, Some(failing));
+    let other = AuthOwner::new(Some(failing));
     drop(owner);
     assert_eq!(alone(&other, &home).await.err().unwrap(), "no key");
     assert_eq!(who(&other), "nobody");
@@ -497,82 +314,4 @@ fn leaves_every_other_path_to_node() {
     ] {
         assert!(matches!(answering(path), Answering::Node), "{path}");
     }
-}
-
-async fn ask(router: &Arc<Router>, tag: &str, payload: Value) -> Exit {
-    let mut session = Session::new(Arc::clone(router), Vec::new());
-    let request = json!({
-        "_tag": "Request",
-        "id": "1",
-        "tag": tag,
-        "payload": payload,
-        "headers": [],
-    });
-    assert_eq!(session.handle_value(&request), Vec::new());
-    match session.next().await {
-        FromServer::Exit { exit, .. } => exit,
-        _ => panic!("not an answer"),
-    }
-}
-
-fn is_refused(exit: &Exit) -> bool {
-    matches!(exit, Exit::Failure(_))
-}
-
-#[tokio::test]
-async fn node_asks_only_the_ortresd_that_owns_connect() {
-    let home = home();
-    let owner = Arc::new(AuthOwner::new(true, Some(open)));
-    let router = Arc::new(routes_of(Router::new(), &owner));
-    let origin = json!({ "localOrigin": "http://127.0.0.1:3773" });
-    let calls = [
-        ("internal.connect.start", origin),
-        ("internal.connect.inspectConnector", Value::Null),
-        ("internal.connect.stop", Value::Null),
-    ];
-    for (tag, payload) in calls.clone() {
-        assert!(is_refused(&ask(&router, tag, payload).await), "{tag}");
-    }
-    for tag in [
-        "internal.connect.tunnelConnected",
-        "internal.connect.catchUps",
-    ] {
-        assert!(is_refused(&ask(&router, tag, Value::Null).await), "{tag}");
-    }
-    owner.take_over(&home.request()).await.unwrap();
-    owner.begin(home.server()).await.unwrap();
-    let unreadable = ask(&router, "internal.connect.start", json!({})).await;
-    assert!(is_refused(&unreadable));
-    for (tag, payload) in calls {
-        let answer = ask(&router, tag, payload).await;
-        assert_eq!(answer, Exit::Success(Value::Null), "{tag}");
-    }
-}
-
-#[tokio::test]
-async fn node_asks_only_the_ortresd_that_owns_sign_in() {
-    let home = home();
-    let owner = Arc::new(AuthOwner::new(true, Some(open)));
-    let router = Arc::new(routes_of(Router::new(), &owner));
-    let count = "internal.auth.otherSessionRevocationCount";
-    assert!(is_refused(&ask(&router, count, Value::Null).await));
-
-    owner.take_over(&home.request()).await.unwrap();
-    assert!(is_refused(&ask(&router, count, Value::Null).await));
-    owner.begin(home.server()).await.unwrap();
-    let counted = ask(&router, count, Value::Null).await;
-    assert_eq!(counted, Exit::Success(json!(0)));
-    assert!(matches!(
-        ask(
-            &router,
-            "internal.auth.issueStartupPairingCredential",
-            Value::Null
-        )
-        .await,
-        Exit::Success(_)
-    ));
-    let revoke = "internal.auth.revokeMcpClientToken";
-    let unreadable = ask(&router, revoke, json!({ "token": ["s3cret"] })).await;
-    assert!(is_refused(&unreadable));
-    assert!(!format!("{unreadable:?}").contains("s3cret"));
 }

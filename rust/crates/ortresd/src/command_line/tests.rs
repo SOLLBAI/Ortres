@@ -562,7 +562,7 @@ fn takes_every_command_behind_its_option_or_as_t3() {
     assert!(commands.iter().any(|command| command.name == "start"));
     for command in commands {
         let bare = line(&[command.name, "--base-dir", "/home/other"]);
-        assert_eq!(taken(&bare, ORTRESD), None, "{}", command.name);
+        assert_eq!(taken(&bare, ORTRESD), Some(&bare[..]), "{}", command.name);
         assert_eq!(taken(&bare, T3), Some(&bare[..]), "{}", command.name);
         let mut behind = line(&["--without-node"]);
         behind.extend(bare.clone());
@@ -594,12 +594,7 @@ fn as_t3_it_takes_all_but_the_options_of_the_server_itself() {
     for args in [&[][..], &["--port", "80"], &["./app"], &["nothing-here"]] {
         assert_eq!(taken(&line(args), T3), Some(&line(args)[..]), "{args:?}");
     }
-    for args in [
-        &["--without-node"][..],
-        &["--without-node", "--port", "80"],
-        &["--node", "node", "serve"],
-        &["--node-entry", "bin.mjs"],
-    ] {
+    for args in [&["--without-node"][..], &["--without-node", "--port", "80"]] {
         assert_eq!(taken(&line(args), T3), None, "{args:?}");
     }
 }

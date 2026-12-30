@@ -10,7 +10,6 @@ use std::sync::Mutex;
 
 use axum::http::Request as HttpRequest;
 use futures::StreamExt as _;
-use ortres_protocol::message::Exit;
 use ortres_provider::server_mcp_provider_sessions;
 use pretty_assertions::assert_eq;
 use tempfile::TempDir;
@@ -31,9 +30,6 @@ const PLAIN: [(&str, &str); 3] = [
 const DEFERRED: (&str, &str) = (MCP_TOOL_EXPOSURE_HEADER, "deferred");
 
 const OPEN: &str = r#"{"jsonrpc":"2.0","id":"open","method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"scenario","version":"1.0.0"}}}"#;
-/// Node's name for the session it opens for one of this process.
-const IN_NODE: &str = "in-node";
-
 static RECORDED: LazyLock<HashMap<String, Value>> = LazyLock::new(|| {
     steps(include_str!(
         "../../../../fixtures/golden/mcp_endpoint/node.json"
@@ -84,15 +80,6 @@ fn names(step: &str) -> Vec<&'static str> {
     names.map(|name| name.as_str().unwrap()).collect()
 }
 
-/// Node's answer as it passes ortresd. The recorded text stands for the encoded one.
-fn node_response(answered: &Answered) -> Response<Body> {
-    let mut response = Response::builder().status(answered.status);
-    for (name, value) in &answered.headers {
-        response = response.header(name, value);
-    }
-    response.body(Body::from(answered.body.clone())).unwrap()
-}
-
 fn agent() -> Value {
     json!({
         "environmentId": "environment-1",
@@ -130,21 +117,12 @@ fn outside(access: &str) -> Value {
     })
 }
 
-/// A request that Node got.
-#[derive(Debug, Clone, PartialEq)]
-struct Got {
-    method: Method,
-    session: Option<String>,
-    body: String,
-}
-
 struct Door {
     endpoint: McpEndpoint,
     sign_in: Answering,
     folder: TempDir,
-    /// Node answers who a caller is once per permit, while there is one of these.
+    /// Who a caller is is answered once per permit, while there is one of these.
     held: Arc<Mutex<Option<Arc<Notify>>>>,
-    got: Arc<Mutex<Vec<Got>>>,
 }
 
 impl Door {
@@ -154,66 +132,33 @@ impl Door {
         std::fs::write(folder.path().join("themes/scenario-look.json"), THEME).unwrap();
         let node = Arc::<NodeCalls>::default();
         let held = Arc::<Mutex<Option<Arc<Notify>>>>::default();
-        let mut requests = node.subscribe();
-        let (answering, hold) = (Arc::clone(&node), Arc::clone(&held));
-        tokio::spawn(async move {
-            while let Some(Ok(asked)) = requests.next().await {
-                for request in asked {
-                    let asks_caller = request["tag"] == "mcpCaller";
-                    let held = hold.lock().unwrap().clone().filter(|_| asks_caller);
-                    let answering = Arc::clone(&answering);
-                    tokio::spawn(async move {
-                        if let Some(held) = held {
-                            held.notified().await;
-                        }
-                        let answer = match request["tag"].as_str().unwrap() {
-                            "mcpCaller" => {
-                                let sent = &request["payload"]["headers"]["authorization"];
-                                caller(sent.as_str())
-                            }
-                            "orchestrationSettings" => json!({ "defaultTheme": "scenario-look" }),
-                            other => panic!("{other}"),
-                        };
-                        let id = request["id"].as_u64().unwrap();
-                        answering.answer(id, Exit::Success(answer));
-                    });
+        let hold = Arc::clone(&held);
+        node.answer_here(Box::new(move |tag, payload| {
+            let (held, answer) = match tag {
+                "mcpCaller" => (
+                    hold.lock().unwrap().clone(),
+                    caller(payload["headers"]["authorization"].as_str()),
+                ),
+                "orchestrationSettings" => (None, json!({ "defaultTheme": "scenario-look" })),
+                other => panic!("{other}"),
+            };
+            Some(Box::pin(async move {
+                if let Some(held) = held {
+                    held.notified().await;
                 }
-            }
-        });
+                Ok(answer)
+            }))
+        }));
         let state_dir = folder.path().to_str().unwrap().to_owned();
         Self {
             endpoint: McpEndpoint::new(McpHost::new(&node, state_dir)),
             sign_in: Answering::Node,
             folder,
             held,
-            got: Arc::default(),
         }
     }
 
-    /// Of a server without Node.
-    fn alone() -> Self {
-        let door = Self::new();
-        door.endpoint
-            .host
-            .node
-            .answer_here(Box::new(|tag, payload| {
-                let answer = match tag {
-                    "mcpCaller" => caller(payload["headers"]["authorization"].as_str()),
-                    "orchestrationSettings" => json!({ "defaultTheme": "scenario-look" }),
-                    other => panic!("{other}"),
-                };
-                Some(Box::pin(std::future::ready(Ok(answer))))
-            }));
-        door
-    }
-
-    async fn serve(
-        &self,
-        method: Method,
-        headers: &[(&str, &str)],
-        body: &str,
-        forward: &Forward,
-    ) -> Response<Body> {
+    async fn serve(&self, method: Method, headers: &[(&str, &str)], body: &str) -> Response<Body> {
         let mut request = HttpRequest::builder().method(method).uri(PATH);
         let sent: BTreeMap<&str, &str> = headers.iter().copied().collect();
         for (name, value) in &sent {
@@ -225,55 +170,20 @@ impl Door {
         let request = request.body(Body::from(body.to_owned())).unwrap();
         let (parts, body) = request.into_parts();
         let peer = IpAddr::V4(Ipv4Addr::LOCALHOST);
-        let served = self
-            .endpoint
-            .serve(&self.sign_in, peer, parts, body, forward);
-        served.await
+        self.endpoint.serve(&self.sign_in, peer, parts, body).await
     }
 
-    /// What a client gets, and whether Node answered it with `node`.
-    async fn send(
-        &self,
-        method: Method,
-        headers: &[(&str, &str)],
-        body: &str,
-        node: &Answered,
-    ) -> (Answered, bool) {
-        let before = self.got.lock().unwrap().len();
-        let (got, node) = (Arc::clone(&self.got), node.clone());
-        let forward = move |parts: Parts, body: Body| -> BoxFuture<'static, Response<Body>> {
-            let (got, node) = (Arc::clone(&got), node.clone());
-            Box::pin(async move {
-                let body = to_bytes(body, usize::MAX).await.unwrap();
-                let body = String::from_utf8(body.to_vec()).unwrap();
-                let session = header(&parts.headers, SESSION_HEADER).map(str::to_owned);
-                let known = !caller(header(&parts.headers, "authorization")).is_null();
-                let opens = known && session.is_none() && body == OPEN;
-                got.lock().unwrap().push(Got {
-                    method: parts.method,
-                    session,
-                    body,
-                });
-                let mut opened = recorded("initialize");
-                opened
-                    .headers
-                    .insert(SESSION_HEADER.to_owned(), IN_NODE.to_owned());
-                node_response(if opens { &opened } else { &node })
-            })
-        };
-        let response = self.serve(method, headers, body, &forward).await;
-        let forwarded = {
-            let got = self.got.lock().unwrap();
-            got.iter().skip(before).any(|got| got.body == body)
-        };
-        (self.read(response, !forwarded).await, forwarded)
+    /// What a client gets.
+    async fn send(&self, method: Method, headers: &[(&str, &str)], body: &str) -> Answered {
+        let response = self.serve(method, headers, body).await;
+        self.read(response).await
     }
 
-    async fn read(&self, response: Response<Body>, encoded: bool) -> Answered {
+    async fn read(&self, response: Response<Body>) -> Answered {
         let (parts, body) = response.into_parts();
         let bytes = to_bytes(body, usize::MAX).await.unwrap();
         let mut text = String::new();
-        if encoded && parts.headers.contains_key("content-encoding") {
+        if parts.headers.contains_key("content-encoding") {
             let mut decoder = flate2::read::GzDecoder::new(&*bytes);
             decoder.read_to_string(&mut text).unwrap();
         } else {
@@ -303,8 +213,7 @@ impl Door {
     /// Opens a session as `bearer`, as Node did in the step.
     async fn open(&self, bearer: &'static str, step: &str) -> Client<'_> {
         let headers = [&PLAIN[..], &[("authorization", bearer)]].concat();
-        let (answer, forwarded) = self.send(Method::POST, &headers, OPEN, &unasked()).await;
-        assert!(!forwarded);
+        let answer = self.send(Method::POST, &headers, OPEN).await;
         let id = answer.headers[SESSION_HEADER].clone();
         assert_eq!(answer, opened(recorded(step), &id));
         Client {
@@ -357,61 +266,37 @@ struct Client<'a> {
 }
 
 impl Client<'_> {
-    async fn post(&self, more: &[(&str, &str)], body: &str, node: &Answered) -> (Answered, bool) {
+    async fn post(&self, more: &[(&str, &str)], body: &str) -> Answered {
         let own = [
             ("authorization", self.bearer),
             (SESSION_HEADER, self.id.as_str()),
             (VERSION_HEADER, PROTOCOL_VERSION),
         ];
         let headers = [&PLAIN[..], &own, more].concat();
-        self.door.send(Method::POST, &headers, body, node).await
+        self.door.send(Method::POST, &headers, body).await
     }
 
-    async fn end(&self, node: &Answered) -> (Answered, bool) {
+    async fn end(&self) -> Answered {
         let headers = [
             ("authorization", self.bearer),
             (SESSION_HEADER, self.id.as_str()),
         ];
-        self.door.send(Method::DELETE, &headers, "", node).await
+        self.door.send(Method::DELETE, &headers, "").await
     }
 
-    /// Asserts that ortresd answers as Node did in the step, without asking Node to.
+    /// Asserts that ortresd answers as Node did in the step.
     async fn answers(&self, step: &str, message: Value) {
-        let got = self.post(&[], &message.to_string(), &unasked()).await;
-        assert_eq!(got, (recorded(step), false), "{step}");
-    }
-
-    /// Asserts that Node answers.
-    async fn forwards(&self, step: &str, more: &[(&str, &str)], body: &str) {
-        let node = recorded(step);
-        let answer = self.post(more, body, &node).await;
-        assert_eq!(answer, (node, true), "{step}");
+        let got = self.post(&[], &message.to_string()).await;
+        assert_eq!(got, recorded(step), "{step}");
     }
 
     async fn list(&self, more: &[(&str, &str)]) -> Vec<String> {
         let message = request(json!(1), "tools/list", None);
-        let (answer, forwarded) = self.post(more, &message.to_string(), &unasked()).await;
-        assert!(!forwarded);
+        let answer = self.post(more, &message.to_string()).await;
         let listed: Value = serde_json::from_str(&answer.body).unwrap();
         let listed = listed["result"]["tools"].as_array().unwrap().clone();
         let name = |tool: Value| tool["name"].as_str().unwrap().to_owned();
         listed.into_iter().map(name).collect()
-    }
-}
-
-fn unasked() -> Answered {
-    Answered {
-        status: 599,
-        headers: BTreeMap::new(),
-        body: "Node was asked".to_owned(),
-    }
-}
-
-fn empty(status: u16) -> Answered {
-    Answered {
-        status,
-        headers: BTreeMap::new(),
-        body: String::new(),
     }
 }
 
@@ -433,7 +318,7 @@ fn search(id: Value, query: &str) -> Value {
 }
 
 #[tokio::test]
-async fn serves_a_client_that_signed_in_here_without_asking_node() {
+async fn serves_a_client_that_signed_in_here() {
     use crate::auth::environment_auth::IssueMcpClientSessionInput;
     use crate::auth::environment_auth::http_routes::tests::server;
     use crate::auth::pairing_grant_store::AuthMcpClientAccess;
@@ -457,8 +342,8 @@ async fn serves_a_client_that_signed_in_here_without_asking_node() {
         &[("host", "localhost"), ("authorization", bearer.as_str())],
     ]
     .concat();
-    let (opened, forwarded) = door.send(Method::POST, &headers, OPEN, &unasked()).await;
-    assert_eq!((opened.status, forwarded), (200, false));
+    let opened = door.send(Method::POST, &headers, OPEN).await;
+    assert_eq!(opened.status, 200);
 
     assert!(
         routes
@@ -467,8 +352,8 @@ async fn serves_a_client_that_signed_in_here_without_asking_node() {
             .await
             .unwrap()
     );
-    let (refused, forwarded) = door.send(Method::POST, &headers, OPEN, &unasked()).await;
-    assert_eq!((refused.status, forwarded), (401, false));
+    let refused = door.send(Method::POST, &headers, OPEN).await;
+    assert_eq!(refused.status, 401);
     assert!(refused.headers["www-authenticate"].contains("invalid_token"));
 }
 
@@ -491,7 +376,7 @@ async fn lists_and_finds_the_tools_node_does() {
     }
     let whole = json!({ "jsonrpc": "2.0", "id": "list", "result": { "tools": entries } });
     let message = request(json!("list"), "tools/list", None).to_string();
-    let (answer, _) = session.post(&[], &message, &unasked()).await;
+    let answer = session.post(&[], &message).await;
     assert_eq!(answer.body, format!("{whole}\n"));
     assert_eq!(answer.headers, recorded("theme.read").headers);
 
@@ -527,10 +412,6 @@ async fn lists_and_finds_the_tools_node_does() {
             .answers(&step("theme"), call(json!(2), "t3_theme_read", missing))
             .await;
         client.answers(&step("search"), search(json!(4), "x")).await;
-        let set = call(json!(3), "t3_theme_set", json!({ "themeId": "not-there" }));
-        client
-            .forwards(&step("themeSet"), &[], &set.to_string())
-            .await;
     }
 }
 
@@ -709,8 +590,8 @@ async fn speaks_the_protocol_as_node_does() {
         ),
     ] {
         let body = message.to_string();
-        let answer = session.post(&more, &body, &unasked()).await;
-        assert_eq!(answer, (answered(&PROTOCOL, step), false), "{step}");
+        let answer = session.post(&more, &body).await;
+        assert_eq!(answer, answered(&PROTOCOL, step), "{step}");
     }
 
     let agent = [&PLAIN[..], &[("authorization", "Bearer agent")]].concat();
@@ -764,13 +645,13 @@ async fn speaks_the_protocol_as_node_does() {
     ] {
         let headers = [&headers[..], &more].concat();
         let body = message.to_string();
-        let answer = door.send(method, &headers, &body, &unasked()).await;
-        assert_eq!(answer, (answered(&PROTOCOL, step), false), "{step}");
+        let answer = door.send(method, &headers, &body).await;
+        assert_eq!(answer, answered(&PROTOCOL, step), "{step}");
     }
 }
 
 #[tokio::test]
-async fn opens_the_sessions_node_would() {
+async fn opens_sessions_as_node_did() {
     let door = Door::new();
     let agent = [&PLAIN[..], &[("authorization", "Bearer agent")]].concat();
     let open = |params: Value| request(json!("open"), "initialize", Some(params)).to_string();
@@ -787,108 +668,20 @@ async fn opens_the_sessions_node_would() {
         "clientInfo": { "name": "scenario", "title": "Scenario", "version": "1", "icons": [] },
     });
     let sent = open(rich.clone());
-    let (answer, forwarded) = door.send(Method::POST, &agent, &sent, &unasked()).await;
-    assert!(!forwarded);
+    let answer = door.send(Method::POST, &agent, &sent).await;
     let id = answer.headers[SESSION_HEADER].clone();
     assert_eq!(answer, opened(answered(&PROTOCOL, "open.rich"), &id));
 
-    let changed = |path: &str, value: Value| {
-        let mut params = rich.clone();
-        *params.pointer_mut(path).unwrap() = value;
-        open(params)
-    };
-    for (step, body) in [
-        ("protocolVersion", changed("/protocolVersion", json!(1))),
-        ("capabilities", changed("/capabilities", json!([]))),
-        (
-            "roots",
-            changed("/capabilities/roots/listChanged", json!("yes")),
-        ),
-        (
-            "experimental",
-            changed("/capabilities/experimental", json!({ "a": 1 })),
-        ),
-        ("clientInfo", changed("/clientInfo/version", Value::Null)),
-        ("title", changed("/clientInfo/title", Value::Null)),
-        // Node opens this one, and keeps it.
-        (
-            "extensions",
-            changed("/clientInfo/name", json!("x".repeat(MAX_INITIALIZE_BYTES))),
-        ),
-    ] {
-        let node = answered(&PROTOCOL, &format!("open.odd.{step}"));
-        let answer = door.send(Method::POST, &agent, &body, &node).await;
-        assert_eq!(answer, (node, true), "{step}");
-    }
-
     let headers = [&PLAIN[..], &[("authorization", "Bearer instructed")]].concat();
-    let (answer, _) = door.send(Method::POST, &headers, OPEN, &unasked()).await;
+    let answer = door.send(Method::POST, &headers, OPEN).await;
     let answer: Value = serde_json::from_str(&answer.body).unwrap();
     let instructions = crate::mcp_tools::server_instructions(false, false).unwrap();
     assert_eq!(answer["result"]["instructions"], json!(instructions));
 }
 
 #[tokio::test]
-async fn hands_what_only_node_can_answer_to_one_session_there() {
+async fn a_call_that_no_tool_took_is_answered_in_words() {
     let door = Door::new();
-    let session = door.open("Bearer agent", "initialize").await;
-    let long = "x".repeat(501);
-    let list = request(json!(1), "tools/list", None).to_string();
-    let read = |id: u64, arguments: Value| call(json!(id), "t3_theme_read", arguments).to_string();
-    let bodies = [
-        (
-            "deferred.search.tooLong",
-            search(json!(4), &long).to_string(),
-        ),
-        ("theme.read.badId", read(10, json!({ "themeId": "No!" }))),
-        ("theme.read.badType", read(11, json!({ "themeId": 7 }))),
-        ("theme.read.arrayArguments", read(13, json!([]))),
-        (
-            "tool.noName",
-            request(json!(19), "tools/call", Some(json!({}))).to_string(),
-        ),
-        ("body.notJson", "{".to_owned()),
-        (
-            "body.floatId",
-            r#"{"jsonrpc":"2.0","id":1.50,"method":"ping"}"#.to_owned(),
-        ),
-    ];
-    let requests = bodies
-        .iter()
-        .map(|(step, body)| session.forwards(step, &[], body));
-    futures::future::join_all(requests).await;
-    for (step, headers) in [
-        ("header.otherVersion", [(VERSION_HEADER, "2026-07-28")]),
-        ("header.accept", [("content-length", "1048577")]),
-    ] {
-        session.forwards(step, &headers, &list).await;
-    }
-    {
-        let mut got = door.got.lock().unwrap();
-        let (opening, handed): (Vec<Got>, Vec<Got>) =
-            got.drain(..).partition(|got| got.session.is_none());
-        assert_eq!(opening.len(), 1);
-        assert_eq!(handed.len(), bodies.len() + 2);
-        assert!(
-            handed
-                .iter()
-                .all(|got| got.session.as_deref() == Some(IN_NODE))
-        );
-    }
-
-    let answer = session.end(&empty(204)).await;
-    assert_eq!(answer, (recorded("end"), true));
-    let ended = Got {
-        method: Method::DELETE,
-        session: Some(IN_NODE.to_owned()),
-        body: String::new(),
-    };
-    assert_eq!(*door.got.lock().unwrap(), [ended]);
-}
-
-#[tokio::test]
-async fn without_node_a_call_that_no_tool_took_is_answered_in_words() {
-    let door = Door::alone();
     let session = door.open("Bearer agent", "initialize").await;
     let read = |id: u64, arguments: Value| call(json!(id), "t3_theme_read", arguments);
     for (step, message) in [
@@ -907,8 +700,7 @@ async fn without_node_a_call_that_no_tool_took_is_answered_in_words() {
         session.answers(step, message).await;
     }
     let said = async |message: Value| -> Value {
-        let (answer, forwarded) = session.post(&[], &message.to_string(), &unasked()).await;
-        assert!(!forwarded, "{message}");
+        let answer = session.post(&[], &message.to_string()).await;
         assert_eq!(answer.status, 200, "{message}");
         serde_json::from_str(&answer.body).unwrap()
     };
@@ -934,97 +726,49 @@ async fn without_node_a_call_that_no_tool_took_is_answered_in_words() {
     let text = failed["result"]["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("Linked environments is off"), "{text}");
 
-    let (parse, _) = session.post(&[], "{", &unasked()).await;
+    let parse = session.post(&[], "{").await;
     assert!(parse.body.contains("Parse error"), "{parse:?}");
     let stranger = Client {
         door: &door,
         bearer: "Bearer agent",
         id: "unknown".to_owned(),
     };
-    let (gone, forwarded) = stranger.post(&[], "{}", &unasked()).await;
-    assert_eq!((gone.status, forwarded), (404, false));
+    assert_eq!(stranger.post(&[], "{}").await.status, 404);
 }
 
 #[tokio::test]
-async fn node_words_the_refusal_of_a_credential() {
+async fn a_refused_credential_neither_answers_nor_ends_the_session() {
     let door = Door::new();
     let session = door.open("Bearer agent", "initialize").await;
     let wrong = [("authorization", "Bearer not-a-token")];
     let list = request(json!(29), "tools/list", None).to_string();
     let read = call(json!(30), "t3_theme_read", json!({})).to_string();
-    let refused = recorded("credential.wrong.inSession");
     for body in [list.as_str(), &read, "[]", "{"] {
-        let (answer, _) = session.post(&wrong, body, &refused).await;
-        assert_eq!(answer, refused, "{body}");
+        let answer = session.post(&wrong, body).await;
+        assert_eq!(answer.status, 401, "{body}");
     }
     let stranger = Client {
         bearer: "Bearer not-a-token",
         id: session.id.clone(),
         door: &door,
     };
-    assert_eq!(stranger.end(&refused).await, (refused, true));
-    // Such a caller neither ended the session nor left one in Node.
+    assert_eq!(stranger.end().await.status, 401);
     session
         .answers("ping", request(json!(1), "ping", None))
         .await;
-    let known = door.endpoint.sessions.find(&session.id).unwrap();
-    assert!(!known.in_node.initialized());
 }
 
 #[tokio::test]
-async fn a_session_that_is_not_open_here_is_nodes() {
+async fn a_session_that_is_not_open_here_is_not_found() {
     let door = Door::new();
     let session = door.open("Bearer agent", "initialize").await;
-    assert_eq!(session.end(&unasked()).await, (recorded("end"), false));
+    assert_eq!(session.end().await, recorded("end"));
     let read = call(json!(41), "t3_theme_read", json!({})).to_string();
-    session.forwards("end.call", &[], &read).await;
-    let list = request(json!(40), "tools/list", None).to_string();
-    session.forwards("end.list", &[], &list).await;
-    let again = recorded("end.again");
-    assert_eq!(session.end(&again).await, (again, true));
-    let got = door.got.lock().unwrap();
-    assert!(
-        got.iter()
-            .all(|got| got.session.as_ref() == Some(&session.id))
-    );
+    assert_eq!(session.post(&[], &read).await.status, 404);
+    assert_eq!(session.end().await.status, 404);
 }
 
-#[tokio::test]
-async fn a_request_that_node_answers_can_be_stopped() {
-    let door = Door::new();
-    let session = door.open("Bearer agent", "initialize").await;
-    let known = door.endpoint.sessions.find(&session.id).unwrap();
-    known.in_node.set(IN_NODE.to_owned()).unwrap();
-    let never = |_: Parts, _: Body| -> BoxFuture<'static, Response<Body>> {
-        Box::pin(std::future::pending())
-    };
-    let own = [
-        &PLAIN[..],
-        &[
-            ("authorization", "Bearer agent"),
-            (SESSION_HEADER, session.id.as_str()),
-        ],
-    ]
-    .concat();
-    let read = request(json!(1), "resources/read", None).to_string();
-    let cancel = json!({
-        "jsonrpc": "2.0",
-        "method": "notifications/cancelled",
-        "params": { "requestId": 1 },
-    })
-    .to_string();
-    let node = recorded("cancel");
-    let (answer, cancelled) = tokio::join!(
-        door.serve(Method::POST, &own, &read, &never),
-        session.post(&[], &cancel, &node)
-    );
-    assert_eq!(cancelled, (node.clone(), false));
-    assert_eq!(door.read(answer, true).await, recorded("cancelled"));
-    // One that this process does not know can still run there.
-    assert_eq!(session.post(&[], &cancel, &node).await, (node, true));
-}
-
-/// Starts `t3_theme_read` as `id`, then sends `then` while Node still thinks about the caller.
+/// Starts `t3_theme_read` as `id`, then sends `then` while the caller is still being looked up.
 async fn meanwhile<T>(
     session: &Client<'_>,
     id: Value,
@@ -1033,15 +777,13 @@ async fn meanwhile<T>(
     let held = Arc::new(Notify::new());
     *session.door.held.lock().unwrap() = Some(Arc::clone(&held));
     let read = call(id, "t3_theme_read", json!({})).to_string();
-    let unasked = unasked();
-    let ((answer, forwarded), then) = tokio::join!(session.post(&[], &read, &unasked), async {
+    let (answer, then) = tokio::join!(session.post(&[], &read), async {
         tokio::task::yield_now().await;
         *session.door.held.lock().unwrap() = None;
         let then = then.await;
         held.notify_one();
         then
     });
-    assert!(!forwarded);
     (answer, then)
 }
 
@@ -1055,22 +797,17 @@ async fn a_cancelled_or_ended_request_answers_nothing() {
             .to_string()
     };
 
-    let node = unasked();
     let message = cancel(json!("wait"));
-    let cancelling = session.post(&[], &message, &node);
+    let cancelling = session.post(&[], &message);
     let (answer, cancelled) = meanwhile(&session, json!("wait"), cancelling).await;
-    assert_eq!(cancelled, (recorded("cancel"), false));
+    assert_eq!(cancelled, recorded("cancel"));
     assert_eq!(answer, recorded("cancelled"));
 
-    // Another request, and one Node did not take from this caller.
-    let refused = recorded("credential.wrong");
+    // Another request, and one of a caller that is refused.
     let wrong = [("authorization", "Bearer not-a-token")];
-    for (id, more, node) in [
-        (json!("1"), &wrong[..0], &node),
-        (json!(1), &wrong[..], &refused),
-    ] {
+    for (id, more) in [(json!("1"), &wrong[..0]), (json!(1), &wrong[..])] {
         let message = cancel(id);
-        let cancelling = session.post(more, &message, node);
+        let cancelling = session.post(more, &message);
         let (answer, _) = meanwhile(&session, json!(1), cancelling).await;
         assert!(
             answer
@@ -1079,20 +816,20 @@ async fn a_cancelled_or_ended_request_answers_nothing() {
         );
     }
 
-    // Also when Node does not say whose request that was.
+    // Also when nobody can say whose request that was.
     let unknown = Client {
         door: &door,
         bearer: "Bearer not-a-token",
         id: session.id.clone(),
     };
     let message = cancel(json!("wait"));
-    let cancelling = session.post(&[], &message, &node);
+    let cancelling = session.post(&[], &message);
     let (answer, _) = meanwhile(&unknown, json!("wait"), cancelling).await;
     assert_eq!(answer, recorded("cancelled"));
 
-    let ending = session.end(&node);
+    let ending = session.end();
     let (answer, ended) = meanwhile(&session, json!(1), ending).await;
-    assert_eq!(ended, (recorded("end.running"), false));
+    assert_eq!(ended, recorded("end.running"));
     assert_eq!(answer, recorded("ended.running"));
 }
 
@@ -1100,7 +837,6 @@ async fn a_cancelled_or_ended_request_answers_nothing() {
 async fn a_request_learns_that_the_list_changed_meanwhile() {
     let door = Door::new();
     let session = door.open("Bearer agent", "initialize").await;
-    let node = unasked();
     let find = search(json!(2), "restyle theme").to_string();
     let finding = async {
         // Its own caller is known at once.
@@ -1115,7 +851,7 @@ async fn a_request_learns_that_the_list_changed_meanwhile() {
     assert_eq!(changed, format!("data: {LIST_CHANGED}"));
     assert!(result.starts_with(r#"data: {"jsonrpc":"2.0","id":9,"result""#));
     assert_eq!(answer.headers["content-type"], "text/event-stream");
-    let (answer, _) = session.post(&[], &find, &node).await;
+    let answer = session.post(&[], &find).await;
     assert_eq!(answer, recorded("deferred.search"));
 }
 

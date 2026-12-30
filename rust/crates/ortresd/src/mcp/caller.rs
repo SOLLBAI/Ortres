@@ -16,7 +16,7 @@ use crate::auth::environment_auth::bootstrap_exchange_result::parse_bearer_token
 use crate::auth::environment_auth::http_routes::McpRefusal;
 use crate::auth::node_request::node_request;
 use crate::auth::owner::Answering;
-use crate::net::{SIDECAR_HEADER, upstream_headers};
+use crate::net::client_headers;
 use crate::node_calls::NodeCalls;
 use crate::proxy::status;
 
@@ -130,8 +130,7 @@ async fn refused(refusal: McpRefusal, asked: &HeaderMap) -> Response<Body> {
 
 /// The headers as Node reads them from a forwarded request: repeats are joined.
 fn forwarded(headers: &HeaderMap, peer: IpAddr) -> Option<Map<String, Value>> {
-    let mut headers = upstream_headers(headers, peer, "", false);
-    headers.remove(SIDECAR_HEADER);
+    let headers = client_headers(headers, peer, false);
     headers
         .keys()
         .map(|name| {
@@ -187,7 +186,6 @@ mod tests {
             ("accept", "application/json"),
             ("accept", "text/event-stream"),
             ("x-forwarded-for", "10.0.0.1"),
-            (SIDECAR_HEADER, "guess"),
         ] {
             headers.append(name, value.parse().unwrap());
         }

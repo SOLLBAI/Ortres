@@ -1,22 +1,21 @@
-//! Forwards every HTTP request that ortresd does not answer to the Node server
-//! unchanged, and hands WebSocket upgrades to `socket`.
+//! The routes of the public listeners. What no other route takes goes to the web app's router, and
+//! WebSocket upgrades to `socket`.
 
-use crate::assets::asset_route::Rest;
 use crate::assets::source_control_media;
 use crate::auth::owner::{self, Answering};
 use crate::http_without_node;
 use crate::mcp::http_server::{self, McpEndpoint};
-use crate::net::{is_hop_by_hop, upstream_headers};
+use crate::net::{client_headers, is_hop_by_hop};
 use crate::orchestrator_runtime::run;
 use crate::peer::link_thread_http;
+use crate::scheduled_tasks::webhook_route::{self, WebhookRoute};
 use crate::socket;
-use crate::without_node::inference_access;
+use crate::without_node::{inference_access, web_app};
 use axum::body::Body;
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{ConnectInfo, FromRequestParts, State};
 use axum::http::request::Parts;
 use axum::http::{Request, Response, StatusCode};
-use futures::future::BoxFuture;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
@@ -24,11 +23,24 @@ use std::sync::Arc;
 #[derive(Clone, Copy, Debug)]
 pub struct Peer(pub SocketAddr);
 
+/// What answers a request that no other route takes: a webhook, else the web app.
+pub struct Web {
+    pub app: Arc<web_app::WebApp>,
+    pub hooks: Arc<WebhookRoute>,
+}
+
+impl Web {
+    async fn answer(&self, request: Request<Body>) -> Response<Body> {
+        match webhook_route::find(request.method(), request.uri().path()) {
+            Some(found) => self.hooks.answer(found, request).await,
+            None => web_app::answer(State(Arc::clone(&self.app)), request).await,
+        }
+    }
+}
+
 pub struct AppState {
-    pub upstream_port: u16,
-    pub socket: socket::Behind,
-    pub secret: String,
-    pub http: reqwest::Client,
+    /// The web app, the webhooks and what else no other route takes.
+    pub web: Web,
     pub files: Arc<ortres_fs::metadata::MetadataHost>,
     pub db: Arc<crate::db::Store>,
     pub git: Arc<Option<String>>,
@@ -96,17 +108,13 @@ pub async fn handle(
         Answering::Nobody => return status(StatusCode::SERVICE_UNAVAILABLE),
         Answering::Ortresd(routes) => return routes.serve(parts, body, peer.ip()).await,
     }
-    let rest_of_assets = match state.socket {
-        socket::Behind::Node => Rest::Node,
-        socket::Behind::Nothing => {
-            let services = state.source_control.as_deref();
-            Rest::Here(services.map(source_control_media::of))
-        }
-    };
     if let Some(assets) = &state.assets
         && let Some(response) = crate::assets::asset_route::serve(
             assets,
-            rest_of_assets,
+            state
+                .source_control
+                .as_deref()
+                .map(source_control_media::of),
             &parts.method,
             parts.uri.path(),
             &parts.headers,
@@ -119,51 +127,54 @@ pub async fn handle(
         return response;
     }
     if parts.uri.path() == http_server::PATH && run::running().is_ok() {
-        let to_node = Arc::clone(&state);
-        let forward = move |parts: Parts, body: Body| -> BoxFuture<'static, Response<Body>> {
-            let state = Arc::clone(&to_node);
-            Box::pin(async move { forward(&state, peer.ip(), parts, body).await })
-        };
         let sign_in = owner::sign_in();
-        let served = state.mcp.serve(&sign_in, peer.ip(), parts, body, &forward);
-        return served.await;
+        return state.mcp.serve(&sign_in, peer.ip(), parts, body).await;
     }
-    if state.socket == socket::Behind::Nothing
-        && let Some(gateway) = inference_access::gateway_of(&parts)
-    {
+    if let Some(gateway) = inference_access::gateway_of(&parts) {
         return gateway.handle(&parts, body).await;
     }
-    if state.socket == socket::Behind::Nothing
-        && let Some(route) = http_without_node::Route::of(&parts.method, parts.uri.path())
-    {
+    if let Some(route) = http_without_node::Route::of(&parts.method, parts.uri.path()) {
         return route.serve(&state, peer.ip(), parts, body).await;
     }
-    forward(&state, peer.ip(), parts, body).await
+    web_app(&state, peer.ip(), parts, body, false).await
 }
 
-async fn forward(state: &AppState, peer: IpAddr, parts: Parts, body: Body) -> Response<Body> {
+/// Asks [`AppState::web`], with the path resolved and the headers that name the client set.
+pub async fn web_app(
+    state: &AppState,
+    peer: IpAddr,
+    parts: Parts,
+    body: Body,
+    websocket: bool,
+) -> Response<Body> {
     let path = parts.uri.path_and_query().map_or("/", |p| p.as_str());
-    let url = format!("http://127.0.0.1:{}{path}", state.upstream_port);
-    let headers = upstream_headers(&parts.headers, peer, &state.secret, false);
-    let upstream = state
-        .http
-        .request(parts.method, url)
-        .headers(headers)
-        .body(reqwest::Body::wrap_stream(body.into_data_stream()))
-        .send()
-        .await;
-    let Ok(upstream) = upstream else {
+    // As a URL resolves it: without `.` and `..` segments.
+    let Ok(url) = reqwest::Url::parse(&format!("http://127.0.0.1{path}")) else {
         return status(StatusCode::BAD_GATEWAY);
     };
-    let mut response = Response::builder().status(upstream.status());
-    for (name, value) in upstream.headers() {
-        if !is_hop_by_hop(name) {
-            response = response.header(name, value);
-        }
+    let target = match url.query() {
+        Some(query) => format!("{}?{query}", url.path()),
+        None => url.path().to_owned(),
+    };
+    let Ok(mut request) = Request::builder()
+        .method(parts.method)
+        .uri(target)
+        .body(body)
+    else {
+        return status(StatusCode::BAD_GATEWAY);
+    };
+    *request.headers_mut() = client_headers(&parts.headers, peer, websocket);
+    let (mut head, body) = state.web.answer(request).await.into_parts();
+    let hop_by_hop: Vec<_> = head
+        .headers
+        .keys()
+        .filter(|name| is_hop_by_hop(name))
+        .cloned()
+        .collect();
+    for name in hop_by_hop {
+        head.headers.remove(name);
     }
-    response
-        .body(Body::from_stream(upstream.bytes_stream()))
-        .unwrap_or_else(|_| status(StatusCode::BAD_GATEWAY))
+    Response::from_parts(head, body)
 }
 
 pub fn status(code: StatusCode) -> Response<Body> {

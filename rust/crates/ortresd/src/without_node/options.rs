@@ -20,9 +20,9 @@ use tracing::level_filters::LevelFilter;
 use super::{ARGUMENT, text};
 use crate::forge::source_control_github::server_git_hub_credentials::Redacted;
 use crate::forge::tailscale::tailscale::DEFAULT_TAILSCALE_SERVE_PORT;
+use crate::listen::TlsFiles;
 use crate::net::resolve_local_origin;
 use crate::resource_monitor::desktop_host_channel::host_descriptor::open_desktop_host;
-use crate::sidecar::TlsFiles;
 
 /// `DEFAULT_PORT` of config.ts.
 pub const DEFAULT_PORT: u16 = 3773;

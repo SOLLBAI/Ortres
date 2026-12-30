@@ -1,8 +1,5 @@
-//! `/mcp` while this process runs the threads. Who opened a session owns it (`sessions`): one that
-//! was opened here is refused, cancelled and ended here, and what this process cannot answer goes
-//! on in a session of its own in Node. A session it does not know is Node's, or nobody's. Node
-//! checks the credential of every request and words that refusal, except of a client's while
-//! ortresd owns sign-in (`caller`). Without Node, `without_node` words what it would have answered.
+//! `/mcp` while this process runs the threads. Who opened a session owns it (`sessions`): it is
+//! refused, cancelled and ended here. `without_node` words what no tool and no session takes.
 
 use std::borrow::Cow;
 use std::net::IpAddr;
@@ -12,9 +9,8 @@ use std::time::Duration;
 
 use axum::body::{Body, Bytes, to_bytes};
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, HeaderValue, Method, Request, Response, StatusCode, Uri};
+use axum::http::{HeaderMap, HeaderValue, Method, Response, StatusCode};
 use futures::FutureExt as _;
-use futures::future::BoxFuture;
 use ortres_orchestration::thread_management_service::ThreadManagement;
 use ortres_provider::provider_acp::server_adapter::compact_tool_output::compact_t3_mcp_tool_output;
 use ortres_provider::server_mcp_provider_sessions::McpProviderSessions;
@@ -48,20 +44,13 @@ pub const PATH: &str = "/mcp";
 /// Where an agent on this machine reaches [`PATH`] of this process, once it listens.
 pub static LOCAL_ENDPOINT: OnceLock<String> = OnceLock::new();
 
-/// Has Node answer a request.
-pub type Forward = dyn Fn(Parts, Body) -> BoxFuture<'static, Response<Body>> + Send + Sync;
-
 const SESSION_HEADER: &str = "mcp-session-id";
-/// The client's name for the session of a request that Node gets, whose own the client never sees.
-const CLIENT_SESSION_HEADER: &str = "x-ortresd-mcp-session";
 /// Node's `requestTimeout`.
 pub(super) const BODY_TIMEOUT: Duration = Duration::from_secs(300);
-/// The request that opens a session is kept with it. Node opens one that says more.
+/// A longer request opens no session.
 const MAX_INITIALIZE_BYTES: usize = 16 * 1024;
 const LIST_CHANGED: &str =
     r#"{"jsonrpc":"2.0","method":"notifications/tools/list_changed","params":{}}"#;
-/// Node reports a refused argument of these in a result of their own.
-const IMAGE_TOOLS: [&str; 3] = ["device_screenshot", "html_preview", "preview_snapshot"];
 const MAX_NAMED_ARGUMENTS: usize = 5;
 const MAX_ARGUMENT_NAME_UNITS: usize = 64;
 
@@ -250,54 +239,8 @@ fn refuse(code: StatusCode, scope: &McpInvocationScope) -> Response<Body> {
     linked(status(code), link_expires_at(scope))
 }
 
-/// Opens a session in Node as the client did here, with the credential of the request at hand.
-/// Fails with Node's answer, which also refuses that request.
-async fn open_in_node(
-    session: &Session,
-    parts: &Parts,
-    forward: &Forward,
-) -> Result<String, Box<Response<Body>>> {
-    let (mut opening, ()) = Request::new(()).into_parts();
-    opening.method = Method::POST;
-    opening.uri = Uri::from_static(PATH);
-    opening.headers = parts.headers.clone();
-    for name in [
-        SESSION_HEADER,
-        VERSION_HEADER,
-        "accept-encoding",
-        "content-encoding",
-        "expect",
-        "mcp-method",
-        "mcp-name",
-        "transfer-encoding",
-    ] {
-        opening.headers.remove(name);
-    }
-    let length = session.initialize.len().to_string();
-    for (name, value) in [
-        ("content-type", "application/json"),
-        ("accept", "application/json, text/event-stream"),
-        ("content-length", length.as_str()),
-    ] {
-        set(&mut opening.headers, name, value);
-    }
-    let response = forward(opening, Body::from(session.initialize.clone())).await;
-    match header(response.headers(), SESSION_HEADER).map(str::to_owned) {
-        Some(opened) => {
-            // Read to its end, so that the connection can serve again.
-            let _ = to_bytes(response.into_body(), MAX_BODY_BYTES).await;
-            Ok(opened)
-        }
-        None => Err(Box::new(response)),
-    }
-}
-
-/// Marks a request to a server without Node, which has no session there.
-#[derive(Clone)]
-struct Alone;
-
-/// In place of [`Forward`] without Node.
-async fn refuse_alone(parts: Parts, body: Body) -> Response<Body> {
+/// What a request gets that no session here takes.
+async fn without_session(parts: Parts, body: Body) -> Response<Body> {
     if parts.method != Method::POST {
         return status(StatusCode::METHOD_NOT_ALLOWED);
     }
@@ -342,31 +285,6 @@ pub(super) fn accept_refuses(accept: &str) -> bool {
     !(json && events)
 }
 
-/// Has Node answer a request, in the session it keeps for this one.
-async fn to_node(
-    session: Option<&Session>,
-    mut parts: Parts,
-    body: Body,
-    forward: &Forward,
-) -> Response<Body> {
-    if let Some(session) = session
-        && parts.extensions.get::<Alone>().is_none()
-    {
-        let opening = || open_in_node(session, &parts, forward);
-        let opened = session.in_node.get_or_try_init(opening).await;
-        match opened {
-            Ok(in_node) => name_session(&mut parts.headers, session, in_node),
-            Err(refusal) => return *refusal,
-        }
-    }
-    forward(parts, body).await
-}
-
-fn name_session(headers: &mut HeaderMap, session: &Session, in_node: &str) {
-    set(headers, SESSION_HEADER, in_node);
-    set(headers, CLIENT_SESSION_HEADER, &session.id);
-}
-
 impl McpEndpoint {
     pub fn new(host: McpHost) -> Self {
         Self {
@@ -383,14 +301,7 @@ impl McpEndpoint {
         peer: IpAddr,
         mut parts: Parts,
         body: Body,
-        forward: &Forward,
     ) -> Response<Body> {
-        let is_alone = self.host.node.answers_here();
-        let refuse_alone = |parts: Parts, body: Body| refuse_alone(parts, body).boxed();
-        let forward: &Forward = if is_alone { &refuse_alone } else { forward };
-        if is_alone {
-            parts.extensions.insert(Alone);
-        }
         let known = [
             Method::GET,
             Method::PUT,
@@ -400,7 +311,7 @@ impl McpEndpoint {
             Method::DELETE,
         ];
         if !known.contains(&parts.method) {
-            return forward(parts, body).await;
+            return without_session(parts, body).await;
         }
         // Before the credential, as Node does.
         if parts.headers.contains_key("origin") {
@@ -417,7 +328,7 @@ impl McpEndpoint {
         let caller = &caller;
         if parts.method != Method::POST && parts.method != Method::DELETE {
             let Some(scope) = self.scope(caller, &parts).await else {
-                return forward(parts, body).await;
+                return without_session(parts, body).await;
             };
             let mut response = refuse(StatusCode::METHOD_NOT_ALLOWED, &scope);
             set(response.headers_mut(), "allow", "POST, DELETE");
@@ -425,8 +336,7 @@ impl McpEndpoint {
         }
         // Before the session, whose header this revision ignores.
         let mut body = body;
-        if is_alone
-            && parts.method == Method::POST
+        if parts.method == Method::POST
             && let Some(scope) = self.scope(caller, &parts).await
             && stateless::takes(&parts.headers, &scope)
         {
@@ -437,9 +347,6 @@ impl McpEndpoint {
         }
         let session = header(&parts.headers, SESSION_HEADER).and_then(|id| self.sessions.find(id));
         if session.is_none() && parts.headers.contains_key(SESSION_HEADER) {
-            if !is_alone {
-                return forward(parts, body).await;
-            }
             if parts.method == Method::POST
                 && let Ok(body) = to_bytes(body, MAX_BODY_BYTES).await
                 && let Ok(Value::Array(batch)) = serde_json::from_slice::<Value>(&body)
@@ -450,13 +357,13 @@ impl McpEndpoint {
             return status(StatusCode::NOT_FOUND);
         }
         if parts.method == Method::DELETE {
-            return self.end(caller, session, parts, body, forward).await;
+            return self.end(caller, session, parts, body).await;
         }
         match judge(&parts.headers) {
-            Judged::Unusual => to_node(session.as_deref(), parts, body, forward).await,
+            Judged::Unusual => without_session(parts, body).await,
             Judged::Refused(code) => match self.scope(caller, &parts).await {
                 Some(scope) => refuse(code, &scope),
-                None => to_node(session.as_deref(), parts, body, forward).await,
+                None => without_session(parts, body).await,
             },
             Judged::Plain => {
                 let body = match timeout(BODY_TIMEOUT, to_bytes(body, MAX_BODY_BYTES)).await {
@@ -464,7 +371,7 @@ impl McpEndpoint {
                     Ok(Err(_)) => return status(StatusCode::BAD_REQUEST),
                     Err(_) => return status(StatusCode::REQUEST_TIMEOUT),
                 };
-                self.message(caller, session, parts, body, forward).await
+                self.message(caller, session, parts, body).await
             }
         }
     }
@@ -477,12 +384,11 @@ impl McpEndpoint {
         &self,
         caller: &Caller,
         session: Option<Arc<Session>>,
-        mut parts: Parts,
+        parts: Parts,
         body: Body,
-        forward: &Forward,
     ) -> Response<Body> {
         let Some(scope) = self.scope(caller, &parts).await else {
-            return forward(parts, body).await;
+            return without_session(parts, body).await;
         };
         let agreed = !parts.headers.contains_key(VERSION_HEADER)
             || header(&parts.headers, VERSION_HEADER) == Some(PROTOCOL_VERSION);
@@ -491,10 +397,6 @@ impl McpEndpoint {
         };
         if !self.sessions.end(&session.id) {
             return refuse(StatusCode::NOT_FOUND, &scope);
-        }
-        if let Some(in_node) = session.in_node.get() {
-            name_session(&mut parts.headers, &session, in_node);
-            forward(parts, body).await;
         }
         refuse(StatusCode::NO_CONTENT, &scope)
     }
@@ -505,20 +407,19 @@ impl McpEndpoint {
         session: Option<Arc<Session>>,
         parts: Parts,
         body: Bytes,
-        forward: &Forward,
     ) -> Response<Body> {
         let own = session.as_deref();
         // Also one that only this parser does not take.
         let Ok(message) = serde_json::from_slice::<Value>(&body) else {
-            return to_node(own, parts, Body::from(body), forward).await;
+            return without_session(parts, Body::from(body)).await;
         };
         let version = header(&parts.headers, VERSION_HEADER);
         match admit(version, own.is_some(), &message) {
             Admission::Accepted => {}
-            Admission::Node => return to_node(own, parts, Body::from(body), forward).await,
+            Admission::Node => return without_session(parts, Body::from(body)).await,
             Admission::Refused(refusal) => {
                 let Some(scope) = self.scope(caller, &parts).await else {
-                    return to_node(own, parts, Body::from(body), forward).await;
+                    return without_session(parts, Body::from(body)).await;
                 };
                 let Some(text) = refusal.body else {
                     return refuse(refusal.status, &scope);
@@ -535,34 +436,21 @@ impl McpEndpoint {
                     asked: Some(Asked::Open),
                 },
                 None,
-            ) if body.len() <= MAX_INITIALIZE_BYTES => {
-                self.open(caller, &id, parts, body, forward).await
-            }
+            ) if body.len() <= MAX_INITIALIZE_BYTES => self.open(caller, &id, parts, body).await,
             (Message::Request { id, asked }, Some(own)) => {
-                self.request(caller, own, (id, asked), parts, body, forward)
-                    .await
+                self.request(caller, own, (id, asked), parts, body).await
             }
             (
                 message @ (Message::Cancelled(_) | Message::Notification | Message::Response),
                 Some(own),
-            ) => {
-                self.notified(caller, own, message, parts, body, forward)
-                    .await
-            }
-            _ => to_node(own, parts, Body::from(body), forward).await,
+            ) => self.notified(caller, own, message, parts, body).await,
+            _ => without_session(parts, Body::from(body)).await,
         }
     }
 
-    async fn open(
-        &self,
-        caller: &Caller,
-        id: &str,
-        parts: Parts,
-        body: Bytes,
-        forward: &Forward,
-    ) -> Response<Body> {
+    async fn open(&self, caller: &Caller, id: &str, parts: Parts, body: Bytes) -> Response<Body> {
         let Some(scope) = self.scope(caller, &parts).await else {
-            return forward(parts, Body::from(body)).await;
+            return without_session(parts, Body::from(body)).await;
         };
         let result = json!({
             "protocolVersion": PROTOCOL_VERSION,
@@ -575,7 +463,7 @@ impl McpEndpoint {
             .unwrap_or_else(|| text.into_bytes());
         let encoding = header(&parts.headers, "accept-encoding");
         let mut response = write(StatusCode::OK, text, false, encoding).await;
-        let session = self.sessions.open(body);
+        let session = self.sessions.open();
         set(response.headers_mut(), SESSION_HEADER, &session.id);
         set(response.headers_mut(), VERSION_HEADER, PROTOCOL_VERSION);
         linked(response, link_expires_at(&scope))
@@ -589,17 +477,12 @@ impl McpEndpoint {
         message: Message,
         parts: Parts,
         body: Bytes,
-        forward: &Forward,
     ) -> Response<Body> {
         let Some(scope) = self.scope(caller, &parts).await else {
-            return to_node(Some(session), parts, Body::from(body), forward).await;
+            return without_session(parts, Body::from(body)).await;
         };
-        // One that is not running here can be a long one, which Node got unread.
-        if let Message::Cancelled(request) = &message
-            && !self.sessions.cancel(&session.id, request)
-            && session.in_node.initialized()
-        {
-            return to_node(Some(session), parts, Body::from(body), forward).await;
+        if let Message::Cancelled(request) = &message {
+            self.sessions.cancel(&session.id, request);
         }
         let mut response = write(StatusCode::ACCEPTED, Vec::new(), false, None).await;
         if message != Message::Response {
@@ -615,15 +498,10 @@ impl McpEndpoint {
         (id, asked): (String, Option<Asked>),
         parts: Parts,
         body: Bytes,
-        forward: &Forward,
     ) -> Response<Body> {
         let Some(mut running) = self.sessions.start(&session.id, &id) else {
-            // It ended meanwhile, so Node knows it as little.
-            return if self.host.node.answers_here() {
-                status(StatusCode::NOT_FOUND)
-            } else {
-                forward(parts, Body::from(body)).await
-            };
+            // It ended meanwhile.
+            return status(StatusCode::NOT_FOUND);
         };
         let encoding = header(&parts.headers, "accept-encoding").map(str::to_owned);
         let changes = self.host.list_changes();
@@ -633,28 +511,15 @@ impl McpEndpoint {
                 Some(asked) => self.answer(caller, &parts, asked, &expires_at).await,
                 None => None,
             };
-            match said {
-                Some(said) => Ok(said),
-                None if self.host.node.answers_here() => {
-                    Ok(match without_node::request_answer(&body) {
-                        Ok(result) => Said::Result(result.to_owned()),
-                        Err((code, message)) => Said::Error { code, message },
-                    })
-                }
-                None => {
-                    let response = to_node(Some(session), parts, Body::from(body), forward);
-                    Err(Box::new(response.await))
-                }
-            }
+            said.unwrap_or_else(|| match without_node::request_answer(&body) {
+                Ok(result) => Said::Result(result.to_owned()),
+                Err((code, message)) => Said::Error { code, message },
+            })
         };
-        // Node also stops what it runs for a request that is dropped.
         let said = tokio::select! {
             biased;
             stopped = running.stopped() => Err(stopped),
-            worked = work => match worked {
-                Ok(said) => Ok(said),
-                Err(response) => return *response,
-            },
+            said = work => Ok(said),
         };
         let answer = Answer {
             id,
@@ -746,10 +611,7 @@ impl McpEndpoint {
         let captured = capture.zip(input);
         let names: Vec<String> = arguments.keys().cloned().collect();
         let handler = tool_table::handler(name);
-        // Kept only where nobody else answers what the tool leaves to Node.
-        let is_alone = self.host.node.answers_here();
-        if is_alone
-            && let Some(threads) = &threads
+        if let Some(threads) = &threads
             && let Some(target) = linked_call::target(name, scope, &arguments)
         {
             let threads = threads.runtime.threads.management();
@@ -771,46 +633,41 @@ impl McpEndpoint {
                 }
             });
         }
-        let mut unanswered = is_alone.then(|| arguments.clone());
+        let mut unanswered = arguments.clone();
         let mut result = match handler {
             Some(handler) => self.run(scope, name, handler, arguments).await,
             None => None,
         };
-        let schema = (is_alone && result.is_none()).then(|| without_node::input_schema(tool));
+        let schema = result.is_none().then(|| without_node::input_schema(tool));
         let schema = schema.flatten();
-        if let (Some(handler), Some(schema), Some(arguments)) = (handler, &schema, &mut unanswered)
-            && let Some(decoded) = without_node::as_decoded(schema, arguments)
+        if let (Some(handler), Some(schema)) = (handler, &schema)
+            && let Some(decoded) = without_node::as_decoded(schema, &unanswered)
         {
-            *arguments = decoded.clone();
+            unanswered = decoded.clone();
             result = self.run(scope, name, handler, decoded).await;
         }
         if let Some(result) = result {
             if let Some((capture, input)) = captured {
                 capture.record(name, &input, &result);
             }
-            // The tool ran, so Node must not run it again.
             let result = stringify(&result).unwrap_or_else(|_| DEFECT_RESULT.to_string());
             return Some(Said::Result(result));
         }
         let unknown = unknown_arguments(tool, &names);
-        let of_preview = unanswered.as_ref();
-        let of_preview = of_preview.and_then(|arguments| preview_input::refusal(name, arguments));
-        let refusal = match &unanswered {
-            None => Some(unknown.filter(|_| !IMAGE_TOOLS.contains(&name))?),
-            Some(arguments) => unknown.or_else(|| {
-                let wrong = without_node::invalid_argument(schema.as_ref()?, arguments);
-                let wrong = wrong.or_else(|| match &of_preview {
-                    Some(preview_input::Refusal::Arguments(wrong)) => Some(wrong.clone()),
-                    _ => None,
-                })?;
-                Some(format!("Invalid parameters for tool '{name}': {wrong}"))
-            }),
-        };
+        let of_preview = preview_input::refusal(name, &unanswered);
+        let refusal = unknown.or_else(|| {
+            let wrong = without_node::invalid_argument(schema.as_ref()?, &unanswered);
+            let wrong = wrong.or_else(|| match &of_preview {
+                Some(preview_input::Refusal::Arguments(wrong)) => Some(wrong.clone()),
+                _ => None,
+            })?;
+            Some(format!("Invalid parameters for tool '{name}': {wrong}"))
+        });
         if let Some((capture, input)) = captured {
             capture.keep(name, &input, &json!({ "isError": true }));
         }
-        let outcome = match (refusal, unanswered) {
-            (Some(message), _) => match without_node::image_refusal(name, &message) {
+        let outcome = match refusal {
+            Some(message) => match without_node::image_refusal(name, &message) {
                 Some(outcome) => outcome,
                 None => {
                     return Some(Said::Error {
@@ -819,11 +676,11 @@ impl McpEndpoint {
                     });
                 }
             },
-            (None, unanswered) => match of_preview {
+            None => match of_preview {
                 Some(preview_input::Refusal::Action(wrong)) => ToolOutcome::ErrorText(wrong),
                 _ => {
                     tracing::warn!(tool = name, "nothing here can answer an MCP tool call");
-                    without_node::not_here(scope, name, &unanswered?)
+                    without_node::not_here(scope, name, &unanswered)
                 }
             },
         };
