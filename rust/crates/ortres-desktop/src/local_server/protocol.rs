@@ -41,6 +41,9 @@ pub struct Start {
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "event")]
 pub enum Event {
+    Progress {
+        message: String,
+    },
     Ready {
         address: String,
     },

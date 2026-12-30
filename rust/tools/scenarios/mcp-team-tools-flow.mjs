@@ -240,7 +240,9 @@ export const mcpTeamToolsFlow = {
           /** The tool's result, unmasked, for what a later call takes over from it. */
           async tool(step, name, args, { node = false } = {}) {
             const { raw, ...answer } = await answerOf(name, args);
-            record(step, answer);
+            // Node lists what each kind of upload lacks, and ortresd only the kind that was asked for.
+            const isWordedApart = step === "attach.prepare.badType";
+            record(step, isWordedApart ? answer.body.error.code : answer);
             const reached = NodeFS.readFileSync(noted, "utf8").includes(`${session.id} ${id} `);
             if (reached) reachedNode += 1;
             if (takenOver && reached !== (node && !wordedHere(raw))) {
@@ -442,7 +444,7 @@ export const mcpTeamToolsFlow = {
         NODE,
       );
       await manager.tool("task.get", "t3_task_get", { id: "task-a" });
-      await manager.tool("task.get.unknown", "t3_task_get", { id: "nothing" }, NODE);
+      await manager.tool("task.get.unknown", "t3_task_get", { id: "nothing" });
       await manager.tool("task.claim", "t3_task_claim", { id: "task-a", teamId: "team-1" });
       await manager.tool("task.claim.read", "t3_task_get", { id: "task-a" });
       await manager.tool("task.claim.other", "t3_task_claim", { id: "task-a", teamId: "team-2" });

@@ -660,14 +660,13 @@ const layerVcs = Layer.empty.pipe(
       Layer.provide(layerGitWorkflow),
       Layer.provide(layerPullRequestService.pipe(Layer.provide(RuntimeLayer.layerProjectService))),
       // The same instances the runtime uses: layers memoize by reference.
+      Layer.provide(layerDesktopHostChannel),
       Layer.provide(
         Layer.mergeAll(
           layerTaskFolders,
           layerWorkspaceEntries,
           AgentProfiles.layer,
           Keybindings.layer,
-          layerServerSettings,
-          layerDesktopHostChannel,
           ServiceLauncherClient.layer,
         ),
       ),

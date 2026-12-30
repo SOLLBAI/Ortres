@@ -271,7 +271,6 @@ it.effect("pullRequestStatus completes ortresd's details through GitManager", ()
     };
     const calls: Array<unknown> = [];
     const handlers = yield* OrtresdNodeRequests.makeHandlers.pipe(
-      Effect.provide(Path.layer),
       Effect.provide(
         layerHandlerServices({
           git: {
@@ -333,6 +332,7 @@ const layerHandlerServices = (options: {
   readonly fetchInterval?: Duration.Duration;
 }) =>
   Layer.mergeAll(
+    Path.layer,
     Layer.mock(GitManager)({ invalidateStatus: () => Effect.void, ...options.git }),
     Layer.mock(GitVcsDriver.GitVcsDriver)({ ...options.driver }),
     Layer.mock(GitWorkflowService.GitWorkflowService)({ ...options.workflow }),
@@ -357,7 +357,6 @@ it.effect("statusPolicy and fetchForStatus answer from this server's settings an
   Effect.gen(function* () {
     const fetched: Array<unknown> = [];
     const handlers = yield* OrtresdNodeRequests.makeHandlers.pipe(
-      Effect.provide(Path.layer),
       Effect.provide(
         layerHandlerServices({
           fetchInterval: Duration.seconds(5),
@@ -399,7 +398,6 @@ it.effect(
       let failPull = false;
       let invalidated = 0;
       const handlers = yield* OrtresdNodeRequests.makeHandlers.pipe(
-        Effect.provide(Path.layer),
         Effect.provide(
           layerHandlerServices({
             autoPull: (cwd) => cwd === "/enabled",
@@ -555,7 +553,6 @@ it.effect("file leases hold the library permit, the agent profile folder and the
           Effect.ensuring(Effect.sync(() => void log.push("free"))),
         );
     const handlers = yield* OrtresdNodeRequests.makeHandlers.pipe(
-      Effect.provide(Path.layer),
       Effect.provide(
         layerHandlerServices({
           agentProfiles: { withFolderLock: record(folder) },

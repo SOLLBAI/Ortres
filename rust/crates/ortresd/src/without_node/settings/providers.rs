@@ -47,6 +47,6 @@ impl ServerSettingsService for SettingsService {
     }
 
     fn managed_policy(&self) -> Option<Value> {
-        None
+        self.managed_policy_summary()
     }
 }

@@ -103,7 +103,7 @@ export class AgentProfileService extends Context.Service<
     /** The profile a new thread may start as, or a clear refusal. */
     readonly requireLaunchable: (
       id: AgentProfileId,
-    ) => Effect.Effect<StoredAgentProfile, AgentProfileNotLaunchableError>;
+    ) => Effect.Effect<StoredAgentProfile, AgentProfileError | AgentProfileNotLaunchableError>;
     readonly create: (
       input: AgentProfileCreateInput,
     ) => Effect.Effect<StoredAgentProfile, AgentProfileError>;

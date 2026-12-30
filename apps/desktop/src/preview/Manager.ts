@@ -4177,11 +4177,10 @@ export const make = Effect.gen(function* PreviewManagerMake() {
           Effect.mapError((cause) => new PreviewOperationError({ operation: "clearCache", cause })),
         );
     }),
-    clearCacheWithoutGuests: Effect.fn("PreviewManager.clearCacheWithoutGuests")(function* () {
-      yield* browserSession.clearCacheWithoutGuests.pipe(
-        Effect.mapError((cause) => new PreviewOperationError({ operation: "clearCache", cause })),
-      );
-    })(),
+    clearCacheWithoutGuests: browserSession.clearCacheWithoutGuests.pipe(
+      Effect.mapError((cause) => new PreviewOperationError({ operation: "clearCache", cause })),
+      Effect.withSpan("PreviewManager.clearCacheWithoutGuests"),
+    ),
     getBrowserPartition: Effect.fn("PreviewManager.getBrowserPartition")(
       function* (scope, persistent, namespace) {
         return yield* browserSession

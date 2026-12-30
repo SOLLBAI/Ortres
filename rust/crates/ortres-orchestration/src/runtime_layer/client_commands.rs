@@ -1183,8 +1183,7 @@ mod tests {
                 "notification.delivery.accept",
                 json!({ "messageId": "m" }),
             ),
-            on(
-                "a",
+            of_parent(
                 "delegated_task.request",
                 json!({
                     "createdBy": "agent", "creationSource": "mcp",
@@ -1194,23 +1193,19 @@ mod tests {
                     "runtimeMode": "full-access", "interactionMode": "default",
                 }),
             ),
-            on(
-                "a",
+            of_parent(
                 "delegated_task.wake-policy",
                 json!({ "parentThreadId": "p", "taskId": "t", "completionWake": "always" }),
             ),
-            on(
-                "a",
+            of_parent(
                 "delegated_task.completion-delivery.acknowledge",
                 json!({ "parentThreadId": "p", "taskId": "t", "observedByRunId": "r" }),
             ),
-            on(
-                "a",
+            of_parent(
                 "delegated_task.completion-delivery.dispose",
                 json!({ "parentThreadId": "p", "taskId": "t" }),
             ),
-            on(
-                "a",
+            of_parent(
                 "thread.created.record",
                 json!({
                     "parentThreadId": "p", "parentRunId": "r", "parentNodeId": "n",
@@ -1220,6 +1215,13 @@ mod tests {
         ] {
             assert!(is_client_command(&command), "{command}");
         }
+    }
+
+    /// A command that names its parent thread and no `threadId`.
+    fn of_parent(kind: &str, fields: Value) -> Value {
+        let mut command = on("a", kind, fields);
+        command.as_object_mut().unwrap().remove("threadId");
+        command
     }
 
     fn launch(fields: Value) -> Value {

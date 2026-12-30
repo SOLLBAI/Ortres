@@ -141,7 +141,7 @@ export const mcpEnvironmentToolsFlow = {
       record("theme.set.stored", withoutTimes(stored(...chosen)));
       await tool("theme.set.unknown", SET, { themeId: "not-there" });
       await tool("theme.set.nothing", SET, {});
-      await tool("theme.set.noId", SET, { theme: THEME }, NODE);
+      await tool("theme.set.noId", SET, { theme: THEME });
       const unreadable = { themeId: "mine", theme: { ...THEME, canvas: "red" } };
       await tool("theme.set.unreadable", SET, unreadable, NODE);
 

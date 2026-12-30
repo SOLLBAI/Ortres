@@ -978,6 +978,28 @@ describe("DesktopBackendConfiguration", () => {
         assert.equal(on.bootstrap.desktopHostFd, 4);
         assert.equal(on.bootstrap.desktopHostControlFd, 5);
 
+        // A build without Node starts ortresd as the server, with the same bootstrap.
+        const policyPath = path.join(path.dirname(binaryPath), "policy.json");
+        yield* fileSystem.writeFileString(
+          policyPath,
+          '{"defaultOn":true,"forceOff":false,"withoutNode":true}',
+        );
+        const alone = yield* configuration.resolvePrimary.pipe(
+          Effect.provideService(HostProcess.Environment, hostEnv),
+        );
+        assert.isFalse("ortresd" in alone);
+        assert.equal(alone.executablePath, binaryPath);
+        assert.deepEqual(alone.args, [
+          "--without-node",
+          "--bootstrap-fd",
+          "3",
+          "--static-dir",
+          path.join(path.dirname(binaryPath), "web"),
+        ]);
+        assert.deepEqual(alone.bootstrap, off.bootstrap);
+        assert.isFalse("ELECTRON_RUN_AS_NODE" in alone.env);
+        yield* fileSystem.remove(policyPath);
+
         // After a fallback the next start is Node alone again.
         yield* on.ortresd!.onFallback("exit-bind");
         const afterFallback = yield* configuration.resolvePrimary.pipe(

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalDate:off globalTimers:off - Records what the real webhook route answers and stores over real HTTP, for ortresd without Node.
+// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalDate:off globalTimers:off effectFnOpportunity:off - Records what the real webhook route answers and stores over real HTTP, for ortresd without Node.
 import "./rust-golden-home.ts";
 
 import * as NodeCrypto from "node:crypto";
@@ -626,7 +626,7 @@ const recorded = await Effect.runPromise(
         Logger.layer([]),
       ),
     ),
-  ) as Effect.Effect<Array<Json>>,
+  ),
 );
 const golden = { now: START, environmentId: ENVIRONMENT, tasks: rows, steps: recorded };
 NodeFS.mkdirSync(NodePath.dirname(output), { recursive: true });

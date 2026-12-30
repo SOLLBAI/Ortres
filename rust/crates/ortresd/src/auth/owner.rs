@@ -53,9 +53,8 @@ const LOCK_WAIT: Duration = Duration::from_millis(250);
 /// wait as long for a server (`SETTLE_ATTEMPTS` of cliAuth.ts).
 const ALONE_WAIT: Duration = Duration::from_secs(10);
 
-/// `None` until sign-in here has run as a whole beside a real Node, which asks through
-/// `node_calls.rs`, and the `t3` commands through `cli_channel.rs`.
-const OPENER: Option<OpenAuth> = None;
+/// `None` would keep sign-in with Node, and closed on a server without Node.
+const OPENER: Option<OpenAuth> = Some(open);
 
 const NO_ENVIRONMENT: &str = "ortresd cannot rebuild the environment that cloudflared needs";
 

@@ -621,8 +621,8 @@ export const layer: Layer.Layer<
                         cause: String(cause),
                       }).pipe(Effect.as(false)),
                     ),
-                  )
-                  .pipe(Effect.map((captured) => (status = captured ? "ready" : "missing")));
+                    Effect.map((captured) => (status = captured ? "ready" : "missing")),
+                  );
               }
             }
             return makeCheckpoint({

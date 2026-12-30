@@ -17,6 +17,7 @@ use crate::mcp::tool_handler::{ToolCall, ToolHandler, ToolOutcome};
 use crate::methods::{HandBack, hand_back_because};
 use crate::owned_tables::{Caller, OwnedTables};
 use crate::task_input::{Source, TaskWrite, list_input};
+use crate::task_service::GONE;
 
 const LIST_KEYS: &[&str] = &[
     "projectId",
@@ -109,11 +110,29 @@ async fn get(call: ToolCall) -> ToolOutcome {
     else {
         return ToolOutcome::ToNode;
     };
-    let id = id.to_owned();
-    read(call.host.services.store.clone(), move |connection| {
+    detail(call.host.services.store.clone(), id.to_owned()).await
+}
+
+async fn detail(store: Option<Arc<Store>>, id: String) -> ToolOutcome {
+    let missing = (store.clone(), id.clone());
+    let answer = read(store, move |connection| {
         crate::task_detail::answer(connection, &id)
     })
-    .await
+    .await;
+    let (ToolOutcome::ToNode, (Some(store), id)) = (&answer, missing) else {
+        return answer;
+    };
+    let is_missing = tokio::task::spawn_blocking(move || {
+        store.read(|connection| Some(crate::task_detail::is_missing(connection, &id)))
+    });
+    if is_missing.await.ok().flatten() != Some(true) {
+        return ToolOutcome::ToNode;
+    }
+    OrchestratorMcpFailure {
+        code: "invalid_request",
+        message: GONE.to_owned(),
+    }
+    .into()
 }
 
 async fn change(call: ToolCall, method: &'static str, keys: &'static [&str]) -> ToolOutcome {
@@ -237,6 +256,22 @@ pub(crate) mod tests {
 
     fn refusal(message: &str) -> Option<(String, String)> {
         Some(("invalid_request".to_owned(), message.to_owned()))
+    }
+
+    #[tokio::test]
+    async fn creates_a_task_with_a_padded_title_trimmed() {
+        let tables = tables();
+        let tools = crate::mcp::tool_listing::advertised().await.unwrap();
+        let tool = tools
+            .iter()
+            .find(|tool| tool.listed.name == "t3_task_create")
+            .unwrap();
+        let schema = crate::mcp::without_node::input_schema(tool).unwrap();
+        let arguments = json!({ "id": "padded", "projectId": "p", "title": " Spaced " });
+        let decoded =
+            crate::mcp::without_node::as_decoded(&schema, arguments.as_object().unwrap()).unwrap();
+        let created = success(call(&tables, "create", Value::Object(decoded)).await);
+        assert_eq!(created["task"]["title"], "Spaced");
     }
 
     #[tokio::test]

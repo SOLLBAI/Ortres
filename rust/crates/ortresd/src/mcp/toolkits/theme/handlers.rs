@@ -92,7 +92,7 @@ fn published(theme: &EnvironmentTheme) -> Value {
 }
 
 /// The arguments as they go to Node, which alone reads the theme file. `None` for what it would
-/// refuse here, and for a theme without an id, which it refuses one way or the other.
+/// refuse here. [`missing_theme_id`] finds a theme without an id.
 fn choice(arguments: &Map<String, Value>) -> Option<Value> {
     let declared = ["themeId", "theme", "appearance"];
     if !arguments.keys().all(|key| declared.contains(&key.as_str())) {

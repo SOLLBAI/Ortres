@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 /// `MAX_TASK_DEPTH` in packages/contracts/src/tasks.ts.
 const MAX_TASK_DEPTH: usize = 8;
-const GONE: &str = "That task no longer exists.";
+pub const GONE: &str = "That task no longer exists.";
 const OTHER_TEAM: &str = "That backlog item already belongs to another team.";
 const PARTS_LEFT: &str = "Every part has to be done or cancelled first.";
 const TOO_DEEP: &str = "That would nest the subtasks too deeply.";

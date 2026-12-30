@@ -6,6 +6,7 @@ import { createProject, getProjection, launchThread, makeIds } from "./flows.mjs
 import { createPathMask, makeGitRepository, sleep, unwrapExit } from "./harness.mjs";
 import { AGENT, call, door, holderProvider, mintClient } from "./mcp-endpoint-flow.mjs";
 import { even } from "./mcp-thread-tools-flow.mjs";
+import { isQuiet } from "./thread-tables.mjs";
 
 const WAIT_MS = 60_000;
 
@@ -94,7 +95,16 @@ export async function linkedTools({ startPeer, repoRoot, pair, enable }, record)
         /(\\?"status\\?":\\?")(?:starting|running)(\\?")/gu,
         "$1running$2",
       );
-      record(`linkedTools.${as}`, even(JSON.parse(answer)));
+      const parsed = JSON.parse(answer);
+      if (as === "threadsThere") {
+        const threads = parsed.result?.structuredContent?.threads;
+        if (Array.isArray(threads)) {
+          threads.sort((left, right) => left.title.localeCompare(right.title));
+          const text = parsed.result?.content?.[0];
+          if (text?.type === "text") text.text = JSON.stringify(parsed.result.structuredContent);
+        }
+      }
+      record(`linkedTools.${as}`, even(parsed));
       return result?.structuredContent;
     };
     const target = (model) => ({
@@ -152,6 +162,10 @@ export async function linkedTools({ startPeer, repoRoot, pair, enable }, record)
     const launch = { environmentId, projectId: farProject, title: "Not mine" };
     await ask("refused.reader", "t3_thread_launch", launch, reader);
     await ask("refused.unlinked", "t3_thread_list", { environmentId: nextId() });
+    const farThreadIds = await Promise.all(
+      [open.taskId, done.taskId].map(async (taskId) => (await task(taskId)).remoteChild.threadId),
+    );
+    await until("the threads there to settle", () => isQuiet(there.home, farThreadIds));
     const threads = async () =>
       (await ask("threadsThere", "t3_thread_list", { environmentId, projectId: farProject }))
         .threads.length;

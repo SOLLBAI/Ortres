@@ -828,7 +828,7 @@ export const make = Effect.gen(function* BrowserSessionMake() {
         { concurrency: "unbounded", discard: true },
       );
     }),
-    clearCacheWithoutGuests: Effect.fn("BrowserSession.clearCacheWithoutGuests")(function* () {
+    clearCacheWithoutGuests: Effect.gen(function* () {
       // A partition is live while any WebContents still holds its Session; sleeping tabs
       // destroy their guest, so only the ones left attached keep their cache.
       const live = new Set(webContents.getAllWebContents().map((contents) => contents.session));
@@ -838,7 +838,7 @@ export const make = Effect.gen(function* BrowserSessionMake() {
         ([partition, browserSession]) => clearSessionCache(partition, browserSession),
         { concurrency: "unbounded", discard: true },
       );
-    })(),
+    }).pipe(Effect.withSpan("BrowserSession.clearCacheWithoutGuests")),
   });
 }).pipe(Effect.withSpan("BrowserSession.make"));
 

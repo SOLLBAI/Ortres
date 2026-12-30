@@ -213,7 +213,7 @@ function smokeFlow(name, { old = false } = {}) {
         }
         const page = await fetch(`${server.origin}/`, { headers: { accept: "text/html" } });
         const html = await page.text();
-        const isHere = server.backend !== "node" || html.includes("<title>");
+        const isHere = server.backend === "without-node" || html.includes("<title>");
         if (isHere) expect(page.ok && html.includes("<title>"), "The web page", html);
         else console.log(`[${name}] Node has no web app here, so its page is not opened`);
 
