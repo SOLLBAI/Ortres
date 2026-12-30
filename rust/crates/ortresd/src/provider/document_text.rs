@@ -407,29 +407,52 @@ pub fn stored_only() -> DocumentText {
 /// What a rejected document ends the worker with: trying it again would give nothing else.
 const REJECTED: i32 = 2;
 
-/// For a server without Node: the extractors in Rust, on a thread of this process.
+/// For a server without Node: the extractors in Rust, on threads of this process. There is one for
+/// the whole process, as its slots are what keeps slow files from taking every blocking thread.
 pub fn without_node() -> DocumentText {
-    make_with(
-        String::new(),
-        true,
-        String::new(),
-        BTreeMap::new(),
-        Box::new(|input| {
-            Box::pin(async move {
-                let deadline = Instant::now() + Duration::from_millis(input.timeout_ms);
-                let read = tokio::task::spawn_blocking(move || match &input.args[..] {
-                    [_, path, extension] if extension == ".ipynb" => extract_notebook(path),
-                    [_, path, extension] => extract_document(path, extension, deadline),
-                    _ => Err(rejected("Unsupported document")),
-                });
-                read.await.map_err(|error| RunError {
-                    code: None,
-                    message: error.to_string(),
-                })?
-            })
-        }),
-        Box::new(system_now_ms),
-    )
+    static SHARED: LazyLock<DocumentText> = LazyLock::new(|| {
+        let slots = Arc::new(Semaphore::new(2));
+        let runner = on_threads(slots, |input, deadline| match &input.args[..] {
+            [_, path, extension] if extension == ".ipynb" => extract_notebook(path),
+            [_, path, extension] => extract_document(path, extension, deadline),
+            _ => Err(rejected("Unsupported document")),
+        });
+        make_with(
+            String::new(),
+            true,
+            String::new(),
+            BTreeMap::new(),
+            runner,
+            Box::new(system_now_ms),
+        )
+    });
+    SHARED.clone()
+}
+
+/// Each `read` holds one of the `slots` until its thread ends: a request that was cancelled leaves
+/// the thread at work.
+fn on_threads(
+    slots: Arc<Semaphore>,
+    read: impl Fn(RunInput, Instant) -> Result<String, RunError> + Send + Sync + 'static,
+) -> Runner {
+    let read = Arc::new(read);
+    Box::new(move |input| {
+        let (slots, read) = (Arc::clone(&slots), Arc::clone(&read));
+        Box::pin(async move {
+            let failed = |message: String| RunError {
+                code: None,
+                message,
+            };
+            let slot = slots.acquire_owned().await;
+            let slot = slot.map_err(|error| failed(error.to_string()))?;
+            let deadline = Instant::now() + Duration::from_millis(input.timeout_ms);
+            let read = tokio::task::spawn_blocking(move || {
+                let _slot = slot;
+                read(input, deadline)
+            });
+            read.await.map_err(|error| failed(error.to_string()))?
+        })
+    })
 }
 
 fn rejected(reason: &str) -> RunError {
@@ -850,6 +873,52 @@ mod tests {
             let name = format!("broken.{extension}");
             assert_eq!(ensure(&name, "invalid document").await, None, "{name}");
         }
+    }
+
+    #[test]
+    fn without_node_there_is_one_document_text_for_the_process() {
+        assert!(Arc::ptr_eq(&without_node().inner, &without_node().inner));
+    }
+
+    #[tokio::test]
+    async fn a_slot_stays_taken_until_the_thread_of_a_cancelled_extraction_ends() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let slots = Arc::new(Semaphore::new(2));
+        let (started, mut starts) = tokio::sync::mpsc::unbounded_channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let released = Mutex::new(released);
+        let runner = on_threads(Arc::clone(&slots), move |_, _| {
+            started.send(()).expect("test");
+            // Ends when the test drops the sender.
+            let _ = released.lock().expect("released").recv();
+            Ok(String::new())
+        });
+        let documents = make_with(
+            String::new(),
+            true,
+            String::new(),
+            BTreeMap::new(),
+            runner,
+            Box::new(system_now_ms),
+        );
+        let requests = ["a.docx", "b.docx"].map(|name| {
+            let path = directory.path().join(name);
+            std::fs::write(&path, "binary").expect("input");
+            let documents = documents.clone();
+            tokio::spawn(async move { documents.ensure(&path.to_string_lossy()).await })
+        });
+        for request in &requests {
+            starts.recv().await.expect("started");
+            assert!(!request.is_finished());
+        }
+        for request in requests {
+            request.abort();
+            assert!(request.await.expect_err("cancelled").is_cancelled());
+        }
+        assert_eq!(slots.available_permits(), 0);
+        drop(release);
+        let freed = tokio::time::timeout(Duration::from_secs(60), slots.acquire_many(2));
+        assert!(freed.await.is_ok());
     }
 
     #[test]

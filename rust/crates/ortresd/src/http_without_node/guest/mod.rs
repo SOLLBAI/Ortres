@@ -107,7 +107,7 @@ impl Sources {
                 }
                 .boxed()
             }),
-            documents: document_text::stored_only(),
+            documents: document_text::without_node(),
             signer: guest_share_signer(move |name, bytes| {
                 secrets.get_or_create_random(name, bytes)
             }),
