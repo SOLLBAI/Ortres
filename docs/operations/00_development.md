@@ -75,6 +75,17 @@ Every live provider session owns one agent process, so two environment variables
 
 Both are read when the server starts. Use the resource monitor to confirm the per-process cost before lowering them.
 
+### Reusable dev credential
+
+Only use this on a hostname where you trust every service (browsers share cookies across ports on the same hostname). Generate one secret once and put it in the main checkout's gitignored `.env` (which `t3.json` links into worktrees):
+
+```sh
+openssl rand -hex 32
+# Add to .env: ORTRES_DEV_AUTH_TOKEN=<value>
+```
+
+Restart `vp run dev --share` and open its printed pairing URL once per browser profile. Never commit or publish the token or startup URLs. Desktop and non-dev servers ignore it; see [environment auth](../internals/04_environment-auth.md#reusable-dev-credential).
+
 ### Replay agent
 
 [dev-replay-agent.ts](../../scripts/dev-replay-agent.ts) is a local ACP agent that streams recorded transcripts without calling a paid model. Add it in Settings as an ACP provider with the command `node <repository>/scripts/dev-replay-agent.ts`. Add scenarios under `SCENARIOS` pointing at a generic ACP fixture (`registry_transcript.ndjson`) or a file in `scripts/dev-replay`.
