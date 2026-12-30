@@ -10,14 +10,6 @@
     "./settings": {
       "types": "./src/settings.ts",
       "import": "./src/settings.ts"
-    },
-    "./server": {
-      "types": "./src/server.ts",
-      "import": "./src/server.ts"
-    },
-    "./testing": {
-      "types": "./src/testing.ts",
-      "import": "./src/testing.ts"
     }
   },
   "scripts": {
@@ -26,7 +18,6 @@
   },
   "dependencies": {
     "@ortres/contracts": "workspace:*",
-    "@ortres/provider-acp": "workspace:*",
     "@ortres/provider-core": "workspace:*",
     "@ortres/shared": "workspace:*",
     "effect": "catalog:"
@@ -34,7 +25,6 @@
   "devDependencies": {
     "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
-    "@ortres/provider-testing": "workspace:*",
     "@types/node": "catalog:",
     "effect-acp": "workspace:*",
     "vite-plus": "catalog:"

@@ -6,10 +6,6 @@
     "./shared/definition": {
       "types": "./src/shared/definition.ts",
       "import": "./src/shared/definition.ts"
-    },
-    "./server/driver": {
-      "types": "./src/server/driver.ts",
-      "import": "./src/server/driver.ts"
     }
   },
   "scripts": {
@@ -24,7 +20,6 @@
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
-    "@ortres/source-control-testing": "workspace:*",
     "@types/node": "catalog:",
     "vite-plus": "catalog:"
   }

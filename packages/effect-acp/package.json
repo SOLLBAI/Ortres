@@ -3,10 +3,6 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./client": {
-      "types": "./src/client.ts",
-      "import": "./src/client.ts"
-    },
     "./agent": {
       "types": "./src/agent.ts",
       "import": "./src/agent.ts"
