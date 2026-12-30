@@ -252,7 +252,9 @@ fn decode(schema: &Value, value: &mut Value) {
                     fields.insert(js_trim(&name).to_owned(), value);
                 }
             }
-            let additional = schema.get("additionalProperties").filter(|value| value.is_object());
+            let additional = schema
+                .get("additionalProperties")
+                .filter(|value| value.is_object());
             for (name, value) in fields {
                 if is_id_name(name) {
                     trim(value);

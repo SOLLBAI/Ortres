@@ -249,11 +249,8 @@ pub(crate) mod tests {
             .unwrap();
         let schema = crate::mcp::without_node::input_schema(tool).unwrap();
         let arguments = json!({ "id": "padded", "projectId": "p", "title": " Spaced " });
-        let decoded = crate::mcp::without_node::as_decoded(
-            &schema,
-            arguments.as_object().unwrap(),
-        )
-        .unwrap();
+        let decoded =
+            crate::mcp::without_node::as_decoded(&schema, arguments.as_object().unwrap()).unwrap();
         let created = success(call(&tables, "create", Value::Object(decoded)).await);
         assert_eq!(created["task"]["title"], "Spaced");
     }
