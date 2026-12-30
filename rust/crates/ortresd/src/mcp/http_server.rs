@@ -34,6 +34,7 @@ use super::messages::{
 use super::sessions::{Session, Sessions, Stopped};
 use super::tool_handler::{McpHost, ToolCall, ToolHandler, ToolOutcome};
 use super::tool_listing::{self, AdvertisedTool};
+use super::toolkits::preview::input as preview_input;
 use super::{linked_call, tool_table, without_node};
 use crate::assets::asset_route::encoded_body;
 use crate::auth::owner::Answering;
@@ -773,10 +774,16 @@ impl McpEndpoint {
             return Some(Said::Result(result));
         }
         let unknown = unknown_arguments(tool, &names);
+        let of_preview = unanswered.as_ref();
+        let of_preview = of_preview.and_then(|arguments| preview_input::refusal(name, arguments));
         let refusal = match &unanswered {
             None => Some(unknown.filter(|_| !IMAGE_TOOLS.contains(&name))?),
             Some(arguments) => unknown.or_else(|| {
-                let wrong = without_node::invalid_argument(schema.as_ref()?, arguments)?;
+                let wrong = without_node::invalid_argument(schema.as_ref()?, arguments);
+                let wrong = wrong.or_else(|| match &of_preview {
+                    Some(preview_input::Refusal::Arguments(wrong)) => Some(wrong.clone()),
+                    _ => None,
+                })?;
                 Some(format!("Invalid parameters for tool '{name}': {wrong}"))
             }),
         };
@@ -793,10 +800,13 @@ impl McpEndpoint {
                     });
                 }
             },
-            (None, unanswered) => {
-                tracing::warn!(tool = name, "nothing here can answer an MCP tool call");
-                without_node::not_here(scope, name, &unanswered?)
-            }
+            (None, unanswered) => match of_preview {
+                Some(preview_input::Refusal::Action(wrong)) => ToolOutcome::ErrorText(wrong),
+                _ => {
+                    tracing::warn!(tool = name, "nothing here can answer an MCP tool call");
+                    without_node::not_here(scope, name, &unanswered?)
+                }
+            },
         };
         let result = call_result(outcome)?;
         let result = stringify(&result).unwrap_or_else(|_| DEFECT_RESULT.to_string());
