@@ -443,7 +443,94 @@ async fn a_failed_install_leaves_nothing() {
         let failed = host.install(source, Some("new"), false).await;
         let error = failed.unwrap_err();
         assert!(error.contains(said), "{error}");
-        assert!(!home.path().join("plugins").join("new").exists());
+        assert!(!error.contains(".installing"), "{error}");
+        let plugins = home.path().join("plugins");
+        assert_eq!(fs::read_dir(plugins).unwrap().count(), 0, "{error}");
+    }
+}
+
+/// The server that git clones from answers only when the test lets go.
+#[tokio::test]
+async fn keeps_a_plugin_out_of_the_list_until_it_is_whole() {
+    let (home, host) = home();
+    let host = Arc::new(host);
+    let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = server.local_addr().unwrap().port();
+    let installing = Arc::clone(&host);
+    let installed = tokio::spawn(async move {
+        let source = format!("http://127.0.0.1:{port}/demo.git");
+        installing.install(source, None, false).await
+    });
+    let limit = Duration::from_secs(60);
+    let asked = tokio::time::timeout(limit, server.accept()).await;
+    let asked = asked.unwrap().unwrap();
+    let plugins = home.path().join("plugins");
+    let names: Vec<String> = fs::read_dir(&plugins)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        matches!(&names[..], [name] if name.starts_with(".installing-")),
+        "{names:?}"
+    );
+    drop((asked, server));
+    let error = tokio::time::timeout(limit, installed).await;
+    let error = error.unwrap().unwrap().unwrap_err();
+    let folder = plugins.join("demo");
+    assert!(error.contains(&*folder.to_string_lossy()), "{error}");
+    assert!(!error.contains(".installing"), "{error}");
+    assert_eq!(fs::read_dir(&plugins).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn stops_the_program_before_it_removes_a_plugin_that_could_not_be_recorded() {
+    let (home, host) = home();
+    let host = Arc::new(host);
+    let source = make_plugin(home.path(), "demo", &program("serves"));
+    let source = source.to_string_lossy().into_owned();
+    // Holds the install between the folder taking its name and the record of it.
+    let saving = host.saving.lock().await;
+    let installing = Arc::clone(&host);
+    let installed = tokio::spawn(async move { installing.install(source, None, false).await });
+    let folder = home.path().join("plugins").join("demo");
+    let appeared = async {
+        while !folder.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let limit = Duration::from_secs(60);
+    tokio::time::timeout(limit, appeared).await.unwrap();
+    let port = host.list().await.plugins[0].sidecar_port.unwrap();
+    // A folder where the file belongs cannot be written.
+    fs::create_dir_all(home.path().join("userdata").join("plugins-state.json")).unwrap();
+    drop(saving);
+    let failed = tokio::time::timeout(limit, installed).await;
+    assert!(failed.unwrap().unwrap().is_err());
+    assert!(!folder.exists());
+    assert!(!is_reached(port).await);
+}
+
+#[test]
+fn renames_onto_nothing_that_is_there() {
+    let home = tempfile::tempdir().unwrap();
+    let from = home.path().join("from");
+    fs::create_dir(&from).unwrap();
+    // `rename` alone replaces an empty folder on Unix.
+    let taken = home.path().join("taken");
+    fs::create_dir(&taken).unwrap();
+    let refused = files::rename_new(&from, &taken).unwrap_err();
+    assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+    assert!(from.is_dir());
+    files::rename_new(&from, &home.path().join("free")).unwrap();
+    assert!(!from.exists());
+}
+
+#[test]
+fn git_never_asks_for_a_password() {
+    let command = clone_command("https://example.com/demo.git", Path::new("demo"));
+    for (name, value) in [("GIT_TERMINAL_PROMPT", "0"), ("GCM_INTERACTIVE", "never")] {
+        let mut set = command.as_std().get_envs();
+        assert!(set.any(|set| set == (name.as_ref(), Some(value.as_ref()))));
     }
 }
 

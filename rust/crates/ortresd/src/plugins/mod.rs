@@ -142,8 +142,8 @@ fn folder_of(source: &str) -> Result<PathBuf, String> {
     std::path::absolute(folder).map_err(|error| error.to_string())
 }
 
-/// Ends with this server, as its task does.
-async fn git_clone(url: &str, target: &Path) -> Result<(), String> {
+/// Never asks for a password: nobody sees the terminal of this server.
+fn clone_command(url: &str, target: &Path) -> tokio::process::Command {
     let environment = host_process::environment();
     let environment = environment
         .into_iter()
@@ -154,10 +154,17 @@ async fn git_clone(url: &str, target: &Path) -> Result<(), String> {
         .arg(target)
         .env_clear()
         .envs(environment)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GCM_INTERACTIVE", "never")
         .stdin(Stdio::null())
         .kill_on_drop(true);
     programs::without_window(&mut command);
-    let output = command.output().await;
+    command
+}
+
+/// Ends with this server, as its task does.
+async fn git_clone(url: &str, target: &Path) -> Result<(), String> {
+    let output = clone_command(url, target).output().await;
     let output = output.map_err(|error| programs::spawn_failure("git", &error))?;
     if output.status.success() {
         return Ok(());
@@ -180,6 +187,20 @@ async fn blocking<T: Send + 'static>(
     done.unwrap_or_else(|error| Err(error.to_string()))
 }
 
+fn already_exists(id: &str, folder: &Path) -> String {
+    format!("Plugin \"{id}\" already exists at {}.", folder.display())
+}
+
+/// Removes what an install that failed has made.
+async fn remove_made(folder: PathBuf) {
+    let removed = blocking(move || {
+        files::remove(&folder).map_err(|error| files::failure(&error, "rm", &folder))
+    });
+    if let Err(error) = removed.await {
+        tracing::warn!(error, "a plugin that was not installed left its folder");
+    }
+}
+
 /// What `plugins-state.json` says of one plugin.
 fn saved_text(saved: Option<&Value>, name: &str) -> Option<String> {
     let text = saved?.get(name)?.as_str()?;
@@ -190,7 +211,7 @@ pub struct PluginHost {
     plugins_dir: PathBuf,
     state_path: PathBuf,
     pub programs: Programs,
-    /// One install at a time, as a failed one removes the folder that it made.
+    /// One install at a time, so that two do not make the same plugin.
     installing: Mutex<()>,
     /// Held from the reading to the writing of `state_path`.
     saving: Mutex<()>,
@@ -318,61 +339,83 @@ impl PluginHost {
             std::fs::create_dir_all(&plugins_dir)
                 .map_err(|error| files::failure(&error, "mkdir", &plugins_dir))?;
             match std::fs::symlink_metadata(&made) {
-                Ok(_) => {
-                    let made = made.display();
-                    Err(format!("Plugin \"{shown}\" already exists at {made}."))
-                }
+                Ok(_) => Err(already_exists(&shown, &made)),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
                 Err(error) => Err(files::failure(&error, "lstat", &made)),
             }
         })
         .await?;
-        let installed = self.install_in(target.clone(), id, source, link).await;
-        if installed.is_err() {
-            let removed = blocking(move || {
-                files::remove(&target).map_err(|error| files::failure(&error, "rm", &target))
-            });
-            if let Err(error) = removed.await {
-                tracing::warn!(error, "a plugin that was not installed left its folder");
+        // Listings skip a dot name, so none starts a plugin whose files are not all there.
+        let hidden = format!(".installing-{}", uuid::Uuid::new_v4().simple());
+        let hidden = self.plugins_dir.join(hidden);
+        let moved = self.put(&hidden, &target, &id, &source, link).await;
+        let manifest = match moved {
+            Ok(manifest) => manifest,
+            Err(error) => {
+                remove_made(hidden.clone()).await;
+                let (hidden, target) = (hidden.to_string_lossy(), target.to_string_lossy());
+                return Err(error.replace(&*hidden, &target));
             }
+        };
+        let installed = self.record(manifest.id.clone(), source).await;
+        if installed.is_err() {
+            if let Some(program) = self.programs.stop(&manifest.id) {
+                program.gone().await;
+            }
+            remove_made(target).await;
         }
         installed
     }
 
-    async fn install_in(
+    /// Makes the plugin in `hidden` and, once it is whole, renames it to `target`.
+    async fn put(
         &self,
-        target: PathBuf,
-        id: String,
-        source: String,
+        hidden: &Path,
+        target: &Path,
+        id: &str,
+        source: &str,
         link: bool,
-    ) -> Result<Plugin, String> {
-        if is_git_source(&source) {
-            git_clone(&git_url(&source), &target).await?;
+    ) -> Result<Manifest, String> {
+        if is_git_source(source) {
+            git_clone(&git_url(source), hidden).await?;
         } else {
-            let folder = folder_of(&source)?;
-            let target = target.clone();
+            let folder = folder_of(source)?;
+            let hidden = hidden.to_owned();
             blocking(move || {
                 if link {
-                    files::link_folder(&folder, &target)
+                    files::link_folder(&folder, &hidden)
                         .map_err(|error| files::failure(&error, "symlink", &folder))
                 } else {
-                    files::copy(&folder, &target)
+                    files::copy(&folder, &hidden)
                 }
             })
             .await?;
         }
-        let manifest = blocking(move || files::read_installed(&target, &id)).await?;
-        let id = manifest.id.clone();
+        let (hidden, target, id) = (hidden.to_owned(), target.to_owned(), id.to_owned());
+        blocking(move || {
+            let manifest = files::read_installed(&hidden, &id)?;
+            files::rename_new(&hidden, &target).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::AlreadyExists {
+                    already_exists(&id, &target)
+                } else {
+                    files::failure(&error, "rename", &target)
+                }
+            })?;
+            Ok(manifest)
+        })
+        .await
+    }
+
+    /// Saves that the plugin is installed, and gives it as the list has it.
+    async fn record(&self, id: String, source: String) -> Result<Plugin, String> {
+        let saved_id = id.clone();
         self.save(move |plugins| {
             let saved = json!({ "enabled": true, "installedAt": now_iso(), "sourceUrl": source });
-            plugins.insert(id, saved);
+            plugins.insert(saved_id, saved);
         })
         .await?;
-        let installed = self.list().await.take(&manifest.id);
-        installed.ok_or_else(|| {
-            let id = &manifest.id;
-            format!("Installed plugin \"{id}\" could not be loaded.")
-        })
+        let installed = self.list().await.take(&id);
+        installed.ok_or_else(|| format!("Installed plugin \"{id}\" could not be loaded."))
     }
 
     /// Whether there was such a plugin.
