@@ -282,7 +282,7 @@ pub(super) fn middle_of_visible(
             .as_chunks()
             .0
             .iter()
-            .map(|[x, y]| (x.clamp(0.0, width), y.clamp(0.0, height)))
+            .map(|&[x, y]| (x.clamp(0.0, width), y.clamp(0.0, height)))
             .collect();
         let next = points.iter().cycle().skip(1);
         let area: f64 = points
