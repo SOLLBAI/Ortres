@@ -103,7 +103,7 @@ use ortres_store::database_storage::{BoxFuture, ServerRestart};
 use ortres_store::migrations::LATEST_MIGRATION_ID;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
-use tokio::sync::{Notify, watch};
+use tokio::sync::{Notify, oneshot, watch};
 
 use self::acp_registry_catalog::{AgentRuntimes, Catalog};
 use self::keybindings::Keybindings;
@@ -337,6 +337,13 @@ async fn serve_home(
         let started = started.await.context("the providers did not start")?;
         registered.send_replace(Some(Arc::clone(&started)));
         let started_at = crate::owned_tables::now_millis();
+        // Nothing is swept before the clients are told that the server is ready.
+        let (activate, activated) = oneshot::channel::<()>();
+        let activated = async {
+            if activated.await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        };
         // Before anybody can sign in, and only where somebody can.
         let _following = if crate::auth::owner::opens_alone() {
             let home = threads::Home {
@@ -365,10 +372,12 @@ async fn serve_home(
                 Arc::clone(&prepared.vcs),
                 prepared.background.should_run_opportunistic_work(),
             );
-            // Its runs start threads, and nobody asks for a workflow before the sign-in.
-            work_start::start_workflows(&options, &prepared, &settings).await?;
+            // Workflow runs start threads, and nobody asks for one before the sign-in.
+            let cleaning =
+                work_start::start_over_threads(&options, &prepared, &settings, activated.boxed());
+            let cleaning = cleaning.await?;
             maintain_database(&options, &prepared.tables, restart).await?;
-            Some((linked, following, looking))
+            Some((linked, following, looking, cleaning))
         } else {
             None
         };
@@ -404,6 +413,8 @@ async fn serve_home(
                 )
             });
         work_welcome::tell(&options, &settings, &prepared.lifecycle).await?;
+        // Nobody waits for it where no threads run.
+        let _ = activate.send(());
         if let Some(link) = pairing_link.filter(|_| options.opens_browser) {
             work_welcome::open_browser(&link).await;
         }

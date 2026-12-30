@@ -35,6 +35,7 @@ use crate::provider::drivers::antigravity_driver::driver_tests::{Fixture, soon};
 use crate::provider::provider_instance_registry::Scope;
 use crate::server_settings_codec::patch::decode_server_patch;
 use crate::server_update_settings::Update;
+use crate::storage_cleanup::{Kind, Report, Trigger};
 use crate::watch_directory_replacements::AbortOnDrop;
 use crate::without_node::session_instances::tests::providers;
 
@@ -125,6 +126,30 @@ async fn set_workflows(settings: &SettingsService, on: bool) {
         instance_mutation: None,
     };
     settings.update(update).await.unwrap();
+}
+
+async fn sweeps_on_its_own_and_on_a_changed_policy(
+    reports: &mut watch::Receiver<Option<Report>>,
+    settings: &SettingsService,
+) {
+    let has_logs = |report: &Report| report.entries.iter().any(|entry| entry.kind == Kind::Logs);
+    println!("waits for the first sweep");
+    let first = soon(reports.wait_for(Option::is_some)).await;
+    let first = first.unwrap().clone().unwrap();
+    assert_eq!(first.trigger, Trigger::Automatic);
+    assert!(!has_logs(&first));
+
+    let patch = json!({ "storageCleanup": { "logsAfterDays": 30 } });
+    let update = Update {
+        patch: decode_server_patch(&patch).unwrap(),
+        instance_mutation: None,
+    };
+    settings.update(update).await.unwrap();
+    println!("waits for the sweep of the changed policy");
+    soon(reports.changed()).await.unwrap();
+    let second = reports.borrow_and_update().clone().unwrap();
+    assert_eq!(second.trigger, Trigger::Automatic);
+    assert!(has_logs(&second));
 }
 
 async fn closes_the_sessions_of_an_instance<Asked>(
@@ -333,9 +358,13 @@ async fn walk(home: &Path) {
         .await
         .unwrap();
     let threads = run::running().unwrap();
-    start_workflows(&options, &prepared, &settings)
-        .await
-        .unwrap();
+    let mut reports = storage_cleanup::reports();
+    let activated = std::future::ready(()).boxed();
+    let cleaning = start_over_threads(&options, &prepared, &settings, activated).await;
+    let _cleaning = cleaning
+        .unwrap()
+        .expect("the storage cleanup did not start");
+    sweeps_on_its_own_and_on_a_changed_policy(&mut reports, &settings).await;
     assert!(!are_on().await);
     let _following = AbortOnDrop(tokio::spawn(follow(settings.clone())));
     set_workflows(&settings, true).await;
