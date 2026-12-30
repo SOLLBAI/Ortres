@@ -70,8 +70,9 @@ static PATTERNS: [(&str, &str); 8] = [
         r#"(?i)((?:set-)?cookie\s*[:=]\s*)[^\s"][^\r\n"]*"#,
         "${1}[REDACTED]",
     ),
+    // ASCII, as these tokens are: each repeat of a Unicode `\w` keeps tens of kilobytes in memory.
     (
-        r"\b(?:gh[a-z]_\w{16,}|github_pat_\w{16,}|glpat-[\w-]{16,}|xox[a-z]-[\w-]{10,}|npm_\w{20,}|lin_[a-z]+_\w{16,}|tskey-[\w-]{10,}|AKIA[0-9A-Z]{16}|AIza[\w-]{30,}|eyJ[\w-]{8,}\.[\w-]{8,}(?:\.[\w-]*)?)",
+        r"\b(?-u:gh[a-z]_\w{16,}|github_pat_\w{16,}|glpat-[\w-]{16,}|xox[a-z]-[\w-]{10,}|npm_\w{20,}|lin_[a-z]+_\w{16,}|tskey-[\w-]{10,}|AKIA[0-9A-Z]{16}|AIza[\w-]{30,}|eyJ[\w-]{8,}\.[\w-]{8,}(?:\.[\w-]*)?)",
         REDACTED,
     ),
     // An argument of a command.
@@ -202,6 +203,16 @@ mod tests {
     fn every_pattern_is_read() {
         assert_eq!(RULES.len(), PATTERNS.len());
         assert!(QUOTED.is_some());
+    }
+
+    #[test]
+    fn every_pattern_is_small() {
+        for (pattern, _) in &PATTERNS {
+            let small = regex::RegexBuilder::new(pattern)
+                .size_limit(1 << 20)
+                .build();
+            assert!(small.is_ok(), "{pattern}");
+        }
     }
 
     #[test]
