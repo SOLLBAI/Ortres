@@ -313,13 +313,15 @@ it("keeps the selected models when the draft switches machine by hand", async ()
 
 it("keeps the selected models when automatic routing picks another machine", async () => {
   const { b, draftId, input, store } = fanoutSetup();
-  store.setDraftThreadContext(draftId, { environmentSelection: "auto" });
+  store.setDraftThreadContext(draftId, { environmentSelection: "auto", envMode: "worktree" });
   resources.pickedEnvironmentId = b;
   await using screen = await render(
     <Harness input={{ ...input, draftThread: store.getDraftSession(draftId) }} />,
   );
   await expect.element(screen.getByText(b)).toBeInTheDocument();
   await expect.element(screen.getByText("gpt-6.1-sol, gpt-6.1-luna")).toBeInTheDocument();
+  // The move was not the user's, so their "New worktree" comes along.
+  expect(store.getDraftSession(draftId)?.envMode).toBe("worktree");
 });
 
 it.each([

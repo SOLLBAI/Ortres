@@ -7,7 +7,10 @@ import { AppRail } from "./AppRail";
 import { M3PluginSlotHost } from "./M3PluginSlotHost";
 import { TooltipProvider } from "./ui/tooltip";
 
-vi.mock("../state/environments", () => ({ usePullRequestsSupported: () => false }));
+vi.mock("../state/environments", () => ({
+  useIssuesSupported: () => false,
+  usePullRequestsSupported: () => false,
+}));
 vi.mock("../state/entities", () => ({ useVisibleThreadShells: () => [] }));
 // The rail's account menu owns its own environment queries; this test is about plugins.
 vi.mock("./AppRailAccountButton", () => ({ AppRailAccountButton: () => null }));

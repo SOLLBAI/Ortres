@@ -70,7 +70,7 @@ it("lets the team choose how a stopped member is got going again", async () => {
   );
   await userEvent.click(page.getByText("When a member stops", { exact: true }));
   await expect
-    .element(page.getByRole("radio", { name: "Off", exact: true }))
+    .element(page.getByRole("radio", { name: "Once", exact: true }))
     .toHaveAttribute("aria-checked", "true");
   await expect.element(page.getByText("Codex · gpt-5", { exact: true })).toBeVisible();
 

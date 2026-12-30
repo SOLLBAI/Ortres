@@ -31,6 +31,7 @@ it("initializes React refresh before a shared UI chunk runs in bundled dev", asy
       "src/bootstrap.ts",
       "src/lib/bootError.ts",
       "src/lib/chunkReloadGuard.ts",
+      "src/lib/legacyStorageKeys.ts",
     ]) {
       await NodeFSP.copyFile(new URL(`../${file}`, import.meta.url), NodePath.join(root, file));
     }

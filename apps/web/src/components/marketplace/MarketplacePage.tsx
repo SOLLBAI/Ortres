@@ -418,9 +418,8 @@ export function MarketplacePage() {
       await action();
     } catch (cause) {
       reportActionFailure(cause);
-    } finally {
-      setItemBusy(itemId, false);
     }
+    setItemBusy(itemId, false);
   };
 
   const toggleEnabled = async (item: MarketplaceItem, enabled: boolean) => {
@@ -552,44 +551,41 @@ export function MarketplacePage() {
     const missing = missingAgentTemplateDependencies(item, items);
     const results = [];
     setItemBusy(item.id, true);
-    try {
-      for (const dep of missing) {
-        if (!items.some((entry) => entry.id === dep.id)) {
-          results.push({ label: dep.label, error: gt("Not in the catalog") });
-          continue;
-        }
-        try {
-          const result = await installCommand({
-            environmentId,
-            input: {
-              itemId: dep.id,
-              scope: "global",
-              projectIds: [],
-              agentIds: [],
-              configuration: [],
-              credentials: [],
-            },
-          });
-          if (result._tag === "Success") {
-            setSnapshot(result.value as MarketplaceSnapshot);
-            results.push({ label: dep.label, error: null });
-          } else {
-            const cause = squashAtomCommandFailure(result);
-            results.push({
-              label: dep.label,
-              error: cause instanceof Error ? cause.message : gt("The operation did not complete."),
-            });
-          }
-        } catch (cause) {
+    for (const dep of missing) {
+      if (!items.some((entry) => entry.id === dep.id)) {
+        results.push({ label: dep.label, error: gt("Not in the catalog") });
+        continue;
+      }
+      try {
+        const result = await installCommand({
+          environmentId,
+          input: {
+            itemId: dep.id,
+            scope: "global",
+            projectIds: [],
+            agentIds: [],
+            configuration: [],
+            credentials: [],
+          },
+        });
+        if (result._tag === "Success") {
+          setSnapshot(result.value as MarketplaceSnapshot);
+          results.push({ label: dep.label, error: null });
+        } else {
+          const cause = squashAtomCommandFailure(result);
           results.push({
             label: dep.label,
             error: cause instanceof Error ? cause.message : gt("The operation did not complete."),
           });
         }
+      } catch (cause) {
+        results.push({
+          label: dep.label,
+          error: cause instanceof Error ? cause.message : gt("The operation did not complete."),
+        });
       }
-    } finally {
-      setItemBusy(item.id, false);
     }
+    setItemBusy(item.id, false);
     if (results.some((result) => result.error === null)) notifyMarketplaceUpdated();
     toastManager.add(dependencyInstallToast(results, m));
   };

@@ -189,7 +189,14 @@ function setupEffortTask() {
     options: [{ id: "reasoningEffort", value: "high" }],
   };
   state.tasks = [{ ...task, threadId: null, modelSelection: selection }];
-  state.settings = { ...DEFAULT_UNIFIED_SETTINGS, defaultModelSelection: selection };
+  state.settings = {
+    ...DEFAULT_UNIFIED_SETTINGS,
+    defaultModelSelection: selection,
+    // Codex is off until the server finds its CLI and says so here.
+    providerInstances: {
+      [selection.instanceId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+    },
+  };
   state.providers = Atom.make<ReadonlyArray<ServerProvider>>([
     {
       instanceId: selection.instanceId,
