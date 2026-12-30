@@ -3,11 +3,11 @@
 
 use std::collections::BTreeSet;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 /// `ModelListItem` (`SDKModel`). `description` is ignored.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CursorSdkModel {
     pub id: String,
@@ -21,7 +21,7 @@ pub struct CursorSdkModel {
 }
 
 /// `ModelParameterDefinition`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CursorSdkParameterDefinition {
     pub id: String,
@@ -31,7 +31,7 @@ pub struct CursorSdkParameterDefinition {
 }
 
 /// One entry of `ModelParameterDefinition.values`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CursorSdkParameterChoice {
     pub value: String,
@@ -40,7 +40,7 @@ pub struct CursorSdkParameterChoice {
 }
 
 /// `ModelVariant`. `displayName` and `description` are ignored.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CursorSdkVariant {
     pub params: Vec<CursorSdkParameterValue>,
@@ -51,7 +51,7 @@ pub struct CursorSdkVariant {
 }
 
 /// `ModelParameterValue`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CursorSdkParameterValue {
     pub id: String,
     pub value: String,

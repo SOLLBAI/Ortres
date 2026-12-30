@@ -29,7 +29,8 @@ export interface NativeInputs {
    */
   readonly serverDir: string | { readonly webApp: string };
   /** Holds what `cargo build` made of native/agent-host and native/acp-mcp-bridge, and
-   * for a package without Node of native/resource-monitor. */
+   * for a package without Node of native/resource-monitor and, in `js-helper`, what
+   * apps/server/scripts/build-js-helper.ts wrote. */
   readonly helpersDir: string;
 }
 
@@ -92,6 +93,16 @@ const WEB_APP = "server/client";
 const SERVER_FILES: Readonly<Record<NativeArch, ReadonlyArray<string>>> = {
   x64: ["server/node_modules/@cursor/sdk-win32-x64/package.json"],
   arm64: [],
+};
+
+/** ortresd starts it for Cursor and Muse Code when no Node server is there to do it. */
+const JS_HELPER_FILES: Readonly<Record<NativeArch, ReadonlyArray<string>>> = {
+  x64: [
+    "ortresd/ortres-js-helper.mjs",
+    "ortresd/node_modules/@cursor/sdk/package.json",
+    "ortresd/node_modules/@cursor/sdk-win32-x64/package.json",
+  ],
+  arm64: ["ortresd/ortres-js-helper.mjs", "ortresd/node_modules/@cursor/sdk/package.json"],
 };
 
 export interface UpdateSource {
@@ -194,7 +205,11 @@ export function stagePackage(input: {
     to: withoutNode && part.program === NODE_SERVER ? WEB_APP : part.to,
     source: part.from(input.inputs),
   }));
-  for (const { source } of parts) {
+  const sources = parts.map(({ source, to }) => ({ source, to }));
+  if (withoutNode) {
+    sources.push({ source: NodePath.join(input.inputs.helpersDir, "js-helper"), to: "ortresd" });
+  }
+  for (const { source } of sources) {
     if (!NodeFS.existsSync(source))
       throw new Error(`There is nothing at ${source}. Build it first.`);
   }
@@ -211,7 +226,7 @@ export function stagePackage(input: {
     NodePath.join(folder, PACKAGE_FILE),
     `${JSON.stringify(input.package, null, 2)}\n`,
   );
-  for (const { source, to } of parts) {
+  for (const { source, to } of sources) {
     // Links would point outside the package once it is installed.
     NodeFS.cpSync(source, NodePath.join(folder, to), { recursive: true, dereference: true });
   }
@@ -291,7 +306,8 @@ export function checkPackage(folder: string): ReadonlyArray<string> {
   }
   const found = new Set(listFiles(folder));
   const webApp = `${WEB_APP}/index.html`;
-  for (const path of withoutNode ? [webApp] : [webApp, ...(SERVER_FILES[description.arch] ?? [])]) {
+  const needed = (withoutNode ? JS_HELPER_FILES : SERVER_FILES)[description.arch] ?? [];
+  for (const path of [webApp, ...needed]) {
     if (!found.has(path)) problems.push(`${path} is missing`);
   }
   if (withoutNode) {

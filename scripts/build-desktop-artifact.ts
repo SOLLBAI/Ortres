@@ -987,8 +987,9 @@ export function resolveMacFileExclusions(arch?: typeof BuildArch.Type) {
 export const WINDOWS_NATIVE_ASAR_UNPACK_GLOB =
   "{**/*.node,**/*.dll,**/*.exe,**/*.so,**/*.so.*,**/*.dylib}";
 
-// 128 keeps NSIS installs small while leaving room for dependency trees that ship extra PE natives.
-export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 128;
+// 170 keeps NSIS installs small while leaving room for dependency trees that ship extra PE natives.
+// 42 of it are the JavaScript helper beside ortresd.
+export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 170;
 
 // Fork: server archives for SSH hosts, built by scripts/build-remote-runtime.sh.
 const REMOTE_RUNTIME_SOURCE_DIR = "release/remote-runtime";
@@ -1013,6 +1014,11 @@ export const DESKTOP_EXTRA_RESOURCES = [
   {
     from: "apps/desktop/prod-resources/ortresd",
     to: "ortresd",
+  },
+  // electron-builder leaves a `node_modules` directly inside `from` out.
+  {
+    from: "apps/desktop/prod-resources/ortresd/node_modules",
+    to: "ortresd/node_modules",
   },
 ] as const;
 export const LINUX_CAPTURE_EXTRA_RESOURCES = [
@@ -2104,6 +2110,33 @@ export const stageOrtresd = Effect.fn("stageOrtresd")(function* (
   }
 });
 
+/** What ortresd starts for Cursor and Muse Code; it looks beside its own program. */
+const JS_HELPER_FILES = [
+  "ortresd/ortres-js-helper.mjs",
+  "ortresd/node_modules/@cursor/sdk/package.json",
+] as const;
+
+/** Comes after stageOrtresd, which clears the folder. */
+const stageJsHelper = Effect.fn("stageJsHelper")(function* (input: {
+  readonly repoRoot: string;
+  readonly stageResourcesDir: string;
+  readonly verbose: boolean;
+}) {
+  const path = yield* Path.Path;
+  yield* runCommand(
+    ChildProcess.make(
+      "node",
+      [
+        path.join(input.repoRoot, "apps/server/scripts/build-js-helper.ts"),
+        "--out",
+        path.join(input.stageResourcesDir, "ortresd"),
+      ],
+      { cwd: input.repoRoot },
+    ),
+    { label: "build JavaScript helper of ortresd", verbose: input.verbose },
+  );
+});
+
 export const stageBrowserSecret = Effect.fn("stageBrowserSecret")(function* (input: {
   readonly repoRoot: string;
   readonly stageResourcesDir: string;
@@ -2840,6 +2873,7 @@ export const validateWindowsPackagedPayload = Effect.fn(
     `ortresd/${ortresdExecutableName("win")}`,
     "ortresd/web/index.html",
     ...(input.expectLinuxOrtresd ? [linuxOrtresdResource(input.targetArch)] : []),
+    ...JS_HELPER_FILES,
   ];
   const missingOrtresdFiles: string[] = [];
   for (const file of ortresdFiles) {
@@ -2906,6 +2940,11 @@ const assertPackagedOrtresd = Effect.fn("desktopArtifact.assertPackagedOrtresd")
   }
   if (!(yield* fs.exists(path.join(input.resourcesDir, "ortresd/web/index.html")))) {
     problems.push("ortresd/web/index.html is missing");
+  }
+  for (const file of JS_HELPER_FILES) {
+    if (!(yield* fs.exists(path.join(input.resourcesDir, file)))) {
+      problems.push(`${file} is missing`);
+    }
   }
   if (problems.length > 0) {
     return yield* new PackagedOrtresdInvalidError({ resourcesDir: input.resourcesDir, problems });
@@ -3120,6 +3159,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     webAppDir: distDirs.webDist,
     linuxOrtresd,
   });
+  yield* stageJsHelper({ repoRoot, stageResourcesDir, verbose: options.verbose });
   if (options.platform === "linux") {
     for (const backend of ["kde", "hyprland"] as const)
       yield* stageLinuxCaptureHelper({

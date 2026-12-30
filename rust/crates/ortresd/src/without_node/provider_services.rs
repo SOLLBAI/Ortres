@@ -1,6 +1,5 @@
-//! The provider registry with the drivers that need nothing of Node, over the settings and the
-//! secrets of this process. Cursor and Muse, which run in JavaScript SDKs, are in
-//! [`super::switched_off_drivers`].
+//! The provider registry over the settings and the secrets of this process. Its drivers need
+//! nothing of a Node server; Cursor and Muse run their JavaScript SDKs in [`super::js_helper`].
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -10,7 +9,7 @@ use anyhow::{Context as _, anyhow};
 use futures::future::{BoxFuture, ready};
 use futures::stream::{self, BoxStream};
 use futures::{FutureExt as _, StreamExt as _};
-use ortres_provider::outbound_client::trusting;
+use ortres_provider::outbound_client::{self, trusting};
 use ortres_provider::provider_acp::server_adapter::acp_driver_services::AcpDriverServices;
 use ortres_provider::provider_acp_registry::server_acp_registry_runtime_coordinator::AcpRegistryRuntimeCoordinator;
 use ortres_provider::provider_acp_registry::server_adapter::acp_registry_adapter::KiloAcp;
@@ -30,9 +29,22 @@ use ortres_provider::provider_core::server_provider_continuation_requests::Provi
 use ortres_provider::provider_core::server_provider_host::ProviderHostPaths;
 use ortres_provider::provider_core::server_provider_latest_versions::ProviderLatestVersions;
 use ortres_provider::provider_core::server_text_generation_operations::GitBranchNames;
+use ortres_provider::provider_cursor::server_adapter::CURSOR_DRIVER_KIND;
+use ortres_provider::provider_cursor::server_adapter::cursor_projection_target::{
+    CursorAdapterServices, CursorProviderHost, t3_orchestration_prompt,
+};
+use ortres_provider::provider_cursor::server_credential_store::cursor_credential_store_over;
+use ortres_provider::provider_cursor::server_driver::{CursorDriverEnv, live_cursor_usage_limits};
+use ortres_provider::provider_cursor::server_text_generation::{
+    CursorTextGenerationSdk, TextGenerationAgents, TextGenerationStore,
+};
 use ortres_provider::provider_fx::server_driver::FxDriverEnv;
 use ortres_provider::provider_grok::server_driver::GrokDriverEnv;
 use ortres_provider::provider_kiro::server_driver::KiroDriverEnv;
+use ortres_provider::provider_muse::server_adapter::tools_with_native_rows::{
+    MuseAdapterServices, MuseProviderHost,
+};
+use ortres_provider::provider_muse::server_driver::MuseDriverEnv;
 use ortres_provider::provider_noname::server_driver::NoNameDriverEnv;
 use ortres_provider::provider_noname::server_status::{MakeNoNameClient, NoNameProbeServices};
 use ortres_provider::provider_opencode::server_adapter::input_provider_session_id::OpenCodeAdapterV2DriverServices;
@@ -45,22 +57,24 @@ use ortres_provider::provider_opencode::server_v2_open_code2_client::{
 use ortres_provider::provider_pi::server_adapter::rpiv_decoded::PiAdapterV2DriverEnv;
 use ortres_provider::provider_pi::server_adapter::{PiAdapterServices, PiProviderHost, PiTimeouts};
 use ortres_provider::server_acp_session_runtime::spawn::AcpProcessHost;
+use ortres_provider::server_cursor_sdk_catalog;
 use ortres_provider::server_driver::PiDriverEnv;
 use ortres_provider::server_mcp_provider_sessions::McpProviderSessions;
 use ortres_shared::host_process::{self, repaired_environment};
 use ortres_shared::node_runtime::{HostProcess, SelfInvocation};
 use ortres_shared::shell::resolve_command_path::{SpawnCommandOptions, resolve_spawn_command};
+use serde_json::{Value, json};
 
 use super::acp_registry_catalog::{AgentPty, AgentRuntimes, Catalog};
 use super::inference_access::{CodexGateway, gateway_access};
+use super::js_helper::{JsHelper, Sdk};
 use super::node_scripts::saying_what_needs_node;
 use super::open_code_service::LiveOpenCodeService;
 use super::provider_answers::Providers;
 use super::settings::SettingsService;
-use super::switched_off_drivers::switched_off_drivers;
 use super::thread_credentials::ThreadCredentials;
 use super::upkeep_answers::Upkeep;
-use super::{no_name_client, probe_commands};
+use super::{cursor_login, no_name_client, probe_commands};
 use crate::acp_registry_host::kilo_serve_host::{KiloProcess, close_at_exit, post_json};
 use crate::acp_registry_host::{acp_driver_services, agent_process_host, open_code_host};
 use crate::acp_registry_routes::sign_in::pty::SignInPty;
@@ -70,7 +84,8 @@ use crate::background::background_policy::BackgroundScope;
 use crate::environment::server_environment::make_identity;
 use crate::node_calls::NodeCalls;
 use crate::orchestrator_runtime::node_drivers::http_get;
-use crate::orchestrator_runtime::run;
+use crate::orchestrator_runtime::node_muse::{MuseWorkers, host_maker};
+use crate::orchestrator_runtime::{node_cursor, run};
 use crate::os_jank::{FixPathServices, fix_path};
 use crate::owned_tables::{now_iso, now_millis};
 use crate::preview::port_scanner::discovery::PortDiscovery;
@@ -106,6 +121,7 @@ use crate::provider::model_manifest::{
     self, BUNDLED_MODEL_MANIFEST, layer_model_catalog, provider_compatibility,
 };
 use crate::provider::provider_auth_service::make_auth_service_before_sessions;
+use crate::provider::provider_host_live::credentials;
 use crate::provider::provider_installation::InstallationChecks;
 use crate::provider::provider_instance_registry::Scope;
 use crate::provider::provider_instance_registry_hydration::{
@@ -215,6 +231,10 @@ pub async fn start(inputs: Inputs, scope: &Scope) -> anyhow::Result<Arc<Provider
         http,
         make_no_name_client,
         Arc::clone(&latest_versions),
+        Arc::new(JsHelper::new(
+            Arc::clone(&environment),
+            probe_commands::live(),
+        )),
         scope.clone(),
     )
     .await?;
@@ -223,9 +243,7 @@ pub async fn start(inputs: Inputs, scope: &Scope) -> anyhow::Result<Arc<Provider
         |environment| {
             let environment = environment.variables();
             let drivers = drivers_without_node(&shared.drivers(environment.clone()));
-            let mut drivers = saying_what_needs_node(drivers, environment, &home);
-            drivers.extend(switched_off_drivers(&shared.snapshot));
-            drivers
+            saying_what_needs_node(drivers, environment, &home, &shared.js_helper)
         },
         scope,
     )
@@ -260,6 +278,7 @@ pub async fn start(inputs: Inputs, scope: &Scope) -> anyhow::Result<Arc<Provider
     Ok(Arc::new(Providers {
         registry,
         auth: make_auth_service_before_sessions(Arc::new(sign_ins)),
+        js_helper: Arc::clone(&shared.js_helper),
         upkeep: Upkeep::new(checks, http_client, latest_versions, scope.clone()),
         instances: instances.registry,
         forget_secrets: Arc::new(move || {
@@ -283,7 +302,7 @@ pub(super) async fn scan_directory(cwd: String) -> String {
     }
 }
 
-fn usage_limit_sources() -> BoxStream<'static, Vec<serde_json::Value>> {
+fn usage_limit_sources() -> BoxStream<'static, Vec<Value>> {
     let started = async { USAGE_LIMIT_SOURCES.get()?.when_started().await };
     stream::once(started)
         .filter_map(ready)
@@ -299,6 +318,8 @@ struct Shared {
     paths: ProviderHostPaths,
     process: AcpProcessHost,
     snapshot: DriverSnapshotServices,
+    secrets: Arc<ServerSecretStore>,
+    js_helper: Arc<JsHelper>,
     mcp_sessions: McpProviderSessions,
     continuation_requests: ProviderContinuationRequests,
     chat_gpt: OwnChatGpt,
@@ -322,6 +343,7 @@ impl Shared {
         http: reqwest::Client,
         make_no_name_client: MakeNoNameClient,
         latest_versions: Arc<ProviderLatestVersions>,
+        js_helper: Arc<JsHelper>,
         scope: Scope,
     ) -> anyhow::Result<Self> {
         let state_dir = Path::new(&inputs.paths.state_dir);
@@ -347,6 +369,8 @@ impl Shared {
             gateway_access: gateway_access(&inputs.node, &inputs.credentials),
             node: inputs.node,
             ports: inputs.ports,
+            secrets: Arc::new(ServerSecretStore::open(state_dir.join("secrets"))?),
+            js_helper,
             open_code_runtime,
             acp_registry: inputs.acp_registry,
             acp_coordinator: inputs.acp_coordinator,
@@ -358,7 +382,7 @@ impl Shared {
             snapshot: DriverSnapshotServices {
                 get_settings: Arc::new(move || {
                     let settings = now.now().map_err(|error| error.to_string())?;
-                    Ok(serde_json::Value::clone(&settings))
+                    Ok(Value::clone(&settings))
                 }),
                 subscribe_settings: Arc::new(move || {
                     let changes = stream::unfold(followed.changes(), |mut changes| async move {
@@ -367,7 +391,7 @@ impl Shared {
                         Some((settings, changes))
                     });
                     let settings = changes.filter_map(|settings| {
-                        ready(settings.map(|settings| serde_json::Value::clone(&settings)))
+                        ready(settings.map(|settings| Value::clone(&settings)))
                     });
                     Ok(settings.boxed())
                 }),
@@ -433,6 +457,8 @@ impl Shared {
                 snapshot: self.snapshot.clone(),
                 make_no_name_client: Arc::clone(&self.make_no_name_client),
             },
+            cursor: self.cursor(&process),
+            muse: self.muse(&process),
             claude: self.claude(process),
             grok: GrokDriverEnv {
                 adapter: adapter.clone(),
@@ -649,6 +675,84 @@ impl Shared {
         }
     }
 
+    fn cursor(&self, process: &AcpProcessHost) -> CursorDriverEnv {
+        let host = open_code_host(&self.paths);
+        let secrets = Arc::clone(&self.secrets);
+        let runner = node_cursor::runner_over(
+            self.js_helper.resolver(Sdk::Cursor),
+            Arc::clone(&process.agent_scope),
+            process.process_watch.clone(),
+            process.environment.clone(),
+            None,
+        );
+        CursorDriverEnv {
+            state_dir: self.paths.state_dir.clone(),
+            make_cursor_credential_store: Arc::new(move |instance_id, legacy_file| {
+                let credentials = credentials(&secrets, CURSOR_DRIVER_KIND, instance_id);
+                cursor_credential_store_over(credentials, instance_id, legacy_file)
+            }),
+            adapter: CursorAdapterServices {
+                log_warning: Arc::new(|message, annotations| {
+                    tracing::warn!(%annotations, "{message}");
+                }),
+                ..CursorAdapterServices::new(
+                    runner,
+                    CursorProviderHost {
+                        base_dir: host.base_dir,
+                        resolve_attachment_path: host.resolve_attachment_path,
+                        resolve_extracted_text_path: host.resolve_extracted_text_path,
+                    },
+                    self.mcp_sessions.clone(),
+                    self.continuation_requests.clone(),
+                    Arc::new(t3_orchestration_prompt),
+                )
+            },
+            snapshot: self.snapshot.clone(),
+            cursor_sdk_catalog: server_cursor_sdk_catalog::layer(
+                outbound_client::client(),
+                &process.environment,
+            ),
+            login: Some(cursor_login::login(&process.environment)),
+            text_generation_sdk: Arc::new(TextsInWorker),
+            read_cursor_usage_limits: live_cursor_usage_limits(),
+            host_environment: process.environment.clone(),
+            home: process.home_directory.clone(),
+            log_warning: Arc::new(|message, cause| tracing::warn!(cause, "{message}")),
+        }
+    }
+
+    fn muse(&self, process: &AcpProcessHost) -> MuseDriverEnv {
+        let host = open_code_host(&self.paths);
+        let continuation_requests = self.continuation_requests.clone();
+        let workers = MuseWorkers::new(
+            self.js_helper.resolver(Sdk::Muse),
+            Arc::clone(&process.agent_scope),
+            process.process_watch.clone(),
+            process.environment.clone(),
+        );
+        MuseDriverEnv {
+            adapter: MuseAdapterServices::new(
+                MuseProviderHost {
+                    cwd: host.cwd,
+                    base_dir: host.base_dir,
+                    resolve_attachment_path: host.resolve_attachment_path,
+                    resolve_extracted_text_path: host.resolve_extracted_text_path,
+                },
+                self.mcp_sessions.clone(),
+                Arc::clone(&process.agent_scope),
+            ),
+            snapshot: self.snapshot.clone(),
+            create_host: host_maker(&workers),
+            native_event_logger: None,
+            continuation_requests: Arc::new(move |request| {
+                continuation_requests.offer(request);
+                ready(()).boxed()
+            }),
+            host_environment: process.environment.clone(),
+            home: process.home_directory.clone(),
+        }
+    }
+
     fn codex(&self, process: &AcpProcessHost) -> CodexDriverEnv {
         let (client_factory, watch_command_stops) =
             codex_processes(&self.ports, Arc::clone(&process.agent_scope), None);
@@ -701,6 +805,25 @@ impl Shared {
                 state_dir: self.paths.state_dir.clone(),
             },
         })
+    }
+}
+
+/// The worker writes the texts of Cursor, so nothing asks for its SDK here.
+struct TextsInWorker;
+
+const NO_SDK: &str = "The Cursor SDK runs in a process of its own.";
+
+impl CursorTextGenerationSdk for TextsInWorker {
+    fn load(&self) -> Result<Arc<dyn TextGenerationAgents>, Value> {
+        Err(json!(NO_SDK))
+    }
+
+    fn open_store(
+        &self,
+        _workspace_ref: String,
+        _state_root: String,
+    ) -> BoxFuture<'static, Result<Arc<dyn TextGenerationStore>, Value>> {
+        ready(Err(json!(NO_SDK))).boxed()
     }
 }
 
@@ -758,13 +881,12 @@ mod tests {
     use ortres_provider::provider_core::server_provider_continuation_requests;
     use ortres_provider::server_mcp_provider_sessions;
     use pretty_assertions::assert_eq;
-    use serde_json::json;
 
     use super::*;
     use crate::preview::port_scanner::testkit::Host;
     use crate::without_node::new_database;
 
-    /// Every agent is off, and what a probe could find is only on a PATH with nothing on it.
+    /// No agent is installed: what a probe could find is only on a PATH with nothing on it.
     #[tokio::test]
     async fn lists_the_providers_of_the_settings() {
         let home = tempfile::tempdir().unwrap();
@@ -853,18 +975,10 @@ mod tests {
                 of("claudeAgent", false, ""),
                 of("codex", false, ""),
                 of("codex_work", false, ""),
-                of(
-                    "cursor",
-                    false,
-                    "Driver 'cursor' failed to create instance: This server cannot run Cursor without Node: its SDK is JavaScript."
-                ),
+                of("cursor", true, ""),
                 of("cursor_off", false, ""),
                 of("grok", false, ""),
-                of(
-                    "muse",
-                    false,
-                    "Driver 'muse' failed to create instance: This server cannot run Muse Code without Node: its SDK is JavaScript."
-                ),
+                of("muse", true, ""),
                 of("muse_off", false, ""),
                 of("noname", false, ""),
                 of("opencode", false, ""),

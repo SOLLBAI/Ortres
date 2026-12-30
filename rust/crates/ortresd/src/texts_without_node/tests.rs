@@ -134,7 +134,7 @@ impl ProviderInstanceRegistry for Instances {
     }
 }
 
-type Asked = Arc<Mutex<Vec<Value>>>;
+pub(crate) type Asked = Arc<Mutex<Vec<Value>>>;
 
 /// An instance whose model writes `reply`, or fails as it says.
 fn instance(snapshot: &Value, reply: &Value, asked: &Asked) -> ProviderInstance {
@@ -247,22 +247,27 @@ fn templates(host: &Value, treeishes: &Arc<Mutex<Vec<String>>>) -> Templates {
     })
 }
 
-async fn repeat(root: &str, case: &Value) {
-    let (asked, treeishes) = (Asked::default(), Arc::<Mutex<Vec<String>>>::default());
-    let snapshots = golden()["providers"].as_array().unwrap();
+/// The settings and the providers of the recording.
+pub(crate) fn fake_settings() -> Value {
+    golden()["settings"].clone()
+}
+
+pub(crate) fn fake_providers() -> Vec<Value> {
+    golden()["providers"].as_array().unwrap().clone()
+}
+
+/// The models of `snapshots`, which all write `reply` and say in `asked` for whom.
+pub(crate) fn fake_writer(
+    snapshots: &[Value],
+    reply: &Value,
+    asked: &Asked,
+    settings: ReadSettings,
+) -> GetWriter {
     let instances = snapshots
         .iter()
-        .map(|snapshot| instance(snapshot, &case["reply"], &asked));
-    let mut settings = golden()["settings"].clone();
-    for (key, value) in case["settings"].as_object().unwrap() {
-        settings[key] = value.clone();
-    }
-    let settings = Arc::new(settings);
-    let settings: ReadSettings =
-        Arc::new(move || std::future::ready(Some(Arc::clone(&settings))).boxed());
-    let read = Arc::clone(&settings);
+        .map(|snapshot| instance(snapshot, reply, asked));
     let get_settings: GetSettings = Arc::new(move || {
-        let settings = read();
+        let settings = settings();
         async move { Some(settings.await?.as_ref().clone()) }.boxed()
     });
     let secrets = server_secret_resolver::layer(Vec::new(), HashMap::new);
@@ -278,11 +283,29 @@ async fn repeat(root: &str, case: &Value) {
         text_generators: Arc::new(text_generators::make(get_settings, None, secrets)),
         clock: Arc::new(now_millis),
     });
-    let writer: GetWriter = Arc::new(move || {
+    let snapshots = snapshots.to_vec();
+    Arc::new(move || {
         let texts = Arc::clone(&texts);
         let providers = snapshots.clone();
         std::future::ready(Some(Writer { texts, providers })).boxed()
-    });
+    })
+}
+
+async fn repeat(root: &str, case: &Value) {
+    let (asked, treeishes) = (Asked::default(), Arc::<Mutex<Vec<String>>>::default());
+    let mut settings = golden()["settings"].clone();
+    for (key, value) in case["settings"].as_object().unwrap() {
+        settings[key] = value.clone();
+    }
+    let settings = Arc::new(settings);
+    let settings: ReadSettings =
+        Arc::new(move || std::future::ready(Some(Arc::clone(&settings))).boxed());
+    let writer = fake_writer(
+        golden()["providers"].as_array().unwrap(),
+        &case["reply"],
+        &asked,
+        Arc::clone(&settings),
+    );
     let answers = answer_here(Inputs {
         settings,
         writer,

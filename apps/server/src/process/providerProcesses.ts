@@ -127,7 +127,11 @@ const make = Effect.gen(function* () {
     hasOtherLiveOwner,
     register: (pid: number) => {
       const provider = identity(pid);
-      if (provider === undefined || provider.ppid !== process.pid) {
+      // The process launcher starts commands on Linux, and is a child of this server.
+      if (
+        provider === undefined ||
+        (provider.ppid !== process.pid && identity(provider.ppid)?.ppid !== process.pid)
+      ) {
         throw new Error("Cannot identify spawned provider");
       }
       // A rename keeps startup from seeing a partial write. The child is gated

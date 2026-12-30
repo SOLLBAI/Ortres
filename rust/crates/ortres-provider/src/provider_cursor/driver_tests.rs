@@ -354,11 +354,19 @@ async fn persists_browser_credentials_and_closes_the_session_on_logout() {
         display_name: Some("Personal Cursor".to_owned()),
         ..instance_input("cursor-browser-persisted", "")
     };
-    let (instance, snapshot) = create_cursor_provider_instance(input.clone(), env.clone())
+    let created = create_cursor_instance(input.clone(), env.clone())
         .await
         .unwrap();
+    let (instance, snapshot, sessions) = (created.instance, created.snapshot, created.sessions);
     let status = |provider: Value| provider["auth"]["status"].clone();
     assert_eq!(status(json!(snapshot.refresh().await)), "unauthenticated");
+    let refused = (sessions.api_key)().await.unwrap_err();
+    assert_eq!(
+        refused.detail,
+        "Sign in with Cursor or add CURSOR_API_KEY in provider settings."
+    );
+    let nothing = json!({ "models": [], "sdkModels": [] });
+    assert_eq!((sessions.catalog)(), nothing);
 
     let auth = instance
         .auth
@@ -414,6 +422,11 @@ async fn persists_browser_credentials_and_closes_the_session_on_logout() {
     };
     assert_eq!(opened_keys(), ["instance-browser-key"]);
     assert_eq!(recorded.closed.load(Ordering::SeqCst), 0);
+    let key = (sessions.api_key)().await.unwrap();
+    assert_eq!(key, "instance-browser-key");
+    let catalog = (sessions.catalog)();
+    assert_eq!(catalog["sdkModels"][0]["id"], "auto");
+    assert_eq!(catalog["models"][0]["isCustom"], false);
 
     let (_, recreated) = create_cursor_provider_instance(input, env).await.unwrap();
     assert_eq!(status(json!(recreated.refresh().await)), "authenticated");

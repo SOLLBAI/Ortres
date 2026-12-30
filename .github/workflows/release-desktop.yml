@@ -173,7 +173,8 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --filter=@ortres/desktop... --filter=@ortres/scripts...
+          # ortres is the package of ortresd's JavaScript helper.
+          install-args: --filter=@ortres/desktop... --filter=ortres... --filter=@ortres/scripts...
           save-pnpm-store: ${{ inputs.save_pnpm_store }}
         env:
           pnpm_config_cache_dir: ${{ runner.temp }}/pnpm-metadata

@@ -58,6 +58,10 @@ beforeEach(() => {
   write("helpers/m3-agent-host.exe", program(0x8664));
   write("helpers/t3-acp-mcp-bridge.exe", program(0x8664));
   write("helpers/t3-resource-monitor.exe", program(0x8664));
+  write("helpers/js-helper/ortres-js-helper.mjs", "");
+  for (const name of ["sdk", "sdk-win32-x64"]) {
+    write(`helpers/js-helper/node_modules/@cursor/${name}/package.json`, "{}");
+  }
 });
 afterEach(() => NodeFS.rmSync(temp, { recursive: true, force: true }));
 
@@ -112,6 +116,9 @@ describe("the native app's package", () => {
     expect(NodeFS.existsSync(NodePath.join(folder, sampler))).toBe(true);
     NodeFS.rmSync(NodePath.join(folder, sampler));
     expect(checkPackage(folder)).toContain(`${sampler} is missing or not a program, not x64`);
+    const jsHelper = "ortresd/ortres-js-helper.mjs";
+    NodeFS.rmSync(NodePath.join(folder, jsHelper));
+    expect(checkPackage(folder)).toContain(`${jsHelper} is missing`);
 
     write("t3/client/node.exe", program(0x8664));
     NodeFS.rmSync(NodePath.join(temp, "t3/client/index.html"));

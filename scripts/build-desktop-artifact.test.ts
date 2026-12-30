@@ -100,6 +100,9 @@ const writePackagedOrtresd = Effect.fn("test.writePackagedOrtresd")(function* (
   yield* fs.chmod(path.join(directory, executableName), 0o755);
   yield* fs.writeFileString(path.join(directory, "web/index.html"), "<html></html>");
   yield* fs.writeFileString(path.join(directory, "web/assets/index.js"), "");
+  yield* fs.writeFileString(path.join(directory, "ortres-js-helper.mjs"), "");
+  yield* fs.makeDirectory(path.join(directory, "node_modules/@cursor/sdk"), { recursive: true });
+  yield* fs.writeFileString(path.join(directory, "node_modules/@cursor/sdk/package.json"), "{}");
 });
 
 const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(function* () {
@@ -749,6 +752,14 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           { from: "apps/desktop/prod-resources/ortresd", to: "ortresd" },
           platform,
         );
+        assert.deepInclude(
+          extraResources,
+          {
+            from: "apps/desktop/prod-resources/ortresd/node_modules",
+            to: "ortresd/node_modules",
+          },
+          platform,
+        );
       }
 
       // extraResources never enter app.asar; the exclusions keep the copy that
@@ -1179,6 +1190,8 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.deepStrictEqual(macError.problems, [
           "ortresd/ortresd is missing",
           "ortresd/web/index.html is missing",
+          "ortresd/ortres-js-helper.mjs is missing",
+          "ortresd/node_modules/@cursor/sdk/package.json is missing",
         ]);
 
         const linux = yield* makePackagedAppFixture({

@@ -4,10 +4,11 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::future::Future;
+use std::io::Read;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ortres_shared::host_process;
 use serde::{Deserialize, Serialize};
@@ -20,8 +21,26 @@ pub static EXTENSIONS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
     ])
 });
 
+#[path = "document_text/code_pages.rs"]
+mod code_pages;
+#[path = "document_text/epub.rs"]
+mod epub;
 #[path = "document_text_notebook.rs"]
 mod notebook;
+#[path = "document_text/office.rs"]
+mod office;
+#[path = "document_text/output.rs"]
+mod output;
+#[path = "document_text/package.rs"]
+mod package;
+#[path = "document_text/rtf.rs"]
+mod rtf;
+#[path = "document_text/tree.rs"]
+mod tree;
+#[path = "document_text/xml.rs"]
+mod xml;
+
+use output::{Output, Stop};
 
 const MAX_INPUT_BYTES: u64 = 16 * 1024 * 1024;
 const EXTRACT_TIMEOUT_MS: u64 = 15_000;
@@ -388,8 +407,7 @@ pub fn stored_only() -> DocumentText {
 /// What a rejected document ends the worker with: trying it again would give nothing else.
 const REJECTED: i32 = 2;
 
-/// For a server without Node. Only notebooks have an extractor in Rust; any other document counts
-/// as one that the worker rejects, so that its message goes out and names only the file.
+/// For a server without Node: the extractors in Rust, on a thread of this process.
 pub fn without_node() -> DocumentText {
     make_with(
         String::new(),
@@ -398,12 +416,11 @@ pub fn without_node() -> DocumentText {
         BTreeMap::new(),
         Box::new(|input| {
             Box::pin(async move {
+                let deadline = Instant::now() + Duration::from_millis(input.timeout_ms);
                 let read = tokio::task::spawn_blocking(move || match &input.args[..] {
                     [_, path, extension] if extension == ".ipynb" => extract_notebook(path),
-                    _ => Err(RunError {
-                        code: Some(REJECTED),
-                        message: "Unsupported document".to_owned(),
-                    }),
+                    [_, path, extension] => extract_document(path, extension, deadline),
+                    _ => Err(rejected("Unsupported document")),
                 });
                 read.await.map_err(|error| RunError {
                     code: None,
@@ -413,6 +430,68 @@ pub fn without_node() -> DocumentText {
         }),
         Box::new(system_now_ms),
     )
+}
+
+fn rejected(reason: &str) -> RunError {
+    RunError {
+        code: Some(REJECTED),
+        message: reason.to_owned(),
+    }
+}
+
+fn extract_document(path: &str, extension: &str, deadline: Instant) -> Result<String, RunError> {
+    let mut document = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(MAX_INPUT_BYTES + 1).read_to_end(&mut document))
+        .map_err(|error| RunError {
+            code: None,
+            message: error.to_string(),
+        })?;
+    let extension = extension.trim_start_matches('.');
+    extract_text(&document, extension, deadline).map_err(|stop| match stop {
+        Stop::Rejected(reason) => rejected(reason),
+        Stop::TimedOut | Stop::Truncated => RunError {
+            code: None,
+            message: "The extraction took too long.".to_owned(),
+        },
+    })
+}
+
+/// `extractDocumentText` of `apps/server/src/provider/documentTextWorker.ts`
+fn extract_text(document: &[u8], extension: &str, deadline: Instant) -> Result<String, Stop> {
+    let mut out = Output::new(deadline);
+    let ended = write_text(document, extension, &mut out);
+    out.finish(ended)
+}
+
+fn write_text(document: &[u8], extension: &str, out: &mut Output) -> Result<(), Stop> {
+    if document.len() as u64 > MAX_INPUT_BYTES {
+        return Err(Stop::Truncated);
+    }
+    let write: fn(&mut package::Package, &mut Output) -> Result<(), Stop> = match extension {
+        "rtf" => return rtf::text(document, out),
+        "docx" => office::word,
+        "xlsx" => office::workbook,
+        "pptx" => office::presentation,
+        "odt" => office::open_text,
+        "ods" => office::open_spreadsheet,
+        "odp" => office::open_presentation,
+        "epub" => epub::chapters,
+        _ => return Err(Stop::Rejected("Unsupported document")),
+    };
+    let files = package::Files::read(document, out.deadline())?;
+    let entities = match extension {
+        "epub" => Some(epub::entities()?),
+        _ => None,
+    };
+    let mut package = package::Package {
+        files: &files,
+        extension,
+        entities: entities.as_ref(),
+        skipped: Vec::new(),
+    };
+    write(&mut package, out)?;
+    package.skipped.iter().try_for_each(|part| out.push(part))
 }
 
 fn extract_notebook(path: &str) -> Result<String, RunError> {
@@ -749,7 +828,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn without_node_only_a_notebook_has_a_text() {
+    async fn without_node_a_document_has_the_text_that_rust_extracts() {
         let directory = tempfile::tempdir().expect("tempdir");
         let documents = without_node();
         let ensure = async |name: &str, content: &str| {
@@ -763,7 +842,45 @@ mod tests {
             ensure("survey.IPYNB", notebook).await.as_deref(),
             Some("## Cell 1 (markdown)\nVessel: Larkspur")
         );
-        assert_eq!(ensure("broken.ipynb", "{").await, None);
-        assert_eq!(ensure("report.docx", notebook).await, None);
+        assert_eq!(
+            ensure("note.RTF", r"{\rtf1 Available}").await.as_deref(),
+            Some("Available")
+        );
+        for extension in &*EXTENSIONS {
+            let name = format!("broken.{extension}");
+            assert_eq!(ensure(&name, "invalid document").await, None, "{name}");
+        }
+    }
+
+    #[test]
+    fn every_extension_has_an_extractor() {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        for extension in EXTENSIONS.iter().filter(|extension| **extension != "ipynb") {
+            let reason = extract_text(b"invalid document", extension, deadline);
+            let expected = match *extension {
+                "rtf" => "Invalid RTF document",
+                _ => "Invalid archive",
+            };
+            assert_eq!(reason, Err(Stop::Rejected(expected)), "{extension}");
+        }
+        let unknown = extract_text(b"", "md", deadline);
+        assert_eq!(unknown, Err(Stop::Rejected("Unsupported document")));
+    }
+
+    #[test]
+    fn a_document_that_grew_beyond_the_limit_is_cut() {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let grown = vec![b' '; 16 * 1024 * 1024 + 1];
+        assert_eq!(
+            extract_text(&grown, "rtf", deadline).as_deref(),
+            Ok("\n\n[Extracted text truncated at document extraction limits.]")
+        );
+    }
+
+    #[test]
+    fn stops_when_the_time_is_over() {
+        let deadline = Instant::now();
+        let archive = b"PK\x05\x06\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+        assert_eq!(extract_text(archive, "docx", deadline), Err(Stop::TimedOut));
     }
 }

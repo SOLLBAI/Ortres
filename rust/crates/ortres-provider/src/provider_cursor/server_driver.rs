@@ -79,8 +79,8 @@ pub fn live_cursor_usage_limits() -> ReadCursorUsageLimits {
 pub type MakeCursorCredentialStore =
     Arc<dyn Fn(&str, Option<&str>) -> CursorCredentialStore + Send + Sync>;
 
-/// `CursorDriverEnv`. The JavaScript `@cursor/sdk` has no Rust port, so what TypeScript takes
-/// from it (`login`, `text_generation_sdk`) is an input.
+/// `CursorDriverEnv`. What TypeScript takes from the JavaScript `@cursor/sdk` (`login`,
+/// `text_generation_sdk`) is an input.
 #[derive(Clone)]
 pub struct CursorDriverEnv {
     /// `ProviderHost.paths.stateDir`.
@@ -356,11 +356,37 @@ fn legacy_credential_file(state_dir: &str, instance_id: &str) -> PathBuf {
         .join("cursor.json")
 }
 
-/// `CursorDriver.create`, with the live snapshot that `ProviderInstance.snapshot` cannot hold.
+/// What the sessions of an instance need when they run outside its own adapter.
+#[derive(Clone)]
+pub struct CursorSessions {
+    /// `{ models, sdkModels }` of the last catalog that listed any.
+    pub catalog: Arc<dyn Fn() -> Value + Send + Sync>,
+    /// Refuses while the account signs in or out. Never logged.
+    pub api_key: Arc<dyn Fn() -> ApiKeyFuture + Send + Sync>,
+}
+
+pub type ApiKeyFuture = BoxFuture<'static, Result<String, ProviderSetupError>>;
+
+pub struct CreatedCursorInstance {
+    pub instance: ProviderInstance,
+    /// The live one, which `instance.snapshot` cannot hold.
+    pub snapshot: DriverSnapshot<CursorSettings>,
+    pub sessions: CursorSessions,
+}
+
 pub async fn create_cursor_provider_instance(
     input: ProviderDriverCreateInput<CursorSettings>,
     env: CursorDriverEnv,
 ) -> Result<(ProviderInstance, DriverSnapshot<CursorSettings>), ProviderDriverError> {
+    let created = create_cursor_instance(input, env).await?;
+    Ok((created.instance, created.snapshot))
+}
+
+/// `CursorDriver.create`.
+pub async fn create_cursor_instance(
+    input: ProviderDriverCreateInput<CursorSettings>,
+    env: CursorDriverEnv,
+) -> Result<CreatedCursorInstance, ProviderDriverError> {
     let process_env = merge_provider_instance_environment(
         Some(&provider_instance_variables(&input.environment)),
         &env.host_environment,
@@ -421,6 +447,22 @@ pub async fn create_cursor_provider_instance(
     let get_sdk_models = {
         let catalog = Arc::clone(&catalog);
         Arc::new(move || lock(&catalog).sdk_models.clone())
+    };
+    let sessions = CursorSessions {
+        catalog: {
+            let catalog = Arc::clone(&catalog);
+            Arc::new(move || {
+                let catalog = lock(&catalog);
+                json!({ "models": catalog.models, "sdkModels": catalog.sdk_models })
+            })
+        },
+        api_key: {
+            let auth = auth.clone();
+            Arc::new(move || {
+                let auth = auth.clone();
+                async move { auth.require_api_key().await }.boxed()
+            })
+        },
     };
     let sdk_runner = Arc::clone(&env.adapter.runner);
     let orchestration_adapter = make_cursor_adapter_v2(
@@ -568,7 +610,11 @@ pub async fn create_cursor_provider_instance(
         auth: Some(Box::new(auth.controller)),
         acp_session_management: None,
     };
-    Ok((instance, snapshot))
+    Ok(CreatedCursorInstance {
+        instance,
+        snapshot,
+        sessions,
+    })
 }
 
 /// `CursorDriver.usage`; its `kind` is "scan".

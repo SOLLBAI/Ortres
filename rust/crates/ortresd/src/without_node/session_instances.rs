@@ -121,6 +121,7 @@ pub(crate) mod tests {
     use crate::provider::provider_auth_service::make_auth_service_before_sessions;
     use crate::provider::provider_instance_registry::ProviderInstanceRegistry;
     use crate::provider::provider_instance_registry_mutator::ProviderInstanceConfigMap;
+    use crate::without_node::js_helper;
     use crate::without_node::provider_answers::tests::idle_registry;
     use crate::without_node::upkeep_answers::tests::idle_upkeep;
 
@@ -129,6 +130,7 @@ pub(crate) mod tests {
         Providers {
             registry: idle_registry(),
             upkeep: idle_upkeep(&instances),
+            js_helper: js_helper::tests::without_node(),
             instances,
             auth: make_auth_service_before_sessions(Arc::new(sign_ins)),
             forget_secrets: Arc::new(|| ready(()).boxed()),
