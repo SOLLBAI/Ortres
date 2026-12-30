@@ -35,6 +35,9 @@ const NEVER_NULL: [&str; 6] = [
     "themeId",
 ];
 const THEME_ID: &str = "^(?!(?:system|light|dark)$)[a-z0-9](?:[a-z0-9-]{0,47})$";
+const THEME_COLOR: &str = "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$";
+const TRIMMED: &str = "^\\S[\\s\\S]*\\S$|^\\S$|^$";
+const THREAD_SEARCH_QUERY_MAX_LENGTH: u64 = 200;
 const INVALID_REQUEST: i32 = -32600;
 const PARSE_ERROR: i32 = -32700;
 const UNSUPPORTED_VERSION: i32 = -32022;
@@ -53,7 +56,41 @@ const LOG_LEVELS: [&str; 8] = [
 
 pub fn input_schema(tool: &AdvertisedTool) -> Option<Value> {
     let mut entry: Value = serde_json::from_str(&tool.entry).ok()?;
-    Some(entry.get_mut("inputSchema")?.take())
+    let mut schema = entry.get_mut("inputSchema")?.take();
+    listed_constraints(tool.listed.name.as_str(), &mut schema);
+    Some(schema)
+}
+
+/// Constraints of the tool's codec that the listed JSON schema leaves out: a string that keeps
+/// its spaces is only `type: string` there, and a filter on a trimmed string is dropped.
+fn listed_constraints(tool: &str, schema: &mut Value) {
+    match tool {
+        "t3_thread_search" => {
+            let query = &mut schema["properties"]["query"];
+            query["minLength"] = json!(2);
+            query["maxLength"] = json!(THREAD_SEARCH_QUERY_MAX_LENGTH);
+        }
+        "t3_theme_read" | "t3_theme_set" => {
+            let fields = schema["properties"]
+                .get_mut("theme")
+                .and_then(|theme| theme.get_mut("properties"))
+                .and_then(Value::as_object_mut);
+            if let Some(fields) = fields {
+                for field in ["canvas", "accent"] {
+                    if let Some(color) = fields.get_mut(field) {
+                        color["pattern"] = json!(THEME_COLOR);
+                    }
+                }
+                if let Some(colors) = fields.get_mut("colors") {
+                    colors["propertyNames"] = json!({ "pattern": "^[a-zA-Z][a-zA-Z0-9]{0,63}$" });
+                }
+            }
+        }
+        "t3_worktree_list" => {
+            schema["properties"]["limit"]["x-separate-bounds"] = json!(true);
+        }
+        _ => {}
+    }
 }
 
 /// The arguments as the tool's JSON codec decodes them: an optional one that is `null` is left out,
@@ -177,9 +214,18 @@ fn refusal(schema: &Value, value: &Value, path: &mut Vec<Value>, optional: bool)
             let Some(text) = value.as_str() else {
                 return Some(expected("string", optional));
             };
-            // Every listed pattern asks for no spaces at either end.
-            if schema["pattern"].is_string() && js_trim(text) != text {
-                return Some("Expected a string with no leading or trailing whitespace".to_owned());
+            if let Some(pattern) = schema["pattern"].as_str() {
+                if pattern == TRIMMED {
+                    if js_trim(text) != text {
+                        return Some(
+                            "Expected a string with no leading or trailing whitespace".to_owned(),
+                        );
+                    }
+                } else if regex::Regex::new(pattern)
+                    .is_ok_and(|expression| !expression.is_match(text))
+                {
+                    return Some(format!("Expected a string matching the RegExp {pattern}"));
+                }
             }
             let length = text.encode_utf16().count();
             length_refusal(schema, length, "minLength", "maxLength")
@@ -277,17 +323,26 @@ fn range_refusal(schema: &Value, number: f64) -> Option<String> {
     let (least, most) = (bound("minimum"), bound("maximum"));
     let below = least.is_some_and(|(at, _)| number < at);
     let above = most.is_some_and(|(at, _)| number > at);
-    match (least, most) {
-        (Some((_, least)), Some((_, most))) if below || above => {
-            return Some(format!("Expected a value between {least} and {most}"));
-        }
-        (Some((_, least)), _) if below => {
+    if schema["x-separate-bounds"].as_bool() == Some(true) {
+        if let Some((_, least)) = least.filter(|_| below) {
             return Some(format!("Expected a value greater than or equal to {least}"));
         }
-        (_, Some((_, most))) if above => {
+        if let Some((_, most)) = most.filter(|_| above) {
             return Some(format!("Expected a value less than or equal to {most}"));
         }
-        _ => {}
+    } else {
+        match (least, most) {
+            (Some((_, least)), Some((_, most))) if below || above => {
+                return Some(format!("Expected a value between {least} and {most}"));
+            }
+            (Some((_, least)), _) if below => {
+                return Some(format!("Expected a value greater than or equal to {least}"));
+            }
+            (_, Some((_, most))) if above => {
+                return Some(format!("Expected a value less than or equal to {most}"));
+            }
+            _ => {}
+        }
     }
     let (_, over) = bound("exclusiveMinimum").filter(|(at, _)| number <= *at)?;
     Some(format!("Expected a value greater than {over}"))
