@@ -1,0 +1,34 @@
+{
+  "connection": "ready",
+  "canWrite": true,
+  "environmentLabel": "This machine",
+  "projects": [
+    { "id": "project-1", "title": "Example Project" }
+  ],
+  "tasks": [
+    {
+      "id": "task-1",
+      "title": "Daily triage",
+      "prompt": "Review open pull requests and summarize changes.",
+      "projectId": "project-1",
+      "enabled": true,
+      "schedule": { "type": "fixed", "timeOfDay": "09:00", "weekdays": [1, 2, 3, 4, 5] },
+      "threadMode": "new_thread",
+      "workspaceMode": "worktree",
+      "lastRunStatus": "succeeded",
+      "lastRunAt": "2026-01-01T09:00:00Z"
+    },
+    {
+      "id": "task-2",
+      "title": "Webhook smoke",
+      "prompt": "Check the deployment event.",
+      "projectId": "project-1",
+      "enabled": false,
+      "schedule": { "type": "webhook" },
+      "threadMode": "continue",
+      "workspaceMode": "root",
+      "lastRunStatus": null,
+      "lastRunAt": null
+    }
+  ]
+}
