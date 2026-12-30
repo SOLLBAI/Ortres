@@ -13,8 +13,8 @@ use tokio::net::TcpListener;
 
 use super::*;
 use crate::preview::server_browser::{
-    BrowserContext, BrowserPage, NavigationOptions, RenderScale, SnapshotDiagnostics,
-    SnapshotRendering,
+    BrowserContext, BrowserPage, ChooserFile, ChooserFiles, FileChooser, NavigationOptions,
+    RenderScale, SnapshotDiagnostics, SnapshotRendering,
 };
 use crate::preview::server_browser_page::no_pointer;
 use crate::server_browser_contexts::{ChromeIdentityInput, ServerBrowserContextsOptions};
@@ -203,6 +203,62 @@ async fn a_missing_target_times_out_with_playwrights_words() {
         "The click may have happened and removed its target or navigated; check the page before retrying. No element matches \"#nothing\" after the timeout; take a fresh snapshot and use its locator."
     );
     // As the server does when it ends.
+    contexts.close().await;
+    assert_eq!(browsers_of(&directory), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a browser"]
+async fn saves_a_download_and_answers_a_file_chooser() {
+    let directory = TempDir::new().unwrap();
+    let url = serve().await;
+    let contexts = contexts(&directory, headless_shell());
+    let context = contexts.context_for("work", None).await.unwrap();
+    let page = open(&context, &url).await;
+    let evaluate = |script: &'static str| page.evaluate(script, None);
+
+    let download = page.wait_for_download(10_000.0);
+    let start = "() => { const link = document.createElement('a'); link.download = 'notes.txt';\
+        link.href = URL.createObjectURL(new Blob(['moss'])); link.click(); }";
+    let (download, started) = tokio::join!(download, evaluate(start));
+    started.unwrap();
+    let download = download.unwrap();
+    assert_eq!(download.suggested_filename(), "notes.txt");
+    assert_eq!(download.failure().await.unwrap(), None);
+    let saved = directory.path().join("saved.txt");
+    download.save_as(saved.clone()).await.unwrap();
+    assert_eq!(std::fs::read_to_string(&saved).unwrap(), "moss");
+
+    let (offer, mut offered) = tokio::sync::mpsc::unbounded_channel::<Arc<dyn FileChooser>>();
+    page.set_file_chooser_listener(Some(Arc::new(move |chooser| {
+        let _ = offer.send(chooser);
+    })));
+    // Applied before the picker opens.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let ask = "() => { const input = document.createElement('input'); input.type = 'file';\
+        input.accept = '.txt'; input.id = 'files'; document.body.append(input); input.click(); }";
+    evaluate(ask).await.unwrap();
+    let chooser = tokio::time::timeout(Duration::from_secs(10), offered.recv()).await;
+    let chooser = chooser.unwrap().unwrap();
+    assert!(!chooser.is_multiple());
+    let accept = chooser.accept_attribute().await.unwrap();
+    assert_eq!(accept.as_deref(), Some(".txt"));
+    assert!(chooser.owns_current_document().await.unwrap());
+    let read = "() => document.querySelector('#files').files[0].text()";
+    let files = ChooserFiles::Buffers(vec![ChooserFile {
+        name: "a.txt".to_owned(),
+        mime_type: "text/plain".to_owned(),
+        buffer: b"fern".to_vec(),
+    }]);
+    chooser.set_files(files).await.unwrap();
+    assert_eq!(evaluate(read).await.unwrap(), json!("fern"));
+    let paths = vec![saved.to_string_lossy().into_owned()];
+    let files = ChooserFiles::Paths {
+        paths,
+        timeout: 5_000,
+    };
+    chooser.set_files(files).await.unwrap();
+    assert_eq!(evaluate(read).await.unwrap(), json!("moss"));
     contexts.close().await;
     assert_eq!(browsers_of(&directory), 0);
 }

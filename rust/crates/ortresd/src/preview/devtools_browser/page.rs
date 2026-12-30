@@ -3,14 +3,16 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, Weak};
+use std::time::Duration;
 
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use serde_json::{Value, json};
-use tokio::sync::watch;
+use tokio::sync::{broadcast, watch};
 
 use super::browser::{Context, auto_attach, resume};
 use super::connection::{CallError, Session, until_true};
+use super::downloads::DownloadHandle;
 use super::frames::{FrameHandle, FrameSession, PageState, Told, World, WorldName, preview_of};
 use super::input::Input;
 use super::locator::ElementLocator;
@@ -57,6 +59,8 @@ pub struct Page {
     pub(super) input: Input,
     /// Counts the snapshots begun; those of viewers are not queued, so two can overlap.
     pub(super) snapshots: AtomicU64,
+    downloads: broadcast::Sender<Arc<DownloadHandle>>,
+    pub(super) file_chooser_listener: Mutex<Option<FileChooserListener>>,
 }
 
 /// `parseInt` of the `width=` and `height=` in `window.open`'s features.
@@ -127,6 +131,8 @@ impl Page {
             navigation_timeout: AtomicU64::new(UNSET),
             input: Input::default(),
             snapshots: AtomicU64::new(0),
+            downloads: broadcast::Sender::new(16),
+            file_chooser_listener: Mutex::default(),
             target_id: target_id.clone(),
         });
         lock(&PAGES).insert(id, Arc::downgrade(&page));
@@ -391,6 +397,10 @@ impl Page {
         if main && options.is_none() {
             session.post("Inspector.enable", json!({}));
         }
+        if lock(&self.file_chooser_listener).is_some() {
+            let enabled = json!({ "enabled": true });
+            session.post("Page.setInterceptFileChooserDialog", enabled);
+        }
         send("Runtime.runIfWaitingForDebugger", json!({}));
     }
 
@@ -440,6 +450,28 @@ impl Page {
         for event in early {
             self.tell(&event);
         }
+    }
+
+    pub(super) fn has_frame(&self, id: &str) -> bool {
+        lock(&self.state).frames.contains_key(id)
+    }
+
+    /// The page that offers a download which began in this one. A tab opened only to download never
+    /// loads a document.
+    pub(super) fn origin_of_download(&self) -> Option<Arc<Self>> {
+        if lock(&self.state).awaits_navigation {
+            self.finish_initialization(Err(js_error("Starting new page download")));
+        }
+        let is_open = |page: &Arc<Self>| lock(&page.state).initialized;
+        self.arc().ok().filter(is_open).or_else(|| {
+            let opener = self.opener.as_ref().and_then(Weak::upgrade);
+            opener.filter(is_open)
+        })
+    }
+
+    pub(super) fn offer_download(&self, download: Arc<DownloadHandle>) {
+        let _ = self.downloads.send(Arc::clone(&download));
+        self.tell(&PageEvent::Download(download));
     }
 
     fn first_navigation_done(&self) {
@@ -567,6 +599,15 @@ impl Page {
             }
             "Page.frameRequestedNavigation" if params["disposition"] == "currentTab" => {
                 self.update(|state| state.requested_navigation(key, frame));
+            }
+            "Page.fileChooserOpened" => {
+                let handle = lock(&self.state)
+                    .frames
+                    .get(frame)
+                    .map(|frame| Arc::clone(&frame.handle));
+                if let (Some(frame), Some(node)) = (handle, params["backendNodeId"].as_i64()) {
+                    tokio::spawn(Arc::clone(self).offer_file_chooser(frame, node));
+                }
             }
             "Page.javascriptDialogOpening" => self.dialog_opened(&session, params),
             "Page.javascriptDialogClosed" => lock(&self.state).dialogs.clear(),
@@ -1147,10 +1188,27 @@ impl BrowserPage for Page {
 
     fn wait_for_download(
         &self,
-        _timeout: f64,
+        timeout: f64,
     ) -> BoxFuture<'static, Result<Arc<dyn Download>, Error>> {
-        let refused = js_error("page.waitForEvent: The Rust server does not take downloads yet.");
-        async move { Err(refused) }.boxed()
+        // From here on, so a download that begins before the first poll counts.
+        let mut downloads = self.downloads.subscribe();
+        let closed = until_true(self.closed.subscribe());
+        let limit = Duration::from_secs_f64((timeout / 1000.0).clamp(0.0, 1e9));
+        async move {
+            let failed = tokio::select! {
+                biased;
+                Ok(download) = downloads.recv() => return Ok(download as Arc<dyn Download>),
+                () = closed => js_error(CLOSED),
+                () = tokio::time::sleep(limit) => Error {
+                    name: "TimeoutError".to_owned(),
+                    message: format!(
+                        "Timeout {timeout}ms exceeded while waiting for event \"download\""
+                    ),
+                },
+            };
+            Err(prefixed("page.waitForEvent", failed))
+        }
+        .boxed()
     }
 
     fn close(&self, run_before_unload: bool) -> BoxFuture<'static, Result<(), Error>> {
@@ -1175,6 +1233,17 @@ impl BrowserPage for Page {
         lock(&self.listeners).push(Arc::from(listener));
     }
 
-    /// Choosers come with downloads and recordings.
-    fn set_file_chooser_listener(&self, _listener: Option<FileChooserListener>) {}
+    fn set_file_chooser_listener(&self, listener: Option<FileChooserListener>) {
+        let enabled = listener.is_some();
+        let was_enabled = {
+            let mut current = lock(&self.file_chooser_listener);
+            std::mem::replace(&mut *current, listener).is_some()
+        };
+        if enabled != was_enabled {
+            for session in self.sessions() {
+                let params = json!({ "enabled": enabled });
+                session.post("Page.setInterceptFileChooserDialog", params);
+            }
+        }
+    }
 }

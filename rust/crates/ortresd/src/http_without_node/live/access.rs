@@ -37,6 +37,10 @@ pub(super) async fn admit(
 }
 
 impl Signed {
+    pub(super) fn may(&self, scope: &str) -> bool {
+        Caller::of(&self.session).require(scope).is_ok()
+    }
+
     /// Ends once the session is no longer valid, or that cannot be told. With `keeps_key` also once
     /// the session has another key than the one this request was signed with.
     pub(super) fn ended(

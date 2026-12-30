@@ -52,7 +52,7 @@ fn environment() -> HashMap<String, String> {
         .collect()
 }
 
-fn this_process() -> HostProcess {
+pub(crate) fn this_process() -> HostProcess {
     HostProcess {
         environment: environment(),
         platform: host_process::platform().to_owned(),

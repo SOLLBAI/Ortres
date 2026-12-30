@@ -3,8 +3,6 @@
 //! texts are Playwright 1.64's; its page-side script runs unchanged from
 //! `playwright_injected.js.txt`.
 
-#![allow(dead_code)]
-
 use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
@@ -23,6 +21,8 @@ use crate::server_browser_contexts::{ServerBrowserContexts, present_as_chrome};
 
 mod browser;
 mod connection;
+mod downloads;
+mod files;
 mod frames;
 mod input;
 mod launch;

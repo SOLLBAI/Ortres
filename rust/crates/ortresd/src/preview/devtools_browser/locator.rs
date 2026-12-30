@@ -9,11 +9,13 @@ use futures::future::BoxFuture;
 use serde_json::{Value, json};
 
 use super::connection::CallError;
+use super::files::InputFiles;
 use super::frames::FrameHandle;
 use super::page::Page;
 use super::progress::{Progress, backoff, pause};
 use super::script::{Failure, Held, NOT_CONNECTED, Scope, value};
 use super::{CLOSED, js_error, lock, next_id};
+use crate::preview::server_browser::ChooserFiles;
 use crate::preview::server_browser_page::{Error, Locator};
 
 /// Left, top, width and height.
@@ -741,6 +743,39 @@ impl ElementLocator {
                             })
                         })
                         .await
+                    },
+                )
+                .await
+            },
+        )
+    }
+
+    pub(super) fn set_input_files(
+        &self,
+        paths: Vec<String>,
+        timeout_ms: u64,
+    ) -> BoxFuture<'static, Result<(), Error>> {
+        self.run(
+            "locator.setInputFiles",
+            timeout_ms,
+            move |page, progress, selector| async move {
+                let files = ChooserFiles::Paths {
+                    paths,
+                    timeout: timeout_ms,
+                };
+                let files = InputFiles::read(files).await?;
+                let files = &files;
+                on_element(
+                    &page,
+                    &progress,
+                    &selector,
+                    false,
+                    |element, _| async move {
+                        Ok(if files.put_into(&element).await? {
+                            Acted::Done(())
+                        } else {
+                            Acted::NotConnected
+                        })
                     },
                 )
                 .await

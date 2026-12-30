@@ -59,10 +59,7 @@ export const WITHOUT_NODE_STATES = {
   "mcp-team-tools": runs,
   "mcp-environment-tools": runs,
   "mcp-workflow-tools": fails(JAVASCRIPT_BODIES, /the workflow definition to load/),
-  "mcp-preview-tools": fails(
-    "the browser of the server runs in Node",
-    /Every preview tool says: Browser tabs on the server need Node/,
-  ),
+  "mcp-preview-tools": runs,
   "codex-output": runs,
   "codex-suggestions": runs,
   "thread-branch-sync": runs,

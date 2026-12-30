@@ -91,4 +91,25 @@ return {
     element.scrollBy(x, y);
   },
   focusText: (element) => focusTextTarget(element),
+  fileInput(element, multiple, directory) {
+    const input = injected.retarget(element, "follow-label");
+    if (!input)
+      return null;
+    if (input.tagName !== "INPUT")
+      throw injected.createStacklessError("Node is not an HTMLInputElement");
+    if (multiple && !input.multiple && !input.webkitdirectory)
+      throw injected.createStacklessError("Non-multiple file input can only accept single file");
+    if (directory && !input.webkitdirectory)
+      throw injected.createStacklessError("File input does not support directories, pass individual files instead");
+    if (!directory && input.webkitdirectory)
+      throw injected.createStacklessError("[webkitdirectory] input requires passing a path to a directory");
+    return input;
+  },
+  setFiles(element, files) {
+    injected.setInputFiles(element, files);
+  },
+  nextInput: (element) => new Promise((resolve) => element.addEventListener("input", () => resolve(), { once: true })),
+  accept: (element) => element.getAttribute("accept"),
+  isMultiple: (element) => !!element.multiple,
+  isInDocument: (element) => element.ownerDocument === document,
 };

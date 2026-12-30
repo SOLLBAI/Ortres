@@ -19,7 +19,6 @@ async fn call(
         threads: &threads,
         broker: &browser.broker,
         manager: manager.clone(),
-        without_node: false,
     };
     controls.answer(input).await
 }
@@ -72,33 +71,6 @@ async fn lists_the_threads_tabs_in_pages() {
     assert_eq!(last["sessions"].as_array().unwrap().len(), 1);
     assert_eq!(last["nextCursor"], Value::Null);
     assert_eq!(last["serverEpoch"], first["serverEpoch"]);
-}
-
-#[tokio::test]
-async fn without_node_both_say_what_is_missing() {
-    let mut scope = scope();
-    scope.capabilities.remove(&McpCapability::Preview);
-    let browser = Browser::start(&scope, |_| Ok(Value::Null)).await;
-    let threads = threads(&scope);
-    let controls = Controls {
-        scope: &scope,
-        threads: &threads,
-        broker: &browser.broker,
-        manager: manager::make(),
-        without_node: true,
-    };
-    let list = Input::List {
-        cursor: 0,
-        limit: 1,
-    };
-    let close = Input::Close {
-        tab_id: "tab".to_owned(),
-    };
-    for input in [list, close] {
-        let refused = failure(controls.answer(input).await);
-        let message = refused["message"].as_str().unwrap();
-        assert!(message.starts_with("Browser tabs on the server need Node"));
-    }
 }
 
 #[tokio::test]

@@ -127,7 +127,6 @@ impl Browser {
             threads: &threads,
             broker: &self.broker,
             state_dir: Path::new("unused"),
-            without_node: false,
         };
         preview.answer(tool, arguments.as_object().unwrap()).await
     }
@@ -176,41 +175,6 @@ fn page(request: &PreviewAutomationRequest) -> Answer {
 
 fn icon() -> Value {
     json!({ "_tag": "website", "pageUrl": "https://example.com/" })
-}
-
-#[tokio::test]
-async fn without_node_no_tool_leads_to_a_retry() {
-    let mut scope = scope();
-    scope.capabilities.remove(&McpCapability::Preview);
-    let threads = threads(&scope);
-    let broker = make::make();
-    let preview = Preview {
-        scope: &scope,
-        threads: &threads,
-        broker: &broker,
-        state_dir: Path::new("unused"),
-        without_node: true,
-    };
-    let needs_node = "Browser tabs on the server need Node";
-    // Node would word the refusal of these arguments, and there is none to ask.
-    for arguments in [json!({}), json!({ "unknown": 1 })] {
-        for tool in [Tool::Act, Tool::Status, Tool::Open, Tool::RecordingStop] {
-            let refused = message(preview.answer(tool, arguments.as_object().unwrap()).await);
-            assert!(refused.starts_with(needs_node), "{refused}");
-            assert!(refused.contains("do not retry"), "{refused}");
-        }
-    }
-    let ToolOutcome::ContentError {
-        content,
-        structured,
-    } = preview.answer(Tool::Snapshot, &Map::new()).await
-    else {
-        panic!("no refusal");
-    };
-    let text = content[0]["text"].as_str().unwrap();
-    assert!(text.contains(needs_node), "{text}");
-    let said = structured["error"]["message"].as_str().unwrap();
-    assert!(said.starts_with(needs_node), "{said}");
 }
 
 #[tokio::test]

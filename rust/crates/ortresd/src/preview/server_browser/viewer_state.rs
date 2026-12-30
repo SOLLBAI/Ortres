@@ -413,10 +413,12 @@ pub async fn make(inputs: ServerBrowserInputs) -> ServerBrowser {
         &["--base-dir", &inputs.base_dir],
     );
     let browser_dir = inputs.state_dir.join("server-browser");
-    let saved_profiles_path = browser_dir.join("reported-profiles.json");
     let downloads_root = browser_dir.join("downloads");
     remeasure::clear_downloads_root(&downloads_root).await;
-    let profiles = ProfileStore::read(saved_profiles_path).await;
+    let profiles = match &inputs.profiles {
+        Some(profiles) => Arc::clone(profiles),
+        None => ProfileStore::read(browser_dir.join("reported-profiles.json")).await,
+    };
 
     if !sandbox_disabled(&inputs.host.environment) && inputs.sandbox_blocked {
         tracing::warn!(
@@ -475,11 +477,12 @@ fn contexts_options(
             } else {
                 ""
             };
-            diagnose(LaunchFailure {
+            let diagnosed = diagnose(LaunchFailure {
                 executable,
                 setup_command: setup_command.clone(),
                 output: output.to_owned(),
-            })
+            });
+            async move { diagnosed.await.map(|error| Arc::new(error) as SharedError) }.boxed()
         })),
         env: None,
         chrome: ChromeIdentityInput {

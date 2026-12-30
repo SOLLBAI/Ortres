@@ -484,7 +484,7 @@ async fn diagnoses_a_launcher_failure_against_the_real_executable() {
     let profiles = TempDir::new().unwrap();
     let (engine, pool) = pool(ServerBrowserContextsOptions {
         diagnose: Some(Arc::new(|executable, cause| {
-            async move { Ok(format!("diagnosed {executable}: {cause}")) }.boxed()
+            async move { Some(js_error(format!("diagnosed {executable}: {cause}"))) }.boxed()
         })),
         launcher: Some(Arc::new(|_| async { Err("EACCES".to_owned()) }.boxed())),
         ..options(&profiles)
@@ -498,9 +498,9 @@ async fn diagnoses_a_launcher_failure_against_the_real_executable() {
 async fn an_executable_that_is_not_found_is_reported_as_it_is() {
     let profiles = TempDir::new().unwrap();
     let (_, pool) = pool(ServerBrowserContextsOptions {
-        executable: Arc::new(|| async { Err("No Chrome here.".to_owned()) }.boxed()),
+        executable: Arc::new(|| async { Err(js_error("No Chrome here.")) }.boxed()),
         diagnose: Some(Arc::new(|_, _| {
-            async { Ok("diagnosed".to_owned()) }.boxed()
+            async { Some(js_error("diagnosed")) }.boxed()
         })),
         ..options(&profiles)
     });

@@ -15,8 +15,8 @@ use super::script::{FOCUS_TEXT_TARGET, value};
 use super::{js_error, shared, snapshot};
 use crate::preview::server_browser::viewer_state::js_number;
 use crate::preview::server_browser::{
-    BrowserCdpSession, BrowserPage, OperationResult, ServerBrowserPageOperations, SharedError,
-    SnapshotRendering,
+    BrowserCdpSession, BrowserPage, OperationResult, PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+    ServerBrowserPageOperations, SharedError, SnapshotRendering,
 };
 use crate::preview::server_browser_page::page_answer::page_answer;
 use crate::preview::server_browser_page::shrink_png::{is_timeout, named_target_timeout};
@@ -27,6 +27,17 @@ use crate::preview::server_browser_page::{
 };
 
 const UNRESPONSIVE_SCRIPT_PROBE_MS: f64 = 1_000.0;
+const FRAME_ANSWER_MS: u64 = 1_000;
+const RECORDING_ENCODER: &str = include_str!("recording_encoder.js.txt");
+/// Lets finite transitions end, so a capture shows where they lead.
+const SETTLED: &str = r#"(async () => {
+  const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  await paint();
+  await Promise.allSettled(document.getAnimations()
+    .filter(animation => animation.playState === "running" && animation.effect?.getComputedTiming().iterations !== Infinity)
+    .map(animation => animation.finished));
+  await paint();
+})()"#;
 /// Keys cost about a millisecond each, so long text is sent in pieces that stop at the deadline.
 const TYPED_PIECE: usize = 64;
 
@@ -329,6 +340,17 @@ async fn type_text(page: Arc<Page>, input: Value) -> OperationResult {
     Ok(None)
 }
 
+async fn set_input_files(page: Arc<Page>, input: Value) -> Result<bool, SharedError> {
+    let Some(locator) = target(&page, &input)? else {
+        return Ok(false);
+    };
+    let paths = input["paths"].as_array().into_iter().flatten();
+    let paths = paths.filter_map(Value::as_str).map(str::to_owned);
+    let timeout_ms = Deadline::of(&input).timeout_ms;
+    let set = locator.set_input_files(paths.collect(), timeout_ms).await;
+    set.map(|()| true).map_err(shared)
+}
+
 async fn press(page: Arc<Page>, input: Value) -> OperationResult {
     let modifiers = input["modifiers"].as_array().into_iter().flatten();
     let keys = modifiers.chain([&input["key"]]).filter_map(Value::as_str);
@@ -531,11 +553,10 @@ impl ServerBrowserPageOperations for DevToolsPageOperations {
 
     fn set_input_files(
         &self,
-        _page: Arc<dyn BrowserPage>,
-        _input: Value,
+        page: Arc<dyn BrowserPage>,
+        input: Value,
     ) -> BoxFuture<'static, Result<bool, SharedError>> {
-        let refused = shared(js_error("The Rust server does not choose files yet."));
-        async move { Err(refused) }.boxed()
+        on_page(&page, |page| set_input_files(page, input))
     }
 
     fn type_text(
@@ -616,14 +637,26 @@ impl ServerBrowserPageOperations for DevToolsPageOperations {
 
     fn capture_final_recording_frame(
         &self,
-        _cdp: Arc<dyn BrowserCdpSession>,
-        _quality: u32,
+        cdp: Arc<dyn BrowserCdpSession>,
+        quality: u32,
     ) -> BoxFuture<'static, Result<Option<String>, SharedError>> {
-        let refused = shared(js_error("The Rust server does not record yet."));
-        async move { Err(refused) }.boxed()
+        begun(async move {
+            let captured = async {
+                let settled = json!({ "expression": SETTLED, "awaitPromise": true });
+                cdp.send("Runtime.evaluate", settled).await.ok()?;
+                capture_viewport(cdp.as_ref(), Some(quality)).await.ok()
+            };
+            let captured = timeout(Duration::from_millis(FRAME_ANSWER_MS), captured).await;
+            Ok(captured.ok().flatten())
+        })
     }
 
-    fn recording_encoder_script(&self, _frame_rate: u32) -> String {
-        "(() => { throw new Error(\"The Rust server does not record yet.\"); })()".to_owned()
+    fn recording_encoder_script(&self, frame_rate: u32) -> String {
+        RECORDING_ENCODER
+            .replace("@FRAME_RATE@", &frame_rate.to_string())
+            .replace(
+                "@MAX_BYTES@",
+                &PROVIDER_SEND_TURN_MAX_FILE_BYTES.to_string(),
+            )
     }
 }

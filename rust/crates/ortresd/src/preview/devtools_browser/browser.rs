@@ -16,6 +16,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use super::connection::{Session, until_true};
+use super::downloads::Downloads;
 use super::launch::launch;
 use super::page::Page;
 use super::{CLOSED, js_error, lock, next_id, prefixed, started};
@@ -59,6 +60,7 @@ pub struct Browser {
     disconnected: Mutex<Vec<Listener>>,
     /// `CDPSession`s of the callers are attached through a session of their own.
     callers: OnceCell<Arc<Session>>,
+    downloads: Downloads,
 }
 
 pub struct Context {
@@ -101,6 +103,7 @@ impl Browser {
             opened: watch::Sender::new(0),
             disconnected: Mutex::default(),
             callers: OnceCell::new(),
+            downloads: Downloads::default(),
         });
         let persistent = default_context.is_some();
         if let Some(options) = default_context {
@@ -119,7 +122,7 @@ impl Browser {
                 return Err(js_error(CLOSED));
             }
             if persistent && browser.headless {
-                browser.refuse_downloads(None).await?;
+                browser.accept_downloads(None).await?;
             }
             root.call("Target.setAutoAttach", auto_attach()).await?;
             if persistent {
@@ -160,9 +163,12 @@ impl Browser {
         Ok(())
     }
 
-    /// Downloads are not offered yet, so Chrome must not write any either.
-    async fn refuse_downloads(&self, context: Option<&str>) -> Result<(), Error> {
-        let mut params = json!({ "behavior": "deny" });
+    async fn accept_downloads(&self, context: Option<&str>) -> Result<(), Error> {
+        let mut params = json!({
+            "behavior": "allowAndName",
+            "downloadPath": self.downloads.folder()?,
+            "eventsEnabled": true,
+        });
         if let Some(context) = context {
             params["browserContextId"] = context.into();
         }
@@ -189,8 +195,32 @@ impl Browser {
                     page.did_close();
                 }
             }
+            "Browser.downloadWillBegin" => self.download_begun(params),
+            "Browser.downloadProgress" => {
+                let id = params["guid"].as_str().unwrap_or_default();
+                match params["state"].as_str() {
+                    Some("completed") => self.downloads.ended(id, None),
+                    Some("canceled") => self.downloads.ended(id, Some("canceled")),
+                    _ => {}
+                }
+            }
             "close" => self.did_disconnect(),
             _ => {}
+        }
+    }
+
+    fn download_begun(&self, params: &Value) {
+        let text = |name: &str| params[name].as_str().unwrap_or_default();
+        let pages: Vec<Arc<Page>> = lock(&self.pages).values().cloned().collect();
+        let Some(page) = pages.iter().find(|page| page.has_frame(text("frameId"))) else {
+            return;
+        };
+        let Some(origin) = page.origin_of_download() else {
+            return;
+        };
+        let (id, url, name) = (text("guid"), text("url"), text("suggestedFilename"));
+        if let Some(download) = self.downloads.begun(origin.context.id, id, url, name) {
+            origin.offer_download(download);
         }
     }
 
@@ -251,6 +281,7 @@ impl Browser {
         }
         // Ends the process, or removes what a crashed one left.
         drop(lock(&self.ending).take());
+        self.downloads.close();
         let listeners = std::mem::take(&mut *lock(&self.disconnected));
         for listener in listeners {
             listener();
@@ -319,7 +350,7 @@ impl EngineBrowser for Browser {
                 .call("Target.createBrowserContext", params)
                 .await?;
             let id = created["browserContextId"].as_str().unwrap_or_default();
-            browser.refuse_downloads(Some(id)).await?;
+            browser.accept_downloads(Some(id)).await?;
             let context = Context::new(&browser, Some(id.to_owned()), Some(options));
             let open = {
                 let mut contexts = lock(&browser.contexts);
@@ -395,6 +426,7 @@ impl Context {
     }
 
     fn did_close(&self) {
+        self.browser.downloads.stop(Some(self.id));
         let listeners = {
             let mut listeners = lock(&self.listeners);
             if self.closed.swap(true, Ordering::SeqCst) {

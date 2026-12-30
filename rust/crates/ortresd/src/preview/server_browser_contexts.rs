@@ -18,12 +18,14 @@ use crate::preview::preview_browser_host::sandbox_disabled;
 use crate::preview::server_browser::SharedError;
 use crate::preview::server_browser_page::Error;
 
-type ExecutableFinder = Arc<dyn Fn() -> BoxFuture<'static, Result<String, String>> + Send + Sync>;
+type ExecutableFinder =
+    Arc<dyn Fn() -> BoxFuture<'static, Result<String, SharedError>> + Send + Sync>;
 type Launcher = Arc<
     dyn Fn(String) -> BoxFuture<'static, Result<Option<MovedExecutable>, String>> + Send + Sync,
 >;
+/// `None` when the cause says all there is.
 type Diagnoser =
-    Arc<dyn Fn(String, String) -> BoxFuture<'static, Result<String, String>> + Send + Sync>;
+    Arc<dyn Fn(String, String) -> BoxFuture<'static, Option<SharedError>> + Send + Sync>;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -418,7 +420,7 @@ impl<E: Engine> State<E> {
 
 impl<E: Engine> Inner<E> {
     async fn launch_options(&self) -> Result<LaunchOptions, SharedError> {
-        let executable_path = (self.options.executable)().await.map_err(js_error)?;
+        let executable_path = (self.options.executable)().await?;
         let env = self.options.env.clone();
         let env = env.unwrap_or_else(|| {
             std::env::vars_os()
@@ -474,7 +476,7 @@ impl<E: Engine> Inner<E> {
         let launched = match (launched, &self.options.diagnose) {
             (Err(cause), Some(diagnose)) => {
                 let diagnosed = diagnose(executable, cause.to_string()).await;
-                Err(js_error(diagnosed.unwrap_or_else(|error| error)))
+                Err(diagnosed.unwrap_or(cause))
             }
             (launched, _) => launched,
         };
