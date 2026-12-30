@@ -809,7 +809,11 @@ async fn prepare_home(
         "marketplaceLibraryDir": text(&base_dir.join("library"))?,
         "marketplaceCatalog": MARKETPLACE_CATALOG.as_slice(),
         "cwd": text(&options.cwd)?,
-        "serverSelfUpdate": null,
+        "serverSelfUpdate": if options.is_supervised {
+            json!("boot-service")
+        } else {
+            Value::Null
+        },
         "serverFacts": facts::server_facts(options),
     });
     Listen::parse(&format!("ORTRES_SIDECAR_LISTEN {listen}"))
@@ -1009,6 +1013,27 @@ mod tests {
         });
         let refused = prepare_home(&options, &mut None).await.unwrap_err();
         assert!(refused.to_string().contains("--tls-key"), "{refused}");
+    }
+
+    #[tokio::test]
+    async fn advertises_self_update_only_when_the_launcher_started_it() {
+        for supervised in [false, true] {
+            let home = tempfile::tempdir().unwrap();
+            let mut options = options(home.path(), None);
+            options.is_supervised = supervised;
+            let mut held = None;
+            let listen = prepare_home(&options, &mut held).await.unwrap();
+            assert_eq!(listen.no_self_update, !supervised);
+            assert_eq!(
+                listen.server_facts.as_ref().unwrap()["serverSelfUpdate"],
+                if supervised {
+                    json!("boot-service")
+                } else {
+                    Value::Null
+                }
+            );
+            drop(held);
+        }
     }
 
     #[tokio::test]
