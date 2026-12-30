@@ -61,8 +61,7 @@ pub(crate) fn ensure_free_space(directory: &Path, needed: u64) -> anyhow::Result
 
 /// Whether the first start of this home still has to copy the Node data.
 pub(crate) fn copy_expected(state_dir: &Path) -> bool {
-    COPIED.iter().any(|name| path_exists(&state_dir.join(name)))
-        && !is_ours(state_dir)
+    COPIED.iter().any(|name| path_exists(&state_dir.join(name))) && !is_ours(state_dir)
 }
 
 /// Copies the state unless the last owner was this server: a Node server takes the marker away
