@@ -47,6 +47,7 @@ fn workers() -> Arc<MuseWorkers> {
             let launch = SdkWorker {
                 command: "node".to_owned(),
                 args: vec!["-e".to_owned(), WORKER.to_owned()],
+                env: std::collections::BTreeMap::new(),
             };
             ready(Ok(launch)).boxed()
         }),

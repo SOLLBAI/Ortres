@@ -109,10 +109,14 @@ pub struct Options {
 }
 
 impl Options {
-    /// Whether this server only has to end to be started again. The desktop app does so too, and
-    /// only that gives an envelope.
+    /// Whether the desktop app started this server: only that gives an envelope.
+    pub fn is_of_desktop_app(&self) -> bool {
+        self.mode == Mode::Desktop && self.desktop_bootstrap.is_some()
+    }
+
+    /// Whether this server only has to end to be started again. The desktop app does so too.
     pub fn starts_again(&self) -> bool {
-        self.is_supervised || (self.mode == Mode::Desktop && self.desktop_bootstrap.is_some())
+        self.is_supervised || self.is_of_desktop_app()
     }
 
     /// Where a browser on this machine reaches this server.

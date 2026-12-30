@@ -64,6 +64,8 @@ const DESKTOP_BACKEND_ENV_NAMES = [
   "ORTRES_TAILSCALE_SERVE_PORT",
   // Of the renderer. ortresd refuses to start with it.
   "VITE_DEV_SERVER_URL",
+  // Set below for the local server only: it names this app's Electron.
+  "ORTRES_FALLBACK_NODE_PATH",
 ] as const;
 
 // Windows forwards these variables into WSL only through WSLENV.
@@ -336,6 +338,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
     const backendExposure = yield* serverExposure.backendConfig;
+    const executablePath = yield* HostProcess.ExecutablePath;
 
     const bootstrap = {
       mode: "desktop" as const,
@@ -369,6 +372,8 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
         ...backendChildEnvPatch(),
         ORTRES_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
         ORTRES_CLI_PATH: Option.getOrUndefined(input.cliPath),
+        // For a user without Node.js: Electron runs as one.
+        ORTRES_FALLBACK_NODE_PATH: executablePath,
         [DESKTOP_HOST_SCOPE_ENV]: input.hostScope,
       },
       extendEnv: true,

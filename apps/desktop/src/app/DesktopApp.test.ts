@@ -347,7 +347,7 @@ it.effect(
       yield* fs.writeFileString(
         launcher,
         DesktopCliShim.renderCliShim({
-          target: { kind: "appimage", appImage: removedAppImage },
+          target: { kind: "appimage", appImage: removedAppImage, executableName: "ortres" },
           shimPath: launcher,
           t3Home: baseDir,
         }),
