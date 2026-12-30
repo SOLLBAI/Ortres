@@ -32,7 +32,7 @@ pub struct Plan {
 pub fn plan(text: &str, update: &Update) -> Option<Plan> {
     let current = load(text)?;
     let (next, secret_changes) = updated(&current, update).ok()?;
-    let text = file_text(&next)?;
+    let text = file_text(&next, &Map::new())?;
     (load(&text)? == next).then_some(Plan {
         text,
         secret_changes,
@@ -211,12 +211,18 @@ static ATOMIC_KEYS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
 });
 
 /// The file `writeSettingsAtomically` writes. The defaults are left out of the encoded settings
-/// instead of the decoded ones: the two only differ inside values without a default.
-pub fn file_text(settings: &Value) -> Option<String> {
+/// instead of the decoded ones: the two only differ inside values without a default. `unknown` are
+/// the keys of the file that no setting has.
+pub fn file_text(settings: &Value, unknown: &Map<String, Value>) -> Option<String> {
     let encoded = encode_server_settings(settings)?;
     let defaults = encode_server_settings(default_server_settings())?;
-    let sparse = without_defaults(&encoded, Some(&defaults)).unwrap_or(Value::Object(Map::new()));
-    let mut text = js_json::stringify_pretty(&js_json::in_key_order(&sparse)).ok()?;
+    let mut file = match without_defaults(&encoded, Some(&defaults)) {
+        Some(Value::Object(sparse)) => sparse,
+        _ => Map::new(),
+    };
+    file.extend(unknown.clone());
+    let file = js_json::in_key_order(&Value::Object(file));
+    let mut text = js_json::stringify_pretty(&file).ok()?;
     text.push('\n');
     Some(text)
 }

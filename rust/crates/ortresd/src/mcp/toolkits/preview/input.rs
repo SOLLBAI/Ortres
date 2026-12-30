@@ -1,13 +1,15 @@
 //! What a call of a `preview_*` tool asks of the browser
 //! (`apps/server/src/mcp/toolkits/preview/tools.ts`).
 //!
-//! `None` stands for arguments that Node's schemas would refuse or rewrite: Node words the refusal.
+//! `None` stands for arguments that Node's schemas would refuse or rewrite: Node words the refusal,
+//! or without it the listed schemas and [`refusal`].
 
 use ortres_shared::js_text::js_trim;
 use serde_json::{Map, Value, json};
 
 use super::handlers::Tool;
 use crate::mcp::preview_automation_broker::PreviewAutomationOperation as Operation;
+use crate::mcp::without_node::invalid_argument;
 use crate::preview::sessions_rpc::{VIEWPORT_DIMENSION, VIEWPORT_MAX_AREA, VIEWPORT_PRESET_IDS};
 
 /// `PREVIEW_RECORDING_STOP_TIMEOUT_MS`.
@@ -407,6 +409,111 @@ fn request(operation: Operation, mut input: Map<String, Value>) -> Request {
     }
 }
 
+const ONE_TARGET: &str = "Provide exactly one target.";
+const NOT_BOTH: &str = "Provide at most one of selector or locator.";
+
+/// Why the filters of `previewAutomation.ts` refuse fields that each fit their own schema.
+fn mismatch(kind: &str, input: &Map<String, Value>) -> Option<String> {
+    let targets = count(input, &["selector", "locator"]);
+    let wrong = match kind {
+        "preview_open" => (input.contains_key("tabId")
+            && input.get("reuseExistingTab") == Some(&json!(false)))
+        .then_some("tabId cannot be combined with reuseExistingTab=false."),
+        "preview_navigate" => (count(input, &["url", "target"]) != 1)
+            .then_some("Provide exactly one of url or target."),
+        "preview_resize" if is_viewport(input) => None,
+        "preview_resize" => {
+            let size = count(input, &["width", "height"]);
+            let others = count(input, &["preset", "orientation"]);
+            match input.get("mode").and_then(Value::as_str) {
+                _ if size == 1 => Some("Custom dimensions require both width and height."),
+                Some("fill") => {
+                    Some("Fill mode does not accept a preset, dimensions, or orientation.")
+                }
+                Some("freeform") if size == 0 || others > 0 => Some(
+                    "Freeform mode requires width and height and does not accept a preset or orientation.",
+                ),
+                Some("freeform") => {
+                    return Some(format!(
+                        "Custom viewport area must not exceed {VIEWPORT_MAX_AREA} pixels."
+                    ));
+                }
+                Some("preset") => {
+                    Some("Preset mode requires a preset and does not accept custom dimensions.")
+                }
+                _ => None,
+            }
+        }
+        "preview_wait_for" if targets > 1 => Some(NOT_BOTH),
+        "preview_wait_for" => (targets + count(input, &["text", "urlIncludes"]) == 0)
+            .then_some("Provide at least one wait condition."),
+        "click" | "hover" if count(input, &["x", "y"]) == 1 => {
+            Some("Coordinates require both x and y.")
+        }
+        "click" | "hover" => (!has_one_pointer_target(input)).then_some(ONE_TARGET),
+        "select" => (targets != 1).then_some("Provide exactly one of selector or locator."),
+        "type" | "upload" | "scroll" if targets > 1 => Some(NOT_BOTH),
+        "scroll" => {
+            (count(input, &["deltaX", "deltaY"]) == 0).then_some("Provide deltaX or deltaY.")
+        }
+        _ => None,
+    };
+    wrong.map(str::to_owned)
+}
+
+/// What the strict input of an action asks beyond `PreviewAutomationActInput`.
+fn action_schema(action: &str) -> Option<Value> {
+    let timeout = json!({
+        "type": "integer", "minimum": 1, "maximum": 60_000, "x-separate-bounds": true,
+    });
+    let trimmed = json!({ "type": "string", "pattern": r"^\S[\s\S]*\S$|^\S$|^$" });
+    Some(match action {
+        "click" => json!({ "type": "object", "properties": {
+            "timeoutMs": timeout,
+            "clickCount": { "type": "integer", "minimum": 1, "maximum": 3 },
+        } }),
+        "type" => json!({ "type": "object", "required": ["text"], "properties": {
+            "text": {}, "timeoutMs": timeout,
+        } }),
+        "hover" | "scroll" => json!({ "type": "object", "properties": { "timeoutMs": timeout } }),
+        "select" => json!({ "type": "object", "required": ["values"], "properties": {
+            "values": { "type": "array", "maxItems": 100 }, "timeoutMs": timeout,
+        } }),
+        "drag" => json!({ "type": "object", "required": ["source", "target"], "properties": {
+            "source": {}, "target": {}, "timeoutMs": timeout,
+        } }),
+        "upload" => json!({ "type": "object", "required": ["paths"], "properties": {
+            "paths": { "type": "array", "maxItems": 20, "items": trimmed }, "timeoutMs": timeout,
+        } }),
+        "press" => {
+            json!({ "type": "object", "required": ["key"], "properties": { "key": trimmed } })
+        }
+        _ => return None,
+    })
+}
+
+/// Why Node refuses arguments that fit the tool's listed schema. Its tool answers for an action, so
+/// that is a result; the rest is an error of the request.
+pub enum Refusal {
+    Arguments(String),
+    Action(String),
+}
+
+pub fn refusal(tool: &str, arguments: &Map<String, Value>) -> Option<Refusal> {
+    if tool != "preview_act" {
+        return mismatch(tool, arguments).map(Refusal::Arguments);
+    }
+    let action = arguments.get("action")?.as_str()?;
+    let mut own = arguments.clone();
+    if action == "scroll" {
+        own.shift_remove("timeoutMs");
+    }
+    let wrong = invalid_argument(&action_schema(action)?, &own);
+    wrong
+        .or_else(|| mismatch(action, &own))
+        .map(Refusal::Action)
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
@@ -511,6 +618,62 @@ mod tests {
         ] {
             assert!(decoded(tool, &refused).is_none(), "{refused}");
         }
+    }
+
+    #[test]
+    fn words_what_the_listed_schemas_cannot_say() {
+        let area = "Custom viewport area must not exceed 8294400 pixels.";
+        for (tool, arguments, words) in [
+            (
+                "preview_navigate",
+                json!({}),
+                "Provide exactly one of url or target.",
+            ),
+            (
+                "preview_resize",
+                json!({ "mode": "freeform", "width": 300 }),
+                "Custom dimensions require both width and height.",
+            ),
+            (
+                "preview_resize",
+                json!({ "mode": "freeform", "width": 3840, "height": 2161 }),
+                area,
+            ),
+            (
+                "preview_wait_for",
+                json!({}),
+                "Provide at least one wait condition.",
+            ),
+            ("preview_act", json!({ "action": "click" }), ONE_TARGET),
+            (
+                "preview_act",
+                json!({ "action": "scroll" }),
+                "Provide deltaX or deltaY.",
+            ),
+            (
+                "preview_act",
+                json!({ "action": "drag", "source": "a" }),
+                "Missing key\n  at [\"target\"]",
+            ),
+            (
+                "preview_act",
+                json!({ "action": "click", "locator": "a", "clickCount": 4 }),
+                "Expected a value between 1 and 3\n  at [\"clickCount\"]",
+            ),
+            (
+                "preview_act",
+                json!({ "action": "press", "key": " Enter" }),
+                "Expected a string with no leading or trailing whitespace\n  at [\"key\"]",
+            ),
+        ] {
+            let said = match refusal(tool, arguments.as_object().unwrap()) {
+                Some(Refusal::Arguments(said) | Refusal::Action(said)) => said,
+                None => panic!("{arguments} is taken"),
+            };
+            assert_eq!(said, words, "{arguments}");
+        }
+        let fits = json!({ "action": "hover", "locator": "a" });
+        assert!(refusal("preview_act", fits.as_object().unwrap()).is_none());
     }
 
     #[test]

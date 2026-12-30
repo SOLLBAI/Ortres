@@ -101,7 +101,7 @@ mod mcp {
         }
         pub mod preview {
             pub mod handlers;
-            mod input;
+            pub mod input;
             mod recording;
             mod snapshot;
         }

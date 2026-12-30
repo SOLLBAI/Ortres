@@ -30,7 +30,7 @@ import { getDefaultBuildArch } from "./lib/build-target-arch.ts";
 import { loadRepoEnv } from "./lib/public-config.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
-import { copySpeechEngine } from "./lib/speech-engine.ts";
+import { SPEECH_LIBRARIES, copySpeechEngine } from "./lib/speech-engine.ts";
 import { resolveTaggedSourceVersion } from "./lib/tagged-source-version.ts";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -2138,6 +2138,51 @@ const stageJsHelper = Effect.fn("stageJsHelper")(function* (input: {
   );
 });
 
+/** Installs the engine for the target: this checkout only has the libraries of the build machine. */
+const stageSpeechEngine = Effect.fn("stageSpeechEngine")(function* (input: {
+  readonly stageDir: string;
+  readonly modules: string;
+  readonly platform: typeof BuildPlatform.Type;
+  readonly arch: typeof BuildArch.Type;
+  readonly verbose: boolean;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const os = { mac: "darwin", linux: "linux", win: "win32" }[input.platform];
+  const platforms = (input.arch === "universal" ? ["arm64", "x64"] : [input.arch])
+    .map((arch) => `${os}-${arch}`)
+    .filter((platform) => platform in SPEECH_LIBRARIES);
+  if (platforms.length === 0) return;
+
+  yield* fs.makeDirectory(input.stageDir, { recursive: true });
+  const manifest = path.join(input.stageDir, "package.json");
+  const packageJson = yield* encodeJsonString({
+    name: "ortres-speech-engine",
+    private: true,
+    packageManager: rootPackageJson.packageManager,
+    dependencies: { "transcribe-cpp": serverPackageJson.dependencies["transcribe-cpp"] },
+  });
+  yield* fs.writeFileString(manifest, `${packageJson}\n`);
+  const workspaceConfig = yield* encodeStageWorkspaceConfig(
+    createStageWorkspaceConfig({
+      platform: input.platform,
+      arch: input.arch,
+      // It would build from source what its packages bring built.
+      allowBuilds: { koffi: false },
+    }),
+  );
+  yield* fs.writeFileString(path.join(input.stageDir, "pnpm-workspace.yaml"), workspaceConfig);
+  const install = yield* resolveSpawnCommand("vp", [...STAGE_INSTALL_ARGS]);
+  yield* runCommand(
+    ChildProcess.make(install.command, install.args, {
+      cwd: input.stageDir,
+      shell: install.shell,
+    }),
+    { label: "install the engine for speech", verbose: input.verbose },
+  );
+  copySpeechEngine({ from: manifest, modules: input.modules, platforms });
+});
+
 export const stageBrowserSecret = Effect.fn("stageBrowserSecret")(function* (input: {
   readonly repoRoot: string;
   readonly stageResourcesDir: string;
@@ -3316,13 +3361,12 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   );
   yield* stageKeyringNativeBinaries(stageAppDir, options.platform, options.arch);
 
-  const speechOs = { mac: "darwin", linux: "linux", win: "win32" }[options.platform];
-  copySpeechEngine({
-    from: path.join(repoRoot, "apps/server/package.json"),
+  yield* stageSpeechEngine({
+    stageDir: path.join(stageRoot, "speech"),
     modules: path.join(stageProdResourcesDir, "ortresd/node_modules"),
-    platforms: (options.arch === "universal" ? ["arm64", "x64"] : [options.arch]).map(
-      (arch) => `${speechOs}-${arch}`,
-    ),
+    platform: options.platform,
+    arch: options.arch,
+    verbose: options.verbose,
   });
 
   // electron-builder treats empty signing variables as enabled; scrub them before spawning.
