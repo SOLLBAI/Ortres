@@ -330,6 +330,8 @@ mod managed_settings;
 #[path = "policy/managed_updates.rs"]
 mod managed_updates;
 mod marketplace;
+#[cfg(debug_assertions)]
+mod model_text;
 mod mcp_apps {
     pub mod mcp_app_model_context;
     pub mod mcp_app_requests;
@@ -892,6 +894,10 @@ fn main() -> anyhow::Result<()> {
     }
     if argv.first().map(String::as_str) == Some(provider::antigravity_browser_helper::ARGUMENT) {
         std::process::exit(provider::antigravity_browser_helper::run(&argv[1..]));
+    }
+    #[cfg(debug_assertions)]
+    if argv.first().map(String::as_str) == Some(model_text::ARGUMENT) {
+        std::process::exit(model_text::main());
     }
     if mcp::acp_commands::is_command(argv.first()) {
         std::process::exit(mcp::acp_commands::run(&argv));

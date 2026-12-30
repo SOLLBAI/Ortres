@@ -10,6 +10,8 @@ use ortres_orchestration::thread_management_service::{
 };
 use serde_json::{Map, Value, json};
 
+#[cfg(debug_assertions)]
+use super::threads::{arguments_of, checked_for};
 use super::threads::{checked, decoded};
 use crate::mcp::mcp_invocation_context::{
     McpInvocationScope, OrchestratorMcpFailure, require_thread_scope,
@@ -23,7 +25,7 @@ pub fn handler(tool: &str) -> Option<ToolHandler> {
 }
 
 /// `ThreadManagementService.awaitBackgroundTasks`.
-trait AwaitsBackground: Send + Sync {
+pub trait AwaitsBackground: Send + Sync {
     fn await_background_tasks<'a>(
         &'a self,
         input: &'a AwaitBackgroundTasksInput,
@@ -109,6 +111,24 @@ async fn background_wait(call: ToolCall) -> ToolOutcome {
             .map_err(Into::into)
     };
     checked(&call, Access::ReadsAsCaller, run).await
+}
+
+/// [`background_wait`] over other thread reads and waits, for `ortresd model-text`.
+#[cfg(debug_assertions)]
+pub async fn call_over<R: ThreadAccessReads + ?Sized>(
+    threads: &R,
+    waits: &dyn AwaitsBackground,
+    scope: &McpInvocationScope,
+    arguments: &Map<String, Value>,
+) -> ToolOutcome {
+    let declared = ["taskIds", "waiting"];
+    let tool = "t3_background_wait";
+    let Some(wait) = arguments_of(arguments, scope, tool, &declared).and_then(|own| decode(&own))
+    else {
+        return ToolOutcome::ToNode;
+    };
+    let run = async { mark(threads, waits, scope, wait).await.map_err(Into::into) };
+    checked_for(scope, threads, Access::ReadsAsCaller, run).await
 }
 
 #[cfg(test)]

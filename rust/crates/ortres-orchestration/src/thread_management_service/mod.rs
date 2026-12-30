@@ -41,7 +41,10 @@ mod wait;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub use background_work::{AwaitBackgroundTasksInput, AwaitedBackgroundTasks, StopWorkflowInput};
+pub use background_work::{
+    AwaitBackgroundTasksInput, AwaitedBackgroundTasks, StopWorkflowInput, awaited_background_tasks,
+    awaiting_provider_thread,
+};
 pub use delegated_tasks::StopDelegatedTasksInput;
 pub use errors::{
     BackgroundWaitReason, ForceStopThreadError, StopWorkflowError, StopWorkflowReason,

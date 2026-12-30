@@ -14,6 +14,15 @@ pub mod upstream;
 mod usage_meter;
 mod watchdog;
 
+#[cfg(debug_assertions)]
+pub use json_text::JsonText;
+#[cfg(debug_assertions)]
+pub use namespace_tools::{
+    NamespaceNames, NamespacedName, ResponseRestorer, flatten_namespace_tools,
+};
+#[cfg(debug_assertions)]
+pub use prepared_body::static_prefix;
+
 use std::borrow::Cow;
 use std::sync::Arc;
 
