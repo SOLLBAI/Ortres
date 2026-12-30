@@ -556,7 +556,11 @@ export async function startBackend(options) {
     if (prepared?.staticDir) flags.push("--static-dir", prepared.staticDir);
     child = NodeChildProcess.spawn(ortresdPath, ["--without-node", ...flags], {
       cwd: repoRoot,
-      env: { ...env, ...witnessNode(tmp, env) },
+      env: {
+        ...env,
+        ...witnessNode(tmp, env),
+        ...(options.jsHelper ? { ORTRES_JS_HELPER_PATH: options.jsHelper } : {}),
+      },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
       detached: NodePath.sep !== "\\",

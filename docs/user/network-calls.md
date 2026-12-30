@@ -6,6 +6,11 @@ you or your tools explicitly initiate:
 
 - **Provider traffic**: your prompts, replies, and file context go to the model providers you
   configure (Anthropic, OpenAI, local servers, and so on), under their own privacy policies.
+- **Cloud dictation**: only after you choose OpenAI, Grok Voice Transcribe or OpenRouter under
+  Settings → Voice, the environment you chose sends each recording to `api.openai.com`,
+  `api.x.ai` or `openrouter.ai`, with the API key saved there. OpenAI and xAI also get your
+  vocabulary hints; OpenRouter does not. For OpenRouter the environment also reads its public list
+  of speech models, without your key.
 - **Plan usage**: Ortres asks your signed-in Claude Code and Codex accounts how much of their
   plan is left, and, if you configure a CLIProxyAPI hub, asks the hub. Your Claude organization
   and ChatGPT account IDs go only to Anthropic, OpenAI or your hub. Your devices see only a

@@ -6,7 +6,6 @@ const notApplicable = (why) => ({ state: "not applicable", why });
 
 const JAVASCRIPT_BODIES =
   "workflow definitions and bodies are JavaScript, which only the Node server runs";
-const NO_DRIVER = /its SDK is JavaScript|No orchestration provider adapter is registered/i;
 
 export const WITHOUT_NODE_STATES = {
   smoke: runs,
@@ -41,8 +40,8 @@ export const WITHOUT_NODE_STATES = {
   "fx-turns": runs,
   "pi-turns": runs,
   "omp-turns": runs,
-  "muse-turns": fails("Muse runs in a JavaScript SDK in the Node server's worker", NO_DRIVER),
-  "cursor-turns": fails("Cursor runs in a JavaScript SDK in the Node server's worker", NO_DRIVER),
+  "muse-turns": runs,
+  "cursor-turns": runs,
   "opencode-model-server": runs,
   "opencode2-model-server": runs,
   "provider-updates": runs,

@@ -92,7 +92,19 @@ pub fn make_cursor_credential_store(
     instance_id: &str,
     legacy_file: Option<&str>,
 ) -> CursorCredentialStore {
-    let credentials = (host.credentials)("cursor", instance_id);
+    cursor_credential_store_over(
+        (host.credentials)("cursor", instance_id),
+        instance_id,
+        legacy_file,
+    )
+}
+
+/// [`make_cursor_credential_store`] over the host's credentials for `cursor` and this instance.
+pub fn cursor_credential_store_over(
+    credentials: ProviderCredentials,
+    instance_id: &str,
+    legacy_file: Option<&str>,
+) -> CursorCredentialStore {
     if let Some(legacy_file) = legacy_file {
         let migration = (|| -> Result<(), String> {
             let Ok(legacy) = fs::read_to_string(legacy_file) else {

@@ -1,5 +1,5 @@
 //! What a running session and a client ask of a provider instance beside its adapter: the members
-//! `claudeSessions`, `antigravitySessions`, `managedRuntime`, `resetCredit` and `snapshot.applyUsageLimits` of the
+//! `claudeSessions`, `antigravitySessions`, `cursorSessions`, `managedRuntime`, `resetCredit` and `snapshot.applyUsageLimits` of the
 //! TypeScript `ProviderInstance`.
 
 use std::sync::Arc;
@@ -8,6 +8,7 @@ use futures::future::BoxFuture;
 use ortres_provider::claude_model_catalog::ClaudeModelCatalog;
 use ortres_provider::provider_core::server_errors::ProviderDriverError;
 use ortres_provider::provider_core::server_snapshot::ProviderUsageLimitsReport;
+use ortres_provider::provider_cursor::server_driver::CursorSessions;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -23,14 +24,16 @@ pub struct SessionMembers {
     pub apply_usage_limits: Option<ApplyUsageLimits>,
     pub antigravity: Option<AntigravitySessions>,
     pub claude: Option<ClaudeSessions>,
+    pub cursor: Option<CursorSessions>,
     /// Of a Codex whose sign-in Ortres manages.
     pub managed_runtime: Option<ResolveManagedRuntime>,
-    /// Only in a server without Node, for an instance that starts a program of the user's.
+    /// Only in a server without Node, for an instance that starts a program of the user's or a
+    /// JavaScript SDK.
     pub missing_node: Option<MissingNode>,
     pub reset_credit: Option<ResetCredit>,
 }
 
-/// Says that the program is a script whose Node is not there, if that is so now.
+/// Says that the Node which the instance needs is not there, if that is so now.
 pub type MissingNode = Arc<dyn Fn() -> BoxFuture<'static, Option<String>> + Send + Sync>;
 
 /// `antigravitySessions`, as `orchestrationAntigravity` asks for it. Can answer with the key and the

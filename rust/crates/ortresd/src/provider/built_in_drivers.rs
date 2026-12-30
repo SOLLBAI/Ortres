@@ -27,9 +27,7 @@ use ortres_provider::provider_core::server_snapshot::{
 };
 use ortres_provider::provider_core::server_text_generation_operations::ProviderTextGeneration;
 use ortres_provider::provider_cursor::server_adapter::CURSOR_DRIVER_KIND;
-use ortres_provider::provider_cursor::server_driver::{
-    CursorDriverEnv, create_cursor_provider_instance,
-};
+use ortres_provider::provider_cursor::server_driver::{CursorDriverEnv, create_cursor_instance};
 use ortres_provider::provider_fx::server_acp_support::FX_DRIVER_KIND;
 use ortres_provider::provider_fx::server_driver::{FxDriverEnv, create_fx_provider_instance};
 use ortres_provider::provider_grok::server_acp_support::GROK_DRIVER_KIND;
@@ -126,11 +124,7 @@ const CLAUDE: BuiltInDriver = built_in(CLAUDE_DRIVER_KIND, |env| {
     Arc::new(claude_driver(&env.claude))
 });
 const CURSOR: BuiltInDriver = built_in(CURSOR_DRIVER_KIND, |env| {
-    Arc::new(driver(
-        CURSOR_DRIVER_KIND,
-        &env.cursor,
-        create_cursor_provider_instance,
-    ))
+    Arc::new(cursor_driver(&env.cursor))
 });
 const GROK: BuiltInDriver = built_in(GROK_DRIVER_KIND, |env| {
     Arc::new(driver(
@@ -210,14 +204,14 @@ pub fn built_in_drivers(env: &BuiltInDriversEnv) -> Vec<Arc<dyn AnyProviderDrive
         .collect()
 }
 
-/// The environments of the drivers that need nothing of Node. The others are not registered then,
-/// so their instances are listed as unavailable.
+/// The environments of the drivers in a server without Node.
 #[derive(Clone)]
 pub struct DriversWithoutNodeEnv {
     pub codex: CodexDriverEnv,
     /// Its owners are those of `codex`.
     pub chat_gpt: OwnChatGpt,
     pub claude: ClaudeDriverEnv,
+    pub cursor: CursorDriverEnv,
     pub grok: GrokDriverEnv,
     pub fx: FxDriverEnv,
     pub open_code: OpenCodeDriverEnv,
@@ -226,6 +220,7 @@ pub struct DriversWithoutNodeEnv {
     pub pi: PiDriverEnv,
     pub omp: OmpDriverEnv,
     pub no_name: NoNameDriverEnv,
+    pub muse: MuseDriverEnv,
     pub acp_registry: AcpRegistryDriverEnv,
 }
 
@@ -233,6 +228,7 @@ pub fn drivers_without_node(env: &DriversWithoutNodeEnv) -> Vec<Arc<dyn AnyProvi
     vec![
         Arc::new(codex_driver(&env.codex, Some(&env.chat_gpt))),
         Arc::new(claude_driver(&env.claude)),
+        Arc::new(cursor_driver(&env.cursor)),
         Arc::new(driver(
             GROK_DRIVER_KIND,
             &env.grok,
@@ -251,6 +247,7 @@ pub fn drivers_without_node(env: &DriversWithoutNodeEnv) -> Vec<Arc<dyn AnyProvi
         })),
         Arc::new(omp_driver(&env.omp)),
         Arc::new(no_name_driver(&env.no_name)),
+        Arc::new(muse_driver(&env.muse)),
         Arc::new(acp_registry_driver(&env.acp_registry)),
     ]
 }
@@ -524,26 +521,6 @@ where
     }
 }
 
-/// [`driver`] for an instance that `create` makes, of a module with drivers of its own.
-pub fn driver_with<Config, Env, Creating>(
-    driver_kind: &'static str,
-    env: &Env,
-    create: impl Fn(core::ProviderDriverCreateInput<Config>, Env) -> Creating + Send + Sync + 'static,
-) -> Arc<dyn AnyProviderDriver>
-where
-    Config: Clone + Default + Serialize + DeserializeOwned + Send + Sync + 'static,
-    Env: Clone + Send + Sync + 'static,
-    Creating: Future<
-            Output = Result<
-                (core::ProviderInstance, DriverSnapshot<Config>),
-                core_errors::ProviderDriverError,
-            >,
-        > + Send
-        + 'static,
-{
-    Arc::new(driver(driver_kind, env, create))
-}
-
 fn secret_field(field: &str) -> SecretReferenceField {
     SecretReferenceField {
         field: field.to_owned(),
@@ -743,6 +720,29 @@ fn omp_driver(
         ..driver(OMP_PROVIDER, env, |input, env| {
             create_pi_provider_instance(OMP_FLAVOR, input, env)
         })
+    }
+}
+
+fn cursor_driver(
+    env: &CursorDriverEnv,
+) -> BuiltInProviderDriver<ortres_provider::provider_cursor::settings::CursorSettings> {
+    let env = env.clone();
+    BuiltInProviderDriver {
+        driver_kind: CURSOR_DRIVER_KIND,
+        secret_reference_fields: Vec::new(),
+        default_config: Default::default,
+        decode: decode_config,
+        from_decoded: decode_config,
+        create: Box::new(move |input, _scope| {
+            let env = env.clone();
+            async move {
+                let made = create_cursor_instance(input, env).await?;
+                let mut created = Created::new(made.instance, &made.snapshot);
+                created.sessions.cursor = Some(made.sessions);
+                Ok(created)
+            }
+            .boxed()
+        }),
     }
 }
 

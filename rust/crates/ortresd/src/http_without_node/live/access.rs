@@ -13,13 +13,13 @@ use crate::socket::direct::refused_credential;
 use axum::http::StatusCode;
 
 /// Who a request came from. No `Debug`, like what it holds.
-pub(super) struct Signed {
+pub(in crate::http_without_node) struct Signed {
     auth: EnvironmentAuth,
     session: AuthenticatedSession,
 }
 
 /// `request` is what `node_request` read. Fails unless it is signed in and may do `scope`.
-pub(super) async fn admit(
+pub(in crate::http_without_node) async fn admit(
     sign_in: &Answering,
     request: &Value,
     scope: &str,

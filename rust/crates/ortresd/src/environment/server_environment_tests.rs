@@ -76,6 +76,7 @@ impl Server {
                 desktop_app_update: false,
                 desktop_host_control_fd: None,
                 server_browser: true,
+                speech_engine: true,
             },
             host: ServerEnvironmentHost {
                 process: invocation::HostProcess {
@@ -271,6 +272,10 @@ async fn advertises_voice_transcription_on_supported_platforms() {
             supported,
             "{platform}-{architecture}-{libc}"
         );
+        server.config.speech_engine = false;
+        let without = server.capabilities().await;
+        assert_eq!(without["voiceTranscription"], false);
+        assert_eq!(without["cloudVoiceTranscription"], true);
     }
 }
 

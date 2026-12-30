@@ -22,6 +22,7 @@ use crate::orchestrator_runtime::node_instances::KnownInstances;
 use crate::orchestrator_runtime::run;
 use crate::orchestrator_runtime::takeover_rpc::{self, Alone};
 use crate::peer::remote_delegation;
+use crate::provider::built_in_drivers::BuiltInDriverMembers;
 use crate::provider::provider_orchestration_adapter_infrastructure::legacy_subagent_thread_ids;
 use crate::watch_directory_replacements::AbortOnDrop;
 
@@ -100,6 +101,9 @@ async fn server(home: &Home<'_>, database: &Path) -> anyhow::Result<Value> {
 async fn wire_instance(entry: SessionInstance) -> Value {
     let binding = entry.credential_binding();
     let snapshot = (entry.instance.snapshot.get_snapshot)().await;
+    let members = entry.instance.driver_members;
+    let members = members.downcast_ref::<BuiltInDriverMembers>();
+    let cursor = members.and_then(|members| members.sessions.cursor.as_ref());
     let launch = entry.launch;
     json!({
         "instanceId": launch.instance_id,
@@ -112,7 +116,7 @@ async fn wire_instance(entry: SessionInstance) -> Value {
         "inferenceServerId": launch.inference_server_id,
         "continuationKey": entry.continuation_key,
         "credentialBinding": binding.map(|it| json!({ "owner": it.owner, "key": it.key })),
-        "cursorCatalog": null,
+        "cursorCatalog": cursor.map(|cursor| (cursor.catalog)()),
         "snapshot": snapshot,
     })
 }

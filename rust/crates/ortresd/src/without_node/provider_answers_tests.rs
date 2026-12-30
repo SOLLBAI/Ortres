@@ -22,6 +22,7 @@ use crate::provider::provider_registry::{
     SetMaintenanceActionStateInput, make_manual_provider_maintenance_capabilities,
 };
 use crate::settings_secret_value::SecretReference;
+use crate::without_node::js_helper;
 use crate::without_node::upkeep_answers::tests::idle_upkeep;
 
 const GOLDEN: &str = include_str!("../../../../fixtures/golden/provider_answers/node.json");
@@ -255,6 +256,7 @@ fn made(golden: &Value, signed_out: bool) -> Made {
     let sign_ins = BuiltInAuthInstances::new(Arc::clone(&instances));
     let providers = Providers {
         upkeep: idle_upkeep(&instances),
+        js_helper: js_helper::tests::without_node(),
         instances,
         auth: make_auth_service_before_sessions(Arc::new(sign_ins)),
         registry: Arc::new(Registry {

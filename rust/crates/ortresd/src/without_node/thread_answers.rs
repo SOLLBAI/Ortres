@@ -9,6 +9,7 @@ use ortres_protocol::CauseReason;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::js_helper::Sdk;
 use super::provider_answers::{Providers, Registered, registered};
 use super::session_instances::SessionInstance;
 use super::thread_dispatch;
@@ -30,11 +31,6 @@ use crate::usage::usage_limit_sources::layer_reset_fallback;
 use crate::usage::usage_limit_sources_host::USAGE_LIMIT_SOURCES;
 
 type Answer = Result<Value, Vec<CauseReason>>;
-
-pub(super) const NO_CURSOR: &str =
-    "This server cannot run Cursor without Node: its SDK is JavaScript.";
-pub(super) const NO_MUSE: &str =
-    "This server cannot run Muse Code without Node: its SDK is JavaScript.";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -120,19 +116,16 @@ pub fn answer_here(providers: Registered, settings: ReadSettings) -> AnswerHere 
             "orchestrationAntigravity" => {
                 |threads, payload| async move { threads.antigravity(&payload).await }.boxed()
             }
-            "orchestrationCursorKey" => |_, _| refuse(NO_CURSOR),
-            "orchestrationSdkWorker" => |_, payload| match payload["worker"].as_str() {
-                Some("muse") => refuse(NO_MUSE),
-                _ => refuse(NO_CURSOR),
-            },
+            "orchestrationCursorKey" => {
+                |threads, payload| async move { threads.cursor_key(&payload).await }.boxed()
+            }
+            "orchestrationSdkWorker" => {
+                |threads, payload| async move { threads.sdk_worker(&payload).await }.boxed()
+            }
             _ => return None,
         };
         Some(answering(Arc::clone(&threads), payload.clone()))
     })
-}
-
-fn refuse(detail: &str) -> BoxFuture<'static, Answer> {
-    std::future::ready(Ok(json!({ "refused": detail }))).boxed()
 }
 
 /// Asked before each session, whatever its driver.
@@ -278,6 +271,29 @@ impl Threads {
             .and_then(|members| members.sessions.antigravity.clone())
             .ok_or_else(|| defect("Not an Antigravity instance"))?;
         Ok(answer(request).await)
+    }
+
+    async fn cursor_key(&self, payload: &Value) -> Answer {
+        let (_, instance) = self.instance(payload).await?;
+        let members = instance.instance.driver_members;
+        let cursor = members
+            .downcast_ref::<BuiltInDriverMembers>()
+            .and_then(|members| members.sessions.cursor.clone())
+            .ok_or_else(|| defect("Not a Cursor instance"))?;
+        Ok(match (cursor.api_key)().await {
+            Ok(api_key) => json!({ "apiKey": api_key }),
+            Err(failure) => json!({ "refused": failure.detail }),
+        })
+    }
+
+    async fn sdk_worker(&self, payload: &Value) -> Answer {
+        let sdk = payload["worker"].as_str().and_then(Sdk::named);
+        let sdk = sdk.ok_or_else(|| defect("Unknown SDK worker"))?;
+        let providers = self.providers().await?;
+        Ok(match providers.js_helper.worker(sdk).await {
+            Ok(worker) => json!(worker),
+            Err(refused) => json!({ "refused": refused }),
+        })
     }
 
     async fn prompt_command(&self, payload: &Value) -> Answer {

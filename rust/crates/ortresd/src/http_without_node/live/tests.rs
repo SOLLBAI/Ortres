@@ -623,4 +623,7 @@ fn takes_only_its_own_requests() {
     assert_eq!(of(Method::PUT, "/api/device-hub/a"), Some(Live::DeviceHub));
     assert_eq!(of(Method::OPTIONS, "/api/device-hub/a"), None);
     assert_eq!(of(Method::GET, "/api/device-hubs/a"), None);
+    assert_eq!(of(Method::GET, "/ws/voice"), Some(Live::Voice));
+    assert_eq!(of(Method::POST, "/ws/voice"), None);
+    assert_eq!(of(Method::GET, "/ws/voice/a"), None);
 }

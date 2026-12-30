@@ -76,6 +76,12 @@ pub struct AbortSignal {
     sender: watch::Sender<bool>,
 }
 
+impl Default for AbortSignal {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl AbortSignal {
     fn new() -> Self {
         let (sender, _receiver) = watch::channel(false);
@@ -1284,10 +1290,6 @@ pub fn make_cursor_auth(options: CursorAuthOptions) -> CursorAuth {
     };
     CursorAuth { inner, controller }
 }
-
-// NOT DONE: default `Cursor.auth.login` from the JS `@cursor/sdk` module. Injected `login`
-// callbacks are fully supported; `loadCursorSdk` is still called and its load error is surfaced.
-// The JS module invocation itself has no Rust equivalent until the SDK bridge exposes it.
 
 #[cfg(test)]
 #[allow(

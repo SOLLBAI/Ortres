@@ -14,6 +14,7 @@ use tokio::sync::watch;
 
 use super::facts;
 use super::feeds::Events;
+use super::js_helper::JsHelper;
 use super::upkeep_answers::Upkeep;
 use crate::node_calls::AnswerHere;
 use crate::provider::provider_auth_service::ProviderAuthService;
@@ -35,6 +36,8 @@ pub struct Providers {
     #[allow(dead_code)]
     pub auth: ProviderAuthService,
     pub upkeep: Upkeep,
+    /// Starts the SDKs of Cursor and Muse.
+    pub js_helper: Arc<JsHelper>,
     /// `invalidateSettingsSecrets`.
     pub forget_secrets: Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>,
     pub workspace_scan_directory: Arc<dyn Fn(String) -> BoxFuture<'static, String> + Send + Sync>,

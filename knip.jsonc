@@ -88,6 +88,9 @@
         "src/bin.ts!",
         "src/claude-history-worker.ts!",
         "src/process-launcher.ts!",
+        // Built and started by scripts/build-js-helper.ts.
+        "src/jsHelper.ts!",
+        "scripts/build-js-helper.ts",
         "scripts/cli.ts",
         "scripts/export-rust-mcp-tools.ts",
         "scripts/probe-claude-fork-local-rollback-replay.ts",
@@ -102,6 +105,8 @@
         "scripts/rust-web-app-golden.ts",
         "scripts/rust-without-node-golden.ts",
         "scripts/rust-sign-in-without-node-golden.ts",
+        "scripts/rust-document-files-golden.ts",
+        "scripts/rust-document-text-tables.ts",
         "scripts/rust-server-options-golden.ts",
         "scripts/rust-settings-golden.ts",
         "scripts/rust-keybindings-golden.ts",
