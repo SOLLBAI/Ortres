@@ -31,6 +31,7 @@ const UNSET: u64 = u64::MAX;
 /// The concrete page behind a `dyn BrowserPage`, by `page_id`.
 static PAGES: LazyLock<Mutex<HashMap<usize, Weak<Page>>>> = LazyLock::new(Mutex::default);
 
+type Listener = Arc<dyn Fn(PageEvent) + Send + Sync>;
 type Named = Arc<dyn Fn() + Send + Sync>;
 
 pub struct Page {
@@ -51,7 +52,7 @@ pub struct Page {
     pub(super) crashed: watch::Sender<bool>,
     /// Counts the dialogs that opened.
     pub(super) dialogs_opened: watch::Sender<u64>,
-    listeners: Mutex<Vec<Arc<dyn Fn(PageEvent) + Send + Sync>>>,
+    listeners: Mutex<Vec<Listener>>,
     named_listeners: Mutex<Vec<(String, Named)>>,
     close_listeners: Mutex<Vec<Box<dyn Fn() + Send + Sync>>>,
     timeout: AtomicU64,

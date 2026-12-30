@@ -297,11 +297,13 @@ fn browser_args(no_sandbox: bool, proxy_port: u16, profile_directory: &str) -> V
     .collect()
 }
 
+/// The arguments of a browser with this profile directory.
+type Arguments = Box<dyn FnOnce(&str) -> Vec<String> + Send>;
+
 /// How to start one browser.
 pub(crate) struct BrowserCommand {
     pub executable: String,
-    /// Given the profile directory.
-    pub args: Box<dyn FnOnce(&str) -> Vec<String> + Send>,
+    pub args: Arguments,
     /// `None` inherits this process's.
     pub env: Option<HashMap<String, String>>,
     /// A profile to keep; without one the browser gets a directory that is removed after it.

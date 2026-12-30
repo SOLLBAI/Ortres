@@ -10,7 +10,6 @@ use super::locator::middle_of_visible;
 use super::operations::typed_pieces;
 use super::progress::{backoff, compress};
 use super::snapshot::fill_iframes;
-use super::*;
 use crate::server_browser_contexts::LaunchOptions;
 
 fn lines(lines: &[&str]) -> Vec<String> {
