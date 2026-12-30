@@ -512,6 +512,7 @@ fn write_text(document: &[u8], extension: &str, out: &mut Output) -> Result<(), 
         extension,
         entities: entities.as_ref(),
         skipped: Vec::new(),
+        noted: 0,
     };
     write(&mut package, out)?;
     package.skipped.iter().try_for_each(|part| out.push(part))
