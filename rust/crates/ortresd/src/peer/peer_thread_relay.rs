@@ -374,7 +374,13 @@ impl PeerThreadRelay {
             Err(timeout) => Err(timed_out(timeout)),
         };
         let body = body.map_err(|cause| unreachable(&opened.label, Some(cause)))?;
-        decode(body).map_err(|_| PeerReadFailure::Shape)
+        decode(body).map_err(|cause| {
+            if !ortres_fs::collation::alone() {
+                return PeerReadFailure::Shape;
+            }
+            let cause = error_defect("SchemaError", &cause);
+            unreachable(&opened.label, Some(cause)).into()
+        })
     }
 
     /// A snapshot of the thread, then its live items, until the client or the peer ends it. The

@@ -1,0 +1,60 @@
+{
+  "identities": [
+    {
+      "found": null,
+      "files": ["e2ee-identity-seed-v1.bin"],
+      "bytes": 32,
+      "kept": null,
+      "loads": true,
+      "sameAgain": true,
+      "failure": null
+    },
+    {
+      "found": 32,
+      "files": ["e2ee-identity-seed-v1.bin"],
+      "bytes": 32,
+      "kept": true,
+      "loads": true,
+      "sameAgain": true,
+      "failure": null
+    },
+    {
+      "found": 0,
+      "files": ["e2ee-identity-seed-v1.bin"],
+      "bytes": 32,
+      "kept": false,
+      "loads": true,
+      "sameAgain": true,
+      "failure": null
+    },
+    {
+      "found": 31,
+      "files": ["e2ee-identity-seed-v1.bin"],
+      "bytes": 31,
+      "kept": true,
+      "loads": false,
+      "sameAgain": null,
+      "failure": "E2eeProtocolError: The Ed25519 identity seed must be 32 bytes."
+    },
+    {
+      "found": 33,
+      "files": ["e2ee-identity-seed-v1.bin"],
+      "bytes": 33,
+      "kept": true,
+      "loads": false,
+      "sameAgain": null,
+      "failure": "E2eeProtocolError: The Ed25519 identity seed must be 32 bytes."
+    }
+  ],
+  "database": {
+    "files": ["statev2.sqlite"],
+    "pragmas": {
+      "application_id": 0,
+      "auto_vacuum": 2,
+      "encoding": "UTF-8",
+      "journal_mode": "wal",
+      "page_size": 4096,
+      "user_version": 0
+    }
+  }
+}

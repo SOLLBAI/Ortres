@@ -15,6 +15,7 @@ use serde_json::{Map, Value, json};
 use crate::domain_event::{is_known_event_type, normalize_domain_event};
 use crate::errors::{PersistenceDecodeError, PersistenceSqlError, sqlite_error_cause};
 use crate::errors::{to_persistence_decode_error, to_persistence_sql_error};
+use crate::payload_scalars::js_trim;
 use crate::project_event::{
     application_event_metadata, application_project_event, stored_project_icon,
 };
@@ -104,6 +105,30 @@ fn decode_error(operation: &str, message: impl fmt::Display) -> OrchestrationEve
     OrchestrationEventStoreError::Decode(Box::new(to_persistence_decode_error(operation)(
         json!({ "_tag": "SchemaError", "message": message.to_string() }),
     )))
+}
+
+/// Why `event` does not decode. A blank title is told as Node tells it, as a folder without a name
+/// gives one; the rest names no schema part.
+fn refused_project_event(operation: &str, event: &Value) -> OrchestrationEventStoreError {
+    let title = event["payload"]["title"].as_str();
+    if !title.is_some_and(|title| js_trim(title).is_empty()) {
+        return decode_error(operation, "Invalid project event.");
+    }
+    let filter = "Composite(Filter(InvalidValue))";
+    // The title of a change is optional, which is one more layer.
+    let title = match event["type"].as_str() {
+        Some("project.meta-updated") => format!("AnyOf({filter})"),
+        _ => filter.to_owned(),
+    };
+    OrchestrationEventStoreError::Decode(Box::new(PersistenceDecodeError {
+        operation: operation.to_owned(),
+        issue: format!("AnyOf(Composite(Pointer(Composite(Pointer({title})))))"),
+        correlation: None,
+        cause: Some(json!({
+            "_tag": "SchemaError",
+            "message": "Expected a non-blank string\n  at [\"payload\"][\"title\"]",
+        })),
+    }))
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
@@ -390,8 +415,8 @@ pub fn append_project_event(connection: &Connection, event: &Value) -> Stored<Va
     let mut request = event.clone();
     request["sequence"] = json!(0);
     request["metadata"] = metadata;
-    let request = application_project_event(&request)
-        .map_err(|_| decode_error(DECODE, "Invalid project event."))?;
+    let request =
+        application_project_event(&request).map_err(|_| refused_project_event(DECODE, event))?;
     let row = connection
         .prepare_cached(
             "INSERT INTO orchestration_events (

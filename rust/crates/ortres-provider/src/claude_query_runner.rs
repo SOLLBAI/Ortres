@@ -584,6 +584,7 @@ pub fn claude_query_launch(
     let path = options
         .get("pathToClaudeCodeExecutable")
         .and_then(Value::as_str);
+    let program = path.unwrap_or_default().to_owned();
     let mut unit = false;
     if claude_needs_scope_wrap(path)
         && let Some(wrap) = &input.scope_wrap
@@ -603,7 +604,7 @@ pub fn claude_query_launch(
     }
     let parsed: ClaudeQueryOptions = serde_json::from_value(Value::Object(options))
         .map_err(|error| ClaudeQueryOpenError::Options(error.to_string()))?;
-    let launch = build_claude_launch(&parsed)?;
+    let launch = build_claude_launch(&parsed)?.with_its_node(&program)?;
     let callbacks = ClaudeCallbacks {
         elicitation: parsed.on_elicitation,
         user_dialog: parsed.on_user_dialog,

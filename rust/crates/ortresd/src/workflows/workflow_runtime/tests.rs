@@ -190,8 +190,8 @@ impl Definition for Def {
         &self.name
     }
 
-    fn version(&self) -> i64 {
-        self.version
+    fn version(&self) -> f64 {
+        self.version as f64
     }
 }
 
@@ -1127,6 +1127,27 @@ async fn close_during_a_held_retry_leaves_the_engine_closed() {
     assert_eq!(parts.engines.closed(), [true, true]);
     let after = within(runtime.save("greet.ts", &greet("hi"))).await;
     assert_eq!(first_message(&after), OFF);
+}
+
+#[tokio::test]
+async fn a_file_that_cannot_be_written_or_removed_says_what_node_says() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("gone").join("gone.ts");
+    let at = path.display();
+    let removed = DISK.remove(&path).await.unwrap_err();
+    assert_eq!(
+        removed.to_string(),
+        format!(
+            "NotFound: FileSystem.remove ({at}): ENOENT: no such file or directory, lstat '{at}'"
+        )
+    );
+    let written = DISK.write_file_string(&path, "").await.unwrap_err();
+    assert_eq!(
+        written.to_string(),
+        format!(
+            "NotFound: FileSystem.writeFileString ({at}): ENOENT: no such file or directory, open '{at}'"
+        )
+    );
 }
 
 #[tokio::test]

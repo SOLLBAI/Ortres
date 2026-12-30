@@ -366,6 +366,65 @@ async fn follows_a_redirect_that_stays_on_the_configured_bitbucket() {
     assert!(!result.truncated);
 }
 
+/// Node's `executeJson` leaves redirects to `fetch`; here they go through the same loop.
+#[tokio::test]
+async fn a_json_read_follows_a_redirect_only_on_the_configured_bitbucket() {
+    let moved = "https://api.test.local/2.0/repositories/moved/t3code/pullrequests/42";
+    let layer = make_layer(LayerInput::default(), move |request| {
+        if request.url == moved {
+            json_reply(bitbucket_pull_request())
+        } else {
+            redirect("/2.0/repositories/moved/t3code/pullrequests/42")
+        }
+    });
+    let read = layer
+        .api
+        .get_pull_request(&background(), pull_request_input("42", None))
+        .await
+        .unwrap();
+    assert_eq!(read.number, 42);
+    assert_eq!(layer.urls().len(), 2);
+    assert_eq!(layer.urls()[1], moved);
+
+    let layer = make_layer(LayerInput::default(), |_| {
+        redirect("https://attacker.example/stolen")
+    });
+    let error = layer
+        .api
+        .get_pull_request(&background(), pull_request_input("42", None))
+        .await
+        .unwrap_err();
+    assert_eq!(error.tag(), "BitbucketUntrustedUrlError");
+    assert_eq!(layer.urls().len(), 1);
+}
+
+#[tokio::test]
+async fn a_json_read_refuses_an_answer_over_the_limit_and_says_so() {
+    let over = " ".repeat(DEFAULT_MAX_RESPONSE_BYTES + 1);
+    let layer = make_layer(LayerInput::default(), move |_| reply(200, &over));
+    let error = layer
+        .api
+        .get_pull_request(&background(), pull_request_input("42", None))
+        .await
+        .unwrap_err();
+    assert_eq!(error.tag(), "BitbucketResponseDecodeError");
+    assert_eq!(
+        error.detail(),
+        "Bitbucket sent a response too large to read."
+    );
+}
+
+#[tokio::test]
+async fn a_json_read_stops_after_three_redirects() {
+    let layer = make_layer(LayerInput::default(), |request| redirect(&request.url));
+    let read = layer
+        .api
+        .get_pull_request(&background(), pull_request_input("42", None))
+        .await;
+    assert!(read.is_err());
+    assert_eq!(layer.urls().len(), 4);
+}
+
 #[tokio::test]
 async fn cuts_a_response_short_rather_than_reading_an_unbounded_diff_into_memory() {
     let layer = make_layer(LayerInput::default(), |_| reply(200, "1234567890"));

@@ -9,8 +9,10 @@ use serde_json::{Value, json};
 
 use super::inputs::Answer;
 use super::testkit::*;
+#[cfg(unix)]
+use super::thread_tests::sibling;
 use super::thread_tests::{
-    SHARED_CHANGED, add_remote, first, read, run_paused, show_ref_output, sibling, thread_branches,
+    SHARED_CHANGED, add_remote, first, read, run_paused, show_ref_output, thread_branches,
 };
 use super::{DAY_MS, Kind, Outcome, Report};
 use crate::git_execute::{GitRun, execute_git};

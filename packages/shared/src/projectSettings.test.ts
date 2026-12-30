@@ -19,6 +19,15 @@ import { applyServerSettingsPatch } from "./serverSettings.ts";
 const projectId = ProjectId.make("project-a");
 const otherProjectId = ProjectId.make("project-b");
 
+const enabled = (driver: string) => ({ driver: ProviderDriverKind.make(driver), enabled: true });
+/** A new installation has every provider off. */
+const settingsWithProviders = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+  providerInstances: {
+    [ProviderInstanceId.make("codex")]: enabled("codex"),
+    [ProviderInstanceId.make("claudeAgent")]: enabled("claudeAgent"),
+  },
+});
+
 describe("resolveSendEnvMode", () => {
   // regression: #21404 non-git projects send from the current checkout, git repos keep their mode
   it.each(["local", "worktree"] as const)(
@@ -80,7 +89,7 @@ describe("resolveProjectSettings", () => {
       defaultThreadEnvMode: "local" as const,
     };
     const unfolded = resolveProjectSettings(
-      { ...DEFAULT_SERVER_SETTINGS, projectSettingsFolded: false },
+      { ...settingsWithProviders, projectSettingsFolded: false },
       projectId,
       project,
     );
@@ -98,7 +107,7 @@ describe("resolveProjectSettings", () => {
     );
     expect(overridden.settings.defaultThreadEnvMode).toBe("worktree");
     const folded = resolveProjectSettings(
-      { ...DEFAULT_SERVER_SETTINGS, projectSettingsFolded: true },
+      { ...settingsWithProviders, projectSettingsFolded: true },
       projectId,
       project,
     );
@@ -148,7 +157,7 @@ describe("resolveProjectSettings", () => {
       const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
         defaultModelSelection: createModelSelection(codex, "gpt-6.1-sol"),
         providerInstances: {
-          [codex]: { driver: ProviderDriverKind.make("codex"), config: { customModels } },
+          [codex]: { ...enabled("codex"), config: { customModels } },
         },
         providerModelPreferences: { [codex]: { hiddenModels, modelOrder: [] } },
         projectSettingsOverrides: {
@@ -165,7 +174,7 @@ describe("resolveProjectSettings", () => {
   it("moves text generation off an instance the project turned off", () => {
     const codex = ProviderInstanceId.make("codex");
     const settings = {
-      ...DEFAULT_SERVER_SETTINGS,
+      ...settingsWithProviders,
       textGenerationFallback: "any" as const,
       textGenerationModelSelection: createModelSelection(codex, "gpt-5"),
       projectSettingsOverrides: {
@@ -184,10 +193,13 @@ describe("resolveProjectSettings", () => {
     const codex = ProviderInstanceId.make("codex");
     const codexWork = ProviderInstanceId.make("codex_work");
     const settings = {
-      ...DEFAULT_SERVER_SETTINGS,
+      ...settingsWithProviders,
       textGenerationFallback: "any" as const,
       textGenerationModelSelection: createModelSelection(codex, "gpt-5"),
-      providerInstances: { [codexWork]: { driver: ProviderDriverKind.make("codex"), config: {} } },
+      providerInstances: {
+        ...settingsWithProviders.providerInstances,
+        [codexWork]: enabled("codex"),
+      },
       projectSettingsOverrides: {
         [projectId]: {
           providerInstances: {

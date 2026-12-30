@@ -11,6 +11,7 @@ use crate::git::{GitOutput, capture_input};
 use crate::list_refs::{default_branch_from_head_ref, has_project_vcs_config, probe, remote_names};
 use crate::list_refs::{same_path, sep, trim_ascii};
 pub(crate) use ortres_forge::scp_host::userless_scp_host;
+use ortres_fs::collation::alone;
 use ortres_fs::read_file::{is_plain_root, node_realpath, resolve_absolute};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
@@ -73,9 +74,15 @@ pub async fn read_local_status(
         Err(_) => return None,
     }
     // GitManager reads from the realpath; through a link git would print other paths.
-    if !same_path(&node_realpath(&cwd).ok()?, &cwd) {
+    let real = node_realpath(&cwd).ok()?;
+    if !alone() && !same_path(&real, &cwd) {
         return None;
     }
+    let cwd = if alone() {
+        resolve_absolute(&real)
+    } else {
+        cwd
+    };
     if !caches.is_detected(&cwd) {
         let Some(layout) = probe(git, &cwd).await? else {
             return Some(non_repository());
@@ -181,13 +188,13 @@ impl Runner<'_> {
     }
 }
 
-pub(super) fn is_non_repository_stderr(stderr: &str) -> bool {
+pub(crate) fn is_non_repository_stderr(stderr: &str) -> bool {
     let lower = stderr.to_lowercase();
     lower.contains("not a git repository")
         || lower.contains("gitfile does not point to a valid repository")
 }
 
-pub(super) fn is_unborn_head_stderr(stderr: &str) -> bool {
+pub(crate) fn is_unborn_head_stderr(stderr: &str) -> bool {
     let lower = stderr.to_lowercase();
     lower.contains("bad revision 'head'")
         || (lower.contains("unknown revision") && lower.contains("path not in the working tree"))

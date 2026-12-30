@@ -249,7 +249,7 @@ fn state_answer(state: Result<Value, DeviceError>) -> Result<Value, Failure> {
 
 /// `threadWorkspaceRoot`: the directory a thread works in. `None` when it cannot be read, and
 /// `Some(None)` when the thread or its project is gone.
-fn thread_workspace_root(connection: &Connection, thread_id: &str) -> Option<Option<String>> {
+pub fn thread_workspace_root(connection: &Connection, thread_id: &str) -> Option<Option<String>> {
     let shell = ortres_store::shell_snapshot::get_thread_shell(connection, thread_id)?;
     let Some(shell) = shell else {
         return Some(None);
@@ -396,6 +396,18 @@ fn follow(devices: Arc<Devices>) -> ChunkStream {
 pub async fn answer_internal(tag: &str, payload: Value) -> Result<Value, Failure> {
     let devices = DEVICES.get().ok_or_else(not_set_up)?;
     answer_node(devices, tag, payload).await
+}
+
+/// `device.testHost` without Node: the service knows this machine too, and words every failure.
+pub async fn test_host(payload: Value) -> Result<Value, Failure> {
+    answer_internal("internal.devices.testHost", payload).await
+}
+
+/// `device.easAccount` and `device.simlockIdentity` without Node: the service reads a token from a
+/// secret provider too, and words every failure.
+pub async fn check_sign_in(tag: &str, payload: Value) -> Result<Value, Failure> {
+    let method = tag.strip_prefix("device.").unwrap_or(tag);
+    answer_internal(&format!("internal.devices.{method}"), payload).await
 }
 
 /// Where the hub proxy sends requests for a ready host.

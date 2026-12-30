@@ -46,8 +46,8 @@ use tokio::sync::oneshot;
 use super::{
     AntigravityDriverEnv, AntigravityDriverSettings, AntigravityLaunch, AntigravityLaunchServices,
     DRIVER_KIND, DriverRuntime, OwnedScope, RunAntigravityUsageCommand, RuntimeFactory,
-    RuntimeRequest, close_scope, error_surface, installed, lock, refresh_failure_detail,
-    refused_by_setup, refused_runtime_detail, requires_sign_in,
+    RuntimeRequest, close_scope, error_surface, lock, refresh_failure_detail, refused_by_setup,
+    refused_runtime_detail, requires_sign_in,
 };
 use crate::antigravity_auth_support::rule_copies_json::OnAuthorizationUrlFn;
 use crate::antigravity_auth_support::{
@@ -64,7 +64,8 @@ use crate::provider::acp::antigravity_acp_support::{
     AntigravityModelRuntime, antigravity_model_options, antigravity_thinking_config,
 };
 use crate::provider::antigravity_adapter_v2::{
-    AntigravityAdapterV2Options, AntigravityRuntimeError, make_antigravity_adapter_v2,
+    AntigravityAdapterV2Options, AntigravityRuntimeError, MakeAntigravityRuntime,
+    make_antigravity_adapter_v2,
 };
 use crate::provider::antigravity_auth::{
     AcpSessionRuntimeStartResult, AntigravityAuth, AntigravityAuthClock, AntigravityAuthFailure,
@@ -81,6 +82,7 @@ use crate::provider::antigravity_usage_limits::{
 };
 use crate::provider::drivers::antigravity_usage::ANTIGRAVITY_USAGE_READER;
 use crate::provider::provider_instance_registry::Scope;
+use crate::provider::session_members::{AntigravitySessionRequest, AntigravitySessions};
 use crate::text_generation::antigravity_text_generation::{
     AntigravityHelperRequest, AntigravityRequestHandler,
     AntigravityRuntimeError as TextRuntimeError, AntigravitySessionUpdateHandler,
@@ -745,8 +747,11 @@ impl AntigravityLaunch {
                 self.setup_error("configure", issue),
             ));
         }
-        let executable = env
-            .installation
+        let installation = (env.installation)().await.ok_or_else(|| {
+            let detail = "Could not read provider installation settings.";
+            AntigravityProbeError::Setup(self.setup_error("resolve", detail))
+        })?;
+        let executable = installation
             .resolve(
                 Some(&self.settings.binary_path),
                 Some(&self.process_environment),
@@ -802,20 +807,22 @@ impl AntigravityLaunch {
             probe_usage: Some(Arc::new(move || {
                 let (launch, env) = (Arc::clone(&probe_usage), Arc::clone(&usage_env));
                 async move {
-                    let resolved = env
-                        .installation
-                        .resolve(
-                            Some(&launch.settings.binary_path),
-                            Some(&launch.process_environment),
-                        )
-                        .await;
+                    let resolved = match (env.installation)().await {
+                        Some(installation) => installation
+                            .resolve(
+                                Some(&launch.settings.binary_path),
+                                Some(&launch.process_environment),
+                            )
+                            .await
+                            .ok(),
+                        None => None,
+                    };
                     let run = Arc::clone(&env.run_usage_command);
                     let usage = make_antigravity_usage_probe(
                         AntigravityUsageProbeInput {
                             profile_directory: launch.directories.profile.clone(),
                             auth_method: auth_method.as_str().to_owned(),
                             resolve_executable: resolved
-                                .ok()
                                 .map(|executable| executable.executable_path),
                             base_env: Some(launch.process_environment.clone()),
                         },
@@ -991,6 +998,37 @@ fn make_auth(factory: &DriverFactory) -> Auth {
     ))
 }
 
+/// The runtimes of threads. Each closes with its own `dispose`.
+pub(crate) fn session_runtimes(factory: &RuntimeFactory) -> MakeAntigravityRuntime {
+    let factory = factory.clone();
+    Arc::new(move |input| {
+        let factory = factory.clone();
+        async move {
+            let owned = OwnedScope::make();
+            let scope = owned.scope();
+            let request = RuntimeRequest::Session(Box::new(input));
+            match factory.make_runtime(&scope, request).await {
+                Ok(runtime) => {
+                    owned.release();
+                    Ok(runtime as AcpRuntimeRef)
+                }
+                Err(error) => {
+                    owned.close().await;
+                    Err(match error {
+                        // The adapter would drop what kind of error this is, which the turn's
+                        // failure message is read from.
+                        AntigravityRuntimeError::Setup(error) => AntigravityRuntimeError::Acp(
+                            refused_by_setup(&error.operation, &error.detail),
+                        ),
+                        error => error,
+                    })
+                }
+            }
+        }
+        .boxed()
+    })
+}
+
 fn adapter_options(driver: &DriverFactory, auth: &Auth) -> AntigravityAdapterV2Options {
     let factory = &driver.runtimes;
     let launch = &factory.launch;
@@ -999,38 +1037,7 @@ fn adapter_options(driver: &DriverFactory, auth: &Auth) -> AntigravityAdapterV2O
     AntigravityAdapterV2Options {
         instance_id: launch.instance_id.clone(),
         self_invocation: acp.self_invocation.clone(),
-        make_runtime: {
-            let factory = factory.clone();
-            Arc::new(move |input| {
-                let factory = factory.clone();
-                async move {
-                    let owned = OwnedScope::make();
-                    let scope = owned.scope();
-                    let request = RuntimeRequest::Session(Box::new(input));
-                    match factory.make_runtime(&scope, request).await {
-                        Ok(runtime) => {
-                            owned.release();
-                            Ok(runtime as AcpRuntimeRef)
-                        }
-                        Err(error) => {
-                            owned.close().await;
-                            Err(match error {
-                                // The adapter would drop what kind of error this is, which the
-                                // turn's failure message is read from.
-                                AntigravityRuntimeError::Setup(error) => {
-                                    AntigravityRuntimeError::Acp(refused_by_setup(
-                                        &error.operation,
-                                        &error.detail,
-                                    ))
-                                }
-                                error => error,
-                            })
-                        }
-                    }
-                }
-                .boxed()
-            })
-        },
+        make_runtime: session_runtimes(factory),
         with_process: {
             let (launch, auth) = (Arc::clone(launch), auth.clone());
             Arc::new(move |stop, task| {
@@ -1057,13 +1064,7 @@ fn adapter_options(driver: &DriverFactory, auth: &Auth) -> AntigravityAdapterV2O
         default_model: default_model(&driver.env),
         supports_native_goals: Some({
             let provider = Arc::clone(provider);
-            Arc::new(move || {
-                let snapshot = json!(provider.get_snapshot());
-                let supported = values(snapshot.get("slashCommands"))
-                    .iter()
-                    .any(|command| command.get("name").and_then(Value::as_str) == Some("goal"));
-                ready(supported).boxed()
-            })
+            Arc::new(move || ready(supports_native_goals(&provider)).boxed())
         }),
         on_session_started: Some({
             let (provider, auth) = (Arc::clone(provider), auth.clone());
@@ -1105,6 +1106,75 @@ fn adapter_options(driver: &DriverFactory, auth: &Auth) -> AntigravityAdapterV2O
         profile_directory: Some(launch.directories.profile.clone()),
         attachments_dir: acp.adapter.paths.attachments_dir.clone(),
     }
+}
+
+fn supports_native_goals(provider: &AntigravityProvider) -> bool {
+    let snapshot = json!(provider.get_snapshot());
+    values(snapshot.get("slashCommands"))
+        .iter()
+        .any(|command| command.get("name").and_then(Value::as_str) == Some("goal"))
+}
+
+fn session_answers(driver: &DriverFactory, auth: &Auth) -> AntigravitySessions {
+    let (driver, auth) = (driver.clone(), auth.clone());
+    Arc::new(move |request| {
+        let (driver, auth) = (driver.clone(), auth.clone());
+        async move { answer_session(&driver, &auth, request).await }.boxed()
+    })
+}
+
+async fn answer_session(
+    driver: &DriverFactory,
+    auth: &Auth,
+    request: AntigravitySessionRequest,
+) -> Value {
+    let (launch, provider) = (&driver.runtimes.launch, &driver.provider);
+    match request {
+        AntigravitySessionRequest::Launch => {
+            let host = &driver.env.profile.host;
+            return json!({
+                "instanceId": launch.instance_id,
+                "stateDir": driver.env.acp.adapter.paths.state_dir,
+                "authMethod": launch.auth.auth_method,
+                "apiKey": launch.auth.api_key,
+                "gcpProject": launch.auth.gcp_project,
+                "gcpLocation": launch.auth.gcp_location,
+                "binaryPath": launch.settings.binary_path,
+                "environment": launch.process_environment,
+                "executablePath": host.executable_path,
+                "isExecutable": host.is_executable,
+            });
+        }
+        AntigravitySessionRequest::ProcessRefusal => {
+            let nothing_to_stop: StopProcessFn = Arc::new(|| ready(()).boxed());
+            let started = with_process(launch, auth, nothing_to_stop, ready(()).boxed()).await;
+            return started.err().map_or(
+                Value::Null,
+                |refused| json!({ "operation": refused.operation, "detail": refused.detail }),
+            );
+        }
+        AntigravitySessionRequest::DefaultModel => {
+            return json!({ "defaultChatModel": default_model(&driver.env)().await });
+        }
+        AntigravitySessionRequest::SupportsNativeGoals => {
+            return json!(supports_native_goals(provider));
+        }
+        AntigravitySessionRequest::AuthRequired => provider.on_auth_required().await,
+        AntigravitySessionRequest::Started { cwd, started } => {
+            let (initialized, setup) = (&started.initialize_result, &started.session_setup_result);
+            provider
+                .on_session_started(initialized, setup, Some(&cwd))
+                .await;
+            auth.on_signed_in_elsewhere().await;
+        }
+        AntigravitySessionRequest::ConfigOptions { config_options } => {
+            provider.on_config_options_updated(&config_options);
+        }
+        AntigravitySessionRequest::AvailableCommands { cwd, commands } => {
+            provider.on_available_commands(&commands, Some(&cwd));
+        }
+    }
+    Value::Null
 }
 
 fn default_model(
@@ -1179,6 +1249,7 @@ pub struct AntigravityDriverInstance {
     pub instance: ProviderInstance,
     pub provider: Arc<AntigravityProvider>,
     pub auth: AntigravityAuth<DisposableRuntime>,
+    pub sessions: AntigravitySessions,
 }
 
 /// `AntigravityDriver.create`. The sign-in flow ends with `scope`.
@@ -1210,7 +1281,7 @@ pub async fn create_antigravity_provider_instance(
         settings,
         process_environment,
         services: AntigravityLaunchServices {
-            installation: installed(Arc::clone(&env.installation)),
+            installation: Arc::clone(&env.installation),
             profile: env.profile.clone(),
             session_runtime: Arc::clone(&env.acp.session_runtime),
         },
@@ -1296,6 +1367,7 @@ pub async fn create_antigravity_provider_instance(
         })
         .await;
 
+    let sessions = session_answers(&factory, &auth);
     let orchestration_adapter =
         make_antigravity_adapter_v2(adapter_options(&factory, &auth), env.acp.adapter.clone())
             .await;
@@ -1358,6 +1430,7 @@ pub async fn create_antigravity_provider_instance(
         instance,
         provider,
         auth,
+        sessions,
     })
 }
 

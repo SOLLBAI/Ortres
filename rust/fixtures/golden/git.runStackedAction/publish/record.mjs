@@ -6,6 +6,8 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import { closeWorld, keepClosed } from "../../../../tools/scenarios/closed-world.mjs";
+
 const [checkout, folder, port, named = "."] = process.argv.slice(2);
 const here = NodePath.resolve(import.meta.dirname, named);
 const isWindows = NodePath.sep === "\\";
@@ -60,7 +62,8 @@ const which = (name) =>
       .trim(),
   );
 const system = isWindows ? ["C:/Windows/System32", "C:/Windows"] : ["/usr/bin", "/bin"];
-const environment = {
+closeWorld();
+const given = {
   PATH: [
     `${root}/bin`,
     which("git"),
@@ -80,7 +83,8 @@ const environment = {
   GIT_CONFIG_NOSYSTEM: "1",
   GIT_CONFIG_GLOBAL: NodePath.join(home, "gitconfig"),
 };
-NodeFS.writeFileSync(environment.GIT_CONFIG_GLOBAL, "");
+NodeFS.writeFileSync(given.GIT_CONFIG_GLOBAL, "");
+const environment = keepClosed(given, { own: [root] });
 const node = (args, options) =>
   NodeChildProcess.spawn(process.execPath, args, { cwd: server, env: environment, ...options });
 const started = node(["src/bin.ts", "--base-dir", base, "--port", port, "--no-browser"], {

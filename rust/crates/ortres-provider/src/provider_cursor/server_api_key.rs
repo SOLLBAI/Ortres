@@ -46,7 +46,7 @@ pub async fn exchange_cursor_api_key(api_key: &str) -> Result<String, ExchangeCu
     exchange_with_client(&client, api_key, DEFAULT_CURSOR_API_ENDPOINT).await
 }
 
-async fn exchange_with_client(
+pub(crate) async fn exchange_with_client(
     client: &reqwest::Client,
     api_key: &str,
     endpoint: &str,

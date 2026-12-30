@@ -26,6 +26,7 @@ use crate::forge::source_control_github::server_git_hub_credentials::Redacted;
 
 pub mod bootstrap_exchange_result;
 pub mod exchange_bootstrap_credential_for_access_token;
+pub mod http_routes;
 pub mod renew_peer_link_session;
 pub mod server_auth_cloud_link_jwt_signing_error;
 

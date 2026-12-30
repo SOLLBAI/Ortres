@@ -1,12 +1,13 @@
 //! Node's `fetch` over `reqwest`: its redirects, its refusals, its error codes, and the
-//! certificates Node trusts beside the built-in ones, which Node sends (`OrtresdInternal.ts`).
+//! certificates Node trusts beside the built-in ones (`outbound_client`).
 
 use std::error::Error as StdError;
 use std::io::ErrorKind;
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use futures::FutureExt as _;
+use ortres_provider::outbound_client::extra_certificates;
 use reqwest::Url;
 use tokio_rustls::rustls::client::danger::{
     HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
@@ -31,6 +32,9 @@ use crate::preview::port_scanner::live::is_fetchable;
 /// The connect timeout of Node's `fetch`.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// As many as `fetch` follows.
+const MAX_REDIRECTS: usize = 20;
+
 const SELF_SIGNED: &str = "DEPTH_ZERO_SELF_SIGNED_CERT";
 const UNKNOWN_ISSUER: &str = "UNABLE_TO_VERIFY_LEAF_SIGNATURE";
 
@@ -42,7 +46,7 @@ pub fn fetch_client() -> HttpClient {
 
 /// [`fetch_client`] that returns a redirect instead of following it.
 pub fn direct_client() -> HttpClient {
-    refuse_what_fetch_does(trusting(node_certificates))
+    refuse_what_fetch_does(trusting(extra_certificates))
 }
 
 /// Redirects are followed, and no hop goes where `fetch` refuses to.
@@ -57,29 +61,6 @@ fn refuse_what_fetch_does(transport: HttpClient) -> HttpClient {
         } else {
             futures::future::ready(Err("bad port".to_owned())).boxed()
         }
-    })
-}
-
-/// PEM text. `None` until Node has sent it.
-static NODE_CERTIFICATES: RwLock<Option<Arc<str>>> = RwLock::new(None);
-
-/// What Node trusts beside the built-in authorities, now and until it sends another list.
-pub fn trust(pem: &str) {
-    let mut sent = NODE_CERTIFICATES
-        .write()
-        .unwrap_or_else(PoisonError::into_inner);
-    *sent = Some(pem.into());
-}
-
-fn node_certificates() -> Arc<str> {
-    let sent = NODE_CERTIFICATES
-        .read()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
-    sent.unwrap_or_else(|| {
-        let file = std::env::var_os("NODE_EXTRA_CA_CERTS");
-        let pem = file.and_then(|file| std::fs::read_to_string(file).ok());
-        pem.unwrap_or_default().into()
     })
 }
 
@@ -117,7 +98,137 @@ fn trusting(certificates: impl Fn() -> Arc<str> + Send + Sync + 'static) -> Http
     })
 }
 
-fn clients(pem: Arc<str>) -> Clients {
+/// The body as it arrives, of a `GET` that [`fetch_client`] would send. `Err` when nothing answered.
+pub async fn download(url: &str, range: Option<&str>) -> Result<reqwest::Response, String> {
+    if !Url::parse(url).is_ok_and(|url| is_fetchable(&url)) {
+        return Err("bad port".to_owned());
+    }
+    let (usual, listed) = trusted_builders(&extra_certificates());
+    match send_download(usual, url, range).await {
+        Err(code) if code == SELF_SIGNED || code == UNKNOWN_ISSUER => match listed {
+            Some(Ok(listed)) => send_download(listed, url, range).await,
+            _ => Err(code),
+        },
+        answer => answer,
+    }
+}
+
+async fn send_download(
+    builder: reqwest::ClientBuilder,
+    url: &str,
+    range: Option<&str>,
+) -> Result<reqwest::Response, String> {
+    let redirects = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() > MAX_REDIRECTS {
+            attempt.error("redirect count exceeded")
+        } else if is_fetchable(attempt.url()) {
+            attempt.follow()
+        } else {
+            attempt.error("bad port")
+        }
+    });
+    let client = builder.redirect(redirects).build().map_err(describe)?;
+    let mut request = client.get(url);
+    if let Some(range) = range {
+        request = request.header(reqwest::header::RANGE, range);
+    }
+    request.send().await.map_err(describe)
+}
+
+/// What Node's `fetch` allows between two pieces of an answer, and before the first. One second
+/// over it: a caller with the same limit of its own has to notice first, as in Node, where a slow
+/// timer measures this one.
+const READ_TIMEOUT: Duration = Duration::from_secs(301);
+
+#[derive(Clone)]
+struct StreamingClients {
+    pem: Arc<str>,
+    usual: Result<reqwest::Client, String>,
+    listed: Option<Result<reqwest::Client, String>>,
+}
+
+/// [`direct_client`] for bodies that are read as they arrive.
+#[derive(Default)]
+pub struct StreamingClient(Mutex<Option<StreamingClients>>);
+
+impl StreamingClient {
+    fn clients(&self, pem: Arc<str>) -> StreamingClients {
+        let mut built = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(clients) = built.as_ref().filter(|clients| clients.pem == pem) {
+            return clients.clone();
+        }
+        let (usual, listed) = trusted_builders(&pem);
+        let build = |builder: reqwest::ClientBuilder| {
+            let client = builder.read_timeout(READ_TIMEOUT).build();
+            client.map_err(describe)
+        };
+        let listed = listed.map(|listed| {
+            let listed = listed.map_err(|error| error.to_string());
+            listed.and_then(build)
+        });
+        let clients = StreamingClients {
+            pem,
+            usual: build(usual),
+            listed,
+        };
+        built.insert(clients).clone()
+    }
+
+    /// Fails with Node's error code when there is one.
+    pub async fn send(&self, request: reqwest::Request) -> Result<reqwest::Response, String> {
+        if !is_fetchable(request.url()) {
+            return Err("bad port".to_owned());
+        }
+        let clients = self.clients(extra_certificates());
+        let again = request.try_clone();
+        let code = match clients.usual?.execute(request).await {
+            Ok(answer) => return Ok(answer),
+            Err(error) => describe(error),
+        };
+        match (again, clients.listed) {
+            // Nothing was sent: the handshake failed.
+            (Some(again), Some(listed)) if code == SELF_SIGNED || code == UNKNOWN_ISSUER => {
+                listed?.execute(again).await.map_err(describe)
+            }
+            _ => Err(code),
+        }
+    }
+}
+
+/// Sends a request of an `outbound_client` client as Node's `fetch` does, so also to a server that
+/// shows a listed certificate itself.
+pub async fn send(request: reqwest::RequestBuilder) -> reqwest::Result<reqwest::Response> {
+    send_trusting(request, &extra_certificates()).await
+}
+
+async fn send_trusting(
+    request: reqwest::RequestBuilder,
+    pem: &str,
+) -> reqwest::Result<reqwest::Response> {
+    let (client, request) = request.build_split();
+    let request = request?;
+    let again = request.try_clone();
+    let refused = match client.execute(request).await {
+        // Nothing was sent: the handshake failed.
+        Err(error) if matches!(node_error_code(&error), Some(SELF_SIGNED | UNKNOWN_ISSUER)) => {
+            error
+        }
+        answer => return answer,
+    };
+    let (_, listed) = trusted_builders(pem);
+    match (again, listed) {
+        (Some(again), Some(Ok(listed))) => {
+            let client = listed.user_agent("node").build()?;
+            client.execute(again).await
+        }
+        _ => Err(refused),
+    }
+}
+
+type TrustedBuilder = Result<reqwest::ClientBuilder, Error>;
+
+/// The usual client, and the one that trusts the listed certificates themselves.
+fn trusted_builders(pem: &str) -> (reqwest::ClientBuilder, Option<TrustedBuilder>) {
     let certificates: Vec<_> = CertificateDer::pem_slice_iter(pem.as_bytes())
         .filter_map(Result::ok)
         .collect();
@@ -129,8 +240,15 @@ fn clients(pem: Arc<str>) -> Clients {
             usual = usual.add_root_certificate(root);
         }
     }
-    let listed = (!certificates.is_empty()).then(|| match listed_only(certificates) {
-        Ok(config) => sender(builder().use_preconfigured_tls(config)),
+    let listed = (!certificates.is_empty())
+        .then(|| listed_only(certificates).map(|tls| builder().use_preconfigured_tls(tls)));
+    (usual, listed)
+}
+
+fn clients(pem: Arc<str>) -> Clients {
+    let (usual, listed) = trusted_builders(&pem);
+    let listed = listed.map(|listed| match listed {
+        Ok(listed) => sender(listed),
         Err(error) => failing(error.to_string()),
     });
     Clients {
@@ -150,12 +268,14 @@ fn builder() -> reqwest::ClientBuilder {
 
 fn sender(builder: reqwest::ClientBuilder) -> HttpClient {
     match builder.build() {
-        Ok(client) => reqwest_http_describing(client, |error| {
-            let code = node_error_code(&error).map(str::to_owned);
-            code.unwrap_or_else(|| error.without_url().to_string())
-        }),
+        Ok(client) => reqwest_http_describing(client, describe),
         Err(error) => failing(error.to_string()),
     }
+}
+
+fn describe(error: reqwest::Error) -> String {
+    let code = node_error_code(&error).map(str::to_owned);
+    code.unwrap_or_else(|| error.without_url().to_string())
 }
 
 fn failing(reason: String) -> HttpClient {
@@ -404,6 +524,56 @@ mod tests {
 
         trust("");
         assert_eq!(get(&client, &self_signed).await, refused(SELF_SIGNED));
+    }
+
+    #[tokio::test]
+    async fn sends_a_request_to_a_server_that_shows_a_listed_certificate() {
+        let own = certificate("localhost", None, true, LATER);
+        let url = serve(&own).await;
+        let client = builder().build().unwrap();
+        let request = || client.post(&url).body("{}");
+        let answer = send_trusting(request(), &own.pem).await.unwrap();
+        assert_eq!(answer.status(), 200);
+        let other = certificate("localhost", None, true, LATER);
+        for pem in ["", other.pem.as_str()] {
+            let refused = send_trusting(request(), pem).await.unwrap_err();
+            assert!(refused.is_connect(), "{refused:?}");
+        }
+    }
+
+    const SIGNED_SERVER: &str = "ORTRES_SIGNED_SERVER";
+
+    #[tokio::test]
+    async fn every_client_trusts_the_file_that_node_is_told_of() {
+        use ortres_provider::outbound_client::client;
+
+        if let Ok(url) = std::env::var(SIGNED_SERVER) {
+            assert_eq!(client().get(&url).send().await.unwrap().status(), 200);
+            assert_eq!(get(&fetch_client(), &url).await, Ok(200));
+            return;
+        }
+        let authority = certificate("authority", None, true, LATER);
+        let url = serve(&certificate("localhost", Some(&authority), false, LATER)).await;
+        assert!(client().get(&url).send().await.unwrap_err().is_connect());
+
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("company.pem");
+        std::fs::write(&file, &authority.pem).unwrap();
+        // Read once in a process, so this needs one of its own.
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let name = format!("{module}::every_client_trusts_the_file_that_node_is_told_of");
+        let second = tokio::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name, "--nocapture"])
+            .env(SIGNED_SERVER, &url)
+            .env("NODE_EXTRA_CA_CERTS", &file)
+            .output();
+        let second = second.await.unwrap();
+        let output = String::from_utf8_lossy(&second.stdout);
+        assert!(
+            second.status.success() && output.contains("1 passed"),
+            "{output}{}",
+            String::from_utf8_lossy(&second.stderr)
+        );
     }
 
     #[tokio::test]

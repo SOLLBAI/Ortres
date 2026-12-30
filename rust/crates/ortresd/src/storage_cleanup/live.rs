@@ -4,7 +4,9 @@
 use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::Duration;
 
-use futures::future::BoxFuture;
+use futures::StreamExt as _;
+use futures::future::{BoxFuture, ready};
+use futures::stream::BoxStream;
 use ortres_orchestration::sql_client::SqlClient;
 use ortres_protocol::Failure;
 use ortres_shared::server_settings::ServerSettings;
@@ -15,7 +17,7 @@ use tokio::sync::{OnceCell, watch};
 
 use super::inputs::{Answer, CleanupLease, CleanupProject, StorageCleanupInputs};
 use super::records::clean_thread_records;
-use super::service::{CleanupConfig, StorageCleanup};
+use super::service::{CleanupConfig, StartSources, StorageCleanup};
 use super::{BranchPullRequest, CleanupError, Report, Trigger};
 use crate::forge::source_control_definitions::registry::built_in_source_control_definitions;
 use crate::git_execute::{GitFailure, GitResult, GitRun};
@@ -108,7 +110,8 @@ pub async fn cleanup(
             vcs: Arc::clone(vcs),
             tables: Arc::clone(tables),
             git: git.clone(),
-            host: HostGit::new(git.clone(), Arc::new(definitions)),
+            host: HostGit::new(git.clone(), Arc::new(definitions))
+                .locked_by(Arc::clone(vcs.node())),
             sql: sql.clone(),
         });
         // Without the terminals here a shell in a worktree could not be seen.
@@ -129,6 +132,45 @@ pub async fn cleanup(
     made.await.cloned()
 }
 
+/// What [`start`] started, until dropped.
+pub struct Started(Arc<StorageCleanup>);
+
+impl Drop for Started {
+    fn drop(&mut self) {
+        self.0.stop();
+    }
+}
+
+/// `start`, for a server without Node: with one, Node decides when (see [`sweep`]).
+pub async fn start(
+    vcs: &Arc<VcsState>,
+    tables: &Arc<OwnedTables>,
+    activated: BoxFuture<'static, ()>,
+    settings_changed: BoxStream<'static, Value>,
+) -> Result<Started, CleanupError> {
+    let service = cleanup(vcs, tables).await?;
+    let threads = running().map_err(failed)?;
+    let events = threads.runtime.threads.management().stream_domain_events();
+    let domain_events = events.scan((), |(), event| {
+        let event = event.inspect_err(|error| {
+            tracing::warn!(%error, "Storage cleanup event stream failed");
+        });
+        ready(event.ok())
+    });
+    let node = Arc::clone(vcs.node());
+    let settings_changes = settings_changed.filter_map(move |_| {
+        let node = Arc::clone(&node);
+        async move { settings_of(&node).await.ok() }
+    });
+    let sources = StartSources {
+        activated,
+        settings_changes: settings_changes.boxed(),
+        domain_events: domain_events.boxed(),
+    };
+    service.start(sources).await?;
+    Ok(Started(service))
+}
+
 /// `internal.storageCleanup.sweep`: Node decides when, this process sweeps.
 pub async fn sweep(
     vcs: &Arc<VcsState>,
@@ -147,6 +189,11 @@ pub async fn sweep(
     let report = encode_report(&report).map_err(|error| die(failed(error)))?;
     let (waiting, kept) = service.waiting();
     Ok(json!({ "report": report, "waiting": waiting, "kept": kept }))
+}
+
+async fn settings_of(node: &Arc<NodeCalls>) -> Result<ServerSettings, CleanupError> {
+    let answer = ask(node, SETTINGS, json!({}), SLOW_CALL_TIMEOUT).await?;
+    serde_json::from_value(answer).map_err(failed)
 }
 
 /// Only a clear `false` lets go.
@@ -240,10 +287,7 @@ impl LiveInputs {
 
 impl StorageCleanupInputs for LiveInputs {
     fn get_settings(&self) -> Answer<'_, ServerSettings> {
-        Box::pin(async {
-            let answer = ask(self.vcs.node(), SETTINGS, json!({}), SLOW_CALL_TIMEOUT).await?;
-            serde_json::from_value(answer).map_err(failed)
-        })
+        Box::pin(settings_of(self.vcs.node()))
     }
 
     fn list_shells(&self) -> Answer<'_, Vec<CleanupProject>> {

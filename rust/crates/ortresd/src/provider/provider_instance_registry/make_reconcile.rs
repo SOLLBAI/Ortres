@@ -16,10 +16,10 @@ use super::super::provider_instance_registry_mutator::{
 };
 use super::{
     AnyProviderDriver, BlockedReason, BuildEntryInput, BuiltEntry, CheckedSecret, InstanceSecrets,
-    LiveEntry, ProviderInstance, ProviderInstanceConfig, ProviderInstanceRegistry, RegistryState,
-    Scope, ServerProvider, build_entry, carry_checked_secret, driver_kind, entry_equal,
-    is_entry_enabled, lock, read_instance_secrets, runtime_equal, same_reference,
-    secret_references_of,
+    LiveEntry, ProviderDriverCreateInput, ProviderInstance, ProviderInstanceConfig,
+    ProviderInstanceRegistry, RegistryState, Scope, ServerProvider, build_entry,
+    carry_checked_secret, driver_kind, entry_equal, is_entry_enabled, lock, read_instance_secrets,
+    runtime_equal, same_reference, secret_references_of,
 };
 use crate::settings_secret_value::SecretReference;
 
@@ -327,6 +327,19 @@ impl<D: AnyProviderDriver + ?Sized + 'static> ProviderInstanceRegistry for Regis
             .values()
             .map(|live| live.instance.clone())
             .collect()
+    }
+
+    fn list_launched(&self) -> Vec<(ProviderInstance, ProviderDriverCreateInput)> {
+        let entries = lock(&self.state.entries);
+        let launched = entries.values().map(|live| {
+            let launch = ProviderDriverCreateInput {
+                display_name: (live.instance.display_name)(),
+                accent_color: (live.instance.accent_color)(),
+                ..ProviderDriverCreateInput::clone(&live.launch)
+            };
+            (live.instance.clone(), launch)
+        });
+        launched.collect()
     }
 
     fn list_unavailable(&self) -> Vec<ServerProvider> {

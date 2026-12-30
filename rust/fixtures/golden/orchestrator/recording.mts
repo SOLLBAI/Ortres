@@ -14,6 +14,7 @@ import {
   Option,
   Orchestrator,
   ProjectionStore,
+  ProviderRuntimeRecoveryService,
   Schema,
   SqlClient,
   START,
@@ -72,7 +73,7 @@ const errorJson = (error: Any): Any => {
 export type Recording = ReturnType<typeof makeRecording>;
 
 const makeRecording = (world: ReturnType<typeof makeWorld>, services: Any) => {
-  const { orchestrator, sink, outbox, projections, readTables } = services;
+  const { orchestrator, sink, outbox, projections, readTables, recovery } = services;
   const lines: Array<Any> = [];
   let before: Tables = services.tables;
   let seededEvents = 0;
@@ -263,6 +264,19 @@ const makeRecording = (world: ReturnType<typeof makeWorld>, services: Any) => {
       return line.result;
     }),
 
+    /**
+     * What a server does with the work of the one before it. `prepare` and `shutdown` are what that
+     * one did when it was asked to quit; after a crash there is only `startup`.
+     */
+    recover: (step: "prepare" | "shutdown" | "startup") =>
+      perform(
+        { op: "recover", step },
+        Effect.map(
+          step === "prepare" ? recovery.prepareForShutdown : recovery.reconcile(step),
+          json,
+        ),
+      ),
+
     /** The thread as its readers see it, to build the next event from. Not recorded. */
     projection: (threadId: string): Any => projections.getThreadProjection(threadId),
     run: Effect.fnUntraced(function* (threadId: string, ordinal = 1) {
@@ -324,6 +338,7 @@ export const record = async (sequence: Sequence, lot: string) => {
         sink: yield* EventSink.EventSinkV2,
         outbox: yield* EffectOutbox.EffectOutboxV2,
         projections: yield* ProjectionStore.ProjectionStoreV2,
+        recovery: yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService,
         readTables,
         tables: yield* readTables,
       });

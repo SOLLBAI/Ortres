@@ -22,7 +22,7 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
 - **Mutual authentication.** The environment accepts only bounded, replay-guarded relay proofs for
   its own identity, linked user, and operation; the relay verifies signed environment responses
   bound to the request nonce and client proof key so nothing behind the tunnel can impersonate the
-  environment ([`CloudLink.ts`](../../apps/server/src/cloud/CloudLink.ts),
+  environment ([`cloud_link.rs`](../../rust/crates/ortresd/src/cloud/cloud_link.rs),
   [`EnvironmentConnector.ts`](../../infra/relay/src/environments/EnvironmentConnector.ts)).
 - **Explicit trust assumption & device approval.** DPoP protects an honest exchange, not a
   compromised relay signing key. Enabling `requireConnectDeviceApproval` shifts trust from the relay

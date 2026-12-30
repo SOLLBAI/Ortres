@@ -181,7 +181,7 @@ fn hands_back(error: &(dyn Error + 'static)) -> bool {
 
 /// `OrchestrationV2SearchThreadError`, or the request handed back to Node.
 fn search_error(error: &OrchestratorError) -> Failure {
-    if hands_back(error) {
+    if hands_back(error) && !ortres_fs::collation::alone() {
         return hand_back_because(HandBack::Unsupported);
     }
     Failure::Fail(json!({

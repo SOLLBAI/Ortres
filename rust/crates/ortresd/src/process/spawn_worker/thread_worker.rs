@@ -261,7 +261,7 @@ pub(crate) enum Running {
 }
 
 impl Running {
-    fn id(&self) -> Option<u32> {
+    pub(crate) fn id(&self) -> Option<u32> {
         match self {
             Self::Native(child) => child.id(),
             #[cfg(windows)]
@@ -278,7 +278,7 @@ impl Running {
         }
     }
 
-    fn start_kill(&mut self) -> io::Result<()> {
+    pub(crate) fn start_kill(&mut self) -> io::Result<()> {
         match self {
             Self::Native(child) => child.start_kill(),
             #[cfg(windows)]
@@ -350,7 +350,7 @@ fn add_extra_pipes(process: &mut Command, fds: &[usize]) -> io::Result<Vec<Extra
 
 /// Needs a runtime.
 #[cfg(unix)]
-fn start(
+pub(crate) fn start(
     command: &str,
     args: &[String],
     options: &Map<String, Value>,

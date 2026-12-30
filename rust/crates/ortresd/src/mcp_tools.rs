@@ -6,7 +6,8 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::LazyLock;
 
-use serde_json::Value;
+use serde::Deserialize;
+use serde_json::{Map, Value};
 
 pub const TOOL_SEARCH: &str = "tool_search";
 /// `DIRECT_TOOLS`: what a deferring client lists before it searches.
@@ -20,8 +21,19 @@ pub const MAX_RESULTS: usize = 10;
 // Sessions that ended are never reported here, so keep only the newest.
 pub const MAX_SESSIONS: usize = 256;
 
-static CATALOG: LazyLock<Option<Value>> = LazyLock::new(|| {
-    serde_json::from_str::<Value>(include_str!("../../../schema/mcp-tools.json")).ok()
+const CATALOG_JSON: &str = include_str!("../../../schema/mcp-tools.json");
+
+static CATALOG: LazyLock<Option<Value>> =
+    LazyLock::new(|| serde_json::from_str::<Value>(CATALOG_JSON).ok());
+
+/// Apart from `CATALOG`, which would keep the schemas of all tools in memory.
+static INSTRUCTIONS: LazyLock<Option<HashMap<String, String>>> = LazyLock::new(|| {
+    #[derive(Deserialize)]
+    struct Instructions {
+        instructions: HashMap<String, String>,
+    }
+    let catalog: Instructions = serde_json::from_str(CATALOG_JSON).ok()?;
+    Some(catalog.instructions)
 });
 
 /// The parsed `rust/schema/mcp-tools.json`, embedded with
@@ -35,6 +47,16 @@ pub fn catalog() -> Option<&'static Value> {
 pub struct ListedTool {
     pub name: String,
     pub description: String,
+}
+
+/// The catalog's tools, parsed anew: `catalog()` would keep all their schemas in memory.
+pub fn catalog_tools() -> Option<Vec<Map<String, Value>>> {
+    #[derive(Deserialize)]
+    struct Tools {
+        tools: Vec<Map<String, Value>>,
+    }
+    let catalog: Tools = serde_json::from_str(CATALOG_JSON).ok()?;
+    Some(catalog.tools)
 }
 
 /// Every catalog tool as a `ListedTool`, in file order. Empty when `catalog()` is `None`.
@@ -72,7 +94,7 @@ pub fn server_instructions(has_preview: bool, has_device_tools: bool) -> Option<
         (false, true) => "device",
         (true, true) => "previewAndDevice",
     };
-    catalog()?.get("instructions")?.get(key)?.as_str()
+    INSTRUCTIONS.as_ref()?.get(key).map(String::as_str)
 }
 
 /// `McpToolExposure.make`'s state: which tools each provider session loaded.

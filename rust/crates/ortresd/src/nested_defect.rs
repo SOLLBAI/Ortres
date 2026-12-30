@@ -62,8 +62,19 @@ fn message(name: &str, error: &Value) -> String {
     if let Some(message) = error["message"].as_str() {
         return message.to_owned();
     }
-    if name == "GitCommandError" {
-        return git_command_error_message(error);
+    let field = |name: &str| error[name].as_str().unwrap_or_default();
+    match name {
+        "GitCommandError" => return git_command_error_message(error),
+        "EventStoreAppendEventsError" => {
+            return format!(
+                "Failed to append {} agent orchestration event(s).",
+                error["eventCount"]
+            );
+        }
+        "PersistenceDecodeError" => {
+            return format!("Decode error in {}: {}", field("operation"), field("issue"));
+        }
+        _ => {}
     }
     // An error class without a message of its own, like `ForgejoCliError`, has an empty one.
     vcs_process::error_message(name, error).unwrap_or_default()
@@ -120,7 +131,7 @@ fn kind(error: &Error) -> ErrorKind {
 }
 
 /// A failure as libuv words it, or in the system's own words.
-fn node_errno_text(error: &Error) -> String {
+pub(crate) fn node_errno_text(error: &Error) -> String {
     const EPERM: i32 = 1;
     let text = match kind(error) {
         ErrorKind::PermissionDenied if cfg!(windows) || error.raw_os_error() == Some(EPERM) => {
@@ -149,6 +160,13 @@ pub fn file_system_defect(method: &str, path: &str, error: &Error) -> Value {
         method => method,
     };
     platform_defect(method, path, &format!("{syscall} '{path}'"), error)
+}
+
+/// `text(cause)` of the same error: its message and then that of its cause.
+pub fn file_system_text(method: &str, syscall: &str, path: &str, error: &Error) -> String {
+    let defect = platform_defect(method, path, &format!("{syscall} '{path}'"), error);
+    let message = |value: &Value| value["message"].as_str().unwrap_or_default().to_owned();
+    format!("{}: {}", message(&defect), message(&defect["cause"]))
 }
 
 /// The `PlatformError` of a failed `FileSystem.symlink`, which names what the link points at.

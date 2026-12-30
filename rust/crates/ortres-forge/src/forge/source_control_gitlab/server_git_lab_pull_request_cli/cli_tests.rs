@@ -2286,12 +2286,16 @@ async fn asks_graphql_for_merge_request_label_colours_the_single_rest_get_cannot
         (
             labels[at].name.as_str(),
             labels[at].color.as_deref(),
-            labels[at].description.as_deref(),
+            labels[at].description.clone().flatten(),
         )
     };
     assert_eq!(
         shape(0),
-        ("bug", Some("#E24329"), Some("Something is broken"))
+        (
+            "bug",
+            Some("#E24329"),
+            Some("Something is broken".to_owned())
+        )
     );
     assert_eq!(shape(1), ("extra-0", Some("#FFFFFF"), None));
     assert_eq!(shape(100), ("extra-99", None, None));

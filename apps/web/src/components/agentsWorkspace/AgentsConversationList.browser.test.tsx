@@ -278,7 +278,7 @@ it("keeps idle members listed under the team, and hides the list for a team with
   );
   expect(dots).toEqual(["running", "none"]);
   expect(screen.container.querySelector('[data-activity="running"]')?.className).toContain(
-    "bg-success",
+    "bg-info",
   );
   // Only the team with members gets an arrow.
   expect(screen.container.querySelectorAll("button[aria-expanded]")).toHaveLength(1);

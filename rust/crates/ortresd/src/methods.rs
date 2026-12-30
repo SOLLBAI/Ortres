@@ -10,10 +10,12 @@ use crate::git_prepare_pull_request_thread::{
     PreparePullRequestServices, PreparePullRequestThreadInput, prepare_pull_request_thread,
 };
 use crate::git_resolve_pull_request::{ResolvePullRequestInput, resolve_pull_request};
+use crate::git_without_node::refusals;
 use crate::inference::inference_host::rpc as inference_host;
 use crate::inference::latest_for_thread;
 use crate::layout_command_approval_writes::{ApproveLayoutCommandsInput, approve_layout_commands};
 use crate::list_entries;
+use crate::node_calls::NodeCalls;
 use crate::orchestrator_runtime::{card_methods, client_methods, import_session, project_methods};
 use crate::owned_tables::{Caller, OwnedTables};
 use crate::preview::port_scanner::rpc as preview_ports;
@@ -39,12 +41,15 @@ use crate::task_input::{Source, TaskWrite};
 use crate::team_workspace_service::WorkspaceWrite;
 use crate::usage::usage_limit_sources_host as usage_limits;
 use crate::vcs_branch::VcsState;
+use crate::workspace::client_bounds::{BRANCH_COMMITS, ClientBounds, DIFF_CONTENTS, DIFF_PREVIEW};
+use crate::workspace::folder_answers;
+use crate::workspace::folder_failures::{self, Listing};
 use crate::workspace::task_folders::AddRepository;
 use crate::workspace::task_folders::live::LiveTaskFolders;
 use futures::future::BoxFuture;
 use futures::{FutureExt, StreamExt, stream};
 use ortres_fs::metadata::{EntryMetadata, get_metadata};
-use ortres_fs::read_file::{ReadFile, read_file};
+use ortres_fs::read_file::{ReadFailure, ReadFile, read_file};
 use ortres_protocol::{CauseReason, Exit, Failure, FromServer, RequestId, Router, Session};
 use ortres_provider::provider_core::server_provider_auth_flow::ProviderSetupError;
 pub use ortres_store::payload_scalars::is_untrimmed;
@@ -143,8 +148,8 @@ const ATTACHMENTS_CREATE_UPLOAD_URL: &str = "attachments.createUploadUrl";
 const ATTACHMENTS_DELETE: &str = "attachments.delete";
 const ASSETS_CREATE_URL: &str = "assets.createUrl";
 const ASSETS_PERSIST_CHAT_ATTACHMENTS: &str = "assets.persistChatAttachments";
-const GET_SETTINGS: &str = "server.getSettings";
 use crate::server_list_text_generator_models::LIST_TEXT_GENERATOR_MODELS;
+use crate::server_settings::GET_SETTINGS;
 use crate::server_update_settings::UPDATE_SETTINGS;
 const SERVER_PROBE: &str = "server.probe";
 const SUBSCRIBE_VCS_BRANCH: &str = "subscribeVcsBranch";
@@ -210,6 +215,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         .is_some_and(|payload| {
                             crate::acp_registry_management::is_valid_input(tag, payload)
                         }),
+                    Some(tag) if crate::workflows_rpc::handles(tag) => {
+                        payload.is_some_and(|payload| crate::workflows_rpc::is_local(tag, payload))
+                    }
                     Some(tag) if crate::provider_sign_in::handles(tag) => {
                         payload.is_some_and(|payload| {
                             crate::provider_sign_in::is_valid_input(tag, payload)
@@ -276,6 +284,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(SERVER_PROBE) => payload.is_some_and(crate::server_probe::is_valid_input),
                     Some(crate::server_get_config::SERVER_GET_CONFIG) => {
                         payload.is_some_and(Value::is_object)
+                    }
+                    Some(crate::server_refresh_providers::REFRESH_PROVIDERS) => {
+                        payload.is_some_and(crate::server_refresh_providers::is_valid_input)
                     }
                     Some(crate::subscribe_server_config::SUBSCRIBE_SERVER_CONFIG) => payload
                         .is_some_and(|payload| {
@@ -801,7 +812,7 @@ fn is_valid_read_file(payload: &Value) -> bool {
     cwd && relative_path && allow_missing
 }
 
-fn read_file_json(answer: ReadFile) -> Result<Value, Failure> {
+fn read_file_json(answer: ReadFile) -> Result<Value, ReadFailure> {
     match answer {
         ReadFile::Read {
             relative_path,
@@ -821,7 +832,7 @@ fn read_file_json(answer: ReadFile) -> Result<Value, Failure> {
             "truncated": false,
             "exists": false,
         })),
-        ReadFile::Defer => Err(hand_back_because(HandBack::Io)),
+        ReadFile::Defer(failure) => Err(failure),
     }
 }
 
@@ -835,12 +846,14 @@ fn is_device_service_method(tag: &str) -> bool {
 pub fn may_hand_back(tag: &str) -> bool {
     if tag == crate::auth::access_stream::SUBSCRIBE_AUTH_ACCESS
         || tag == crate::server_get_config::SERVER_GET_CONFIG
+        || tag == crate::server_refresh_providers::REFRESH_PROVIDERS
         || tag == crate::subscribe_server_config::SUBSCRIBE_SERVER_CONFIG
         || crate::resource_monitor::resource_monitor::methods::handles(tag)
         || crate::acp_registry_management::handles(tag)
         || crate::provider_sign_in::handles(tag)
         || crate::server_methods::handles(tag)
         || card_methods::may_hand_back(tag)
+        || crate::workflows_rpc::handles(tag)
     {
         return true;
     }
@@ -1010,6 +1023,8 @@ pub enum HandBack {
     NotInProject,
     /// Node did not give a git write lease (or the checkout was busy).
     Lease,
+    /// Only without Node: another Git action held the lock of a write for as long as that waited.
+    Busy,
     /// The port has no answer exactly like Node's for this input.
     Unsupported,
     /// A file or process could not be read.
@@ -1028,6 +1043,7 @@ impl HandBack {
             Self::NodeCall => "node_call",
             Self::NotInProject => "not_in_project",
             Self::Lease => "lease",
+            Self::Busy => "busy",
             Self::Unsupported => "unsupported",
             Self::Io => "io",
             Self::Other => "other",
@@ -1046,6 +1062,11 @@ pub fn hand_back_because(reason: HandBack) -> Failure {
 
 pub fn hand_back() -> Failure {
     hand_back_because(HandBack::Other)
+}
+
+/// Whether `failure` is one of [`hand_back_because`].
+pub fn is_hand_back(failure: &Failure) -> bool {
+    matches!(failure, Failure::Die(defect) if defect["_tag"] == DEFER_TAG)
 }
 
 /// A hand-back whose module had no answer like Node's.
@@ -1160,7 +1181,7 @@ async fn answer_turn_diff(
     .await
     .map_err(|join| Failure::Die(json!(join.to_string())))?
     .ok_or_else(|| hand_back_because(HandBack::Db))?
-    .ok_or_else(unsupported)?;
+    .ok_or_else(|| request.unread())?;
     let needs_git = matches!(plan, crate::turn_diff::Plan::Diff(_));
     let git = match git.as_ref() {
         Some(git) => git.clone(),
@@ -1170,7 +1191,7 @@ async fn answer_turn_diff(
     match crate::turn_diff::answer(&git, &request, plan).await {
         Some(Ok(value)) => Ok(value),
         Some(Err(error)) => Err(Failure::Fail(error)),
-        None => Err(unsupported()),
+        None => Err(request.unread()),
     }
 }
 
@@ -1211,6 +1232,26 @@ async fn read_db(read: impl FnOnce() -> Option<Value> + Send + 'static) -> Resul
         Ok(None) => Err(unsupported()),
         Err(join) => Err(Failure::Die(json!(join.to_string()))),
     }
+}
+
+/// A read off the async threads that words every failure itself.
+async fn read_alone(
+    read: impl FnOnce() -> Result<Value, Failure> + Send + 'static,
+) -> Result<Value, Failure> {
+    let answer = tokio::task::spawn_blocking(read).await;
+    answer.unwrap_or_else(|join| Err(Failure::Die(json!(join.to_string()))))
+}
+
+/// Why a listing of a project's folder has no answer.
+async fn unlisted(
+    listing: Listing,
+    payload: Value,
+    files: Arc<ortres_fs::metadata::MetadataHost>,
+) -> Failure {
+    let looked = tokio::task::spawn_blocking(move || {
+        folder_failures::unlisted(listing, &payload, &files.home, unsupported())
+    });
+    looked.await.unwrap_or_else(|_| unsupported())
 }
 
 /// `read_db` of one database read: the store not read hands back as `Db`, the module's
@@ -1260,10 +1301,12 @@ pub fn router(
     let refs_git = git.clone();
     let commits_scopes = scopes.clone();
     let commits_git = git.clone();
-    let commits_db = db.clone();
+    let bounds = ClientBounds::of(state);
+    let commits_bounds = bounds.clone();
+    let contents_bounds = bounds.clone();
+    let read_bounds = bounds;
     let contents_scopes = scopes.clone();
     let contents_git = git.clone();
-    let contents_db = db.clone();
     let contents_files = files.clone();
     let ignored_files = files.clone();
     let inference_scopes = scopes.clone();
@@ -1289,6 +1332,7 @@ pub fn router(
     let link_db = db.clone();
     let turn_item_scopes = scopes.clone();
     let turn_item_db = db.clone();
+    let is_alone = state.vcs.node().answers_here();
     let projection_scopes = scopes.clone();
     let projection_db = db.clone();
     let family_scopes = scopes.clone();
@@ -1329,8 +1373,10 @@ pub fn router(
     let layout_db = db.clone();
     let folders_scopes = scopes.clone();
     let folders_db = db.clone();
+    let folders_files = state.files.clone();
     let marketplace_scopes = scopes.clone();
     let marketplace = state.marketplace.clone();
+    let marketplace_manager = Arc::clone(&state.marketplace_manager);
     let script_scopes = scopes.clone();
     let script_files = files.clone();
     let metadata_scopes = scopes.clone();
@@ -1345,6 +1391,7 @@ pub fn router(
     let list_indexes = state.search_indexes.clone();
     let get_settings_scopes = scopes.clone();
     let get_settings_source = state.settings.clone();
+    let get_settings_node = Arc::clone(state.vcs.node());
     let probe_scopes = scopes.clone();
     let branch_scopes = scopes.clone();
     let branch_vcs = state.vcs.clone();
@@ -1386,7 +1433,12 @@ pub fn router(
     let router = with_asset_urls(router, &scopes, state.assets.as_ref(), &state.db);
     let router = with_issues(router, &scopes, state.source_control.as_ref());
     let router = with_repositories(router, &scopes, state.source_control_rpc.as_ref());
-    let router = with_pull_request_lookup(router, &scopes, state.source_control.as_ref());
+    let router = with_pull_request_lookup(
+        router,
+        &scopes,
+        state.source_control.as_ref(),
+        state.vcs.node(),
+    );
     let router = with_pull_requests(router, &scopes, state.pull_requests.as_ref());
     let router = review_guides::client_routes(router, &scopes, &review_guides::REVIEW_GUIDES);
     let router = with_pull_request_thread(
@@ -1405,7 +1457,7 @@ pub fn router(
     );
     let router = with_project_clones(router, &scopes, state.project_clones.as_ref());
     let router = with_devices(router, &scopes, state);
-    let router = with_chat_gpt_handoff(router, &scopes);
+    let router = with_chat_gpt_handoff(router, &scopes, state.vcs.node());
     // `settings.json` is in the state directory, which is in the base directory.
     let base_dir = state
         .settings
@@ -1429,7 +1481,7 @@ pub fn router(
         &scopes,
         state.vcs.node(),
     );
-    let router = preview_sessions::client_routes(router, &scopes);
+    let router = preview_sessions::client_routes(router, &scopes, state.vcs.node());
     let router = client_methods::routes(router, &scopes);
     let router = project_methods::routes(router, &scopes);
     let router = import_session::routes(router, &scopes, state.vcs.node());
@@ -1450,6 +1502,7 @@ pub fn router(
     });
     let router = crate::server_get_config::routes(router, &scopes, Arc::clone(&caller));
     let router = crate::subscribe_server_config::routes(router, &scopes, caller);
+    let router = crate::server_refresh_providers::routes(router, &scopes, state.vcs.node());
     with_environment_tools(router, &scopes, state)
         .stream(SUBSCRIBE_SERVER_LIFECYCLE, move |_, _| {
             if let Err(failure) = require_scope(&lifecycle_scopes, "orchestration:read") {
@@ -1472,9 +1525,14 @@ pub fn router(
                 require_scope(&scopes, "orchestration:read")?;
                 let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
                 let local_only = payload.get("localOnly") == Some(&Value::Bool(true));
-                crate::vcs_status::owner::refresh_status(&vcs, cwd, local_only)
-                    .await
-                    .map_err(|_| unsupported())
+                match crate::vcs_status::owner::refresh_status(&vcs, cwd.clone(), local_only).await
+                {
+                    Ok(status) => Ok(status),
+                    Err(_) => {
+                        let operation = crate::vcs_status::owner::LOCAL_STATUS;
+                        Err(refusals::unread(operation, &cwd, unsupported()).await)
+                    }
+                }
             }
             .boxed()
         })
@@ -1487,7 +1545,8 @@ pub fn router(
                 let git = git
                     .as_deref()
                     .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
-                crate::vcs_write::create_ref(&vcs, git, &payload).await
+                let answer = crate::vcs_write::create_ref(&vcs, git, &payload).await;
+                refusals::settle("GitWorkflowService.createRef", &payload, answer).await
             }
             .boxed()
         })
@@ -1510,7 +1569,9 @@ pub fn router(
                 let git = git
                     .as_deref()
                     .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
-                crate::vcs_write::create_worktree(&vcs, git, &payload, &tables, &scopes).await
+                let answer =
+                    crate::vcs_write::create_worktree(&vcs, git, &payload, &tables, &scopes).await;
+                refusals::settle("GitWorkflowService.createWorktree", &payload, answer).await
             }
             .boxed()
         })
@@ -1524,7 +1585,9 @@ pub fn router(
                 let git = git
                     .as_deref()
                     .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
-                crate::vcs_write::remove_worktree(&vcs, git, &payload, &tables, &scopes).await
+                let answer =
+                    crate::vcs_write::remove_worktree(&vcs, git, &payload, &tables, &scopes).await;
+                refusals::settle("GitWorkflowService.removeWorktree", &payload, answer).await
             }
             .boxed()
         })
@@ -1537,7 +1600,8 @@ pub fn router(
                 let git = git
                     .as_deref()
                     .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
-                crate::vcs_write::pull(&vcs, git, &payload).await
+                let answer = crate::vcs_write::pull(&vcs, git, &payload).await;
+                refusals::settle("GitWorkflowService.pullCurrentBranch", &payload, answer).await
             }
             .boxed()
         })
@@ -1550,7 +1614,8 @@ pub fn router(
                 let git = git
                     .as_deref()
                     .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
-                crate::vcs_write::switch_ref(&vcs, git, &payload).await
+                let answer = crate::vcs_write::switch_ref(&vcs, git, &payload).await;
+                refusals::settle("GitWorkflowService.switchRef", &payload, answer).await
             }
             .boxed()
         })
@@ -1572,19 +1637,22 @@ pub fn router(
                     return Err(hand_back_because(HandBack::NoGit));
                 };
                 let input = crate::file_search::parse_input(&payload).ok_or_else(gate)?;
-                crate::file_search::search(&indexes, git, &files.home, &input)
-                    .await
-                    .as_ref()
-                    .and_then(crate::file_search::to_json)
-                    .ok_or_else(unsupported)
+                let found = crate::file_search::search(&indexes, git, &files.home, &input).await;
+                match found.as_ref().and_then(crate::file_search::to_json) {
+                    Some(found) => Ok(found),
+                    None => Err(unlisted(Listing::Search, payload, files).await),
+                }
             }
             .boxed()
         })
         .unary(MARKETPLACE_LIST, move |_, _| {
             let scopes = marketplace_scopes.clone();
-            let marketplace = marketplace.clone();
+            let (marketplace, manager) = (marketplace.clone(), Arc::clone(&marketplace_manager));
             async move {
                 require_scope(&scopes, "orchestration:read")?;
+                if ortres_fs::collation::alone() {
+                    return manager.list().await.map_err(Failure::from);
+                }
                 // `checkedAt` is the clock, which may differ from Node's by the time between them.
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -1603,14 +1671,16 @@ pub fn router(
                     return Err(hand_back_because(HandBack::Locale));
                 }
                 tokio::task::spawn_blocking(move || {
-                    ortres_fs::browse::browse(
-                        payload["partialPath"].as_str().unwrap_or_default(),
-                        payload["cwd"].as_str(),
-                        &files.home,
-                    )
+                    let partial_path = payload["partialPath"].as_str().unwrap_or_default();
+                    let cwd = payload["cwd"].as_str();
+                    if ortres_fs::collation::alone() {
+                        return ortres_fs::browse::browse_alone(partial_path, cwd, &files.home)
+                            .map_err(|reason| folder_failures::unbrowsed(&payload, reason));
+                    }
+                    sorted(ortres_fs::browse::browse(partial_path, cwd, &files.home))
                 })
                 .await
-                .map_or_else(|_| Err(unsupported()), sorted)
+                .unwrap_or_else(|_| Err(unsupported()))
             }
             .boxed()
         })
@@ -1625,42 +1695,37 @@ pub fn router(
                 if !collation_ported {
                     return Err(hand_back_because(HandBack::Locale));
                 }
-                sorted(crate::list_refs::answer(git, &payload).await)
+                match crate::list_refs::answer(git, &payload).await {
+                    None if ortres_fs::collation::alone() => {
+                        let cwd = payload["cwd"].as_str().unwrap_or_default();
+                        Err(refusals::unlisted_refs(cwd).await)
+                    }
+                    listed => sorted(listed),
+                }
             }
             .boxed()
         })
         .unary(REVIEW_BRANCH_COMMITS, move |payload, _| {
             let scopes = commits_scopes.clone();
             let git = commits_git.clone();
-            let db = commits_db.clone();
+            let bounds = commits_bounds.clone();
             async move {
                 require_scope(&scopes, "filesystem:read")?;
                 let Some(git) = git.as_deref() else {
                     return Err(hand_back_because(HandBack::NoGit));
                 };
                 let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
-                let workspace_cwd = cwd.clone();
-                let in_project = tokio::task::spawn_blocking(move || {
-                    db.read(|connection| {
-                        crate::workspace::is_in_project(connection, &workspace_cwd)
-                    })
-                })
-                .await
-                .ok()
-                .flatten();
-                if in_project != Some(true) {
-                    return Err(hand_back_because(HandBack::NotInProject));
-                }
+                bounds.review(BRANCH_COMMITS, &cwd).await?;
                 crate::review_commits::answer(git, &cwd, payload["baseRef"].as_str())
                     .await
-                    .ok_or_else(unsupported)
+                    .ok_or_else(|| bounds.unread(BRANCH_COMMITS, &cwd))
             }
             .boxed()
         })
         .unary(GET_DIFF_FILE_CONTENTS, move |payload, _| {
             let scopes = contents_scopes.clone();
             let git = contents_git.clone();
-            let db = contents_db.clone();
+            let bounds = contents_bounds.clone();
             let files = contents_files.clone();
             async move {
                 require_scope(&scopes, "filesystem:read")?;
@@ -1668,18 +1733,10 @@ pub fn router(
                     return Err(hand_back_because(HandBack::NoGit));
                 };
                 let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
-                match tokio::task::spawn_blocking(move || {
-                    db.read(|connection| crate::workspace::is_in_project(connection, &cwd))
-                })
-                .await
-                {
-                    Ok(Some(true)) => {}
-                    Ok(_) => return Err(hand_back_because(HandBack::NotInProject)),
-                    Err(join) => return Err(Failure::Die(json!(join.to_string()))),
-                }
+                bounds.review(DIFF_CONTENTS, &cwd).await?;
                 crate::diff_contents::answer(git, &payload, &files.server)
                     .await
-                    .ok_or_else(unsupported)
+                    .ok_or_else(|| bounds.unread(DIFF_CONTENTS, &cwd))
             }
             .boxed()
         })
@@ -1694,13 +1751,16 @@ pub fn router(
                 };
                 let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
                 let query = payload["query"].as_str().unwrap_or_default().to_string();
+                let looked = files.clone();
                 let root = tokio::task::spawn_blocking(move || {
-                    ortres_fs::ignored::workspace_root(&cwd, &files.home)
+                    ortres_fs::ignored::workspace_root(&cwd, &looked.home)
                 })
                 .await
                 .ok()
-                .flatten()
-                .ok_or_else(unsupported)?;
+                .flatten();
+                let Some(root) = root else {
+                    return Err(unlisted(Listing::Entries, payload, files).await);
+                };
                 let stdout = match crate::git::run(
                     git,
                     ortres_fs::ignored::GIT_ARGS,
@@ -1712,6 +1772,9 @@ pub fn router(
                 {
                     crate::git::GitRun::Output(stdout) => stdout,
                     crate::git::GitRun::Failed => return Ok(ortres_fs::ignored::empty()),
+                    crate::git::GitRun::Defer if ortres_fs::collation::alone() => {
+                        return Ok(ortres_fs::ignored::empty());
+                    }
                     crate::git::GitRun::Defer => return Err(hand_back_because(HandBack::Io)),
                 };
                 tokio::task::spawn_blocking(move || {
@@ -1733,10 +1796,18 @@ pub fn router(
                     .as_str()
                     .unwrap_or_default()
                     .to_string();
-                read_db(move || {
-                    ortres_fs::workflow_script::read_workflow_script(&script_path, &files.home)
+                tokio::task::spawn_blocking(move || {
+                    ortres_fs::workflow_script::read(&script_path, &files.home)
                 })
                 .await
+                .map_err(|join| Failure::Die(json!(join.to_string())))?
+                .map_err(|unread| {
+                    if ortres_fs::collation::alone() {
+                        folder_failures::unread_script(&unread)
+                    } else {
+                        unsupported()
+                    }
+                })
             }
             .boxed()
         })
@@ -1867,11 +1938,10 @@ pub fn router(
             async move {
                 require_scope(&scopes, "orchestration:read")?;
                 let thread_id = payload["threadId"].as_str().unwrap_or_default().to_string();
+                let asked = thread_id.clone();
                 let answer = tokio::task::spawn_blocking(move || {
                     db.read(|connection| {
-                        Some(crate::thread_projection_rpcs::answer(
-                            connection, &thread_id,
-                        ))
+                        Some(crate::thread_projection_rpcs::answer(connection, &asked))
                     })
                 })
                 .await
@@ -1879,6 +1949,7 @@ pub fn router(
                 match answer {
                     Some(Some(Ok(projection))) => Ok(projection),
                     Some(Some(Err(error))) => Err(Failure::Fail(error)),
+                    _ if is_alone => client_methods::thread_projection(&thread_id).await,
                     Some(None) => Err(unsupported()),
                     None => Err(hand_back_because(HandBack::Db)),
                 }
@@ -1892,6 +1963,9 @@ pub fn router(
                 require_scope(&scopes, "orchestration:read")?;
                 let thread_id = payload["threadId"].as_str().unwrap_or_default().to_string();
                 let item_id = payload["itemId"].as_str().unwrap_or_default().to_string();
+                if is_alone {
+                    return client_methods::turn_item(&thread_id, &item_id).await;
+                }
                 read_store(db, move |connection| {
                     crate::turn_item::answer(connection, &thread_id, &item_id)
                 })
@@ -1970,6 +2044,9 @@ pub fn router(
                     .as_str()
                     .unwrap_or_default()
                     .to_string();
+                if ortres_fs::collation::alone() {
+                    return read_alone(move || folder_answers::task_folder(&db, &target)).await;
+                }
                 read_db(move || {
                     let candidates = crate::task_folder::candidates(&target)?;
                     db.read(|connection| {
@@ -1989,6 +2066,10 @@ pub fn router(
                     .as_str()
                     .unwrap_or_default()
                     .to_string();
+                if ortres_fs::collation::alone() {
+                    let read = move || folder_answers::layout_commands(&db, &project_id);
+                    return read_alone(read).await;
+                }
                 read_store(db, move |connection| {
                     crate::task_folder::layout_commands_answer(connection, &project_id)
                 })
@@ -1998,13 +2079,17 @@ pub fn router(
         })
         .unary(WORKSPACE_LIST_FOLDERS, move |payload, _| {
             let scopes = folders_scopes.clone();
-            let db = folders_db.clone();
+            let (db, files) = (folders_db.clone(), folders_files.clone());
             async move {
                 require_scope(&scopes, "filesystem:read")?;
                 let project_id = payload["projectId"]
                     .as_str()
                     .unwrap_or_default()
                     .to_string();
+                if ortres_fs::collation::alone() {
+                    let read = move || folder_answers::list_folders(&db, &project_id, &files.home);
+                    return read_alone(read).await;
+                }
                 read_db(move || {
                     let project = db.read(|connection| {
                         crate::list_folders::read_project(connection, &project_id)
@@ -2074,7 +2159,8 @@ pub fn router(
             let dirs = delete_attachment_dirs.clone();
             async move {
                 require_scope(&scopes, "orchestration:operate")?;
-                crate::attachments_delete::answer(&payload, dirs.server.state_dir.clone()).await
+                let state_dir = dirs.server.state_dir.clone();
+                crate::attachments_delete::answer(&payload, state_dir, is_alone).await
             }
             .boxed()
         })
@@ -2125,8 +2211,18 @@ pub fn router(
         .unary(GET_SETTINGS, move |_, _| {
             let scopes = get_settings_scopes.clone();
             let settings = get_settings_source.clone();
+            let node = Arc::clone(&get_settings_node);
             async move {
                 require_scope(&scopes, "orchestration:read")?;
+                let here = crate::server_settings::ask_owner(
+                    &node,
+                    GET_SETTINGS,
+                    &json!({}),
+                    settings_client,
+                );
+                if let Some(answer) = here {
+                    return answer.await;
+                }
                 read_db(move || {
                     crate::server_settings::get_settings(
                         &settings.path,
@@ -2240,6 +2336,7 @@ pub fn router(
         .unary(READ_FILE, move |payload, _| {
             let scopes = read_scopes.clone();
             let files = read_files.clone();
+            let bounds = read_bounds.clone();
             async move {
                 require_scope(&scopes, "filesystem:read")?;
                 let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
@@ -2253,7 +2350,9 @@ pub fn router(
                 })
                 .await
                 {
-                    Ok(answer) => read_file_json(answer),
+                    Ok(answer) => {
+                        read_file_json(answer).map_err(|failure| bounds.not_read(&payload, failure))
+                    }
                     Err(join) => Err(Failure::Die(json!(join.to_string()))),
                 }
             }
@@ -2299,11 +2398,13 @@ pub fn router(
                     }
                     let cwd = payload["cwd"].as_str().ok_or_else(gate)?;
                     let listed = crate::file_search::list(&indexes, git, &files.home, cwd).await;
-                    return sorted(
-                        listed
-                            .map(|found| found.map(|found| crate::file_search::to_json(&found)))
-                            .and_then(Result::transpose),
-                    );
+                    let listed = listed
+                        .map(|found| found.map(|found| crate::file_search::to_json(&found)))
+                        .and_then(Result::transpose);
+                    return match listed {
+                        None => Err(unlisted(Listing::Entries, payload, files).await),
+                        listed => sorted(listed),
+                    };
                 }
                 let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
                 let directory_path = payload["directoryPath"]
@@ -2400,16 +2501,18 @@ fn with_pull_request_lookup(
     router: Router,
     scopes: &Arc<Vec<String>>,
     services: Option<&Arc<SourceControlServices>>,
+    node: &Arc<NodeCalls>,
 ) -> Router {
-    let (scopes, services) = (scopes.clone(), services.cloned());
+    let (scopes, services, node) = (scopes.clone(), services.cloned(), node.clone());
     router.unary(GIT_RESOLVE_PULL_REQUEST, move |payload, _| {
         let (scopes, services) = (scopes.clone(), services.clone());
+        let answers_here = node.answers_here();
         async move {
             require_scope(&scopes, "orchestration:read")?;
             let services = services.ok_or_else(hand_back)?;
-            services.require_settings()?;
+            services.require_settings_for(GIT_RESOLVE_PULL_REQUEST, &payload)?;
             let input = ResolvePullRequestInput::read(&payload).ok_or_else(gate)?;
-            resolve_pull_request(&services.vcs, &services.providers, input).await
+            resolve_pull_request(&services.vcs, &services.providers, input, answers_here).await
         }
         .boxed()
     })
@@ -2477,7 +2580,7 @@ fn with_pull_request_thread(
                 require_scope(&scopes, "orchestration:operate")?;
             }
             let services = services.ok_or_else(hand_back)?;
-            services.require_settings()?;
+            services.require_settings_for(GIT_PREPARE_PULL_REQUEST_THREAD, &payload)?;
             let git = git
                 .as_deref()
                 .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
@@ -2550,11 +2653,15 @@ fn with_devices(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppState)
     use crate::device_simlock_identity::{DEVICE_SIMLOCK_IDENTITY, identity};
     use crate::device_test_host::{DEVICE_TEST_HOST, test_host};
 
+    let is_alone = state.vcs.node().answers_here();
     let (eas_scopes, eas_credentials) = (scopes.clone(), state.device_credentials.clone());
     router = router.unary(DEVICE_EAS_ACCOUNT, move |payload, _| {
         let (scopes, credentials) = (eas_scopes.clone(), eas_credentials.clone());
         async move {
             require_scope(&scopes, "settings:write")?;
+            if is_alone {
+                return rpc::check_sign_in(DEVICE_EAS_ACCOUNT, payload).await;
+            }
             eas_account(&credentials, &payload).await
         }
         .boxed()
@@ -2564,6 +2671,9 @@ fn with_devices(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppState)
         let (scopes, credentials) = (simlock_scopes.clone(), simlock_credentials.clone());
         async move {
             require_scope(&scopes, "settings:write")?;
+            if is_alone {
+                return rpc::check_sign_in(DEVICE_SIMLOCK_IDENTITY, payload).await;
+            }
             identity(&credentials, &payload).await
         }
         .boxed()
@@ -2573,6 +2683,9 @@ fn with_devices(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppState)
         let (scopes, host) = (host_scopes.clone(), hosts.clone());
         async move {
             require_scope(&scopes, "settings:write")?;
+            if is_alone {
+                return rpc::test_host(payload).await;
+            }
             test_host(&host, &payload).await
         }
         .boxed()
@@ -2643,12 +2756,18 @@ fn with_reset_credits(router: Router, scopes: &Arc<Vec<String>>) -> Router {
     })
 }
 
-fn with_chat_gpt_handoff(router: Router, scopes: &Arc<Vec<String>>) -> Router {
-    let scopes = scopes.clone();
+fn with_chat_gpt_handoff(
+    router: Router,
+    scopes: &Arc<Vec<String>>,
+    node: &Arc<NodeCalls>,
+) -> Router {
+    let (scopes, node) = (scopes.clone(), node.clone());
     router.stream(
         PROVIDER_CHATGPT_HANDOFF_SUBSCRIBE,
         move |payload, _| match require_scope(&scopes, "providers:manage") {
-            Ok(()) => crate::provider_chatgpt_handoff_subscribe::subscribe(&payload),
+            Ok(()) => {
+                crate::provider_chatgpt_handoff_subscribe::subscribe(&payload, node.answers_here())
+            }
             Err(failure) => stream::once(async { Err(failure) }).boxed(),
         },
     )
@@ -2697,6 +2816,7 @@ fn with_table_writes(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppS
         });
     }
     router = with_scheduled_tasks(router, scopes);
+    router = crate::workflows_rpc::routes(router, scopes);
     router = with_task_folder_additions(router, scopes, &state.vcs, &state.git, &state.tables);
     router = with_layout_approvals(router, scopes, &state.tables);
     router = with_storage_cleanup(router, scopes, &state.vcs, &state.tables);
@@ -2900,19 +3020,25 @@ fn with_environment_tools(
                 return Err(hand_back_because(HandBack::NoGit));
             };
             let input = crate::file_search::contents::parse_input(&payload).ok_or_else(gate)?;
-            crate::file_search::contents::search(&indexes, git, &files.home, &input)
-                .await
+            let found =
+                crate::file_search::contents::search(&indexes, git, &files.home, &input).await;
+            match found
                 .as_ref()
                 .and_then(crate::file_search::contents::to_json)
-                .ok_or_else(unsupported)
+            {
+                Some(found) => Ok(found),
+                None => Err(unlisted(Listing::Contents, payload, files).await),
+            }
         }
         .boxed()
     });
     let preview_scopes = scopes.clone();
-    let (git, db) = (state.git.clone(), state.db.clone());
+    let git = state.git.clone();
+    let bounds = ClientBounds::of(state);
+    let write_bounds = bounds.clone();
     let (vcs, previews) = (state.vcs.clone(), state.diff_previews.clone());
     router = router.unary(GET_DIFF_PREVIEW, move |payload, _| {
-        let (scopes, git, db) = (preview_scopes.clone(), git.clone(), db.clone());
+        let (scopes, git, bounds) = (preview_scopes.clone(), git.clone(), bounds.clone());
         let (vcs, previews) = (vcs.clone(), previews.clone());
         async move {
             require_scope(&scopes, "filesystem:read")?;
@@ -2920,15 +3046,7 @@ fn with_environment_tools(
                 return Err(hand_back_because(HandBack::NoGit));
             };
             let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
-            let in_project = tokio::task::spawn_blocking(move || {
-                db.read(|connection| crate::workspace::is_in_project(connection, &cwd))
-            })
-            .await
-            .ok()
-            .flatten();
-            if in_project != Some(true) {
-                return Err(hand_back_because(HandBack::NotInProject));
-            }
+            bounds.review(DIFF_PREVIEW, &cwd).await?;
             crate::vcs_status::review_diff_preview::answer(
                 git,
                 vcs.status_caches(),
@@ -2936,7 +3054,7 @@ fn with_environment_tools(
                 &payload,
             )
             .await
-            .ok_or_else(unsupported)
+            .ok_or_else(|| bounds.unread(DIFF_PREVIEW, &cwd))
         }
         .boxed()
     });
@@ -2945,6 +3063,13 @@ fn with_environment_tools(
         let (scopes, files) = (scan_scopes.clone(), scan_files.clone());
         async move {
             require_scope(&scopes, "filesystem:read")?;
+            if ortres_fs::collation::alone() {
+                let read = move || {
+                    let root = payload["workspaceRoot"].as_str().unwrap_or_default();
+                    folder_answers::scan(root, &files.home)
+                };
+                return read_alone(read).await;
+            }
             match tokio::task::spawn_blocking(move || {
                 crate::workspace_scan_folders::answer(&payload, &files.home)
             })
@@ -2957,22 +3082,18 @@ fn with_environment_tools(
         }
         .boxed()
     });
-    let (write_scopes, write_db) = (scopes.clone(), state.db.clone());
+    let write_scopes = scopes.clone();
     let write_vcs = state.vcs.clone();
     router = router.unary(PROJECTS_WRITE_FILE, move |payload, _| {
-        let (scopes, db) = (write_scopes.clone(), write_db.clone());
+        let (scopes, bounds) = (write_scopes.clone(), write_bounds.clone());
         let vcs = write_vcs.clone();
         async move {
             require_scope(&scopes, "filesystem:write")?;
             let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
-            let workspace = cwd.clone();
+            bounds.write(&payload).await?;
             let written = tokio::task::spawn_blocking(move || {
-                if db.read(|connection| crate::workspace::is_in_project(connection, &workspace))
-                    != Some(true)
-                {
-                    return Err(hand_back_because(HandBack::NotInProject));
-                }
-                crate::projects_write_file::write(&payload).ok_or_else(unsupported)
+                crate::projects_write_file::write(&payload)
+                    .map_err(|failure| bounds.unwritten(&payload, failure))
             })
             .await
             .map_err(|join| Failure::Die(json!(join.to_string())))??;
@@ -3000,6 +3121,7 @@ fn with_environment_tools(
     });
     let generator_scopes = scopes.clone();
     let (settings, files) = (state.settings.clone(), state.files.clone());
+    let is_alone = state.vcs.node().answers_here();
     router = router.unary(LIST_TEXT_GENERATOR_MODELS, move |payload, _| {
         let scopes = generator_scopes.clone();
         let (settings, files) = (settings.clone(), files.clone());
@@ -3009,6 +3131,7 @@ fn with_environment_tools(
                 &settings.path,
                 &files.server.secrets_dir,
                 settings.managed_policy,
+                is_alone,
             );
             service.handle(&payload).await
         }
@@ -3058,11 +3181,12 @@ fn with_environment_tools(
         .boxed()
     });
     let (discovery_scopes, discovery_settings) = (scopes.clone(), state.settings.clone());
+    let is_alone = state.vcs.node().answers_here();
     router = router.unary(DISCOVER_INFERENCE_SERVERS, move |payload, _| {
         let (scopes, settings) = (discovery_scopes.clone(), discovery_settings.clone());
         async move {
             require_scope(&scopes, "settings:write")?;
-            discovery::discover(settings, &payload).await
+            discovery::discover(settings, &payload, is_alone).await
         }
         .boxed()
     });
@@ -3609,7 +3733,7 @@ mod tests {
     #[tokio::test]
     async fn a_chat_gpt_handoff_needs_the_scope_that_manages_providers() {
         let scopes = Arc::new(vec!["orchestration:operate".to_owned()]);
-        let router = with_chat_gpt_handoff(Router::new(), &scopes);
+        let router = with_chat_gpt_handoff(Router::new(), &scopes, &Arc::default());
         let mut session = Session::new(Arc::new(router), Vec::new());
         session.handle_value(&json!({
             "_tag": "Request", "id": "1", "tag": PROVIDER_CHATGPT_HANDOFF_SUBSCRIBE, "headers": [],
@@ -3711,7 +3835,7 @@ mod tests {
             (
                 "preview.list",
                 json!({ "threadId": "thread-1" }),
-                json!({ "threadId": " thread-1" }),
+                json!({ "threadId": " " }),
             ),
             ("subscribePreviewEvents", json!({}), json!([])),
         ] {
@@ -4561,8 +4685,8 @@ mod tests {
     #[test]
     fn recognizes_a_hand_back() {
         let id = RequestId::String("7".into());
-        let Err(Failure::Die(defect)) = read_file_json(ReadFile::Defer) else {
-            panic!("a deferred read fails with a defect");
+        let Failure::Die(defect) = hand_back_because(HandBack::Io) else {
+            panic!("a hand-back is a defect");
         };
         let handed_back = FromServer::Exit {
             request_id: id.clone(),
@@ -4605,6 +4729,7 @@ mod tests {
             (HandBack::NodeCall, "node_call"),
             (HandBack::NotInProject, "not_in_project"),
             (HandBack::Lease, "lease"),
+            (HandBack::Busy, "busy"),
             (HandBack::Unsupported, "unsupported"),
             (HandBack::Io, "io"),
         ] {

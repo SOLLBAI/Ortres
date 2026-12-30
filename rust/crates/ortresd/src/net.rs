@@ -7,6 +7,8 @@ use ortres_shared::host_classification::{format_host_for_url, is_wildcard_host};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 pub const SIDECAR_HEADER: &str = "x-ortres-sidecar";
+/// `SIDECAR_E2EE_HEADER` of apps/server/src/sidecar.ts: ortresd ends this socket's encryption.
+pub const SIDECAR_E2EE_HEADER: &str = "x-ortres-sidecar-e2ee";
 
 const HOP_BY_HOP: &[&str] = &[
     "connection",
@@ -45,6 +47,7 @@ pub fn upstream_headers(
     for (name, value) in incoming {
         let skip = is_hop_by_hop(name)
             || name == SIDECAR_HEADER
+            || name == SIDECAR_E2EE_HEADER
             || name == "x-forwarded-for"
             || (websocket && WEBSOCKET_HANDSHAKE.contains(&name.as_str()));
         if !skip {
@@ -115,7 +118,6 @@ pub fn accepts_private_network_connection(local: SocketAddr, peer: SocketAddr) -
 
 /// `resolveLocalOrigin`: the origin a browser on this machine uses to reach a server bound to
 /// `host`. It names an address: `localhost` can resolve to the family the server is not on.
-#[allow(dead_code)]
 pub fn resolve_local_origin(host: Option<&str>, port: u16) -> String {
     let bare = |host: &str| {
         let inner = host
@@ -154,6 +156,7 @@ mod tests {
         let mut incoming = HeaderMap::new();
         incoming.insert("x-forwarded-for", HeaderValue::from_static("127.0.0.1"));
         incoming.insert(SIDECAR_HEADER, HeaderValue::from_static("guess"));
+        incoming.insert(SIDECAR_E2EE_HEADER, HeaderValue::from_static("1"));
         incoming.insert("cookie", HeaderValue::from_static("a=b"));
         let headers = upstream_headers(&incoming, ip("192.168.1.20"), "secret", false);
         assert_eq!(
@@ -164,6 +167,7 @@ mod tests {
             headers.get(SIDECAR_HEADER).map(|v| v.as_bytes()),
             Some(&b"secret"[..])
         );
+        assert_eq!(headers.get(SIDECAR_E2EE_HEADER), None);
         assert_eq!(
             headers.get("cookie").map(|v| v.as_bytes()),
             Some(&b"a=b"[..])

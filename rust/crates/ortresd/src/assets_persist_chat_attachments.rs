@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use ortres_fs::collation::alone;
 use ortres_protocol::Failure;
 use ortres_shared::image::infer_image_extension;
 use ortres_store::attachment_segment::to_safe_thread_attachment_segment;
@@ -58,8 +59,11 @@ fn trimmed_text(value: &Value, max_length: usize) -> Option<&str> {
 
 fn read_upload(value: &Value) -> Option<Upload<'_>> {
     let attachment = value.as_object()?;
-    // `source` has a schema of its own that Node checks.
-    if attachment.get("type")?.as_str()? != "image" || attachment.contains_key("source") {
+    if attachment.get("type")?.as_str()? != "image" {
+        return None;
+    }
+    // `source` has a schema of its own that Node checks, and is not in the answer.
+    if !alone() && attachment.contains_key("source") {
         return None;
     }
     if let Some(id) = attachment.get("id") {
@@ -75,7 +79,7 @@ fn read_upload(value: &Value) -> Option<Upload<'_>> {
     let mime_type = trimmed_text(attachment.get("mimeType")?, MIME_TYPE_MAX_LENGTH)?;
     // Node reads the extension with the host's path rules, which differ from Rust's once the
     // name has a separator or a drive colon.
-    if name.contains(['/', '\\', ':'])
+    if (!alone() && name.contains(['/', '\\', ':']))
         || !mime_type.is_ascii()
         || !mime_type
             .get(..6)
@@ -133,25 +137,26 @@ fn attachment_id(thread_id: &str, message_id: &str, index: usize, bytes: &[u8]) 
     ))
 }
 
-/// Every file and its answer, or `None` when Node would refuse one of them.
-fn plan(payload: &Value, attachments_dir: &Path) -> Option<Vec<Planned>> {
-    let input = read_input(payload)?;
+/// Every file and its answer, or why one of them is refused.
+fn plan(input: &Input<'_>, attachments_dir: &Path) -> Result<Vec<Planned>, String> {
     input
         .uploads
         .iter()
         .enumerate()
         .map(|(index, upload)| {
-            let (mime_type, base64) = parse_base64_data_url(upload.data_url)?;
-            if mime_type != upload.mime_type.to_ascii_lowercase() {
-                return None;
-            }
-            let bytes = base64url_decode(&base64.replace('+', "-").replace('/', "_"))?;
+            let refused = |reason: &str| format!("Attachment {} {reason}.", upload.name);
+            let (_, base64) = parse_base64_data_url(upload.data_url)
+                .filter(|(mime_type, _)| *mime_type == upload.mime_type.to_ascii_lowercase())
+                .ok_or_else(|| refused("has an invalid image payload"))?;
+            let bytes = base64url_decode(&base64.replace('+', "-").replace('/', "_"))
+                .ok_or_else(|| refused("is not valid base64"))?;
             if bytes.len() as u64 != upload.size_bytes {
-                return None;
+                return Err(refused("size does not match its payload"));
             }
-            let id = attachment_id(input.thread_id, input.message_id, index, &bytes)?;
+            let id = attachment_id(input.thread_id, input.message_id, index, &bytes)
+                .ok_or_else(|| "Could not allocate an attachment identifier.".to_owned())?;
             let extension = infer_image_extension(upload.mime_type, Some(upload.name));
-            Some(Planned {
+            Ok(Planned {
                 path: attachments_dir.join(format!("{id}{extension}")),
                 bytes,
                 name: upload.name.to_owned(),
@@ -167,16 +172,25 @@ fn plan(payload: &Value, attachments_dir: &Path) -> Option<Vec<Planned>> {
         .collect()
 }
 
+fn persist_error(message: String) -> Failure {
+    Failure::Fail(json!({ "_tag": "PersistChatAttachmentsError", "message": message }))
+}
+
 fn persist(payload: &Value, state_dir: &Path) -> Result<Value, Failure> {
-    let planned = plan(payload, &state_dir.join("attachments"))
-        .ok_or_else(|| hand_back_because(HandBack::Gate))?;
+    let gate = || hand_back_because(HandBack::Gate);
+    let input = read_input(payload).ok_or_else(gate)?;
+    let planned = plan(&input, &state_dir.join("attachments")).map_err(|message| {
+        if alone() {
+            persist_error(message)
+        } else {
+            gate()
+        }
+    })?;
     let mut attachments = Vec::with_capacity(planned.len());
     for file in planned {
         if std::fs::write(&file.path, &file.bytes).is_err() {
-            return Err(Failure::Fail(json!({
-                "_tag": "PersistChatAttachmentsError",
-                "message": format!("Could not persist attachment {}.", file.name),
-            })));
+            let message = format!("Could not persist attachment {}.", file.name);
+            return Err(persist_error(message));
         }
         attachments.push(file.attachment);
     }

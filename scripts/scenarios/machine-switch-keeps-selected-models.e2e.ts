@@ -43,7 +43,7 @@ test(
       "Initial commit",
     ]);
     await runPromise(primary.cli(["project", "add", workspace, "--title", "demo"]));
-    const server = startSecondServer(app.baseUrl ?? "");
+    const server = startSecondServer();
     try {
       const { host, token } = await server.ready;
       await runPromise(second.cli(["project", "add", workspace, "--title", "demo"]));

@@ -129,6 +129,11 @@ pub trait Lease: Send {
 
 /// What Node still owns around this method.
 pub trait PreparePullRequestInputs: Send + Sync {
+    /// Whether this process answers in place of Node.
+    fn answers_here(&self) -> bool {
+        false
+    }
+
     /// `assertCheckoutIdle` of `sharedCheckoutGuard.ts`; a hand-back where it does not pass.
     fn assert_checkout_idle<'a>(
         &'a self,
@@ -785,7 +790,7 @@ impl Request {
                 }
                 let listed = crate::list_refs::answer(self.git().executable(), &payload).await;
                 let Some(Ok(listed)) = listed else {
-                    return Err(match wrote {
+                    return Err(match wrote || ortres_fs::collation::alone() {
                         true => self.not_prepared(),
                         false => hand_back_because(HandBack::Unsupported),
                     });
@@ -861,7 +866,9 @@ impl Request {
             create_worktree_claimed(self.git().executable(), input, options, &lock, claim)
                 .await
                 .map_err(|cause| match (cause, wrote) {
-                    (GitFailure::HandBack, true) => self.not_prepared(),
+                    (GitFailure::HandBack, _) if wrote || ortres_fs::collation::alone() => {
+                        self.not_prepared()
+                    }
                     (cause, _) => crate::vcs_write::failure(cause),
                 })?;
         let text = |key: &str| {
@@ -998,6 +1005,8 @@ impl Request {
         };
         match reads_project_file(self.git().executable(), cwd, &git_ref).await {
             true => Ok(()),
+            // Git did not start, as `parsers_may_differ` never holds without Node.
+            false if ortres_fs::collation::alone() => Err(self.not_prepared()),
             false => Err(hand_back_because(HandBack::Unsupported)),
         }
     }
@@ -1089,7 +1098,9 @@ async fn prepare(
     let root = canonicalize_existing_path(&cwd);
     let handle = (services.providers.resolve_handle(&cwd, None).await).map_err(provider_failure)?;
     // As `git.resolvePullRequest`: only what Node remembers of an unclaimed server is current.
-    if (handle.context.as_ref()).is_some_and(|context| context.provider.kind == "unknown") {
+    if !services.inputs.answers_here()
+        && (handle.context.as_ref()).is_some_and(|context| context.provider.kind == "unknown")
+    {
         return Err(hand_back_because(HandBack::Unsupported));
     }
     // Asked before anything is written, so Node can still answer the whole request.
@@ -1104,6 +1115,10 @@ async fn prepare(
             || !plans_plain_parent(&worktree_options(&plan))
             || (plan.fast_checkout && cfg!(target_os = "macos"))
         {
+            if ortres_fs::collation::alone() {
+                let error = manager_error(OPERATION, &cwd, NOT_AFTER_WRITES);
+                return Err(Fault::Git(error).into());
+            }
             return Err(hand_back_because(HandBack::Unsupported));
         }
     }
@@ -1184,7 +1199,9 @@ async fn run(
     left: Arc<AtomicBool>,
 ) -> Result<Value, Failure> {
     // Git runs here without an inherited config, where Node's still has it.
-    if std::env::vars_os().any(|(key, _)| key.eq_ignore_ascii_case("GIT_CONFIG_COUNT")) {
+    if !ortres_fs::collation::alone()
+        && std::env::vars_os().any(|(key, _)| key.eq_ignore_ascii_case("GIT_CONFIG_COUNT"))
+    {
         return Err(hand_back_because(HandBack::Unsupported));
     }
     let cwd = input.cwd.clone();

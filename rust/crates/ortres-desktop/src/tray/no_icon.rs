@@ -1,8 +1,6 @@
 //! Linux: a tray icon would need GTK, so there is none and closing the window quits.
 
-use std::sync::Arc;
-
-use super::{Labels, TrayCommand};
+use super::{Labels, TraySender};
 
 #[derive(Debug, thiserror::Error)]
 #[error("This system has no tray icon")]
@@ -11,10 +9,7 @@ pub struct TrayError;
 pub enum TrayIcon {}
 
 impl TrayIcon {
-    pub fn create(
-        _labels: &Labels,
-        _send: Arc<dyn Fn(TrayCommand) + Send + Sync>,
-    ) -> Result<Self, TrayError> {
+    pub fn create(_labels: &Labels, _send: TraySender) -> Result<Self, TrayError> {
         Err(TrayError)
     }
 

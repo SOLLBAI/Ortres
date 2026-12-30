@@ -10,4 +10,5 @@ pub mod icns;
 pub mod media_file;
 pub mod mime_types;
 pub mod native_app_icon_resolver;
+pub mod source_control_media;
 pub mod workspace_preview_revisions;

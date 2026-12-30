@@ -9,7 +9,7 @@ execution model.
 - An environment keeps its ID across restarts and endpoint changes. Repository identity can
   correlate clones across environments (preferring `upstream` for PR features, grouping forks by
   `origin`), but work never silently crosses environments.
-- [Environment ID initialization](../../apps/server/src/environment/ServerEnvironment.ts) publishes
+- [Environment ID initialization](../../rust/crates/ortresd/src/environment/server_environment.rs) publishes
   atomically and retains repair state so concurrent initializers choose the same winner; do not
   sweep that recovery state as temp cleanup.
 - **Routes are untrusted hints.** Only the connecting client can prove reachability. Never fall back
@@ -21,7 +21,7 @@ execution model.
 
 ## Peer links
 
-A [peer link](../../apps/server/src/peer/PeerLinks.ts) lets one environment's agents work in another
+A [peer link](../../rust/crates/ortresd/src/peer/peer_links.rs) lets one environment's agents work in another
 by signing in to the target's `/mcp` as an ordinary OAuth client (`t3code-peer-link`). The receiving
 side lists and revokes it in Sharing & access like any other session, and owns its expiry/renewal.
 
@@ -30,7 +30,7 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   access.
 - **Non-full-access links are fenced by `linkOrigin`.** Threads launched by a peer link (and their
   derived forks, subagents, and spawned threads) carry an immutable `linkOrigin` stamp enforced in
-  shared access rules ([`mcp/linkOrigin.ts`](../../apps/server/src/mcp/linkOrigin.ts)). Below full
+  shared access rules ([`mcp/link_origin.rs`](../../rust/crates/ortresd/src/mcp/link_origin.rs)). Below full
   access, linked work can mutate only threads with the same origin, cannot touch projects, settings,
   scheduled tasks, or further links, and skips project setup scripts and worktree layout commands
   (in a project that declares a layout, a worktree launch or handoff for such a thread fails;
@@ -38,11 +38,11 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   their agents already run as the receiving OS user. Being unfenced only answers who asked: a
   layout command still runs only with a person's approval of its text, and for an agent only from
   a thread in Full access, both checked in
-  [`TaskFolders`](../../apps/server/src/workspace/TaskFolders.ts) at every run.
+  [`task_folders`](../../rust/crates/ortresd/src/workspace/task_folders) at every run.
 - **Namespace idempotency keys.** All callers on the linking side share one session on the receiving
   side, so idempotency keys must be hashed with the caller's namespace before forwarding.
 - **Clients read linked threads as standard thread streams.**
-  [`PeerThreadRelay`](../../apps/server/src/peer/PeerThreadRelay.ts) proxies the same stream format
+  [`peer_thread_relay`](../../rust/crates/ortresd/src/peer/peer_thread_relay.rs) proxies the same stream format
   read-only so there is no second transcript schema to maintain.
 
 ## Hosted web is a client

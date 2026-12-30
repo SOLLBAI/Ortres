@@ -348,8 +348,9 @@ pub struct GitLabActor {
 pub struct GitLabLabel {
     pub name: String,
     pub color: Option<String>,
+    /// Absent where GitLab sent only the label's name, and null where it has no description.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
+    pub description: Option<Option<String>>,
 }
 
 /// `PullRequestState` values.
@@ -522,7 +523,7 @@ pub fn to_labels(raw: Option<&[RawLabelRef]>) -> Vec<GitLabLabel> {
                 out.push(GitLabLabel {
                     name,
                     color: trimmed(color.as_ref().and_then(|c| c.as_deref())),
-                    description: trimmed(description.as_ref().and_then(|d| d.as_deref())),
+                    description: Some(trimmed(description.as_ref().and_then(|d| d.as_deref()))),
                 });
             }
         }
@@ -605,7 +606,7 @@ mod tests {
         assert!(out[0].color.is_none());
         assert_eq!(out[1].name, "feat");
         assert_eq!(out[1].color.as_deref(), Some("#fff"));
-        assert_eq!(out[1].description.as_deref(), Some("desc"));
+        assert_eq!(out[1].description, Some(Some("desc".into())));
         assert!(to_labels(None).is_empty());
     }
 

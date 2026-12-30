@@ -6,7 +6,8 @@
 //! Node. A missing or deleted thread fails with `OrchestrationV2GetThreadProjectionError` around
 //! the orchestrator's `OrchestratorProjectionError` and the store's
 //! `ProjectionStoreThreadNotFoundError`. A store read error carries Node's decode failure as its
-//! cause, which this port cannot write, so it goes to Node too.
+//! cause, which this port cannot write, so it goes to Node too. Without a Node the thread service
+//! answers what is left here.
 
 use ortres_store::thread_projection_window::{
     SnapshotWindowOptions, THREAD_HISTORY_SNAPSHOT_ROW_LIMIT, ThreadSnapshotWindowRead,

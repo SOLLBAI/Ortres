@@ -72,7 +72,7 @@ pub static MARKETPLACE_CATALOG: LazyLock<Vec<Value>> = LazyLock::new(|| {
                         "description": "A fine-grained or classic token. Ortres verifies it with GitHub before saving.",
                         "secret": true,
                         "required": true,
-                        "placeholder": "github_pat_â€¦",
+                        "placeholder": "github_pat_…",
                     }),
                 ],
                 "scopes": ["Token-provided"],
@@ -127,7 +127,7 @@ pub static MARKETPLACE_CATALOG: LazyLock<Vec<Value>> = LazyLock::new(|| {
                         "description": "A GitLab personal, project, or group token with the api scope.",
                         "secret": true,
                         "required": true,
-                        "placeholder": "glpat-â€¦",
+                        "placeholder": "glpat-…",
                     }),
                 ],
                 "scopes": ["api"],
@@ -182,7 +182,7 @@ pub static MARKETPLACE_CATALOG: LazyLock<Vec<Value>> = LazyLock::new(|| {
                         "description": "A Slack bot token beginning with xoxb-.",
                         "secret": true,
                         "required": true,
-                        "placeholder": "xoxb-â€¦",
+                        "placeholder": "xoxb-…",
                     }),
                 ],
                 "scopes": ["App-defined"],
@@ -292,7 +292,7 @@ pub static MARKETPLACE_CATALOG: LazyLock<Vec<Value>> = LazyLock::new(|| {
                         "description": "A token from BotFather, in the form 123456:ABC-DEF.",
                         "secret": true,
                         "required": true,
-                        "placeholder": "123456:ABC-DEFâ€¦",
+                        "placeholder": "123456:ABC-DEF…",
                     }),
                 ],
                 "scopes": ["Bot permissions"],
@@ -347,7 +347,7 @@ pub static MARKETPLACE_CATALOG: LazyLock<Vec<Value>> = LazyLock::new(|| {
                         "description": "A Notion internal integration secret beginning with ntn_.",
                         "secret": true,
                         "required": true,
-                        "placeholder": "ntn_â€¦",
+                        "placeholder": "ntn_…",
                     }),
                 ],
                 "scopes": ["Shared pages"],
@@ -402,7 +402,7 @@ pub static MARKETPLACE_CATALOG: LazyLock<Vec<Value>> = LazyLock::new(|| {
                         "description": "A Linear personal API key from Settings > Security & access.",
                         "secret": true,
                         "required": true,
-                        "placeholder": "lin_api_â€¦",
+                        "placeholder": "lin_api_…",
                     }),
                 ],
                 "scopes": ["Workspace"],
@@ -461,7 +461,7 @@ pub static MARKETPLACE_CATALOG: LazyLock<Vec<Value>> = LazyLock::new(|| {
                         "description": "Sent to GitHub's MCP server to authenticate API calls.",
                         "secret": true,
                         "required": true,
-                        "placeholder": "github_pat_â€¦",
+                        "placeholder": "github_pat_…",
                     }),
                 ],
                 "tools": [
@@ -1092,6 +1092,13 @@ mod tests {
             assert!(!summary.to_lowercase().contains("token stored"), "{id}");
             assert!(summary.chars().count() > 20, "{id}");
         }
+    }
+
+    #[test]
+    fn is_the_catalog_that_node_sends() {
+        let sent = include_str!("../../../../../fixtures/golden/marketplace/node_catalog.json");
+        let sent: Vec<Value> = serde_json::from_str(sent).unwrap();
+        assert_eq!(*MARKETPLACE_CATALOG, sent);
     }
 
     #[test]

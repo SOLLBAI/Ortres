@@ -1,0 +1,230 @@
+[
+  {
+    "tag": "vcs.listRefs",
+    "sent": {
+      "cwd": "/a",
+      "query": null,
+      "limit": 5
+    },
+    "taken": {
+      "cwd": "/a",
+      "limit": 5
+    }
+  },
+  {
+    "tag": "server.upsertKeybinding",
+    "sent": {
+      "key": "mod+k",
+      "command": "chat.new",
+      "when": null,
+      "replace": null
+    },
+    "taken": {
+      "key": "mod+k",
+      "command": "chat.new"
+    }
+  },
+  {
+    "tag": "terminal.open",
+    "sent": {
+      "threadId": "t",
+      "terminalId": "d",
+      "cwd": "/a",
+      "worktreePath": null,
+      "env": null
+    },
+    "taken": {
+      "threadId": "t",
+      "terminalId": "d",
+      "cwd": "/a",
+      "worktreePath": null
+    }
+  },
+  {
+    "tag": "assets.persistChatAttachments",
+    "sent": {
+      "threadId": "t",
+      "messageId": "m",
+      "attachments": [
+        {
+          "type": "image",
+          "name": "a.png",
+          "mimeType": "image/png",
+          "sizeBytes": 1,
+          "dataUrl": "data:image/png;base64,AA==",
+          "id": null,
+          "source": null
+        },
+        {
+          "type": "image",
+          "name": "a.png",
+          "mimeType": "image/png",
+          "sizeBytes": 1,
+          "dataUrl": "data:image/png;base64,AA==",
+          "source": {
+            "kind": "snap-shot",
+            "capturedAt": "2026-01-01T00:00:00.000Z",
+            "appName": "Notes",
+            "windowTitle": "Untitled",
+            "appIdentifier": null,
+            "accessibility": {
+              "format": "element-tree",
+              "coordinateSpace": "captured-image",
+              "imageSize": {
+                "width": 1,
+                "height": 1
+              },
+              "root": {
+                "role": "button",
+                "bounds": null,
+                "state": {
+                  "active": null,
+                  "busy": true
+                },
+                "children": [
+                  {
+                    "role": "button",
+                    "bounds": null,
+                    "state": {
+                      "checked": null,
+                      "focused": false
+                    },
+                    "children": [
+                      {
+                        "role": "button",
+                        "bounds": null,
+                        "state": {
+                          "visible": null
+                        },
+                        "children": []
+                      }
+                    ]
+                  }
+                ]
+              },
+              "truncated": false
+            }
+          }
+        }
+      ]
+    },
+    "taken": {
+      "threadId": "t",
+      "messageId": "m",
+      "attachments": [
+        {
+          "type": "image",
+          "name": "a.png",
+          "mimeType": "image/png",
+          "sizeBytes": 1,
+          "dataUrl": "data:image/png;base64,AA=="
+        },
+        {
+          "type": "image",
+          "name": "a.png",
+          "mimeType": "image/png",
+          "sizeBytes": 1,
+          "dataUrl": "data:image/png;base64,AA==",
+          "source": {
+            "kind": "snap-shot",
+            "capturedAt": "2026-01-01T00:00:00.000Z",
+            "appName": "Notes",
+            "windowTitle": "Untitled",
+            "accessibility": {
+              "format": "element-tree",
+              "coordinateSpace": "captured-image",
+              "imageSize": {
+                "width": 1,
+                "height": 1
+              },
+              "truncated": false,
+              "root": {
+                "role": "button",
+                "bounds": null,
+                "state": {
+                  "busy": true
+                },
+                "children": [
+                  {
+                    "role": "button",
+                    "bounds": null,
+                    "state": {
+                      "focused": false
+                    },
+                    "children": [
+                      {
+                        "role": "button",
+                        "bounds": null,
+                        "state": {},
+                        "children": []
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "tag": "orchestration.dispatchCommand",
+    "sent": {
+      "type": "thread.create",
+      "commandId": "c",
+      "threadId": "t",
+      "projectId": "p",
+      "title": "T",
+      "titleRenamed": null,
+      "modelSelection": {
+        "instanceId": "codex",
+        "model": "m"
+      },
+      "runtimeMode": "full-access",
+      "interactionMode": "default",
+      "branch": null,
+      "worktreePath": null,
+      "createdBy": "user",
+      "creationSource": "web",
+      "agentProfileId": null
+    },
+    "taken": {
+      "type": "thread.create",
+      "createdBy": "user",
+      "creationSource": "web",
+      "commandId": "c",
+      "threadId": "t",
+      "projectId": "p",
+      "title": "T",
+      "modelSelection": {
+        "instanceId": "codex",
+        "model": "m"
+      },
+      "runtimeMode": "full-access",
+      "interactionMode": "default",
+      "branch": null,
+      "worktreePath": null
+    }
+  },
+  {
+    "tag": "orchestration.dispatchCommand",
+    "sent": {
+      "type": "thread.metadata.update",
+      "commandId": "c",
+      "threadId": "t",
+      "title": null,
+      "branch": null,
+      "linkedPullRequest": null,
+      "agentProfileId": null
+    },
+    "taken": {
+      "type": "thread.metadata.update",
+      "commandId": "c",
+      "threadId": "t",
+      "branch": null,
+      "linkedPullRequest": null,
+      "agentProfileId": null
+    }
+  }
+]

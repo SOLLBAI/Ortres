@@ -1,5 +1,4 @@
-//! Port of `apps/server/src/peer/PeerLinks.ts`. `names` is `crate::peer_links`, and
-//! `linkUnlessLinked` stays in Node, whose command line is all that uses it.
+//! Port of `apps/server/src/peer/PeerLinks.ts`. `names` is `crate::peer_links`.
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -880,6 +879,23 @@ impl PeerLinksService {
     }
 
     pub async fn link(&self, input: &PeerLinkCreateInput) -> Result<StoredPeerLink, PeerLinkError> {
+        self.link_with(input, false).await.map(|(link, _)| link)
+    }
+
+    /// An environment that is linked already keeps its link, and the pairing code stays unused.
+    /// Returns whether that was so.
+    pub async fn link_unless_linked(
+        &self,
+        input: &PeerLinkCreateInput,
+    ) -> Result<(StoredPeerLink, bool), PeerLinkError> {
+        self.link_with(input, true).await
+    }
+
+    async fn link_with(
+        &self,
+        input: &PeerLinkCreateInput,
+        keep_linked: bool,
+    ) -> Result<(StoredPeerLink, bool), PeerLinkError> {
         if !(self.dependencies.enabled)().await {
             return Err(link_error(
                 PeerLinkErrorReason::Disabled,
@@ -907,6 +923,10 @@ impl PeerLinksService {
             .await?
             .map(|(link, _)| link)
             .filter(|link| link.expires_at > (self.dependencies.now)());
+        let current = match current {
+            Some(current) if keep_linked => return Ok((current, true)),
+            current => current,
+        };
         // Anything can answer as a linked machine, so an address alone renews its link only
         // where the link already reaches it, and never moves it.
         if input.expected_environment_id.is_none()
@@ -962,7 +982,7 @@ impl PeerLinksService {
         if let Some(previous) = previous.filter(|previous| *previous != secret_name) {
             let _ = self.dependencies.secrets.remove(&previous);
         }
-        Ok(linked)
+        Ok((linked, false))
     }
 
     /// The secret the row named before.

@@ -284,7 +284,8 @@ fn the_event_store_only_adds_the_contracts_defaults() {
     use super::tables::difference;
 
     let mut found = BTreeSet::new();
-    for sequence in super::sequences().sequences {
+    let recordings = [super::sequences(), super::recoveries()].into_iter();
+    for sequence in recordings.flat_map(|recording| recording.sequences) {
         for operation in sequence.operations {
             let rows = operation.changes.get("orchestration_events");
             let rows = rows.into_iter().flat_map(BTreeMap::values).flatten();

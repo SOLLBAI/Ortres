@@ -158,7 +158,7 @@ async fn asks_for_the_scope_node_asks_for() {
 }
 
 #[test]
-fn leaves_inputs_the_contract_refuses_or_rewrites_to_node() {
+fn leaves_inputs_the_contract_refuses_to_node() {
     let tab = |fields: Value| {
         let mut payload = json!({ "threadId": "t", "tabId": "x" });
         for (key, value) in fields.as_object().unwrap() {
@@ -172,7 +172,7 @@ fn leaves_inputs_the_contract_refuses_or_rewrites_to_node() {
     let long = "x".repeat(2_049);
     for (tag, payload) in [
         ("preview.open", json!({})),
-        ("preview.open", json!({ "threadId": " t" })),
+        ("preview.open", json!({ "threadId": " " })),
         ("preview.open", json!({ "threadId": "t", "url": "" })),
         ("preview.open", json!({ "threadId": "t", "url": long })),
         ("preview.open", json!({ "threadId": "t", "url": null })),
@@ -213,7 +213,7 @@ fn leaves_inputs_the_contract_refuses_or_rewrites_to_node() {
             status(json!({ "_tag": "Success", "url": "u", "title": "t".repeat(513) })),
         ),
         ("subscribePreviewEvents", Value::Null),
-        ("preview.clearProfile", json!({ "profileId": "work" })),
+        ("preview.clearProfile", json!({ "profileId": " work " })),
         (
             "preview.prepareOpen",
             json!({ "threadId": "t", "runtime": "server" }),
@@ -221,8 +221,7 @@ fn leaves_inputs_the_contract_refuses_or_rewrites_to_node() {
     ] {
         assert!(!is_valid_input(tag, &payload), "{tag} {payload}");
     }
-    assert!(!handles("preview.clearProfile"));
-    assert!(!handles("preview.reportProfiles"));
+    assert!(!handles("preview.prepareOpen"));
 }
 
 #[tokio::test]
@@ -246,6 +245,21 @@ async fn does_not_let_a_client_speak_for_the_servers_browser() {
     let list = json!({ "threadId": "t" });
     let listed = succeed(&mut session, "preview.list", list).await;
     assert_eq!(listed["sessions"][0]["canGoBack"], true);
+}
+
+#[tokio::test]
+async fn takes_an_id_without_the_spaces_around_it() {
+    let manager = manager::make();
+    let mut session = client(&manager, &ALL_SCOPES);
+    let open = json!({ "threadId": " t ", "url": "https://example.com/" });
+    let opened = succeed(&mut session, "preview.open", open).await;
+    assert_eq!(opened["threadId"], "t");
+    for id in ["t", " t ", "\u{a0}t\n"] {
+        let list = json!({ "threadId": id });
+        assert!(is_valid_input("preview.list", &list));
+        let listed = succeed(&mut session, "preview.list", list).await;
+        assert_eq!(listed["sessions"][0]["tabId"], opened["tabId"], "{id:?}");
+    }
 }
 
 #[tokio::test]

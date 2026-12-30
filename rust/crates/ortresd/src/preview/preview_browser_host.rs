@@ -11,7 +11,7 @@ use regex::Regex;
 pub const SETUP_SUBCOMMAND: &str = "browser setup";
 pub const NO_SANDBOX_SIGNATURE: &str = "No usable sandbox";
 pub const ROOT_SANDBOX_SIGNATURE: &str = "Running as root without --no-sandbox";
-const USERNS_RESTRICTION: &str = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
+pub const USERNS_RESTRICTION: &str = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
 pub const APPARMOR_PROFILE_PATH: &str = "/etc/apparmor.d/t3-chrome-headless-shell";
 
 pub const APPARMOR_PROFILE: &str = "# Written by `t3 browser setup`: lets Ortres's headless browser use Chrome's sandbox.

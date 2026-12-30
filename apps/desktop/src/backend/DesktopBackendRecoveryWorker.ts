@@ -14,7 +14,8 @@ const send = (message: RecoveryWorkerMessage) => {
 };
 
 async function run() {
-  const [operation, appDataDirectory, stateDir, launcherPid, backendPid] = process.argv.slice(2);
+  const [operation, appDataDirectory, stateDir, launcherPid, backendPid, backendPath] =
+    process.argv.slice(2);
   if (appDataDirectory === undefined || stateDir === undefined) return;
   const recovery = make({
     appDataDirectory,
@@ -23,8 +24,8 @@ async function run() {
     onRecovery: (pid) => void send({ type: "recovering", pid }),
     onError: (failed) => void send({ type: "error", operation: failed }),
   });
-  if (operation === "track") {
-    const record = await recovery.track(Number(backendPid));
+  if (operation === "track" && backendPath !== undefined) {
+    const record = await recovery.track(Number(backendPid), backendPath);
     if (record !== undefined) await send({ type: "tracked", record });
   } else if (operation === "recover") {
     await recovery.recover();

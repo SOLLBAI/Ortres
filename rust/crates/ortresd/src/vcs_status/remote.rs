@@ -11,6 +11,7 @@
 use super::caches::Caches;
 use super::local::{self, Read, Runner, Stop};
 use crate::list_refs::{branch_name_from_head_ref, same_path, sep, trim_ascii};
+use ortres_fs::collation::alone;
 use ortres_fs::read_file::{is_plain_root, node_realpath, resolve_absolute};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -81,9 +82,15 @@ pub async fn read_remote_details(
         return path.symlink_metadata().is_err().then(non_repository);
     }
     // Git resolves the physical cwd, which the caches must be keyed by.
-    if !path.is_dir() || !same_path(&node_realpath(&cwd).ok()?, &cwd) {
+    let real = node_realpath(&cwd).ok()?;
+    if !path.is_dir() || (!alone() && !same_path(&real, &cwd)) {
         return None;
     }
+    let cwd = if alone() {
+        resolve_absolute(&real)
+    } else {
+        cwd
+    };
     let runner = Runner { git, caches };
     read(&runner, &cwd, include_ahead_of_default, head)
         .await

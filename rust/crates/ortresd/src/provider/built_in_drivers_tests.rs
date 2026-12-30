@@ -23,6 +23,7 @@ use ortres_provider::provider_acp_registry::server_probe::acp_registry_probe_res
 };
 use ortres_provider::provider_core::server_driver_snapshot::DriverSnapshotServices;
 use ortres_provider::provider_core::server_provider_continuation_requests;
+use ortres_provider::provider_cursor::server_driver::CursorSessions;
 use ortres_provider::provider_noname::server_api::{
     NoNameChatInput, NoNameEvent, NoNameHealth, NoNameModels, NoNameRequestError,
 };
@@ -50,70 +51,9 @@ use crate::provider::provider_instance_registry::make_reconcile::{
 use crate::provider::provider_instance_registry_mutator::ProviderInstanceConfigMap;
 use crate::settings_secret_value::SecretReference;
 
-/// The names in `export const <list>: … = [ … ];`.
-fn typescript_list(list: &str) -> Vec<String> {
-    let source = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../apps/server/src/provider/builtInDrivers.ts"
-    );
-    let source = std::fs::read_to_string(source).unwrap();
-    let start = source.find(&format!("export const {list}")).unwrap();
-    let body = &source[start..];
-    let open = body.find("= [").unwrap() + 3;
-    let close = body.find("];").unwrap();
-    body[open..close]
-        .split(',')
-        .map(|name| name.trim().to_owned())
-        .filter(|name| !name.is_empty())
-        .collect()
-}
-
-/// `driverKind` of each driver that `builtInDrivers.ts` imports.
-fn kind_of(name: &str) -> &'static str {
-    match name {
-        "CodexDriver" => "codex",
-        "ClaudeDriver" => "claudeAgent",
-        "CursorDriver" => "cursor",
-        "GrokDriver" => "grok",
-        "FxDriver" => "fx",
-        "OpenCodeDriver" => "opencode",
-        "AntigravityDriver" => "antigravity",
-        "KiroDriver" => "kiro",
-        "PiDriver" => "pi",
-        "OmpDriver" => "omp",
-        "NoNameDriver" => "noname",
-        "MuseDriver" => "muse",
-        "AcpRegistryDriver" => "acpRegistry",
-        _ => panic!("{name} has no Rust driver"),
-    }
-}
-
-fn typescript_kinds(list: &str) -> Vec<&'static str> {
-    typescript_list(list)
-        .iter()
-        .map(|name| kind_of(name))
-        .collect()
-}
-
-fn kinds(drivers: &[BuiltInDriver]) -> Vec<&'static str> {
-    drivers.iter().map(|driver| driver.driver_kind).collect()
-}
-
 #[test]
-fn lists_the_drivers_of_the_typescript_in_its_order() {
-    assert_eq!(
-        kinds(&BUILT_IN_DRIVERS),
-        typescript_kinds("BUILT_IN_DRIVERS")
-    );
+fn lists_every_driver() {
     assert_eq!(BUILT_IN_DRIVERS.len(), 13);
-}
-
-#[test]
-fn lists_the_usage_drivers_of_the_typescript_in_its_order() {
-    assert_eq!(
-        kinds(&BUILT_IN_USAGE_DRIVERS),
-        typescript_kinds("BUILT_IN_USAGE_DRIVERS")
-    );
 }
 
 #[test]
@@ -189,6 +129,30 @@ impl NoNameClient for Server {
 
 /// NoName's driver, and whether its server is up.
 pub(crate) fn no_name(fixture: &Fixture) -> (Arc<dyn AnyProviderDriver>, Arc<AtomicBool>) {
+    let (env, up) = no_name_env(fixture);
+    (Arc::new(no_name_driver(&env)), up)
+}
+
+/// NoName's driver, whose instances answer as Cursor's do.
+pub(crate) fn no_name_with(
+    fixture: &Fixture,
+    sessions: CursorSessions,
+) -> Arc<dyn AnyProviderDriver> {
+    let mut driver = no_name_driver(&no_name_env(fixture).0);
+    let create = driver.create;
+    driver.create = Box::new(move |input, scope| {
+        let (created, sessions) = (create(input, scope), sessions.clone());
+        async move {
+            let mut created = created.await?;
+            created.sessions.cursor = Some(sessions);
+            Ok(created)
+        }
+        .boxed()
+    });
+    Arc::new(driver)
+}
+
+fn no_name_env(fixture: &Fixture) -> (NoNameDriverEnv, Arc<AtomicBool>) {
     let env = fixture.env();
     let up = Arc::new(AtomicBool::new(true));
     let server = Arc::clone(&up);
@@ -197,7 +161,7 @@ pub(crate) fn no_name(fixture: &Fixture) -> (Arc<dyn AnyProviderDriver>, Arc<Ato
         snapshot: env.snapshot,
         make_no_name_client: Arc::new(move |_| Arc::new(Server(Arc::clone(&server)))),
     };
-    (Arc::new(no_name_driver(&env)), up)
+    (env, up)
 }
 
 pub(crate) async fn registry(
@@ -413,6 +377,7 @@ fn unused_kilo_serve(snapshot: DriverSnapshotServices, folder: &str) -> KiloServ
             service: Arc::new(NoService),
             go_usage_url: String::new(),
             sleep: Arc::new(|_| futures::future::pending().boxed()),
+            keep_owner: Arc::new(|_| {}),
         },
         post_json: Arc::new(|_, _, _| panic!("no Kilo runs here")),
         provider_status_cache_dir: folder.to_owned(),
@@ -428,19 +393,31 @@ async fn sign_in_message(auth: &AcpRegistryAuthController) -> String {
     }
 }
 
-/// The lookup at creation can fail, for one while the machine is offline.
-#[tokio::test]
-async fn looks_a_registry_agents_sign_in_methods_up_again_on_a_refresh() {
-    let fixture = Fixture::new();
+/// The ACP Registry's driver, whose agents never start.
+pub(crate) fn acp_agent(
+    fixture: &Fixture,
+    catalog: Arc<dyn AcpRegistryAuthCatalog>,
+) -> Arc<dyn AnyProviderDriver> {
+    acp_agent_on(fixture, catalog, Arc::new(NoAgents))
+}
+
+/// Its agents start on `runtimes`.
+pub(crate) fn acp_agent_on<Runtimes>(
+    fixture: &Fixture,
+    catalog: Arc<dyn AcpRegistryAuthCatalog>,
+    runtimes: Arc<Runtimes>,
+) -> Arc<dyn AnyProviderDriver>
+where
+    Runtimes: AcpSessionRuntimeFactory + AcpAuthRuntimeFactory + 'static,
+{
     let env = fixture.env();
     let folder = env.acp.home.clone();
-    let catalog = Arc::new(Catalog(AtomicBool::new(false)));
     let env = AcpRegistryDriverEnv {
         adapter: env.acp,
         snapshot: env.snapshot.clone(),
-        catalog: Arc::clone(&catalog) as _,
-        runtimes: Arc::new(NoAgents),
-        auth_runtimes: Arc::new(NoAgents),
+        catalog,
+        runtimes: Arc::clone(&runtimes) as _,
+        auth_runtimes: runtimes,
         pty: None,
         runtime_coordinator: None,
         kilo: KiloAcp::default(),
@@ -448,7 +425,15 @@ async fn looks_a_registry_agents_sign_in_methods_up_again_on_a_refresh() {
         kilo_serve: unused_kilo_serve(env.snapshot, &folder),
         cwd: folder,
     };
-    let driver = Arc::new(acp_registry_driver(&env));
+    Arc::new(acp_registry_driver(&env))
+}
+
+/// The lookup at creation can fail, for one while the machine is offline.
+#[tokio::test]
+async fn looks_a_registry_agents_sign_in_methods_up_again_on_a_refresh() {
+    let fixture = Fixture::new();
+    let catalog = Arc::new(Catalog(AtomicBool::new(false)));
+    let driver = acp_agent(&fixture, Arc::clone(&catalog) as _);
     let config = json!({ "agentId": "test-agent" });
     let entry = json!({ "driver": "acpRegistry", "enabled": true, "config": config });
     let (services, _scope) = registry(driver, entry).await;

@@ -13,11 +13,12 @@ use futures::FutureExt;
 use futures::future::BoxFuture;
 use ortres_shared::pty_adapter::PtyAdapter;
 use serde_json::{Map, Value, json};
+use tokio::sync::watch;
 
 use super::{
     AcpRegistryAuthController, AcpRegistryEnrichmentCache, AcpRegistryEnrichmentEntry,
-    AcpRegistrySessionManagementService, CheckProviderStatus, CheckedSnapshot, DRIVER_KIND,
-    Provider, ProviderModelDiscovery, SnapshotIdentity, SnapshotInspection,
+    AcpRegistrySessionManagementService, CHECKING_AGENT, CheckProviderStatus, CheckedSnapshot,
+    DRIVER_KIND, Provider, ProviderModelDiscovery, SnapshotIdentity, SnapshotInspection,
     acp_registry_probe_expires_at, apply_acp_registry_available_commands,
     apply_acp_registry_live_configuration, apply_acp_registry_url_auth_action,
     build_checked_acp_registry_snapshot, build_initial_acp_registry_snapshot,
@@ -97,10 +98,7 @@ pub async fn check_acp_registry_provider_readiness(
         probe_error: None,
     });
     if ready {
-        snapshot.insert(
-            "message".to_owned(),
-            json!("Checking ACP authentication, models, and commands in the background..."),
-        );
+        snapshot.insert("message".to_owned(), json!(CHECKING_AGENT));
     }
     snapshot
 }
@@ -195,6 +193,23 @@ pub(crate) struct InstanceState {
     reported_local_version: Mutex<Option<String>>,
     pub enrichment: Mutex<AcpRegistryEnrichmentCache>,
     pub live_snapshot: tokio::sync::Mutex<()>,
+    /// How many probes run. One that ends has published before.
+    pub probes: watch::Sender<usize>,
+}
+
+struct Probing(Arc<InstanceState>);
+
+impl Probing {
+    fn begin(state: &Arc<InstanceState>) -> Self {
+        state.probes.send_modify(|probes| *probes += 1);
+        Self(Arc::clone(state))
+    }
+}
+
+impl Drop for Probing {
+    fn drop(&mut self) {
+        self.0.probes.send_modify(|probes| *probes -= 1);
+    }
 }
 
 impl InstanceState {
@@ -477,6 +492,7 @@ async fn publish_enrichment(
     snapshot: Provider,
     publish_snapshot: PublishSnapshot,
 ) {
+    let _probing = Probing::begin(&state);
     let publish: Publish = {
         let (state, publish_snapshot) = (Arc::clone(&state), Arc::clone(&publish_snapshot));
         Arc::new(move |provider, generation| {
@@ -492,34 +508,32 @@ async fn publish_enrichment(
     let probe = configuration_probe(state.probe_services());
     let enrichment = {
         let (state, publish) = (Arc::clone(&state), Arc::clone(&publish));
-        move || async move {
-            Ok::<_, Infallible>(
-                state
-                    .enrich_provider_cached(&snapshot, &publish, &probe)
-                    .await,
-            )
+        move || {
+            let (state, publish) = (Arc::clone(&state), Arc::clone(&publish));
+            let (snapshot, probe) = (snapshot.clone(), Arc::clone(&probe));
+            async move {
+                Ok::<_, Infallible>(
+                    state
+                        .enrich_provider_cached(&snapshot, &publish, &probe)
+                        .await,
+                )
+            }
         }
     };
-    let enriched = match &state.env.runtime_coordinator {
+    let Ok((provider, generation)) = match &state.env.runtime_coordinator {
         Some(coordinator) => {
             let agent_id = if is_local_acp_source(&state.settings.source) {
                 format!("local:{}", state.instance_id)
             } else {
                 state.settings.agent_id.clone()
             };
-            let Ok(enriched) = coordinator
-                .run_background_probe(&agent_id, enrichment)
-                .await;
-            enriched
+            coordinator
+                .run_background_probe_between_startups(&agent_id, enrichment)
+                .await
         }
-        None => {
-            let Ok(enriched) = enrichment().await;
-            Some(enriched)
-        }
+        None => enrichment().await,
     };
-    if let Some((provider, generation)) = enriched {
-        publish(provider, generation).await;
-    }
+    publish(provider, generation).await;
 }
 
 type LiveChange = Arc<dyn Fn(&InstanceState, Provider) -> Provider + Send + Sync>;
@@ -698,6 +712,7 @@ pub async fn create_acp_registry_provider_instance(
         reported_local_version: Mutex::new(None),
         enrichment: Mutex::default(),
         live_snapshot: tokio::sync::Mutex::new(()),
+        probes: watch::Sender::new(0),
     });
     let snapshot = make_driver_snapshot_with(
         DriverSnapshotInput {

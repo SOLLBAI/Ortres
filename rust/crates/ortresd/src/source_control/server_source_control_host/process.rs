@@ -19,6 +19,7 @@ use tokio::process::{ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::{Semaphore, oneshot};
 
 use crate::git::Running;
+use crate::process::node_child_process_spawner::{check_working_directory, to_platform_error};
 use crate::process_runner::{
     self, ChildProcessHandle, ChildProcessSpawner, ProcessRunError, ProcessRunInput,
 };
@@ -421,7 +422,7 @@ impl ChildProcessSpawner for Spawner {
             process.args(&args);
             process
         };
-        if let Some(cwd) = cwd {
+        if let Some(cwd) = &cwd {
             process.current_dir(cwd);
         }
         // Without its own variables the child inherits the server's.
@@ -451,9 +452,12 @@ impl ChildProcessSpawner for Spawner {
         process.process_group(0);
         let ended = Arc::clone(&self.ended);
         Box::pin(async move {
-            let mut child = process
-                .spawn()
-                .map_err(|error| json!({ "name": "Error", "message": error.to_string() }))?;
+            check_working_directory(cwd.as_deref()).await?;
+            // Only the program is named: its arguments, or the line of a shell, can hold a token.
+            let mut child = process.spawn().map_err(|error| {
+                let program = process.as_std().get_program().to_string_lossy();
+                to_platform_error("spawn", &error, &program, &[])
+            })?;
             let (stdin, stdout, stderr) =
                 (child.stdin.take(), child.stdout.take(), child.stderr.take());
             let (kill, mut killed) = oneshot::channel::<()>();

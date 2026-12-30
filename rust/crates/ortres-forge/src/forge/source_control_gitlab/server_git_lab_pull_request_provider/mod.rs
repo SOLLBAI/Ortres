@@ -45,7 +45,7 @@ use crate::server_pull_request_provider::provider_diff_file_contents::{
     PullRequestReviewerCapabilities, PullRequestUpdateMethod, UnavailableRequirement,
 };
 use crate::server_pull_request_provider::{
-    ProviderChangeRequest, ProviderChangeRequestActivity, ProviderChangeRequestDetail,
+    ProviderChangeRequestActivity, ProviderChangeRequestDetail,
     ProviderChangeRequestPage, ProviderChangeRequestStat, ProviderChangeRequestSummary,
     ProviderChangeRequestWatchFingerprint, ProviderDiffSlice, ProviderListCursor,
     PullRequestActor, PullRequestLabel, PullRequestProviderError,
@@ -515,6 +515,15 @@ impl GitLabPullRequestProvider {
         &self,
         input: &ListChangeRequestsInput,
     ) -> Outcome<ProviderChangeRequestPage> {
+        let page = self.list_change_requests_json(input).await?;
+        contract("listChangeRequests", &page)
+    }
+
+    /// As Node answers it: a state that was read and is `null` is there, one that was not is absent.
+    pub async fn list_change_requests_json(
+        &self,
+        input: &ListChangeRequestsInput,
+    ) -> Outcome<Value> {
         const OPERATION: &str = "listChangeRequests";
         let ProviderRepositoryRef {
             cwd,
@@ -553,16 +562,19 @@ impl GitLabPullRequestProvider {
             .map(|item| {
                 let mut row = contract::<Value>(OPERATION, item)?;
                 with_list_state(&mut row, states.get(&item.number));
-                contract::<ProviderChangeRequest>(OPERATION, &row)
+                Ok(row)
             })
             .collect::<Outcome<Vec<_>>>()?;
-        Ok(ProviderChangeRequestPage {
-            items,
-            truncated: batch.truncated,
-            cursor_advance: Some(i64::try_from(batch.cursor_advance).unwrap_or(i64::MAX)),
-            resume_after: batch.resume_after,
-            continues: true,
-        })
+        let mut page = json!({
+            "items": items,
+            "truncated": batch.truncated,
+            "cursorAdvance": batch.cursor_advance,
+            "continues": true,
+        });
+        if let Some(after) = batch.resume_after {
+            page["resumeAfter"] = json!(after);
+        }
+        Ok(page)
     }
 
     pub async fn get_file_stats(
@@ -649,6 +661,16 @@ impl GitLabPullRequestProvider {
         input: &ProviderRepositoryRef,
         number: i64,
     ) -> Outcome<ProviderChangeRequestSummary> {
+        let summary = self.get_change_request_summary_json(input, number).await?;
+        contract("getChangeRequestSummary", &summary)
+    }
+
+    /// As Node answers it, with every `null`.
+    pub async fn get_change_request_summary_json(
+        &self,
+        input: &ProviderRepositoryRef,
+        number: i64,
+    ) -> Outcome<Value> {
         const OPERATION: &str = "getChangeRequestSummary";
         let reference = Reference::of(input, number);
         let numbers = [number];
@@ -662,7 +684,7 @@ impl GitLabPullRequestProvider {
         );
         let mut summary = contract::<Value>(OPERATION, &merge_request.map_err(fail(OPERATION))?)?;
         with_list_state(&mut summary, states.get(&number));
-        contract(OPERATION, &summary)
+        Ok(summary)
     }
 
     pub async fn get_change_request(
@@ -670,6 +692,16 @@ impl GitLabPullRequestProvider {
         input: &ProviderRepositoryRef,
         number: i64,
     ) -> Outcome<ProviderChangeRequestDetail> {
+        let detail = self.get_change_request_json(input, number).await?;
+        contract("getChangeRequest", &detail)
+    }
+
+    /// As Node answers it, with every `null`.
+    pub async fn get_change_request_json(
+        &self,
+        input: &ProviderRepositoryRef,
+        number: i64,
+    ) -> Outcome<Value> {
         const OPERATION: &str = "getChangeRequest";
         let reference = Reference::of(input, number);
         let (merge_request, merge_capabilities) = futures::try_join!(
@@ -689,7 +721,7 @@ impl GitLabPullRequestProvider {
         if let Some(count) = merge_request.diverged_commits {
             detail["behindBy"] = json!(count);
         }
-        contract(OPERATION, &detail)
+        Ok(detail)
     }
 
     pub async fn get_change_request_watch_fingerprint(
@@ -1078,6 +1110,30 @@ impl GitLabPullRequestProvider {
         remove_agent_credits_on_merge: bool,
         expected_head_sha: Option<&str>,
     ) -> Outcome<Option<ProviderChangeRequestSummary>> {
+        let summary = self
+            .run_action_json(
+                input,
+                number,
+                action,
+                merge_method,
+                remove_agent_credits_on_merge,
+                expected_head_sha,
+            )
+            .await?;
+        contract("runAction", &summary)
+    }
+
+    /// As Node answers it, with every `null`; `null` itself where GitLab says nothing back.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn run_action_json(
+        &self,
+        input: &ProviderRepositoryRef,
+        number: i64,
+        action: PullRequestAction,
+        merge_method: Option<PullRequestMergeMethod>,
+        remove_agent_credits_on_merge: bool,
+        expected_head_sha: Option<&str>,
+    ) -> Outcome<Value> {
         const OPERATION: &str = "runAction";
         let reference = Reference::of(input, number);
         let write = self.cli.run_merge_request_action(ActionInput {
@@ -1087,10 +1143,17 @@ impl GitLabPullRequestProvider {
             expected_head_sha,
             remove_agent_credits_on_merge,
         });
-        match self.writing(OPERATION, reference, write).await? {
-            Some(detail) => contract(OPERATION, &detail).map(Some),
-            None => Ok(None),
+        let Some(detail) = self.writing(OPERATION, reference, write).await? else {
+            return Ok(Value::Null);
+        };
+        let mut summary = contract::<Value>(OPERATION, &detail)?;
+        // GitLab leaves the counts out of this reply, so the decoder's zeros are guesses.
+        if let Some(fields) = summary.as_object_mut() {
+            for guess in ["additions", "deletions", "changedFiles"] {
+                fields.remove(guess);
+            }
         }
+        Ok(summary)
     }
 
     pub async fn update_change_request(

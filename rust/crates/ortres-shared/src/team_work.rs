@@ -56,6 +56,198 @@ pub fn task_card_number(title: &str, card: Option<u64>) -> Option<u64> {
     card.or_else(|| card_reference(title))
 }
 
+/// The card a queue key names (`card #12`, `#12`), or `None` for a key the manager made up.
+pub fn card_of_key(key: &str) -> Option<u64> {
+    let key = js_trim(key).to_ascii_lowercase();
+    let named = key
+        .strip_prefix("card")
+        .map_or(key.as_str(), skip_js_spaces);
+    let digits = named.strip_prefix('#')?;
+    let all_digits = (1..=6).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit());
+    all_digits.then(|| digits.parse().ok()).flatten()
+}
+
+/// What `cardWork` and `cardHolders` read of a task on a card.
+pub trait CardTask {
+    fn title(&self) -> &str;
+    fn agent_id(&self) -> &str;
+    fn assigned_by(&self) -> Option<&str>;
+    fn takeover(&self) -> bool;
+}
+
+/// How the app opens the turns that tell an agent of replies, of cards in To do or of a stopped run.
+fn opens_as_wake(title: &str) -> bool {
+    let Some(heading) = title.strip_prefix('[') else {
+        return false;
+    };
+    let plain = [
+        "New replies to you",
+        "Everyone you asked has replied",
+        "Nobody in the team is working",
+    ];
+    if plain.iter().any(|start| heading.starts_with(start)) {
+        return true;
+    }
+    let Some(named) = heading.strip_prefix('@') else {
+        return false;
+    };
+    let line = named
+        .split(['\n', '\r', '\u{2028}', '\u{2029}'])
+        .next()
+        .unwrap_or_default();
+    [
+        " stopped before finishing",
+        " answered your message in the team chat",
+        " mentioned you in the team chat",
+    ]
+    .iter()
+    .any(|what| line.match_indices(what).any(|(at, _)| at > 0))
+}
+
+/// Whether a turn only tells its agent something (a wake, a take-over), so it is work on no card.
+fn only_informs<T: CardTask>(task: &T) -> bool {
+    task.assigned_by().is_none() && (task.takeover() || opens_as_wake(task.title()))
+}
+
+/// The tasks on a card that decide where it stands, what it is called and who holds it.
+pub fn card_work<'a, T: CardTask>(on_card: &[&'a T]) -> Vec<&'a T> {
+    let work: Vec<&T> = on_card
+        .iter()
+        .copied()
+        .filter(|task| !only_informs(*task))
+        .collect();
+    if work.is_empty() {
+        on_card.to_vec()
+    } else {
+        work
+    }
+}
+
+/// The tasks that say who has a card, for taking it back or off the board.
+pub fn card_holders<'a, T: CardTask>(on_card: &[&'a T], manager_id: Option<&str>) -> Vec<&'a T> {
+    let work = card_work(on_card);
+    let others: Vec<&T> = work
+        .iter()
+        .copied()
+        .filter(|task| task.assigned_by().is_some() || Some(task.agent_id()) != manager_id)
+        .collect();
+    if others.is_empty() { work } else { others }
+}
+
+/// The short id a team chat message is shown with to agents (`m4f2a9c`).
+pub fn team_message_ref(message_id: &str) -> String {
+    let kept: Vec<char> = message_id
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect();
+    let end: String = kept[kept.len().saturating_sub(6)..].iter().collect();
+    format!("m{}", end.to_ascii_lowercase())
+}
+
+/// The message a `reply` names, matched with or without its `#`; `None` when none or several do.
+pub fn find_team_message_by_ref<'a>(
+    ids: impl IntoIterator<Item = &'a str>,
+    reference: &str,
+) -> Option<&'a str> {
+    let trimmed = js_trim(reference);
+    let wanted = trimmed.strip_prefix('#').unwrap_or(trimmed).to_lowercase();
+    if wanted.is_empty() {
+        return None;
+    }
+    let mut found = ids.into_iter().filter(|id| team_message_ref(id) == wanted);
+    let first = found.next()?;
+    found.next().is_none().then_some(first)
+}
+
+/// One `@name: what to do` line of a `team_send` message, as a task.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendTask {
+    pub to: String,
+    pub task: String,
+}
+
+/// `SEND_TASK_LINE`: the name and the rest of an `@name: what to do` line.
+fn send_task_line(line: &str) -> Option<(&str, &str)> {
+    let blank = |c: char| c == ' ' || c == '\t';
+    let line = line.trim_start_matches(blank);
+    let line = line.strip_prefix(['-', '*']).unwrap_or(line);
+    let named = line.trim_start_matches(blank).strip_prefix('@')?;
+    let (name, rest) = named.split_once(':')?;
+    let length = name.encode_utf16().count();
+    if !(1..=80).contains(&length) || name.contains('@') {
+        return None;
+    }
+    let rest = rest.trim_start_matches(blank);
+    let starts_with_text = rest.chars().next().is_some_and(|c| !is_js_space(c));
+    (starts_with_text && !rest.contains(['\r', '\u{2028}', '\u{2029}'])).then_some((name, rest))
+}
+
+/// The tasks in a `team_send` message: one per `@name: what to do` line. The other lines are a
+/// brief every task shares.
+pub fn team_send_tasks(message: &str) -> Vec<SendTask> {
+    let mut lines = Vec::new();
+    let mut rest: Vec<&str> = Vec::new();
+    let mut fence = false;
+    for line in message.split('\n') {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let start = line.trim_start_matches(is_js_space);
+        if start.starts_with("```") || start.starts_with("~~~") {
+            fence = !fence;
+        }
+        let found = if fence { None } else { send_task_line(line) };
+        match found {
+            Some((name, work)) => {
+                let to = js_trim(name);
+                if to.is_empty() || to.eq_ignore_ascii_case("all") {
+                    rest.push(line);
+                } else {
+                    lines.push((to.to_owned(), js_trim(work).to_owned()));
+                }
+            }
+            None => rest.push(line),
+        }
+    }
+    let mut brief = rest.join("\n");
+    while brief.contains("\n\n\n") {
+        brief = brief.replace("\n\n\n", "\n\n");
+    }
+    let brief = js_trim(&brief);
+    lines
+        .into_iter()
+        .map(|(to, line)| {
+            let task = if brief.is_empty() {
+                line
+            } else {
+                format!("{line}\n\n{brief}")
+            };
+            SendTask { to, task }
+        })
+        .collect()
+}
+
+/// The tasks a `team_send`'s lines hand out: a line for a member the same call gives a board card
+/// is that card's message, not a second task. `cards` are `(card, to)` pairs.
+pub fn team_send_line_tasks(message: &str, cards: &[(u64, &str)]) -> Vec<SendTask> {
+    let plain = |name: &str| {
+        let name = js_trim(name);
+        js_trim(name.strip_prefix('@').unwrap_or(name)).to_lowercase()
+    };
+    let mut tasks = team_send_tasks(message);
+    tasks.retain(|line| {
+        let to = plain(&line.to);
+        let mut given = cards
+            .iter()
+            .filter(|(_, name)| plain(name) == to)
+            .peekable();
+        if given.peek().is_none() {
+            return true;
+        }
+        let named = card_reference(line.task.split('\n').next().unwrap_or_default());
+        !named.is_none_or(|named| given.any(|(card, _)| *card == named))
+    });
+    tasks
+}
+
 /// Whether new work is on the card an existing task is on, so a second member is not handed a card
 /// one already holds. Only an explicit `card #N` counts.
 pub fn same_card_work(title: &str, card: Option<u64>, work: &str) -> bool {

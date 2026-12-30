@@ -1,13 +1,23 @@
-//! Forwards every HTTP request to the Node server unchanged, and hands
-//! WebSocket upgrades to `socket`.
+//! Forwards every HTTP request that ortresd does not answer to the Node server
+//! unchanged, and hands WebSocket upgrades to `socket`.
 
+use crate::assets::asset_route::Rest;
+use crate::assets::source_control_media;
+use crate::auth::owner::{self, Answering};
+use crate::http_without_node;
+use crate::mcp::http_server::{self, McpEndpoint};
 use crate::net::{is_hop_by_hop, upstream_headers};
+use crate::orchestrator_runtime::run;
+use crate::peer::link_thread_http;
 use crate::socket;
+use crate::without_node::inference_access;
 use axum::body::Body;
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{ConnectInfo, FromRequestParts, State};
+use axum::http::request::Parts;
 use axum::http::{Request, Response, StatusCode};
-use std::net::SocketAddr;
+use futures::future::BoxFuture;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 /// The client's address, as the connection it came on saw it.
@@ -16,6 +26,7 @@ pub struct Peer(pub SocketAddr);
 
 pub struct AppState {
     pub upstream_port: u16,
+    pub socket: socket::Behind,
     pub secret: String,
     pub http: reqwest::Client,
     pub files: Arc<ortres_fs::metadata::MetadataHost>,
@@ -65,6 +76,7 @@ pub struct AppState {
     pub project_folders: Arc<crate::project::node_projects::NodeProjectFolders>,
     /// The caches of in-thread find.
     pub thread_search: Arc<crate::stored_thread_search::StoredThreadSearch>,
+    pub mcp: McpEndpoint,
 }
 
 pub async fn handle(
@@ -79,9 +91,22 @@ pub async fn handle(
             Err(rejection) => axum::response::IntoResponse::into_response(rejection),
         };
     }
+    match owner::answering(parts.uri.path()) {
+        Answering::Node => {}
+        Answering::Nobody => return status(StatusCode::SERVICE_UNAVAILABLE),
+        Answering::Ortresd(routes) => return routes.serve(parts, body, peer.ip()).await,
+    }
+    let rest_of_assets = match state.socket {
+        socket::Behind::Node => Rest::Node,
+        socket::Behind::Nothing => {
+            let services = state.source_control.as_deref();
+            Rest::Here(services.map(source_control_media::of))
+        }
+    };
     if let Some(assets) = &state.assets
         && let Some(response) = crate::assets::asset_route::serve(
             assets,
+            rest_of_assets,
             &parts.method,
             parts.uri.path(),
             &parts.headers,
@@ -90,9 +115,36 @@ pub async fn handle(
     {
         return response;
     }
+    if let Some(response) = link_thread_http::serve(&owner::sign_in(), peer.ip(), &parts).await {
+        return response;
+    }
+    if parts.uri.path() == http_server::PATH && run::running().is_ok() {
+        let to_node = Arc::clone(&state);
+        let forward = move |parts: Parts, body: Body| -> BoxFuture<'static, Response<Body>> {
+            let state = Arc::clone(&to_node);
+            Box::pin(async move { forward(&state, peer.ip(), parts, body).await })
+        };
+        let sign_in = owner::sign_in();
+        let served = state.mcp.serve(&sign_in, peer.ip(), parts, body, &forward);
+        return served.await;
+    }
+    if state.socket == socket::Behind::Nothing
+        && let Some(gateway) = inference_access::gateway_of(&parts)
+    {
+        return gateway.handle(&parts, body).await;
+    }
+    if state.socket == socket::Behind::Nothing
+        && let Some(route) = http_without_node::Route::of(&parts.method, parts.uri.path())
+    {
+        return route.serve(&state, peer.ip(), parts, body).await;
+    }
+    forward(&state, peer.ip(), parts, body).await
+}
+
+async fn forward(state: &AppState, peer: IpAddr, parts: Parts, body: Body) -> Response<Body> {
     let path = parts.uri.path_and_query().map_or("/", |p| p.as_str());
     let url = format!("http://127.0.0.1:{}{path}", state.upstream_port);
-    let headers = upstream_headers(&parts.headers, peer.ip(), &state.secret, false);
+    let headers = upstream_headers(&parts.headers, peer, &state.secret, false);
     let upstream = state
         .http
         .request(parts.method, url)

@@ -123,7 +123,7 @@ fn receive_environment(payload: &Value) -> Result<Value, Failure> {
         }),
     );
     if let Some(certificates) = payload.get("certificates").and_then(Value::as_str) {
-        crate::fetch_client::trust(certificates);
+        ortres_provider::outbound_client::trust(certificates);
     }
     Ok(Value::Null)
 }
@@ -150,6 +150,7 @@ pub async fn serve(
             effect_schedule: Arc::default(),
             background,
         }));
+    let app = app.merge(crate::auth::cli_channel::router(listener.local_addr()?));
     axum::serve(listener, app).await
 }
 
@@ -390,9 +391,11 @@ fn router(
     let router = pull_request_refreshes::routes(router, &pull_request_refreshes::REFRESHES);
     let router = review_guides::node_routes(router, &review_guides::REVIEW_GUIDES);
     let router = crate::scheduled_tasks::host::routes(router, &tables, vcs.node());
+    let router = crate::workflows::host::routes(router, &tables, vcs.node());
     let router = crate::database_storage_host::routes(router, &tables, vcs.node());
     let router = crate::peer::rpc::internal_routes(router, &tables, vcs.node());
     let router = crate::orchestrator_runtime::takeover_rpc::routes(router);
+    let router = crate::auth::owner::routes(router);
     let router = crate::orchestrator_host_ports::host_events::routes(router);
     router
         .stream(SCHEDULE_EFFECT_WORK, move |_, _| attempts.start())

@@ -34,6 +34,7 @@ use super::create::{
     ClaudeAdapterV2DriverEnv, claude_protocol_logger, create_claude_adapter_v2,
     resolve_claude_settings,
 };
+use super::local_history::LocalHistory;
 use super::lock;
 use crate::node_calls::NodeCalls;
 use crate::orchestrator_runtime::node_instances::MakeAdapter;
@@ -85,10 +86,25 @@ pub fn make_node_claude_adapter(host: NodeClaudeHost) -> MakeAdapter {
 }
 
 fn driver_env(host: NodeClaudeHost) -> ClaudeAdapterV2DriverEnv {
+    let config_dir = host.process.environment.get("CLAUDE_CONFIG_DIR").cloned();
+    let history = history(&host.node, config_dir);
+    driver_env_over(host, history)
+}
+
+fn history(node: &Arc<NodeCalls>, config_dir: Option<String>) -> Arc<dyn ClaudeHistory> {
+    if node.answers_here() {
+        Arc::new(LocalHistory)
+    } else {
+        Arc::new(NodeHistory::new(Arc::clone(node), config_dir))
+    }
+}
+
+pub(crate) fn driver_env_over(
+    host: NodeClaudeHost,
+    history: Arc<dyn ClaudeHistory>,
+) -> ClaudeAdapterV2DriverEnv {
     let process = host.process;
     let host_environment: Vec<(String, String)> = process.environment.into_iter().collect();
-    let history: Arc<dyn ClaudeHistory> =
-        Arc::new(NodeHistory::new(Arc::clone(&host.node), &host_environment));
     let query_runner = layer_query_runner(ClaudeQueryRunnerLayerInput {
         history: Arc::clone(&history),
         host_environment: host_environment.clone(),
@@ -334,10 +350,10 @@ fn config_dir(environment: &[(String, String)]) -> Option<&str> {
 type RunnerResult<T> = Result<T, ClaudeAgentSdkQueryRunnerError>;
 
 impl NodeHistory {
-    fn new(node: Arc<NodeCalls>, host_environment: &[(String, String)]) -> Self {
+    fn new(node: Arc<NodeCalls>, host_config_dir: Option<String>) -> Self {
         Self {
             node,
-            host_config_dir: config_dir(host_environment).map(str::to_owned),
+            host_config_dir,
             worker: OnceCell::new(),
         }
     }

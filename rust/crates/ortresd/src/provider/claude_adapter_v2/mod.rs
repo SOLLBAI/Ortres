@@ -46,6 +46,7 @@ mod background;
 mod callbacks;
 pub mod create;
 mod history;
+pub mod local_history;
 pub mod mcp;
 mod mcp_apps;
 mod mcp_sign_in;

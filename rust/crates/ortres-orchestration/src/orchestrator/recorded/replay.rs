@@ -37,6 +37,10 @@ pub trait Service: Sync {
         method: &'a str,
         args: &'a [Value],
     ) -> BoxFuture<'a, Result<Value, Value>>;
+    /// `step` of the recovery: `prepare`, `shutdown` or `startup`.
+    fn recover<'a>(&'a self, step: &'a str) -> BoxFuture<'a, Result<Value, Value>> {
+        panic!("this service has no recovery for {step}")
+    }
     /// Resolves once every reaction to what is stored has run.
     fn settled(&self) -> BoxFuture<'_, ()>;
     /// The functions without a port that were reached since the last call.
@@ -69,6 +73,13 @@ pub fn sequences() -> Recording {
     ))
 }
 
+/// What Node's recovery did with the threads of a server that ended.
+pub fn recoveries() -> Recording {
+    read(include_str!(
+        "../../../../../fixtures/golden/crash_recovery/sequences.jsonl"
+    ))
+}
+
 fn dump(service: &dyn Service) -> Tables {
     let connection = &service.sink().writes.connection;
     tables::read(&connection.lock().unwrap())
@@ -93,6 +104,7 @@ async fn perform(service: &dyn Service, operation: &Operation) -> Result<Value, 
             let args = line["args"].as_array().unwrap();
             service.call(&text(&line["method"]), args).await
         }
+        "recover" => service.recover(line["step"].as_str().unwrap()).await,
         "write" => {
             let input = WriteWithEffectsInput {
                 command_id: line["commandId"].as_str().map(str::to_owned),
@@ -164,6 +176,7 @@ fn describe(operation: &Operation) -> String {
             text(&line["command"]["commandId"])
         ),
         "call" => text(&line["method"]),
+        "recover" => format!("recover {}", text(&line["step"])),
         operation => operation.to_owned(),
     }
 }
@@ -187,7 +200,9 @@ fn own_difference(
     let line = &operation.line;
     let own = line["result"].get("events").unwrap_or(&line["result"]);
     let events = own.as_array().map_or(&[][..], Vec::as_slice);
-    difference("error", line.get("error"), outcome.as_ref().err())
+    // Beside a result, `error` is what the operation was given and not what it ended with.
+    let error = line.get("error").filter(|_| line.get("result").is_none());
+    difference("error", error, outcome.as_ref().err())
         .or_else(|| difference("result", line.get("result"), outcome.as_ref().ok()))
         .or_else(|| own_rows_difference(node, rust, events, sent_command_id(line)))
 }
@@ -195,6 +210,9 @@ fn own_difference(
 /// Replays `sequence` on `service`, whose database is new. The first operation that reaches a
 /// function without a port is the last one: what it did itself still counts, unless it reached the
 /// function itself, and what the reactions left behind does not.
+///
+/// In the lot `several` a pass over several threads is compared without the order of its events:
+/// Rust stops the sessions after all threads, and Node after each.
 pub async fn replay(sequence: &Sequence, service: &dyn Service) -> Outcome {
     let mut node = dump(service);
     let mut compared = 0;
@@ -210,7 +228,12 @@ pub async fn replay(sequence: &Sequence, service: &dyn Service) -> Outcome {
         service.settled().await;
         let reached = service.take_reached();
         tables::apply(&mut node, &operation.changes);
-        let rust = dump(service);
+        let mut rust = dump(service);
+        let mut expected = node.clone();
+        if sequence.lot == "several" && line["op"] == "recover" {
+            tables::forget_order(&mut expected);
+            tables::forget_order(&mut rust);
+        }
         let continuations = json!(service.take_continuations());
         let found = match reached {
             // A dispatch that answers committed its plan, and only what it starts then is missing.
@@ -219,9 +242,9 @@ pub async fn replay(sequence: &Sequence, service: &dyn Service) -> Outcome {
             {
                 None
             }
-            Some(_) => own_difference(operation, &outcome, &node, &rust),
-            None => own_difference(operation, &outcome, &node, &rust)
-                .or_else(|| first_difference(&node, &rust))
+            Some(_) => own_difference(operation, &outcome, &expected, &rust),
+            None => own_difference(operation, &outcome, &expected, &rust)
+                .or_else(|| first_difference(&expected, &rust))
                 .or_else(|| {
                     let offered = line.get("continuations").cloned();
                     let offered = offered.unwrap_or_else(|| json!([]));

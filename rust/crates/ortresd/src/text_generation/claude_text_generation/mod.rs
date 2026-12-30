@@ -206,7 +206,8 @@ fn process_failure_message(cli_name: &str, cause: &Value) -> String {
         .get("message")
         .and_then(Value::as_str)
         .map_or_else(|| cause.to_string(), str::to_string);
-    if cause.pointer("/reason/_tag").and_then(Value::as_str) == Some("NotFound") {
+    let reason = &cause["reason"];
+    if reason["_tag"] == "NotFound" && reason["module"] == "ChildProcess" {
         format!("{message}: spawn {cli_name} ENOENT")
     } else {
         message

@@ -1,22 +1,35 @@
-#![allow(dead_code)]
-
 //! `apps/server/src/peer/linkThreadHttp.ts`: what an environment serves of its threads to the
-//! environments linked to it. Node still serves these routes; the services here are traits.
+//! environments linked to it. [`serve`] answers while ortresd owns both sign-in and the threads;
+//! otherwise Node does.
 
+use std::convert::Infallible;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures::future::BoxFuture;
+use axum::body::Body;
+use axum::http::request::Parts;
+use axum::http::{Method, Response, StatusCode};
+use futures::future::{BoxFuture, ready};
 use futures::stream::BoxStream;
 use futures::{FutureExt, StreamExt, stream};
+use ortres_orchestration::runtime_layer::{ThreadItems, ThreadSubscription};
+use ortres_shared::js_text::js_trim;
 use serde_json::{Value, json};
 
+use super::peer_mcp_client::{Sleep, tokio_sleep};
+use crate::assets::asset_response::{AssetBody, AssetResponse};
+use crate::assets::asset_route::send;
+use crate::auth::environment_auth::http_routes::AuthRoutes;
+use crate::auth::node_request::node_request;
+use crate::auth::owner::Answering;
 use crate::mcp::mcp_invocation_context::LINK_EXPIRES_AT_HEADER;
-use crate::peer::peer_mcp_client::Sleep;
+use crate::orchestrator_runtime::run;
+use crate::proxy::status;
 
-pub const PEER_LINK_THREAD_STREAM_ROUTE: &str = "/api/links/thread/stream";
-pub const PEER_LINK_THREAD_HISTORY_ROUTE: &str = "/api/links/thread/history";
-pub const PEER_LINK_THREAD_ITEM_ROUTE: &str = "/api/links/thread/item";
+const STREAM_ROUTE: &str = "/api/links/thread/stream";
+const HISTORY_ROUTE: &str = "/api/links/thread/history";
+const ITEM_ROUTE: &str = "/api/links/thread/item";
 
 /// How soon an open stream ends after its link is revoked here or the beta is turned off.
 const ACCESS_RECHECK_INTERVAL: Duration = Duration::from_secs(30);
@@ -25,29 +38,27 @@ const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(20);
 
 /// What `authenticateMcpClient` says about a request's bearer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LinkClient {
+struct LinkClient {
     /// A session a linking environment signed in to, not an outside agent's.
-    pub peer_link: bool,
+    peer_link: bool,
     /// Epoch milliseconds.
-    pub link_expires_at: Option<i64>,
+    link_expires_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LinkThreadShell {
-    pub id: String,
-    pub deleted: bool,
+struct LinkThreadShell {
+    id: String,
+    deleted: bool,
 }
 
 /// What the routes use of `EnvironmentAuth`, the settings and `ThreadManagementService`. Each
-/// thread value is already encoded as its contract type writes it.
-pub trait LinkThreadServices: Send + Sync {
+/// thread value is already encoded as its contract type writes it. A `request` is what
+/// `node_request` read, so it holds the caller's credential.
+trait LinkThreadServices: Send + Sync {
     /// Verifying renews the link's session, as each `/mcp` call does.
-    fn authenticate<'a>(
-        &'a self,
-        authorization: Option<&'a str>,
-    ) -> BoxFuture<'a, Option<LinkClient>>;
+    fn authenticate<'a>(&'a self, request: &'a Value) -> BoxFuture<'a, Option<LinkClient>>;
     /// `linkedEnvironmentsEnabled`, false when the settings cannot be read.
-    fn links_enabled(&self) -> BoxFuture<'_, bool>;
+    fn links_enabled(&self) -> bool;
     fn thread_shell<'a>(
         &'a self,
         thread_id: &'a str,
@@ -69,37 +80,172 @@ pub trait LinkThreadServices: Send + Sync {
     ) -> BoxFuture<'a, Result<Value, String>>;
 }
 
-#[derive(Clone, Copy)]
-pub struct LinkThreadRequest<'a> {
-    pub path: &'a str,
-    /// The text after the first `?`.
-    pub query: &'a str,
-    pub origin: Option<&'a str>,
-    pub authorization: Option<&'a str>,
+/// The sign-in and the threads of this process. The threads are looked up for each read, so that an
+/// open stream does not keep them.
+struct Here(Arc<AuthRoutes>);
+
+async fn client_of(routes: &AuthRoutes, request: &Value) -> Option<LinkClient> {
+    let session = routes.auth().authenticate_mcp_client(request).await.ok()?;
+    Some(LinkClient {
+        peer_link: session.peer_link,
+        link_expires_at: session.link_expires_at_ms,
+    })
 }
 
-pub enum LinkThreadBody {
+/// The first chunk holds the snapshot, without which the request is refused. Whoever reads the rest
+/// reconnects when a failed read ends it.
+async fn until_failed(mut items: ThreadItems) -> Result<BoxStream<'static, String>, String> {
+    let first = match items.next().await {
+        Some(Ok(first)) => first,
+        Some(Err(_)) => return Err("the thread could not be read".to_owned()),
+        None => return Err("the thread has no snapshot".to_owned()),
+    };
+    let rest = items
+        .take_while(|chunk| ready(chunk.is_ok()))
+        .filter_map(|chunk| ready(chunk.ok()));
+    Ok(stream::once(ready(first))
+        .chain(rest)
+        .flat_map(stream::iter)
+        .map(|item| item.to_string())
+        .boxed())
+}
+
+impl LinkThreadServices for Here {
+    fn authenticate<'a>(&'a self, request: &'a Value) -> BoxFuture<'a, Option<LinkClient>> {
+        client_of(&self.0, request).boxed()
+    }
+
+    fn links_enabled(&self) -> bool {
+        self.0.linked_environments()
+    }
+
+    fn thread_shell<'a>(
+        &'a self,
+        thread_id: &'a str,
+    ) -> BoxFuture<'a, Result<Option<LinkThreadShell>, String>> {
+        async move {
+            let running = run::running()?;
+            let threads = &running.runtime.threads;
+            let shell = threads.get_thread_shell(thread_id).await;
+            let shell = shell.map_err(|error| error.to_string())?;
+            Ok(shell.map(|shell| LinkThreadShell {
+                id: thread_id.to_owned(),
+                deleted: !shell["deletedAt"].is_null(),
+            }))
+        }
+        .boxed()
+    }
+
+    fn subscribe<'a>(
+        &'a self,
+        thread_id: &'a str,
+    ) -> BoxFuture<'a, Result<BoxStream<'static, String>, String>> {
+        async move {
+            let items = run::running()?
+                .runtime
+                .subscribe_thread(ThreadSubscription {
+                    thread_id: thread_id.to_owned(),
+                    accept_bounded_snapshot: true,
+                    ..ThreadSubscription::default()
+                });
+            until_failed(items).await
+        }
+        .boxed()
+    }
+
+    fn history_page<'a>(
+        &'a self,
+        thread_id: &'a str,
+        cursor: &'a str,
+    ) -> BoxFuture<'a, Result<Value, String>> {
+        async move {
+            let running = run::running()?;
+            let threads = &running.runtime.threads;
+            let page = threads.get_thread_history_page(thread_id, cursor, None, false, None);
+            page.await.map_err(|error| error.to_string())
+        }
+        .boxed()
+    }
+
+    fn turn_item<'a>(
+        &'a self,
+        thread_id: &'a str,
+        item_id: &'a str,
+    ) -> BoxFuture<'a, Result<Value, String>> {
+        async move {
+            let running = run::running()?;
+            let threads = &running.runtime.threads;
+            let item = threads.get_turn_item(thread_id, item_id).await;
+            item.map_err(|error| error.to_string())
+        }
+        .boxed()
+    }
+}
+
+enum LinkThreadBody {
+    /// What a request gets that Node's branded ids refuse with a defect.
+    Empty,
     Json(Value),
     /// Server-sent events, each chunk complete.
     Events(BoxStream<'static, String>),
 }
 
-pub struct LinkThreadResponse {
-    pub status: u16,
-    pub headers: Vec<(&'static str, String)>,
-    pub body: LinkThreadBody,
+struct LinkThreadResponse {
+    status: u16,
+    headers: Vec<(&'static str, String)>,
+    body: LinkThreadBody,
 }
 
-fn no_store() -> Vec<(&'static str, String)> {
-    vec![("cache-control", "no-store".to_owned())]
+impl LinkThreadResponse {
+    fn json(status: u16, body: Value) -> Self {
+        Self {
+            status,
+            headers: vec![
+                ("cache-control", "no-store".to_owned()),
+                ("content-type", "application/json".to_owned()),
+            ],
+            body: LinkThreadBody::Json(body),
+        }
+    }
+
+    /// With the headers that Node's CORS and compression middleware give the same answer.
+    fn into_http(self, accept_encoding: Option<&str>) -> Response<Body> {
+        let (body, events) = match self.body {
+            LinkThreadBody::Empty => (AssetBody::Empty, None),
+            LinkThreadBody::Json(body) => (AssetBody::Bytes(body.to_string().into_bytes()), None),
+            LinkThreadBody::Events(events) => (AssetBody::Empty, Some(events)),
+        };
+        let answer = AssetResponse {
+            status: self.status,
+            headers: self.headers,
+            body,
+        };
+        let mut answer = send(answer, false, accept_encoding);
+        if let Some(events) = events {
+            *answer.body_mut() = Body::from_stream(events.map(Ok::<_, Infallible>));
+        }
+        answer
+    }
 }
 
 fn refusal(status: u16, error: &str) -> LinkThreadResponse {
-    LinkThreadResponse {
-        status,
-        headers: no_store(),
-        body: LinkThreadBody::Json(json!({ "error": error })),
+    LinkThreadResponse::json(status, json!({ "error": error }))
+}
+
+/// `ThreadId.make` and `TurnItemId.make`, which throw for a blank id.
+fn check_id(id: &str) -> Result<(), LinkThreadResponse> {
+    if js_trim(id).is_empty() {
+        return Err(LinkThreadResponse {
+            status: 500,
+            headers: Vec::new(),
+            body: LinkThreadBody::Empty,
+        });
     }
+    Ok(())
+}
+
+fn request_header<'a>(request: &'a Value, name: &str) -> Option<&'a str> {
+    request["headers"][name].as_str()
 }
 
 struct Admitted {
@@ -123,22 +269,23 @@ impl Admitted {
 /// Linked environments beta on here. Every access level may read, as each reads through `/mcp`.
 async fn admit_link(
     services: &dyn LinkThreadServices,
-    request: LinkThreadRequest<'_>,
+    request: &Value,
 ) -> Result<Admitted, LinkThreadResponse> {
-    if request.origin.is_some() {
+    if request_header(request, "origin").is_some() {
         return Err(refusal(403, "origin_not_allowed"));
     }
-    let Some(client) = services.authenticate(request.authorization).await else {
+    let Some(client) = services.authenticate(request).await else {
         return Err(refusal(401, "unauthorized"));
     };
     if !client.peer_link {
         return Err(refusal(403, "not_a_link_session"));
     }
-    if !services.links_enabled().await {
+    if !services.links_enabled() {
         return Err(refusal(403, "linked_environments_off"));
     }
     // `split("?", 2)[1]` stops at a second `?`.
-    let query = request.query.split('?').next().unwrap_or_default();
+    let url = request["url"].as_str().unwrap_or_default();
+    let query = url.split('?').nth(1).unwrap_or_default();
     let params = reqwest::Url::parse(&format!("http://link/?{query}"))
         .map(|url| url.query_pairs().into_owned().collect())
         .unwrap_or_default();
@@ -150,6 +297,7 @@ async fn admit_link(
     let Some(thread_id) = admitted.param("thread") else {
         return Err(refusal(400, "invalid_request"));
     };
+    check_id(thread_id)?;
     let shell = services
         .thread_shell(thread_id)
         .await
@@ -174,17 +322,8 @@ fn with_link_expiry(
 }
 
 /// Completes once the link's session or the beta no longer admits it.
-async fn revoked(
-    services: Arc<dyn LinkThreadServices>,
-    authorization: Option<String>,
-    sleep: Sleep,
-) {
-    loop {
-        let current = services.authenticate(authorization.as_deref()).await;
-        let enabled = services.links_enabled().await;
-        if current.is_none() || !enabled {
-            return;
-        }
+async fn revoked(services: Arc<dyn LinkThreadServices>, request: Value, sleep: Sleep) {
+    while services.authenticate(&request).await.is_some() && services.links_enabled() {
         sleep(ACCESS_RECHECK_INTERVAL).await;
     }
 }
@@ -202,175 +341,85 @@ fn events(items: BoxStream<'static, String>, sleep: Sleep) -> BoxStream<'static,
         Some((Some(": ping\n\n".to_owned()), (sleep, false)))
     });
     stream::select(data, heartbeat)
-        .take_while(|chunk| futures::future::ready(chunk.is_some()))
-        .filter_map(futures::future::ready)
+        .take_while(|chunk| ready(chunk.is_some()))
+        .filter_map(ready)
         .boxed()
 }
 
-/// The three routes; `None` for any other path.
-pub async fn handle(
+/// One of the three routes, for a request that `node_request` read.
+async fn handle(
     services: Arc<dyn LinkThreadServices>,
-    request: LinkThreadRequest<'_>,
+    route: &str,
+    request: Value,
     sleep: Sleep,
-) -> Option<LinkThreadResponse> {
-    let route = [
-        PEER_LINK_THREAD_STREAM_ROUTE,
-        PEER_LINK_THREAD_HISTORY_ROUTE,
-        PEER_LINK_THREAD_ITEM_ROUTE,
-    ]
-    .into_iter()
-    .find(|route| *route == request.path)?;
-    let admitted = match admit_link(services.as_ref(), request).await {
-        Ok(admitted) => admitted,
-        Err(refused) => return Some(refused),
+) -> Result<LinkThreadResponse, LinkThreadResponse> {
+    let admitted = admit_link(services.as_ref(), &request).await?;
+    let thread_id = admitted.thread_id.as_str();
+    let failed = |_: String| refusal(500, "thread_read_failed");
+    let key = |name: &str| {
+        let value = admitted.param(name);
+        value.ok_or_else(|| refusal(400, "invalid_request"))
     };
-    let body = if route == PEER_LINK_THREAD_STREAM_ROUTE {
-        let Ok(items) = services.subscribe(&admitted.thread_id).await else {
-            return Some(refusal(500, "thread_read_failed"));
-        };
-        let authorization = request.authorization.map(str::to_owned);
-        let items = items
-            .take_until(revoked(services.clone(), authorization, sleep.clone()).boxed())
-            .boxed();
-        LinkThreadResponse {
-            status: 200,
-            headers: vec![
-                ("content-type", "text/event-stream".to_owned()),
-                ("cache-control", "no-store, no-transform".to_owned()),
-                ("x-accel-buffering", "no".to_owned()),
-            ],
-            body: LinkThreadBody::Events(events(items, sleep)),
+    let response = match route {
+        STREAM_ROUTE => {
+            let items = services.subscribe(thread_id).await.map_err(failed)?;
+            let revoked = revoked(Arc::clone(&services), request, Arc::clone(&sleep));
+            LinkThreadResponse {
+                status: 200,
+                headers: vec![
+                    ("content-type", "text/event-stream".to_owned()),
+                    ("cache-control", "no-store, no-transform".to_owned()),
+                    ("x-accel-buffering", "no".to_owned()),
+                ],
+                body: LinkThreadBody::Events(events(
+                    items.take_until(revoked.boxed()).boxed(),
+                    sleep,
+                )),
+            }
         }
-    } else {
-        let history = route == PEER_LINK_THREAD_HISTORY_ROUTE;
-        let Some(key) = admitted.param(if history { "cursor" } else { "item" }) else {
-            return Some(refusal(400, "invalid_request"));
-        };
-        let read = if history {
-            services.history_page(&admitted.thread_id, key).await
-        } else {
-            services.turn_item(&admitted.thread_id, key).await
-        };
-        let Ok(body) = read else {
-            return Some(refusal(500, "thread_read_failed"));
-        };
-        LinkThreadResponse {
-            status: 200,
-            headers: no_store(),
-            body: LinkThreadBody::Json(body),
+        HISTORY_ROUTE => {
+            let page = services.history_page(thread_id, key("cursor")?).await;
+            LinkThreadResponse::json(200, page.map_err(failed)?)
+        }
+        _ => {
+            let item_id = key("item")?;
+            check_id(item_id)?;
+            let item = services.turn_item(thread_id, item_id).await;
+            LinkThreadResponse::json(200, item.map_err(failed)?)
         }
     };
-    Some(with_link_expiry(body, admitted.link_expires_at))
+    Ok(with_link_expiry(response, admitted.link_expires_at))
+}
+
+async fn answer(
+    services: Arc<dyn LinkThreadServices>,
+    peer: IpAddr,
+    parts: &Parts,
+    sleep: Sleep,
+) -> Response<Body> {
+    let Ok(request) = node_request(parts, peer, false) else {
+        return status(StatusCode::BAD_REQUEST);
+    };
+    let accept_encoding = request_header(&request, "accept-encoding").map(str::to_owned);
+    let answered = handle(services, parts.uri.path(), request, sleep).await;
+    let (Ok(response) | Err(response)) = answered;
+    response.into_http(accept_encoding.as_deref())
+}
+
+/// `None` leaves the request to Node.
+pub async fn serve(sign_in: &Answering, peer: IpAddr, parts: &Parts) -> Option<Response<Body>> {
+    let is_route = [STREAM_ROUTE, HISTORY_ROUTE, ITEM_ROUTE].contains(&parts.uri.path());
+    let Answering::Ortresd(routes) = sign_in else {
+        return None;
+    };
+    if parts.method != Method::GET || !is_route || run::running().is_err() {
+        return None;
+    }
+    let services = Arc::new(Here(Arc::clone(routes)));
+    Some(answer(services, peer, parts, tokio_sleep()).await)
 }
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
-mod tests {
-    use std::sync::Mutex;
-
-    use super::*;
-    use crate::peer::peer_links::tests::{BOX, Peer, Session, linking, pairing};
-    use crate::peer::peer_mcp_client::PeerLinks;
-
-    const THREAD: &str = "thread:box";
-
-    /// The linked environment's services, on the peer's own sessions.
-    struct LinkedBox {
-        peer: Arc<Peer>,
-        enabled: Mutex<bool>,
-    }
-
-    impl LinkThreadServices for LinkedBox {
-        fn authenticate<'a>(
-            &'a self,
-            authorization: Option<&'a str>,
-        ) -> BoxFuture<'a, Option<LinkClient>> {
-            let client = self
-                .peer
-                .authenticate(authorization)
-                .map(|(peer_link, ends)| LinkClient {
-                    peer_link,
-                    link_expires_at: Some(ends),
-                });
-            async move { client }.boxed()
-        }
-
-        fn links_enabled(&self) -> BoxFuture<'_, bool> {
-            let enabled = *self.enabled.lock().unwrap();
-            async move { enabled }.boxed()
-        }
-
-        fn thread_shell<'a>(
-            &'a self,
-            thread_id: &'a str,
-        ) -> BoxFuture<'a, Result<Option<LinkThreadShell>, String>> {
-            let shell = (thread_id == THREAD).then(|| LinkThreadShell {
-                id: thread_id.to_owned(),
-                deleted: false,
-            });
-            async move { Ok(shell) }.boxed()
-        }
-
-        fn subscribe<'a>(
-            &'a self,
-            _: &'a str,
-        ) -> BoxFuture<'a, Result<BoxStream<'static, String>, String>> {
-            async { Ok(stream::pending().boxed()) }.boxed()
-        }
-
-        fn history_page<'a>(
-            &'a self,
-            _: &'a str,
-            cursor: &'a str,
-        ) -> BoxFuture<'a, Result<Value, String>> {
-            async move { Ok(json!({ "nextCursor": cursor })) }.boxed()
-        }
-
-        fn turn_item<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, Result<Value, String>> {
-            async { Ok(json!({ "item": null })) }.boxed()
-        }
-    }
-
-    fn never() -> Sleep {
-        Arc::new(|_| futures::future::pending().boxed())
-    }
-
-    #[tokio::test]
-    async fn serves_a_thread_only_to_a_links_own_session() {
-        let peer = Peer::new(true);
-        let here = linking(&peer);
-        here.links.link(&pairing()).await.unwrap();
-        let link_bearer = format!("Bearer {}", here.links.resolve(BOX).await.unwrap().token);
-        peer.sessions.lock().unwrap().push(Session {
-            token: "agent".to_owned(),
-            peer_link: false,
-            expires_at: i64::MAX,
-        });
-        let there = Arc::new(LinkedBox {
-            peer: peer.clone(),
-            enabled: Mutex::new(true),
-        });
-        let status_of = |authorization: Option<String>, origin: Option<&'static str>| {
-            let there = there.clone();
-            async move {
-                let request = LinkThreadRequest {
-                    path: PEER_LINK_THREAD_STREAM_ROUTE,
-                    query: "thread=thread%3Abox",
-                    origin,
-                    authorization: authorization.as_deref(),
-                };
-                handle(there, request, never()).await.unwrap().status
-            }
-        };
-        assert_eq!(status_of(None, None).await, 401);
-        // An outside agent's session reads through `/mcp`, never here.
-        assert_eq!(status_of(Some("Bearer agent".to_owned()), None).await, 403);
-        // A browser page never holds a link's token, so no page's request is served.
-        assert_eq!(
-            status_of(Some(link_bearer.clone()), Some("https://app.t3.codes")).await,
-            403
-        );
-        *there.enabled.lock().unwrap() = false;
-        assert_eq!(status_of(Some(link_bearer), None).await, 403);
-    }
-}
+#[path = "link_thread_http_tests.rs"]
+mod tests;

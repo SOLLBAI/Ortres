@@ -73,6 +73,54 @@ pub fn to_platform_error(method: &str, error: &io::Error, command: &str, args: &
     })
 }
 
+/// `handleErrnoException`'s tag for a failed `access`.
+fn access_tag(error: &io::Error) -> &'static str {
+    // libuv answers `ENOENT` for these: no such drive, name, path or folder.
+    #[cfg(windows)]
+    if matches!(error.raw_os_error(), Some(15 | 123 | 161 | 267)) {
+        return "NotFound";
+    }
+    #[cfg(unix)]
+    if error.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error()) {
+        return "BadResource";
+    }
+    match error.kind() {
+        io::ErrorKind::NotFound => "NotFound",
+        io::ErrorKind::PermissionDenied => "PermissionDenied",
+        io::ErrorKind::NotADirectory => "BadResource",
+        io::ErrorKind::ResourceBusy => "Busy",
+        _ => "Unknown",
+    }
+}
+
+/// `resolveWorkingDirectory`'s `fs.access(cwd)`, before anything is started: otherwise a deleted
+/// folder reads as a missing program.
+pub async fn check_working_directory(cwd: Option<&str>) -> Result<(), Value> {
+    let Some(cwd) = cwd else {
+        return Ok(());
+    };
+    let path = cwd.to_owned();
+    // A folder on a share that is gone can take long to answer.
+    let found = tokio::task::spawn_blocking(move || std::fs::metadata(path).map(drop))
+        .await
+        .unwrap_or_else(|error| Err(io::Error::other(error)));
+    found.map_err(|error| {
+        let tag = access_tag(&error);
+        json!({
+            "_tag": "PlatformError",
+            "reason": {
+                "_tag": tag,
+                "module": "FileSystem",
+                "method": "access",
+                "pathOrDescriptor": cwd,
+                "syscall": "access",
+                "cause": { "name": "Error", "message": error.to_string() },
+            },
+            "message": format!("{tag}: FileSystem.access ({cwd})"),
+        })
+    })
+}
+
 fn base_command(command: &str, args: &[String], shell: bool) -> Command {
     if !shell {
         let mut process = Command::new(command);
@@ -114,6 +162,7 @@ impl ChildProcessSpawner for NodeChildProcessSpawner {
     ) -> BoxFuture<'static, Result<Arc<dyn ChildProcessHandle>, Value>> {
         let options = *self;
         Box::pin(async move {
+            check_working_directory(cwd.as_deref()).await?;
             let mut process = base_command(&command, &args, shell);
             process
                 .stdin(options.stdin.stdio())
@@ -520,6 +569,65 @@ mod tests {
         let error = spawned.await.err().unwrap();
         assert_eq!(error["reason"]["_tag"], "NotFound");
         assert_eq!(error["reason"]["method"], "spawn");
+    }
+
+    async fn refused_in(cwd: &std::path::Path) -> Value {
+        // The program is missing too, so the error tells which of the two was looked at first.
+        let spawned = NodeChildProcessSpawner::default().spawn(
+            "ortres-no-such-command".to_owned(),
+            Vec::new(),
+            Some(cwd.to_str().unwrap().to_owned()),
+            None,
+            false,
+            false,
+            1_000,
+        );
+        spawned.await.err().unwrap()
+    }
+
+    #[tokio::test]
+    async fn names_a_deleted_folder_before_it_looks_for_the_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let there = refused_in(dir.path()).await;
+        assert_eq!(there["reason"]["module"], "ChildProcess");
+
+        let gone = dir.path().to_owned();
+        dir.close().unwrap();
+        let error = refused_in(&gone).await;
+        let gone = gone.to_str().unwrap();
+        let reason = &error["reason"];
+        assert_eq!(error["_tag"], "PlatformError");
+        assert_eq!(reason["_tag"], "NotFound");
+        assert_eq!(reason["module"], "FileSystem");
+        assert_eq!(reason["method"], "access");
+        assert_eq!(reason["pathOrDescriptor"], gone);
+        assert_eq!(reason["syscall"], "access");
+        assert_eq!(
+            error["message"],
+            format!("NotFound: FileSystem.access ({gone})")
+        );
+    }
+
+    /// `access` asks only whether something is there, as in Node.
+    #[tokio::test]
+    async fn leaves_a_file_as_the_folder_to_the_start_itself() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let error = refused_in(file.path()).await;
+        assert_eq!(error["reason"]["module"], "ChildProcess");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn names_a_folder_that_cannot_be_resolved_a_bad_resource() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, itself) = (dir.path().join("file"), dir.path().join("loop"));
+        std::fs::write(&file, "").unwrap();
+        std::os::unix::fs::symlink(&itself, &itself).unwrap();
+        for cwd in [file.join("below"), itself] {
+            let error = refused_in(&cwd).await;
+            assert_eq!(error["reason"]["_tag"], "BadResource");
+            assert_eq!(error["reason"]["module"], "FileSystem");
+        }
     }
 
     #[tokio::test]

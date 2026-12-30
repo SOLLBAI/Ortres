@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use futures::FutureExt as _;
 use futures::future::{BoxFuture, ready};
+use ortres_provider::provider_acp::server_adapter::acp_driver_services::AcpDriverServices;
 use ortres_provider::provider_acp::server_native_logging::NativeEventWrite;
 use ortres_provider::provider_acp_registry::server_acp_registry_runtime_coordinator::{
     AcpRegistryRuntimeCoordinator, make as make_runtime_coordinator,
@@ -30,7 +31,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
 use super::node_instances::MakeAdapter;
-use crate::acp_registry_host::{AcpRegistryHost, AcpRegistryHostInput};
+use crate::acp_registry_host::{AcpRegistryHost, AcpRegistryHostInput, MakeSessionRuntimes};
 use crate::acp_registry_routes::{ConnectPayload, watch_instance};
 use crate::node_calls::NodeCalls;
 use crate::provider::event_ndjson_logger::EventNdjsonLogger;
@@ -133,6 +134,7 @@ pub struct ThreadAgentsInput {
     /// The queue that the continuation worker takes from.
     pub continuation_requests: ProviderContinuationRequests,
     pub process: AcpProcessHost,
+    pub session_runtimes: Option<MakeSessionRuntimes>,
 }
 
 pub struct ThreadAgents {
@@ -178,6 +180,7 @@ impl ThreadAgents {
             native_events,
             self_invocation: input.host.self_invocation.into(),
             process: input.process,
+            session_runtimes: input.session_runtimes,
         });
         Arc::new(Self {
             host,
@@ -187,6 +190,11 @@ impl ThreadAgents {
             watched: Mutex::default(),
             tasks: Mutex::new(tasks),
         })
+    }
+
+    /// What the other ACP drivers make their adapters from.
+    pub fn driver_services(&self) -> &AcpDriverServices {
+        self.host.driver_services()
     }
 
     /// Node's native event log, for the other providers. `None` when it keeps none.

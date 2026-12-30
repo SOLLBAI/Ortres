@@ -537,8 +537,6 @@ impl ForgejoCli {
             "--include".to_owned(),
             "--host".to_owned(),
             repository.base_url_for_args(),
-            "--method".to_owned(),
-            method.unwrap_or("GET").to_owned(),
         ];
         if let Some(user) = &repository.user {
             args.push("--user".to_owned());
@@ -548,6 +546,8 @@ impl ForgejoCli {
             args.push("--repo".to_owned());
             args.push(repository.repository.clone());
         }
+        args.push("--method".to_owned());
+        args.push(method.unwrap_or("GET").to_owned());
         if body.is_some() {
             args.push("--input".to_owned());
             args.push("-".to_owned());

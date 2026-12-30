@@ -21,6 +21,7 @@ import { useQuietThreadShells } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { threadEnvironment } from "~/state/threads";
 import { vcsEnvironment } from "~/state/vcs";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { DEFAULT_INTERACTION_MODE } from "~/types";
@@ -384,6 +385,12 @@ export function useAgentsWorkspace(input: {
   // drops their agents, then wait for the thread shells that carry each worktree path.
   const threadShells = useQuietThreadShells();
   const threadShellsRef = useRef(threadShells);
+  const updateThreadMetadata = useStableCallback(
+    useOrchestrationCommand(threadEnvironment.updateMetadata, { reportFailure: false }),
+  );
+  const removeWorktree = useStableCallback(
+    useAtomCommand(vcsEnvironment.removeWorktree, { reportFailure: false }),
+  );
   const pendingPurgedWorktrees = useRef(new Map<string, PurgedMemberSession>());
   const purgedWorktreeGroups = useRef(new Map<string, WorkspaceGroup>());
   const flushPurgedMemberWorktrees = useCallback(() => {
@@ -418,7 +425,7 @@ export function useAgentsWorkspace(input: {
           if (delay === undefined) return false;
           await new Promise<void>((resolve) => setTimeout(resolve, delay));
         }
-        const removed = await removeWorktreeRef.current({
+        const removed = await removeWorktree({
           environmentId,
           input: { cwd: hookInput.workspaceRoot, path: target.path, force: false },
         });
@@ -429,7 +436,7 @@ export function useAgentsWorkspace(input: {
       targets,
       remove: attempt,
       onRemoved: async (target) => {
-        await updateThreadMetadataRef.current({
+        await updateThreadMetadata({
           environmentId,
           input: { threadId: target.threadId as never, worktreePath: null, branch: null },
         });
@@ -442,7 +449,13 @@ export function useAgentsWorkspace(input: {
         });
       },
     });
-  }, [hookInput.environmentId, hookInput.isGitRepo, hookInput.workspaceRoot]);
+  }, [
+    hookInput.environmentId,
+    hookInput.isGitRepo,
+    hookInput.workspaceRoot,
+    removeWorktree,
+    updateThreadMetadata,
+  ]);
   const capturePurgedMemberSessions = useCallback(
     (current: AgentsWorkspaceState, now: number) => {
       const sessions = purgedMemberSessions(current, now);
@@ -537,14 +550,8 @@ export function useAgentsWorkspace(input: {
     reportFailure: false,
   });
   const cancelQueuedRunRef = useRef(cancelQueuedRun);
-  const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
-    reportFailure: false,
-  });
-  const updateThreadMetadataRef = useRef(updateThreadMetadata);
   const createWorktree = useAtomCommand(vcsEnvironment.createWorktree, { reportFailure: false });
   const createWorktreeRef = useRef(createWorktree);
-  const removeWorktree = useAtomCommand(vcsEnvironment.removeWorktree, { reportFailure: false });
-  const removeWorktreeRef = useRef(removeWorktree);
   const createRef = useAtomCommand(vcsEnvironment.createRef, { reportFailure: false });
   const createRefRef = useRef(createRef);
   const readStatus = useAtomCommand(vcsEnvironment.refreshLocalStatusForPicker, {
@@ -573,11 +580,7 @@ export function useAgentsWorkspace(input: {
     deleteThreadRef.current = deleteThread;
     resumeThreadQueueRef.current = resumeThreadQueue;
     cancelQueuedRunRef.current = cancelQueuedRun;
-    // oxlint-disable-next-line react/immutability -- keeps the latest command for a stable callback
-    updateThreadMetadataRef.current = updateThreadMetadata;
     createWorktreeRef.current = createWorktree;
-    // oxlint-disable-next-line react/immutability -- keeps the latest command for a stable callback
-    removeWorktreeRef.current = removeWorktree;
     createRefRef.current = createRef;
     readStatusRef.current = readStatus;
   });
@@ -1585,7 +1588,7 @@ export function useAgentsWorkspace(input: {
           }
         | undefined;
       if (!firstTurn && reused !== null && reused !== "dirty") {
-        await updateThreadMetadataRef.current({
+        await updateThreadMetadata({
           environmentId: hookInput.environmentId as never,
           input: { threadId: threadId as never, worktreePath: reused.path, branch: reused.branch },
         });
@@ -1604,7 +1607,7 @@ export function useAgentsWorkspace(input: {
         });
         const bound =
           created._tag === "Success"
-            ? await updateThreadMetadataRef.current({
+            ? await updateThreadMetadata({
                 environmentId: hookInput.environmentId as never,
                 input: {
                   threadId: threadId as never,
@@ -1633,7 +1636,7 @@ export function useAgentsWorkspace(input: {
       if (placesMember && !ownWorktree && !inProjectFolder && sessionPath !== null) {
         const status = await readStatusRef.current({ environmentId, input: { cwd: sessionPath } });
         if (status._tag === "Success" && !status.value.isRepo) {
-          const moved = await updateThreadMetadataRef.current({
+          const moved = await updateThreadMetadata({
             environmentId,
             input: { threadId: threadId as never, worktreePath: null, branch: null },
           });
@@ -1857,6 +1860,7 @@ export function useAgentsWorkspace(input: {
       markWorktreeRemoved,
       saveNow,
       startBranchInKeptWorktree,
+      updateThreadMetadata,
     ],
   );
 

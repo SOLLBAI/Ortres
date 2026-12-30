@@ -165,7 +165,7 @@ fn outcome(mut answer: Value) -> Result<Value, Value> {
     }
 }
 
-/// Reads GitHub here, and everything else through Node.
+/// Reads here what the registry holds a provider for, and everything else through Node.
 struct PullRequests(Arc<PullRequestLive>);
 
 impl PullRequests {
@@ -174,7 +174,7 @@ impl PullRequests {
         self.0.services.require_settings().ok()?;
         let service = &self.0.rpc.pull_requests;
         let project = service.require_project(input).await.ok()?;
-        (project.kind == "github").then(|| live_listings::reference_in(&project, &input["number"]))
+        Some(live_listings::reference_in(&project, &input["number"]))
     }
 
     /// Node verifies `expectedAccountId` before each of these.
@@ -358,6 +358,25 @@ impl ReviewGuides {
         }
     }
 
+    /// Decides whose the guides of this run are.
+    pub async fn owned(&self) -> Result<(), Failure> {
+        self.tables.ensure_owned(Caller::Node).await
+    }
+
+    /// The service as a tool calls it: for no expected account. After [`Self::owned`].
+    pub async fn for_tool(&self, method: &str, input: &Value) -> Read<Value> {
+        if let Some(reference) = self.pull_requests.held(input).await {
+            let caught_up = self.pull_requests.0.catch_up(&reference).await;
+            caught_up.map_err(|_| {
+                operation_error(
+                    "reviewGuide",
+                    "The pull request could not be read. Try again.",
+                )
+            })?;
+        }
+        self.run(method, input).await
+    }
+
     async fn run(&self, method: &str, input: &Value) -> Read<Value> {
         if method == GENERATE {
             Box::pin(self.service.generate(input)).await
@@ -408,6 +427,11 @@ impl ReviewGuidesHost {
         Self {
             settled: OnceLock::new(),
         }
+    }
+
+    /// For the MCP tools; `None` while the guides are Node's.
+    pub fn for_tools(&self) -> Option<Arc<ReviewGuides>> {
+        self.settled.get().cloned().flatten()
     }
 
     /// Once a run and before the first client.

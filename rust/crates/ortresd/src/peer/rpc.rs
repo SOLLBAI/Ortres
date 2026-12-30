@@ -31,7 +31,9 @@ use super::peer_links::{
     self, ExplainFailure, PeerLinkCreateInput, PeerLinkStatus, PeerLinksDependencies,
     PeerLinksService, SelfEnvironment, StoredPeerLink, peer_http_client,
 };
-use super::peer_mcp_client::{PeerLinkError, PeerLinkErrorReason, PeerLinks, tokio_sleep};
+use super::peer_mcp_client::{
+    self, PeerHttp, PeerLinkError, PeerLinkErrorReason, PeerLinks, PeerMcpClient, tokio_sleep,
+};
 use super::peer_thread_relay::{self, PeerLinkThreadInput, PeerReadFailure, PeerThreadRelay};
 use crate::auth::environment_auth::mcp_client_scopes;
 use crate::auth::pairing_grant_store::AuthMcpClientAccess;
@@ -244,6 +246,7 @@ pub struct PeerRpc {
     requests: Arc<PeerLinkRequests>,
     relay: PeerThreadRelay,
     pairing: PeerClientPairing,
+    http_client: Arc<dyn PeerHttp>,
     node: Arc<NodeCalls>,
 }
 
@@ -276,11 +279,12 @@ impl PeerRpc {
             pairing: PeerClientPairing {
                 links: peer_links,
                 client_of: parts.client_of,
-                http_client,
+                http_client: Arc::clone(&http_client),
                 now,
                 sleep,
             },
             links,
+            http_client,
             node: parts.node,
         }
     }
@@ -480,6 +484,12 @@ fn enabled(
     })
 }
 
+/// What the answer to `peerLinkProbeFailure` says. `None` for null.
+pub fn explanation(failure: &Value) -> Option<PeerLinkError> {
+    let reason = PeerLinkErrorReason::parse(failure["reason"].as_str()?)?;
+    Some(PeerLinkError::new(reason, failure["message"].as_str()?))
+}
+
 /// A certificate or connection failure is worded with the code Node's network stack gives it.
 fn explained_by(node: &Arc<NodeCalls>) -> ExplainFailure {
     let node = node.clone();
@@ -487,9 +497,7 @@ fn explained_by(node: &Arc<NodeCalls>) -> ExplainFailure {
         let node = node.clone();
         async move {
             let failure = node.call("peerLinkProbeFailure", json!({ "origin": origin }), EXPLAIN);
-            let failure = failure.await.ok()?;
-            let reason = PeerLinkErrorReason::parse(failure["reason"].as_str()?)?;
-            Some(PeerLinkError::new(reason, failure["message"].as_str()?))
+            explanation(&failure.await.ok()?)
         }
         .boxed()
     })
@@ -554,9 +562,9 @@ async fn start(
     })))
 }
 
-/// Takes the links over from Node, which asks once per start. Fails with `OrtresdDefer`, and Node
-/// keeps them, when the database is not this build's.
-async fn activate(
+/// Takes the links over from Node, which asks once per start; `without_node` does where there is no
+/// Node. Fails with `OrtresdDefer`, and Node keeps them, when the database is not this build's.
+pub async fn activate(
     tables: &OwnedTables,
     node: &Arc<NodeCalls>,
     payload: &Value,
@@ -570,6 +578,21 @@ fn owner() -> Result<Arc<PeerRpc>, Failure> {
         .get()
         .cloned()
         .ok_or_else(|| hand_back_because(HandBack::Db))
+}
+
+/// The owner's services for this process's own callers. `None` until Node handed the links over.
+pub fn owned() -> Option<(Arc<PeerLinksService>, Arc<PeerLinkRequests>)> {
+    let owner = OWNER.get()?;
+    Some((Arc::clone(&owner.links), Arc::clone(&owner.requests)))
+}
+
+/// The owner's links, and what calls the tools of the environments behind them.
+pub fn peers() -> Option<(Arc<dyn PeerLinks>, PeerMcpClient)> {
+    let owner = OWNER.get()?;
+    let links = Arc::clone(&owner.links) as Arc<dyn PeerLinks>;
+    let http_client = Arc::clone(&owner.http_client);
+    let peers = peer_mcp_client::make(Arc::clone(&links), http_client, tokio_sleep());
+    Some((links, peers))
 }
 
 async fn answer_client(

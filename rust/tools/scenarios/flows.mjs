@@ -11,6 +11,7 @@ import {
   TERMINAL_RUN_STATUSES,
   unwrapExit,
 } from "./harness.mjs";
+import { nodeBin } from "./node-reference.mjs";
 
 let flowCounter = 0;
 
@@ -318,6 +319,11 @@ export const flows = [
 
       const afterFirst = await getProjection(context.client, ids.threadId);
       record("thread.afterFirstTurn", summarizeProjection(afterFirst));
+      if (firstRun.status !== "completed") {
+        const items = afterFirst.turnItems.map((row) => row.item ?? row);
+        const failures = items.filter(({ type }) => type === "error");
+        throw new Error(`The first turn is ${firstRun.status}: ${JSON.stringify(failures)}`);
+      }
 
       const dispatched = unwrapExit(
         await context.client.request("orchestration.dispatchCommand", {
@@ -645,7 +651,7 @@ export const flows = [
         canGoForward: false,
       });
       record("preview.list", named((await call("list", { threadId })).sessions));
-      // Spaces around the id: ortresd leaves this to Node, which must see the same sessions.
+      // Spaces around the id, which the contract trims.
       record(
         "preview.listByNode",
         named((await call("list", { threadId: ` ${threadId} ` })).sessions),
@@ -722,11 +728,16 @@ export const flows = [
       // The first question makes Node create its identity, so ortresd leaves that one to Node.
       await ask();
       const { lastEventLoopStall: _, providers, ...config } = await ask();
+      const { serverBrowser, ...capabilities } = config.environment.capabilities;
+      if ((serverBrowser === true) !== (backend.backend !== "without-node")) {
+        throw new Error(`The server says serverBrowser: ${serverBrowser}`);
+      }
       const { sessionCookieName, ...auth } = config.auth;
       const { identityPublicKey, identityPublicKeyFingerprint, ...security } =
         config.transportSecurity;
       record(method, {
         ...config,
+        environment: { ...config.environment, capabilities },
         auth: { ...auth, sessionCookieName: typeof sessionCookieName },
         transportSecurity: {
           ...security,
@@ -748,6 +759,7 @@ export const flows = [
   },
   {
     name: "linked-environments",
+    threads: true,
     async run({ client, repoRoot, startPeer }, record) {
       const call = (method, payload) => client.request(`peerLinks.${method}`, payload);
       const ok = async (method, payload) =>
@@ -762,6 +774,14 @@ export const flows = [
           "server.updateSettings",
         );
       const linkTo = (url, pairingCode) => ({ url, pairingCode, access: "read-only" });
+      const pair = (server) => {
+        const issued = NodeChildProcess.execFileSync(
+          process.execPath,
+          [nodeBin, "auth", "pairing", "create", "--base-dir", server.home, "--json"],
+          { cwd: repoRoot, env: sanitizedEnv(), encoding: "utf8", timeout: 60_000 },
+        );
+        return JSON.parse(issued).credential;
+      };
 
       // Node may answer this one, after which ortresd owns the links and answers the rest.
       record("peerLinks.empty", await ok("list", {}));
@@ -777,20 +797,7 @@ export const flows = [
       const peer = await startPeer();
       try {
         await enable(peer.client, true);
-        const issued = NodeChildProcess.execFileSync(
-          process.execPath,
-          [
-            "apps/server/src/bin.ts",
-            "auth",
-            "pairing",
-            "create",
-            "--base-dir",
-            peer.home,
-            "--json",
-          ],
-          { cwd: repoRoot, env: sanitizedEnv(), encoding: "utf8", timeout: 60_000 },
-        );
-        const link = await ok("link", linkTo(peer.origin, JSON.parse(issued).credential));
+        const link = await ok("link", linkTo(peer.origin, pair(peer)));
         // The label is this machine's name, and the port is a new one each run.
         const named = (value) => ({
           ...value,
@@ -806,6 +813,10 @@ export const flows = [
         await peer.stop();
         await enable(client, false);
       }
+
+      // Read here, as its own imports need this file.
+      const { linkedTools } = await import("./linked-tools-flow.mjs");
+      await linkedTools({ startPeer, repoRoot, pair, enable }, record);
     },
   },
   {
@@ -877,6 +888,52 @@ export const flows = [
         }
       }
       subscription.interrupt();
+    },
+  },
+  {
+    name: "refresh-providers",
+    async run({ client, backend }, record) {
+      const call = async (method, payload) =>
+        unwrapExit(await client.request(method, payload), method);
+      // Node makes its identity on the first question, and the first probes end here.
+      await call("server.getConfig", {});
+      const refreshed = await call("server.refreshProviders", {});
+      record(
+        "server.refreshProviders",
+        refreshed.providers.map(({ instanceId, enabled }) => ({ instanceId, enabled })),
+      );
+      record(
+        "server.refreshProviders.omitted",
+        await call("server.refreshProviders", { instanceId: "codex", omitProviders: true }),
+      );
+      const [forCwd] = (
+        await call("server.refreshProviders", {
+          instanceId: "codex",
+          cwd: backend.home,
+          workspaceSnapshotsOnDemand: true,
+          providerCatalogsOnDemand: true,
+          machineCatalog: true,
+          usageLimitsCommand: true,
+        })
+      ).providers;
+      record("server.refreshProviders.cwd", {
+        instanceId: forCwd.instanceId,
+        lists: [forCwd.models, forCwd.slashCommands, forCwd.skills],
+        digest: forCwd.catalogDigest,
+        snapshots: forCwd.workspaceSnapshots.map(({ slashCommands, skills }) => ({
+          slashCommands,
+          skills,
+        })),
+      });
+
+      if (backend.backend !== "ortresd") return;
+      const log = NodePath.join(backend.home, "userdata", "logs", "ortresd-rpc.ndjson");
+      const left = NodeFS.readFileSync(log, "utf8")
+        .split("\n")
+        .filter((line) => line.includes('"m":"server.refreshProviders"'))
+        .map((line) => JSON.parse(line))
+        .filter(({ o }) => o === "handed_back" || o === "forwarded");
+      if (left.length > 0) throw new Error(`ortresd left work to Node: ${JSON.stringify(left)}`);
     },
   },
   {

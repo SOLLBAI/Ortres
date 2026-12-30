@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
 use tokio::sync::broadcast;
 
@@ -99,6 +99,12 @@ pub fn make() -> PreviewAgentActivity {
             changes,
         }),
     }
+}
+
+/// The turns of this process's agents.
+pub fn shared() -> PreviewAgentActivity {
+    static SHARED: LazyLock<PreviewAgentActivity> = LazyLock::new(make);
+    SHARED.clone()
 }
 
 /// The `layer` value: an activity service with its own change channel.

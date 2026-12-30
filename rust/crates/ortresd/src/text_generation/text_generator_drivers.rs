@@ -132,7 +132,7 @@ pub async fn send_json<T: DeserializeOwned>(
     label: &str,
     request: reqwest::RequestBuilder,
 ) -> Result<T, TextGeneratorRequestError> {
-    let response = match request.send().await {
+    let response = match crate::fetch_client::send(request).await {
         Ok(response) => response,
         Err(cause) => return Err(reach_error(label, Some(Value::String(cause.to_string())))),
     };

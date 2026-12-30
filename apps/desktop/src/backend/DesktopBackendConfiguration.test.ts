@@ -27,7 +27,6 @@ import * as DesktopServerExposure from "./DesktopServerExposure.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
-import * as DesktopWslServerTree from "../wsl/DesktopWslServerTree.ts";
 
 const layerShellEnvironment = (prepared = true) =>
   Layer.succeed(DesktopShellEnvironment.DesktopShellEnvironment, {
@@ -122,39 +121,16 @@ const withHarness = <A, E, R>(
           Layer.provideMerge(layerServerExposure),
           Layer.provideMerge(DesktopAppSettings.layerTest()),
           Layer.provideMerge(DesktopWslEnvironment.layerTest()),
-          Layer.provideMerge(DesktopWslServerTree.layerTest()),
           Layer.provideMerge(layerEnvironment(baseDir)),
         ),
       ),
     );
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
-interface PackagedWslHarnessContext {
-  readonly baseDir: string;
-  readonly archivePath: string;
-  readonly hashPath: string;
-  readonly archiveHash: string;
-  readonly mountedAppRoot: string;
-  readonly mountedEntryPath: string;
-}
-
 const withPackagedWslHarness = <A, E, R>(
-  input: {
-    readonly archiveHash: string;
-    readonly wsl: (
-      context: PackagedWslHarnessContext,
-    ) => DesktopWslEnvironment.DesktopWslEnvironmentTestStub;
-    readonly forbidFallback?: string;
-    readonly cleanupLegacy?: Effect.Effect<void>;
-    readonly forbidCleanup?: string;
-  },
-  effect: (
-    context: PackagedWslHarnessContext,
-  ) => Effect.Effect<
-    A,
-    E,
-    R | FileSystem.FileSystem | Path.Path | DesktopBackendConfiguration.DesktopBackendConfiguration
-  >,
+  wsl: DesktopWslEnvironment.DesktopWslEnvironmentTestStub,
+  effect: (binaryPath: string) => Effect.Effect<A, E, R>,
+  options?: { readonly devServerUrl?: string },
 ) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -162,55 +138,30 @@ const withPackagedWslHarness = <A, E, R>(
     const baseDir = yield* fileSystem.makeTempDirectoryScoped({
       prefix: "t3-desktop-backend-config-test-",
     });
-    const archivePath = path.join(baseDir, "wsl-runtime.tar.gz");
-    const hashPath = `${archivePath}.sha256`;
-    const mountedAppRoot = "/mnt/c/app.asar.unpacked";
-    const mountedEntryPath = path.join(baseDir, "app.asar.unpacked/apps/server/dist/bin.mjs");
-    yield* fileSystem.makeDirectory(path.dirname(mountedEntryPath), { recursive: true });
-    yield* fileSystem.writeFileString(mountedEntryPath, "");
-    yield* fileSystem.writeFileString(archivePath, "archive");
-    yield* fileSystem.writeFileString(hashPath, `${input.archiveHash}\n`);
+    const binaryPath = path.join(baseDir, "ortresd", "linux-x64", "ortresd");
+    yield* fileSystem.makeDirectory(path.dirname(binaryPath), { recursive: true });
+    yield* fileSystem.writeFileString(binaryPath, "first");
 
-    const context = {
-      baseDir,
-      archivePath,
-      hashPath,
-      archiveHash: input.archiveHash,
-      mountedAppRoot,
-      mountedEntryPath,
-    } satisfies PackagedWslHarnessContext;
-    const layerServerTree = input.forbidFallback
-      ? Layer.succeed(
-          DesktopWslServerTree.DesktopWslServerTree,
-          DesktopWslServerTree.DesktopWslServerTree.of({
-            ensure: Effect.die(input.forbidFallback),
-            cleanupLegacy: input.forbidCleanup
-              ? Effect.die(input.forbidCleanup)
-              : (input.cleanupLegacy ?? Effect.void),
-          }),
-        )
-      : DesktopWslServerTree.layerTest({
-          result: { ok: true, root: path.join(baseDir, "app.asar.unpacked") },
-          cleanupLegacy: input.cleanupLegacy ?? Effect.void,
-        });
-
-    return yield* effect(context).pipe(
+    return yield* effect(binaryPath).pipe(
       Effect.provide(
         layerBackendConfiguration().pipe(
           Layer.provideMerge(layerServerExposure),
           Layer.provideMerge(DesktopAppSettings.layerTest()),
-          Layer.provideMerge(layerServerTree),
           Layer.provideMerge(
             DesktopWslEnvironment.layerTest({
               isAvailable: true,
               distros: [{ name: "Ubuntu", isDefault: true, version: 2 }],
-              windowsToWslPath: () => Option.some(mountedAppRoot),
+              prepareRuntime: (_distro, binary) => ({
+                ok: true,
+                linuxAppRoot: `/runtime/${binary.runtimeId}`,
+              }),
               getDistroIp: () => Option.some("172.27.0.99"),
-              ...input.wsl(context),
+              ...wsl,
             }),
           ),
           Layer.provideMerge(
             layerEnvironment(baseDir, {
+              ...options,
               appPath: baseDir,
               platform: "win32",
               resourcesPath: baseDir,
@@ -231,17 +182,24 @@ describe("DesktopBackendConfiguration", () => {
         const first = yield* configuration.resolvePrimary;
         const second = yield* configuration.resolvePrimary;
 
-        assert.equal(first.executablePath, process.execPath);
-        assert.deepEqual(first.args.slice(0, 3), [
-          "--require",
-          environment.compileCachePath,
-          environment.backendEntryPath,
+        const path = yield* Path.Path;
+        const binaryPath = path.join("/missing/resources", "ortresd", "ortresd");
+        assert.equal(first.executablePath, binaryPath);
+        assert.deepEqual(first.args, [
+          "--without-node",
+          "--bootstrap-fd",
+          "3",
+          "--static-dir",
+          path.join("/missing/resources", "ortresd", "web"),
         ]);
-        assert.equal(first.entryPath, environment.backendEntryPath);
+        assert.equal(first.entryPath, binaryPath);
+        assert.include(first.missingEntryReason ?? "", "Reinstall Ortres");
         assert.equal(first.cwd, environment.backendCwd);
         assert.equal(first.captureOutput, true);
-        assert.equal(first.env.ELECTRON_RUN_AS_NODE, "1");
+        assert.isTrue("VITE_DEV_SERVER_URL" in first.env);
+        assert.isUndefined(first.env.VITE_DEV_SERVER_URL);
         assert.equal(first.env.ORTRES_DESKTOP_SHELL_DISCOVERY_PENDING, "1");
+        assert.equal(first.env.ORTRES_FALLBACK_NODE_PATH, "/Applications/Ortres");
         assert.isUndefined(first.env.ORTRES_PORT);
         assert.isUndefined(first.env.ORTRES_MODE);
         assert.isUndefined(first.env.ORTRES_DESKTOP_LAN_HOST);
@@ -269,179 +227,94 @@ describe("DesktopBackendConfiguration", () => {
           yield* configuration.currentBootstrapToken,
           first.bootstrap.desktopBootstrapToken,
         );
-      }),
+      }).pipe(Effect.provideService(HostProcess.ExecutablePath, "/Applications/Ortres")),
     ),
   );
 
-  it.effect("resolvePrimary starts from server.asar without materializing the WSL tree", () =>
+  it.effect("a development build says how to get an ortresd, or takes one from the env", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-desktop-backend-config-test-",
       });
-      const resourcesPath = path.join(baseDir, "resources");
-
-      const config = yield* Effect.gen(function* () {
-        const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
-        return yield* configuration.resolvePrimary;
-      }).pipe(
-        Effect.provide(
-          layerBackendConfiguration().pipe(
-            Layer.provideMerge(layerServerExposure),
-            Layer.provideMerge(DesktopAppSettings.layerTest()),
-            Layer.provideMerge(DesktopWslEnvironment.layerTest()),
-            Layer.provideMerge(
-              Layer.succeed(
-                DesktopWslServerTree.DesktopWslServerTree,
-                DesktopWslServerTree.DesktopWslServerTree.of({
-                  ensure: Effect.die("Windows primary must not extract the WSL server tree"),
-                  cleanupLegacy: Effect.die("Windows primary must not clean the WSL server tree"),
-                }),
-              ),
-            ),
-            Layer.provideMerge(
-              layerEnvironment(baseDir, {
-                appPath: `${resourcesPath}/app.asar`,
-                platform: "win32",
-                resourcesPath,
-              }),
+      const resolve = (env: NodeJS.ProcessEnv) =>
+        Effect.gen(function* () {
+          const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+          return yield* configuration.resolvePrimary;
+        }).pipe(
+          Effect.provideService(HostProcess.Environment, env),
+          Effect.provide(
+            layerBackendConfiguration().pipe(
+              Layer.provideMerge(layerServerExposure),
+              Layer.provideMerge(DesktopAppSettings.layerTest()),
+              Layer.provideMerge(DesktopWslEnvironment.layerTest()),
+              Layer.provideMerge(layerEnvironment(baseDir, { isPackaged: false })),
             ),
           ),
-        ),
-      );
+        );
 
-      assert.equal(
-        config.entryPath,
-        path.join(resourcesPath, "server.asar/apps/server/dist/bin.mjs"),
-      );
-      assert.equal(config.env.ELECTRON_RUN_AS_NODE, "1");
+      const built = yield* resolve({});
+      assert.match(built.entryPath, /rust[\\/]target[\\/]debug[\\/]ortresd$/);
+      assert.include(built.missingEntryReason ?? "", "cargo build -p ortresd");
+      const given = yield* resolve({ ORTRES_ORTRESD_PATH: "/given/ortresd" });
+      assert.equal(given.executablePath, "/given/ortresd");
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
-  it.effect("resolveWsl pins a default-tracking run to the concrete default distro", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-desktop-backend-config-test-",
-      });
-      const entryPath = path.join(baseDir, "apps/server/dist/bin.mjs");
-      yield* fileSystem.makeDirectory(path.dirname(entryPath), { recursive: true });
-      yield* fileSystem.writeFileString(entryPath, "");
-
-      const observedDistros: Array<string | null> = [];
-      const config = yield* Effect.gen(function* () {
-        const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
-        return yield* configuration.resolveWsl({ port: 5000, distro: null });
-      }).pipe(
-        Effect.provide(
-          layerBackendConfiguration().pipe(
-            Layer.provideMerge(layerServerExposure),
-            Layer.provideMerge(DesktopAppSettings.layerTest()),
-            Layer.provideMerge(DesktopWslServerTree.layerTest()),
-            Layer.provideMerge(
-              DesktopWslEnvironment.layerTest({
-                isAvailable: true,
-                distros: [
-                  { name: "Debian", isDefault: false, version: 2 },
-                  { name: "Ubuntu", isDefault: true, version: 2 },
-                ],
-                windowsToWslPath: (distro) => {
-                  observedDistros.push(distro);
-                  return Option.some("/repo");
-                },
-                ensureNodePty: (distro) => {
-                  observedDistros.push(distro);
-                  return {
-                    ok: true,
-                    nodePath: "/usr/bin/node",
-                    resolvedPath: "/usr/bin:/bin",
-                    t3Home: null,
-                  };
-                },
-                getDistroIp: (distro) => {
-                  observedDistros.push(distro);
-                  return Option.some("172.27.0.99");
-                },
-              }),
-            ),
-            Layer.provideMerge(
-              layerEnvironment(baseDir, {
-                appPath: baseDir,
-                platform: "win32",
-                resourcesPath: baseDir,
-              }),
-            ),
-          ),
-        ),
-      );
-
-      assert.equal(config.runningDistro, "Ubuntu");
-      assert.deepEqual(config.args.slice(0, 5), ["-d", "Ubuntu", "--cd", "~", "--exec"]);
-      assert.deepEqual(observedDistros, ["Ubuntu", "Ubuntu", "Ubuntu"]);
-      assert.isTrue(Option.isNone(config.preflightFailure));
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  );
-
-  it.effect("resolveWsl launches a packaged backend from the WSL-local runtime cache", () => {
-    const observedArchives: Array<{
-      windowsArchivePath: string;
-      runtimeId: string;
-      sha256: string;
-      t3Home: string | null;
-    }> = [];
-    let probeCount = 0;
-    let legacyCleanupCount = 0;
-    const t3Home = "/home/test/.config/t3";
-    const linuxAppRoot = `${t3Home}/wsl-runtime/1.2.3-x64`;
-    const resolvedPath = "/home/test/.local/bin:/usr/bin:/bin";
-
+  it.effect("resolveWsl pins a default-tracking run to the concrete default distro", () => {
+    const observedDistros: Array<string | null> = [];
     return withPackagedWslHarness(
       {
-        archiveHash: "a".repeat(64),
-        forbidFallback: "A valid WSL archive must not extract the Windows fallback",
-        cleanupLegacy: Effect.sync(() => {
-          legacyCleanupCount += 1;
-        }),
-        wsl: () => ({
-          prepareRuntime: (_distro, archive, archiveT3Home) => {
-            observedArchives.push({
-              windowsArchivePath: archive.windowsPath,
-              runtimeId: archive.runtimeId,
-              sha256: archive.sha256,
-              t3Home: archiveT3Home,
-            });
-            return { ok: true, linuxAppRoot };
-          },
-          probeRuntime: () => {
-            probeCount += 1;
-            return { ok: true, resolvedPath, t3Home };
-          },
-          ensureNodePty: () => {
-            throw new Error("the staged runtime must not probe for node-pty");
-          },
-        }),
+        distros: [
+          { name: "Debian", isDefault: false, version: 2 },
+          { name: "Ubuntu", isDefault: true, version: 2 },
+        ],
+        windowsToWslPath: (distro) => {
+          observedDistros.push(distro);
+          return Option.some("/repo");
+        },
+        prepareRuntime: (distro) => {
+          observedDistros.push(distro);
+          return { ok: true, linuxAppRoot: "/runtime" };
+        },
+        getDistroIp: (distro) => {
+          observedDistros.push(distro);
+          return Option.some("172.27.0.99");
+        },
       },
-      ({ archiveHash, archivePath, baseDir }) =>
+      () =>
         Effect.gen(function* () {
-          const path = yield* Path.Path;
+          const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+          const config = yield* configuration.resolveWsl({ port: 5000, distro: null });
+          assert.equal(config.runningDistro, "Ubuntu");
+          assert.deepEqual(config.args.slice(0, 5), ["-d", "Ubuntu", "--cd", "~", "--exec"]);
+          assert.deepEqual(observedDistros, ["Ubuntu", "Ubuntu", "Ubuntu"]);
+          assert.isTrue(Option.isNone(config.preflightFailure));
+        }),
+    );
+  });
+
+  it.effect("resolveWsl runs ortresd from the cache in the distro, without a shell", () => {
+    const t3Home = "/home/test/.config/t3 home";
+    const resolvedPath = "/home/test user/bin:/opt/test's tools/bin:/usr/bin:/bin";
+    return withPackagedWslHarness(
+      {
+        probeRuntime: () => ({ ok: true, resolvedPath, t3Home, defaultHome: "/home/test/.ortres" }),
+        windowsToWslPath: () => Option.some("/mnt/c/Ortres/web"),
+      },
+      (binaryPath) =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
           const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
           const config = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
 
-          assert.deepEqual(observedArchives, [
-            {
-              windowsArchivePath: archivePath,
-              runtimeId: `sha256-${archiveHash}`,
-              sha256: archiveHash,
-              t3Home,
-            },
-          ]);
-          assert.equal(probeCount, 1);
-          assert.equal(
-            config.entryPath,
-            path.join(baseDir, "server.asar/apps/server/dist/bin.mjs"),
-          );
+          // sha256 of "first"
+          const runtimeId =
+            "sha256-a7937b64b8caa58f03721bb6bacf5c78cb235febe0e70b1b84cd99541461a08e";
+          assert.equal(config.wslRuntimeId, runtimeId);
+          assert.equal(config.wslT3Home, t3Home);
+          assert.equal(config.entryPath, binaryPath);
+          assert.equal(config.bootstrapDelivery, "stdin");
           assert.deepEqual(config.args, [
             "-d",
             "Ubuntu",
@@ -452,236 +325,60 @@ describe("DesktopBackendConfiguration", () => {
             `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${resolvedPath}`,
             `ORTRES_HOME=${t3Home}`,
             `T3CODE_HOME=${t3Home}`,
-            `${linuxAppRoot}/t3`,
+            `/runtime/${runtimeId}/t3`,
+            "--without-node",
             "--bootstrap-fd",
             "0",
+            "--static-dir",
+            "/mnt/c/Ortres/web",
           ]);
-          assert.notInclude(config.args, "/usr/bin/node");
-          assert.equal(config.wslRuntimeId, `sha256-${archiveHash}`);
-          assert.equal(config.wslT3Home, t3Home);
-          assert.equal(legacyCleanupCount, 1);
           assert.isTrue(Option.isNone(config.preflightFailure));
+
+          yield* fileSystem.writeFileString(binaryPath, "second");
+          const updated = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
+          assert.notEqual(updated.wslRuntimeId, runtimeId);
         }),
     );
   });
 
-  it.effect("resolveWsl changes the cache id when the packaged archive changes", () => {
-    const firstHash = "a".repeat(64);
-    const secondHash = "b".repeat(64);
-    const observedRuntimeIds: string[] = [];
-    return withPackagedWslHarness(
-      {
-        archiveHash: firstHash,
-        wsl: () => ({
-          prepareRuntime: (_distro, archive) => {
-            observedRuntimeIds.push(archive.runtimeId);
-            return { ok: true, linuxAppRoot: `/runtime/${archive.runtimeId}` };
-          },
-          ensureNodePty: () => ({
-            ok: true,
-            nodePath: "/usr/bin/node",
-            resolvedPath: "/usr/bin:/bin",
-            t3Home: null,
-          }),
-        }),
-      },
-      ({ hashPath, mountedAppRoot }) =>
-        Effect.gen(function* () {
-          const fileSystem = yield* FileSystem.FileSystem;
-          const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
-          const first = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
-          yield* fileSystem.writeFileString(hashPath, secondHash);
-          const second = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
-          yield* fileSystem.writeFileString(hashPath, "not-a-sha256");
-          const invalidIdentity = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
-
-          assert.deepEqual(observedRuntimeIds, [`sha256-${firstHash}`, `sha256-${secondHash}`]);
-          assert.equal(first.wslRuntimeId, observedRuntimeIds[0]);
-          assert.include(first.args, `/runtime/sha256-${firstHash}/t3`);
-          assert.equal(second.wslRuntimeId, observedRuntimeIds[1]);
-          assert.include(second.args, `/runtime/sha256-${secondHash}/t3`);
-          assert.isUndefined(invalidIdentity.wslRuntimeId);
-          assert.include(invalidIdentity.args, "/usr/bin/node");
-          assert.include(invalidIdentity.args, `${mountedAppRoot}/apps/server/dist/bin.mjs`);
-        }),
-    );
-  });
-
-  it.effect("resolveWsl falls back to the mounted runtime when archive staging fails", () => {
-    const observedNodePtyRoots: string[] = [];
-    return withPackagedWslHarness(
-      {
-        archiveHash: "b".repeat(64),
-        wsl: () => ({
-          prepareRuntime: () => ({ ok: false, reason: "archive is corrupt" }),
-          ensureNodePty: (_distro, root) => {
-            observedNodePtyRoots.push(root);
-            return {
-              ok: true,
-              nodePath: "/usr/bin/node",
-              resolvedPath: "/usr/bin:/bin",
-              t3Home: null,
-            };
-          },
-        }),
-      },
-      ({ mountedAppRoot, mountedEntryPath }) =>
-        Effect.gen(function* () {
-          const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
-          const config = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
-
-          assert.deepEqual(observedNodePtyRoots, [mountedAppRoot]);
-          assert.equal(config.entryPath, mountedEntryPath);
-          assert.include(config.args, "/usr/bin/node");
-          assert.include(config.args, `${mountedAppRoot}/apps/server/dist/bin.mjs`);
-          assert.isUndefined(config.wslRuntimeId);
-          assert.isTrue(Option.isNone(config.preflightFailure));
-        }),
-    );
-  });
-
-  it.effect("resolveWsl does not stage a runtime when the login-shell probe fails", () => {
-    const archiveHash = "c".repeat(64);
-    const stagedAppRoot = `/home/test/.t3/wsl-runtime/sha256-${archiveHash}`;
-    let probeCount = 0;
-    const observedNodePtyRoots: string[] = [];
-    return withPackagedWslHarness(
-      {
-        archiveHash,
-        wsl: () => ({
-          prepareRuntime: () => {
-            throw new Error("a failed probe must not stage the runtime");
-          },
-          probeRuntime: () => {
-            probeCount += 1;
-            return { ok: false, reason: "WSL login-shell PATH could not be resolved" };
-          },
-          ensureNodePty: (_distro, root) => {
-            observedNodePtyRoots.push(root);
-            return {
-              ok: true,
-              nodePath: "/usr/bin/node",
-              resolvedPath: "/usr/bin:/bin",
-              t3Home: null,
-            };
-          },
-        }),
-      },
-      ({ mountedAppRoot, mountedEntryPath }) =>
-        Effect.gen(function* () {
-          const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
-          const config = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
-
-          assert.equal(probeCount, 1);
-          assert.deepEqual(observedNodePtyRoots, [mountedAppRoot]);
-          assert.include(config.args, "/usr/bin/node");
-          assert.include(config.args, `${mountedAppRoot}/apps/server/dist/bin.mjs`);
-          assert.notInclude(config.args, `${stagedAppRoot}/t3`);
-          assert.equal(config.entryPath, mountedEntryPath);
-          assert.isUndefined(config.wslRuntimeId);
-          assert.isTrue(Option.isNone(config.preflightFailure));
-        }),
-    );
-  });
-
-  it.effect("resolveWsl keeps WSL retryable when the mounted fallback fails transiently", () => {
-    const stagedAppRoot = "/home/test/.t3/wsl-runtime/cache";
-    return withPackagedWslHarness(
-      {
-        archiveHash: "f".repeat(64),
-        wsl: () => ({
-          prepareRuntime: () => ({ ok: true, linuxAppRoot: stagedAppRoot }),
-          probeRuntime: () => ({ ok: false, reason: "WSL login-shell PATH could not be resolved" }),
-          ensureNodePty: () => ({
-            ok: false,
-            reason: "WSL backend preflight timed out while probing for Node.js.",
-            fatal: false,
-          }),
-        }),
-      },
-      () =>
-        Effect.gen(function* () {
-          const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
-          const config = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
-          const failure = Option.getOrThrow(config.preflightFailure);
-
-          assert.isFalse(failure.fatal);
-          assert.equal(failure.retryLimit, 12);
-          assert.include(failure.reason, "timed out");
-        }),
-    );
-  });
+  it.effect("resolveWsl keeps development state apart where the distro sets no home", () =>
+    Effect.gen(function* () {
+      const home = (devServerUrl?: string) =>
+        withPackagedWslHarness(
+          {},
+          () =>
+            Effect.gen(function* () {
+              const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+              const config = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
+              assert.notInclude(config.args, "--static-dir");
+              return config.wslT3Home;
+            }),
+          devServerUrl === undefined ? {} : { devServerUrl },
+        );
+      assert.equal(yield* home(), "/home/test/.ortres");
+      assert.equal(yield* home("http://127.0.0.1:5733"), "/home/test/.ortres/dev");
+    }),
+  );
 
   it.effect(
-    "resolveWsl preserves inherited PATH with quote-sensitive values as separate args",
+    "resolveWsl retries a failed probe and gives up on a runtime that does not install",
     () =>
       Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-          prefix: "t3-desktop-backend-config-test-",
+        const failure = (wsl: DesktopWslEnvironment.DesktopWslEnvironmentTestStub) =>
+          withPackagedWslHarness(wsl, () =>
+            Effect.gen(function* () {
+              const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+              const config = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
+              return Option.getOrThrow(config.preflightFailure);
+            }),
+          );
+        const probe = yield* failure({ probeRuntime: () => ({ ok: false, reason: "timed out" }) });
+        assert.deepEqual(probe, { reason: "timed out", fatal: false, retryLimit: 12 });
+        const install = yield* failure({
+          prepareRuntime: () => ({ ok: false, reason: "old glibc" }),
         });
-        const entryPath = path.join(baseDir, "apps/server/dist/bin.mjs");
-        yield* fileSystem.makeDirectory(path.dirname(entryPath), { recursive: true });
-        yield* fileSystem.writeFileString(entryPath, "");
-
-        const nodePath = "/home/test user's/.nvm/versions/node/v22.0.0/bin/node";
-        const linuxAppRoot = "/tmp/t3 code's launch";
-        const linuxEntryPath = `${linuxAppRoot}/apps/server/dist/bin.mjs`;
-        const resolvedPath = "/home/test user/bin:/opt/test's tools/bin:/usr/bin:/bin";
-        const devServerUrl = "http://127.0.0.1:5733/dev%20assets/?label=hello%20world";
-        const config = yield* Effect.gen(function* () {
-          const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
-          return yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
-        }).pipe(
-          Effect.provide(
-            layerBackendConfiguration().pipe(
-              Layer.provideMerge(layerServerExposure),
-              Layer.provideMerge(DesktopAppSettings.layerTest()),
-              Layer.provideMerge(DesktopWslServerTree.layerTest()),
-              Layer.provideMerge(
-                DesktopWslEnvironment.layerTest({
-                  isAvailable: true,
-                  distros: [{ name: "Ubuntu", isDefault: true, version: 2 }],
-                  windowsToWslPath: () => Option.some(linuxAppRoot),
-                  ensureNodePty: () => ({ ok: true, nodePath, resolvedPath, t3Home: null }),
-                  getDistroIp: () => Option.some("172.27.0.99"),
-                }),
-              ),
-              Layer.provideMerge(
-                layerEnvironment(baseDir, {
-                  appPath: baseDir,
-                  devServerUrl,
-                  isPackaged: true,
-                  platform: "win32",
-                  resourcesPath: baseDir,
-                }),
-              ),
-            ),
-          ),
-        );
-
-        assert.equal(config.bootstrapDelivery, "stdin");
-        assert.deepEqual(config.args, [
-          "-d",
-          "Ubuntu",
-          "--cd",
-          "~",
-          "--exec",
-          "env",
-          "PATH=/home/test user's/.nvm/versions/node/v22.0.0/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/test user/bin:/opt/test's tools/bin:/usr/bin:/bin",
-          nodePath,
-          linuxEntryPath,
-          "--bootstrap-fd",
-          "0",
-          "--dev-url",
-          devServerUrl,
-        ]);
-        assert.notInclude(config.args, "bash");
-        assert.notInclude(config.args, "/bin/sh");
-        assert.notInclude(config.args, "-c");
-        assert.isTrue(Option.isNone(config.preflightFailure));
-      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+        assert.deepEqual(install, { reason: "WSL runtime unavailable: old glibc", fatal: true });
+      }),
   );
 
   it.effect("resolvePrimary and resolveWsl share one token under concurrent resolution", () =>
@@ -748,13 +445,21 @@ describe("DesktopBackendConfiguration", () => {
         const wsl = yield* configuration.resolveWsl({ port: 5050, distro: null });
         assert.equal(wsl.env.ORTRES_DESKTOP_HOST_SCOPE, primary.env.ORTRES_DESKTOP_HOST_SCOPE);
         assert.include((wsl.env.WSLENV ?? "").split(":"), "ORTRES_DESKTOP_HOST_SCOPE");
+        // The server in WSL is Linux, where this app's Electron does not run.
+        assert.equal(primary.env.ORTRES_FALLBACK_NODE_PATH, "C:\\Apps\\Ortres.exe");
+        assert.isUndefined(wsl.env.ORTRES_FALLBACK_NODE_PATH);
+        assert.notInclude(wsl.env.WSLENV ?? "", "ORTRES_FALLBACK_NODE_PATH");
         return primary.env.ORTRES_DESKTOP_HOST_SCOPE;
       }).pipe(
+        Effect.provideService(HostProcess.ExecutablePath, "C:\\Apps\\Ortres.exe"),
+        // An app that was started from an Ortres terminal.
+        Effect.provideService(HostProcess.Environment, {
+          ORTRES_FALLBACK_NODE_PATH: "/inherited",
+        }),
         Effect.provide(
           layerBackendConfiguration().pipe(
             Layer.provideMerge(layerServerExposure),
             Layer.provideMerge(DesktopAppSettings.layerTest()),
-            Layer.provideMerge(DesktopWslServerTree.layerTest()),
             Layer.provideMerge(
               DesktopWslEnvironment.layerTest({
                 isAvailable: true,
@@ -802,7 +507,6 @@ describe("DesktopBackendConfiguration", () => {
           layerBackendConfiguration().pipe(
             Layer.provideMerge(layerServerExposure),
             Layer.provideMerge(DesktopAppSettings.layerTest()),
-            Layer.provideMerge(DesktopWslServerTree.layerTest()),
             Layer.provideMerge(
               DesktopWslEnvironment.layerTest({
                 isAvailable: true,
@@ -836,7 +540,7 @@ describe("DesktopBackendConfiguration", () => {
           const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
           const config = yield* configuration.resolvePrimary;
 
-          assert.equal(config.executablePath, process.execPath);
+          assert.match(config.executablePath, /ortresd\.exe$/);
           assert.equal(config.bootstrap.t3Home, environment.baseDir);
           assert.isTrue(Option.isNone(config.preflightFailure));
         }).pipe(
@@ -850,7 +554,6 @@ describe("DesktopBackendConfiguration", () => {
                   wslOnly: true,
                 }),
               ),
-              Layer.provideMerge(DesktopWslServerTree.layerTest()),
               Layer.provideMerge(DesktopWslEnvironment.layerTest({ isAvailable: false })),
               Layer.provideMerge(layerEnvironment(baseDir, { platform: "win32" })),
             ),
@@ -888,7 +591,6 @@ describe("DesktopBackendConfiguration", () => {
                   wslDistro: "Removed-Distro",
                 }),
               ),
-              Layer.provideMerge(DesktopWslServerTree.layerTest()),
               Layer.provideMerge(
                 DesktopWslEnvironment.layerTest({
                   isAvailable: true,
@@ -902,7 +604,7 @@ describe("DesktopBackendConfiguration", () => {
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
-  it.effect("resolveWsl marks a missing packaged server entry as fatal", () =>
+  it.effect("resolveWsl marks a build without a Linux ortresd as fatal", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const baseDir = yield* fileSystem.makeTempDirectoryScoped({
@@ -915,13 +617,12 @@ describe("DesktopBackendConfiguration", () => {
         const failure = Option.getOrThrow(config.preflightFailure);
 
         assert.isTrue(failure.fatal);
-        assert.include(failure.reason, "missing server entry");
+        assert.include(failure.reason, "no server for WSL");
       }).pipe(
         Effect.provide(
           layerBackendConfiguration().pipe(
             Layer.provideMerge(layerServerExposure),
             Layer.provideMerge(DesktopAppSettings.layerTest()),
-            Layer.provideMerge(DesktopWslServerTree.layerTest()),
             Layer.provideMerge(
               DesktopWslEnvironment.layerTest({
                 isAvailable: true,
@@ -929,72 +630,6 @@ describe("DesktopBackendConfiguration", () => {
               }),
             ),
             Layer.provideMerge(layerEnvironment(baseDir, { platform: "win32" })),
-          ),
-        ),
-      );
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  );
-
-  it.effect("resolvePrimary adds ortresd only when opted in and changes nothing else", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-desktop-backend-config-test-",
-      });
-      const resourcesPath = path.join(baseDir, "resources");
-      const binaryPath = path.join(resourcesPath, "ortresd", "ortresd");
-      yield* fileSystem.makeDirectory(path.dirname(binaryPath), { recursive: true });
-      yield* fileSystem.writeFileString(binaryPath, "");
-      // A packaged ortresd is used only with its expected-version file.
-      yield* fileSystem.writeFileString(
-        path.join(path.dirname(binaryPath), "ortresd-version.json"),
-        '{"version":"0.1.0"}',
-      );
-      const {
-        ORTRES_EXPERIMENTAL_ORTRESD: _ignored,
-        ORTRES_ORTRESD: _ignoredSwitch,
-        ...hostEnv
-      } = process.env;
-
-      yield* Effect.gen(function* () {
-        const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
-        const off = yield* configuration.resolvePrimary.pipe(
-          Effect.provideService(HostProcess.Environment, hostEnv),
-        );
-        const on = yield* configuration.resolvePrimary.pipe(
-          Effect.provideService(HostProcess.Environment, {
-            ...hostEnv,
-            ORTRES_EXPERIMENTAL_ORTRESD: "1",
-          }),
-        );
-
-        // Not opted in: no ortresd key at all, so the spawn is today's.
-        assert.isFalse("ortresd" in off);
-        assert.equal(on.ortresd?.binaryPath, binaryPath);
-        const { ortresd: _launch, ...onWithoutOrtresd } = on;
-        assert.deepEqual(onWithoutOrtresd, off);
-        assert.equal(on.bootstrapDelivery, "fd3");
-        assert.equal(on.bootstrap.desktopHostFd, 4);
-        assert.equal(on.bootstrap.desktopHostControlFd, 5);
-
-        // After a fallback the next start is Node alone again.
-        yield* on.ortresd!.onFallback("exit-bind");
-        const afterFallback = yield* configuration.resolvePrimary.pipe(
-          Effect.provideService(HostProcess.Environment, {
-            ...hostEnv,
-            ORTRES_EXPERIMENTAL_ORTRESD: "1",
-          }),
-        );
-        assert.isFalse("ortresd" in afterFallback);
-      }).pipe(
-        Effect.provide(
-          layerBackendConfiguration().pipe(
-            Layer.provideMerge(layerServerExposure),
-            Layer.provideMerge(DesktopAppSettings.layerTest()),
-            Layer.provideMerge(DesktopWslServerTree.layerTest()),
-            Layer.provideMerge(DesktopWslEnvironment.layerTest()),
-            Layer.provideMerge(layerEnvironment(baseDir, { resourcesPath })),
           ),
         ),
       );
@@ -1034,7 +669,6 @@ describe("DesktopBackendConfiguration", () => {
           layerBackendConfiguration().pipe(
             Layer.provideMerge(layerServerExposure),
             Layer.provideMerge(DesktopAppSettings.layerTest()),
-            Layer.provideMerge(DesktopWslServerTree.layerTest()),
             Layer.provideMerge(DesktopWslEnvironment.layerTest()),
             Layer.provideMerge(
               layerEnvironment(baseDir, {
@@ -1056,7 +690,6 @@ describe("DesktopBackendConfiguration", () => {
       layerBackendConfiguration().pipe(
         Layer.provideMerge(layerServerExposure),
         Layer.provideMerge(DesktopAppSettings.layerTest()),
-        Layer.provideMerge(DesktopWslServerTree.layerTest()),
         Layer.provideMerge(DesktopWslEnvironment.layer),
         Layer.provideMerge(DesktopManagedPolicy.layerTest()),
         Layer.provideMerge(

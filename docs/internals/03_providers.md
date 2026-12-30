@@ -1,7 +1,7 @@
 # Providers
 
 Provider protocols, account ownership, permissions, and capabilities belong at the
-[adapter boundary](../../packages/provider-core/src/server/ProviderAdapter.ts). Orchestration and
+[adapter boundary](../../rust/crates/ortres-provider/src/provider_core/server_provider_adapter.rs). Orchestration and
 clients read declared capabilities, never provider names.
 
 ## Identity and integration shape
@@ -16,14 +16,16 @@ clients read declared capabilities, never provider names.
   strictly—never deviate from the spec or add agent-id checks, vendor extensions, or
   driver-specific workarounds in the shared ACP adapter for non-first-party agents. If an upstream
   ACP agent deviates from or lacks part of the spec, let orchestration degrade through capabilities
-  rather than special-casing it here. Dedicated ACP flavors (over `packages/provider-acp`) are
-  reserved for first-party drivers that need behavior outside the ACP spec; native
+  rather than special-casing it here. Dedicated ACP flavors (over
+  [`provider_acp`](../../rust/crates/ortres-provider/src/provider_acp)) are reserved for
+  first-party drivers that need behavior outside the ACP spec; native
   `ProviderAdapterV2` adapters are only for non-ACP protocols.
-- **Package boundaries.** Providers live in `packages/provider-<name>` (see
-  [Pi](../../packages/provider-pi) as reference). Server code imports only
-  `@ortres/provider-core/server/*`, contracts, and shared, reaching host capabilities through
-  `ProviderHost` rather than `apps/server`. Client definitions (`./client`) must stay browser- and
-  React Native-safe.
+- **Package boundaries.** A provider's server side is Rust, in
+  [`ortres-provider`](../../rust/crates/ortres-provider) and
+  [`ortresd`](../../rust/crates/ortresd/src/provider), and reaches host capabilities through
+  [`ProviderHost`](../../rust/crates/ortres-provider/src/provider_core/server_provider_host.rs). Its client
+  definition and settings live in `packages/provider-<name>` (see
+  [Pi](../../packages/provider-pi)) and must stay browser- and React Native-safe.
 
 ## Choose the integration shape
 
@@ -33,11 +35,11 @@ explicit decision to own that integration. Existing exceptions establish no prec
 
 A local Kilo Code command is such an exception: one ACP process per agent used too much memory, so
 its instance is handed to the OpenCode 1.x driver with a
-[flavor](../../packages/provider-opencode/src/server/flavor.ts). The flavor keeps the ACP driver
-kind and option ids on purpose. Changing either makes existing threads start over from a summary
-and drops saved choices. Kilo also renames parts of OpenCode's protocol, such as the header that
-names a request's folder, and ignores the original silently, so check a renamed part against a real
-Kilo server.
+[flavor](../../rust/crates/ortres-provider/src/provider_acp_registry/server_kilo_serve.rs). The flavor
+keeps the ACP driver kind and option ids on purpose. Changing either makes existing threads start
+over from a summary and drops saved choices. Kilo also renames parts of OpenCode's protocol, such as
+the header that names a request's folder, and ignores the original silently, so check a renamed part
+against a real Kilo server.
 
 Decline workarounds for agents that violate the ACP spec and ask the author to file an issue with
 the agent's maintainer, including a minimal protocol transcript and the relevant spec section.
@@ -82,18 +84,18 @@ and permission claims match what the protocol can enforce.
 
 ## Model manifest
 
-The bundled [`model-manifest.json`](../../apps/server/src/provider/model-manifest.json) enables
-offline startup while remote fetches from `main` update metadata between releases. A bundled
-manifest outranks the cached remote copy by `updatedAt`, so **bump `updatedAt` on every edit**.
+The bundled [`model-manifest.json`](../../rust/crates/ortresd/src/provider/model-manifest.json) is
+compiled into `ortresd`, which does not fetch a newer copy, so an edit reaches users with a release.
 Declare broken-version minimums in the manifest policy rather than as driver constants. Test catalog
 and adapter semantics with synthetic model names so adding a model never requires duplicating config
 in tests.
 
 ## Cross-provider traps and testing
 
-Prove adapter behavior with replay fixtures recorded from the real provider and replayed through the
-real orchestrator, adapter, and projections. Hand-written protocol frames guess at wire behavior; use
-unit tests for pure logic and failure paths a real provider cannot trigger on demand.
+Prove adapter behavior with replay fixtures recorded from the real provider
+([`rust/fixtures`](../../rust/fixtures)) and replayed through the adapter. Hand-written protocol
+frames guess at wire behavior; use unit tests for pure logic and failure paths a real provider
+cannot trigger on demand.
 
 Traps that have broken multiple adapters:
 

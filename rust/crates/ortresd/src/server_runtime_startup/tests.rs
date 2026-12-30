@@ -126,15 +126,85 @@ fn ready<'a, T: Send + 'a>(value: T) -> BoxFuture<'a, T> {
     futures::future::ready(value).boxed()
 }
 
+impl AutoBootstrapInputs for Fake {
+    fn get_settings(&self) -> BoxFuture<'_, Result<ServerSettings, StartupCause>> {
+        ready(Ok(self.settings.as_object().unwrap().clone()))
+    }
+    fn bootstrap(
+        &self,
+        _input: ProjectBootstrapInput,
+    ) -> BoxFuture<'_, Result<ProjectBootstrapResult, ProjectServiceError>> {
+        async move {
+            match self.bootstrap {
+                "project-failure" => panic!("project bootstrap failed"),
+                "project-refused" => Err(ProjectServiceError::Invalid(
+                    crate::project::project_service::ProjectInvalidError {
+                        project_id: "bootstrap-project".to_owned(),
+                        detail: "refused folder".to_owned(),
+                    },
+                )),
+                _ => Ok(ProjectBootstrapResult {
+                    project: Project {
+                        id: "bootstrap-project".to_owned(),
+                        title: "Project".to_owned(),
+                        workspace_root: "/bootstrap-project".to_owned(),
+                        repository_identity: None,
+                        favicon_path: None,
+                        default_model_selection: Some(self.project.clone())
+                            .filter(|selection| !selection.is_null()),
+                        default_thread_env_mode: None,
+                        auto_pull: false,
+                        project_icon: None,
+                        scripts: Vec::new(),
+                        tracked_folders: Vec::new(),
+                        pinned_at: None,
+                        archived_at: None,
+                        created_at: "2026-01-01T00:00:00Z".to_owned(),
+                        updated_at: "2026-01-01T00:00:00Z".to_owned(),
+                        deleted_at: None,
+                    },
+                    created: true,
+                }),
+            }
+        }
+        .boxed()
+    }
+    fn list_active_shell_index(&self) -> BoxFuture<'_, Result<Vec<ShellIndexEntry>, StartupCause>> {
+        ready(Ok(Vec::new()))
+    }
+    fn launch(
+        &self,
+        input: ThreadLaunchInput,
+    ) -> BoxFuture<'_, Result<String, ThreadLaunchFailure>> {
+        *self.launched_instance.lock().unwrap() = input.model_selection["instanceId"]
+            .as_str()
+            .map(str::to_owned);
+        ready(Err(match self.launch {
+            Launch::Failure => ThreadLaunchFailure::Launch(ThreadLaunchError {
+                operation: ThreadLaunchOperation::CreateThread,
+                command_id: "bootstrap-command".to_owned(),
+                project_id: input.project_id,
+                thread_id: None,
+                cause: Box::new(std::io::Error::other("test launch failure")),
+            }),
+            Launch::Disabled => {
+                ThreadLaunchFailure::Management(ThreadManagementFailure::Management(
+                    ThreadManagementError::ProviderInstanceDisabled {
+                        project_id: input.project_id,
+                        instance_id: "codex".to_owned(),
+                    },
+                ))
+            }
+        }))
+    }
+}
+
 impl StartupInputs for Fake {
     fn start_keybindings(&self) -> BoxFuture<'_, Result<(), StartupCause>> {
         ready(Ok(()))
     }
     fn start_server_settings(&self) -> BoxFuture<'_, Result<(), StartupCause>> {
         ready(Ok(()))
-    }
-    fn get_settings(&self) -> BoxFuture<'_, Result<ServerSettings, StartupCause>> {
-        ready(Ok(self.settings.as_object().unwrap().clone()))
     }
     fn get_descriptor(&self) -> BoxFuture<'_, Value> {
         ready(json!({ "environmentId": "bootstrap-environment" }))
@@ -210,73 +280,6 @@ impl StartupInputs for Fake {
     ) -> BoxFuture<'a, Result<Value, StartupCause>> {
         self.pulled.lock().unwrap().push(cwd.to_owned());
         ready(Ok(json!({ "status": "pulled", "refName": "main" })))
-    }
-    fn bootstrap(
-        &self,
-        _input: ProjectBootstrapInput,
-    ) -> BoxFuture<'_, Result<ProjectBootstrapResult, ProjectServiceError>> {
-        async move {
-            match self.bootstrap {
-                "project-failure" => panic!("project bootstrap failed"),
-                "project-refused" => Err(ProjectServiceError::Invalid(
-                    crate::project::project_service::ProjectInvalidError {
-                        project_id: "bootstrap-project".to_owned(),
-                        detail: "refused folder".to_owned(),
-                    },
-                )),
-                _ => Ok(ProjectBootstrapResult {
-                    project: Project {
-                        id: "bootstrap-project".to_owned(),
-                        title: "Project".to_owned(),
-                        workspace_root: "/bootstrap-project".to_owned(),
-                        repository_identity: None,
-                        favicon_path: None,
-                        default_model_selection: Some(self.project.clone())
-                            .filter(|selection| !selection.is_null()),
-                        default_thread_env_mode: None,
-                        auto_pull: false,
-                        project_icon: None,
-                        scripts: Vec::new(),
-                        tracked_folders: Vec::new(),
-                        pinned_at: None,
-                        archived_at: None,
-                        created_at: "2026-01-01T00:00:00Z".to_owned(),
-                        updated_at: "2026-01-01T00:00:00Z".to_owned(),
-                        deleted_at: None,
-                    },
-                    created: true,
-                }),
-            }
-        }
-        .boxed()
-    }
-    fn list_active_shell_index(&self) -> BoxFuture<'_, Result<Vec<ShellIndexEntry>, StartupCause>> {
-        ready(Ok(Vec::new()))
-    }
-    fn launch(
-        &self,
-        input: ThreadLaunchInput,
-    ) -> BoxFuture<'_, Result<String, ThreadLaunchFailure>> {
-        *self.launched_instance.lock().unwrap() = input.model_selection["instanceId"]
-            .as_str()
-            .map(str::to_owned);
-        ready(Err(match self.launch {
-            Launch::Failure => ThreadLaunchFailure::Launch(ThreadLaunchError {
-                operation: ThreadLaunchOperation::CreateThread,
-                command_id: "bootstrap-command".to_owned(),
-                project_id: input.project_id,
-                thread_id: None,
-                cause: Box::new(std::io::Error::other("test launch failure")),
-            }),
-            Launch::Disabled => {
-                ThreadLaunchFailure::Management(ThreadManagementFailure::Management(
-                    ThreadManagementError::ProviderInstanceDisabled {
-                        project_id: input.project_id,
-                        instance_id: "codex".to_owned(),
-                    },
-                ))
-            }
-        }))
     }
     fn headless_serve_output(&self) -> BoxFuture<'_, Result<String, StartupCause>> {
         ready(Ok(String::new()))

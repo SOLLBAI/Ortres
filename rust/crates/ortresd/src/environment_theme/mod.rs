@@ -79,7 +79,7 @@ pub struct EnvironmentTheme {
     pub background: Option<String>,
 }
 
-fn has_colors(file: &EnvironmentThemeFile) -> bool {
+pub(crate) fn has_colors(file: &EnvironmentThemeFile) -> bool {
     (file.canvas.is_some() && file.accent.is_some())
         || file
             .colors
@@ -134,8 +134,11 @@ fn optional<T>(
 }
 
 /// `decodeEnvironmentThemeFileJsonExit`.
-fn decode_theme_file(json: &str) -> Option<EnvironmentThemeFile> {
-    let value: Value = serde_json::from_str(json).ok()?;
+pub(crate) fn decode_theme_file(json: &str) -> Option<EnvironmentThemeFile> {
+    decode_theme(&serde_json::from_str(json).ok()?)
+}
+
+pub(crate) fn decode_theme(value: &Value) -> Option<EnvironmentThemeFile> {
     let object = value.as_object()?;
     let appearance = object.get("appearance")?.as_str()?;
     if !matches!(appearance, "light" | "dark") {
@@ -264,12 +267,12 @@ pub fn read_theme_file_guarded(
 }
 
 #[cfg(unix)]
-fn inode(_path: &Path, info: &std::fs::Metadata) -> Option<u64> {
+pub(crate) fn inode(_path: &Path, info: &std::fs::Metadata) -> Option<u64> {
     Some(std::os::unix::fs::MetadataExt::ino(info))
 }
 
 #[cfg(windows)]
-fn inode(path: &Path, _info: &std::fs::Metadata) -> Option<u64> {
+pub(crate) fn inode(path: &Path, _info: &std::fs::Metadata) -> Option<u64> {
     let file = std::fs::File::open(path).ok()?;
     winapi_util::file::information(&file)
         .ok()
@@ -768,26 +771,45 @@ impl EnvironmentThemeService {
             .settings
             .default_theme()
             .map_err(EnvironmentThemeError::Settings)?;
-        let theme = match theme_id {
-            None => None,
-            Some(theme_id) => match themes.iter().find(|candidate| candidate.id == theme_id) {
-                Some(theme) => Some(theme.clone()),
-                None => {
-                    return Err(EnvironmentThemeError::Refused {
-                        theme_id: theme_id.to_string(),
-                        problem: "is not a published theme.".to_string(),
-                        known: Some(themes.iter().map(|theme| theme.id.clone()).collect()),
-                    });
-                }
-            },
-        };
-        Ok(ReadThemes {
-            current,
-            themes_dir: self.themes_dir.clone(),
-            themes,
-            theme,
-        })
+        reading(self.themes_dir.clone(), themes, current, theme_id)
     }
+}
+
+/// `read` of the directory as it is now, without a service that follows it.
+pub fn read_themes(
+    themes_dir: String,
+    current: String,
+    theme_id: Option<&str>,
+) -> Result<ReadThemes, EnvironmentThemeError> {
+    let themes = read_published_themes(&themes_dir, &mut || {});
+    reading(themes_dir, themes, current, theme_id)
+}
+
+fn reading(
+    themes_dir: String,
+    themes: Vec<EnvironmentTheme>,
+    current: String,
+    theme_id: Option<&str>,
+) -> Result<ReadThemes, EnvironmentThemeError> {
+    let theme = match theme_id {
+        None => None,
+        Some(theme_id) => match themes.iter().find(|candidate| candidate.id == theme_id) {
+            Some(theme) => Some(theme.clone()),
+            None => {
+                return Err(EnvironmentThemeError::Refused {
+                    theme_id: theme_id.to_string(),
+                    problem: "is not a published theme.".to_string(),
+                    known: Some(themes.iter().map(|theme| theme.id.clone()).collect()),
+                });
+            }
+        },
+    };
+    Ok(ReadThemes {
+        current,
+        themes_dir,
+        themes,
+        theme,
+    })
 }
 
 #[cfg(test)]

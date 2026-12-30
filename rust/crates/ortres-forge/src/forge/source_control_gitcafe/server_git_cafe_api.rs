@@ -8,7 +8,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures::TryStreamExt;
 use ortres_shared::js_text::{is_js_space, js_trim};
 use reqwest::{Method, Url};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -16,7 +15,9 @@ use serde_json::Value;
 
 use super::server_git_cafe_credentials::{GitCafeCredentialUnavailableError, GitCafeCredentials};
 use super::server_git_cafe_hosts::{GITCAFE_HOSTS, git_cafe_host};
-use crate::forge::source_control_github::server_git_hub_rest::{HttpClient, HttpRequest};
+use crate::forge::source_control_github::server_git_hub_rest::{
+    HttpClient, HttpRequest, read_limited_text,
+};
 
 const MAX_REDIRECTS: usize = 3;
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -197,6 +198,7 @@ struct Answer {
     status: u16,
     location: Option<String>,
     text: String,
+    truncated: bool,
 }
 
 fn redirect_target(method: &Method, origin: &str, from: &str, response: &Answer) -> Option<String> {
@@ -253,14 +255,12 @@ impl GitCafeApi {
         };
         let exchange = async {
             let response = (self.http_client)(request).await?;
-            let chunks: Vec<Vec<u8>> = response.body.try_collect().await?;
-            let bytes = chunks.concat();
-            let text = String::from_utf8_lossy(&bytes);
+            let (text, truncated) = read_limited_text(response.body).await?;
             Ok::<_, String>(Answer {
                 status: response.status,
                 location: response.headers.get("location").cloned(),
-                // `TextDecoder` drops a byte order mark.
-                text: text.strip_prefix('\u{feff}').unwrap_or(&text).to_string(),
+                text,
+                truncated,
             })
         };
         tokio::time::timeout(TIMEOUT, exchange)
@@ -324,8 +324,17 @@ impl GitCafeApi {
                 .await
                 .map_err(unreachable)?;
         }
-        let Answer { status, text, .. } = response;
+        let Answer {
+            status,
+            text,
+            truncated,
+            ..
+        } = response;
         if (200..300).contains(&status) {
+            if truncated {
+                let detail = "GitCafe sent a response too large to read.".to_string();
+                return Err(fail(Some(status), GitCafeApiFailure::Failed, detail, None));
+            }
             return Ok(text);
         }
         // The source may hold a newer token than the one that was refused.
@@ -554,6 +563,7 @@ mod tests {
 
     use super::testing::{FakeGitCafe, Routes, fixed, moved, refused};
     use super::*;
+    use crate::forge::source_control_github::server_git_hub_rest::DEFAULT_MAX_RESPONSE_BYTES;
 
     async fn request(
         server: &FakeGitCafe,
@@ -625,6 +635,22 @@ mod tests {
         let problem = json!({ "detail": "x".repeat(MAX_PROBLEM_TEXT + 1) }).to_string();
         let error = error(vec![refused("GET /thing", 409, &problem)]).await;
         assert_eq!(error.detail, format!("{}…", "x".repeat(MAX_PROBLEM_TEXT)));
+    }
+
+    #[tokio::test]
+    async fn refuses_an_answer_over_the_limit_and_says_so() {
+        let whole = "x".repeat(DEFAULT_MAX_RESPONSE_BYTES);
+        let server = FakeGitCafe::new(vec![refused("GET /thing", 200, &whole)]);
+        let text = request(&server, "git.cafe", Method::GET).await.unwrap();
+        assert_eq!(text.len(), whole.len());
+
+        let over = format!("{whole}x");
+        let refusal = error(vec![refused("GET /thing", 200, &over)]).await;
+        assert_eq!(refusal.detail, "GitCafe sent a response too large to read.");
+        assert_eq!(refusal.reason, GitCafeApiFailure::Failed);
+        // A refusal keeps its own reason, however long its page is.
+        let refusal = error(vec![refused("GET /thing", 404, &over)]).await;
+        assert_eq!(refusal.reason, GitCafeApiFailure::NotFound);
     }
 
     #[tokio::test]

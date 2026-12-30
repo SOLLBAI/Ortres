@@ -66,11 +66,18 @@
 //! The file is read on every request, so a hand edit or a `server.updateSettings` that Node
 //! wrote is seen at once; Node's cache follows the same file through its watcher.
 
+use crate::node_calls::NodeCalls;
 use crate::settings_models::decode_model_fields;
 use crate::settings_nested::decode_nested_fields;
 use crate::settings_plain::{decode_plain_fields, provider_instance_id, trimmed_non_empty};
-use serde_json::{Map, Value};
-use std::path::Path;
+use futures::FutureExt as _;
+use futures::future::BoxFuture;
+use ortres_protocol::{CauseReason, Failure};
+use serde_json::{Map, Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+pub const GET_SETTINGS: &str = "server.getSettings";
 
 /// `ServerSettings` field order (packages/contracts/src/settings.ts); the wire object follows it.
 const FIELD_ORDER: [&str; 96] = [
@@ -395,6 +402,32 @@ pub struct SettingsClient {
     pub http_usage_limit_sources: bool,
 }
 
+/// Asks the owner of the settings in this process, which there is only without Node
+/// (`without_node/settings/clients.rs`).
+pub fn ask_owner(
+    node: &NodeCalls,
+    tag: &str,
+    input: &Value,
+    client: SettingsClient,
+) -> Option<BoxFuture<'static, Result<Value, Failure>>> {
+    if !node.answers_here() {
+        return None;
+    }
+    let asked = json!({
+        "input": input,
+        "secretReferences": client.secret_references,
+        "httpUsageLimitSources": client.http_usage_limit_sources,
+    });
+    let answer = node.ask_here(tag, &asked)?.map(|answer| {
+        answer.map_err(|reasons| match reasons.into_iter().next() {
+            Some(CauseReason::Fail(error)) => Failure::Fail(error),
+            Some(CauseReason::Die(defect)) => Failure::Die(defect),
+            _ => Failure::Die(json!("The settings did not answer")),
+        })
+    });
+    Some(answer.boxed())
+}
+
 /// `application/x-www-form-urlencoded` decoding of one name or value, as `URLSearchParams`
 /// does: `+` is a space, `%XX` a byte, anything else as is; then UTF-8 with replacement.
 fn form_decode(text: &str) -> String {
@@ -449,11 +482,34 @@ impl SettingsClient {
     }
 }
 
+/// Fails with a `ServerSettingsError`.
+type ReadOwned = Box<dyn Fn(SettingsClient) -> Result<Value, Value> + Send + Sync>;
+
+/// The settings file that this process owns, which it does only without Node, and how to read it.
+static OWNED: OnceLock<(PathBuf, ReadOwned)> = OnceLock::new();
+
+/// From now on [`get_settings`] of `path` asks `read`, which knows more than the file does: the
+/// defaults of a missing one, and what stands in for a broken one.
+pub fn own(path: PathBuf, read: ReadOwned) {
+    let _ = OWNED.set((path, read));
+}
+
+/// Why the settings that this process owns cannot be read now: a `ServerSettingsError`.
+pub fn unread() -> Option<Value> {
+    let (_, read) = OWNED.get()?;
+    read(SettingsClient::default()).err()
+}
+
 /// Node's `server.getSettings` answer for the settings file at `path`, or `None` for Node to
 /// answer. `managed_policy` says an administrator's policy applies.
 pub fn get_settings(path: &Path, managed_policy: bool, client: SettingsClient) -> Option<Value> {
     if managed_policy {
         return None;
+    }
+    if let Some((owned, read)) = OWNED.get()
+        && owned == path
+    {
+        return read(client).ok();
     }
     // A missing file reads as the defaults, which are not folded: Node may fold and write.
     let raw = std::fs::read(path).ok()?;

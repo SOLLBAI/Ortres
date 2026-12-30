@@ -11,7 +11,7 @@ pub mod live;
 mod parse;
 pub mod rpc;
 #[cfg(test)]
-mod testkit;
+pub(crate) mod testkit;
 #[cfg(test)]
 mod tests;
 

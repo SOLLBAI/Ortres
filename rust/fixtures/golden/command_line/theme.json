@@ -1,0 +1,516 @@
+{
+  "parsed": [
+    {
+      "args": ["theme", "--help"],
+      "code": 0,
+      "stdout": "DESCRIPTION\n  Inspect and set environment-wide theme defaults.\n\nUSAGE\n  t3 theme <subcommand> [flags]\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n\nSUBCOMMANDS\n  set      Set the environment's theme. The web app this server serves and the desktop app on this machine switch to it; a desktop app connected from another machine does not.\n  clear    Remove the environment's theme; clients keep what they have.\n  show     Show the environment's theme and its published themes.\n",
+      "stderr": ""
+    },
+    {
+      "args": ["theme", "set", "--help"],
+      "code": 0,
+      "stdout": "DESCRIPTION\n  Set the environment's theme. The web app this server serves and the desktop app on this machine switch to it; a desktop app connected from another machine does not.\n\nUSAGE\n  t3 theme set [flags] <theme>\n\nARGUMENTS\n  theme string    A theme id (a built-in, or one this machine publishes, where themes/nightfall.json is \"nightfall\"), or a path to a theme JSON file to publish and set in one step.\n\nFLAGS\n  --base-dir string    Explicit Ortres data directory; runtime state is stored under userdata (equivalent to ORTRES_HOME).\n  --id string          Theme id to publish a file under, instead of its filename.\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": ""
+    },
+    {
+      "args": ["theme", "clear", "--help"],
+      "code": 0,
+      "stdout": "DESCRIPTION\n  Remove the environment's theme; clients keep what they have.\n\nUSAGE\n  t3 theme clear [flags]\n\nFLAGS\n  --base-dir string    Explicit Ortres data directory; runtime state is stored under userdata (equivalent to ORTRES_HOME).\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": ""
+    },
+    {
+      "args": ["theme", "show", "--help"],
+      "code": 0,
+      "stdout": "DESCRIPTION\n  Show the environment's theme and its published themes.\n\nUSAGE\n  t3 theme show [flags]\n\nFLAGS\n  --base-dir string    Explicit Ortres data directory; runtime state is stored under userdata (equivalent to ORTRES_HOME).\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": ""
+    },
+    {
+      "args": ["theme"],
+      "code": 0,
+      "stdout": "DESCRIPTION\n  Inspect and set environment-wide theme defaults.\n\nUSAGE\n  t3 theme <subcommand> [flags]\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n\nSUBCOMMANDS\n  set      Set the environment's theme. The web app this server serves and the desktop app on this machine switch to it; a desktop app connected from another machine does not.\n  clear    Remove the environment's theme; clients keep what they have.\n  show     Show the environment's theme and its published themes.\n",
+      "stderr": ""
+    },
+    {
+      "args": ["theme", "sett"],
+      "code": 1,
+      "stdout": "DESCRIPTION\n  Inspect and set environment-wide theme defaults.\n\nUSAGE\n  t3 theme <subcommand> [flags]\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n\nSUBCOMMANDS\n  set      Set the environment's theme. The web app this server serves and the desktop app on this machine switch to it; a desktop app connected from another machine does not.\n  clear    Remove the environment's theme; clients keep what they have.\n  show     Show the environment's theme and its published themes.\n",
+      "stderr": "\nERROR\n  Unknown subcommand \"sett\" for \"t3 theme\"\n\n  Did you mean this?\n    set\n"
+    },
+    {
+      "args": ["theme", "set"],
+      "code": 1,
+      "stdout": "DESCRIPTION\n  Set the environment's theme. The web app this server serves and the desktop app on this machine switch to it; a desktop app connected from another machine does not.\n\nUSAGE\n  t3 theme set [flags] <theme>\n\nARGUMENTS\n  theme string    A theme id (a built-in, or one this machine publishes, where themes/nightfall.json is \"nightfall\"), or a path to a theme JSON file to publish and set in one step.\n\nFLAGS\n  --base-dir string    Explicit Ortres data directory; runtime state is stored under userdata (equivalent to ORTRES_HOME).\n  --id string          Theme id to publish a file under, instead of its filename.\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": "\nERROR\n  Missing required argument: theme\n"
+    },
+    {
+      "args": ["theme", "set", "a", "b"],
+      "code": 1,
+      "stdout": "DESCRIPTION\n  Set the environment's theme. The web app this server serves and the desktop app on this machine switch to it; a desktop app connected from another machine does not.\n\nUSAGE\n  t3 theme set [flags] <theme>\n\nARGUMENTS\n  theme string    A theme id (a built-in, or one this machine publishes, where themes/nightfall.json is \"nightfall\"), or a path to a theme JSON file to publish and set in one step.\n\nFLAGS\n  --base-dir string    Explicit Ortres data directory; runtime state is stored under userdata (equivalent to ORTRES_HOME).\n  --id string          Theme id to publish a file under, instead of its filename.\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": "\nERROR\n  Unexpected positional argument: \"b\"\n"
+    },
+    {
+      "args": ["theme", "set", "--id"],
+      "code": 1,
+      "stdout": "DESCRIPTION\n  Set the environment's theme. The web app this server serves and the desktop app on this machine switch to it; a desktop app connected from another machine does not.\n\nUSAGE\n  t3 theme set [flags] <theme>\n\nARGUMENTS\n  theme string    A theme id (a built-in, or one this machine publishes, where themes/nightfall.json is \"nightfall\"), or a path to a theme JSON file to publish and set in one step.\n\nFLAGS\n  --base-dir string    Explicit Ortres data directory; runtime state is stored under userdata (equivalent to ORTRES_HOME).\n  --id string          Theme id to publish a file under, instead of its filename.\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": "\nERROR\n  Missing value for flag --id. Expected: string\n"
+    },
+    {
+      "args": ["theme", "show", "ocean"],
+      "code": 1,
+      "stdout": "DESCRIPTION\n  Show the environment's theme and its published themes.\n\nUSAGE\n  t3 theme show [flags]\n\nFLAGS\n  --base-dir string    Explicit Ortres data directory; runtime state is stored under userdata (equivalent to ORTRES_HOME).\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": "\nERROR\n  Unexpected positional argument: \"ocean\"\n"
+    }
+  ],
+  "flows": {
+    "ids": [
+      {
+        "files": {},
+        "args": ["theme", "show"],
+        "stdout": "Environment theme: not set.\n\nPublished themes: none (publish into $/home/userdata/themes).\n\n",
+        "left": {}
+      },
+      {
+        "files": {},
+        "args": ["theme", "clear"],
+        "stdout": "Environment theme cleared in $/home/userdata/settings.json.\n\n",
+        "left": {
+          "home/userdata/settings.json": "{}\n"
+        }
+      },
+      {
+        "files": {},
+        "args": ["theme", "set", " ocean "],
+        "stdout": "Environment theme set to \"ocean\" in $/home/userdata/settings.json.\n\n",
+        "left": {
+          "home/userdata/settings.json": "{\n  \"defaultTheme\": \"ocean\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n"
+        }
+      },
+      {
+        "files": {},
+        "args": ["theme", "show"],
+        "stdout": "Environment theme: \"ocean\".\n\nPublished themes: none (publish into $/home/userdata/themes).\n\n",
+        "left": {
+          "home/userdata/settings.json": "{\n  \"defaultTheme\": \"ocean\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n"
+        }
+      },
+      {
+        "files": {},
+        "args": ["theme", "set", "nope"],
+        "message": "No theme named \"nope\". Available: ember, grove, iris, ocean, t3-chat. Publish one by passing a theme file instead of an id.",
+        "left": {
+          "home/userdata/settings.json": "{\n  \"defaultTheme\": \"ocean\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n"
+        }
+      },
+      {
+        "files": {},
+        "args": ["theme", "set", "Bad Id"],
+        "message": "\"Bad Id\" is not a valid theme id (lowercase letters, digits, and hyphens; not an appearance keyword).",
+        "left": {
+          "home/userdata/settings.json": "{\n  \"defaultTheme\": \"ocean\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n"
+        }
+      },
+      {
+        "files": {},
+        "args": ["theme", "set", "light"],
+        "message": "\"light\" is not a valid theme id (lowercase letters, digits, and hyphens; not an appearance keyword).",
+        "left": {
+          "home/userdata/settings.json": "{\n  \"defaultTheme\": \"ocean\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n"
+        }
+      },
+      {
+        "files": {},
+        "args": ["theme", "set", "t3-code"],
+        "message": "No theme named \"t3-code\". Available: ember, grove, iris, ocean, t3-chat. Publish one by passing a theme file instead of an id.",
+        "left": {
+          "home/userdata/settings.json": "{\n  \"defaultTheme\": \"ocean\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n"
+        }
+      },
+      {
+        "files": {},
+        "args": ["theme", "set", "  "],
+        "message": "Provide a theme id or file, or run `t3 theme clear` to remove the theme.",
+        "left": {
+          "home/userdata/settings.json": "{\n  \"defaultTheme\": \"ocean\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n"
+        }
+      },
+      {
+        "files": {},
+        "args": ["theme", "clear"],
+        "stdout": "Environment theme cleared in $/home/userdata/settings.json.\n\n",
+        "left": {
+          "home/userdata/settings.json": "{}\n"
+        }
+      },
+      {
+        "files": {},
+        "args": ["theme", "show"],
+        "stdout": "Environment theme: not set.\n\nPublished themes: none (publish into $/home/userdata/themes).\n\n",
+        "left": {
+          "home/userdata/settings.json": "{}\n"
+        }
+      }
+    ],
+    "files": [
+      {
+        "files": {
+          "app/nightfall.json": "{\"name\":\"Nightfall\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n"
+        },
+        "args": ["theme", "set", "app/nightfall.json"],
+        "stdout": "Published app/nightfall.json as \"nightfall\" and set it as the environment theme.\n\n",
+        "left": {
+          "home/userdata/settings.json": "{\n  \"defaultTheme\": \"nightfall\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n",
+          "home/userdata/themes/nightfall.json": "{\"name\":\"Nightfall\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n"
+        }
+      },
+      {
+        "files": {},
+        "args": ["theme", "show"],
+        "stdout": "Environment theme: \"nightfall\".\n\nPublished themes: nightfall.\n\n",
+        "left": {
+          "home/userdata/settings.json": "{\n  \"defaultTheme\": \"nightfall\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n",
+          "home/userdata/themes/nightfall.json": "{\"name\":\"Nightfall\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n"
+        }
+      },
+      {
+        "files": {},
+        "args": ["theme", "set", "ember"],
+        "stdout": "Environment theme set to \"ember\" in $/home/userdata/settings.json.\n\n",
+        "left": {
+          "home/userdata/settings.json": "{\n  \"defaultTheme\": \"ember\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n",
+          "home/userdata/themes/nightfall.json": "{\"name\":\"Nightfall\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n"
+        }
+      },
+      {
+        "files": {},
+        "args": ["theme", "set", "nightfall"],
+        "stdout": "Environment theme set to \"nightfall\" in $/home/userdata/settings.json.\n\n",
+        "left": {
+          "home/userdata/settings.json": "{\n  \"defaultTheme\": \"nightfall\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n",
+          "home/userdata/themes/nightfall.json": "{\"name\":\"Nightfall\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n"
+        }
+      },
+      {
+        "files": {
+          "app/nightfall.json": "﻿{\"name\":\"Later\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n"
+        },
+        "args": ["theme", "set", " app/nightfall.json"],
+        "stdout": "Published app/nightfall.json as \"nightfall\" and set it as the environment theme.\n\n",
+        "left": {
+          "home/userdata/settings.json": "{\n  \"defaultTheme\": \"nightfall\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n",
+          "home/userdata/themes/nightfall.json": "{\"name\":\"Later\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n"
+        }
+      },
+      {
+        "files": {},
+        "args": ["theme", "set", "$/app/nightfall.json", "--id", "dusk"],
+        "stdout": "Published $/app/nightfall.json as \"dusk\" and set it as the environment theme.\n\n",
+        "left": {
+          "home/userdata/settings.json": "{\n  \"defaultTheme\": \"dusk\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n",
+          "home/userdata/themes/dusk.json": "{\"name\":\"Later\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/nightfall.json": "{\"name\":\"Later\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n"
+        }
+      },
+      {
+        "files": {
+          "user/home-theme.json": "{\"name\":\"Home\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n"
+        },
+        "args": ["theme", "set", "~/home-theme.json"],
+        "stdout": "Published $/user/home-theme.json as \"home-theme\" and set it as the environment theme.\n\n",
+        "left": {
+          "home/userdata/settings.json": "{\n  \"defaultTheme\": \"home-theme\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n",
+          "home/userdata/themes/dusk.json": "{\"name\":\"Later\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/home-theme.json": "{\"name\":\"Home\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/nightfall.json": "{\"name\":\"Later\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n"
+        }
+      },
+      {
+        "files": {
+          " palettes/spaced.json": "{\"name\":\"Spaced\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "palettes/spaced.json": "{\"name\":\"Junk\"}"
+        },
+        "args": ["theme", "set", " palettes/spaced.json"],
+        "stdout": "Published  palettes/spaced.json as \"spaced\" and set it as the environment theme.\n\n",
+        "left": {
+          "home/userdata/settings.json": "{\n  \"defaultTheme\": \"spaced\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n",
+          "home/userdata/themes/dusk.json": "{\"name\":\"Later\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/home-theme.json": "{\"name\":\"Home\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/nightfall.json": "{\"name\":\"Later\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/spaced.json": "{\"name\":\"Spaced\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n"
+        }
+      },
+      {
+        "files": {},
+        "args": ["theme", "set", "app/nightfall.json", "--id", "ocean"],
+        "message": "\"ocean\" is not a valid theme id (lowercase letters, digits, and hyphens; not an appearance keyword). Pass one with --id.",
+        "left": {
+          "home/userdata/settings.json": "{\n  \"defaultTheme\": \"spaced\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n",
+          "home/userdata/themes/dusk.json": "{\"name\":\"Later\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/home-theme.json": "{\"name\":\"Home\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/nightfall.json": "{\"name\":\"Later\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/spaced.json": "{\"name\":\"Spaced\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n"
+        }
+      },
+      {
+        "files": {},
+        "args": ["theme", "set", "app/nightfall.json", "--id", "Night Fall"],
+        "message": "\"Night Fall\" is not a valid theme id (lowercase letters, digits, and hyphens; not an appearance keyword). Pass one with --id.",
+        "left": {
+          "home/userdata/settings.json": "{\n  \"defaultTheme\": \"spaced\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n",
+          "home/userdata/themes/dusk.json": "{\"name\":\"Later\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/home-theme.json": "{\"name\":\"Home\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/nightfall.json": "{\"name\":\"Later\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/spaced.json": "{\"name\":\"Spaced\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n"
+        }
+      },
+      {
+        "files": {},
+        "args": ["theme", "set", "app/missing.json"],
+        "message": "Could not read app/missing.json.",
+        "left": {
+          "home/userdata/settings.json": "{\n  \"defaultTheme\": \"spaced\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n",
+          "home/userdata/themes/dusk.json": "{\"name\":\"Later\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/home-theme.json": "{\"name\":\"Home\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/nightfall.json": "{\"name\":\"Later\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/spaced.json": "{\"name\":\"Spaced\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n"
+        }
+      },
+      {
+        "files": {
+          "app/folder.json": null
+        },
+        "args": ["theme", "set", "app/folder.json"],
+        "message": "Could not read app/folder.json.",
+        "left": {
+          "home/userdata/settings.json": "{\n  \"defaultTheme\": \"spaced\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n",
+          "home/userdata/themes/dusk.json": "{\"name\":\"Later\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/home-theme.json": "{\"name\":\"Home\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/nightfall.json": "{\"name\":\"Later\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/spaced.json": "{\"name\":\"Spaced\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n"
+        }
+      },
+      {
+        "files": {
+          "app/junk.json": "{\"name\":\"Junk\"}"
+        },
+        "args": ["theme", "set", "app/junk.json"],
+        "message": "app/junk.json is not a valid theme file. Use a theme exported from Ortres, or a seeded file with name, appearance, canvas, and accent.",
+        "left": {
+          "home/userdata/settings.json": "{\n  \"defaultTheme\": \"spaced\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n",
+          "home/userdata/themes/dusk.json": "{\"name\":\"Later\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/home-theme.json": "{\"name\":\"Home\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/nightfall.json": "{\"name\":\"Later\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/spaced.json": "{\"name\":\"Spaced\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n"
+        }
+      },
+      {
+        "files": {
+          "app/plain.json": "{\"name\":\"Plain\",\"appearance\":\"light\"}"
+        },
+        "args": ["theme", "set", "app/plain.json"],
+        "message": "app/plain.json has no colors to publish.",
+        "left": {
+          "home/userdata/settings.json": "{\n  \"defaultTheme\": \"spaced\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n",
+          "home/userdata/themes/dusk.json": "{\"name\":\"Later\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/home-theme.json": "{\"name\":\"Home\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/nightfall.json": "{\"name\":\"Later\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/spaced.json": "{\"name\":\"Spaced\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n"
+        }
+      },
+      {
+        "files": {
+          "home/userdata/themes/taken.json/notes.txt": "notes"
+        },
+        "args": ["theme", "set", "app/nightfall.json", "--id", "taken"],
+        "message": "$/home/userdata/themes/taken.json is a directory, so the theme cannot be published as \"taken\". Move it, or pass another id with --id.",
+        "left": {
+          "home/userdata/settings.json": "{\n  \"defaultTheme\": \"spaced\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n",
+          "home/userdata/themes/dusk.json": "{\"name\":\"Later\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/home-theme.json": "{\"name\":\"Home\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/nightfall.json": "{\"name\":\"Later\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/spaced.json": "{\"name\":\"Spaced\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n"
+        }
+      },
+      {
+        "files": {
+          "home/userdata/themes/dusk.json.rollback-1": "older"
+        },
+        "args": ["theme", "set", "app/nightfall.json", "--id", "dusk"],
+        "stdout": "Published app/nightfall.json as \"dusk\" and set it as the environment theme.\n\n",
+        "left": {
+          "home/userdata/settings.json": "{\n  \"defaultTheme\": \"dusk\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n",
+          "home/userdata/themes/dusk.json": "{\"name\":\"Later\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/dusk.json.rollback-1": "older",
+          "home/userdata/themes/home-theme.json": "{\"name\":\"Home\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/nightfall.json": "{\"name\":\"Later\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/spaced.json": "{\"name\":\"Spaced\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n"
+        }
+      },
+      {
+        "files": {},
+        "args": ["theme", "show"],
+        "stdout": "Environment theme: \"dusk\".\n\nPublished themes: dusk, home-theme, nightfall, spaced.\n\n",
+        "left": {
+          "home/userdata/settings.json": "{\n  \"defaultTheme\": \"dusk\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n",
+          "home/userdata/themes/dusk.json": "{\"name\":\"Later\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/dusk.json.rollback-1": "older",
+          "home/userdata/themes/home-theme.json": "{\"name\":\"Home\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/nightfall.json": "{\"name\":\"Later\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/spaced.json": "{\"name\":\"Spaced\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n"
+        }
+      },
+      {
+        "files": {},
+        "args": ["theme", "clear"],
+        "stdout": "Environment theme cleared in $/home/userdata/settings.json.\n\n",
+        "left": {
+          "home/userdata/settings.json": "{}\n",
+          "home/userdata/themes/dusk.json": "{\"name\":\"Later\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/dusk.json.rollback-1": "older",
+          "home/userdata/themes/home-theme.json": "{\"name\":\"Home\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/nightfall.json": "{\"name\":\"Later\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n",
+          "home/userdata/themes/spaced.json": "{\"name\":\"Spaced\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n"
+        }
+      }
+    ],
+    "settings": [
+      {
+        "files": {
+          "home/userdata/settings.json": "{\n  // Mine\n  \"defaultTheme\": \"iris\",\n  \"enableProviderUpdateChecks\": false,\n  \"newer\": { \"size\": 1.0, \"list\": [1, 2,], \"none\": {} },\n}\n",
+          "app/nightfall.json": "{\"name\":\"Nightfall\",\"appearance\":\"dark\",\"canvas\":\"#1a1b26\",\"accent\":\"#7aa2f7\"}\n"
+        },
+        "args": ["theme", "show"],
+        "stdout": "Environment theme: \"iris\".\n\nPublished themes: none (publish into $/home/userdata/themes).\n\n",
+        "left": {
+          "home/userdata/settings.json": "{\n  // Mine\n  \"defaultTheme\": \"iris\",\n  \"enableProviderUpdateChecks\": false,\n  \"newer\": { \"size\": 1.0, \"list\": [1, 2,], \"none\": {} },\n}\n"
+        }
+      },
+      {
+        "files": {},
+        "args": ["theme", "set", "ocean"],
+        "stdout": "Environment theme set to \"ocean\" in $/home/userdata/settings.json.\n\n",
+        "left": {
+          "home/userdata/settings.json": "{\n  \"defaultTheme\": \"ocean\",\n  \"enableProviderUpdateChecks\": false,\n  \"newer\": {\n    \"size\": 1,\n    \"list\": [\n      1,\n      2\n    ],\n    \"none\": {}\n  },\n  \"defaultThemeSetAt\": \"<time>\"\n}\n"
+        }
+      },
+      {
+        "files": {},
+        "args": ["theme", "clear"],
+        "stdout": "Environment theme cleared in $/home/userdata/settings.json.\n\n",
+        "left": {
+          "home/userdata/settings.json": "{\n  \"enableProviderUpdateChecks\": false,\n  \"newer\": {\n    \"size\": 1,\n    \"list\": [\n      1,\n      2\n    ],\n    \"none\": {}\n  }\n}\n"
+        }
+      },
+      {
+        "files": {
+          "home/userdata/settings.json": " \n"
+        },
+        "args": ["theme", "set", "grove"],
+        "stdout": "Environment theme set to \"grove\" in $/home/userdata/settings.json.\n\n",
+        "left": {
+          "home/userdata/settings.json": "{\n  \"defaultTheme\": \"grove\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n"
+        }
+      },
+      {
+        "files": {
+          "home/userdata/settings.json": "{\"defaultTheme\":7}"
+        },
+        "args": ["theme", "show"],
+        "stdout": "Environment theme: not set.\n\nPublished themes: none (publish into $/home/userdata/themes).\n\n",
+        "left": {
+          "home/userdata/settings.json": "{\"defaultTheme\":7}"
+        }
+      },
+      {
+        "files": {
+          "home/userdata/settings.json": "[1]"
+        },
+        "args": ["theme", "set", "ocean"],
+        "message": "$/home/userdata/settings.json is not a JSON object. Fix or remove it, then run this again.",
+        "left": {
+          "home/userdata/settings.json": "[1]"
+        }
+      },
+      {
+        "files": {},
+        "args": ["theme", "set", "app/nightfall.json"],
+        "message": "$/home/userdata/settings.json is not a JSON object. Fix or remove it, then run this again.",
+        "left": {
+          "home/userdata/settings.json": "[1]"
+        }
+      },
+      {
+        "files": {},
+        "args": ["theme", "show"],
+        "message": "$/home/userdata/settings.json is not a JSON object. Fix or remove it, then run this again.",
+        "left": {
+          "home/userdata/settings.json": "[1]"
+        }
+      },
+      {
+        "files": {},
+        "args": ["theme", "clear"],
+        "message": "$/home/userdata/settings.json is not a JSON object. Fix or remove it, then run this again.",
+        "left": {
+          "home/userdata/settings.json": "[1]"
+        }
+      }
+    ],
+    "unreadable": [
+      {
+        "files": {
+          "home/userdata/settings.json": null
+        },
+        "args": ["theme", "set", "ocean"],
+        "message": "Could not read $/home/userdata/settings.json. Fix its permissions, then run this again.",
+        "left": {}
+      },
+      {
+        "files": {},
+        "args": ["theme", "show"],
+        "message": "Could not read $/home/userdata/settings.json. Fix its permissions, then run this again.",
+        "left": {}
+      }
+    ],
+    "dev": [
+      {
+        "files": {},
+        "args": ["theme", "set", "ember"],
+        "stdout": "Environment theme set to \"ember\" in $/user/.ortres/userdata/settings.json.\n\n",
+        "left": {
+          "user/.ortres/userdata/settings.json": "{\n  \"defaultTheme\": \"ember\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n"
+        }
+      },
+      {
+        "files": {
+          "user/.ortres/dev/server-runtime.json": "{\"version\":1,\"pid\":{pid},\"port\":4888,\"origin\":\"http://127.0.0.1:4888\",\"startedAt\":\"2026-01-01T00:00:00.000Z\"}"
+        },
+        "args": ["theme", "set", "ocean"],
+        "stdout": "Environment theme set to \"ocean\" in $/user/.ortres/dev/settings.json.\n\n",
+        "left": {
+          "user/.ortres/userdata/settings.json": "{\n  \"defaultTheme\": \"ember\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n",
+          "user/.ortres/dev/settings.json": "{\n  \"defaultTheme\": \"ocean\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n"
+        }
+      },
+      {
+        "files": {},
+        "args": ["theme", "set", "iris", "--base-dir", "~/.ortres"],
+        "stdout": "Environment theme set to \"iris\" in $/user/.ortres/userdata/settings.json.\n\n",
+        "left": {
+          "user/.ortres/userdata/settings.json": "{\n  \"defaultTheme\": \"iris\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n",
+          "user/.ortres/dev/settings.json": "{\n  \"defaultTheme\": \"ocean\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n"
+        }
+      },
+      {
+        "files": {
+          "user/.ortres/userdata/server-runtime.json": "{\"version\":1,\"pid\":{pid},\"port\":4888,\"origin\":\"http://127.0.0.1:4889\",\"startedAt\":\"2026-01-01T00:00:00.000Z\"}"
+        },
+        "args": ["theme", "set", "grove"],
+        "stdout": "Environment theme set to \"grove\" in $/user/.ortres/userdata/settings.json.\n\n",
+        "left": {
+          "user/.ortres/userdata/settings.json": "{\n  \"defaultTheme\": \"grove\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n",
+          "user/.ortres/dev/settings.json": "{\n  \"defaultTheme\": \"ocean\",\n  \"defaultThemeSetAt\": \"<time>\"\n}\n"
+        }
+      }
+    ]
+  }
+}

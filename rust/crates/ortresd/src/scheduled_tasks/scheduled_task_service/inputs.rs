@@ -27,6 +27,11 @@ pub enum SendFailure {
 /// `ThreadLaunchService` and `ThreadManagementService`. A failure is the message the task keeps
 /// as its `lastRunError`.
 pub trait ScheduledTaskThreads: Send + Sync {
+    /// Whether a run can start now. One asked for by hand is refused until then.
+    fn are_ready(&self) -> bool {
+        true
+    }
+
     /// `launch`, answering the launched thread's id.
     fn launch(&self, input: ThreadLaunchInput) -> BoxFuture<'_, Result<String, String>>;
 

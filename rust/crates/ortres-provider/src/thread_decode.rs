@@ -69,6 +69,11 @@ pub fn encode_stream_item(item: &mut Value) {
     intern_ids(item, stream_item_records);
 }
 
+/// Encodes a page of the thread history: one that asked for an ID table gets it.
+pub fn encode_history_page(page: &mut Value) {
+    intern_ids(page, history_page_records);
+}
+
 fn is_id_key(key: &str) -> bool {
     key == "id" || key.ends_with("Id")
 }

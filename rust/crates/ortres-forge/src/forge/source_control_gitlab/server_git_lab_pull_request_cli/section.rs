@@ -322,34 +322,39 @@ impl GitLabPullRequestCli {
                 reads.push((repository, batch.to_vec()));
             }
         }
-        let results: Vec<Vec<GitLabMergeRequestStat>> = futures::stream::iter(reads)
-            .map(|(repository, numbers)| async move {
-                match self
-                    .merge_request_stats(cwd, host, repository, &numbers)
-                    .await
-                {
-                    Ok(stats) => Ok(numbers
-                        .iter()
-                        .filter_map(|number| {
-                            stats.get(number).map(|stat| GitLabMergeRequestStat {
-                                repository: repository.to_string(),
-                                number: *number,
-                                additions: stat.additions,
-                                deletions: stat.deletions,
+        // Boxed and gathered first: a closure inside the stream hides that the whole is `Send`.
+        let reads: Vec<_> = (reads.into_iter())
+            .map(|(repository, numbers)| {
+                futures::FutureExt::boxed(async move {
+                    match self
+                        .merge_request_stats(cwd, host, repository, &numbers)
+                        .await
+                    {
+                        Ok(stats) => Ok(numbers
+                            .iter()
+                            .filter_map(|number| {
+                                stats.get(number).map(|stat| GitLabMergeRequestStat {
+                                    repository: repository.to_string(),
+                                    number: *number,
+                                    additions: stat.additions,
+                                    deletions: stat.deletions,
+                                })
                             })
-                        })
-                        .collect()),
-                    Err(cause) if is_optional_read_failure(&cause) => {
-                        tracing::warn!(
-                            repository,
-                            reason = %cause,
-                            "GitLab merge request line count read failed"
-                        );
-                        Ok(Vec::new())
+                            .collect()),
+                        Err(cause) if is_optional_read_failure(&cause) => {
+                            tracing::warn!(
+                                repository,
+                                reason = %cause,
+                                "GitLab merge request line count read failed"
+                            );
+                            Ok(Vec::new())
+                        }
+                        Err(cause) => Err(cause),
                     }
-                    Err(cause) => Err(cause),
-                }
+                })
             })
+            .collect();
+        let results: Vec<Vec<GitLabMergeRequestStat>> = futures::stream::iter(reads)
             .buffered(STAT_REQUEST_CONCURRENCY)
             .try_collect()
             .await?;
@@ -383,15 +388,17 @@ impl GitLabPullRequestCli {
             return Ok(revisions);
         }
         let refs = self.get_diff_refs(input).await?;
-        let pages: Vec<_> = futures::stream::iter(paths.chunks(BLOB_PATHS_PER_REQUEST))
+        let reads: Vec<_> = (paths.chunks(BLOB_PATHS_PER_REQUEST))
             .map(|batch| {
                 let head = refs.head_sha.as_str();
-                async move {
+                futures::FutureExt::boxed(async move {
                     self.blobs_at(input, head, batch)
                         .await
                         .map(|page| (batch, page))
-                }
+                })
             })
+            .collect();
+        let pages: Vec<_> = futures::stream::iter(reads)
             .buffered(2)
             .try_collect()
             .await?;

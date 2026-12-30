@@ -1,0 +1,1789 @@
+{
+  "refusals": [
+    {
+      "name": "same",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}"
+      },
+      "shells": {
+        "thread-w": {
+          "status": "idle",
+          "activeRunId": "run-1",
+          "pendingRuntimeRequest": null
+        }
+      },
+      "answer": null
+    },
+    {
+      "name": "moved.idle",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":120,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}"
+      },
+      "shells": {
+        "thread-w": {
+          "status": "idle",
+          "activeRunId": null,
+          "pendingRuntimeRequest": null
+        }
+      },
+      "answer": null
+    },
+    {
+      "name": "moved.noShells",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":120,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}"
+      },
+      "shells": {},
+      "answer": null
+    },
+    {
+      "name": "moved.run",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":120,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}"
+      },
+      "shells": {
+        "thread-w": {
+          "status": "idle",
+          "activeRunId": "run-1",
+          "pendingRuntimeRequest": null
+        }
+      },
+      "answer": "The team is running (Name of w is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "moved.question",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":120,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}"
+      },
+      "shells": {
+        "thread-o": {
+          "status": "idle",
+          "activeRunId": null,
+          "pendingRuntimeRequest": {
+            "kind": "approval"
+          }
+        }
+      },
+      "answer": "The team is running (Name of o is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "moved.activity",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":120,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}"
+      },
+      "shells": {
+        "thread-o": {
+          "status": "idle",
+          "activeRunId": null,
+          "pendingRuntimeRequest": null,
+          "activityRunStatus": "running"
+        }
+      },
+      "answer": "The team is running (Name of o is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "moved.queued",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":120,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}"
+      },
+      "shells": {
+        "thread-m": {
+          "status": "queued",
+          "activeRunId": null,
+          "pendingRuntimeRequest": null
+        }
+      },
+      "answer": "The team is running (Name of m is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "moved.preparing",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":120,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}"
+      },
+      "shells": {
+        "thread-m": {
+          "status": "preparing",
+          "activeRunId": null,
+          "pendingRuntimeRequest": null
+        }
+      },
+      "answer": "The team is running (Name of m is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "moved.starting",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":120,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}"
+      },
+      "shells": {
+        "thread-m": {
+          "status": "starting",
+          "activeRunId": null,
+          "pendingRuntimeRequest": null
+        }
+      },
+      "answer": "The team is running (Name of m is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "moved.running",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":120,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}"
+      },
+      "shells": {
+        "thread-m": {
+          "status": "running",
+          "activeRunId": null,
+          "pendingRuntimeRequest": null
+        }
+      },
+      "answer": "The team is running (Name of m is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "moved.waiting",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":120,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}"
+      },
+      "shells": {
+        "thread-m": {
+          "status": "waiting",
+          "activeRunId": null,
+          "pendingRuntimeRequest": null
+        }
+      },
+      "answer": "The team is running (Name of m is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "moved.failed",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":120,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}"
+      },
+      "shells": {
+        "thread-m": {
+          "status": "failed",
+          "activeRunId": null,
+          "pendingRuntimeRequest": null
+        }
+      },
+      "answer": null
+    },
+    {
+      "name": "moved.completed",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":120,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}"
+      },
+      "shells": {
+        "thread-m": {
+          "status": "completed",
+          "activeRunId": null,
+          "pendingRuntimeRequest": null
+        }
+      },
+      "answer": null
+    },
+    {
+      "name": "marked",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"running\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":120,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}"
+      },
+      "shells": {},
+      "answer": "The team is running (Name of w is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "task",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[{\"id\":\"task-w\",\"agentId\":\"w\",\"title\":\"Work\",\"status\":\"running\",\"progress\":10,\"startedAt\":\"2026-12-05T00:00:00.000Z\",\"finishedAt\":null,\"result\":\"\"}],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":120,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}"
+      },
+      "shells": {},
+      "answer": "The team is running (Name of w is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "prompt",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"running\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"Go\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}"
+      },
+      "shells": {},
+      "answer": "The team is running (Name of o is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "parent",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"running\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"w\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}"
+      },
+      "shells": {},
+      "answer": "The team is running (Name of o is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "negativeZero",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"running\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":-0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":-0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":-0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}"
+      },
+      "shells": {},
+      "answer": null
+    },
+    {
+      "name": "links.order",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"running\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}"
+      },
+      "shells": {},
+      "answer": null
+    },
+    {
+      "name": "links.loops",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"running\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\",\"maxLoops\":2},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}"
+      },
+      "shells": {},
+      "answer": "The team is running (Name of o is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "links.removed",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"running\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}"
+      },
+      "shells": {},
+      "answer": "The team is running (Name of o is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "member.added",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"running\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"n\",\"name\":\"Name of n\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-n\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}"
+      },
+      "shells": {},
+      "answer": null
+    },
+    {
+      "name": "member.removed",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"running\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}"
+      },
+      "shells": {},
+      "answer": "The team is running (Name of o is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "member.otherTeam",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"running\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-2\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}"
+      },
+      "shells": {},
+      "answer": "The team is running (Name of o is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "statuses",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"running\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}"
+      },
+      "shells": {
+        "thread-w": {
+          "status": "running"
+        }
+      },
+      "answer": null
+    },
+    {
+      "name": "unreadable.stored",
+      "payload": {
+        "stored": "{",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":120,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}"
+      },
+      "shells": {},
+      "answer": null
+    },
+    {
+      "name": "unreadable.next",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"running\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\"}",
+        "next": "{\"agents\":[]}"
+      },
+      "shells": {},
+      "answer": null
+    },
+    {
+      "name": "applied",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"running\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[{\"id\":\"task-m\",\"agentId\":\"m\",\"title\":\"Work\",\"status\":\"running\",\"progress\":10,\"startedAt\":\"2026-12-05T00:00:00.000Z\",\"finishedAt\":null,\"result\":\"\"}],\"updatedAt\":\"2026-12-05T00:00:00.000Z\",\"groupRequests\":[{\"messageId\":\"ask-1\",\"agentId\":\"m\",\"groupId\":\"team-1\",\"status\":\"running\"}],\"messages\":{\"team-1\":[{\"id\":\"ask-1\",\"role\":\"user\",\"text\":\"draw it\"}]}}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"Fix it.\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\",\"messages\":{\"team-1\":[{\"id\":\"ask-1\",\"role\":\"user\",\"text\":\"draw it\"},{\"id\":\"answer-1\",\"senderId\":\"m\",\"requestId\":\"ask-1\",\"workflowApplied\":true}]},\"groupRequests\":[{\"messageId\":\"ask-1\",\"agentId\":\"m\",\"groupId\":\"team-1\",\"status\":\"done\"}]}"
+      },
+      "shells": {
+        "thread-m": {
+          "status": "running"
+        }
+      },
+      "answer": null
+    },
+    {
+      "name": "applied.other",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"running\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[{\"id\":\"task-m\",\"agentId\":\"m\",\"title\":\"Work\",\"status\":\"running\",\"progress\":10,\"startedAt\":\"2026-12-05T00:00:00.000Z\",\"finishedAt\":null,\"result\":\"\"}],\"updatedAt\":\"2026-12-05T00:00:00.000Z\",\"groupRequests\":[{\"messageId\":\"ask-1\",\"agentId\":\"m\",\"groupId\":\"team-1\",\"status\":\"running\"}],\"messages\":{\"team-1\":[{\"id\":\"ask-1\",\"role\":\"user\",\"text\":\"draw it\"}]}}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"Fix it.\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\",\"messages\":{\"team-1\":[{\"id\":\"ask-1\",\"role\":\"user\",\"text\":\"draw it\"},{\"id\":\"answer-1\",\"senderId\":\"m\",\"requestId\":\"ask-1\",\"workflowApplied\":true}]},\"groupRequests\":[{\"messageId\":\"ask-1\",\"agentId\":\"m\",\"groupId\":\"team-1\",\"status\":\"done\"}]}"
+      },
+      "shells": {
+        "thread-m": {
+          "status": "running"
+        },
+        "thread-w": {
+          "status": "running"
+        }
+      },
+      "answer": "The team is running (Name of w is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "applied.midRun",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"running\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[{\"id\":\"task-m\",\"agentId\":\"m\",\"title\":\"Work\",\"status\":\"running\",\"progress\":10,\"startedAt\":\"2026-12-05T00:00:00.000Z\",\"finishedAt\":null,\"result\":\"\"}],\"updatedAt\":\"2026-12-05T00:00:00.000Z\",\"groupRequests\":[{\"messageId\":\"ask-1\",\"agentId\":\"m\",\"groupId\":\"team-1\",\"status\":\"running\"}],\"messages\":{\"team-1\":[{\"id\":\"ask-1\",\"role\":\"user\",\"text\":\"draw it\"}]}}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"Fix it.\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\",\"messages\":{\"team-1\":[{\"id\":\"ask-1\",\"role\":\"user\",\"text\":\"draw it\"},{\"id\":\"answer-1\",\"senderId\":\"m\",\"requestId\":\"ask-1\",\"workflowApplied\":true}]},\"groupRequests\":[{\"messageId\":\"ask-1\",\"agentId\":\"m\",\"groupId\":\"team-1\",\"status\":\"running\"}]}"
+      },
+      "shells": {
+        "thread-m": {
+          "status": "running"
+        }
+      },
+      "answer": "The team is running (Name of m is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "applied.notApplied",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"running\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[{\"id\":\"task-m\",\"agentId\":\"m\",\"title\":\"Work\",\"status\":\"running\",\"progress\":10,\"startedAt\":\"2026-12-05T00:00:00.000Z\",\"finishedAt\":null,\"result\":\"\"}],\"updatedAt\":\"2026-12-05T00:00:00.000Z\",\"groupRequests\":[{\"messageId\":\"ask-1\",\"agentId\":\"m\",\"groupId\":\"team-1\",\"status\":\"running\"}],\"messages\":{\"team-1\":[{\"id\":\"ask-1\",\"role\":\"user\",\"text\":\"draw it\"}]}}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"Fix it.\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\",\"messages\":{\"team-1\":[{\"id\":\"ask-1\",\"role\":\"user\",\"text\":\"draw it\"},{\"id\":\"answer-1\",\"senderId\":\"m\",\"requestId\":\"ask-1\",\"workflowApplied\":false}]},\"groupRequests\":[{\"messageId\":\"ask-1\",\"agentId\":\"m\",\"groupId\":\"team-1\",\"status\":\"done\"}]}"
+      },
+      "shells": {
+        "thread-m": {
+          "status": "running"
+        }
+      },
+      "answer": "The team is running (Name of m is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "applied.byOther",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"running\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[{\"id\":\"task-m\",\"agentId\":\"m\",\"title\":\"Work\",\"status\":\"running\",\"progress\":10,\"startedAt\":\"2026-12-05T00:00:00.000Z\",\"finishedAt\":null,\"result\":\"\"}],\"updatedAt\":\"2026-12-05T00:00:00.000Z\",\"groupRequests\":[{\"messageId\":\"ask-1\",\"agentId\":\"m\",\"groupId\":\"team-1\",\"status\":\"running\"}],\"messages\":{\"team-1\":[{\"id\":\"ask-1\",\"role\":\"user\",\"text\":\"draw it\"}]}}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"Fix it.\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\",\"messages\":{\"team-1\":[{\"id\":\"ask-1\",\"role\":\"user\",\"text\":\"draw it\"},{\"id\":\"answer-1\",\"senderId\":\"w\",\"requestId\":\"ask-1\",\"workflowApplied\":true}]},\"groupRequests\":[{\"messageId\":\"ask-1\",\"agentId\":\"m\",\"groupId\":\"team-1\",\"status\":\"done\"}]}"
+      },
+      "shells": {
+        "thread-m": {
+          "status": "running"
+        }
+      },
+      "answer": "The team is running (Name of m is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "applied.known",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"running\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[{\"id\":\"task-m\",\"agentId\":\"m\",\"title\":\"Work\",\"status\":\"running\",\"progress\":10,\"startedAt\":\"2026-12-05T00:00:00.000Z\",\"finishedAt\":null,\"result\":\"\"}],\"updatedAt\":\"2026-12-05T00:00:00.000Z\",\"groupRequests\":[{\"messageId\":\"ask-1\",\"agentId\":\"m\",\"groupId\":\"team-1\",\"status\":\"running\"}],\"messages\":{\"team-1\":[{\"id\":\"ask-1\",\"role\":\"user\",\"text\":\"draw it\"}]}}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"Fix it.\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\",\"messages\":{\"team-1\":[{\"id\":\"ask-1\",\"role\":\"user\",\"text\":\"draw it\"},{\"id\":\"ask-1\",\"senderId\":\"m\",\"requestId\":\"ask-1\",\"workflowApplied\":true}]},\"groupRequests\":[{\"messageId\":\"ask-1\",\"agentId\":\"m\",\"groupId\":\"team-1\",\"status\":\"done\"}]}"
+      },
+      "shells": {
+        "thread-m": {
+          "status": "running"
+        }
+      },
+      "answer": "The team is running (Name of m is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "applied.noRequests",
+      "payload": {
+        "stored": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"running\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[{\"id\":\"task-m\",\"agentId\":\"m\",\"title\":\"Work\",\"status\":\"running\",\"progress\":10,\"startedAt\":\"2026-12-05T00:00:00.000Z\",\"finishedAt\":null,\"result\":\"\"}],\"updatedAt\":\"2026-12-05T00:00:00.000Z\",\"groupRequests\":[{\"messageId\":\"ask-1\",\"agentId\":\"m\",\"groupId\":\"team-1\",\"status\":\"running\"}],\"messages\":{\"team-1\":[{\"id\":\"ask-1\",\"role\":\"user\",\"text\":\"draw it\"}]}}",
+        "next": "{\"version\":1,\"projectId\":\"project-1\",\"agents\":[{\"id\":\"m\",\"name\":\"Name of m\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":null,\"groupId\":\"team-1\",\"threadId\":\"thread-m\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"w\",\"name\":\"Name of w\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"Fix it.\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0},{\"id\":\"o\",\"name\":\"Name of o\",\"role\":\"Member\",\"providerInstanceId\":\"codex\",\"harness\":\"Codex\",\"model\":\"gpt-5\",\"skills\":[],\"status\":\"idle\",\"currentTask\":\"\",\"progress\":0,\"parentId\":\"m\",\"groupId\":\"team-1\",\"threadId\":\"thread-o\",\"instructions\":\"\",\"maxDelegationDepth\":3,\"executionMode\":\"manual\",\"x\":0,\"y\":0}],\"edges\":[{\"id\":\"e1\",\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"always\"},{\"id\":\"e2\",\"source\":\"m\",\"target\":\"o\",\"kind\":\"delegation\",\"condition\":\"always\"}],\"groups\":[{\"id\":\"team-1\",\"name\":\"Delivery\",\"leaderId\":\"m\"},{\"id\":\"team-2\",\"name\":\"Other\"}],\"tasks\":[],\"updatedAt\":\"2026-12-05T00:00:00.000Z\",\"messages\":{\"team-1\":[{\"id\":\"ask-1\",\"role\":\"user\",\"text\":\"draw it\"},{\"id\":\"answer-1\",\"senderId\":\"m\",\"requestId\":\"ask-1\",\"workflowApplied\":true}]}}"
+      },
+      "shells": {
+        "thread-m": {
+          "status": "running"
+        }
+      },
+      "answer": null
+    },
+    {
+      "name": "sparse.idle",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"x\":5}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": null
+    },
+    {
+      "name": "sparse.running",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"status\":\"running\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"x\":5}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": "The team is running (hand is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "sparse.same",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"status\":\"running\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": null
+    },
+    {
+      "name": "sparse.live",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"x\":5}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {
+        "thread-w": {
+          "status": "running",
+          "activeRunId": null,
+          "pendingRuntimeRequest": null
+        }
+      },
+      "answer": "The team is running (hand is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "sparse.task",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[{\"agentId\":\"w\",\"status\":\"queued\"}]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"x\":5}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": "The team is running (hand is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "sparse.taskDone",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[{\"agentId\":\"w\"}]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"x\":5}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": null
+    },
+    {
+      "name": "sparse.links",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"status\":\"running\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\"}],\"edges\":[],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": "The team is running (hand is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "sparse.linkKind",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"status\":\"running\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"unheard-of\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": "The team is running (hand is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "sparse.sameLinkKind",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"status\":\"running\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"odd\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"odd\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": null
+    },
+    {
+      "name": "sparse.status",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"status\":\"unheard-of\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"x\":5}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": null
+    },
+    {
+      "name": "sparse.nullParent",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"status\":\"running\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"parentId\":null}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": null
+    },
+    {
+      "name": "sparse.fraction",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"status\":\"running\",\"x\":1.5}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"x\":1.25}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": "The team is running (hand is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "sparse.textPlace",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"status\":\"running\",\"x\":5}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"x\":\"5\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": null
+    },
+    {
+      "name": "sparse.cutEmoji",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"status\":\"running\",\"instructions\":\"\\ud83d\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": "The team is running (hand is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "sparse.sameCutEmoji",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"status\":\"running\",\"instructions\":\"\\ud83d\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"instructions\":\"\\ud83d\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": null
+    },
+    {
+      "name": "broken.entries",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"status\":\"running\"}],\"edges\":[1,\"x\"],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"x\":5}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": "The team is running (hand is working). The workflow can't be changed until they finish. Try again after the run."
+    },
+    {
+      "name": "broken.noList",
+      "payload": {
+        "stored": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"status\":\"running\"}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":{}}",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"x\":5}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": null
+    },
+    {
+      "name": "broken.stored",
+      "payload": {
+        "stored": "not json",
+        "next": "{\"agents\":[{\"id\":\"m\",\"name\":\"lead\",\"groupId\":\"team-1\"},{\"id\":\"w\",\"name\":\"hand\",\"groupId\":\"team-1\",\"threadId\":\"thread-w\",\"x\":5}],\"edges\":[{\"source\":\"m\",\"target\":\"w\",\"kind\":\"delegation\",\"condition\":\"\"}],\"groups\":[{\"id\":\"team-1\"}],\"tasks\":[]}"
+      },
+      "shells": {},
+      "answer": null
+    }
+  ],
+  "clones": [
+    {
+      "name": "create",
+      "tag": "projectCloneCreate",
+      "payload": {
+        "projectId": "p1",
+        "title": "Repo",
+        "workspaceRoot": "/work/repo"
+      },
+      "answer": {
+        "status": "created"
+      },
+      "projects": [
+        {
+          "project_id": "p1",
+          "title": "Repo",
+          "workspace_root": "/work/repo"
+        }
+      ]
+    },
+    {
+      "name": "create.again",
+      "tag": "projectCloneCreate",
+      "payload": {
+        "projectId": "p1",
+        "title": "Repo",
+        "workspaceRoot": "/work/repo"
+      },
+      "answer": {
+        "status": "created"
+      },
+      "projects": [
+        {
+          "project_id": "p1",
+          "title": "Repo",
+          "workspace_root": "/work/repo"
+        }
+      ]
+    },
+    {
+      "name": "create.taken",
+      "tag": "projectCloneCreate",
+      "payload": {
+        "projectId": "p2",
+        "title": "Repo",
+        "workspaceRoot": "/work/repo/"
+      },
+      "answer": {
+        "status": "conflict",
+        "conflictingProjectId": "p1"
+      },
+      "projects": [
+        {
+          "project_id": "p1",
+          "title": "Repo",
+          "workspace_root": "/work/repo"
+        }
+      ]
+    },
+    {
+      "name": "create.takenAgain",
+      "tag": "projectCloneCreate",
+      "payload": {
+        "projectId": "p2",
+        "title": "Repo",
+        "workspaceRoot": "/work/repo/"
+      },
+      "answer": {
+        "status": "conflict",
+        "conflictingProjectId": "p1"
+      },
+      "projects": [
+        {
+          "project_id": "p1",
+          "title": "Repo",
+          "workspace_root": "/work/repo"
+        }
+      ]
+    },
+    {
+      "name": "create.other",
+      "tag": "projectCloneCreate",
+      "payload": {
+        "projectId": "p2",
+        "title": "Repo",
+        "workspaceRoot": "/work/other"
+      },
+      "answer": {
+        "status": "conflict",
+        "conflictingProjectId": "p1"
+      },
+      "projects": [
+        {
+          "project_id": "p1",
+          "title": "Repo",
+          "workspace_root": "/work/repo"
+        }
+      ]
+    },
+    {
+      "name": "create.malformed",
+      "tag": "projectCloneCreate",
+      "payload": {
+        "projectId": "p3"
+      },
+      "projects": [
+        {
+          "project_id": "p1",
+          "title": "Repo",
+          "workspace_root": "/work/repo"
+        }
+      ]
+    },
+    {
+      "name": "done",
+      "tag": "projectCloneDone",
+      "payload": {
+        "projectId": "p1",
+        "workspaceRoot": "/work/repo"
+      },
+      "answer": null,
+      "projects": [
+        {
+          "project_id": "p1",
+          "title": "Repo",
+          "workspace_root": "/work/repo"
+        }
+      ]
+    },
+    {
+      "name": "done.again",
+      "tag": "projectCloneDone",
+      "payload": {
+        "projectId": "p1",
+        "workspaceRoot": "/work/repo"
+      },
+      "answer": null,
+      "projects": [
+        {
+          "project_id": "p1",
+          "title": "Repo",
+          "workspace_root": "/work/repo"
+        }
+      ]
+    },
+    {
+      "name": "done.unknown",
+      "tag": "projectCloneDone",
+      "payload": {
+        "projectId": "p9",
+        "workspaceRoot": "/work/none"
+      },
+      "projects": [
+        {
+          "project_id": "p1",
+          "title": "Repo",
+          "workspace_root": "/work/repo"
+        }
+      ]
+    }
+  ],
+  "schedules": [
+    {
+      "name": "a run that a crash cut is told and not run again",
+      "steps": [
+        {
+          "task": "cut",
+          "schedule": {
+            "type": "interval",
+            "everyMs": 3600000
+          },
+          "next": "2026-12-28T12:00:00.000Z",
+          "status": "running",
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "cut",
+              "next_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_at": "2026-12-28T11:00:00.000Z",
+              "last_run_status": "running",
+              "last_run_error": null,
+              "run_count": 0
+            }
+          ]
+        },
+        {
+          "task": "other",
+          "schedule": {
+            "type": "interval",
+            "everyMs": 3600000
+          },
+          "next": "2026-12-28T13:00:00.000Z",
+          "status": "never",
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "cut",
+              "next_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_at": "2026-12-28T11:00:00.000Z",
+              "last_run_status": "running",
+              "last_run_error": null,
+              "run_count": 0
+            },
+            {
+              "task_id": "other",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": null,
+              "last_run_status": "never",
+              "last_run_error": null,
+              "run_count": 0
+            }
+          ]
+        },
+        {
+          "start": "a",
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "cut",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": "2026-12-28T11:00:00.000Z",
+              "last_run_status": "failed",
+              "last_run_error": "Run was interrupted by a server restart.",
+              "run_count": 1
+            },
+            {
+              "task_id": "other",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": null,
+              "last_run_status": "never",
+              "last_run_error": null,
+              "run_count": 0
+            }
+          ]
+        },
+        {
+          "tick": ["a"],
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "cut",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": "2026-12-28T11:00:00.000Z",
+              "last_run_status": "failed",
+              "last_run_error": "Run was interrupted by a server restart.",
+              "run_count": 1
+            },
+            {
+              "task_id": "other",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": null,
+              "last_run_status": "never",
+              "last_run_error": null,
+              "run_count": 0
+            }
+          ]
+        },
+        {
+          "passes": 3600000,
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "cut",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": "2026-12-28T11:00:00.000Z",
+              "last_run_status": "failed",
+              "last_run_error": "Run was interrupted by a server restart.",
+              "run_count": 1
+            },
+            {
+              "task_id": "other",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": null,
+              "last_run_status": "never",
+              "last_run_error": null,
+              "run_count": 0
+            }
+          ]
+        },
+        {
+          "tick": ["a"],
+          "launches": ["cut", "other"],
+          "rows": [
+            {
+              "task_id": "cut",
+              "next_run_at": "2026-12-28T14:00:00.000Z",
+              "last_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 2
+            },
+            {
+              "task_id": "other",
+              "next_run_at": "2026-12-28T14:00:00.000Z",
+              "last_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 1
+            }
+          ]
+        },
+        {
+          "stop": "a",
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "cut",
+              "next_run_at": "2026-12-28T14:00:00.000Z",
+              "last_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 2
+            },
+            {
+              "task_id": "other",
+              "next_run_at": "2026-12-28T14:00:00.000Z",
+              "last_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 1
+            }
+          ]
+        },
+        {
+          "start": "b",
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "cut",
+              "next_run_at": "2026-12-28T14:00:00.000Z",
+              "last_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 2
+            },
+            {
+              "task_id": "other",
+              "next_run_at": "2026-12-28T14:00:00.000Z",
+              "last_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 1
+            }
+          ]
+        },
+        {
+          "tick": ["b"],
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "cut",
+              "next_run_at": "2026-12-28T14:00:00.000Z",
+              "last_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 2
+            },
+            {
+              "task_id": "other",
+              "next_run_at": "2026-12-28T14:00:00.000Z",
+              "last_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "times that passed while the server was away",
+      "steps": [
+        {
+          "task": "interval",
+          "schedule": {
+            "type": "interval",
+            "everyMs": 3600000
+          },
+          "next": "2026-12-28T12:00:00.000Z",
+          "status": "never",
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "interval",
+              "next_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_at": null,
+              "last_run_status": "never",
+              "last_run_error": null,
+              "run_count": 0
+            }
+          ]
+        },
+        {
+          "task": "daily",
+          "schedule": {
+            "type": "fixed_time",
+            "timeOfDay": "13:00"
+          },
+          "next": "2026-12-28T13:00:00.000Z",
+          "status": "never",
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "daily",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": null,
+              "last_run_status": "never",
+              "last_run_error": null,
+              "run_count": 0
+            },
+            {
+              "task_id": "interval",
+              "next_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_at": null,
+              "last_run_status": "never",
+              "last_run_error": null,
+              "run_count": 0
+            }
+          ]
+        },
+        {
+          "passes": 97200000,
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "daily",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": null,
+              "last_run_status": "never",
+              "last_run_error": null,
+              "run_count": 0
+            },
+            {
+              "task_id": "interval",
+              "next_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_at": null,
+              "last_run_status": "never",
+              "last_run_error": null,
+              "run_count": 0
+            }
+          ]
+        },
+        {
+          "start": "a",
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "daily",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": null,
+              "last_run_status": "never",
+              "last_run_error": null,
+              "run_count": 0
+            },
+            {
+              "task_id": "interval",
+              "next_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_at": null,
+              "last_run_status": "never",
+              "last_run_error": null,
+              "run_count": 0
+            }
+          ]
+        },
+        {
+          "tick": ["a"],
+          "launches": ["interval"],
+          "rows": [
+            {
+              "task_id": "daily",
+              "next_run_at": "2026-12-30T13:00:00.000Z",
+              "last_run_at": null,
+              "last_run_status": "failed",
+              "last_run_error": "Missed a scheduled run because the server was not running at that time.",
+              "run_count": 0
+            },
+            {
+              "task_id": "interval",
+              "next_run_at": "2026-12-29T16:00:00.000Z",
+              "last_run_at": "2026-12-29T15:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 1
+            }
+          ]
+        },
+        {
+          "tick": ["a"],
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "daily",
+              "next_run_at": "2026-12-30T13:00:00.000Z",
+              "last_run_at": null,
+              "last_run_status": "failed",
+              "last_run_error": "Missed a scheduled run because the server was not running at that time.",
+              "run_count": 0
+            },
+            {
+              "task_id": "interval",
+              "next_run_at": "2026-12-29T16:00:00.000Z",
+              "last_run_at": "2026-12-29T15:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 1
+            }
+          ]
+        },
+        {
+          "stop": "a",
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "daily",
+              "next_run_at": "2026-12-30T13:00:00.000Z",
+              "last_run_at": null,
+              "last_run_status": "failed",
+              "last_run_error": "Missed a scheduled run because the server was not running at that time.",
+              "run_count": 0
+            },
+            {
+              "task_id": "interval",
+              "next_run_at": "2026-12-29T16:00:00.000Z",
+              "last_run_at": "2026-12-29T15:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 1
+            }
+          ]
+        },
+        {
+          "start": "b",
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "daily",
+              "next_run_at": "2026-12-30T13:00:00.000Z",
+              "last_run_at": null,
+              "last_run_status": "failed",
+              "last_run_error": "Missed a scheduled run because the server was not running at that time.",
+              "run_count": 0
+            },
+            {
+              "task_id": "interval",
+              "next_run_at": "2026-12-29T16:00:00.000Z",
+              "last_run_at": "2026-12-29T15:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 1
+            }
+          ]
+        },
+        {
+          "tick": ["b"],
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "daily",
+              "next_run_at": "2026-12-30T13:00:00.000Z",
+              "last_run_at": null,
+              "last_run_status": "failed",
+              "last_run_error": "Missed a scheduled run because the server was not running at that time.",
+              "run_count": 0
+            },
+            {
+              "task_id": "interval",
+              "next_run_at": "2026-12-29T16:00:00.000Z",
+              "last_run_at": "2026-12-29T15:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a daily time a little late",
+      "steps": [
+        {
+          "task": "daily",
+          "schedule": {
+            "type": "fixed_time",
+            "timeOfDay": "13:00"
+          },
+          "next": "2026-12-28T13:00:00.000Z",
+          "status": "never",
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "daily",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": null,
+              "last_run_status": "never",
+              "last_run_error": null,
+              "run_count": 0
+            }
+          ]
+        },
+        {
+          "start": "a",
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "daily",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": null,
+              "last_run_status": "never",
+              "last_run_error": null,
+              "run_count": 0
+            }
+          ]
+        },
+        {
+          "tick": ["a"],
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "daily",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": null,
+              "last_run_status": "never",
+              "last_run_error": null,
+              "run_count": 0
+            }
+          ]
+        },
+        {
+          "passes": 3660000,
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "daily",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": null,
+              "last_run_status": "never",
+              "last_run_error": null,
+              "run_count": 0
+            }
+          ]
+        },
+        {
+          "tick": ["a"],
+          "launches": ["daily"],
+          "rows": [
+            {
+              "task_id": "daily",
+              "next_run_at": "2026-12-29T13:00:00.000Z",
+              "last_run_at": "2026-12-28T13:01:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "two servers over one database",
+      "steps": [
+        {
+          "task": "one",
+          "schedule": {
+            "type": "interval",
+            "everyMs": 3600000
+          },
+          "next": "2026-12-28T12:00:00.000Z",
+          "status": "never",
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "one",
+              "next_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_at": null,
+              "last_run_status": "never",
+              "last_run_error": null,
+              "run_count": 0
+            }
+          ]
+        },
+        {
+          "start": "a",
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "one",
+              "next_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_at": null,
+              "last_run_status": "never",
+              "last_run_error": null,
+              "run_count": 0
+            }
+          ]
+        },
+        {
+          "start": "b",
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "one",
+              "next_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_at": null,
+              "last_run_status": "never",
+              "last_run_error": null,
+              "run_count": 0
+            }
+          ]
+        },
+        {
+          "tick": ["a", "b"],
+          "launches": ["one"],
+          "rows": [
+            {
+              "task_id": "one",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 1
+            }
+          ]
+        },
+        {
+          "tick": ["b", "a"],
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "one",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 1
+            }
+          ]
+        },
+        {
+          "passes": 3600000,
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "one",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 1
+            }
+          ]
+        },
+        {
+          "tick": ["b", "a"],
+          "launches": ["one"],
+          "rows": [
+            {
+              "task_id": "one",
+              "next_run_at": "2026-12-28T14:00:00.000Z",
+              "last_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a clock that is set back and ahead",
+      "steps": [
+        {
+          "task": "one",
+          "schedule": {
+            "type": "interval",
+            "everyMs": 3600000
+          },
+          "next": "2026-12-28T12:00:00.000Z",
+          "status": "never",
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "one",
+              "next_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_at": null,
+              "last_run_status": "never",
+              "last_run_error": null,
+              "run_count": 0
+            }
+          ]
+        },
+        {
+          "start": "a",
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "one",
+              "next_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_at": null,
+              "last_run_status": "never",
+              "last_run_error": null,
+              "run_count": 0
+            }
+          ]
+        },
+        {
+          "tick": ["a"],
+          "launches": ["one"],
+          "rows": [
+            {
+              "task_id": "one",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 1
+            }
+          ]
+        },
+        {
+          "passes": -7200000,
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "one",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 1
+            }
+          ]
+        },
+        {
+          "tick": ["a"],
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "one",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 1
+            }
+          ]
+        },
+        {
+          "stop": "a",
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "one",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 1
+            }
+          ]
+        },
+        {
+          "start": "b",
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "one",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 1
+            }
+          ]
+        },
+        {
+          "tick": ["b"],
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "one",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 1
+            }
+          ]
+        },
+        {
+          "passes": 7200000,
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "one",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 1
+            }
+          ]
+        },
+        {
+          "tick": ["b"],
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "one",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 1
+            }
+          ]
+        },
+        {
+          "passes": 2592000000,
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "one",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 1
+            }
+          ]
+        },
+        {
+          "tick": ["b"],
+          "launches": ["one"],
+          "rows": [
+            {
+              "task_id": "one",
+              "next_run_at": "2027-01-27T13:00:00.000Z",
+              "last_run_at": "2027-01-27T12:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 2
+            }
+          ]
+        },
+        {
+          "tick": ["b"],
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "one",
+              "next_run_at": "2027-01-27T13:00:00.000Z",
+              "last_run_at": "2027-01-27T12:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "by hand",
+      "steps": [
+        {
+          "task": "one",
+          "schedule": {
+            "type": "interval",
+            "everyMs": 3600000
+          },
+          "next": "2026-12-28T13:00:00.000Z",
+          "status": "never",
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "one",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": null,
+              "last_run_status": "never",
+              "last_run_error": null,
+              "run_count": 0
+            }
+          ]
+        },
+        {
+          "start": "a",
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "one",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": null,
+              "last_run_status": "never",
+              "last_run_error": null,
+              "run_count": 0
+            }
+          ]
+        },
+        {
+          "runNow": "one",
+          "on": "a",
+          "answer": null,
+          "launches": ["one"],
+          "rows": [
+            {
+              "task_id": "one",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 1
+            }
+          ]
+        },
+        {
+          "runNow": "none",
+          "on": "a",
+          "answer": "Schedule task not found.",
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "one",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 1
+            }
+          ]
+        },
+        {
+          "sql": "UPDATE scheduled_tasks SET last_run_status = 'running'",
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "one",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_status": "running",
+              "last_run_error": null,
+              "run_count": 1
+            }
+          ]
+        },
+        {
+          "runNow": "one",
+          "on": "a",
+          "answer": null,
+          "launches": ["one"],
+          "rows": [
+            {
+              "task_id": "one",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 2
+            }
+          ]
+        },
+        {
+          "tick": ["a"],
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "one",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 2
+            }
+          ]
+        },
+        {
+          "stop": "a",
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "one",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 2
+            }
+          ]
+        },
+        {
+          "start": "b",
+          "launches": [],
+          "rows": [
+            {
+              "task_id": "one",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 2
+            }
+          ]
+        },
+        {
+          "runNow": "one",
+          "on": "b",
+          "answer": null,
+          "launches": ["one"],
+          "rows": [
+            {
+              "task_id": "one",
+              "next_run_at": "2026-12-28T13:00:00.000Z",
+              "last_run_at": "2026-12-28T12:00:00.000Z",
+              "last_run_status": "succeeded",
+              "last_run_error": null,
+              "run_count": 3
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "origins": [
+    {
+      "name": "none",
+      "relayUrl": null,
+      "config": null,
+      "answer": {
+        "relayHookBaseUrl": null
+      }
+    },
+    {
+      "name": "noTunnel",
+      "relayUrl": "https://relay.example",
+      "config": null,
+      "answer": {
+        "relayHookBaseUrl": null
+      }
+    },
+    {
+      "name": "noRelay",
+      "relayUrl": null,
+      "config": "{\"providerKind\":\"cloudflare_tunnel\",\"connectorToken\":\"token\",\"tunnelId\":\"tunnel\",\"tunnelName\":\"t3-0123456789abcdef\"}",
+      "answer": {
+        "relayHookBaseUrl": null
+      }
+    },
+    {
+      "name": "both",
+      "relayUrl": "https://relay.example",
+      "config": "{\"providerKind\":\"cloudflare_tunnel\",\"connectorToken\":\"token\",\"tunnelId\":\"tunnel\",\"tunnelName\":\"t3-0123456789abcdef\"}",
+      "answer": {
+        "relayHookBaseUrl": "https://relay.example/v1/hooks/0123456789abcdef"
+      }
+    },
+    {
+      "name": "slashes",
+      "relayUrl": "https://relay.example//",
+      "config": "{\"providerKind\":\"cloudflare_tunnel\",\"connectorToken\":\"token\",\"tunnelId\":\"tunnel\",\"tunnelName\":\"t3-env-0123456789abcdef\"}",
+      "answer": {
+        "relayHookBaseUrl": "https://relay.example/v1/hooks/0123456789abcdef"
+      }
+    },
+    {
+      "name": "mark",
+      "relayUrl": "﻿https://relay.example",
+      "config": "﻿{\"providerKind\":\"cloudflare_tunnel\",\"connectorToken\":\"token\",\"tunnelId\":\"tunnel\",\"tunnelName\":\"t3-0123456789abcdef\"}",
+      "answer": {
+        "relayHookBaseUrl": "https://relay.example/v1/hooks/0123456789abcdef"
+      }
+    },
+    {
+      "name": "emptyRelay",
+      "relayUrl": "",
+      "config": "{\"providerKind\":\"cloudflare_tunnel\",\"connectorToken\":\"token\",\"tunnelId\":\"tunnel\",\"tunnelName\":\"t3-0123456789abcdef\"}",
+      "answer": {
+        "relayHookBaseUrl": null
+      }
+    },
+    {
+      "name": "shortKey",
+      "relayUrl": "https://relay.example",
+      "config": "{\"providerKind\":\"cloudflare_tunnel\",\"connectorToken\":\"token\",\"tunnelId\":\"tunnel\",\"tunnelName\":\"t3-0123\"}",
+      "answer": {
+        "relayHookBaseUrl": null
+      }
+    },
+    {
+      "name": "upperKey",
+      "relayUrl": "https://relay.example",
+      "config": "{\"providerKind\":\"cloudflare_tunnel\",\"connectorToken\":\"token\",\"tunnelId\":\"tunnel\",\"tunnelName\":\"t3-0123456789ABCDEF\"}",
+      "answer": {
+        "relayHookBaseUrl": null
+      }
+    },
+    {
+      "name": "broken",
+      "relayUrl": "https://relay.example",
+      "config": "{",
+      "answer": {
+        "relayHookBaseUrl": null
+      }
+    }
+  ]
+}

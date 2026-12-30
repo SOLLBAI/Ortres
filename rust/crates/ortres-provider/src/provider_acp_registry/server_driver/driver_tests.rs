@@ -1299,6 +1299,43 @@ async fn drops_cached_and_session_reported_models_when_its_caches_are_invalidate
     );
 }
 
+/// Node leaves the agent without `nativeSessions` until its next refresh.
+#[tokio::test]
+async fn probes_again_after_a_start_that_the_probe_gave_way_to() {
+    let server = Server::new();
+    let models_path = server.write("models.json", r#"["model-a"]"#);
+    let mut catalog = inspected("1.0.0");
+    catalog.spawn = Some(server.agent(FAKE_AGENT, &[&models_path]));
+    let (started, is_started) = tokio::sync::oneshot::channel();
+    let (release, released) = tokio::sync::oneshot::channel::<()>();
+    let coordinator = server.coordinator.clone();
+    let starting = tokio::spawn(async move {
+        let start = move || async move {
+            let _ = started.send(());
+            released.await
+        };
+        coordinator
+            .with_foreground_startup("test-agent", start)
+            .await
+    });
+    is_started.await.expect("start");
+    let instance = Instance {
+        created: server
+            .create(INSTANCE, json!({ "agentId": "test-agent" }), catalog)
+            .await,
+    };
+    instance.refresh().await;
+    let waiting = instance.get().await;
+    assert_eq!(waiting["installed"], true);
+    assert_eq!(waiting["nativeSessions"], Value::Null);
+
+    let probed = instance.changes();
+    release.send(()).expect("release");
+    let probed = until(probed, |snapshot| !snapshot["nativeSessions"].is_null()).await;
+    assert_eq!(listed(&probed), ["model-a"]);
+    starting.await.expect("task").expect("start");
+}
+
 // driver.test.ts:1183
 #[tokio::test]
 async fn keeps_a_local_agents_reported_version_through_the_next_readiness_check() {

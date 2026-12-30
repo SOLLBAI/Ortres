@@ -54,6 +54,7 @@ const ProjectStore = await v2("ProjectStore");
 export const ProjectionStore = await v2("ProjectionStore");
 const ProviderAdapterRegistry = await v2("ProviderAdapterRegistry");
 const ProviderSessionManager = await v2("ProviderSessionManager");
+export const ProviderRuntimeRecoveryService = await v2("ProviderRuntimeRecoveryService");
 const ProviderSwitchService = await v2("ProviderSwitchService");
 const RuntimePolicy = await v2("RuntimePolicy");
 const ThreadForkService = await v2("ThreadForkService");
@@ -266,7 +267,7 @@ export const makeWorld = (options: WorldOptions) => {
       take: Effect.never,
     },
   );
-  const layer = Orchestrator.layer.pipe(
+  const layer = Layer.merge(Orchestrator.layer, ProviderRuntimeRecoveryService.layer).pipe(
     Layer.provide(
       Layer.mergeAll(
         layerCheckpoints,

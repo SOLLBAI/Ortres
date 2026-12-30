@@ -2,12 +2,12 @@
 
 ## Launcher ownership and compatibility
 
-A [stable launcher](../../apps/server/src/serviceLauncher.ts) owns the runtime selected by systemd,
-launchd, or Task Scheduler and is the only runtime writer of durable service state. Server children
-request updates over inherited IPC and never rewrite their service definition. Foreground CLI
-processes do not self-update.
+A [stable launcher](../../rust/crates/ortresd/src/command_line/service_launcher.rs) owns the
+runtime selected by systemd, launchd, or Task Scheduler and keeps the durable service state. A
+server child selects an update in that state file, by the launcher's own checks, and ends; it never
+rewrites its service definition. Foreground CLI processes do not self-update.
 
-Remote updates replace only the server child, not the launcher, so every existing background service
+Remote updates replace only the server, not the launcher, so every existing background service
 lags behind after a launcher-protocol bump. Keep new server runtimes compatible with the previous
 launcher protocol unless impossible, and validate protocol compatibility during preflight.
 
@@ -20,13 +20,17 @@ restarts never depend on npm cache eviction or a moving tag.
 2. Refuse the update if a database snapshot will not fit on disk. After the old child exits, snapshot
    SQLite (main, WAL, SHM) once per update so failed trial migrations are reversible without down
    migrations. Never overwrite that snapshot on retry. Files outside SQLite (such as attachments)
-   are outside this rollback boundary. An ortresd that `t3` started can outlive a server the
-   launcher had to kill, so both the snapshot and the restore first wait for its lock files.
-3. Start the new runtime as a trial. It must finish migrations, acquire fallible dependencies, bind
-   HTTP, and hold long-running roots at the activation gate before reporting `prepared`.
-4. Only after the launcher commits the new version durably and replies `committed` may the child
-   release activation gates and accept work. A failed or timed-out trial stops and restores the
-   snapshot before booting the old version.
+   are outside this rollback boundary. An `ortresd` started by an older release can outlive a server
+   the launcher had to kill, so both the snapshot and the restore first wait for its lock files.
+3. Start the new runtime as a [trial](../../rust/crates/ortresd/src/service_launcher/trial.rs).
+   It must finish migrations, acquire fallible dependencies, and bind HTTP before reporting
+   `prepared` in a file.
+4. Only after the launcher commits the new version durably, in the state file, may the child start
+   accepting work. A failed or timed-out trial stops and restores the snapshot before booting the
+   old version.
+
+A trial that sees no commit ends by itself, so it also rolls back under a launcher that does not
+read the `prepared` file.
 
 ## Client acknowledgement
 

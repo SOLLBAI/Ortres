@@ -24,7 +24,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
-use ortres_fs::read_file::{is_plain_root, node_realpath, resolve_absolute, separator};
+use ortres_fs::read_file::{
+    is_plain_root, node_realpath, resolve_absolute, root_length, separator,
+};
 use ortres_orchestration::thread_launch_service::CreateWorktreeProgress;
 use ortres_shared::js_text::js_trim;
 use ortres_shared::t3_project_file::parse_t3_project_file;
@@ -256,12 +258,8 @@ fn join(base: &str, name: &str) -> String {
 fn dirname(path: &str) -> String {
     match path.rfind(is_sep) {
         Some(index) => {
-            let head = &path[..index];
-            if head.is_empty() || (cfg!(windows) && head.len() == 2 && head.ends_with(':')) {
-                path[..=index].to_string()
-            } else {
-                head.to_string()
-            }
+            let end = index.max(root_length(path)).min(path.len());
+            path[..end].to_string()
         }
         None => path.to_string(),
     }
@@ -474,6 +472,9 @@ fn beyond_serde_json(contents: &str) -> bool {
 /// Whether Node's `parseT3ProjectFile` may answer otherwise than the Rust port, which answered
 /// `decoded`.
 pub(crate) fn parsers_may_differ(contents: &str, decoded: bool) -> bool {
+    if ortres_fs::collation::alone() {
+        return false;
+    }
     // Node's string pattern stops at a backslash before a line break, so it strips what follows.
     let broken_escape = contents
         .match_indices('\\')

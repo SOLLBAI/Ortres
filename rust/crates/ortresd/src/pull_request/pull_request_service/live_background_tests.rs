@@ -62,6 +62,67 @@ async fn reads_what_a_watch_of_github_compares_here() {
     assert_eq!(server.count("watched"), 1);
 }
 
+/// A GitHub that tells of one change after the stream of a subscription opens.
+fn telling_git_hub(asked: Asked) -> HttpClient {
+    let other = fake_git_hub(Arc::clone(&asked));
+    Arc::new(move |request| {
+        const SUBSCRIPTIONS: &str = "https://api.github.com/event-subscriptions";
+        let Some(path) = request.url.strip_prefix(SUBSCRIPTIONS) else {
+            return other(request);
+        };
+        lock(&asked).push(format!("{} event-subscriptions{path}", request.method));
+        let sent = |body: String| futures::stream::iter([Ok(body.into_bytes())]);
+        let body = if path == "/5/events" {
+            sent("event: com.github.pull_request.head.changed.v1\ndata: {}\n\n".to_owned())
+                .chain(futures::stream::pending())
+                .boxed()
+        } else {
+            let events_url = format!("{SUBSCRIPTIONS}/5/events");
+            sent(json!({ "id": 5, "events_url": events_url }).to_string()).boxed()
+        };
+        std::future::ready(Ok(HttpResponse {
+            status: 200,
+            headers: HashMap::new(),
+            body,
+        }))
+        .boxed()
+    })
+}
+
+#[tokio::test]
+async fn tells_a_watch_of_what_github_reports_to_the_app() {
+    let session = json!({
+        "accessToken": "ghu_made_up",
+        "accessTokenExpiresAt": null,
+        "refreshToken": null,
+        "refreshTokenExpiresAt": null,
+    });
+    let signed_in = json!({ "sourceControlHosts": { "github": {
+        "signIns": { "github.com": session.to_string() },
+    } } });
+    let subscribed = [
+        "POST event-subscriptions",
+        "GET event-subscriptions/5/events",
+    ];
+    // Without the app there is no feed, and the watch goes on with its sweeps.
+    for (settings, changes, requests) in [
+        (signed_in, 2, &subscribed[..]),
+        (json!({}), 0, &subscribed[..0]),
+    ] {
+        let asked = Asked::default();
+        let git_hub = telling_git_hub(Arc::clone(&asked));
+        let remote = "https://github.com/acme/web.git";
+        let server = server_with_settings(remote, None, git_hub, asked, settings).await;
+        let reads = BackgroundPullRequests(Arc::clone(&server.live));
+        // The opening counts as one, so that a watch reads what it missed.
+        let told = reads.changes(reference()).take(2).count();
+        assert_eq!(within(told).await, changes);
+        let mut asked = lock(&server.asked).clone();
+        asked.retain(|asked| asked.contains("event-subscriptions") && !asked.contains("DELETE"));
+        assert_eq!(asked, requests);
+    }
+}
+
 #[tokio::test]
 async fn asks_node_for_a_pull_request_of_another_host() {
     let reference = || {

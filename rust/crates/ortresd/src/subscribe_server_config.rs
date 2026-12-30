@@ -21,7 +21,7 @@ use crate::environment_theme::read_published_themes;
 use crate::methods::{hand_back, require_scope};
 use crate::orchestrator_host_ports::host_events;
 use crate::server_config_parts::{LATE_DISCOVERY_TIMEOUT, ServerParts, read_interfaces};
-use crate::server_get_config::{Caller, load, parts, settings};
+use crate::server_get_config::{Caller, keybindings, load, parts, settings};
 use crate::watch_directory_replacements::{
     AbortOnDrop, watch_directory_contents, watch_directory_entry,
 };
@@ -348,21 +348,20 @@ fn events(config: Value, deltas: bool, changes: BoxStream<'static, Change>) -> C
     stream::iter([Ok(vec![snapshot])]).chain(later).boxed()
 }
 
-/// A change for each write of the file at `path`. The watch is registered before this returns.
-fn file_changes<F>(path: PathBuf, read: F) -> BoxStream<'static, Change>
-where
-    F: Fn() -> Option<Change> + Send + Sync + 'static,
-{
+/// The feeds of a server without Node, where the owner in this process knows of a change later than
+/// the file at `path` shows it. Each begins with an event, for a change made before it was followed.
+pub const KEYBINDINGS_CHANGES: &str = "ownKeybindings";
+pub const SETTINGS_CHANGES: &str = "ownSettings";
+
+/// An event for each write of the file at `path`. The watch is registered before this returns.
+fn changes_of(caller: &Caller, own_topic: &str, path: PathBuf) -> BoxStream<'static, ()> {
+    if caller.node.answers_here() {
+        let told = host_events::follow(&caller.node, json!({ "topic": own_topic }));
+        return told.map(drop).boxed();
+    }
     let (ready, _) = watch::channel(false);
-    let read = Arc::new(read);
     watch_directory_entry(&path, ready)
-        .filter_map(move |event| {
-            let read = Arc::clone(&read);
-            async move {
-                event.ok()?;
-                tokio::task::spawn_blocking(move || read()).await.ok()?
-            }
-        })
+        .filter_map(|event| std::future::ready(event.ok()))
         .boxed()
 }
 
@@ -415,7 +414,7 @@ fn usage_limit_changes() -> BoxStream<'static, Change> {
 
 async fn open(caller: Arc<Caller>, options: Options) -> Result<ChunkStream, Failure> {
     // While Node starts it cannot be followed yet, and the client waits for this to open.
-    if !caller.node.is_connected() {
+    if !caller.node.is_connected() && !caller.node.answers_here() {
         return Err(hand_back());
     }
     let parts = parts().await.ok_or_else(hand_back)?;
@@ -430,19 +429,24 @@ async fn open(caller: Arc<Caller>, options: Options) -> Result<ChunkStream, Fail
     }
 
     // Watched before the config is read, so no change falls between the two.
+    let (reader, of_parts) = (Arc::clone(&caller), Arc::clone(&parts));
     let path = parts.state_file("keybindings.json");
-    let keybindings = file_changes(path.clone(), move || {
-        let state = crate::keybindings_file::read_keybindings_state(&path)?;
-        Some(Change::Keybindings(json!({
-            "keybindings": state.keybindings_json(),
-            "issues": state.issues,
-        })))
-    });
-    let (runtime, reader) = (tokio::runtime::Handle::current(), Arc::clone(&caller));
-    let settings_changes = file_changes(caller.settings.path.clone(), move || {
-        let read = runtime.block_on(settings(&reader));
-        Some(read.map_or(Change::Lost, Change::Settings))
-    });
+    let keybindings = changes_of(&caller, KEYBINDINGS_CHANGES, path)
+        .filter_map(move |()| {
+            let (reader, parts) = (Arc::clone(&reader), Arc::clone(&of_parts));
+            async move {
+                let read = keybindings(&reader, &parts).await;
+                read.ok().map(Change::Keybindings)
+            }
+        })
+        .boxed();
+    let reader = Arc::clone(&caller);
+    let settings_changes = changes_of(&caller, SETTINGS_CHANGES, caller.settings.path.clone())
+        .then(move |()| {
+            let reader = Arc::clone(&reader);
+            async move { (settings(&reader).await).map_or_else(|_| Change::Lost, Change::Settings) }
+        })
+        .boxed();
     let themes = options
         .environment_themes
         .then(|| theme_changes(parts.state_file("themes")));

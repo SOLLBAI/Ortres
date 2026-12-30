@@ -72,6 +72,7 @@ type Clock = Arc<dyn Fn() -> SystemTime + Send + Sync>;
 struct Inner {
     foreground_starts: UpdateBus<String>,
     active_foreground_counts: Mutex<HashMap<String, usize>>,
+    foreground_ends: watch::Sender<()>,
     available_commands_updates: UpdateBus<AvailableCommandsUpdate>,
     available_commands_by_instance: Mutex<HashMap<String, Value>>,
     live_configuration_updates: UpdateBus<LiveConfigurationUpdate>,
@@ -101,6 +102,8 @@ impl Drop for ForegroundCountGuard {
                 *count -= 1;
             }
         }
+        drop(counts);
+        self.inner.foreground_ends.send_replace(());
     }
 }
 
@@ -183,6 +186,7 @@ impl AcpRegistryRuntimeCoordinator {
             inner: Arc::new(Inner {
                 foreground_starts: UpdateBus::new(),
                 active_foreground_counts: Mutex::new(HashMap::new()),
+                foreground_ends: watch::Sender::new(()),
                 available_commands_updates: UpdateBus::new(),
                 available_commands_by_instance: Mutex::new(HashMap::new()),
                 live_configuration_updates: UpdateBus::new(),
@@ -254,6 +258,31 @@ impl AcpRegistryRuntimeCoordinator {
                     None => return Ok(None),
                 },
             }
+        }
+    }
+
+    /// Has no counterpart in Node, where a probe that gave way is lost until the next refresh, and
+    /// until then the agent seems to support no sessions.
+    pub async fn run_background_probe_between_startups<A, E, F, Fut>(
+        &self,
+        agent_id: &str,
+        effect: F,
+    ) -> Result<A, E>
+    where
+        A: Send + 'static,
+        E: Send + 'static,
+        F: Fn() -> Fut + Clone + Send + 'static,
+        Fut: Future<Output = Result<A, E>> + Send + 'static,
+    {
+        let mut ends = self.inner.foreground_ends.subscribe();
+        loop {
+            if let Some(probed) = self.run_background_probe(agent_id, effect.clone()).await? {
+                return Ok(probed);
+            }
+            // The sender lives as long as `self`.
+            let _ = ends
+                .wait_for(|()| !lock(&self.inner.active_foreground_counts).contains_key(agent_id))
+                .await;
         }
     }
 

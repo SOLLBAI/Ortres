@@ -2,6 +2,8 @@
 //! `apps/server/src/issue/linkedThreads.ts`.
 
 use crate::methods::is_untrimmed;
+use ortres_fs::collation::alone;
+use ortres_shared::js_text::js_trim;
 use rusqlite::Connection;
 use rusqlite::types::Value as Sql;
 use serde_json::{Value, json};
@@ -48,8 +50,8 @@ pub fn is_valid_input(payload: &Value) -> bool {
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
     });
     tracker
-        && text("host").is_some_and(|host| host.is_ascii())
-        && text("scope").is_some_and(|scope| scope.is_ascii())
+        && text("host").is_some_and(|host| alone() || host.is_ascii())
+        && text("scope").is_some_and(|scope| alone() || scope.is_ascii())
         && text("key").is_some()
 }
 
@@ -70,6 +72,9 @@ fn entity_id(value: &Sql) -> Option<Value> {
 /// `threadIssueKeyOf`'s normalization for an ASCII host or scope; anything
 /// else may normalize differently in JavaScript.
 fn normalized(value: &str) -> Option<String> {
+    if alone() {
+        return Some(js_trim(value).to_lowercase());
+    }
     value.is_ascii().then(|| value.trim().to_ascii_lowercase())
 }
 

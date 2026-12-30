@@ -4,10 +4,10 @@
 //! What the service asks of the provider instance registry, the projection store and the provider
 //! session manager comes in as the narrow traits below.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::panic::resume_unwind;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use futures::StreamExt;
 use futures::future::{BoxFuture, FutureExt};
@@ -353,6 +353,38 @@ impl ProviderAuthSessions for Arc<dyn ProviderSessionManagerV2Shape> {
     }
 }
 
+/// Before anything here can start a session.
+struct NoSessions;
+
+impl ProviderAuthProjections for NoSessions {
+    fn get_recovery_thread_ids(
+        &self,
+        _kind: RecoveryKind,
+    ) -> BoxFuture<'static, Option<Vec<String>>> {
+        std::future::ready(Some(Vec::new())).boxed()
+    }
+
+    fn get_thread_records(&self, _thread_id: &str) -> BoxFuture<'static, Option<Vec<Value>>> {
+        std::future::ready(Some(Vec::new())).boxed()
+    }
+}
+
+impl ProviderAuthSessions for NoSessions {
+    fn release(
+        &self,
+        _input: ReleaseProviderSessionInput,
+    ) -> BoxFuture<'static, ProviderSessionManagerV2Result<()>> {
+        std::future::ready(Ok(())).boxed()
+    }
+
+    fn close_instance(
+        &self,
+        _instance_id: &str,
+    ) -> BoxFuture<'static, ProviderSessionManagerV2Result<()>> {
+        std::future::ready(Ok(())).boxed()
+    }
+}
+
 /// `ProviderAuthStartInput` (`packages/contracts/src/providerSetup.ts`).
 pub struct ProviderAuthStartInput {
     pub instance_id: String,
@@ -414,15 +446,27 @@ pub(crate) async fn holding<T: Send + 'static>(
     }
 }
 
+type RunningSessions = (
+    Arc<dyn ProviderAuthProjections>,
+    Arc<dyn ProviderAuthSessions>,
+);
+
+/// Who runs the sessions that a change of credentials stops.
+#[derive(Clone)]
+enum SessionOwner {
+    /// Another process, for every provider here.
+    Elsewhere,
+    /// This process. Empty until it can start one, so there is none to stop before that.
+    Here(Arc<OnceLock<RunningSessions>>),
+}
+
 /// `ProviderAuthService`
 #[derive(Clone)]
 pub struct ProviderAuthService {
     registry: Arc<dyn ProviderAuthInstances>,
-    /// `None` when another process runs the sessions of every provider here.
-    sessions: Option<(
-        Arc<dyn ProviderAuthProjections>,
-        Arc<dyn ProviderAuthSessions>,
-    )>,
+    sessions: SessionOwner,
+    /// How often the sessions of an instance were stopped for a change.
+    session_stops: Arc<Mutex<HashMap<String, u64>>>,
     credential_changes: Arc<tokio::sync::Mutex<()>>,
 }
 
@@ -432,25 +476,68 @@ pub fn make_provider_auth_service(
     projections: Arc<dyn ProviderAuthProjections>,
     provider_sessions: Arc<dyn ProviderAuthSessions>,
 ) -> ProviderAuthService {
-    ProviderAuthService {
-        registry,
-        sessions: Some((projections, provider_sessions)),
-        credential_changes: Arc::default(),
-    }
+    let running = OnceLock::from((projections, provider_sessions));
+    with_sessions(registry, SessionOwner::Here(Arc::new(running)))
+}
+
+/// `makeProviderAuthService` before the sessions can run: [`ProviderAuthService::run_sessions`]
+/// has to come before the first of them starts.
+pub fn make_auth_service_before_sessions(
+    registry: Arc<dyn ProviderAuthInstances>,
+) -> ProviderAuthService {
+    with_sessions(registry, SessionOwner::Here(Arc::default()))
 }
 
 /// `makeProviderAuthService` for controllers that all have `stop_sessions`.
 pub fn make_remote_sessions_auth_service(
     registry: Arc<dyn ProviderAuthInstances>,
 ) -> ProviderAuthService {
+    with_sessions(registry, SessionOwner::Elsewhere)
+}
+
+fn with_sessions(
+    registry: Arc<dyn ProviderAuthInstances>,
+    sessions: SessionOwner,
+) -> ProviderAuthService {
     ProviderAuthService {
         registry,
-        sessions: None,
+        sessions,
+        session_stops: Arc::default(),
         credential_changes: Arc::default(),
     }
 }
 
 impl ProviderAuthService {
+    /// Has every change of credentials from now on stop these sessions. `false` when it
+    /// already has some, which stay.
+    #[must_use]
+    pub fn run_sessions(
+        &self,
+        projections: Arc<dyn ProviderAuthProjections>,
+        provider_sessions: Arc<dyn ProviderAuthSessions>,
+    ) -> bool {
+        match &self.sessions {
+            SessionOwner::Elsewhere => false,
+            SessionOwner::Here(running) => running.set((projections, provider_sessions)).is_ok(),
+        }
+    }
+
+    /// How often the sessions of the instance were stopped for a change of credentials. A session
+    /// that was starting meanwhile may have been missed.
+    pub fn session_stops(&self, instance_id: &str) -> u64 {
+        let stops = self.session_stops.lock();
+        let stops = stops.unwrap_or_else(PoisonError::into_inner);
+        stops.get(instance_id).copied().unwrap_or_default()
+    }
+
+    fn count_session_stops(&self, instance_ids: &HashSet<String>) {
+        let stops = self.session_stops.lock();
+        let mut stops = stops.unwrap_or_else(PoisonError::into_inner);
+        for instance_id in instance_ids {
+            *stops.entry(instance_id.clone()).or_default() += 1;
+        }
+    }
+
     fn get_controller(
         &self,
         instance_id: &str,
@@ -484,7 +571,9 @@ impl ProviderAuthService {
             let failure = |detail: &str| setup_error(&instance_id, "stopSessions", detail);
             let stop_failure =
                 || failure("Could not stop all sessions for this provider. Try again.");
-            let (projections, provider_sessions) = service.sessions.ok_or_else(stop_failure)?;
+            let SessionOwner::Here(running) = &service.sessions else {
+                return Err(stop_failure());
+            };
             let mut affected_ids = HashSet::from([instance_id.clone()]);
             if let Some(binding) = &binding {
                 affected_ids.extend(
@@ -496,6 +585,11 @@ impl ProviderAuthService {
                         .map(|instance| instance.instance_id),
                 );
             }
+            // Before the look at who runs them, so that no session starts unseen in between.
+            service.count_session_stops(&affected_ids);
+            let running = running.get().cloned();
+            let (projections, provider_sessions) =
+                running.unwrap_or_else(|| (Arc::new(NoSessions), Arc::new(NoSessions)));
             let thread_ids = projections
                 .get_recovery_thread_ids(RecoveryKind::Runtime)
                 .await

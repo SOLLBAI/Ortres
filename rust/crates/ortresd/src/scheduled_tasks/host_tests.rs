@@ -1,5 +1,6 @@
 #![allow(clippy::expect_used, clippy::panic)]
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::*;
 use crate::owned_tables::testing::{HEAD, tables_expecting};
@@ -562,4 +563,79 @@ async fn a_stop_waits_for_the_run_under_way_and_starts_no_other() {
     );
     two_ticks(&mut node).await;
     assert_eq!(last_run(&database), ("succeeded".to_owned(), None, 2));
+}
+
+/// The answers of a server without Node whose threads run once `ready` says so. `waiting` hears of
+/// each tick.
+fn alone(ready: Arc<AtomicBool>, waiting: Arc<AtomicUsize>) -> Arc<NodeCalls> {
+    let node = Arc::new(NodeCalls::default());
+    node.answer_here(Box::new(move |tag, _| {
+        if tag != "scheduledTaskReady" {
+            return None;
+        }
+        waiting.fetch_add(1, Ordering::SeqCst);
+        let ready = ready.load(Ordering::SeqCst);
+        ready.then(|| future::ready(Ok(Value::Null)).boxed())
+    }));
+    node
+}
+
+#[tokio::test]
+async fn a_due_task_waits_for_the_threads_and_then_runs_once() {
+    let (_folder, owned, database) = database();
+    // Written by an earlier server, as a save here asks the threads about the project.
+    let mut node = StandIn::new();
+    let earlier = host_with_a_due_task(&mut node, &owned, &database, threads_in_node()).await;
+    drop((earlier, node));
+    let task_id: String = database
+        .query_row("SELECT task_id FROM scheduled_tasks", [], |row| row.get(0))
+        .expect("task");
+
+    let (ready, ticks) = (Arc::new(AtomicBool::new(false)), Arc::default());
+    let (_here, found, mut launches) = threads_here(1);
+    let local: FindLocalThreads = {
+        let ready = Arc::clone(&ready);
+        Arc::new(move || {
+            if ready.load(Ordering::SeqCst) {
+                found()
+            } else {
+                None
+            }
+        })
+    };
+    let host = new_host();
+    let node = alone(Arc::clone(&ready), Arc::clone(&ticks));
+    host.activate(&owned, node, local, &json!({}))
+        .await
+        .expect("activated");
+    let several_ticks = async || {
+        let until = ticks.load(Ordering::SeqCst) + 6;
+        while ticks.load(Ordering::SeqCst) < until {
+            tokio::time::sleep(TICK).await;
+        }
+    };
+    several_ticks().await;
+    let untouched = ("never".to_owned(), None, 0);
+    assert_eq!(last_run(&database), untouched);
+
+    let hosted = host.get().expect("active");
+    let by_hand = hosted
+        .run(async move |service| service.run_now(&task_id).await.map(|_| ()))
+        .await
+        .expect("ran");
+    assert_eq!(
+        by_hand.expect_err("refused").message,
+        "Scheduled tasks are not ready yet. Try again shortly."
+    );
+    assert_eq!(last_run(&database), untouched);
+    assert!(launches.try_recv().is_err());
+
+    ready.store(true, Ordering::SeqCst);
+    launches.recv().await.expect("a launch");
+    while last_run(&database).0 == "running" {
+        tokio::time::sleep(TICK).await;
+    }
+    several_ticks().await;
+    assert!(launches.try_recv().is_err());
+    assert_eq!(last_run(&database), ("succeeded".to_owned(), None, 1));
 }

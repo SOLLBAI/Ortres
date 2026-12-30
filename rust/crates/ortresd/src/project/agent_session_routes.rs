@@ -17,6 +17,7 @@ use super::agent_session_import_rpc::{
 use super::agent_session_importer::AgentSessionImporter;
 use super::agent_session_scanner::SessionScanner;
 use super::agent_session_scanner::files::{Folders, ScannerFolders, temporary_directory};
+use super::project_service::ServerSettingsService;
 use crate::agent_sessions::{self, SettingsSource};
 use crate::db::Store;
 use crate::methods::{HandBack, hand_back_because, require_scope};
@@ -40,6 +41,14 @@ pub fn is_valid_input(tag: &str, payload: &Value) -> bool {
 
 /// The scanner of the running threads, which keeps what its last scan found.
 static SCANNER: OnceLock<SessionScanner> = OnceLock::new();
+/// Only of a server without Node. Node keeps the secrets in its own.
+static OWN_SETTINGS: OnceLock<Arc<dyn ServerSettingsService>> = OnceLock::new();
+
+/// Has the scan find the homes in `settings`, before the first of them.
+pub fn find_homes_in(settings: Arc<dyn ServerSettingsService>) {
+    // Only one server runs in a process.
+    let _ = OWN_SETTINGS.set(settings);
+}
 
 #[derive(Clone)]
 struct Sessions {
@@ -68,8 +77,9 @@ impl Sessions {
             worktrees_dir: format!("{base_dir}/worktrees"),
             temporary: temporary_directory(),
         };
+        let settings = OWN_SETTINGS.get().cloned();
         Ok(SessionScanner::new(
-            Arc::new(NodeSettings(Arc::clone(&self.node))),
+            settings.unwrap_or_else(|| Arc::new(NodeSettings(Arc::clone(&self.node)))),
             threads.runtime.stores.sql.clone(),
             Folders::new(folders, Arc::new(definitions), Arc::new(now_millis)),
         ))

@@ -154,8 +154,8 @@ pub struct ProviderRuntimeReconciliationSummary {
     /// The threads that failed twice. Until the next pass takes them again, their lost runs still
     /// say that they run. Node fails recovery instead, before `prepareTrial` in
     /// `serverRuntimeStartup.ts`, so an updated server that cannot read a thread goes back to the
-    /// version before. When this is not empty, the caller must therefore fail an update trial, and
-    /// tell the user which threads were skipped.
+    /// version before. When this is not empty, the caller must therefore fail an update trial.
+    /// `runtime_layer/skipped_threads.rs` tells the user.
     pub skipped_threads: Vec<String>,
 }
 

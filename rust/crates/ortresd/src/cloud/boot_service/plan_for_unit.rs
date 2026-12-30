@@ -61,7 +61,7 @@ async fn remove_if_present(path: &str) -> io::Result<()> {
 
 /// The marker of a restart in progress. Dropping it removes the file, also when the restart is
 /// cancelled.
-struct RestartMark(Option<String>);
+pub(super) struct RestartMark(Option<String>);
 
 impl Drop for RestartMark {
     fn drop(&mut self) {
@@ -346,7 +346,7 @@ impl BootServiceInner {
     }
 
     /// Reuses the desktop marker so already released servers recognize the restart.
-    async fn mark_restart(&self) -> RestartMark {
+    pub(super) async fn mark_restart(&self) -> RestartMark {
         match write_private(&self.restart_marker, b"").await {
             Ok(()) => RestartMark(Some(self.restart_marker.clone())),
             Err(error) => {
@@ -760,7 +760,7 @@ impl BootService {
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-pub(super) mod harness {
+pub(crate) mod harness {
     use std::path::Path;
     use std::sync::Mutex;
 

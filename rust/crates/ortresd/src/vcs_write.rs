@@ -48,10 +48,11 @@
 //! `ws.ts` forks after either write (`refreshGitStatus`) runs here, since ortresd owns
 //! git status while it runs Node.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use ortres_protocol::Failure;
+use ortres_protocol::{CauseReason, Failure};
 use serde_json::{Value, json};
 
 use crate::git_execute::GitFailure;
@@ -233,6 +234,36 @@ impl Held {
     }
 }
 
+/// How the refusal of a lease ends that waited for its lock in vain.
+pub const LOCK_TIMED_OUT: &str = "timed out waiting for the lock";
+
+/// Why a [`WriteLease`] was not given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotGiven {
+    /// Somebody else had the lock for as long as this waited. Told only without Node.
+    Busy,
+    Refused,
+}
+
+impl NotGiven {
+    fn of(node: &NodeCalls, error: &NodeCallError) -> Self {
+        let is_timeout = |reason: &CauseReason| match reason {
+            CauseReason::Die(Value::String(message)) => message.ends_with(LOCK_TIMED_OUT),
+            _ => false,
+        };
+        let timed_out = match error {
+            NodeCallError::TimedOut => true,
+            NodeCallError::Failed(reasons) => reasons.iter().any(is_timeout),
+            _ => false,
+        };
+        if timed_out && node.answers_here() {
+            Self::Busy
+        } else {
+            Self::Refused
+        }
+    }
+}
+
 /// Node's write lease, held from `acquire` until `release` (or drop).
 pub struct WriteLease {
     node: Arc<NodeCalls>,
@@ -245,6 +276,15 @@ pub struct WriteLease {
 impl WriteLease {
     /// `None` when Node did not give it; nothing is held then.
     pub async fn acquire(node: &Arc<NodeCalls>, cwd: &str, lock: WriteLock<'_>) -> Option<Self> {
+        Self::ask(node, cwd, lock).await.ok()
+    }
+
+    /// [`Self::acquire`], with why it was not given.
+    pub async fn ask(
+        node: &Arc<NodeCalls>,
+        cwd: &str,
+        lock: WriteLock<'_>,
+    ) -> Result<Self, NotGiven> {
         let id = uuid::Uuid::new_v4().to_string();
         let payload = lock.payload(&id, cwd);
         let held = Arc::new(Held::default());
@@ -253,10 +293,9 @@ impl WriteLease {
             id: &id,
             answered: false,
         };
-        let given = node
-            .call(WRITE_LEASE, payload, ACQUIRE_TIMEOUT)
-            .await
-            .is_ok();
+        let answer = node.call(WRITE_LEASE, payload, ACQUIRE_TIMEOUT).await;
+        let refusal = answer.err().map(|error| NotGiven::of(node, &error));
+        let given = refusal.is_none();
         asked.answered = true;
         drop(asked);
         // The wait may have used up the lease's time, so work that goes on for long under these
@@ -278,10 +317,10 @@ impl WriteLease {
         if !renewed {
             // Cancels an acquisition still running in Node, or a lease it took late.
             give_back(node.clone(), id);
-            return None;
+            return Err(refusal.unwrap_or(NotGiven::Refused));
         }
         let renewer = tokio::spawn(renew(node.clone(), id.clone(), held.clone()));
-        Some(Self {
+        Ok(Self {
             node: node.clone(),
             id,
             held,
@@ -455,6 +494,13 @@ fn lease_refused() -> Failure {
     hand_back_because(HandBack::Lease)
 }
 
+fn not_given(why: NotGiven) -> Failure {
+    match why {
+        NotGiven::Busy => hand_back_because(HandBack::Busy),
+        NotGiven::Refused => lease_refused(),
+    }
+}
+
 fn unsupported() -> Failure {
     hand_back_because(HandBack::Unsupported)
 }
@@ -482,9 +528,9 @@ pub async fn create_ref(vcs: &Arc<VcsState>, git: &str, payload: &Value) -> Resu
         let clear_caches = payload.get("clearCaches") == Some(&Value::Bool(true));
         return create_and_switch_ref(vcs, git, cwd, ref_name, start_point, clear_caches).await;
     }
-    let lease = WriteLease::acquire(vcs.node(), cwd, WriteLock::SharedConfig)
+    let lease = WriteLease::ask(vcs.node(), cwd, WriteLock::SharedConfig)
         .await
-        .ok_or_else(lease_refused)?;
+        .map_err(not_given)?;
     let result = crate::git_ref_run::create_ref(git, cwd, ref_name, start_point).await;
     lease.release().await;
     let value = result.map_err(failure)?;
@@ -505,23 +551,60 @@ pub async fn init(vcs: &Arc<VcsState>, payload: &Value) -> Result<Value, Failure
     let result = init_repository(cwd).await;
     lease.release().await;
     result.map_err(|error| match error {
-        VcsError::ProcessSpawn { .. } | VcsError::ProcessOutputRead { .. } => unsupported(),
+        VcsError::ProcessSpawn { .. } | VcsError::ProcessOutputRead { .. }
+            if !vcs.node().answers_here() =>
+        {
+            unsupported()
+        }
         error => Failure::Fail(error.encode()),
     })?;
     refresh_status_after(vcs, cwd);
     Ok(Value::Null)
 }
 
+/// Whether a lease that a write asked for on its way was refused as [`NotGiven::Busy`]: the
+/// executors only know that there was none.
+#[derive(Default)]
+struct WasBusy(AtomicBool);
+
+impl WasBusy {
+    fn note(&self, asked: Result<WriteLease, NotGiven>) -> Option<WriteLease> {
+        if matches!(asked, Err(NotGiven::Busy)) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+        asked.ok()
+    }
+
+    fn failure(&self, error: GitFailure) -> Failure {
+        match error {
+            GitFailure::HandBack if self.0.load(Ordering::Relaxed) => not_given(NotGiven::Busy),
+            error => failure(error),
+        }
+    }
+}
+
 /// Node's shared-config lock for `createWorktree`'s config writes, one lease per write.
 pub struct LeasedConfigLock<'a> {
-    pub node: &'a Arc<NodeCalls>,
-    pub cwd: &'a str,
+    node: &'a Arc<NodeCalls>,
+    cwd: &'a str,
+    was_busy: WasBusy,
+}
+
+impl<'a> LeasedConfigLock<'a> {
+    pub fn new(node: &'a Arc<NodeCalls>, cwd: &'a str) -> Self {
+        Self {
+            node,
+            cwd,
+            was_busy: WasBusy::default(),
+        }
+    }
 }
 
 impl ConfigLock for LeasedConfigLock<'_> {
     type Guard = WriteLease;
     async fn hold(&self) -> Option<WriteLease> {
-        WriteLease::acquire(self.node, self.cwd, WriteLock::SharedConfig).await
+        let asked = WriteLease::ask(self.node, self.cwd, WriteLock::SharedConfig).await;
+        self.was_busy.note(asked)
     }
     async fn release(&self, guard: WriteLease) {
         guard.release().await;
@@ -603,10 +686,10 @@ pub async fn create_worktree(
         progress: None,
         attempt: None,
     };
-    let lease = WriteLease::acquire(node, cwd, WriteLock::Repository)
+    let lease = WriteLease::ask(node, cwd, WriteLock::Repository)
         .await
-        .ok_or_else(lease_refused)?;
-    let config = LeasedConfigLock { node, cwd };
+        .map_err(not_given)?;
+    let config = LeasedConfigLock::new(node, cwd);
     let result =
         crate::git_worktree_run::create_worktree_locked(git, input, options, &config).await;
     if result.is_ok()
@@ -616,7 +699,7 @@ pub async fn create_worktree(
     }
     // Node drops the ref and worktree caches (`invalidateWorktreeCreationCaches`) on release.
     lease.release().await;
-    let value = result.map_err(failure)?;
+    let value = result.map_err(|error| config.was_busy.failure(error))?;
     refresh_status_after(vcs, cwd);
     Ok(value)
 }
@@ -656,9 +739,9 @@ pub async fn remove_worktree(
         }
         _ => return Err(unsupported()),
     }
-    let lease = WriteLease::acquire(node, cwd, WriteLock::Repository)
+    let lease = WriteLease::ask(node, cwd, WriteLock::Repository)
         .await
-        .ok_or_else(lease_refused)?;
+        .map_err(not_given)?;
     let result = crate::git_worktree_run::remove_worktree(git, cwd, path, force).await;
     lease.release().await;
     result.map_err(failure)?;
@@ -668,27 +751,37 @@ pub async fn remove_worktree(
 
 /// `assertCheckoutIdle`, asked of Node before anything runs: only a clear `true` goes on.
 /// A busy checkout, a guard not registered yet, or no Node hands the request back, and Node
-/// answers it (with its own "still working in this checkout" error when busy).
-async fn checkout_is_idle(node: &Arc<NodeCalls>, operation: &str, cwd: &str) -> bool {
+/// answers it (with its own "still working in this checkout" error when busy). Without Node the
+/// answer for a busy checkout is that error.
+async fn checkout_is_idle(
+    node: &Arc<NodeCalls>,
+    operation: &str,
+    cwd: &str,
+) -> Result<(), Failure> {
     let payload = json!({ "operation": operation, "cwd": cwd });
-    node.call(CHECKOUT_IDLE, payload, ACQUIRE_TIMEOUT).await == Ok(Value::Bool(true))
+    match node.call(CHECKOUT_IDLE, payload, ACQUIRE_TIMEOUT).await {
+        Ok(Value::Bool(true)) => Ok(()),
+        Ok(mut answer) if answer.get("error").is_some() => {
+            Err(Failure::Fail(answer["error"].take()))
+        }
+        _ => Err(lease_refused()),
+    }
 }
 
 /// The idle check, then the checkout lease for the whole switch, then the switch.
-/// `None`: handed back, nothing written.
+/// Fails with a hand-back or a busy checkout, nothing written.
 async fn under_checkout_lease<T>(
     node: &Arc<NodeCalls>,
     operation: &str,
     cwd: &str,
     write: impl Future<Output = T>,
-) -> Option<T> {
-    if !checkout_is_idle(node, operation, cwd).await {
-        return None;
-    }
-    let lease = WriteLease::acquire(node, cwd, WriteLock::Checkout).await?;
+) -> Result<T, Failure> {
+    checkout_is_idle(node, operation, cwd).await?;
+    let lease = WriteLease::ask(node, cwd, WriteLock::Checkout).await;
+    let lease = lease.map_err(not_given)?;
     let result = write.await;
     lease.release().await;
-    Some(result)
+    Ok(result)
 }
 
 /// What `ws.ts` runs after a successful switch: `refreshAfterCheckout(cwd)`, which returns once
@@ -711,12 +804,10 @@ pub async fn switch_ref(vcs: &Arc<VcsState>, git: &str, payload: &Value) -> Resu
     let cwd = payload["cwd"].as_str().ok_or_else(gate)?;
     let ref_name = payload["refName"].as_str().ok_or_else(gate)?;
     let node = vcs.node();
-    let config = LeasedConfigLock { node, cwd };
+    let config = LeasedConfigLock::new(node, cwd);
     let write = crate::git_switch_ref_run::switch_ref_locked(git, cwd, ref_name, &config, false);
-    let result = under_checkout_lease(node, "GitWorkflowService.switchRef", cwd, write)
-        .await
-        .ok_or_else(lease_refused)?;
-    let value = result.map_err(failure)?;
+    let result = under_checkout_lease(node, "GitWorkflowService.switchRef", cwd, write).await?;
+    let value = result.map_err(|error| config.was_busy.failure(error))?;
     refresh_after_checkout(vcs, cwd).await;
     Ok(value)
 }
@@ -732,7 +823,7 @@ async fn create_and_switch_ref(
     clear_caches: bool,
 ) -> Result<Value, Failure> {
     let node = vcs.node();
-    let config = LeasedConfigLock { node, cwd };
+    let config = LeasedConfigLock::new(node, cwd);
     let write = async {
         let result = crate::git_switch_ref_run::create_and_switch_ref_locked(
             git,
@@ -749,10 +840,8 @@ async fn create_and_switch_ref(
         }
         result
     };
-    let result = under_checkout_lease(node, "GitWorkflowService.createRef", cwd, write)
-        .await
-        .ok_or_else(lease_refused)?;
-    let value = result.map_err(failure)?;
+    let result = under_checkout_lease(node, "GitWorkflowService.createRef", cwd, write).await?;
+    let value = result.map_err(|error| config.was_busy.failure(error))?;
     refresh_after_checkout(vcs, cwd).await;
     Ok(value)
 }
@@ -762,12 +851,15 @@ async fn create_and_switch_ref(
 struct LeasedStatusFetch<'a> {
     node: &'a Arc<NodeCalls>,
     cwd: &'a str,
+    was_busy: WasBusy,
 }
 
 impl StatusFetchClaim for LeasedStatusFetch<'_> {
     type Guard = WriteLease;
     async fn claim(&self, remote: &str) -> Option<WriteLease> {
-        WriteLease::acquire(self.node, self.cwd, WriteLock::StatusFetch { remote }).await
+        let lock = WriteLock::StatusFetch { remote };
+        let asked = WriteLease::ask(self.node, self.cwd, lock).await;
+        self.was_busy.note(asked)
     }
     async fn settle(&self, guard: WriteLease, ok: bool, fetched_upstream_only: bool) {
         guard.release_pull(ok, fetched_upstream_only).await;
@@ -782,13 +874,21 @@ impl StatusFetchClaim for LeasedStatusFetch<'_> {
 pub async fn pull(vcs: &Arc<VcsState>, git: &str, payload: &Value) -> Result<Value, Failure> {
     let cwd = read_cwd(payload).ok_or_else(gate)?;
     let node = vcs.node();
-    let Some(lease) = WriteLease::acquire(node, cwd, WriteLock::Repository).await else {
-        return Err(without_lease(&crate::vcs_driver_registry::layer(), cwd).await);
+    let lease = match WriteLease::ask(node, cwd, WriteLock::Repository).await {
+        Ok(lease) => lease,
+        Err(why @ NotGiven::Busy) => return Err(not_given(why)),
+        Err(NotGiven::Refused) => {
+            return Err(without_lease(&crate::vcs_driver_registry::layer(), cwd).await);
+        }
     };
-    let claim = LeasedStatusFetch { node, cwd };
+    let claim = LeasedStatusFetch {
+        node,
+        cwd,
+        was_busy: WasBusy::default(),
+    };
     let result = crate::git_pull_run::pull_current_branch_claimed(git, cwd, &claim).await;
     lease.release().await;
-    let value = result.map_err(failure)?;
+    let value = result.map_err(|error| claim.was_busy.failure(error))?;
     refresh_status_after(vcs, cwd);
     Ok(value)
 }

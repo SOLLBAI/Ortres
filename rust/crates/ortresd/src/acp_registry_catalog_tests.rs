@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::vcs_write::HELD_FOR;
+use futures::FutureExt as _;
 use ortres_protocol::Exit;
 use pretty_assertions::assert_eq;
 use std::sync::Mutex;
@@ -270,6 +271,28 @@ async fn a_failed_download_goes_to_node_and_the_next_search_retries() {
         hand_back
     );
     assert_eq!(f.requests.load(Ordering::SeqCst), 4);
+}
+
+#[tokio::test]
+async fn without_node_a_failed_download_leaves_the_cached_index() {
+    let f = fixture(None);
+    let node = NodeCalls::default();
+    node.answer_here(Box::new(|tag, _| {
+        let host =
+            json!({ "platform": "linux", "architecture": "x64", "packageManagers": ["npm"] });
+        (tag == SEARCH_HOST).then(|| std::future::ready(Ok(host)).boxed())
+    }));
+    let query = json!({ "query": "example" });
+    let refused = f.catalog.search_at(&node, &query, 1).await.unwrap_err();
+    let Failure::Fail(refused) = refused else {
+        panic!("it must not go to Node");
+    };
+    assert_eq!(refused["reason"], "registry_unavailable");
+    let index = registry(&[agent("example-agent", "Example", npx("@example/acp@1.2.3"))]);
+    write_cache(&f.catalog.cache_file, &String::from_utf8(index).unwrap()).unwrap();
+    let found = f.catalog.search_at(&node, &query, 1).await.unwrap();
+    assert_eq!(ids(&found), ["example-agent"]);
+    assert_eq!(f.requests.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]
@@ -567,8 +590,48 @@ pub(super) fn files_in(root: &Path) -> std::collections::BTreeMap<String, String
     files
 }
 
+/// Answers in place of Node: with the lease, or with why there is none.
+fn alone(refusal: Option<&'static str>) -> Arc<NodeCalls> {
+    let calls = Arc::new(NodeCalls::default());
+    calls.answer_here(Box::new(move |tag, _| {
+        let answer = match (tag, refusal) {
+            (UNINSTALL_LEASE, Some(reason)) => Err(vec![CauseReason::Die(json!(reason))]),
+            (UNINSTALL_LEASE_RENEW, _) => Ok(json!(true)),
+            _ => Ok(Value::Null),
+        };
+        Some(std::future::ready(answer).boxed())
+    }));
+    calls
+}
+
 #[tokio::test]
 async fn uninstalls_like_node_in_the_recorded_cases() {
+    uninstall_recorded(false).await;
+}
+
+#[tokio::test]
+async fn answers_every_recorded_uninstall_without_node() {
+    uninstall_recorded(true).await;
+}
+
+#[tokio::test]
+async fn says_without_node_why_an_agent_was_not_looked_at() {
+    let f = fixture(None);
+    let payload = json!({ "agentId": "example-agent" });
+    let unreadable = alone(Some(REFERENCES_UNREAD));
+    let unread = f.catalog.uninstall(&unreadable, &payload);
+    let expected = prepare::failure(&install::install_failed(REFERENCES_UNREAD));
+    assert_eq!(unread.await, Err(expected));
+    let leased = alone(Some("Lease a timed out"));
+    let busy = f.catalog.uninstall(&leased, &payload);
+    let detail = "ACP Registry agent example-agent is being installed or changed. Try again when that is done.";
+    assert_eq!(
+        busy.await,
+        Err(prepare::failure(&install::install_failed(detail)))
+    );
+}
+
+async fn uninstall_recorded(is_alone: bool) {
     let method = "server.uninstallAcpRegistryManagedBinary";
     let f = fixture(None);
     let base = f.base.path();
@@ -585,6 +648,21 @@ async fn uninstalls_like_node_in_the_recorded_cases() {
     for (case, answer) in recorded(method) {
         assert!(is_valid_uninstall(&case["payload"]), "{}", case["name"]);
         let in_use = case["inUse"].as_bool().unwrap();
+        if is_alone {
+            let node = alone(in_use.then_some(AGENT_IN_USE));
+            let removed = f.catalog.uninstall(&node, &case["payload"]).await;
+            let expected = match answer["exit"].get("err") {
+                Some(error) => {
+                    let mut error = error.clone();
+                    // The error of the file system is only Node's.
+                    error["cause"].as_object_mut().unwrap().remove("cause");
+                    Err(Failure::Fail(error))
+                }
+                None => Ok(answer["exit"]["ok"].clone()),
+            };
+            assert_eq!(removed, expected, "{}", case["name"]);
+            continue;
+        }
         // For an agent in use Node gives no lease and answers the request itself.
         let node = if in_use {
             fake_node(|tag, _| (tag == UNINSTALL_LEASE_RELEASE).then_some(Value::Null))

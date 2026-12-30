@@ -205,10 +205,9 @@ export function make(input: {
       // An AppImage runs from a new mount path each launch; its file path is the stable install.
       appImage ? NodeFSP.realpath(appImage) : undefined,
     ]);
-    const prefix = NodeCrypto.createHash("sha256")
+    return NodeCrypto.createHash("sha256")
       .update(JSON.stringify([home, installation ?? executable]))
       .digest("hex");
-    return { prefix, executable };
   };
   const privateDirectory = async () => {
     const info = await NodeFSP.lstat(directory);
@@ -219,12 +218,13 @@ export function make(input: {
 
   return {
     /** Returns the record path, which the launcher removes after observing the backend exit. */
-    async track(backendPid: number): Promise<string | undefined> {
+    async track(backendPid: number, backendPath: string): Promise<string | undefined> {
       try {
-        const [native, bootId, { prefix, executable }] = await Promise.all([
+        const [native, bootId, prefix, executable] = await Promise.all([
           loadProcessIdentity(),
           readBootId(),
           scope(),
+          NodeFSP.realpath(backendPath),
         ]);
         const launcher = native.read(input.launcherPid);
         const backend = native.read(backendPid);
@@ -268,7 +268,7 @@ export function make(input: {
     async recover(signal: AbortSignal = new AbortController().signal): Promise<void> {
       try {
         await privateDirectory();
-        const { prefix } = await scope();
+        const prefix = await scope();
         const records = (await NodeFSP.readdir(directory)).filter(
           (name) => name.startsWith(`${prefix}.`) && observedFileName.test(name),
         );

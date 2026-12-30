@@ -80,6 +80,7 @@ use crate::provider::claude_usage_limits::{
     ClaudeScopedLimitNames, make_claude_scoped_limit_names,
 };
 use crate::provider::provider_workspace_id::provider_workspace_id_digest;
+use crate::provider::session_members::{ClaudeSessions, ResetCredit};
 use crate::reset_credit_coordinator::{
     ProviderConsumeResetCreditOutcome, ResetCreditCoordinator, ServerProviderUsageLimits,
     ServerProviderUsageUnavailable, ServerProviderUsageUnavailableReason, UsageSnapshot,
@@ -462,6 +463,23 @@ type WeakSnapshot = Weak<MadeManagedServerProvider<ProviderSnapshotSettings<Clau
 pub struct ClaudeDriverInstance {
     pub instance: ProviderInstance,
     pub snapshot: DriverSnapshot<ClaudeDriverSettings>,
+    pub claude_sessions: ClaudeSessions,
+    pub reset_credit: ResetCredit,
+}
+
+/// The credit that a request spends, and the version of Claude that asks for it.
+fn grant(current: &Value, credit_id: Option<String>) -> Option<(String, String)> {
+    let credits = &current["usageLimits"]["resetCredits"];
+    let grant_id = match credit_id {
+        None => credits["nextCreditId"].as_str()?.to_owned(),
+        Some(credit_id) => {
+            let mut options = credits["options"].as_array()?.iter();
+            options.find(|option| option["creditId"] == credit_id.as_str())?;
+            credit_id
+        }
+    };
+    let version = current["version"].as_str()?.to_owned();
+    (!grant_id.is_empty() && !version.is_empty()).then_some((grant_id, version))
 }
 
 fn usage_snapshot(snapshot: &Value) -> UsageSnapshot {
@@ -626,15 +644,39 @@ pub async fn create_claude_provider_instance(
             .boxed()
         })
     };
+    let session_started: Arc<dyn Fn(String) + Send + Sync> = Arc::new(move |cwd| {
+        // Closed only once the instance is torn down.
+        let _ = rescans.unbounded_send(cwd);
+    });
+    let claude_sessions = ClaudeSessions {
+        catalog: {
+            let (model_catalog, names) =
+                (Arc::clone(&model_catalog), Arc::clone(&scoped_limit_names));
+            Arc::new(move || {
+                let (catalog, names) = (model_catalog(), Arc::clone(&names));
+                async move {
+                    let catalog = catalog.await;
+                    let overage_included = lock(&names).overage_included.clone();
+                    (catalog, overage_included)
+                }
+                .boxed()
+            })
+        },
+        reported_models: {
+            let routes = Arc::clone(&routes);
+            Arc::new(move |cwd| {
+                let routes = Arc::clone(&routes);
+                async move { routes.reported_for(cwd).await }.boxed()
+            })
+        },
+        started: Arc::clone(&session_started),
+    };
     let orchestration_adapter = (env.create_claude_adapter_v2)(
         input.clone(),
         ClaudeAdapterV2Options {
             scoped_limit_names: Arc::clone(&scoped_limit_names),
             on_usage_limits,
-            on_session_init: Arc::new(move |cwd| {
-                // Closed only once the instance is torn down.
-                let _ = rescans.unbounded_send(cwd);
-            }),
+            on_session_init: session_started,
             model_catalog: {
                 let model_catalog = Arc::clone(&model_catalog);
                 Arc::new(move || model_catalog().map(Ok).boxed())
@@ -771,35 +813,72 @@ pub async fn create_claude_provider_instance(
 
     // Same rules as Codex: serialised on the config directory that holds the login, one request
     // id kept until Claude answers (a cooldown or rate limit is an answer), then a re-probe.
+    let reset_credit = ResetCredit {
+        claim: {
+            let snapshot = Arc::clone(&snapshot);
+            let (config_dir, account_config_path) =
+                (config_dir.clone(), account_config_path.clone());
+            Arc::new(move |credit_id| {
+                let snapshot = Arc::clone(&snapshot);
+                let (config_dir, account_config_path) = (
+                    config_dir.to_string_lossy().into_owned(),
+                    account_config_path.to_string_lossy().into_owned(),
+                );
+                async move {
+                    let granted = grant(&snapshot_json(&snapshot).await, credit_id);
+                    granted.map_or(Value::Null, |(grant_id, version)| {
+                        json!({
+                            "driver": DRIVER_KIND,
+                            "accountKey": config_dir,
+                            "configDir": config_dir,
+                            "accountConfigPath": account_config_path,
+                            "version": version,
+                            "grantId": grant_id,
+                        })
+                    })
+                }
+                .boxed()
+            })
+        },
+        confirm: {
+            let (snapshot, cache) = (Arc::clone(&snapshot), Arc::clone(&capabilities_cache));
+            let failure = failure.clone();
+            Arc::new(move |outcome| {
+                let (snapshot, cache) = (Arc::clone(&snapshot), Arc::clone(&cache));
+                let failure = failure.clone();
+                async move {
+                    let before = usage_snapshot(&snapshot_json(&snapshot).await);
+                    let confirmed = refresh_after_redemption(outcome, before, || async {
+                        cache.invalidate();
+                        usage_snapshot(&json!(snapshot.refresh().await))
+                    })
+                    .await;
+                    if confirmed {
+                        return Ok(());
+                    }
+                    let detail = "The reset was applied, but Claude could not confirm the new limits. Refresh to check.";
+                    Err(failure(detail.to_owned(), None))
+                }
+                .boxed()
+            })
+        },
+    };
     let consume_reset_credit = {
         let snapshot = Arc::clone(&snapshot);
-        let cache = Arc::clone(&capabilities_cache);
+        let confirm = Arc::clone(&reset_credit.confirm);
         let coordinator = Arc::clone(&env.reset_credits);
         let http = Arc::clone(&env.reset_credits_http);
         let platform = env.probe_host.platform.clone();
         let failure = failure.clone();
         move |credit_id: Option<String>| {
-            let (snapshot, cache) = (Arc::clone(&snapshot), Arc::clone(&cache));
+            let (snapshot, confirm) = (Arc::clone(&snapshot), Arc::clone(&confirm));
             let (coordinator, http) = (Arc::clone(&coordinator), Arc::clone(&http));
             let (platform, failure) = (platform.clone(), failure.clone());
             let (config_dir, account_config_path) =
                 (config_dir.clone(), account_config_path.clone());
             async move {
                 let current = snapshot_json(&snapshot).await;
-                let credits = &current["usageLimits"]["resetCredits"];
-                let grant_id = match credit_id {
-                    None => credits["nextCreditId"].as_str().map(str::to_owned),
-                    Some(credit_id) => credits["options"]
-                        .as_array()
-                        .is_some_and(|options| {
-                            options
-                                .iter()
-                                .any(|option| option["creditId"] == credit_id.as_str())
-                        })
-                        .then_some(credit_id),
-                };
-                let (Some(grant_id), Some(version)) = (grant_id, current["version"].as_str())
-                else {
+                let Some((grant_id, version)) = grant(&current, credit_id) else {
                     return Ok(ProviderConsumeResetCreditOutcome::NoCredit
                         .as_str()
                         .to_owned());
@@ -811,6 +890,7 @@ pub async fn create_claude_provider_instance(
                             let (config_dir, account_config_path) =
                                 (&config_dir, &account_config_path);
                             let (platform, http, grant_id) = (&platform, &http, &grant_id);
+                            let version = &version;
                             async move {
                                 consume_claude_reset_credit_with(
                                     config_dir,
@@ -830,16 +910,7 @@ pub async fn create_claude_provider_instance(
                     .map_err(|cause: ClaudeResetCreditError| {
                         failure(cause.message(), cause.cause.clone())
                     })?;
-                let before = usage_snapshot(&current);
-                let confirmed = refresh_after_redemption(outcome, before, || async {
-                    cache.invalidate();
-                    usage_snapshot(&json!(snapshot.refresh().await))
-                })
-                .await;
-                if !confirmed {
-                    let detail = "The reset was applied, but Claude could not confirm the new limits. Refresh to check.";
-                    return Err(failure(detail.to_owned(), None));
-                }
+                confirm(outcome).await?;
                 Ok(outcome.as_str().to_owned())
             }
             .boxed()
@@ -906,7 +977,12 @@ pub async fn create_claude_provider_instance(
         auth: None,
         acp_session_management: None,
     };
-    Ok(ClaudeDriverInstance { instance, snapshot })
+    Ok(ClaudeDriverInstance {
+        instance,
+        snapshot,
+        claude_sessions,
+        reset_credit,
+    })
 }
 
 struct SnapshotParts {

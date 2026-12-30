@@ -5,6 +5,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
 import { APP_DIR, T3_HOME } from "../e2e.config.ts";
+import { resolveOrtresd, t3Arguments } from "../lib/ortresd.ts";
 import { run } from "./shell.ts";
 import { runPromise, test, WEB } from "./t3.ts";
 
@@ -55,9 +56,8 @@ test(
     );
     const started = await runPromise(
       run(
-        process.execPath,
-        [
-          "apps/server/src/bin.ts",
+        await runPromise(resolveOrtresd(APP_DIR)),
+        t3Arguments([
           "thread",
           "start",
           project,
@@ -71,7 +71,7 @@ test(
           "--json",
           "--base-dir",
           T3_HOME,
-        ],
+        ]),
         { cwd: APP_DIR, env: { PATH: process.env.PATH, HOME: process.env.HOME } },
       ).pipe(Effect.flatMap(({ stdout }) => decodeLaunched(stdout))),
     );

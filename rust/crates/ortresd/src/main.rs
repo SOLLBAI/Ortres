@@ -36,10 +36,12 @@ mod acp_registry_routes;
 mod peer {
     pub mod link_thread_http;
     pub mod peer_client_pairing;
+    pub mod peer_forwarding;
     pub mod peer_link_requests;
     pub mod peer_links;
     pub mod peer_mcp_client;
     pub mod peer_thread_relay;
+    pub mod remote_delegation;
     pub mod rpc;
 }
 mod server_prepare_triage;
@@ -52,14 +54,97 @@ mod policy {
     pub mod managed_providers;
 }
 mod mcp {
+    pub mod acp_commands;
+    pub mod advertised_json_schema;
+    pub mod caller;
+    pub mod delegated_task_modes;
+    pub mod event_webhooks;
+    pub mod http_server;
+    pub mod link_origin;
+    pub mod linked_call;
     pub mod mcp_invocation_context;
+    pub mod mcp_server_instructions;
     pub mod mcp_session_registry;
+    pub mod mcp_tool_access;
+    pub mod mcp_webhook_transport;
+    pub mod messages;
+    pub mod orchestrator_mcp_service;
     pub mod preview_automation_broker;
+    pub mod sessions;
+    pub mod stateless;
+    pub mod teammate_send;
+    pub mod thread_access;
+    pub mod thread_metadata_mcp_service;
+    pub mod tool_handler;
+    pub mod tool_listing;
+    pub mod tool_table;
+    pub mod without_node;
     pub mod toolkits {
+        pub mod attachment {
+            pub mod handlers;
+        }
+        pub mod device {
+            pub mod handlers;
+        }
+        pub mod environment {
+            pub mod handlers;
+        }
+        pub mod html {
+            pub mod handlers;
+        }
+        pub mod issues {
+            pub mod handlers;
+        }
+        pub mod message {
+            pub mod handlers;
+        }
+        pub mod orchestrator {
+            pub mod handlers;
+        }
+        pub mod preview {
+            pub mod handlers;
+            pub mod input;
+            mod recording;
+            mod snapshot;
+        }
+        pub mod preview_controls {
+            pub mod handlers;
+        }
+        pub mod pull_requests {
+            mod create;
+            pub mod handlers;
+            mod read;
+        }
         pub mod project {
+            pub mod handlers;
+            mod launch;
+            pub mod ports;
             pub mod tools;
         }
+        pub mod tasks {
+            pub mod handlers;
+        }
+        pub mod team {
+            pub mod handlers;
+            pub mod host;
+        }
+        pub mod theme {
+            pub mod handlers;
+        }
+        pub mod thread {
+            pub mod handlers;
+        }
+        pub mod tool_search {
+            pub mod handlers;
+        }
+        pub mod workflow {
+            pub mod handlers;
+        }
+        pub mod worktree {
+            pub mod handlers;
+        }
     }
+    pub mod worktree_mcp_service;
 }
 mod environment {
     pub mod remote_open_targets;
@@ -106,20 +191,32 @@ mod auth_transport_security;
 pub(crate) use ortres_forge::auth_utils;
 mod cloud {
     pub mod boot_service;
+    pub mod cli_credential;
+    pub mod cloud_link;
     #[path = "config.rs"]
     pub mod config;
+    pub mod connect_credentials;
+    pub mod connect_owner;
+    pub mod connect_reachability;
     #[path = "environment_keys.rs"]
     pub mod environment_keys;
+    pub mod link_checks;
+    pub mod link_state;
+    pub mod live_tunnel;
     #[path = "managed_endpoint_runtime/mod.rs"]
     pub mod managed_endpoint_runtime;
+    pub mod node_self_update;
     pub mod npm_release;
     pub mod pinned_runtime;
+    pub mod public_config;
     #[path = "pinned_runtime/published_archive.rs"]
     pub mod published_archive;
     #[path = "relay_client_ledger.rs"]
     pub mod relay_client_ledger;
     #[path = "relay_client_rpc.rs"]
     pub mod relay_client_rpc;
+    pub mod relay_proof;
+    pub mod relay_response;
     pub mod self_update;
     pub mod service_launcher_client;
     pub mod service_preflight;
@@ -127,6 +224,8 @@ mod cloud {
     pub mod service_protocol;
     #[path = "service_selection_lock.rs"]
     pub mod service_selection_lock;
+    pub mod tunnel_startup;
+    pub mod update_handoff;
     #[path = "user_manager_oom.rs"]
     pub mod user_manager_oom;
 }
@@ -156,6 +255,7 @@ mod device;
 mod diff_contents;
 mod fetch_client;
 mod file_search;
+mod forge_without_node;
 pub(crate) use ortres_forge::forge;
 pub(crate) use ortres_forge::git;
 mod git_branch_run;
@@ -182,6 +282,7 @@ mod git_stacked_pull_request;
 mod git_stacked_push;
 mod git_switch_ref;
 mod git_switch_ref_run;
+mod git_without_node;
 #[path = "git/git_workflow_service.rs"]
 mod git_workflow_service;
 mod git_worktree_add;
@@ -196,7 +297,9 @@ mod guest_share_rpc;
 mod guest_share_service;
 #[path = "guest/guest_view.rs"]
 mod guest_view;
+mod html_render;
 mod http_cors;
+mod http_without_node;
 mod ignore_patterns;
 mod image_mime;
 mod inference;
@@ -267,6 +370,7 @@ mod payload_signer;
 #[path = "preview/pdf_document_navigation.rs"]
 mod pdf_document_navigation;
 mod peer_links;
+mod plugins;
 mod pr_linked_threads;
 #[path = "preview/preview_agent_activity.rs"]
 mod preview_agent_activity;
@@ -307,13 +411,18 @@ mod project {
 mod project_shells;
 mod preview {
     pub mod desktop_browser_channel;
+    #[path = "devtools_browser/mod.rs"]
+    pub mod devtools_browser;
     #[path = "manager/mod.rs"]
     pub mod manager;
+    pub mod own_server_browser;
     pub mod port_scanner;
     #[path = "preview_browser/mod.rs"]
     pub mod preview_browser;
     #[path = "preview_browser_host.rs"]
     pub mod preview_browser_host;
+    pub mod profiles_rpc;
+    pub mod reported_profiles;
     #[path = "server_browser/mod.rs"]
     pub mod server_browser;
     #[path = "server_browser_page/mod.rs"]
@@ -378,6 +487,7 @@ mod provider {
     pub mod acp_registry_sessions;
     pub mod antigravity_adapter_v2;
     pub mod antigravity_auth;
+    pub mod antigravity_browser_helper;
     pub mod antigravity_installation;
     pub mod antigravity_provider;
     pub mod built_in_auth;
@@ -401,6 +511,7 @@ mod provider {
     pub mod errors;
     #[path = "event_ndjson_logger/mod.rs"]
     pub mod event_ndjson_logger;
+    pub mod managed_chat_gpt_token;
     pub mod managed_release;
     pub mod model_manifest;
     #[path = "project_settings_override_sweep.rs"]
@@ -430,6 +541,7 @@ mod provider {
     #[path = "provider_workspace_id.rs"]
     pub mod provider_workspace_id;
     pub mod runtime_hold;
+    pub mod session_members;
     #[path = "unavailable_provider_snapshot.rs"]
     pub mod unavailable_provider_snapshot;
     #[path = "user_input_attachments.rs"]
@@ -449,25 +561,37 @@ mod pull_request {
     #[path = "pull_request_review_position.rs"]
     pub mod pull_request_review_position;
     pub mod pull_request_sync_key;
+    pub mod pull_request_target;
+    pub mod pull_request_tools;
+    pub mod pull_request_watch_service;
     pub mod pull_request_service {
+        pub mod azure_devops_api;
+        pub mod bitbucket_api;
         pub mod caller_context;
+        pub mod cursor_origin_api;
         pub mod detail_cache;
         pub mod effect_cache;
         pub mod filter_options_limit;
+        pub mod forge_adapters;
+        pub mod forgejo_api;
+        pub mod gitcafe_api;
         pub mod github_api;
         pub mod github_reads;
         pub mod github_writes;
+        pub mod gitlab_api;
         pub mod live;
         pub mod live_listings;
         pub mod live_writes;
         pub mod preview_uncached;
         pub mod provider_api;
+        pub mod provider_call;
         pub mod pull_request_merge_event;
         pub mod pull_request_rpc;
         pub mod read_repository;
         pub mod reference_key;
         pub mod refresh_after_turn;
         pub mod revalidate;
+        pub mod tanstack_source_api;
         pub mod update_comment;
         pub mod verdict_labels;
     }
@@ -499,6 +623,7 @@ mod resource_monitor {
     pub mod resource_monitor_history;
 }
 mod review_commits;
+mod rpc_call_scopes;
 mod rpc_initial_items;
 mod rpc_log;
 mod rpc_scopes;
@@ -534,10 +659,21 @@ mod shell_snapshot_rpcs;
 mod shutdown;
 mod sidecar;
 mod socket;
+mod socket_e2ee;
+mod startup_access;
 mod stored_thread_search;
 mod speech {
+    pub mod cloud_speech;
+    pub mod custom_words;
+    pub mod filler_words;
+    pub mod local_speech;
+    pub mod model;
+    pub mod model_store;
+    pub mod native;
     #[path = "platform.rs"]
     pub mod platform;
+    pub mod post_processing;
+    pub mod request;
 }
 #[path = "vcs/checkout_cloner.rs"]
 mod checkout_cloner;
@@ -553,6 +689,8 @@ mod server_environment_label;
 #[path = "environment/server_environment_machine.rs"]
 mod server_environment_machine;
 mod server_get_config;
+mod server_providers;
+mod server_refresh_providers;
 #[path = "environment/stale_while_revalidate.rs"]
 mod stale_while_revalidate;
 mod agent_assets {
@@ -596,6 +734,7 @@ mod terminal_session;
 #[path = "terminal/shell.rs"]
 mod terminal_shell;
 mod terminal_wire;
+mod terminal_without_node;
 #[cfg(test)]
 #[path = "git/test_git_workflow.rs"]
 mod test_git_workflow;
@@ -605,6 +744,7 @@ mod test_program;
 #[cfg(test)]
 #[path = "git/test_task_folder_git.rs"]
 mod test_task_folder_git;
+mod texts_without_node;
 mod thread_management_input;
 mod thread_projection_rpcs;
 mod thread_search_rpcs;
@@ -664,8 +804,8 @@ mod webhook_template;
 mod windows_tcp_listeners;
 #[path = "process/windows_verbatim_spawn.rs"]
 mod windows_verbatim_spawn;
-mod workflow_run;
 mod workflows {
+    pub mod host;
     #[path = "options.rs"]
     pub mod options;
     pub mod run_references;
@@ -747,6 +887,21 @@ fn main() -> anyhow::Result<()> {
     if argv.first().map(String::as_str) == Some(process::agent_guard::AGENT_GUARD_ARGUMENT) {
         std::process::exit(process::agent_guard::run_agent_guard());
     }
+    if argv.first().map(String::as_str) == Some(provider::managed_chat_gpt_token::ARGUMENT) {
+        std::process::exit(provider::managed_chat_gpt_token::run(&argv[1..]));
+    }
+    if argv.first().map(String::as_str) == Some(provider::antigravity_browser_helper::ARGUMENT) {
+        std::process::exit(provider::antigravity_browser_helper::run(&argv[1..]));
+    }
+    if mcp::acp_commands::is_command(argv.first()) {
+        std::process::exit(mcp::acp_commands::run(&argv));
+    }
+    if argv.first().map(String::as_str) == Some(device::agent_device_launcher::ARGUMENT) {
+        std::process::exit(device::agent_device_launcher::run(&argv[1..]));
+    }
+    if argv.first().map(String::as_str) == Some(without_node::no_name_agent::ARGUMENT) {
+        std::process::exit(without_node::no_name_agent::run());
+    }
     if let Some(requested) = attach::requested(&argv) {
         let mut held = None;
         let result = requested
@@ -776,6 +931,16 @@ fn main() -> anyhow::Result<()> {
     if argv.first().map(String::as_str) == Some("__process-launcher") {
         std::process::exit(process::process_launcher_worker::run_process_launcher());
     }
+    if let Some(code) = command_line::run_internal(&argv) {
+        std::process::exit(code);
+    }
+    if let Some(args) = command_line::taken(&argv, &ortres_shared::host_process::executable_path())
+    {
+        std::process::exit(command_line::main(args));
+    }
+    if argv.first().map(String::as_str) == Some(without_node::ARGUMENT) {
+        std::process::exit(without_node::main(argv));
+    }
     let args = parse_args(argv.into_iter())?;
     let serving = close_agents_after(run(args));
     shutdown::run_to_end(runtime()?, serving, shutdown::RUNTIME_GRACE)
@@ -800,14 +965,22 @@ async fn close_agents() {
         tokio::join!(
             async {
                 // The threads settle before their agents are taken away.
+                workflows::host::WORKFLOWS.close().await;
                 orchestrator_runtime::run::stop().await;
-                acp_registry_host::close_all().await;
+                tokio::join!(
+                    acp_registry_host::close_all(),
+                    orchestrator_runtime::node_cursor::close_all(),
+                    orchestrator_runtime::node_muse::close_all()
+                );
             },
+            auth::owner::close_connect(),
             provider_sign_in::close_all(),
             server_update_provider::close(),
             project::project_clone_host::PROJECT_CLONES.close(),
             review_guides::REVIEW_GUIDES.close(),
             terminal_rpc::TERMINALS.shutdown(),
+            preview::own_server_browser::close(),
+            plugins::close(),
             async {
                 if let Some(engines) = engines {
                     engines.close().await;
@@ -828,10 +1001,11 @@ async fn close_agents() {
             }
         )
     };
-    if tokio::time::timeout(std::time::Duration::from_secs(10), closed)
-        .await
-        .is_err()
-    {
+    let limit = shutdown::within(
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_millis(300),
+    );
+    if tokio::time::timeout(limit, closed).await.is_err() {
         tracing::warn!("agents were still running when ortresd stopped");
     }
 }
@@ -850,6 +1024,7 @@ fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
 /// loopback port Node serves on, the secret, and ortresd's internal listener.
 struct Prepared {
     internal_port: u16,
+    socket: socket::Behind,
     secret: String,
     ortresd_url: String,
     vcs: Arc<vcs_branch::VcsState>,
@@ -886,6 +1061,7 @@ async fn prepare() -> anyhow::Result<Prepared> {
     ));
     Ok(Prepared {
         internal_port,
+        socket: socket::Behind::Node,
         secret,
         ortresd_url,
         vcs,
@@ -912,6 +1088,8 @@ async fn run(args: Args) -> anyhow::Result<()> {
         ended = Box::pin(beside_node(&mut node, &mut prepared)) => ended.map(Some),
         () = stop.next() => Ok(None),
     };
+    auth::cli_channel::close();
+    auth::owner::begin_stop();
     if let Ok(Some(status)) = &ended {
         stop.exit_when_asked_again(terminal_rpc::TERMINALS.stop_now());
         close_agents().await;
@@ -931,9 +1109,7 @@ async fn beside_node(
     prepared: &mut Prepared,
 ) -> anyhow::Result<std::process::ExitStatus> {
     let listen = sidecar::listen(node).await?;
-    if listen.mtls {
-        bail!("ortresd cannot serve local mTLS yet; run the Node server directly");
-    }
+    listen.check_mtls(auth::owner::may_own())?;
     serve(&listen, prepared).await?;
     tokio::select! {
         status = node.wait() => Ok(status?),
@@ -952,6 +1128,8 @@ async fn run_attach() -> anyhow::Result<()> {
         ended = Box::pin(attach_to_node()) => ended,
         () = stop.next() => Ok(()),
     };
+    auth::cli_channel::close();
+    auth::owner::begin_stop();
     stop.exit_when_asked_again(terminal_rpc::TERMINALS.stop_now());
     ended
 }
@@ -965,13 +1143,14 @@ async fn attach_to_node() -> anyhow::Result<()> {
         internal_port: prepared.internal_port,
         ortresd_url: prepared.ortresd_url.clone(),
         secret: prepared.secret.clone(),
+        mtls: auth::owner::may_own(),
     };
     let mut stdout = std::io::stdout().lock();
     writeln!(stdout, "{}", header.line())?;
     stdout.flush()?;
     drop(stdout);
     let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
-    let listen = attach::read_listen(&mut lines).await?;
+    let listen = attach::read_listen(&mut lines, header.mtls).await?;
     let addresses = serve(&listen, &mut prepared).await?;
     let port = addresses.first().map_or(listen.port, SocketAddr::port);
     let mut stdout = std::io::stdout().lock();
@@ -988,6 +1167,52 @@ async fn attach_to_node() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `PreviewBrowser.layer`: its installs are shared, so that none is made twice.
+fn preview_browser(listen: &sidecar::Listen) -> preview::preview_browser::PreviewBrowser {
+    let state_dir = std::path::Path::new(&listen.state_dir);
+    preview::preview_browser::make_preview_browser(
+        preview::preview_browser::PreviewBrowserOptions {
+            base_dir: state_dir.parent().unwrap_or(state_dir).to_owned(),
+            release: None,
+            wait: None,
+        },
+    )
+}
+
+/// `HtmlRender.layer`.
+fn html_render(
+    listen: &sidecar::Listen,
+    browser: preview::preview_browser::PreviewBrowser,
+    without_node: bool,
+) -> html_render::HtmlRender {
+    let state_dir = std::path::PathBuf::from(&listen.state_dir);
+    let base_dir = state_dir.parent().unwrap_or(&state_dir);
+    let own_browser = without_node.then(|| {
+        let base_dir = base_dir.to_string_lossy().into_owned();
+        html_render::own_browser::OwnBrowser::new(browser.clone(), base_dir)
+    });
+    let environment = ortres_shared::host_process::environment()
+        .into_iter()
+        .filter_map(|(name, value)| Some((name, value?)))
+        .collect();
+    html_render::HtmlRender::new(html_render::HtmlRenderInput {
+        attachments_dir: state_dir.join("attachments"),
+        server_dirs: ortres_fs::metadata::ServerDirs {
+            secrets_dir: listen.secrets_dir.clone().into(),
+            mtls_dir: listen.mtls_dir.clone().into(),
+            state_dir,
+        },
+        no_sandbox: preview::preview_browser_host::sandbox_disabled(&environment),
+        installed: Arc::new(move || {
+            let browser = browser.clone();
+            Box::pin(async move { browser.installed().await })
+        }),
+        own_browser,
+        chrome: Arc::new(html_render::Chrome),
+        proxy_host: Arc::new(html_render::public_proxy::SystemProxyHost),
+    })
+}
+
 /// Everything after Node's listen line: point ortresd's methods at Node's
 /// paths and open the public listeners, which run on `prepared.servers`.
 /// Returns the addresses bound.
@@ -995,7 +1220,17 @@ async fn serve(
     listen: &sidecar::Listen,
     prepared: &mut Prepared,
 ) -> anyhow::Result<Vec<SocketAddr>> {
+    let state = make_state(listen, prepared).await?;
+    open_listeners(listen, prepared, state).await
+}
+
+async fn make_state(
+    listen: &sidecar::Listen,
+    prepared: &Prepared,
+) -> anyhow::Result<Arc<AppState>> {
     rpc_log::start(std::path::Path::new(&listen.state_dir));
+    auth::upgrade_shadow::start(listen);
+    preview::profiles_rpc::start(std::path::Path::new(&listen.state_dir)).await;
     let vcs = prepared.vcs.clone();
     vcs.set_git(listen.git_command.clone());
     storage_cleanup::live::set_git(listen.git_command.as_deref());
@@ -1167,7 +1402,7 @@ async fn serve(
     let device_test_host = Arc::new(device_test_host::DeviceTestHost::new(std::path::Path::new(
         &listen.state_dir,
     )));
-    let assets = assets::asset_host::served_here()
+    let assets = (vcs.node().answers_here() || assets::asset_host::served_here())
         .then(|| {
             let dirs = assets::asset_host::AssetDirs {
                 home: listen.home_dir.clone(),
@@ -1187,10 +1422,29 @@ async fn serve(
             refuses_updates: listen.no_self_update && !listen.managed_policy,
         },
     ));
-    let state = Arc::new(AppState {
+    let without_node = vcs.node().answers_here();
+    let browser = preview_browser(listen);
+    if without_node {
+        let state_dir = std::path::Path::new(&listen.state_dir);
+        preview::own_server_browser::start(state_dir, browser.clone()).await;
+    }
+    let mcp_host = mcp::tool_handler::McpHost::new(vcs.node(), listen.state_dir.clone());
+    let mcp = mcp::http_server::McpEndpoint::new(mcp_host.with_services(
+        mcp::tool_handler::McpServices {
+            tables: Some(Arc::clone(&prepared.tables)),
+            store: Some(db.clone()),
+            source_control: source_control.clone(),
+            secrets_dir: Some(listen.secrets_dir.clone().into()),
+            pull_requests: pull_requests.clone(),
+            html: Some(Arc::new(html_render(listen, browser, without_node))),
+        },
+    ));
+    Ok(Arc::new(AppState {
+        mcp,
         server_methods,
         assets,
         upstream_port: prepared.internal_port,
+        socket: prepared.socket,
         secret: prepared.secret.clone(),
         http: reqwest::Client::builder()
             .no_proxy()
@@ -1232,11 +1486,16 @@ async fn serve(
         background: prepared.background.clone(),
         project_folders: Arc::default(),
         thread_search: Arc::default(),
-    });
-    let app = Router::new()
-        .fallback(proxy::handle)
-        .with_state(state)
-        .into_make_service_with_connect_info::<proxy::Peer>();
+    }))
+}
+
+async fn open_listeners(
+    listen: &sidecar::Listen,
+    prepared: &mut Prepared,
+    state: Arc<AppState>,
+) -> anyhow::Result<Vec<SocketAddr>> {
+    let app: Router = Router::new().fallback(proxy::handle).with_state(state);
+    let mtls = auth::mtls_server::for_listen(listen).await?;
 
     let mut addresses = Vec::new();
     for listener in bind(listen.host.as_deref(), listen.port).await? {
@@ -1245,9 +1504,28 @@ async fn serve(
             inner: listener,
             private_only: listen.private_network_only,
         };
-        prepared
-            .servers
-            .spawn(axum::serve(listener, app.clone()).into_future());
+        let app = app.clone();
+        if let Some(mtls) = &mtls {
+            let serving = auth::mtls_server::serve_public(mtls.clone(), listener, app);
+            prepared.servers.spawn(serving.map_err(anyhow::Error::msg)?);
+        } else {
+            let app = app.into_make_service_with_connect_info::<proxy::Peer>();
+            prepared
+                .servers
+                .spawn(axum::serve(listener, app).into_future());
+        }
+    }
+    // Agents ask Node, as before, where this listens on no loopback address: their tokens stay on
+    // this machine. A listener for private networks takes no IPv6 loopback, and one with mTLS none
+    // without a client certificate.
+    if let Some(address) = addresses.first()
+        && !listen.private_network_only
+        && mtls.is_none()
+        && (address.ip().is_loopback() || address.ip().is_unspecified())
+    {
+        let origin = net::resolve_local_origin(listen.host.as_deref(), address.port());
+        let endpoint = origin + mcp::http_server::PATH;
+        mcp::http_server::LOCAL_ENDPOINT.get_or_init(|| endpoint);
     }
     Ok(addresses)
 }
@@ -1294,6 +1572,7 @@ async fn source_control_services(
     let secrets = secrets.ok_or_else(|| anyhow::anyhow!("secrets are not served yet"))?;
     let database = rusqlite::Connection::open(&listen.db_path)?;
     database.busy_timeout(std::time::Duration::from_secs(5))?;
+    ortres_db::prepare_writer(&database)?;
     let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
     let inputs = services::SourceControlInputs {
         node: Arc::clone(vcs.node()),
@@ -1392,6 +1671,7 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Filt
 #[path = "provider/acp/antigravity_child_work/mod.rs"]
 mod antigravity_child_work;
 mod cli;
+mod command_line;
 mod environment_theme;
 mod keybindings_file;
 #[path = "workspace/layout_command_approval_writes.rs"]
@@ -1428,6 +1708,7 @@ mod triage_session;
 mod usage;
 #[path = "scheduled_tasks/webhook_filter.rs"]
 mod webhook_filter;
+mod without_node;
 mod workspace_scan_folders;
 mod zip_archive;
 mod secrets {

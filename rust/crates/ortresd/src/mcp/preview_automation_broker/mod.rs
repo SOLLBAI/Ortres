@@ -19,6 +19,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::mcp::mcp_invocation_context::McpThreadInvocationScope;
 
 pub mod make;
+pub mod rpc;
 
 pub const HOST_RESPONSE_GRACE_MS: u64 = 1_000;
 
@@ -318,7 +319,8 @@ impl SelectorKind {
 }
 
 impl PreviewAutomationError {
-    fn bare(tag: PreviewAutomationErrorTag, thread_id: String) -> Self {
+    /// A recording's error, or the base of another.
+    pub fn bare(tag: PreviewAutomationErrorTag, thread_id: String) -> Self {
         Self {
             tag,
             thread_id,

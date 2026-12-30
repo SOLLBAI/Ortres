@@ -340,7 +340,7 @@ impl TaskFolderService {
             }
         }
         self.store().remove(root).await?;
-        self.never_laid_out().remove(root);
+        Self::never_laid_out().remove(root);
         Ok(())
     }
 
@@ -367,7 +367,7 @@ impl TaskFolderService {
         task_folder: &TaskFolder,
         input: &RemoveTaskFolder<'_>,
     ) -> Result<TaskFolderRemoval, TaskFolderError> {
-        let laid_out = !self.never_laid_out().contains(&task_folder.root);
+        let laid_out = !Self::never_laid_out().contains(&task_folder.root);
         let keep_branch_in = HashSet::new();
         ended_on_drop(self.remove_locked(task_folder, input, &keep_branch_in, laid_out)).await
     }

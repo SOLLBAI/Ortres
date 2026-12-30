@@ -518,6 +518,7 @@ impl AntigravityInstallation {
             },
             &AntigravityProfileServices {
                 host: host.process.clone(),
+                own_browser_helper: host.own_browser_helper,
                 home_directory: host.home_directory.clone(),
                 run_browser_preflight: Arc::clone(&host.run_browser_preflight),
                 ..AntigravityProfileServices::current()

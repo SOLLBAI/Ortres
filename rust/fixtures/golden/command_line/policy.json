@@ -1,0 +1,348 @@
+{
+  "parsed": [
+    {
+      "args": ["policy", "--help"],
+      "code": 0,
+      "stdout": "DESCRIPTION\n  Inspect the administrator's managed policy.\n\nUSAGE\n  t3 policy <subcommand> [flags]\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n\nSUBCOMMANDS\n  show         Show the policy installed on this machine, and whether the running server loaded it.\n  check        Validate a policy file before deploying it.\n  settings     List the settings a policy can manage, with their defaults.\n  templates    Write the Windows Group Policy template and a macOS configuration profile.\n",
+      "stderr": ""
+    },
+    {
+      "args": ["policy", "show", "--help"],
+      "code": 0,
+      "stdout": "DESCRIPTION\n  Show the policy installed on this machine, and whether the running server loaded it.\n\nUSAGE\n  t3 policy show [flags]\n\nFLAGS\n  --base-dir string    Explicit Ortres data directory; runtime state is stored under userdata (equivalent to ORTRES_HOME).\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": ""
+    },
+    {
+      "args": ["policy", "check", "--help"],
+      "code": 0,
+      "stdout": "DESCRIPTION\n  Validate a policy file before deploying it.\n\nUSAGE\n  t3 policy check [flags] <file>\n\nARGUMENTS\n  file string    Policy file to validate.\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": ""
+    },
+    {
+      "args": ["policy", "settings", "--help"],
+      "code": 0,
+      "stdout": "DESCRIPTION\n  List the settings a policy can manage, with their defaults.\n\nUSAGE\n  t3 policy settings [flags]\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": ""
+    },
+    {
+      "args": ["policy", "templates", "--help"],
+      "code": 0,
+      "stdout": "DESCRIPTION\n  Write the Windows Group Policy template and a macOS configuration profile.\n\nUSAGE\n  t3 policy templates [flags] <directory>\n\nARGUMENTS\n  directory string    Directory to write the templates to.\n\nFLAGS\n  --policy string    Policy file to put in the macOS profile. Default: a small sample.\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": ""
+    },
+    {
+      "args": ["policy"],
+      "code": 0,
+      "stdout": "DESCRIPTION\n  Inspect the administrator's managed policy.\n\nUSAGE\n  t3 policy <subcommand> [flags]\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n\nSUBCOMMANDS\n  show         Show the policy installed on this machine, and whether the running server loaded it.\n  check        Validate a policy file before deploying it.\n  settings     List the settings a policy can manage, with their defaults.\n  templates    Write the Windows Group Policy template and a macOS configuration profile.\n",
+      "stderr": ""
+    },
+    {
+      "args": ["policy", "shows"],
+      "code": 1,
+      "stdout": "DESCRIPTION\n  Inspect the administrator's managed policy.\n\nUSAGE\n  t3 policy <subcommand> [flags]\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n\nSUBCOMMANDS\n  show         Show the policy installed on this machine, and whether the running server loaded it.\n  check        Validate a policy file before deploying it.\n  settings     List the settings a policy can manage, with their defaults.\n  templates    Write the Windows Group Policy template and a macOS configuration profile.\n",
+      "stderr": "\nERROR\n  Unknown subcommand \"shows\" for \"t3 policy\"\n\n  Did you mean this?\n    show\n"
+    },
+    {
+      "args": ["policy", "check"],
+      "code": 1,
+      "stdout": "DESCRIPTION\n  Validate a policy file before deploying it.\n\nUSAGE\n  t3 policy check [flags] <file>\n\nARGUMENTS\n  file string    Policy file to validate.\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": "\nERROR\n  Missing required argument: file\n"
+    },
+    {
+      "args": ["policy", "templates"],
+      "code": 1,
+      "stdout": "DESCRIPTION\n  Write the Windows Group Policy template and a macOS configuration profile.\n\nUSAGE\n  t3 policy templates [flags] <directory>\n\nARGUMENTS\n  directory string    Directory to write the templates to.\n\nFLAGS\n  --policy string    Policy file to put in the macOS profile. Default: a small sample.\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": "\nERROR\n  Missing required argument: directory\n"
+    },
+    {
+      "args": ["policy", "settings", "x"],
+      "code": 1,
+      "stdout": "DESCRIPTION\n  List the settings a policy can manage, with their defaults.\n\nUSAGE\n  t3 policy settings [flags]\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": "\nERROR\n  Unexpected positional argument: \"x\"\n"
+    }
+  ],
+  "cases": [
+    {
+      "args": ["policy", "check", "~/policy.json"],
+      "message": "No policy file at ~/policy.json.",
+      "made": {}
+    },
+    {
+      "policy": {
+        "schemaVersion": 1,
+        "organization": "Small Corp"
+      },
+      "args": ["policy", "check", "~/policy.json"],
+      "stdout": "Managed by Small Corp ($/user/policy.json, fingerprint 17d101554e52).\n\nNo managed settings.\n\n",
+      "made": {}
+    },
+    {
+      "policy": {
+        "limits": {
+          "updates": {
+            "mode": "off",
+            "allowNightly": false
+          },
+          "providers": {
+            "allowedDrivers": ["codex", "claudeAgent"],
+            "instances": {
+              "claudeAgent": {
+                "locked": true,
+                "environment": [
+                  {
+                    "name": "A",
+                    "value": "<1> & 2"
+                  }
+                ]
+              }
+            }
+          },
+          "clients": ["desktop", "local-browser"],
+          "maxRuntimeMode": "auto-accept-edits",
+          "connect": false
+        },
+        "settings": {
+          "enableAgentBrowserAccess": {
+            "value": false,
+            "locked": true
+          },
+          "enableProviderUpdateChecks": {
+            "value": true,
+            "locked": false
+          }
+        },
+        "supportUrl": "https://help.example.com/ortres?a=1&b=2",
+        "organization": " Example \"Corp\" ",
+        "schemaVersion": 1
+      },
+      "args": ["policy", "check", "~/policy.json"],
+      "stdout": "Managed by Example \"Corp\" ($/user/policy.json, fingerprint fd0a5866eb14).\nSupport: https://help.example.com/ortres?a=1&b=2\n\nSettings:\n  enableAgentBrowserAccess = false (locked)\n  enableProviderUpdateChecks = true (default)\n\nLimits:\n{\n  \"maxRuntimeMode\": \"auto-accept-edits\",\n  \"clients\": [\n    \"desktop\",\n    \"local-browser\"\n  ],\n  \"connect\": false,\n  \"providers\": {\n    \"allowedDrivers\": [\n      \"codex\",\n      \"claudeAgent\"\n    ],\n    \"instances\": {\n      \"claudeAgent\": {\n        \"locked\": true,\n        \"environment\": [\n          {\n            \"name\": \"A\",\n            \"value\": \"<1> & 2\"\n          }\n        ]\n      }\n    }\n  },\n  \"updates\": {\n    \"mode\": \"off\",\n    \"allowNightly\": false\n  }\n}\n\n",
+      "made": {}
+    },
+    {
+      "policy": {
+        "limits": {
+          "updates": {
+            "mode": "off",
+            "allowNightly": false
+          },
+          "providers": {
+            "allowedDrivers": ["codex", "claudeAgent"],
+            "instances": {
+              "claudeAgent": {
+                "locked": true,
+                "environment": [
+                  {
+                    "name": "A",
+                    "value": "<1> & 2"
+                  }
+                ]
+              }
+            }
+          },
+          "clients": ["desktop", "local-browser"],
+          "maxRuntimeMode": "auto-accept-edits",
+          "connect": false
+        },
+        "settings": {
+          "enableAgentBrowserAccess": {
+            "value": false,
+            "locked": true
+          },
+          "enableProviderUpdateChecks": {
+            "value": true,
+            "locked": false
+          }
+        },
+        "supportUrl": "https://help.example.com/ortres?a=1&b=2",
+        "organization": " Example \"Corp\" ",
+        "schemaVersion": 1
+      },
+      "args": ["policy", "check", "$/user/policy.json"],
+      "stdout": "Managed by Example \"Corp\" ($/user/policy.json, fingerprint fd0a5866eb14).\nSupport: https://help.example.com/ortres?a=1&b=2\n\nSettings:\n  enableAgentBrowserAccess = false (locked)\n  enableProviderUpdateChecks = true (default)\n\nLimits:\n{\n  \"maxRuntimeMode\": \"auto-accept-edits\",\n  \"clients\": [\n    \"desktop\",\n    \"local-browser\"\n  ],\n  \"connect\": false,\n  \"providers\": {\n    \"allowedDrivers\": [\n      \"codex\",\n      \"claudeAgent\"\n    ],\n    \"instances\": {\n      \"claudeAgent\": {\n        \"locked\": true,\n        \"environment\": [\n          {\n            \"name\": \"A\",\n            \"value\": \"<1> & 2\"\n          }\n        ]\n      }\n    }\n  },\n  \"updates\": {\n    \"mode\": \"off\",\n    \"allowNightly\": false\n  }\n}\n\n",
+      "made": {}
+    },
+    {
+      "policy": {
+        "schemaVersion": 1,
+        "organization": "Small Corp",
+        "limits": {},
+        "settings": {}
+      },
+      "args": ["policy", "check", "~/policy.json"],
+      "stdout": "Managed by Small Corp ($/user/policy.json, fingerprint 61f3d824af05).\n\nNo managed settings.\n\nLimits:\n{}\n\n",
+      "made": {}
+    },
+    {
+      "policy": {
+        "schemaVersion": 1,
+        "organization": "Small Corp",
+        "more": 1
+      },
+      "args": ["policy", "check", "~/policy.json"],
+      "message": "Ortres cannot use the managed policy at $/user/policy.json: it is not valid JSON or does not match the policy schema (Expected no excess property at [\"more\"]). It will not start until an administrator fixes this.",
+      "made": {}
+    },
+    {
+      "policy": {
+        "schemaVersion": 1,
+        "organization": "Small Corp",
+        "settings": {
+          "nothing": {
+            "value": 1,
+            "locked": true
+          }
+        }
+      },
+      "args": ["policy", "check", "~/policy.json"],
+      "message": "Ortres cannot use the managed policy at $/user/policy.json: \"nothing\" is not a setting this version can manage. It will not start until an administrator fixes this.",
+      "made": {}
+    },
+    {
+      "policy": "{",
+      "args": ["policy", "check", "~/policy.json"],
+      "message": "Ortres cannot use the managed policy at $/user/policy.json: it is not valid JSON or does not match the policy schema (Expected a valid JSON string). It will not start until an administrator fixes this.",
+      "made": {}
+    },
+    {
+      "args": ["policy", "settings"],
+      "stdout": "addProjectBaseDirectory = \"\"\nautomaticGitFetchInterval = 30000\nautoResumeLimitedThreads = false\nbackgroundActivity.baseProfile = (no default)\nbackgroundActivity.overrides.automaticGitFetchInterval = (no default)\nbackgroundActivity.overrides.hostPowerMonitorActiveInterval = (no default)\nbackgroundActivity.overrides.hostPowerMonitorIdleInterval = (no default)\nbackgroundActivity.overrides.pauseWhenClientLowPower = (no default)\nbackgroundActivity.overrides.pauseWhenHostLocked = (no default)\nbackgroundActivity.overrides.pauseWhenHostLowPower = (no default)\nbackgroundActivity.overrides.pauseWhenOnBattery = (no default)\nbackgroundActivity.overrides.providerHealthRefreshInterval = (no default)\nbackgroundActivity.profile = \"balanced\"\nbackgroundActivity.schemaVersion = 1\nbackgroundActivityProfile = \"balanced\"\nbranchNameInstructions = \"\"\nbranchNamePrefix = \"ortres\"\nbranchNamingMode = \"static\"\ncloudSpeechCredentials.openai = \"\"\ncloudSpeechCredentials.openrouter = \"\"\ncloudSpeechCredentials.xai = \"\"\ncontinueThreadsAfterServerUpdate = false\ndefaultAppearance = \"\"\ndefaultAppearanceSetAt = \"\"\ndefaultAutoPull = false\ndefaultModelSelection = null\ndefaultProjectScripts = []\ndefaultRuntimeMode = \"full-access\"\ndefaultTheme = \"\"\ndefaultThemeSetAt = \"\"\ndefaultThreadEnvMode = (no default)\ndeviceHosts = []\ndeviceOnboardingCompleted = false\ne2eeMode = \"off\"\neasDeviceHosts = []\nenableAgentBrowserAccess = true\nenableAgentDeviceAccess = false\nenableAgentHistoryImport = false\nenableDeviceSupport = false\nenablePreviewTunnel = true\nenableProviderUpdateChecks = true\nenvironmentIcon = null\nfallbackModelSelection = null\nfastWorktreeCheckout = false\nfavorites = null\nghqCloneLayout = false\nguestSharingEnabled = false\nhiddenThreadTags = []\nhideTaggedThreads = false\nidleCompaction = (no default)\ninferenceServers = {}\nkeepAwakeWhileAgentsWork = true\nlinkedEnvironmentsEnabled = false\nmodelUsage = []\nnewWorktreesStartFromOrigin = true\nofferedSourceControlProviders = {}\npreviousWorktreesDirectories = []\nprojectSettingsFolded = false\npromptSuggestionsEnabled = false\nproviderHealthRefreshInterval = 300000\nproviderInstances = {}\nproviderModelPreferences = null\npullRequestMergeMethod = null\nremoteTransportPolicy = \"any\"\nremoveAgentCreditsOnMerge = false\nrequireConnectDeviceApproval = false\nresponseStreamingMode = \"paragraph\"\nreviewGuideInstructions = \"\"\nreviewGuideModelSelection = null\nreviewGuidesEnabled = false\nsecretProviders = {}\nsidebarAutoSettleAfterDays = 7\nsidebarAutoSettleKeepPullRequests = false\nsidebarAutoSettleOnMerge = true\nsimlockDeviceHosts = []\nsimlockDeviceHostsEnabled = false\nsnoozeLimitedThreads = false\nsnoozePresets = [{\"kind\":\"after\",\"minutes\":60},{\"kind\":\"after\",\"minutes\":180},{\"kind\":\"at\",\"day\":\"today\",\"time\":\"18:00\"},{\"kind\":\"at\",\"day\":\"tomorrow\",\"time\":\"09:00\"},{\"kind\":\"at\",\"day\":\"monday\",\"time\":\"09:00\"}]\nsourceControlAuthorizedRepositories = {}\nsourceControlHosts = {}\nsourceControlWriterModelSelection = null\nsourceControlWritingStyle.customInstructions = \"\"\nsourceControlWritingStyle.followChangeRequestTemplates = true\nsourceControlWritingStyle.mode = \"repo_conventions\"\nspeechAcceleration = \"auto\"\nspeechModelId = \"handy-computer/parakeet-unified-en-0.6b-gguf\"\nspeechModelUnloadTimeout = \"min_15\"\nspeechPostProcessingModelSelection = null\nspeechProjectCustomWords = []\nstorageCleanup.browserArtifactsAfterDays = null\nstorageCleanup.logsAfterDays = null\nstorageCleanup.worktreeAfterDays = null\nstorageCleanup.worktreeKeepWhen = \"uncommitted-changes\"\nstorageCleanup.worktreeOnDelete = false\nstorageCleanup.worktreeOnMerge = false\nstorageCleanup.worktreeSettledAfterDays = null\nstorageCleanup.worktreeUnchanged = false\ntextGenerationFallback = \"local\"\ntextGenerationModelSelection.instanceId = \"codex\"\ntextGenerationModelSelection.model = \"gpt-6-luna\"\ntextGenerationModelSelection.options = [{\"id\":\"reasoningEffort\",\"value\":\"low\"}]\ntextGenerationModelSelectionExplicit = false\ntextGenerators = {}\nthreadTitleInstructions = \"\"\nusageHistoryRetentionDays = 92\nusageLimitSources = {}\nusageModelAliases = {}\nusageModelFilter = (no default)\nusagePriceOverrides = {}\nworkflowsEnabled = false\nworkflowSkippedRunsKept = 500\nworktreeCleanup = null\nworktreesDirectory = \"\"\nworktreeSubmodules = null\n",
+      "made": {}
+    },
+    {
+      "args": ["policy", "templates", "$/app/made"],
+      "stdout": "$/app/made/windows/t3code.admx\n$/app/made/windows/en-US/t3code.adml\n$/app/made/macos/t3code.mobileconfig\n",
+      "made": {
+        "windows/t3code.admx": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<policyDefinitions xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" revision=\"1.0\" schemaVersion=\"1.0\" xmlns=\"http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions\">\n  <policyNamespaces>\n    <target prefix=\"t3code\" namespace=\"T3Tools.Policies.T3Code\" />\n  </policyNamespaces>\n  <resources minRequiredRevision=\"1.0\" />\n  <supportedOn>\n    <definitions>\n      <definition name=\"SUPPORTED_T3Code\" displayName=\"$(string.SUPPORTED_T3Code)\" />\n    </definitions>\n  </supportedOn>\n  <categories>\n    <category name=\"T3Code\" displayName=\"$(string.T3Code)\" />\n  </categories>\n  <policies>\n    <policy name=\"Organization\" class=\"Machine\" displayName=\"$(string.Organization)\" explainText=\"$(string.Organization_Help)\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\" presentation=\"$(presentation.Organization)\">\n      <parentCategory ref=\"T3Code\" />\n      <supportedOn ref=\"SUPPORTED_T3Code\" />\n      <elements>\n        <text id=\"Organization\" valueName=\"Organization\" required=\"true\" />\n        <text id=\"SupportUrl\" valueName=\"SupportUrl\" />\n      </elements>\n    </policy>\n    <policy name=\"MaxRuntimeMode\" class=\"Machine\" displayName=\"$(string.MaxRuntimeMode)\" explainText=\"$(string.MaxRuntimeMode_Help)\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\" presentation=\"$(presentation.MaxRuntimeMode)\">\n      <parentCategory ref=\"T3Code\" />\n      <supportedOn ref=\"SUPPORTED_T3Code\" />\n      <elements>\n        <enum id=\"MaxRuntimeMode\" valueName=\"MaxRuntimeMode\" required=\"true\">\n            <item displayName=\"$(string.MaxRuntimeMode_approval-required)\"><value><string>approval-required</string></value></item>\n            <item displayName=\"$(string.MaxRuntimeMode_auto-accept-edits)\"><value><string>auto-accept-edits</string></value></item>\n            <item displayName=\"$(string.MaxRuntimeMode_auto)\"><value><string>auto</string></value></item>\n            <item displayName=\"$(string.MaxRuntimeMode_full-access)\"><value><string>full-access</string></value></item>\n          </enum>\n      </elements>\n    </policy>\n    <policy name=\"Clients\" class=\"Machine\" displayName=\"$(string.Clients)\" explainText=\"$(string.Clients_Help)\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\" valueName=\"Clients\" presentation=\"$(presentation.Clients)\">\n      <parentCategory ref=\"T3Code\" />\n      <supportedOn ref=\"SUPPORTED_T3Code\" />\n      <enabledValue><decimal value=\"1\" /></enabledValue>\n      <disabledValue><decimal value=\"0\" /></disabledValue>\n      <elements>\n        <boolean id=\"Clients_desktop\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\Clients\" valueName=\"desktop\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n        <boolean id=\"Clients_local-browser\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\Clients\" valueName=\"local-browser\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n        <boolean id=\"Clients_remote\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\Clients\" valueName=\"remote\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n      </elements>\n    </policy>\n    <policy name=\"Connect\" class=\"Machine\" displayName=\"$(string.Connect)\" explainText=\"$(string.Connect_Help)\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\" valueName=\"Connect\">\n      <parentCategory ref=\"T3Code\" />\n      <supportedOn ref=\"SUPPORTED_T3Code\" />\n      <enabledValue><decimal value=\"1\" /></enabledValue>\n      <disabledValue><decimal value=\"0\" /></disabledValue>\n    </policy>\n    <policy name=\"WebhookTasks\" class=\"Machine\" displayName=\"$(string.WebhookTasks)\" explainText=\"$(string.WebhookTasks_Help)\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\" valueName=\"WebhookTasks\">\n      <parentCategory ref=\"T3Code\" />\n      <supportedOn ref=\"SUPPORTED_T3Code\" />\n      <enabledValue><decimal value=\"1\" /></enabledValue>\n      <disabledValue><decimal value=\"0\" /></disabledValue>\n    </policy>\n    <policy name=\"BrowserCookieImport\" class=\"Machine\" displayName=\"$(string.BrowserCookieImport)\" explainText=\"$(string.BrowserCookieImport_Help)\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\" valueName=\"BrowserCookieImport\">\n      <parentCategory ref=\"T3Code\" />\n      <supportedOn ref=\"SUPPORTED_T3Code\" />\n      <enabledValue><decimal value=\"1\" /></enabledValue>\n      <disabledValue><decimal value=\"0\" /></disabledValue>\n    </policy>\n    <policy name=\"PreviewTunnel\" class=\"Machine\" displayName=\"$(string.PreviewTunnel)\" explainText=\"$(string.PreviewTunnel_Help)\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\" valueName=\"PreviewTunnel\">\n      <parentCategory ref=\"T3Code\" />\n      <supportedOn ref=\"SUPPORTED_T3Code\" />\n      <enabledValue><decimal value=\"1\" /></enabledValue>\n      <disabledValue><decimal value=\"0\" /></disabledValue>\n    </policy>\n    <policy name=\"WorktreeLayoutCommands\" class=\"Machine\" displayName=\"$(string.WorktreeLayoutCommands)\" explainText=\"$(string.WorktreeLayoutCommands_Help)\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\" valueName=\"WorktreeLayoutCommands\">\n      <parentCategory ref=\"T3Code\" />\n      <supportedOn ref=\"SUPPORTED_T3Code\" />\n      <enabledValue><decimal value=\"1\" /></enabledValue>\n      <disabledValue><decimal value=\"0\" /></disabledValue>\n    </policy>\n    <policy name=\"AllowedDrivers\" class=\"Machine\" displayName=\"$(string.AllowedDrivers)\" explainText=\"$(string.AllowedDrivers_Help)\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\" valueName=\"AllowedDrivers\" presentation=\"$(presentation.AllowedDrivers)\">\n      <parentCategory ref=\"T3Code\" />\n      <supportedOn ref=\"SUPPORTED_T3Code\" />\n      <enabledValue><decimal value=\"1\" /></enabledValue>\n      <disabledValue><decimal value=\"0\" /></disabledValue>\n      <elements>\n        <boolean id=\"AllowedDrivers_codex\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\AllowedDrivers\" valueName=\"codex\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n        <boolean id=\"AllowedDrivers_claudeAgent\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\AllowedDrivers\" valueName=\"claudeAgent\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n        <boolean id=\"AllowedDrivers_antigravity\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\AllowedDrivers\" valueName=\"antigravity\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n        <boolean id=\"AllowedDrivers_cursor\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\AllowedDrivers\" valueName=\"cursor\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n        <boolean id=\"AllowedDrivers_grok\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\AllowedDrivers\" valueName=\"grok\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n        <boolean id=\"AllowedDrivers_fx\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\AllowedDrivers\" valueName=\"fx\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n        <boolean id=\"AllowedDrivers_kiro\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\AllowedDrivers\" valueName=\"kiro\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n        <boolean id=\"AllowedDrivers_muse\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\AllowedDrivers\" valueName=\"muse\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n        <boolean id=\"AllowedDrivers_noname\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\AllowedDrivers\" valueName=\"noname\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n        <boolean id=\"AllowedDrivers_omp\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\AllowedDrivers\" valueName=\"omp\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n        <boolean id=\"AllowedDrivers_opencode\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\AllowedDrivers\" valueName=\"opencode\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n        <boolean id=\"AllowedDrivers_pi\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\AllowedDrivers\" valueName=\"pi\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n        <boolean id=\"AllowedDrivers_acpRegistry\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\AllowedDrivers\" valueName=\"acpRegistry\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n      </elements>\n    </policy>\n    <policy name=\"Updates\" class=\"Machine\" displayName=\"$(string.Updates)\" explainText=\"$(string.Updates_Help)\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\" valueName=\"Updates\" presentation=\"$(presentation.Updates)\">\n      <parentCategory ref=\"T3Code\" />\n      <supportedOn ref=\"SUPPORTED_T3Code\" />\n      <enabledValue><decimal value=\"1\" /></enabledValue>\n      <disabledValue><decimal value=\"0\" /></disabledValue>\n      <elements>\n        <enum id=\"UpdatesMode\" valueName=\"UpdatesMode\" required=\"true\">\n            <item displayName=\"$(string.UpdatesMode_auto)\"><value><string>auto</string></value></item>\n            <item displayName=\"$(string.UpdatesMode_off)\"><value><string>off</string></value></item>\n          </enum>\n        <text id=\"UpdatesFeedUrl\" valueName=\"UpdatesFeedUrl\" />\n        <boolean id=\"AllowNightly\" valueName=\"AllowNightly\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n      </elements>\n    </policy>\n    <policy name=\"Settings\" class=\"Machine\" displayName=\"$(string.Settings)\" explainText=\"$(string.Settings_Help)\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\" presentation=\"$(presentation.Settings)\">\n      <parentCategory ref=\"T3Code\" />\n      <supportedOn ref=\"SUPPORTED_T3Code\" />\n      <elements>\n        <text id=\"Settings\" valueName=\"Settings\" maxLength=\"32767\" />\n      </elements>\n    </policy>\n    <policy name=\"ProviderInstances\" class=\"Machine\" displayName=\"$(string.ProviderInstances)\" explainText=\"$(string.ProviderInstances_Help)\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\" presentation=\"$(presentation.ProviderInstances)\">\n      <parentCategory ref=\"T3Code\" />\n      <supportedOn ref=\"SUPPORTED_T3Code\" />\n      <elements>\n        <text id=\"ProviderInstances\" valueName=\"ProviderInstances\" maxLength=\"32767\" />\n      </elements>\n    </policy>\n  </policies>\n</policyDefinitions>\n",
+        "windows/en-US/t3code.adml": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<policyDefinitionResources xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" revision=\"1.0\" schemaVersion=\"1.0\" xmlns=\"http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions\">\n  <displayName>Ortres</displayName>\n  <description>Policies for Ortres</description>\n  <resources>\n    <stringTable>\n      <string id=\"T3Code\">Ortres</string>\n      <string id=\"SUPPORTED_T3Code\">Ortres with managed policy support</string>\n      <string id=\"Organization\">Organization</string>\n      <string id=\"Organization_Help\">Required whenever any other Ortres policy is set: Ortres will not start with policies that do not name an organization.\n\nUsers see the name as &quot;Managed by &lt;organization&gt;&quot; beside every control the policy locks. The support URL is optional.</string>\n      <string id=\"MaxRuntimeMode\">Broadest permission mode</string>\n      <string id=\"MaxRuntimeMode_Help\">The broadest permission mode any thread may use, including threads agents and scheduled tasks start.\n\nA thread already above it cannot run another turn until someone lowers its mode. Under this limit, each provider's launch settings (binary path, launch arguments, environment variables) come only from the policy.\n\nDisabled or Not Configured: no restriction.</string>\n      <string id=\"MaxRuntimeMode_approval-required\">Supervised</string>\n      <string id=\"MaxRuntimeMode_auto-accept-edits\">Auto-accept edits</string>\n      <string id=\"MaxRuntimeMode_auto\">Auto</string>\n      <string id=\"MaxRuntimeMode_full-access\">Full access</string>\n      <string id=\"Clients\">Allowed clients</string>\n      <string id=\"Clients_Help\">What may connect to Ortres on this machine.\n\nWithout Remote, Ortres only listens on this machine, does not create pairing links, signs out devices that paired earlier, and turns Ortres Connect off. Check at least one client.\n\nDisabled or Not Configured: no restriction.</string>\n      <string id=\"Connect\">Allow Ortres Connect</string>\n      <string id=\"Connect_Help\">Disabled turns Ortres Connect off and unlinks this machine. Other remote access still follows Allowed clients.\n\nEnabled or Not Configured leaves Ortres Connect available.</string>\n      <string id=\"WebhookTasks\">Allow webhook tasks</string>\n      <string id=\"WebhookTasks_Help\">Disabled stops scheduled tasks from using webhook triggers. Existing webhook tasks are kept but do not run.</string>\n      <string id=\"BrowserCookieImport\">Allow importing browser cookies</string>\n      <string id=\"BrowserCookieImport_Help\">Disabled stops users from importing cookies from another browser into Ortres's browser.</string>\n      <string id=\"PreviewTunnel\">Allow the preview tunnel</string>\n      <string id=\"PreviewTunnel_Help\">Disabled stops other devices from opening this machine's local servers through Ortres: no in-app browser tabs loaded on the device, no Open on this device, no port forwarding. Browser tabs still stream from this machine.</string>\n      <string id=\"WorktreeLayoutCommands\">Allow project worktree layout commands</string>\n      <string id=\"WorktreeLayoutCommands_Help\">Disabled stops Ortres from running the worktreeLayout commands a project's t3.json declares, whether or not a user approved them. Such a project gets no new worktree threads; existing thread folders are restored and removed without the project's commands.</string>\n      <string id=\"AllowedDrivers\">Allowed providers</string>\n      <string id=\"AllowedDrivers_Help\">Only the checked providers may run. Threads on other providers stay, marked unavailable.\n\nDisabled or Not Configured: no restriction.</string>\n      <string id=\"Updates\">Updates</string>\n      <string id=\"Updates_Help\">Off stops Ortres from checking for updates, for machines that receive Ortres through device management.\n\nA feed URL makes the desktop app update from your own mirror of the release feed instead of GitHub; it must be https. Unchecking nightly makes the nightly channel unavailable.\n\nDisabled or Not Configured: no restriction.</string>\n      <string id=\"UpdatesMode_auto\">Automatic</string>\n      <string id=\"UpdatesMode_off\">Off</string>\n      <string id=\"Settings\">Managed settings (JSON)</string>\n      <string id=\"Settings_Help\">Defaults and locks for server settings, as the &quot;settings&quot; object of an Ortres policy. Each key is a setting path; each value is {&quot;value&quot;: ..., &quot;locked&quot;: true|false}.\n\nExample: {&quot;enableAgentBrowserAccess&quot;: {&quot;value&quot;: false, &quot;locked&quot;: true}}\n\nRun &quot;t3 policy check&quot; on a policy file with the same object to validate it first.</string>\n      <string id=\"ProviderInstances\">Provider settings (JSON)</string>\n      <string id=\"ProviderInstances_Help\">Fields set on every instance of a provider, as the &quot;limits.providers.instances&quot; object of an Ortres policy: environment variables, binaryPath, launchArgs.\n\nExample: {&quot;claudeAgent&quot;: {&quot;locked&quot;: true, &quot;environment&quot;: [{&quot;name&quot;: &quot;CLAUDE_CODE_USE_BEDROCK&quot;, &quot;value&quot;: &quot;1&quot;}]}}\n\nEvery user on the machine can read this value, so do not put credentials in it.</string>\n    </stringTable>\n    <presentationTable>\n      <presentation id=\"Organization\">\n        <textBox refId=\"Organization\"><label>Organization name</label></textBox>\n        <textBox refId=\"SupportUrl\"><label>Support URL (optional)</label></textBox>\n      </presentation>\n      <presentation id=\"MaxRuntimeMode\">\n        <dropdownList refId=\"MaxRuntimeMode\" noSort=\"true\" defaultItem=\"1\">Broadest permission mode</dropdownList>\n      </presentation>\n      <presentation id=\"Clients\">\n        <checkBox refId=\"Clients_desktop\" defaultChecked=\"true\">Desktop app on this machine</checkBox>\n        <checkBox refId=\"Clients_local-browser\" defaultChecked=\"true\">A browser on this machine</checkBox>\n        <checkBox refId=\"Clients_remote\" defaultChecked=\"false\">Remote: phones, other computers, app.t3.codes</checkBox>\n      </presentation>\n      <presentation id=\"AllowedDrivers\">\n        <checkBox refId=\"AllowedDrivers_codex\" defaultChecked=\"true\">Codex</checkBox>\n        <checkBox refId=\"AllowedDrivers_claudeAgent\" defaultChecked=\"true\">Claude</checkBox>\n        <checkBox refId=\"AllowedDrivers_antigravity\" defaultChecked=\"false\">Antigravity</checkBox>\n        <checkBox refId=\"AllowedDrivers_cursor\" defaultChecked=\"false\">Cursor</checkBox>\n        <checkBox refId=\"AllowedDrivers_grok\" defaultChecked=\"false\">Grok</checkBox>\n        <checkBox refId=\"AllowedDrivers_fx\" defaultChecked=\"false\">fx</checkBox>\n        <checkBox refId=\"AllowedDrivers_kiro\" defaultChecked=\"false\">Kiro</checkBox>\n        <checkBox refId=\"AllowedDrivers_muse\" defaultChecked=\"false\">Muse Code</checkBox>\n        <checkBox refId=\"AllowedDrivers_noname\" defaultChecked=\"false\">NoName</checkBox>\n        <checkBox refId=\"AllowedDrivers_omp\" defaultChecked=\"false\">OMP</checkBox>\n        <checkBox refId=\"AllowedDrivers_opencode\" defaultChecked=\"false\">OpenCode</checkBox>\n        <checkBox refId=\"AllowedDrivers_pi\" defaultChecked=\"false\">Pi</checkBox>\n        <checkBox refId=\"AllowedDrivers_acpRegistry\" defaultChecked=\"false\">ACP Registry</checkBox>\n      </presentation>\n      <presentation id=\"Updates\">\n        <dropdownList refId=\"UpdatesMode\" noSort=\"true\" defaultItem=\"0\">Updates</dropdownList>\n        <textBox refId=\"UpdatesFeedUrl\"><label>Feed URL (optional)</label></textBox>\n        <checkBox refId=\"AllowNightly\" defaultChecked=\"true\">Allow the nightly channel</checkBox>\n      </presentation>\n      <presentation id=\"Settings\">\n        <textBox refId=\"Settings\"><label>Settings JSON</label></textBox>\n      </presentation>\n      <presentation id=\"ProviderInstances\">\n        <textBox refId=\"ProviderInstances\"><label>Provider settings JSON</label></textBox>\n      </presentation>\n    </presentationTable>\n  </resources>\n</policyDefinitionResources>\n",
+        "macos/t3code.mobileconfig": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>PayloadContent</key>\n  <array>\n    <dict>\n      <key>PayloadDisplayName</key>\n      <string>Ortres policy</string>\n      <key>PayloadIdentifier</key>\n      <string>com.t3tools.t3code.policy.<id></string>\n      <key>PayloadType</key>\n      <string>com.t3tools.t3code</string>\n      <key>PayloadUUID</key>\n      <string><id></string>\n      <key>PayloadVersion</key>\n      <integer>1</integer>\n      <key>schemaVersion</key>\n      <integer>1</integer>\n      <key>organization</key>\n      <string>Example Corp</string>\n      <key>limits</key>\n      <dict>\n        <key>maxRuntimeMode</key>\n        <string>auto-accept-edits</string>\n        <key>clients</key>\n        <array>\n          <string>desktop</string>\n        </array>\n      </dict>\n    </dict>\n  </array>\n  <key>PayloadDescription</key>\n  <string>Configures Ortres for every user on this Mac.</string>\n  <key>PayloadDisplayName</key>\n  <string>Ortres policy for Example Corp</string>\n  <key>PayloadIdentifier</key>\n  <string>com.t3tools.t3code.policy</string>\n  <key>PayloadOrganization</key>\n  <string>Example Corp</string>\n  <key>PayloadScope</key>\n  <string>System</string>\n  <key>PayloadType</key>\n  <string>Configuration</string>\n  <key>PayloadUUID</key>\n  <string><id></string>\n  <key>PayloadVersion</key>\n  <integer>1</integer>\n</dict>\n</plist>\n"
+      }
+    },
+    {
+      "policy": {
+        "limits": {
+          "updates": {
+            "mode": "off",
+            "allowNightly": false
+          },
+          "providers": {
+            "allowedDrivers": ["codex", "claudeAgent"],
+            "instances": {
+              "claudeAgent": {
+                "locked": true,
+                "environment": [
+                  {
+                    "name": "A",
+                    "value": "<1> & 2"
+                  }
+                ]
+              }
+            }
+          },
+          "clients": ["desktop", "local-browser"],
+          "maxRuntimeMode": "auto-accept-edits",
+          "connect": false
+        },
+        "settings": {
+          "enableAgentBrowserAccess": {
+            "value": false,
+            "locked": true
+          },
+          "enableProviderUpdateChecks": {
+            "value": true,
+            "locked": false
+          }
+        },
+        "supportUrl": "https://help.example.com/ortres?a=1&b=2",
+        "organization": " Example \"Corp\" ",
+        "schemaVersion": 1
+      },
+      "args": ["policy", "templates", "$/app/made", "--policy", "~/policy.json"],
+      "stdout": "$/app/made/windows/t3code.admx\n$/app/made/windows/en-US/t3code.adml\n$/app/made/macos/t3code.mobileconfig\n",
+      "made": {
+        "windows/t3code.admx": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<policyDefinitions xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" revision=\"1.0\" schemaVersion=\"1.0\" xmlns=\"http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions\">\n  <policyNamespaces>\n    <target prefix=\"t3code\" namespace=\"T3Tools.Policies.T3Code\" />\n  </policyNamespaces>\n  <resources minRequiredRevision=\"1.0\" />\n  <supportedOn>\n    <definitions>\n      <definition name=\"SUPPORTED_T3Code\" displayName=\"$(string.SUPPORTED_T3Code)\" />\n    </definitions>\n  </supportedOn>\n  <categories>\n    <category name=\"T3Code\" displayName=\"$(string.T3Code)\" />\n  </categories>\n  <policies>\n    <policy name=\"Organization\" class=\"Machine\" displayName=\"$(string.Organization)\" explainText=\"$(string.Organization_Help)\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\" presentation=\"$(presentation.Organization)\">\n      <parentCategory ref=\"T3Code\" />\n      <supportedOn ref=\"SUPPORTED_T3Code\" />\n      <elements>\n        <text id=\"Organization\" valueName=\"Organization\" required=\"true\" />\n        <text id=\"SupportUrl\" valueName=\"SupportUrl\" />\n      </elements>\n    </policy>\n    <policy name=\"MaxRuntimeMode\" class=\"Machine\" displayName=\"$(string.MaxRuntimeMode)\" explainText=\"$(string.MaxRuntimeMode_Help)\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\" presentation=\"$(presentation.MaxRuntimeMode)\">\n      <parentCategory ref=\"T3Code\" />\n      <supportedOn ref=\"SUPPORTED_T3Code\" />\n      <elements>\n        <enum id=\"MaxRuntimeMode\" valueName=\"MaxRuntimeMode\" required=\"true\">\n            <item displayName=\"$(string.MaxRuntimeMode_approval-required)\"><value><string>approval-required</string></value></item>\n            <item displayName=\"$(string.MaxRuntimeMode_auto-accept-edits)\"><value><string>auto-accept-edits</string></value></item>\n            <item displayName=\"$(string.MaxRuntimeMode_auto)\"><value><string>auto</string></value></item>\n            <item displayName=\"$(string.MaxRuntimeMode_full-access)\"><value><string>full-access</string></value></item>\n          </enum>\n      </elements>\n    </policy>\n    <policy name=\"Clients\" class=\"Machine\" displayName=\"$(string.Clients)\" explainText=\"$(string.Clients_Help)\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\" valueName=\"Clients\" presentation=\"$(presentation.Clients)\">\n      <parentCategory ref=\"T3Code\" />\n      <supportedOn ref=\"SUPPORTED_T3Code\" />\n      <enabledValue><decimal value=\"1\" /></enabledValue>\n      <disabledValue><decimal value=\"0\" /></disabledValue>\n      <elements>\n        <boolean id=\"Clients_desktop\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\Clients\" valueName=\"desktop\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n        <boolean id=\"Clients_local-browser\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\Clients\" valueName=\"local-browser\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n        <boolean id=\"Clients_remote\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\Clients\" valueName=\"remote\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n      </elements>\n    </policy>\n    <policy name=\"Connect\" class=\"Machine\" displayName=\"$(string.Connect)\" explainText=\"$(string.Connect_Help)\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\" valueName=\"Connect\">\n      <parentCategory ref=\"T3Code\" />\n      <supportedOn ref=\"SUPPORTED_T3Code\" />\n      <enabledValue><decimal value=\"1\" /></enabledValue>\n      <disabledValue><decimal value=\"0\" /></disabledValue>\n    </policy>\n    <policy name=\"WebhookTasks\" class=\"Machine\" displayName=\"$(string.WebhookTasks)\" explainText=\"$(string.WebhookTasks_Help)\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\" valueName=\"WebhookTasks\">\n      <parentCategory ref=\"T3Code\" />\n      <supportedOn ref=\"SUPPORTED_T3Code\" />\n      <enabledValue><decimal value=\"1\" /></enabledValue>\n      <disabledValue><decimal value=\"0\" /></disabledValue>\n    </policy>\n    <policy name=\"BrowserCookieImport\" class=\"Machine\" displayName=\"$(string.BrowserCookieImport)\" explainText=\"$(string.BrowserCookieImport_Help)\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\" valueName=\"BrowserCookieImport\">\n      <parentCategory ref=\"T3Code\" />\n      <supportedOn ref=\"SUPPORTED_T3Code\" />\n      <enabledValue><decimal value=\"1\" /></enabledValue>\n      <disabledValue><decimal value=\"0\" /></disabledValue>\n    </policy>\n    <policy name=\"PreviewTunnel\" class=\"Machine\" displayName=\"$(string.PreviewTunnel)\" explainText=\"$(string.PreviewTunnel_Help)\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\" valueName=\"PreviewTunnel\">\n      <parentCategory ref=\"T3Code\" />\n      <supportedOn ref=\"SUPPORTED_T3Code\" />\n      <enabledValue><decimal value=\"1\" /></enabledValue>\n      <disabledValue><decimal value=\"0\" /></disabledValue>\n    </policy>\n    <policy name=\"WorktreeLayoutCommands\" class=\"Machine\" displayName=\"$(string.WorktreeLayoutCommands)\" explainText=\"$(string.WorktreeLayoutCommands_Help)\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\" valueName=\"WorktreeLayoutCommands\">\n      <parentCategory ref=\"T3Code\" />\n      <supportedOn ref=\"SUPPORTED_T3Code\" />\n      <enabledValue><decimal value=\"1\" /></enabledValue>\n      <disabledValue><decimal value=\"0\" /></disabledValue>\n    </policy>\n    <policy name=\"AllowedDrivers\" class=\"Machine\" displayName=\"$(string.AllowedDrivers)\" explainText=\"$(string.AllowedDrivers_Help)\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\" valueName=\"AllowedDrivers\" presentation=\"$(presentation.AllowedDrivers)\">\n      <parentCategory ref=\"T3Code\" />\n      <supportedOn ref=\"SUPPORTED_T3Code\" />\n      <enabledValue><decimal value=\"1\" /></enabledValue>\n      <disabledValue><decimal value=\"0\" /></disabledValue>\n      <elements>\n        <boolean id=\"AllowedDrivers_codex\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\AllowedDrivers\" valueName=\"codex\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n        <boolean id=\"AllowedDrivers_claudeAgent\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\AllowedDrivers\" valueName=\"claudeAgent\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n        <boolean id=\"AllowedDrivers_antigravity\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\AllowedDrivers\" valueName=\"antigravity\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n        <boolean id=\"AllowedDrivers_cursor\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\AllowedDrivers\" valueName=\"cursor\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n        <boolean id=\"AllowedDrivers_grok\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\AllowedDrivers\" valueName=\"grok\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n        <boolean id=\"AllowedDrivers_fx\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\AllowedDrivers\" valueName=\"fx\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n        <boolean id=\"AllowedDrivers_kiro\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\AllowedDrivers\" valueName=\"kiro\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n        <boolean id=\"AllowedDrivers_muse\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\AllowedDrivers\" valueName=\"muse\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n        <boolean id=\"AllowedDrivers_noname\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\AllowedDrivers\" valueName=\"noname\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n        <boolean id=\"AllowedDrivers_omp\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\AllowedDrivers\" valueName=\"omp\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n        <boolean id=\"AllowedDrivers_opencode\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\AllowedDrivers\" valueName=\"opencode\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n        <boolean id=\"AllowedDrivers_pi\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\AllowedDrivers\" valueName=\"pi\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n        <boolean id=\"AllowedDrivers_acpRegistry\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\\AllowedDrivers\" valueName=\"acpRegistry\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n      </elements>\n    </policy>\n    <policy name=\"Updates\" class=\"Machine\" displayName=\"$(string.Updates)\" explainText=\"$(string.Updates_Help)\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\" valueName=\"Updates\" presentation=\"$(presentation.Updates)\">\n      <parentCategory ref=\"T3Code\" />\n      <supportedOn ref=\"SUPPORTED_T3Code\" />\n      <enabledValue><decimal value=\"1\" /></enabledValue>\n      <disabledValue><decimal value=\"0\" /></disabledValue>\n      <elements>\n        <enum id=\"UpdatesMode\" valueName=\"UpdatesMode\" required=\"true\">\n            <item displayName=\"$(string.UpdatesMode_auto)\"><value><string>auto</string></value></item>\n            <item displayName=\"$(string.UpdatesMode_off)\"><value><string>off</string></value></item>\n          </enum>\n        <text id=\"UpdatesFeedUrl\" valueName=\"UpdatesFeedUrl\" />\n        <boolean id=\"AllowNightly\" valueName=\"AllowNightly\"><trueValue><decimal value=\"1\" /></trueValue><falseValue><decimal value=\"0\" /></falseValue></boolean>\n      </elements>\n    </policy>\n    <policy name=\"Settings\" class=\"Machine\" displayName=\"$(string.Settings)\" explainText=\"$(string.Settings_Help)\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\" presentation=\"$(presentation.Settings)\">\n      <parentCategory ref=\"T3Code\" />\n      <supportedOn ref=\"SUPPORTED_T3Code\" />\n      <elements>\n        <text id=\"Settings\" valueName=\"Settings\" maxLength=\"32767\" />\n      </elements>\n    </policy>\n    <policy name=\"ProviderInstances\" class=\"Machine\" displayName=\"$(string.ProviderInstances)\" explainText=\"$(string.ProviderInstances_Help)\" key=\"SOFTWARE\\Policies\\T3Tools\\T3Code\" presentation=\"$(presentation.ProviderInstances)\">\n      <parentCategory ref=\"T3Code\" />\n      <supportedOn ref=\"SUPPORTED_T3Code\" />\n      <elements>\n        <text id=\"ProviderInstances\" valueName=\"ProviderInstances\" maxLength=\"32767\" />\n      </elements>\n    </policy>\n  </policies>\n</policyDefinitions>\n",
+        "windows/en-US/t3code.adml": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<policyDefinitionResources xmlns:xsd=\"http://www.w3.org/2001/XMLSchema\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" revision=\"1.0\" schemaVersion=\"1.0\" xmlns=\"http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions\">\n  <displayName>Ortres</displayName>\n  <description>Policies for Ortres</description>\n  <resources>\n    <stringTable>\n      <string id=\"T3Code\">Ortres</string>\n      <string id=\"SUPPORTED_T3Code\">Ortres with managed policy support</string>\n      <string id=\"Organization\">Organization</string>\n      <string id=\"Organization_Help\">Required whenever any other Ortres policy is set: Ortres will not start with policies that do not name an organization.\n\nUsers see the name as &quot;Managed by &lt;organization&gt;&quot; beside every control the policy locks. The support URL is optional.</string>\n      <string id=\"MaxRuntimeMode\">Broadest permission mode</string>\n      <string id=\"MaxRuntimeMode_Help\">The broadest permission mode any thread may use, including threads agents and scheduled tasks start.\n\nA thread already above it cannot run another turn until someone lowers its mode. Under this limit, each provider's launch settings (binary path, launch arguments, environment variables) come only from the policy.\n\nDisabled or Not Configured: no restriction.</string>\n      <string id=\"MaxRuntimeMode_approval-required\">Supervised</string>\n      <string id=\"MaxRuntimeMode_auto-accept-edits\">Auto-accept edits</string>\n      <string id=\"MaxRuntimeMode_auto\">Auto</string>\n      <string id=\"MaxRuntimeMode_full-access\">Full access</string>\n      <string id=\"Clients\">Allowed clients</string>\n      <string id=\"Clients_Help\">What may connect to Ortres on this machine.\n\nWithout Remote, Ortres only listens on this machine, does not create pairing links, signs out devices that paired earlier, and turns Ortres Connect off. Check at least one client.\n\nDisabled or Not Configured: no restriction.</string>\n      <string id=\"Connect\">Allow Ortres Connect</string>\n      <string id=\"Connect_Help\">Disabled turns Ortres Connect off and unlinks this machine. Other remote access still follows Allowed clients.\n\nEnabled or Not Configured leaves Ortres Connect available.</string>\n      <string id=\"WebhookTasks\">Allow webhook tasks</string>\n      <string id=\"WebhookTasks_Help\">Disabled stops scheduled tasks from using webhook triggers. Existing webhook tasks are kept but do not run.</string>\n      <string id=\"BrowserCookieImport\">Allow importing browser cookies</string>\n      <string id=\"BrowserCookieImport_Help\">Disabled stops users from importing cookies from another browser into Ortres's browser.</string>\n      <string id=\"PreviewTunnel\">Allow the preview tunnel</string>\n      <string id=\"PreviewTunnel_Help\">Disabled stops other devices from opening this machine's local servers through Ortres: no in-app browser tabs loaded on the device, no Open on this device, no port forwarding. Browser tabs still stream from this machine.</string>\n      <string id=\"WorktreeLayoutCommands\">Allow project worktree layout commands</string>\n      <string id=\"WorktreeLayoutCommands_Help\">Disabled stops Ortres from running the worktreeLayout commands a project's t3.json declares, whether or not a user approved them. Such a project gets no new worktree threads; existing thread folders are restored and removed without the project's commands.</string>\n      <string id=\"AllowedDrivers\">Allowed providers</string>\n      <string id=\"AllowedDrivers_Help\">Only the checked providers may run. Threads on other providers stay, marked unavailable.\n\nDisabled or Not Configured: no restriction.</string>\n      <string id=\"Updates\">Updates</string>\n      <string id=\"Updates_Help\">Off stops Ortres from checking for updates, for machines that receive Ortres through device management.\n\nA feed URL makes the desktop app update from your own mirror of the release feed instead of GitHub; it must be https. Unchecking nightly makes the nightly channel unavailable.\n\nDisabled or Not Configured: no restriction.</string>\n      <string id=\"UpdatesMode_auto\">Automatic</string>\n      <string id=\"UpdatesMode_off\">Off</string>\n      <string id=\"Settings\">Managed settings (JSON)</string>\n      <string id=\"Settings_Help\">Defaults and locks for server settings, as the &quot;settings&quot; object of an Ortres policy. Each key is a setting path; each value is {&quot;value&quot;: ..., &quot;locked&quot;: true|false}.\n\nExample: {&quot;enableAgentBrowserAccess&quot;: {&quot;value&quot;: false, &quot;locked&quot;: true}}\n\nRun &quot;t3 policy check&quot; on a policy file with the same object to validate it first.</string>\n      <string id=\"ProviderInstances\">Provider settings (JSON)</string>\n      <string id=\"ProviderInstances_Help\">Fields set on every instance of a provider, as the &quot;limits.providers.instances&quot; object of an Ortres policy: environment variables, binaryPath, launchArgs.\n\nExample: {&quot;claudeAgent&quot;: {&quot;locked&quot;: true, &quot;environment&quot;: [{&quot;name&quot;: &quot;CLAUDE_CODE_USE_BEDROCK&quot;, &quot;value&quot;: &quot;1&quot;}]}}\n\nEvery user on the machine can read this value, so do not put credentials in it.</string>\n    </stringTable>\n    <presentationTable>\n      <presentation id=\"Organization\">\n        <textBox refId=\"Organization\"><label>Organization name</label></textBox>\n        <textBox refId=\"SupportUrl\"><label>Support URL (optional)</label></textBox>\n      </presentation>\n      <presentation id=\"MaxRuntimeMode\">\n        <dropdownList refId=\"MaxRuntimeMode\" noSort=\"true\" defaultItem=\"1\">Broadest permission mode</dropdownList>\n      </presentation>\n      <presentation id=\"Clients\">\n        <checkBox refId=\"Clients_desktop\" defaultChecked=\"true\">Desktop app on this machine</checkBox>\n        <checkBox refId=\"Clients_local-browser\" defaultChecked=\"true\">A browser on this machine</checkBox>\n        <checkBox refId=\"Clients_remote\" defaultChecked=\"false\">Remote: phones, other computers, app.t3.codes</checkBox>\n      </presentation>\n      <presentation id=\"AllowedDrivers\">\n        <checkBox refId=\"AllowedDrivers_codex\" defaultChecked=\"true\">Codex</checkBox>\n        <checkBox refId=\"AllowedDrivers_claudeAgent\" defaultChecked=\"true\">Claude</checkBox>\n        <checkBox refId=\"AllowedDrivers_antigravity\" defaultChecked=\"false\">Antigravity</checkBox>\n        <checkBox refId=\"AllowedDrivers_cursor\" defaultChecked=\"false\">Cursor</checkBox>\n        <checkBox refId=\"AllowedDrivers_grok\" defaultChecked=\"false\">Grok</checkBox>\n        <checkBox refId=\"AllowedDrivers_fx\" defaultChecked=\"false\">fx</checkBox>\n        <checkBox refId=\"AllowedDrivers_kiro\" defaultChecked=\"false\">Kiro</checkBox>\n        <checkBox refId=\"AllowedDrivers_muse\" defaultChecked=\"false\">Muse Code</checkBox>\n        <checkBox refId=\"AllowedDrivers_noname\" defaultChecked=\"false\">NoName</checkBox>\n        <checkBox refId=\"AllowedDrivers_omp\" defaultChecked=\"false\">OMP</checkBox>\n        <checkBox refId=\"AllowedDrivers_opencode\" defaultChecked=\"false\">OpenCode</checkBox>\n        <checkBox refId=\"AllowedDrivers_pi\" defaultChecked=\"false\">Pi</checkBox>\n        <checkBox refId=\"AllowedDrivers_acpRegistry\" defaultChecked=\"false\">ACP Registry</checkBox>\n      </presentation>\n      <presentation id=\"Updates\">\n        <dropdownList refId=\"UpdatesMode\" noSort=\"true\" defaultItem=\"0\">Updates</dropdownList>\n        <textBox refId=\"UpdatesFeedUrl\"><label>Feed URL (optional)</label></textBox>\n        <checkBox refId=\"AllowNightly\" defaultChecked=\"true\">Allow the nightly channel</checkBox>\n      </presentation>\n      <presentation id=\"Settings\">\n        <textBox refId=\"Settings\"><label>Settings JSON</label></textBox>\n      </presentation>\n      <presentation id=\"ProviderInstances\">\n        <textBox refId=\"ProviderInstances\"><label>Provider settings JSON</label></textBox>\n      </presentation>\n    </presentationTable>\n  </resources>\n</policyDefinitionResources>\n",
+        "macos/t3code.mobileconfig": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>PayloadContent</key>\n  <array>\n    <dict>\n      <key>PayloadDisplayName</key>\n      <string>Ortres policy</string>\n      <key>PayloadIdentifier</key>\n      <string>com.t3tools.t3code.policy.<id></string>\n      <key>PayloadType</key>\n      <string>com.t3tools.t3code</string>\n      <key>PayloadUUID</key>\n      <string><id></string>\n      <key>PayloadVersion</key>\n      <integer>1</integer>\n      <key>schemaVersion</key>\n      <integer>1</integer>\n      <key>organization</key>\n      <string>Example &quot;Corp&quot;</string>\n      <key>supportUrl</key>\n      <string>https://help.example.com/ortres?a=1&amp;b=2</string>\n      <key>settings</key>\n      <dict>\n        <key>enableAgentBrowserAccess</key>\n        <dict>\n          <key>value</key>\n          <false />\n          <key>locked</key>\n          <true />\n        </dict>\n        <key>enableProviderUpdateChecks</key>\n        <dict>\n          <key>value</key>\n          <true />\n          <key>locked</key>\n          <false />\n        </dict>\n      </dict>\n      <key>limits</key>\n      <dict>\n        <key>maxRuntimeMode</key>\n        <string>auto-accept-edits</string>\n        <key>clients</key>\n        <array>\n          <string>desktop</string>\n          <string>local-browser</string>\n        </array>\n        <key>connect</key>\n        <false />\n        <key>providers</key>\n        <dict>\n          <key>allowedDrivers</key>\n          <array>\n            <string>codex</string>\n            <string>claudeAgent</string>\n          </array>\n          <key>instances</key>\n          <dict>\n            <key>claudeAgent</key>\n            <dict>\n              <key>locked</key>\n              <true />\n              <key>environment</key>\n              <array>\n                <dict>\n                  <key>name</key>\n                  <string>A</string>\n                  <key>value</key>\n                  <string>&lt;1&gt; &amp; 2</string>\n                </dict>\n              </array>\n            </dict>\n          </dict>\n        </dict>\n        <key>updates</key>\n        <dict>\n          <key>mode</key>\n          <string>off</string>\n          <key>allowNightly</key>\n          <false />\n        </dict>\n      </dict>\n    </dict>\n  </array>\n  <key>PayloadDescription</key>\n  <string>Configures Ortres for every user on this Mac.</string>\n  <key>PayloadDisplayName</key>\n  <string>Ortres policy for Example &quot;Corp&quot;</string>\n  <key>PayloadIdentifier</key>\n  <string>com.t3tools.t3code.policy</string>\n  <key>PayloadOrganization</key>\n  <string>Example &quot;Corp&quot;</string>\n  <key>PayloadScope</key>\n  <string>System</string>\n  <key>PayloadType</key>\n  <string>Configuration</string>\n  <key>PayloadUUID</key>\n  <string><id></string>\n  <key>PayloadVersion</key>\n  <integer>1</integer>\n</dict>\n</plist>\n"
+      }
+    },
+    {
+      "args": ["policy", "templates", "$/app/made", "--policy", "~/policy.json"],
+      "message": "No policy file at ~/policy.json.",
+      "made": {}
+    },
+    {
+      "policy": {
+        "schemaVersion": 1,
+        "organization": "Small Corp",
+        "settings": {
+          "defaultModelSelection": {
+            "value": null,
+            "locked": true
+          }
+        }
+      },
+      "args": ["policy", "templates", "$/app/made", "--policy", "~/policy.json"],
+      "message": "settings.defaultModelSelection is null, which a configuration profile cannot hold; deploy this policy as a file.",
+      "made": {}
+    },
+    {
+      "args": ["policy", "show"],
+      "stdout": "No managed policy on this machine. Every setting belongs to the user.\n\nNo Ortres server is running from this T3 home. The installed policy applies when one starts.\n",
+      "made": {}
+    },
+    {
+      "server": {
+        "version": 1,
+        "pid": 1073741824,
+        "port": 4888,
+        "origin": "http://127.0.0.1:4888",
+        "startedAt": "2026-01-01T00:00:00.000Z"
+      },
+      "args": ["policy", "show"],
+      "stdout": "No managed policy on this machine. Every setting belongs to the user.\n\nNo Ortres server is running from this T3 home. The installed policy applies when one starts.\n",
+      "made": {}
+    },
+    {
+      "server": {
+        "version": 1,
+        "pid": "{pid}",
+        "port": 4888,
+        "origin": "http://127.0.0.1:4888",
+        "startedAt": "2026-01-01T00:00:00.000Z"
+      },
+      "args": ["policy", "show"],
+      "stdout": "No managed policy on this machine. Every setting belongs to the user.\n\nThe running server (pid {pid}, started <time>) does not report which policy it loaded. Restart it to apply the installed policy.\n",
+      "made": {}
+    },
+    {
+      "server": {
+        "version": 1,
+        "pid": "{pid}",
+        "port": 4888,
+        "origin": "http://127.0.0.1:4888",
+        "startedAt": "2026-01-01T00:00:00.000Z",
+        "managedPolicy": null
+      },
+      "args": ["policy", "show"],
+      "stdout": "No managed policy on this machine. Every setting belongs to the user.\n\nThe running server (pid {pid}, started <time>) runs without a policy, as installed.\n",
+      "made": {}
+    },
+    {
+      "server": {
+        "version": 1,
+        "pid": "{pid}",
+        "port": 4888,
+        "origin": "http://127.0.0.1:4888",
+        "startedAt": "2026-01-01T00:00:00.000Z",
+        "managedPolicy": {
+          "source": "/etc/policy.json",
+          "organization": "Other Corp",
+          "fingerprint": "abc"
+        }
+      },
+      "args": ["policy", "show"],
+      "stdout": "No managed policy on this machine. Every setting belongs to the user.\n\nThe running server (pid {pid}, started <time>) loaded Other Corp's policy from /etc/policy.json (fingerprint abc). Restart Ortres to apply the installed policy.\n",
+      "made": {}
+    }
+  ]
+}

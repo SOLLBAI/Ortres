@@ -8,6 +8,28 @@ use tokio::process::{Child, Command};
 
 const LISTEN_LINE: &str = "ORTRES_SIDECAR_LISTEN ";
 
+/// `--tls-cert`, `--tls-key` and `--tls-ca`; without any of them the local PKI is used.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TlsFiles {
+    pub cert_path: Option<String>,
+    pub key_path: Option<String>,
+    pub ca_path: Option<String>,
+}
+
+impl TlsFiles {
+    fn parse(value: &Value) -> Option<Self> {
+        let path = |name: &str| match value.get(name)? {
+            Value::Null => Some(None),
+            path => Some(Some(path.as_str()?.to_string())),
+        };
+        Some(Self {
+            cert_path: path("certPath")?,
+            key_path: path("keyPath")?,
+            ca_path: path("caPath")?,
+        })
+    }
+}
+
 /// The public listener the Node server resolved from its own flags and env.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Listen {
@@ -16,6 +38,8 @@ pub struct Listen {
     pub port: u16,
     pub private_network_only: bool,
     pub mtls: bool,
+    /// Unknown from a server that does not say.
+    pub tls: Option<TlsFiles>,
     pub home_dir: String,
     pub state_dir: String,
     pub secrets_dir: String,
@@ -47,6 +71,7 @@ impl Listen {
             port: u16::try_from(value.get("port")?.as_u64()?).ok()?,
             private_network_only: value.get("privateNetworkOnly")?.as_bool()?,
             mtls: value.get("mtls")?.as_bool()?,
+            tls: value.get("tls").and_then(TlsFiles::parse),
             home_dir: value.get("homeDir")?.as_str()?.to_string(),
             state_dir: value.get("stateDir")?.as_str()?.to_string(),
             secrets_dir: value.get("secretsDir")?.as_str()?.to_string(),
@@ -76,6 +101,14 @@ impl Listen {
                 facts
             }),
         })
+    }
+
+    /// Refuses mTLS that this process cannot serve as Node was asked to.
+    pub fn check_mtls(&self, serves_mtls: bool) -> Result<(), crate::attach::Error> {
+        if self.mtls && !(serves_mtls && self.tls.is_some()) {
+            return Err(crate::attach::Error::Mtls);
+        }
+        Ok(())
     }
 }
 
@@ -137,6 +170,7 @@ mod tests {
                 port: 3773,
                 private_network_only: true,
                 mtls: false,
+                tls: None,
                 home_dir: "/h".into(),
                 state_dir: "/h/u".into(),
                 secrets_dir: "/h/u/secrets".into(),
@@ -153,6 +187,16 @@ mod tests {
                 cwd: Some("/w".into()),
                 no_self_update: true,
                 server_facts: None,
+            })
+        );
+        let files = r#""mtls":true,"tls":{"certPath":"/c","keyPath":"/k","caPath":null}"#;
+        let tls = Listen::parse(&line.replace(r#""mtls":false"#, files)).and_then(|l| l.tls);
+        assert_eq!(
+            tls,
+            Some(TlsFiles {
+                cert_path: Some("/c".into()),
+                key_path: Some("/k".into()),
+                ca_path: None,
             })
         );
         let older = line.replace(r#","managedPolicy":false"#, "");

@@ -11,7 +11,7 @@
 
 use std::collections::HashSet;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 use futures::future::BoxFuture;
 use ortres_orchestration::project_commands::ProjectTrackedFolder;
@@ -106,14 +106,16 @@ async fn run_hook(hook: &Mutex<Option<crate::test_git_workflow::Hook>>) {
     }
 }
 
+/// One at a time per project: the commands share the project folder, and its workspace files. A
+/// request, the threads and the storage cleanup each have a service of their own.
+static LAYOUT_LOCKS: LazyLock<KeyedLock<String>> = LazyLock::new(keyed_lock::make);
+/// Folders whose creation ended before the project's layout command started, while their
+/// record is still there: a later removal has nothing of the project's to tear down either.
+static NEVER_LAID_OUT: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+
 pub struct TaskFolderService {
     deps: TaskFolderServiceDeps,
     file_system: Arc<dyn FolderFileSystem>,
-    /// One at a time per project: the commands share the project folder, and its workspace files.
-    layout_locks: KeyedLock<String>,
-    /// Folders whose creation ended before the project's layout command started, while their
-    /// record is still there: a later removal has nothing of the project's to tear down either.
-    never_laid_out: Mutex<HashSet<String>>,
     ending: &'static Ending,
     #[cfg(test)]
     pub hooks: Hooks,
@@ -206,16 +208,14 @@ impl TaskFolderService {
         Self {
             deps,
             file_system: Arc::new(HostFolderFileSystem),
-            layout_locks: keyed_lock::make(),
-            never_laid_out: Mutex::default(),
             ending: &ENDING,
             #[cfg(test)]
             hooks: Hooks::default(),
         }
     }
 
-    fn never_laid_out(&self) -> MutexGuard<'_, HashSet<String>> {
-        (self.never_laid_out.lock()).unwrap_or_else(PoisonError::into_inner)
+    fn never_laid_out() -> MutexGuard<'static, HashSet<String>> {
+        (NEVER_LAID_OUT.lock()).unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn store(&self) -> &TaskFolderStore {

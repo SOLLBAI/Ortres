@@ -46,6 +46,15 @@ pub(super) type Auth = AntigravityAuth<DisposableRuntime>;
 #[serde(rename_all = "camelCase")]
 struct RegisterPayload {
     registration_id: String,
+    #[serde(flatten)]
+    launch: LaunchPayload,
+}
+
+/// What Node has an agent of an instance started with: by a sign-in, and by a thread that runs
+/// here (`orchestrator_runtime/node_antigravity.rs`). No `Debug`: it can hold secrets.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LaunchPayload {
     instance_id: String,
     state_dir: String,
     auth_method: AntigravityAuthMethod,
@@ -60,30 +69,33 @@ struct RegisterPayload {
     is_executable: bool,
 }
 
-/// What a sign-in takes from this process.
-struct Services {
+/// What a launch takes from this process.
+pub(crate) struct Services {
     installation: InstallationSource,
-    profile: AntigravityProfileServices,
+    pub(crate) profile: AntigravityProfileServices,
     session_runtime: AcpSessionRuntimeLayer,
 }
 
+impl Services {
+    /// `None` where Node keeps the installations.
+    pub(crate) fn host(session_runtime: AcpSessionRuntimeLayer) -> Option<Self> {
+        let installs = crate::provider_install::host()?;
+        Some(Self {
+            installation: Arc::new(move || {
+                let installs = Arc::clone(&installs);
+                async move { installs.antigravity_runtime().await }.boxed()
+            }),
+            profile: AntigravityProfileServices::current(),
+            session_runtime,
+        })
+    }
+}
+
 fn register(sign_ins: &SignIns, payload: Value) -> ChunkStream {
-    let Some(installs) = crate::provider_install::host() else {
+    let Some(services) = Services::host(acp_session_runtime_layer((sign_ins.process)())) else {
         return failed(Failure::Die(json!("Provider installs are not owned here")));
     };
-    let installation: InstallationSource = Arc::new(move || {
-        let installs = Arc::clone(&installs);
-        async move { installs.antigravity_runtime().await }.boxed()
-    });
-    register_with(
-        sign_ins,
-        payload,
-        Services {
-            installation,
-            profile: AntigravityProfileServices::current(),
-            session_runtime: acp_session_runtime_layer((sign_ins.process)()),
-        },
-    )
+    register_with(sign_ins, payload, services)
 }
 
 fn register_with(sign_ins: &SignIns, payload: Value, services: Services) -> ChunkStream {
@@ -94,8 +106,8 @@ fn register_with(sign_ins: &SignIns, payload: Value, services: Services) -> Chun
     let (requests, asked) = mpsc::unbounded_channel();
     let _ = requests.send(json!({ "_tag": "Registered" }));
     let link = Link::new(requests);
-    let registration_id = payload.registration_id.clone();
-    let launch = launch_of(payload, services);
+    let registration_id = payload.registration_id;
+    let launch = launch_of(payload.launch, services);
     let instance_id = launch.instance_id.clone();
     let auth = make_auth(launch, &link);
     let scope = ProviderAuthScope::make();
@@ -121,7 +133,7 @@ fn register_with(sign_ins: &SignIns, payload: Value, services: Services) -> Chun
     sign_ins.enter(registration, asked)
 }
 
-fn launch_of(payload: RegisterPayload, services: Services) -> AntigravityLaunch {
+pub(crate) fn launch_of(payload: LaunchPayload, services: Services) -> AntigravityLaunch {
     let platform = host_process::platform().to_owned();
     let auth = AntigravityAuthConfig {
         auth_method: payload.auth_method,

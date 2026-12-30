@@ -1,5 +1,5 @@
 import type { EnvironmentId, ProjectId, SourceControlProviderKind } from "@ortres/contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 
 import { repositoryAccessFix, type RepositoryAccessFix } from "./pullRequestRepositoryAccess";
 
@@ -20,7 +20,15 @@ function project(overrides: {
         ? undefined
         : overrides.provider === null
           ? null
-          : { provider: overrides.provider },
+          : {
+              canonicalKey: "github.com/octo/repo",
+              locator: {
+                source: "git-remote" as const,
+                remoteName: "origin",
+                remoteUrl: "https://github.com/octo/repo.git",
+              },
+              provider: overrides.provider,
+            },
   };
 }
 

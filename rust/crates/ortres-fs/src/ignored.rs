@@ -8,6 +8,7 @@ use std::fs;
 use ortres_paths::expand_home_path;
 use serde_json::{Map, Value};
 
+use crate::collation::alone;
 use crate::metadata::namespaced_path;
 use crate::read_file::{is_plain_root, resolve_absolute, separator};
 
@@ -28,7 +29,7 @@ pub const GIT_ARGS: &[&str] = &[
 ];
 
 /// `normalizeWorkspaceRoot` when it succeeds: an existing directory. Each of its
-/// errors, and a root that does not resolve to `C:\...` or `/...`, is `None`.
+/// errors, and a root that `is_plain_root` refuses, is `None`.
 pub fn workspace_root(cwd: &str, home: &str) -> Option<String> {
     let expanded = expand_home_path(cwd, home);
     if !is_plain_root(&expanded) {
@@ -57,6 +58,9 @@ pub fn select(stdout: &str, query: &str, root: &str) -> Option<Value> {
     for path in paths.iter().take(IGNORED_FILES_LIMIT) {
         // `ProjectIgnoredFile.path` is trimmed; Node's schema would rewrite or refuse these.
         if path.starts_with(char::is_whitespace) || path.ends_with(char::is_whitespace) {
+            if alone() {
+                continue;
+            }
             return None;
         }
         let joined = format!(

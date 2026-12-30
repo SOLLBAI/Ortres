@@ -1,0 +1,809 @@
+[
+  { "method": "server.retryResourceMonitor", "payload": {} },
+  {
+    "method": "assets.createUrl",
+    "payload": { "resource": { "_tag": "workspace-file", "threadId": "t", "path": "a.md" } }
+  },
+  {
+    "method": "assets.createUrl",
+    "payload": { "resource": { "_tag": "media-file", "threadId": "t", "path": "/a.png" } }
+  },
+  {
+    "method": "assets.createUrl",
+    "payload": { "resource": { "_tag": "draft-workspace-file", "cwd": "/w", "path": "a.md" } }
+  },
+  {
+    "method": "assets.createUrl",
+    "payload": {
+      "resource": {
+        "_tag": "native-app-icon",
+        "app": { "_tag": "app-path", "path": "/Applications/A.app" }
+      }
+    }
+  },
+  {
+    "method": "assets.createUrl",
+    "payload": {
+      "resource": { "_tag": "native-app-icon", "app": { "_tag": "app-id", "appId": "com.a" } }
+    }
+  },
+  {
+    "method": "assets.createUrl",
+    "payload": { "resource": { "_tag": "attachment", "attachmentId": "x" } }
+  },
+  {
+    "method": "assets.createUrl",
+    "payload": {
+      "resource": { "_tag": "tool-output-image", "threadId": "t", "itemId": "i", "index": 0 }
+    }
+  },
+  {
+    "method": "assets.createUrl",
+    "payload": { "resource": { "_tag": "project-favicon", "cwd": "/w" } }
+  },
+  {
+    "method": "assets.createUrl",
+    "payload": { "resource": { "_tag": "environment-theme-background", "themeId": "my-theme" } }
+  },
+  {
+    "method": "assets.createUrl",
+    "payload": {
+      "resource": { "_tag": "github-media", "cwd": "/w", "url": "https://github.com/a.png" }
+    }
+  },
+  {
+    "method": "assets.createUrl",
+    "payload": { "resource": { "_tag": "unheard-of", "path": "/a" } }
+  },
+  {
+    "method": "assets.createUrl",
+    "payload": { "resource": { "_tag": "workspace-file", "threadId": "t" } }
+  },
+  { "method": "assets.createUrl", "payload": {} },
+  { "method": "server.updateSettings", "payload": { "patch": {} } },
+  {
+    "method": "server.updateSettings",
+    "payload": { "patch": { "requireConnectDeviceApproval": true } }
+  },
+  { "method": "server.updateSettings", "payload": { "patch": { "enablePreviewTunnel": true } } },
+  { "method": "server.updateSettings", "payload": { "patch": { "e2eeMode": "off" } } },
+  { "method": "server.updateSettings", "payload": { "patch": { "textGenerators": {} } } },
+  { "method": "server.updateSettings", "payload": { "patch": { "secretProviders": {} } } },
+  {
+    "method": "server.updateSettings",
+    "payload": { "patch": { "secretProviders": { "op": null } } }
+  },
+  { "method": "server.updateSettings", "payload": { "patch": { "defaultProjectScripts": [] } } },
+  {
+    "method": "server.updateSettings",
+    "payload": {
+      "patch": {
+        "defaultProjectScripts": [
+          { "id": "s", "name": "S", "command": "x", "icon": "play", "runOnWorktreeCreate": false }
+        ]
+      }
+    }
+  },
+  {
+    "method": "server.updateSettings",
+    "payload": { "patch": { "projectScriptOverrides": { "p": null } } }
+  },
+  {
+    "method": "server.updateSettings",
+    "payload": {
+      "patch": {
+        "projectScriptOverrides": {
+          "p": [
+            { "id": "s", "name": "S", "command": "x", "icon": "play", "runOnWorktreeCreate": false }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "method": "server.updateSettings",
+    "payload": { "patch": { "projectSettingsOverrides": { "p": null } } }
+  },
+  {
+    "method": "server.updateSettings",
+    "payload": { "patch": { "projectSettingsOverrides": { "p": { "defaultProjectScripts": [] } } } }
+  },
+  {
+    "method": "server.updateSettings",
+    "payload": {
+      "patch": {
+        "requireConnectDeviceApproval": true,
+        "textGenerators": {},
+        "defaultProjectScripts": []
+      }
+    }
+  },
+  {
+    "method": "server.updateSettings",
+    "payload": {
+      "patch": {},
+      "providerInstanceMutation": { "operation": "remove", "instanceId": "codex_work" }
+    }
+  },
+  {
+    "method": "server.updateSettings",
+    "payload": {
+      "patch": { "requireConnectDeviceApproval": true },
+      "providerInstanceMutation": { "operation": "remove", "instanceId": "codex_work" }
+    }
+  },
+  {
+    "method": "server.updateSettings",
+    "payload": {
+      "patch": { "textGenerators": {} },
+      "providerInstanceMutation": { "operation": "remove", "instanceId": "codex_work" }
+    }
+  },
+  {
+    "method": "server.updateSettings",
+    "payload": {
+      "patch": { "defaultProjectScripts": [] },
+      "providerInstanceMutation": { "operation": "remove", "instanceId": "codex_work" }
+    }
+  },
+  {
+    "method": "server.updateSettings",
+    "payload": {
+      "patch": {
+        "easDeviceHosts": [{ "kind": "eas", "id": "e", "label": "E", "accessToken": "t" }]
+      }
+    }
+  },
+  {
+    "method": "server.updateSettings",
+    "payload": {
+      "patch": {
+        "easDeviceHosts": [
+          {
+            "kind": "eas",
+            "id": "e",
+            "label": "E",
+            "accessToken": { "provider": "onepassword", "reference": "op://vault/item/field" }
+          }
+        ]
+      }
+    }
+  },
+  { "method": "server.updateSettings", "payload": {} },
+  {
+    "method": "server.updateSettings",
+    "payload": { "patch": { "requireConnectDeviceApproval": "yes" } }
+  },
+  { "method": "server.updateSettings", "payload": { "patch": [] } },
+  {
+    "method": "server.updateSettings",
+    "payload": { "patch": {}, "providerInstanceMutation": { "operation": "explode" } }
+  },
+  { "method": "device.easAccount", "payload": {} },
+  { "method": "device.easAccount", "payload": { "hostId": "h" } },
+  { "method": "device.easAccount", "payload": { "accessToken": "tok" } },
+  {
+    "method": "device.easAccount",
+    "payload": {
+      "accessToken": { "provider": "onepassword", "reference": "op://vault/item/field" }
+    }
+  },
+  {
+    "method": "device.easAccount",
+    "payload": { "accessToken": { "provider": " onepassword ", "reference": " r " } }
+  },
+  {
+    "method": "device.easAccount",
+    "payload": {
+      "accessToken": { "provider": "onepassword", "reference": "op://vault/item/field" },
+      "hostId": "h"
+    }
+  },
+  {
+    "method": "device.easAccount",
+    "payload": { "note": { "provider": "onepassword", "reference": "op://vault/item/field" } }
+  },
+  {
+    "method": "device.easAccount",
+    "payload": { "accessToken": { "provider": "no spaces!", "reference": "r" } }
+  },
+  { "method": "device.easAccount", "payload": { "accessToken": 7 } },
+  { "method": "device.simlockIdentity", "payload": {} },
+  {
+    "method": "device.simlockIdentity",
+    "payload": { "gatewayUrl": "https://g", "agentToken": "tok" }
+  },
+  {
+    "method": "device.simlockIdentity",
+    "payload": { "agentToken": { "provider": "onepassword", "reference": "op://vault/item/field" } }
+  },
+  {
+    "method": "device.simlockIdentity",
+    "payload": {
+      "agentToken": { "provider": "onepassword", "reference": "op://vault/item/field", "extra": 1 }
+    }
+  },
+  {
+    "method": "device.simlockIdentity",
+    "payload": {
+      "accessToken": { "provider": "onepassword", "reference": "op://vault/item/field" }
+    }
+  },
+  { "method": "device.simlockIdentity", "payload": { "agentToken": { "provider": "p" } } },
+  {
+    "method": "device.simlockIdentity",
+    "payload": {
+      "agentToken": [{ "provider": "onepassword", "reference": "op://vault/item/field" }]
+    }
+  },
+  { "method": "server.listTextGeneratorModels", "payload": { "id": "gen" } },
+  {
+    "method": "server.listTextGeneratorModels",
+    "payload": {
+      "id": "gen",
+      "config": { "kind": "anthropic", "baseUrl": "https://api.example.com" }
+    }
+  },
+  {
+    "method": "server.listTextGeneratorModels",
+    "payload": {
+      "id": "gen",
+      "config": { "kind": "anthropic", "baseUrl": "https://api.example.com", "apiKey": "k" }
+    }
+  },
+  {
+    "method": "server.listTextGeneratorModels",
+    "payload": {
+      "id": "gen",
+      "config": {
+        "kind": "anthropic",
+        "baseUrl": "https://api.example.com",
+        "apiKey": { "provider": "onepassword", "reference": "op://vault/item/field" }
+      }
+    }
+  },
+  {
+    "method": "server.listTextGeneratorModels",
+    "payload": {
+      "id": "gen",
+      "config": {
+        "kind": "anthropic",
+        "baseUrl": "https://api.example.com",
+        "note": { "provider": "onepassword", "reference": "op://vault/item/field" }
+      }
+    }
+  },
+  {
+    "method": "server.listTextGeneratorModels",
+    "payload": {
+      "id": "gen",
+      "config": {
+        "kind": "anthropic",
+        "baseUrl": "https://api.example.com",
+        "apiKey": { "reference": "r" }
+      }
+    }
+  },
+  { "method": "server.listTextGeneratorModels", "payload": { "id": "gen", "config": "x" } },
+  {
+    "method": "secrets.answerRequest",
+    "payload": { "threadId": "t", "turnItemId": "i", "answer": { "type": "save", "secret": "s" } }
+  },
+  {
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "t",
+      "turnItemId": "i",
+      "answer": { "type": "save", "values": { "provider": "p", "reference": "r" } }
+    }
+  },
+  {
+    "method": "secrets.answerRequest",
+    "payload": { "threadId": "t", "turnItemId": "i", "answer": { "type": "decline" } }
+  },
+  {
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "t",
+      "turnItemId": "i",
+      "answer": {
+        "type": "reference",
+        "reference": { "provider": "onepassword", "reference": "op://vault/item/field" }
+      }
+    }
+  },
+  {
+    "method": "secrets.answerRequest",
+    "payload": {
+      "threadId": "t",
+      "turnItemId": "i",
+      "answer": { "type": "reference", "reference": { "provider": "p" } }
+    }
+  },
+  {
+    "method": "secrets.answerRequest",
+    "payload": { "threadId": "t", "turnItemId": "i", "answer": { "type": "steal" } }
+  },
+  { "method": "secrets.answerRequest", "payload": {} },
+  {
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.create",
+      "commandId": "c",
+      "projectId": "p",
+      "title": "T",
+      "workspaceRoot": "/w"
+    }
+  },
+  {
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.create",
+      "commandId": "c",
+      "projectId": "p",
+      "title": "T",
+      "workspaceRoot": "/w",
+      "scripts": []
+    }
+  },
+  {
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.create",
+      "commandId": "c",
+      "projectId": "p",
+      "title": "T",
+      "workspaceRoot": "/w",
+      "scripts": [
+        { "id": "s", "name": "S", "command": "x", "icon": "play", "runOnWorktreeCreate": false }
+      ]
+    }
+  },
+  {
+    "method": "projects.mutate",
+    "payload": { "type": "project.update", "commandId": "c", "projectId": "p", "title": "U" }
+  },
+  {
+    "method": "projects.mutate",
+    "payload": { "type": "project.update", "commandId": "c", "projectId": "p", "scripts": [] }
+  },
+  {
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.update",
+      "commandId": "c",
+      "projectId": "p",
+      "scripts": [
+        { "id": "s", "name": "S", "command": "x", "icon": "play", "runOnWorktreeCreate": false }
+      ]
+    }
+  },
+  {
+    "method": "projects.mutate",
+    "payload": { "type": "project.delete", "commandId": "c", "projectId": "p" }
+  },
+  {
+    "method": "projects.mutate",
+    "payload": {
+      "type": "project.delete",
+      "commandId": "c",
+      "projectId": "p",
+      "scripts": [
+        { "id": "s", "name": "S", "command": "x", "icon": "play", "runOnWorktreeCreate": false }
+      ]
+    }
+  },
+  {
+    "method": "projects.mutate",
+    "payload": { "type": "project.explode", "commandId": "c", "projectId": "p" }
+  },
+  {
+    "method": "projects.mutate",
+    "payload": { "type": "project.update", "commandId": "c", "projectId": "p", "scripts": "rm" }
+  },
+  { "method": "projects.mutate", "payload": {} },
+  {
+    "method": "git.preparePullRequestThread",
+    "payload": { "cwd": "/w", "reference": "#1", "mode": "worktree" }
+  },
+  {
+    "method": "git.preparePullRequestThread",
+    "payload": { "cwd": "/w", "reference": "#1", "mode": "worktree", "threadId": "t" }
+  },
+  {
+    "method": "git.preparePullRequestThread",
+    "payload": { "cwd": "/w", "reference": "#1", "mode": "local" }
+  },
+  {
+    "method": "git.preparePullRequestThread",
+    "payload": { "cwd": "/w", "reference": "#1", "mode": "local", "threadId": "t" }
+  },
+  {
+    "method": "git.preparePullRequestThread",
+    "payload": { "cwd": "/w", "reference": "#1", "mode": "worktree", "threadId": " " }
+  },
+  {
+    "method": "git.preparePullRequestThread",
+    "payload": { "cwd": "/w", "reference": "#1", "mode": "elsewhere", "threadId": "t" }
+  },
+  { "method": "git.preparePullRequestThread", "payload": {} },
+  {
+    "method": "git.runStackedAction",
+    "payload": { "actionId": "a", "cwd": "/w", "action": "commit" }
+  },
+  {
+    "method": "git.runStackedAction",
+    "payload": { "actionId": "a", "cwd": "/w", "action": "commit", "threadId": "t" }
+  },
+  {
+    "method": "git.runStackedAction",
+    "payload": { "actionId": "a", "cwd": "/w", "action": "push" }
+  },
+  {
+    "method": "git.runStackedAction",
+    "payload": { "actionId": "a", "cwd": "/w", "action": "push", "threadId": "t" }
+  },
+  {
+    "method": "git.runStackedAction",
+    "payload": { "actionId": "a", "cwd": "/w", "action": "create_pr" }
+  },
+  {
+    "method": "git.runStackedAction",
+    "payload": { "actionId": "a", "cwd": "/w", "action": "create_pr", "threadId": "t" }
+  },
+  {
+    "method": "git.runStackedAction",
+    "payload": { "actionId": "a", "cwd": "/w", "action": "commit_push" }
+  },
+  {
+    "method": "git.runStackedAction",
+    "payload": { "actionId": "a", "cwd": "/w", "action": "commit_push", "threadId": "t" }
+  },
+  {
+    "method": "git.runStackedAction",
+    "payload": { "actionId": "a", "cwd": "/w", "action": "commit_push_pr" }
+  },
+  {
+    "method": "git.runStackedAction",
+    "payload": { "actionId": "a", "cwd": "/w", "action": "commit_push_pr", "threadId": "t" }
+  },
+  {
+    "method": "git.runStackedAction",
+    "payload": { "actionId": "a", "cwd": "/w", "action": "merge", "threadId": "t" }
+  },
+  {
+    "method": "git.runStackedAction",
+    "payload": { "actionId": "a", "cwd": "/w", "action": "create_pr", "threadId": 7 }
+  },
+  {
+    "method": "git.runStackedAction",
+    "payload": { "actionId": "a", "cwd": "/w", "action": "create_pr", "threadId": "" }
+  },
+  { "method": "peerLinks.pairLink", "payload": { "environmentId": "env", "access": "read-only" } },
+  {
+    "method": "peerLinks.pairLink",
+    "payload": { "environmentId": "env", "access": "approval-required" }
+  },
+  {
+    "method": "peerLinks.pairLink",
+    "payload": { "environmentId": "env", "access": "auto-accept-edits" }
+  },
+  { "method": "peerLinks.pairLink", "payload": { "environmentId": "env", "access": "auto" } },
+  {
+    "method": "peerLinks.pairLink",
+    "payload": { "environmentId": "env", "access": "full-access" }
+  },
+  { "method": "peerLinks.pairLink", "payload": { "environmentId": "env", "access": "owner" } },
+  { "method": "guestShare.create", "payload": { "threadId": "t" } },
+  { "method": "guestShare.create", "payload": { "threadId": " " } },
+  { "method": "guestShare.create", "payload": {} },
+  {
+    "method": "orchestration.launchThread",
+    "payload": {
+      "commandId": "c",
+      "projectId": "p",
+      "title": "T",
+      "modelSelection": { "instanceId": "codex", "model": "gpt-5" },
+      "runtimeMode": "full-access",
+      "interactionMode": "default",
+      "workspaceStrategy": { "type": "root" }
+    }
+  },
+  {
+    "method": "orchestration.launchThread",
+    "payload": {
+      "commandId": "c",
+      "projectId": "p",
+      "title": "T",
+      "modelSelection": { "instanceId": "codex", "model": "gpt-5" },
+      "runtimeMode": "full-access",
+      "interactionMode": "default",
+      "workspaceStrategy": { "type": "root" },
+      "initialMessage": { "text": "hello", "attachments": [] }
+    }
+  },
+  {
+    "method": "orchestration.launchThread",
+    "payload": {
+      "commandId": "c",
+      "projectId": "p",
+      "title": "T",
+      "modelSelection": { "instanceId": "codex", "model": "gpt-5" },
+      "runtimeMode": "full-access",
+      "interactionMode": "default",
+      "workspaceStrategy": { "type": "root" },
+      "initialMessage": { "text": "/logout", "attachments": [] }
+    }
+  },
+  {
+    "method": "orchestration.launchThread",
+    "payload": {
+      "commandId": "c",
+      "projectId": "p",
+      "title": "T",
+      "modelSelection": { "instanceId": "codex", "model": "gpt-5" },
+      "runtimeMode": "full-access",
+      "interactionMode": "default",
+      "workspaceStrategy": { "type": "root" },
+      "initialMessage": { "text": " \n/LOGOUT ", "attachments": [] }
+    }
+  },
+  {
+    "method": "orchestration.launchThread",
+    "payload": {
+      "commandId": "c",
+      "projectId": "p",
+      "title": "T",
+      "modelSelection": { "instanceId": "codex", "model": "gpt-5" },
+      "runtimeMode": "full-access",
+      "interactionMode": "default",
+      "workspaceStrategy": { "type": "root" },
+      "initialMessage": { "text": "/logout now", "attachments": [] }
+    }
+  },
+  {
+    "method": "orchestration.launchThread",
+    "payload": {
+      "commandId": "c",
+      "projectId": "p",
+      "title": "T",
+      "modelSelection": { "instanceId": "codex", "model": "gpt-5" },
+      "runtimeMode": "full-access",
+      "interactionMode": "default",
+      "workspaceStrategy": { "type": "root" },
+      "initialMessage": {
+        "text": "/logout",
+        "attachments": [
+          { "type": "file", "id": "f", "name": "a.txt", "mimeType": "text/plain", "sizeBytes": 1 }
+        ]
+      }
+    }
+  },
+  {
+    "method": "orchestration.launchThread",
+    "payload": {
+      "commandId": "c",
+      "projectId": "p",
+      "title": "T",
+      "modelSelection": { "instanceId": "codex", "model": "gpt-5" },
+      "runtimeMode": "full-access",
+      "interactionMode": "default",
+      "workspaceStrategy": { "type": "root" },
+      "initialMessage": { "text": "/logout" }
+    }
+  },
+  {
+    "method": "orchestration.launchThread",
+    "payload": {
+      "commandId": "c",
+      "projectId": "p",
+      "title": "T",
+      "modelSelection": { "instanceId": "codex", "model": "gpt-5" },
+      "runtimeMode": "full-access",
+      "interactionMode": "default",
+      "workspaceStrategy": { "type": "root" },
+      "initialMessage": "/logout"
+    }
+  },
+  {
+    "method": "orchestration.dispatchCommand",
+    "payload": {
+      "type": "message.dispatch",
+      "commandId": "c",
+      "threadId": "t",
+      "messageId": "m",
+      "createdBy": "user",
+      "creationSource": "web",
+      "dispatchMode": { "type": "start_immediately" },
+      "text": "hello",
+      "attachments": []
+    }
+  },
+  {
+    "method": "orchestration.dispatchCommand",
+    "payload": {
+      "type": "message.dispatch",
+      "commandId": "c",
+      "threadId": "t",
+      "messageId": "m",
+      "createdBy": "user",
+      "creationSource": "web",
+      "dispatchMode": { "type": "start_immediately" },
+      "text": "/logout",
+      "attachments": []
+    }
+  },
+  {
+    "method": "orchestration.dispatchCommand",
+    "payload": {
+      "type": "message.dispatch",
+      "commandId": "c",
+      "threadId": "t",
+      "messageId": "m",
+      "createdBy": "user",
+      "creationSource": "web",
+      "dispatchMode": { "type": "start_immediately" },
+      "text": " /Logout ",
+      "attachments": []
+    }
+  },
+  {
+    "method": "orchestration.dispatchCommand",
+    "payload": {
+      "type": "message.dispatch",
+      "commandId": "c",
+      "threadId": "t",
+      "messageId": "m",
+      "createdBy": "user",
+      "creationSource": "web",
+      "dispatchMode": { "type": "start_immediately" },
+      "text": "/logout",
+      "attachments": [
+        { "type": "file", "id": "f", "name": "a.txt", "mimeType": "text/plain", "sizeBytes": 1 }
+      ]
+    }
+  },
+  {
+    "method": "orchestration.dispatchCommand",
+    "payload": {
+      "type": "message.dispatch",
+      "commandId": "c",
+      "threadId": "t",
+      "messageId": "m",
+      "createdBy": "user",
+      "creationSource": "web",
+      "dispatchMode": { "type": "start_immediately" },
+      "text": "/logout"
+    }
+  },
+  {
+    "method": "orchestration.dispatchCommand",
+    "payload": {
+      "type": "message.dispatch",
+      "commandId": "c",
+      "threadId": "t",
+      "messageId": "m",
+      "createdBy": "user",
+      "creationSource": "web",
+      "dispatchMode": { "type": "start_immediately" },
+      "attachments": []
+    }
+  },
+  {
+    "method": "orchestration.dispatchCommand",
+    "payload": {
+      "type": "queued-run.edit",
+      "commandId": "c",
+      "threadId": "t",
+      "runId": "r",
+      "text": "/logout",
+      "attachments": []
+    }
+  },
+  {
+    "method": "orchestration.dispatchCommand",
+    "payload": {
+      "type": "queued-run.edit",
+      "commandId": "c",
+      "threadId": "t",
+      "runId": "r",
+      "text": "/logout"
+    }
+  },
+  {
+    "method": "orchestration.dispatchCommand",
+    "payload": {
+      "type": "queued-run.edit",
+      "commandId": "c",
+      "threadId": "t",
+      "runId": "r",
+      "text": "/logout",
+      "attachments": [
+        { "type": "file", "id": "f", "name": "a.txt", "mimeType": "text/plain", "sizeBytes": 1 }
+      ]
+    }
+  },
+  {
+    "method": "orchestration.dispatchCommand",
+    "payload": {
+      "type": "queued-run.edit",
+      "commandId": "c",
+      "threadId": "t",
+      "runId": "r",
+      "text": 7
+    }
+  },
+  {
+    "method": "orchestration.dispatchCommand",
+    "payload": {
+      "type": "delegated_task.request",
+      "createdBy": "agent",
+      "creationSource": "mcp",
+      "commandId": "c",
+      "parentThreadId": "t",
+      "parentRunId": "r",
+      "parentNodeId": "n",
+      "task": "do it",
+      "modelSelection": { "instanceId": "codex", "model": "gpt-5" },
+      "runtimeMode": "full-access",
+      "interactionMode": "default"
+    }
+  },
+  {
+    "method": "orchestration.dispatchCommand",
+    "payload": {
+      "type": "delegated_task.request",
+      "createdBy": "agent",
+      "creationSource": "mcp",
+      "commandId": "c",
+      "parentThreadId": "t",
+      "parentRunId": "r",
+      "parentNodeId": "n",
+      "task": "/logout",
+      "modelSelection": { "instanceId": "codex", "model": "gpt-5" },
+      "runtimeMode": "full-access",
+      "interactionMode": "default"
+    }
+  },
+  {
+    "method": "orchestration.dispatchCommand",
+    "payload": {
+      "type": "delegated_task.request",
+      "createdBy": "agent",
+      "creationSource": "mcp",
+      "commandId": "c",
+      "parentThreadId": "t",
+      "parentRunId": "r",
+      "parentNodeId": "n",
+      "task": " /LOGOUT ",
+      "modelSelection": { "instanceId": "codex", "model": "gpt-5" },
+      "runtimeMode": "full-access",
+      "interactionMode": "default"
+    }
+  },
+  {
+    "method": "orchestration.dispatchCommand",
+    "payload": {
+      "type": "delegated_task.request",
+      "createdBy": "agent",
+      "creationSource": "mcp",
+      "commandId": "c",
+      "parentThreadId": "t",
+      "parentRunId": "r",
+      "parentNodeId": "n",
+      "task": 7,
+      "modelSelection": { "instanceId": "codex", "model": "gpt-5" },
+      "runtimeMode": "full-access",
+      "interactionMode": "default"
+    }
+  },
+  {
+    "method": "orchestration.dispatchCommand",
+    "payload": { "type": "thread.stop", "commandId": "c", "threadId": "t" }
+  },
+  {
+    "method": "orchestration.dispatchCommand",
+    "payload": { "type": "thread.explode", "commandId": "c" }
+  },
+  { "method": "orchestration.dispatchCommand", "payload": {} }
+]

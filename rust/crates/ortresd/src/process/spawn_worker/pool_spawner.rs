@@ -14,7 +14,8 @@ use super::spawn_worker::{
     PooledChild, ServerSpawner, SpawnOptions, SpawnWorkerPool, layer_server,
 };
 use crate::process::node_child_process_spawner::{
-    NodeChildProcessSpawner, Signal, await_group_exit, end_left_behind, signal_group,
+    NodeChildProcessSpawner, Signal, await_group_exit, check_working_directory, end_left_behind,
+    signal_group,
 };
 use crate::process_runner::{ChildProcessHandle, ChildProcessSpawner};
 
@@ -79,6 +80,7 @@ impl ChildProcessSpawner for PoolSpawner {
     ) -> BoxFuture<'static, Result<Arc<dyn ChildProcessHandle>, Value>> {
         let pool = Arc::clone(&self.pool);
         Box::pin(async move {
+            check_working_directory(cwd.as_deref()).await?;
             let mut rest = serde_json::Map::from_iter([
                 ("detached".to_owned(), json!(!cfg!(windows))),
                 ("shell".to_owned(), json!(shell)),
@@ -596,6 +598,29 @@ mod tests {
         let healthy = start(&spawner, "ok", &[], None).await;
         assert_eq!(text(&healthy).await, "ok");
         assert_eq!(healthy.exit_code().await, Ok(0));
+    }
+
+    #[tokio::test]
+    async fn names_a_deleted_folder_before_it_looks_for_the_program_and_keeps_launching() {
+        let spawner = spawner();
+        let dir = tempfile::tempdir().unwrap();
+        let gone = dir.path().to_str().unwrap().to_owned();
+        dir.close().unwrap();
+        let refused = spawner.spawn(
+            "t3-missing-command-25245".to_owned(),
+            Vec::new(),
+            Some(gone.clone()),
+            None,
+            false,
+            false,
+            1_000,
+        );
+        let error = refused.await.err().unwrap();
+        assert_eq!(error["reason"]["_tag"], "NotFound");
+        assert_eq!(error["reason"]["module"], "FileSystem");
+        assert_eq!(error["reason"]["pathOrDescriptor"], gone);
+        let healthy = start(&spawner, "ok", &[], None).await;
+        assert_eq!(text(&healthy).await, "ok");
     }
 
     // TS: "a short child's output ends while a sibling launched beside it still runs"

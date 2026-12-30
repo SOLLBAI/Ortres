@@ -71,6 +71,9 @@ impl OrchestrationRuntime {
         shells.map_err(failed("the import of old threads"))?;
         let recovered = self.recovery.recover().await;
         let recovered = recovered.map_err(failed("the recovery of runs"))?;
+        self.stores
+            .tell_of_skipped(&recovered.skipped_threads)
+            .await;
         let delegated = self.orchestrator.recover_delegated_tasks().await;
         delegated.map_err(failed("the recovery of delegated tasks"))?;
 

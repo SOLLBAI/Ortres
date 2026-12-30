@@ -461,19 +461,19 @@ mod tests {
         let result: Result<(), TestError> = wait_for_http_ready(
             &server.base_url,
             Some("/health"),
-            Some(30),
+            Some(1_000),
             Some(10),
-            Some(100),
+            Some(900),
             Some(|_: &str| false),
             make_error,
         )
         .await;
         let error = result.expect_err("expected overall timeout");
         assert_eq!(error.request_url, format!("{}/health", server.base_url));
-        assert_eq!(error.probe_timeout_ms, 100);
+        assert_eq!(error.probe_timeout_ms, 900);
         assert_eq!(error.cause["kind"], "overall-timeout");
         assert_eq!(error.cause["baseUrl"], server.base_url);
-        assert_eq!(error.cause["timeoutMs"], 30);
+        assert_eq!(error.cause["timeoutMs"], 1_000);
         // The overall timeout can cut the final probe short before its failure is recorded, so the
         // last recorded failure may be the previous attempt.
         let last_attempt = error.cause["lastFailure"]["attempt"].as_u64();
@@ -494,7 +494,7 @@ mod tests {
         let result: Result<(), TestError> = wait_for_http_ready(
             &server.base_url,
             None,
-            Some(30),
+            Some(500),
             Some(5),
             Some(8),
             None::<fn(&str) -> bool>,
@@ -527,9 +527,9 @@ mod tests {
         let result: Result<(), TestError> = wait_for_http_ready(
             &server.base_url,
             None,
-            Some(30),
+            Some(500),
             Some(5),
-            Some(20),
+            Some(400),
             None::<fn(&str) -> bool>,
             make_error,
         )

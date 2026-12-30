@@ -28,7 +28,7 @@ use fff_search::{
 };
 use futures::future::{BoxFuture, Shared};
 use futures::{FutureExt, StreamExt};
-use ortres_fs::collation::{Unsortable, check_sortable};
+use ortres_fs::collation::{Unsortable, alone, check_sortable};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -223,17 +223,15 @@ pub fn parse_input(payload: &Value) -> Option<SearchInput> {
 }
 
 pub fn to_json(found: &Found) -> Option<Value> {
+    let is_padded = |entry: &Entry| js_trim(&entry.path) != entry.path || entry.path.is_empty();
     // `ProjectEntry.path` is trimmed on encode; Node would rewrite or refuse these.
-    if found
-        .entries
-        .iter()
-        .any(|entry| js_trim(&entry.path) != entry.path || entry.path.is_empty())
-    {
+    if !alone() && found.entries.iter().any(is_padded) {
         return None;
     }
     let entries: Vec<Value> = found
         .entries
         .iter()
+        .filter(|entry| !is_padded(entry))
         .map(|entry| json!({ "path": entry.path, "kind": entry.kind.as_str() }))
         .collect();
     Some(json!({ "entries": entries, "truncated": found.truncated }))

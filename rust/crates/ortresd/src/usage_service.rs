@@ -8,7 +8,7 @@
 //! [`summary_json`] assembles the `UsageSummary`.
 //!
 //! `None` hands back to Node: a directory whose volume id or real path Rust cannot produce as
-//! Node does, a Muse installation or a Cursor API key, Pi/Omp `launchArgs`, anything a reader
+//! Node does, a Muse installation or (beside Node) a Cursor API key, Pi/Omp `launchArgs`, anything a reader
 //! hands back, a zone [`DayFormatter`] does not cover, and a rates file Rust does not decode
 //! exactly.
 #![allow(dead_code)]
@@ -19,7 +19,9 @@ use crate::usage_codex::{CodexDirectoryConfig, codex_usage_directories};
 use crate::usage_codex_history::{CodexUsageHistoryRequest, resolve_codex_service_tiers};
 use crate::usage_opencode::{ScanDriver, ScanSource, scan_reader_sources};
 use crate::usage_pi::{PiEnvironment, pi_usage_directories};
-use crate::usage_pricing::{PriceOverride, RateTable, override_rate_table, parse_rate_table};
+use crate::usage_pricing::{
+    PriceOverride, RateTable, UsageSpeed, UsageTokenTotals, override_rate_table, parse_rate_table,
+};
 use crate::usage_records::{
     UsageModelFilter, UsageModelSelector, UsageRecord, canonical_model_filter, merge_usage_copies,
     resolve_model_aliases,
@@ -32,6 +34,7 @@ use crate::usage_transcript::{
     list_transcript_files, map_concurrently, read_codex_transcript_records,
     read_pi_transcript_records, read_transcript_records,
 };
+use ortres_provider::provider_cursor::server_cursor_usage_accounts::ProviderUsageScan;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
@@ -43,6 +46,7 @@ const LOCAL_RATES_SOURCE: &str = "local-cache";
 /// mtime slack includes writes just before local midnight on the window's first day.
 const MTIME_SLACK_MS: i64 = 36 * 60 * 60 * 1000;
 const DAY_MS: i64 = 86_400_000;
+const UNREAD_MESSAGE: &str = "This server cannot read the usage of this provider yet.";
 const MISSING_MESSAGE: &str = "No transcript directory on this environment.";
 /// `Number.MAX_SAFE_INTEGER`: above it `${dev}:${ino}` prints a rounded double in Node.
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
@@ -184,6 +188,11 @@ fn window(payload: &Value) -> Option<Window> {
         hourly,
         window_start_ms,
     })
+}
+
+/// From when on a payload's transcripts are read, in epoch milliseconds.
+pub fn window_start_ms(payload: &Value) -> Option<i64> {
+    Some(window(payload)?.window_start_ms)
 }
 
 /// The JSON `UsageModelFilter` of a payload or setting.
@@ -440,11 +449,16 @@ pub struct DriverInstances {
     /// from probing its binary.
     pub muse_installed: Option<bool>,
     pub antigravity: Vec<UsageInstance>,
+    pub cursor: Vec<UsageInstance>,
     /// `Some(false)` when no Cursor instance has an API key (`CURSOR_API_KEY` or a stored
     /// sign-in), so the reader returns no source. Anything else hands back: account usage is
     /// fetched from cursor.com.
     pub cursor_has_api_key: Option<bool>,
+    /// What a server without Node read of the Cursor accounts itself.
+    pub cursor_scans: Vec<ProviderUsageScan>,
     pub kilo: Vec<UsageInstance>,
+    /// The providers whose usage is missing from the answer of a server without Node, which says so.
+    pub unread: Vec<&'static str>,
 }
 
 pub struct UsageScan<'a> {
@@ -477,6 +491,7 @@ struct KeptFile {
 }
 
 /// `ScannedDir`.
+#[derive(Default)]
 struct ScannedDir {
     provider: &'static str,
     dir: String,
@@ -488,6 +503,9 @@ struct ScannedDir {
     walked: Option<Vec<String>>,
     status: Option<&'static str>,
     message: Option<String>,
+    /// Whose usage it is when not this computer's.
+    host_id: Option<String>,
+    refreshing: bool,
 }
 
 /// The transcript readers' formats.
@@ -743,6 +761,7 @@ fn scan_transcript_dir(
         walked: None,
         status: None,
         message: None,
+        ..ScannedDir::default()
     };
     #[allow(clippy::cast_precision_loss)]
     let window_start = window_start_ms as f64;
@@ -1016,7 +1035,7 @@ fn scan_window(
         )?);
     }
 
-    // The scan readers, in BUILT_IN_USAGE_DRIVERS order (Cursor returns no source here).
+    // The scan readers, in BUILT_IN_USAGE_DRIVERS order (Cursor's were read before).
     let environments = |list: &'_ [UsageInstance]| -> Vec<HashMap<String, String>> {
         list.iter()
             .map(|instance| instance.environment.clone())
@@ -1087,7 +1106,15 @@ fn scan_window(
             walked: None,
             status: Some(source.status),
             message: source.message,
+            ..ScannedDir::default()
         });
+    }
+    let before_kilo = scanned
+        .iter()
+        .position(|dir| dir.provider == "kilo")
+        .unwrap_or(scanned.len());
+    for (index, account) in instances.cursor_scans.iter().enumerate() {
+        scanned.insert(before_kilo + index, cursor_dir(account, host)?);
     }
 
     // Saved usage of deleted transcripts still aggregates and deduplicates.
@@ -1202,6 +1229,18 @@ fn scan_window(
         save_tiers(&mut state.saved(state_dir), &resolved);
     }
 
+    scanned.extend(instances.unread.iter().map(|&provider| ScannedDir {
+        provider,
+        dir: provider.to_owned(),
+        volume_id: String::new(),
+        files: Vec::new(),
+        absent: false,
+        walked: None,
+        status: Some("failed"),
+        message: Some(UNREAD_MESSAGE.to_owned()),
+        ..ScannedDir::default()
+    }));
+
     let zone = time_zone.to_string();
     let mut aggregator = UsageAggregator::new(AggregateOptions {
         to_day: Box::new(move |timestamp_ms| {
@@ -1218,6 +1257,7 @@ fn scan_window(
         rate_model: Some(Box::new(|provider, model| match provider {
             "antigravity" => Some(antigravity_rate_model(model)),
             "pi" | "omp" => Some(crate::usage_pi::pi_rate_model(model).to_string()),
+            "cursor" => Some(ortres_provider::cursor_models::cursor_rate_model(model)),
             _ => None,
         })),
         model_filter,
@@ -1280,7 +1320,7 @@ fn scan_window(
         };
         let mut source = json!({
             "fingerprint": {
-                "hostId": scan.host_id,
+                "hostId": dir.host_id.as_deref().unwrap_or(scan.host_id),
                 "provider": dir.provider,
                 "resolvedHomePath": dir.dir,
                 "volumeId": dir.volume_id,
@@ -1292,14 +1332,16 @@ fn scan_window(
             "distinctSessions": session_ids.len(),
             "message": message,
         });
-        if let Some(id) = (host.physical_id)(&dir.dir, scan.desktop_host_scope) {
+        if dir.host_id.is_none()
+            && let Some(id) = (host.physical_id)(&dir.dir, scan.desktop_host_scope)
+        {
             source["fingerprint"]["physicalSourceId"] = id.into();
         }
         // A saved answer misses what changed since its scan, so the client must ask again.
-        if from_memory
+        let is_saved = from_memory
             && counted
-            && matches!(dir.provider, "claude" | "codex" | "grok" | "pi" | "omp")
-        {
+            && matches!(dir.provider, "claude" | "codex" | "grok" | "pi" | "omp");
+        if dir.refreshing || is_saved {
             source["refreshing"] = true.into();
         }
         sources.push(source);
@@ -1311,6 +1353,54 @@ fn scan_window(
         pricing: rates.pricing,
     };
     Some((parts, from_memory))
+}
+
+/// One source of `CursorUsageAccounts.scan`. Its own volume names an account, not a directory.
+fn cursor_dir(account: &ProviderUsageScan, host: &HostReads) -> Option<ScannedDir> {
+    let files = account.files.iter().flatten().map(|file| KeptFile {
+        path: file.path.clone(),
+        records: file.records.iter().map(cursor_record).collect(),
+        malformed: Vec::new(),
+    });
+    Some(ScannedDir {
+        provider: "cursor",
+        dir: account.dir.clone(),
+        volume_id: match &account.volume_id {
+            Some(volume) => volume.clone(),
+            None => (host.volume_id)(&account.dir)?,
+        },
+        files: files.collect(),
+        absent: account.files.is_none(),
+        status: (account.status.as_deref() == Some("partial")).then_some("partial"),
+        message: account.message.clone(),
+        host_id: account.host_id.clone(),
+        refreshing: account.refreshing == Some(true),
+        ..ScannedDir::default()
+    })
+}
+
+fn cursor_record(record: &ortres_provider::usage_record::UsageRecord) -> UsageRecord {
+    UsageRecord {
+        provider: record.provider.as_str().to_owned(),
+        #[allow(clippy::cast_possible_truncation)]
+        timestamp_ms: record.timestamp_ms as i64,
+        model: record.model.clone(),
+        rate_model: record.rate_model.clone(),
+        session_id: record.session_id.clone(),
+        totals: UsageTokenTotals {
+            uncached_input_tokens: record.totals.uncached_input_tokens,
+            cached_input_tokens: record.totals.cached_input_tokens,
+            cache_creation_tokens: record.totals.cache_creation_tokens,
+            output_tokens: record.totals.output_tokens,
+            reasoning_tokens: record.totals.reasoning_tokens,
+        },
+        cache_creation_1h_tokens: record.cache_creation_1h_tokens,
+        reported_cost_usd: record.reported_cost_usd,
+        // Cursor names no speed.
+        speed: UsageSpeed::Standard,
+        unresolved_service_tier_turn_id: None,
+        dedupe_key: record.dedupe_key.clone(),
+    }
 }
 
 /// Writes resolved service tiers back to the cache entries holding those requests.
@@ -1494,6 +1584,7 @@ mod tests {
             antigravity: vec![instance("antigravity")],
             cursor_has_api_key: Some(false),
             kilo: vec![instance("acpRegistry")],
+            ..DriverInstances::default()
         };
         let host = HostReads {
             real_path: node_real_path,
@@ -1632,11 +1723,21 @@ mod tests {
     }
 
     fn scan_with(payload: &Value, scope: Option<&str>, dir: &Path) -> Option<SummaryParts> {
+        scan_without(&[], payload, scope, dir)
+    }
+
+    fn scan_without(
+        unread: &[&'static str],
+        payload: &Value,
+        scope: Option<&str>,
+        dir: &Path,
+    ) -> Option<SummaryParts> {
         let home = dir.to_str().unwrap();
         let instances = DriverInstances {
             claude: vec![(UsageInstance::default(), Some(String::new()))],
             muse_installed: Some(false),
             cursor_has_api_key: Some(false),
+            unread: unread.to_vec(),
             ..DriverInstances::default()
         };
         scan_summary(
@@ -1655,6 +1756,128 @@ mod tests {
             },
             &HostReads::default(),
         )
+    }
+
+    #[test]
+    fn says_whose_usage_it_did_not_read() {
+        let home = tempfile::tempdir().unwrap();
+        let day = json!({ "timeZone": "UTC", "sinceDay": "2026-08-01", "untilDay": "2026-08-01" });
+        let part = scan_without(&["muse"], &day, None, home.path()).unwrap();
+        let sources = part.sources.iter();
+        let told: Vec<_> = sources
+            .map(|source| {
+                let provider = source["fingerprint"]["provider"].as_str().unwrap();
+                (provider, source["status"].as_str().unwrap())
+            })
+            .collect();
+        let expected = [("claude", "missing"), ("muse", "failed")];
+        assert_eq!(told, expected);
+        assert_eq!(part.sources[1]["message"], UNREAD_MESSAGE);
+    }
+
+    #[test]
+    fn counts_cursor_accounts_read_without_node() {
+        use ortres_provider::provider_cursor::server_cursor_usage_accounts::UsageScanFile;
+        use ortres_provider::usage_record;
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path().to_str().unwrap();
+        let record = usage_record::UsageRecord {
+            provider: usage_record::UsageProviderKind::Cursor,
+            timestamp_ms: crate::iso::parse("2026-08-01T12:00:00.000Z").unwrap() as f64,
+            model: "gpt-5".into(),
+            rate_model: Some("gpt-5".into()),
+            session_id: "chat".into(),
+            totals: usage_record::UsageTokenTotals {
+                output_tokens: 7,
+                ..Default::default()
+            },
+            cache_creation_1h_tokens: None,
+            reported_cost_usd: Some(0.25),
+            speed: usage_record::UsageSpeed::Standard,
+            unresolved_service_tier_turn_id: None,
+            dedupe_key: Some("cursor-account:a:k:0".into()),
+        };
+        let account = ProviderUsageScan {
+            dir: "cursor-account:a".into(),
+            host_id: Some("cursor.com".into()),
+            volume_id: Some("a".into()),
+            files: Some(vec![UsageScanFile {
+                path: "cursor-account:a".into(),
+                records: vec![record],
+            }]),
+            message: None,
+            status: Some("ok".into()),
+            refreshing: Some(true),
+        };
+        let unread = ProviderUsageScan {
+            dir: "cursor-account".into(),
+            host_id: None,
+            volume_id: None,
+            files: None,
+            message: Some("Cursor account usage could not be read.".into()),
+            status: None,
+            refreshing: None,
+        };
+        let instances = DriverInstances {
+            muse_installed: Some(false),
+            cursor_has_api_key: Some(false),
+            cursor_scans: vec![account, unread],
+            ..DriverInstances::default()
+        };
+        let summary = scan_summary(
+            &UsageScan {
+                payload: &json!({ "timeZone": "UTC", "sinceDay": "2026-08-01", "untilDay": "2026-08-01" }),
+                settings: &json!({}),
+                instances: &instances,
+                desktop_host_scope: None,
+                home_directory: home,
+                host_id: "h",
+                local_models: &HashSet::new(),
+                state_dir: home,
+                codex_history: None,
+                state: &UsageState::default(),
+                retention_cutoff_ms: 0.0,
+            },
+            &HostReads::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            summary.sources,
+            [
+                json!({
+                    "fingerprint": {
+                        "hostId": "cursor.com",
+                        "provider": "cursor",
+                        "resolvedHomePath": "cursor-account:a",
+                        "volumeId": "a",
+                    },
+                    "status": "ok",
+                    "scannedFiles": 1,
+                    "skippedFiles": 0,
+                    "malformedRecords": 0,
+                    "distinctSessions": 1,
+                    "message": null,
+                    "refreshing": true,
+                }),
+                json!({
+                    "fingerprint": {
+                        "hostId": "h",
+                        "provider": "cursor",
+                        "resolvedHomePath": "cursor-account",
+                        "volumeId": "",
+                    },
+                    "status": "missing",
+                    "scannedFiles": 0,
+                    "skippedFiles": 0,
+                    "malformedRecords": 0,
+                    "distinctSessions": 0,
+                    "message": "Cursor account usage could not be read.",
+                }),
+            ]
+        );
+        assert_eq!(summary.buckets.len(), 1);
+        assert_eq!(summary.buckets[0]["provider"], "cursor");
+        assert_eq!(summary.buckets[0]["model"], "gpt-5");
     }
 
     #[test]

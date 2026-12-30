@@ -117,13 +117,15 @@ impl fmt::Display for WorkflowHookBusyError {
 
 impl std::error::Error for WorkflowHookBusyError {}
 
-/// `WorkflowError`: the union of the four workflow errors.
+/// `WorkflowError`: the union of the four workflow errors, and a defect.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkflowError {
     NotRegistered(WorkflowNotRegisteredError),
     RunNotFound(WorkflowRunNotFoundError),
     Input(WorkflowInputError),
     HookBusy(WorkflowHookBusyError),
+    /// Not one of them: what TypeScript dies of, such as a stored value that is not JSON.
+    Broke(String),
 }
 
 impl WorkflowError {
@@ -134,6 +136,7 @@ impl WorkflowError {
             Self::RunNotFound(_) => "WorkflowRunNotFoundError",
             Self::Input(_) => "WorkflowInputError",
             Self::HookBusy(_) => "WorkflowHookBusyError",
+            Self::Broke(_) => "Defect",
         }
     }
 
@@ -143,6 +146,7 @@ impl WorkflowError {
             Self::RunNotFound(error) => error.to_string(),
             Self::Input(error) => error.to_string(),
             Self::HookBusy(error) => error.to_string(),
+            Self::Broke(message) => message.clone(),
         }
     }
 }

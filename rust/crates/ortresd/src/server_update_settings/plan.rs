@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
+use ortres_shared::js_json;
 use ortres_shared::server_settings_pick_override_keys::{
     apply_server_settings_patch, normalize_idle_compaction, normalize_legacy_project_overrides,
 };
@@ -30,29 +31,57 @@ pub struct Plan {
 /// was written from.
 pub fn plan(text: &str, update: &Update) -> Option<Plan> {
     let current = load(text)?;
-    if !secret_provider_writes_allowed(&update.patch) {
-        return None;
-    }
-    let mut updated = apply_server_settings_patch(current.as_object()?, &update.patch);
-    if let Some(mutation) = &update.instance_mutation {
-        mutate_instance(&mut updated, mutation)?;
-    }
-    let updated = with_echoed_secret_references(&current, &Value::Object(updated));
-    let updated = without_redirected_simlock_tokens(&current, &updated);
-    let updated = normalize(&updated)?;
-    let updated = without_removed_secret_provider_references(&current, &updated);
-    let (blanked, secret_changes) = persist(&current, &updated);
-    let next = normalize(&blanked)?;
-    let text = file_text(&next)?;
+    let (next, secret_changes) = updated(&current, update).ok()?;
+    let text = file_text(&next, &Map::new())?;
     (load(&text)? == next).then_some(Plan {
         text,
         secret_changes,
     })
 }
 
-/// `loadSettingsFromDisk`, for a file `answer_from_file` answers for: nothing is migrated there.
+/// Why Node refuses a change.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Refused {
+    SecretProvider,
+    /// A new provider instance whose id is taken.
+    Instance(String),
+    Invalid,
+}
+
+/// The settings after `update`, as the file holds them, and what that takes in the secret store.
+pub fn updated(current: &Value, update: &Update) -> Result<(Value, Vec<SecretChange>), Refused> {
+    if !secret_provider_writes_allowed(&update.patch) {
+        return Err(Refused::SecretProvider);
+    }
+    if let Some(id) = update
+        .instance_mutation
+        .as_ref()
+        .and_then(|mutation| taken_instance(current, mutation))
+    {
+        return Err(Refused::Instance(id));
+    }
+    applied(current, update).ok_or(Refused::Invalid)
+}
+
+fn applied(current: &Value, update: &Update) -> Option<(Value, Vec<SecretChange>)> {
+    let mut updated = apply_server_settings_patch(current.as_object()?, &update.patch);
+    if let Some(mutation) = &update.instance_mutation {
+        mutate_instance(&mut updated, mutation)?;
+    }
+    let updated = with_echoed_secret_references(current, &Value::Object(updated));
+    let updated = without_redirected_simlock_tokens(current, &updated);
+    let updated = normalize(&updated)?;
+    let updated = without_removed_secret_provider_references(current, &updated);
+    let (blanked, secret_changes) = persist(current, &updated);
+    Some((normalize(&blanked)?, secret_changes))
+}
+
 fn load(text: &str) -> Option<Value> {
-    let mut file = parse_lenient_json(text)?;
+    decode_file(parse_lenient_json(text)?)
+}
+
+/// The settings a file holds, before `loadSettingsFromDisk` migrates any of them.
+pub fn decode_file(mut file: Value) -> Option<Value> {
     read_retired_streaming_mode(&mut file);
     for overrides in file
         .get_mut("projectSettingsOverrides")
@@ -89,7 +118,7 @@ fn read_retired_streaming_mode(settings: &mut Value) {
     }
 }
 
-fn fold_instances(settings: &mut Map<String, Value>) {
+pub fn fold_instances(settings: &mut Map<String, Value>) {
     if let Some(Value::Object(instances)) = settings.get_mut("providerInstances") {
         *instances = fold_enabled_flags(std::mem::take(instances));
     }
@@ -133,7 +162,17 @@ fn is_one_password_account(account: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
-/// `ensureProviderInstanceMutationAllowed` and `applyProviderInstanceMutation`.
+/// `ensureProviderInstanceMutationAllowed`: the id it refuses.
+fn taken_instance(current: &Value, mutation: &Value) -> Option<String> {
+    let id = mutation["instanceId"].as_str()?;
+    let taken = mutation["operation"] == "create"
+        && current["providerInstances"]
+            .as_object()
+            .is_some_and(|instances| instances.contains_key(id));
+    taken.then(|| id.to_owned())
+}
+
+/// `applyProviderInstanceMutation`.
 fn mutate_instance(settings: &mut Map<String, Value>, mutation: &Value) -> Option<()> {
     let instances = settings.get_mut("providerInstances")?.as_object_mut()?;
     let id = mutation["instanceId"].as_str()?;
@@ -141,7 +180,6 @@ fn mutate_instance(settings: &mut Map<String, Value>, mutation: &Value) -> Optio
         "remove" => {
             instances.shift_remove(id);
         }
-        "create" if instances.contains_key(id) => return None,
         _ => {
             instances.insert(id.to_owned(), mutation["instance"].clone());
         }
@@ -173,12 +211,18 @@ static ATOMIC_KEYS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
 });
 
 /// The file `writeSettingsAtomically` writes. The defaults are left out of the encoded settings
-/// instead of the decoded ones: the two only differ inside values without a default.
-fn file_text(settings: &Value) -> Option<String> {
+/// instead of the decoded ones: the two only differ inside values without a default. `unknown` are
+/// the keys of the file that no setting has.
+pub fn file_text(settings: &Value, unknown: &Map<String, Value>) -> Option<String> {
     let encoded = encode_server_settings(settings)?;
     let defaults = encode_server_settings(default_server_settings())?;
-    let sparse = without_defaults(&encoded, Some(&defaults)).unwrap_or(Value::Object(Map::new()));
-    let mut text = serde_json::to_string_pretty(&sparse).ok()?;
+    let mut file = match without_defaults(&encoded, Some(&defaults)) {
+        Some(Value::Object(sparse)) => sparse,
+        _ => Map::new(),
+    };
+    file.extend(unknown.clone());
+    let file = js_json::in_key_order(&Value::Object(file));
+    let mut text = js_json::stringify_pretty(&file).ok()?;
     text.push('\n');
     Some(text)
 }

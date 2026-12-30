@@ -15,7 +15,11 @@ import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 import * as NodeURL from "node:url";
 
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Effect from "effect/Effect";
 import { PNG } from "pngjs";
+
+import { resolveOrtresd, t3Arguments } from "./lib/ortresd.ts";
 
 import showcaseConfig, {
   type ShowcaseAppearance,
@@ -617,7 +621,11 @@ exit 1
   return binDirectory;
 }
 
+const ortresdPath = () =>
+  Effect.runPromise(resolveOrtresd(REPO_ROOT).pipe(Effect.provide(NodeServices.layer)));
+
 function startShowcaseServer(
+  ortresd: string,
   baseDir: string,
   workspaceRoot: string,
   port: number,
@@ -625,9 +633,8 @@ function startShowcaseServer(
   labelProbeDirectory: string,
 ): NodeChildProcess.ChildProcess {
   return spawnProcess(
-    "node",
-    [
-      "apps/server/src/bin.ts",
+    ortresd,
+    t3Arguments([
       "serve",
       "--host",
       SERVER_HOST,
@@ -639,7 +646,7 @@ function startShowcaseServer(
       "--log-level",
       "error",
       workspaceRoot,
-    ],
+    ]),
     {
       env: {
         ...NodeProcess.env,
@@ -664,6 +671,7 @@ export async function startShowcaseEnvironments(
   environments: ReadonlyArray<(typeof SHOWCASE_ENVIRONMENTS)[number]> = SHOWCASE_ENVIRONMENTS,
 ): Promise<ShowcaseEnvironment[]> {
   const started: ShowcaseEnvironment[] = [];
+  const ortresd = await ortresdPath();
   for (const environment of environments) {
     const projectId = environment.projectIds[0];
     const project = SHOWCASE_PROJECTS.find((candidate) => candidate.id === projectId);
@@ -676,6 +684,7 @@ export async function startShowcaseEnvironments(
     const shellPath = await createShowcaseShell(baseDir);
     const labelProbeDirectory = await createShowcaseLabelProbe(baseDir, environment.label);
     const server = startShowcaseServer(
+      ortresd,
       baseDir,
       workspaceRoot,
       port,
@@ -688,6 +697,7 @@ export async function startShowcaseEnvironments(
     // Legacy fixture threads are imported into V2 during server startup.
     await stopProcess(server);
     const seededServer = startShowcaseServer(
+      ortresd,
       baseDir,
       workspaceRoot,
       port,
@@ -724,8 +734,8 @@ export function parsePairingCredentialOutput(output: string): string {
 
 export async function issuePairingCredential(baseDir: string): Promise<string> {
   const output = await commandOutput(
-    "node",
-    ["apps/server/src/bin.ts", "auth", "pairing", "create", "--base-dir", baseDir, "--json"],
+    await ortresdPath(),
+    t3Arguments(["auth", "pairing", "create", "--base-dir", baseDir, "--json"]),
     { env: { ...NodeProcess.env, NO_COLOR: "1" } },
   );
   return parsePairingCredentialOutput(output);

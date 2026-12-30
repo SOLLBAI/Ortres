@@ -67,6 +67,7 @@ async fn triage_in(base: &Path, execute_git: GitExecuteFn) -> TriageService {
             db_path: path(&["userdata", "statev2.sqlite"]),
             settings_path: path(&["userdata", "settings.json"]),
             logs_dir: path(&["userdata", "logs"]),
+            server_log_path: None,
             provider_event_log_path: path(&["userdata", "logs", "provider", "events.log"]),
             terminal_logs_dir: path(&["userdata", "logs", "terminals"]),
             provider_status_cache_dir: path(&["caches"]),
@@ -123,7 +124,7 @@ async fn answers_and_writes_like_node_in_the_recorded_cases() {
 
         assert!(takes(case["payload"].clone()), "{name}");
         let input = read_input(&case["payload"]).unwrap();
-        let answer = prepare(&triage, &input).await.unwrap();
+        let answer = prepare(&triage, &input, false).await.unwrap();
 
         let sessions = base.join("userdata").join("triage");
         let session = std::fs::read_dir(sessions)
@@ -147,6 +148,30 @@ async fn answers_and_writes_like_node_in_the_recorded_cases() {
         names.push(name);
     }
     assert_eq!(names.len(), 3);
+}
+
+#[tokio::test]
+async fn names_the_server_log_only_without_node() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().to_owned();
+    let host = crate::texts_without_node::triage_host(&base, VERSION);
+    let log = host["serverLogPath"].as_str().unwrap().to_owned();
+    let node = Arc::new(NodeCalls::default());
+    node.answer_here(Box::new(move |tag, _| {
+        (tag == HOST).then(|| std::future::ready(Ok(host.clone())).boxed())
+    }));
+
+    let triage = make(&node, "no-such-git").await.unwrap();
+    let input = read_input(&json!({ "client": {} })).unwrap();
+    prepare(&triage, &input, true).await.unwrap();
+
+    let sessions = std::fs::read_dir(base.join("userdata").join("triage")).unwrap();
+    let session = sessions.last().unwrap().unwrap().path();
+    let context = std::fs::read_to_string(session.join("context.md")).unwrap();
+    let line =
+        format!("\n- Server log (ndjson, with one rotated copy `.1`): {log}\n- Service log ");
+    assert!(context.contains(&line), "{context}");
+    assert!(!GOLDEN.contains("Server log"));
 }
 
 #[test]
@@ -177,7 +202,7 @@ fn leaves_clients_node_would_refuse_or_change_to_node() {
 
 #[tokio::test]
 async fn hands_back_without_git_or_an_answer_from_node() {
-    let node = NodeCalls::default();
+    let node = Arc::<NodeCalls>::default();
     let payload = json!({ "client": {} });
     let deferred = |reason: &str| {
         Err(Failure::Die(
@@ -196,8 +221,16 @@ async fn hands_back_when_the_session_cannot_be_written() {
     std::fs::write(root.path().join("userdata"), "a file").unwrap();
     let triage = triage_in(root.path(), git_over("abc", false)).await;
     let input = read_input(&json!({ "client": {} })).unwrap();
-    let Err(Failure::Die(defect)) = prepare(&triage, &input).await else {
+    let Err(Failure::Die(defect)) = prepare(&triage, &input, false).await else {
         panic!("expected a hand-back");
     };
     assert_eq!(defect["_tag"], "OrtresdDefer");
+
+    let Err(Failure::Fail(error)) = prepare(&triage, &input, true).await else {
+        panic!("expected the error of the contract");
+    };
+    assert_eq!(error["_tag"], "ServerPrepareTriageError");
+    let folder = root.path().join("userdata").join("triage");
+    let cause = error["cause"].as_str().unwrap();
+    assert!(cause.starts_with(folder.to_str().unwrap()), "{cause}");
 }

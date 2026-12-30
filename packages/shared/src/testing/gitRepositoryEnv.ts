@@ -1,4 +1,4 @@
-// Mirrors the server's set in apps/server/src/vcs/VcsProcess.ts, which shared cannot import.
+// Mirrors the server's set in rust/crates/ortres-forge/src/vcs/vcs_process.rs.
 const REPOSITORY_SELECTORS = new Set([
   "GIT_DIR",
   "GIT_WORK_TREE",

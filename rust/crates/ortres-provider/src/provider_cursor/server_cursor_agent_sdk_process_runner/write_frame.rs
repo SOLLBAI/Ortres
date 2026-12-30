@@ -1512,6 +1512,17 @@ rl.on("close", () => process.exit(0));
         assert!(unregistered.load(Ordering::SeqCst));
     }
 
+    #[tokio::test]
+    async fn fails_open_when_the_worker_ends_before_it_answers() {
+        let mut fake = Fake::new("");
+        let script = "process.stdin.once('data', () => { console.error('boom'); process.exit(3) })";
+        fake.launch.args = vec!["-e".to_owned(), script.to_owned()];
+        let opened = fake.start().open(open_input(""));
+        let opened = timeout(std::time::Duration::from_secs(30), opened).await;
+        let failure = cursor_sdk_failure_message(&opened.unwrap().err().unwrap());
+        assert!(failure.contains("code 3"), "{failure}");
+    }
+
     // CursorAgentSdkProcessRunner.test.ts:413
     #[tokio::test]
     async fn fails_run_wait_with_exit_code_and_stderr_when_the_worker_crashes_mid_run() {

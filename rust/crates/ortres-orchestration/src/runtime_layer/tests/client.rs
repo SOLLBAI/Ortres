@@ -94,6 +94,37 @@ async fn a_client_gets_the_snapshot_and_then_every_event_once() {
     assert_once(&live, cursor, last);
 }
 
+#[tokio::test]
+async fn a_client_gets_any_item_of_its_thread_in_full() {
+    let world = World::new().await;
+    world.dispatch(create("a", json!({}))).await;
+    world.turn("1").await;
+    let projection = world.projection("a").await;
+    let items = projection["turnItems"].as_array().unwrap();
+    assert!(items.iter().any(|item| item["type"] == "assistant_message"));
+    for item in items {
+        let id = item["id"].as_str().unwrap();
+        let answer = world.runtime.turn_item("a", id).await.unwrap();
+        assert_eq!(answer["item"]["id"], item["id"]);
+        assert_eq!(answer["item"]["type"], item["type"]);
+        assert_eq!(answer["item"]["text"], item["text"]);
+        let elsewhere = world.runtime.turn_item("b", id).await;
+        assert_eq!(elsewhere, Ok(json!({ "item": null })));
+    }
+
+    let broken = "UPDATE orchestration_v2_projection_turn_items SET payload_json = '{}'";
+    let sql = &world.runtime.stores.sql;
+    sql.run(|connection| connection.execute_batch(broken))
+        .await
+        .unwrap();
+    let id = items[0]["id"].as_str().unwrap();
+    let error = world.runtime.turn_item("a", id).await.unwrap_err();
+    assert_eq!(error["_tag"], "OrchestrationV2GetThreadProjectionError");
+    assert_eq!(error["threadId"], "a");
+    assert_eq!(error["message"], "Failed to load turn item");
+    assert_eq!(error["cause"]["name"], "OrchestratorProjectionError");
+}
+
 /// Between the subscription and its first read, nothing is lost and nothing comes twice.
 #[tokio::test]
 async fn a_turn_that_starts_before_the_client_reads_is_not_lost() {

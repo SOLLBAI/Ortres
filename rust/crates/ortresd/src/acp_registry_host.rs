@@ -5,11 +5,11 @@
 //! `kilo serve` gets the OpenCode adapter of `kilo_serve_host` instead.
 
 #[path = "kilo_serve_host.rs"]
-mod kilo_serve_host;
+pub(crate) mod kilo_serve_host;
 
 use self::kilo_serve_host::{KiloProcess, KiloServeHost, KiloServeHostInput};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures::future::{BoxFuture, join_all};
@@ -21,6 +21,7 @@ use ortres_provider::provider_acp::server_adapter::acp_negotiated_flag::acp_prov
 use ortres_provider::provider_acp::server_adapter::acp_session::{
     AcpSessionHost, T3AcpInstructionState,
 };
+use ortres_provider::provider_acp::server_adapter::acp_session_runtime_options::AcpSessionRuntimeLayer;
 use ortres_provider::provider_acp::server_adapter::acp_session_scope::{AcpScope, lock};
 use ortres_provider::provider_acp::server_adapter::make_acp_adapter_v2::{
     AcpAdapterV2, AcpAdapterV2Services,
@@ -55,6 +56,7 @@ use ortres_provider::settings::AcpRegistrySettings;
 use ortres_shared::agent_scope::AgentScope;
 use ortres_shared::host_process;
 use ortres_shared::node_runtime::SelfInvocation;
+use ortres_shared::ortres_env::apply_ortres_env_aliases;
 use serde_json::Value;
 use tokio::sync::oneshot;
 
@@ -65,6 +67,9 @@ use crate::provider::user_input_attachments::{ChatAttachment, resolve_attachment
 
 pub type AcpRegistrySession = Arc<dyn ProviderAdapterV2SessionRuntime>;
 pub type AcpRegistryInstance = ProviderDriverCreateInput<AcpRegistrySettings>;
+
+/// Starts the agents that `catalog` resolved, on the given host.
+pub type MakeSessionRuntimes = Arc<dyn Fn(AcpProcessHost) -> AcpSessionRuntimeLayer + Send + Sync>;
 
 /// What the adapters need and this process cannot know: Node owns the MCP sessions, the
 /// continuation requests, the native event log, the folders and the installed agents.
@@ -81,6 +86,42 @@ pub struct AcpRegistryHostInput {
     /// How to start Node's server, which has the `acp-mcp-bridge` commands.
     pub self_invocation: SelfInvocation,
     pub process: AcpProcessHost,
+    /// `None` when Node resolves the agents and keeps their files.
+    pub session_runtimes: Option<MakeSessionRuntimes>,
+}
+
+/// Set without Node, which has both in its own environment and gives them to ortresd: the names
+/// of old for `ORTRES_*`, and the program that keeps an agent under its memory limit.
+static SUPERVISOR: OnceLock<Option<String>> = OnceLock::new();
+
+/// From now on the environment of the agents is made here. `supervisor` is `None` when there is no
+/// such program.
+pub fn own_agent_environment(supervisor: Option<String>) {
+    let _ = SUPERVISOR.set(supervisor);
+}
+
+/// `T3_RESOURCE_MONITOR_PATH`, which a server that runs in another may have been given.
+pub fn supervised(
+    mut environment: HashMap<String, String>,
+    supervisor: Option<&str>,
+) -> HashMap<String, String> {
+    if let Some(supervisor) = supervisor {
+        let named = environment.entry("T3_RESOURCE_MONITOR_PATH".to_owned());
+        named.or_insert_with(|| supervisor.to_owned());
+    }
+    environment
+}
+
+fn agent_environment(
+    mut environment: host_process::Environment,
+    own: Option<&Option<String>>,
+) -> HashMap<String, String> {
+    if own.is_some() {
+        apply_ortres_env_aliases(&mut environment, &mut |_| {});
+    }
+    let environment = environment.into_iter();
+    let environment = environment.filter_map(|(name, value)| Some((name, value?)));
+    supervised(environment.collect(), own.and_then(Option::as_deref))
 }
 
 /// The services with which this process starts agents.
@@ -89,10 +130,7 @@ pub fn agent_process_host() -> AcpProcessHost {
         process_watch: Some(watch_agents()),
         platform: host_process::platform().to_owned(),
         home_directory: host_process::home_directory(),
-        environment: host_process::environment()
-            .into_iter()
-            .filter_map(|(name, value)| Some((name, value?)))
-            .collect(),
+        environment: agent_environment(host_process::environment(), SUPERVISOR.get()),
         new_session: AcpNewSessionLauncher {
             program: host_process::executable_path(),
             args: vec![NEW_SESSION_ARGUMENT.to_owned()],
@@ -169,7 +207,7 @@ enum Opener {
     Kilo(Arc<dyn ProviderAdapterV2>),
 }
 
-fn open_code_host(paths: &ProviderHostPaths) -> OpenCodeProviderHost {
+pub(crate) fn open_code_host(paths: &ProviderHostPaths) -> OpenCodeProviderHost {
     let attachments = SessionHost {
         attachments_dir: paths.attachments_dir.clone(),
     };
@@ -216,6 +254,36 @@ impl Drop for SessionEnd {
     }
 }
 
+/// What every ACP driver makes its adapters from.
+pub(crate) fn acp_driver_services(
+    paths: ProviderHostPaths,
+    id_allocator: IdAllocatorV2,
+    mcp_sessions: McpProviderSessions,
+    native_events: Option<NativeEventWrite>,
+    self_invocation: SelfInvocation,
+    process: AcpProcessHost,
+) -> AcpDriverServices {
+    let host = SessionHost {
+        attachments_dir: paths.attachments_dir.clone(),
+    };
+    AcpDriverServices {
+        adapter: AcpAdapterV2Services {
+            host: Arc::new(host),
+            paths,
+            id_allocator: Arc::new(id_allocator),
+            mcp_sessions,
+            client_terminals: AcpClientTerminalsServices::live(),
+            make_shared_process_pool: acp_shared_process_pools(),
+        },
+        session_runtime: acp_session_runtime_layer(process.clone()),
+        native_events,
+        self_invocation,
+        host_environment: process.environment,
+        home: process.home_directory,
+        platform: process.platform,
+    }
+}
+
 /// The ACP Registry adapters of this process and their open sessions.
 pub struct AcpRegistryHost {
     driver: AcpDriverServices,
@@ -244,16 +312,12 @@ fn stopped() -> ProviderAdapterV2Error {
 
 impl AcpRegistryHost {
     pub fn new(input: AcpRegistryHostInput) -> Self {
-        let session_runtime = acp_session_runtime_layer(input.process.clone());
         let sessions = Arc::<Mutex<Sessions>>::default();
         {
             let mut tables = lock(&TABLES);
             tables.retain(|table| table.strong_count() > 0);
             tables.push(Arc::downgrade(&sessions));
         }
-        let host = SessionHost {
-            attachments_dir: input.paths.attachments_dir.clone(),
-        };
         let kilo = KiloServeHost::new(KiloServeHostInput {
             paths: input.paths.clone(),
             id_allocator: input.id_allocator.clone(),
@@ -261,41 +325,38 @@ impl AcpRegistryHost {
             continuation_requests: Arc::clone(&input.continuation_requests),
             native_events: input.native_events.clone(),
             host: open_code_host(&input.paths),
-            process: KiloProcess::live(
-                input.process.process_watch.clone(),
-                input.process.platform.clone(),
-                input.process.home_directory.clone(),
-                input.process.environment.clone(),
-            ),
+            process: KiloProcess::live(&input.process),
         });
+        let session_runtime = input
+            .session_runtimes
+            .map(|make| make(input.process.clone()));
+        let driver = acp_driver_services(
+            input.paths,
+            input.id_allocator,
+            input.mcp_sessions,
+            input.native_events,
+            input.self_invocation,
+            input.process,
+        );
         Self {
             kilo,
-            driver: AcpDriverServices {
-                adapter: AcpAdapterV2Services {
-                    host: Arc::new(host),
-                    paths: input.paths,
-                    id_allocator: Arc::new(input.id_allocator),
-                    mcp_sessions: input.mcp_sessions,
-                    client_terminals: AcpClientTerminalsServices::live(),
-                    make_shared_process_pool: acp_shared_process_pools(),
-                },
-                session_runtime: Arc::clone(&session_runtime),
-                native_events: input.native_events,
-                self_invocation: input.self_invocation,
-                host_environment: input.process.environment,
-                home: input.process.home_directory,
-                platform: input.process.platform,
-            },
             services: AcpRegistryAdapterServices {
                 catalog: input.catalog,
                 runtime_coordinator: Some(input.runtime_coordinator),
-                session_runtime,
+                session_runtime: session_runtime
+                    .unwrap_or_else(|| Arc::clone(&driver.session_runtime)),
                 kilo: KiloAcp::default(),
             },
+            driver,
             continuation_requests: input.continuation_requests,
             adapters: tokio::sync::Mutex::default(),
             sessions,
         }
+    }
+
+    /// What the other ACP drivers of this process make their adapters from.
+    pub fn driver_services(&self) -> &AcpDriverServices {
+        &self.driver
     }
 
     /// The adapter of a provider instance. Other settings make a new one; the sessions of the old

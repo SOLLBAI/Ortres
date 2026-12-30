@@ -1,0 +1,22 @@
+{
+  "parsed": [
+    {
+      "args": ["install", "--help"],
+      "code": 0,
+      "stdout": "DESCRIPTION\n  Install this version as the `t3` command.\n\nUSAGE\n  t3 install [flags]\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": ""
+    },
+    {
+      "args": ["install", "somewhere"],
+      "code": 1,
+      "stdout": "DESCRIPTION\n  Install this version as the `t3` command.\n\nUSAGE\n  t3 install [flags]\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": "\nERROR\n  Unexpected positional argument: \"somewhere\"\n"
+    },
+    {
+      "args": ["install", "--yes"],
+      "code": 1,
+      "stdout": "DESCRIPTION\n  Install this version as the `t3` command.\n\nUSAGE\n  t3 install [flags]\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": "\nERROR\n  Unrecognized flag: --yes in command t3 install\n"
+    }
+  ]
+}

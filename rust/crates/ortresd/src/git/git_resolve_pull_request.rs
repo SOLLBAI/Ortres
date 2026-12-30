@@ -39,7 +39,7 @@ impl ResolvePullRequestInput {
 }
 
 /// `registry.resolve({ cwd })`, for its failure as the `cause` of the caller's error. Anything but
-/// a folder without a repository goes to Node.
+/// a folder without a repository goes to Node, when there is one.
 pub async fn unresolved_repository(vcs: &VcsDriverRegistry, cwd: &str) -> Result<(), Failure> {
     let input = VcsProjectConfigResolveInput {
         cwd: cwd.to_owned(),
@@ -47,7 +47,10 @@ pub async fn unresolved_repository(vcs: &VcsDriverRegistry, cwd: &str) -> Result
     };
     match vcs.resolve(&input).await {
         Ok(_) => Ok(()),
-        Err(error @ VcsError::UnsupportedOperation { .. }) => {
+        Err(error)
+            if matches!(error, VcsError::UnsupportedOperation { .. })
+                || ortres_fs::collation::alone() =>
+        {
             Err(Failure::Fail(error_defect(error.tag(), &error.message())))
         }
         Err(_) => Err(hand_back_because(HandBack::NoGit)),
@@ -90,6 +93,7 @@ pub async fn resolve_pull_request(
     vcs: &VcsDriverRegistry,
     providers: &SourceControlProviderRegistry,
     input: ResolvePullRequestInput,
+    answers_here: bool,
 ) -> Result<Value, Failure> {
     let ResolvePullRequestInput { cwd, reference } = input;
     unresolved_repository(vcs, &cwd)
@@ -108,7 +112,9 @@ pub async fn resolve_pull_request(
         let handle = (providers.resolve_handle(&cwd, None).await).map_err(provider_failure)?;
         // A server no provider claims is remembered until a rescan finds a new sign-in. Node
         // answers the rescan, so only what Node remembers is up to date.
-        if (handle.context.as_ref()).is_some_and(|context| context.provider.kind == "unknown") {
+        if !answers_here
+            && (handle.context.as_ref()).is_some_and(|context| context.provider.kind == "unknown")
+        {
             return Err(hand_back_because(HandBack::Unsupported));
         }
         let reference = normalize_pull_request_reference(&reference).to_owned();

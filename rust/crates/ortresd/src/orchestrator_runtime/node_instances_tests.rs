@@ -245,6 +245,9 @@ async fn starts_a_session_only_while_no_sign_in_changes() {
     assert!(fixture.open_with(vec![settled(2)]).await.is_ok());
     assert_eq!(fixture.counts(), (1, 0));
     assert!(fixture.open_with(vec![changing()]).await.is_err());
+    let refused = json!({ "changing": false, "stops": 0, "refused": "Not on this server." });
+    let refused = fixture.open_with(vec![refused]).await.unwrap_err();
+    assert!(format!("{refused:?}").contains("Not on this server."));
     // An answer that says nothing is no permission.
     assert!(fixture.open_with(vec![Value::Null]).await.is_err());
     assert_eq!(fixture.counts(), (1, 0));
@@ -262,6 +265,22 @@ async fn closes_a_session_that_opened_across_a_change() {
         assert!(opened.is_err());
         assert_eq!(fixture.counts(), (closed + 1, closed + 1));
     }
+}
+
+#[tokio::test]
+async fn an_adapter_that_refuses_processes_itself_is_only_checked_after_the_start() {
+    let fixture = fixture();
+    fixture.send(1, &[instance("replay", "acpRegistry", &json!({}))]);
+    let refusing = json!({ "changing": false, "refusesProcesses": true, "stops": 0 });
+    assert!(
+        fixture
+            .open_with(vec![refusing.clone(), settled(0)])
+            .await
+            .is_ok()
+    );
+    assert_eq!(fixture.counts(), (1, 0));
+    assert!(fixture.open_with(vec![settled(0), refusing]).await.is_err());
+    assert_eq!(fixture.counts(), (2, 1));
 }
 
 #[tokio::test(start_paused = true)]
@@ -334,4 +353,26 @@ async fn the_models_of_a_run_are_those_node_shows_and_not_the_instances_own() {
         fixture.known.receive(sent).unwrap();
         assert_eq!(fixture.instances.get_providers().await, [shown]);
     }
+}
+
+#[tokio::test]
+async fn tells_when_an_instance_is_made_anew_or_removed() {
+    let fixture = fixture();
+    let opencode = |script: &str| instance("opencode", "opencode", &json!({ "script": script }));
+    let input = |script: &str| {
+        let entry: Entry = serde_json::from_value(opencode(script)).unwrap();
+        entry.driver_input()
+    };
+    fixture.send(1, &[opencode("old")]);
+    let mut replaced = Box::pin(fixture.known.replaced(input("old")));
+    assert!(futures::poll!(&mut replaced).is_pending());
+    // A new status is no change of the instance.
+    fixture.send(2, &[opencode("old")]);
+    assert!(futures::poll!(&mut replaced).is_pending());
+    fixture.send(3, &[opencode("new")]);
+    replaced.await;
+
+    let removed = fixture.known.replaced(input("new"));
+    fixture.send(4, &[]);
+    removed.await;
 }

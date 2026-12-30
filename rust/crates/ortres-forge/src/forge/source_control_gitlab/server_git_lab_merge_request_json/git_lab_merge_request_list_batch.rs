@@ -218,7 +218,7 @@ pub fn decode_project_labels_json(raw: &str) -> Result<GitLabProjectLabels, Deco
                 label: GitLabLabel {
                     name: trimmed(Some(&label.name))?,
                     color: trimmed(label.color.as_deref()),
-                    description: trimmed(label.description.as_deref()),
+                    description: Some(trimmed(label.description.as_deref())),
                 },
                 archived: label.archived == Some(true),
             })

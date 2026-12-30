@@ -1,0 +1,440 @@
+[
+  {
+    "name": "a session keeps its id and version",
+    "exitCode": 0,
+    "stdout": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\"}}\n{\"jsonrpc\":\"2.0\",\"id\":\"two\",\"result\":{\"ok\":true}}\n",
+    "stderr": "",
+    "requests": [
+      {
+        "method": "POST",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "contentType": "application/json",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"capabilities\":{}}}"
+      },
+      {
+        "method": "POST",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "contentType": "application/json",
+        "session": "session-1",
+        "version": "2025-06-18",
+        "body": "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"
+      },
+      {
+        "method": "POST",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "contentType": "application/json",
+        "session": "session-1",
+        "version": "2025-06-18",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":\"two\",\"method\":\"tools/list\"}"
+      }
+    ]
+  },
+  {
+    "name": "an event stream",
+    "exitCode": 0,
+    "stdout": "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"text\":\"a b🌍\"}}\n",
+    "stderr": "",
+    "requests": [
+      {
+        "method": "POST",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "contentType": "application/json",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"text\":\"a b c🌍\"}}"
+      }
+    ]
+  },
+  {
+    "name": "a refused request",
+    "exitCode": 0,
+    "stdout": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32603,\"message\":\"Ortres MCP endpoint responded with HTTP 500.\"}}\n{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32603,\"message\":\"Ortres MCP endpoint responded with HTTP 404.\"}}\n",
+    "stderr": "",
+    "requests": [
+      {
+        "method": "POST",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "contentType": "application/json",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"capabilities\":{}}}"
+      },
+      {
+        "method": "POST",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "contentType": "application/json",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"tools/list\"}"
+      }
+    ]
+  },
+  {
+    "name": "a refused notification",
+    "exitCode": 0,
+    "stdout": "",
+    "stderr": "",
+    "requests": [
+      {
+        "method": "POST",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "contentType": "application/json",
+        "body": "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\"}"
+      }
+    ]
+  },
+  {
+    "name": "lines that are no request",
+    "exitCode": 0,
+    "stdout": "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\"}}\n",
+    "stderr": "",
+    "requests": []
+  },
+  {
+    "name": "a batch, in and out",
+    "exitCode": 0,
+    "stdout": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":1}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}\n",
+    "stderr": "",
+    "requests": [
+      {
+        "method": "POST",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "contentType": "application/json",
+        "body": "[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"a\"},{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"b\"}]"
+      }
+    ]
+  },
+  {
+    "name": "a last line that has not ended, and an empty answer",
+    "exitCode": 0,
+    "stdout": "",
+    "stderr": "",
+    "requests": [
+      {
+        "method": "POST",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "contentType": "application/json",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/list\"}"
+      }
+    ]
+  },
+  {
+    "name": "a bridge without its variables",
+    "exitCode": 2,
+    "stdout": "",
+    "stderr": "acp-mcp-bridge requires T3_ACP_MCP_ENDPOINT and T3_ACP_MCP_AUTHORIZATION.\n",
+    "requests": []
+  },
+  {
+    "name": "a call prints a structured result once",
+    "exitCode": 0,
+    "stdout": "{\"structuredContent\":{\"taskId\":\"task-1\",\"status\":\"failed\"},\"content\":[{\"type\":\"text\",\"text\":\"The command failed.\"},{\"type\":\"image\",\"data\":\"aW1n\",\"mimeType\":\"image/png\"}],\"isError\":true}\n",
+    "stderr": "",
+    "requests": [
+      {
+        "method": "POST",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "contentType": "application/json",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":\"t3-cli-0\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t3-code-acp-cli\",\"version\":\"0.0.0\"}}}"
+      },
+      {
+        "method": "POST",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "contentType": "application/json",
+        "session": "session-1",
+        "version": "2025-06-18",
+        "body": "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"
+      },
+      {
+        "method": "POST",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "contentType": "application/json",
+        "session": "session-1",
+        "version": "2025-06-18",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":\"t3-cli-1\",\"method\":\"tools/call\",\"params\":{\"name\":\"task_status\",\"arguments\":{\"taskId\":\"task-1\"}}}"
+      },
+      {
+        "method": "DELETE",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "session": "session-1",
+        "version": "2025-06-18",
+        "body": ""
+      }
+    ]
+  },
+  {
+    "name": "a call reads its arguments from stdin",
+    "exitCode": 0,
+    "stdout": "{\"content\":[{\"type\":\"text\",\"text\":\"é\"}]}\n",
+    "stderr": "",
+    "requests": [
+      {
+        "method": "POST",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "contentType": "application/json",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":\"t3-cli-0\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t3-code-acp-cli\",\"version\":\"0.0.0\"}}}"
+      },
+      {
+        "method": "POST",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "contentType": "application/json",
+        "session": "session-1",
+        "version": "2025-06-18",
+        "body": "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"
+      },
+      {
+        "method": "POST",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "contentType": "application/json",
+        "session": "session-1",
+        "version": "2025-06-18",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":\"t3-cli-1\",\"method\":\"tools/call\",\"params\":{\"name\":\"delegate_task\",\"arguments\":{\"task\":\"say \\\"hi\\\"\",\"mode\":\"async\"}}}"
+      },
+      {
+        "method": "DELETE",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "session": "session-1",
+        "version": "2025-06-18",
+        "body": ""
+      }
+    ]
+  },
+  {
+    "name": "a call answers the server's own requests",
+    "exitCode": 0,
+    "stdout": "{\"content\":[]}\n",
+    "stderr": "",
+    "requests": [
+      {
+        "method": "POST",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "contentType": "application/json",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":\"t3-cli-0\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t3-code-acp-cli\",\"version\":\"0.0.0\"}}}"
+      },
+      {
+        "method": "POST",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "contentType": "application/json",
+        "session": "session-1",
+        "version": "2025-06-18",
+        "body": "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"
+      },
+      {
+        "method": "POST",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "contentType": "application/json",
+        "session": "session-1",
+        "version": "2025-06-18",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":\"t3-cli-1\",\"method\":\"tools/call\",\"params\":{\"name\":\"ask\",\"arguments\":{}}}"
+      },
+      {
+        "method": "POST",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "contentType": "application/json",
+        "session": "session-1",
+        "version": "2025-06-18",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":\"p\",\"result\":{}}"
+      },
+      {
+        "method": "POST",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "contentType": "application/json",
+        "session": "session-1",
+        "version": "2025-06-18",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":9,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}"
+      },
+      {
+        "method": "DELETE",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "session": "session-1",
+        "version": "2025-06-18",
+        "body": ""
+      }
+    ]
+  },
+  {
+    "name": "a call of a server that opens no session",
+    "exitCode": 0,
+    "stdout": "{\"content\":[]}\n",
+    "stderr": "",
+    "requests": [
+      {
+        "method": "POST",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "contentType": "application/json",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":\"t3-cli-0\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t3-code-acp-cli\",\"version\":\"0.0.0\"}}}"
+      },
+      {
+        "method": "POST",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "contentType": "application/json",
+        "body": "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"
+      },
+      {
+        "method": "POST",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "contentType": "application/json",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":\"t3-cli-1\",\"method\":\"tools/call\",\"params\":{\"name\":\"ask\",\"arguments\":{}}}"
+      }
+    ]
+  },
+  {
+    "name": "a call that fails to open its session",
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "Ortres MCP initialize failed: {\"code\":-32000,\"message\":\"No\"}",
+    "requests": [
+      {
+        "method": "POST",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "contentType": "application/json",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":\"t3-cli-0\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t3-code-acp-cli\",\"version\":\"0.0.0\"}}}"
+      },
+      {
+        "method": "DELETE",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "session": "session-1",
+        "body": ""
+      }
+    ]
+  },
+  {
+    "name": "a call that is refused",
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "Ortres MCP endpoint responded with HTTP 403.",
+    "requests": [
+      {
+        "method": "POST",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "contentType": "application/json",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":\"t3-cli-0\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t3-code-acp-cli\",\"version\":\"0.0.0\"}}}"
+      },
+      {
+        "method": "POST",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "contentType": "application/json",
+        "session": "session-1",
+        "version": "2025-06-18",
+        "body": "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"
+      },
+      {
+        "method": "POST",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "contentType": "application/json",
+        "session": "session-1",
+        "version": "2025-06-18",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":\"t3-cli-1\",\"method\":\"tools/call\",\"params\":{\"name\":\"ask\",\"arguments\":{}}}"
+      },
+      {
+        "method": "DELETE",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "session": "session-1",
+        "version": "2025-06-18",
+        "body": ""
+      }
+    ]
+  },
+  {
+    "name": "a call without an answer",
+    "exitCode": 1,
+    "stdout": "",
+    "stderr": "Ortres MCP tools/call failed.",
+    "requests": [
+      {
+        "method": "POST",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "contentType": "application/json",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":\"t3-cli-0\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t3-code-acp-cli\",\"version\":\"0.0.0\"}}}"
+      },
+      {
+        "method": "POST",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "contentType": "application/json",
+        "session": "session-1",
+        "version": "2025-06-18",
+        "body": "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"
+      },
+      {
+        "method": "POST",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "contentType": "application/json",
+        "session": "session-1",
+        "version": "2025-06-18",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":\"t3-cli-1\",\"method\":\"tools/call\",\"params\":{\"name\":\"ask\",\"arguments\":{}}}"
+      },
+      {
+        "method": "DELETE",
+        "authorization": "Bearer golden",
+        "accept": "application/json, text/event-stream",
+        "session": "session-1",
+        "version": "2025-06-18",
+        "body": ""
+      }
+    ]
+  },
+  {
+    "name": "a call without a tool",
+    "exitCode": 2,
+    "stdout": "",
+    "stderr": "acp-mcp-call requires <tool> and <arguments-json>, or - to read it from stdin.\n",
+    "requests": []
+  },
+  {
+    "name": "a call without arguments",
+    "exitCode": 2,
+    "stdout": "",
+    "stderr": "acp-mcp-call requires <tool> and <arguments-json>, or - to read it from stdin.\n",
+    "requests": []
+  },
+  {
+    "name": "a call whose arguments are no JSON",
+    "exitCode": 2,
+    "stdout": "",
+    "stderr": "acp-mcp-call arguments must be valid JSON.\n",
+    "requests": []
+  },
+  {
+    "name": "a call whose arguments are no object",
+    "exitCode": 2,
+    "stdout": "",
+    "stderr": "acp-mcp-call arguments must be a JSON object.\n",
+    "requests": []
+  },
+  {
+    "name": "a call without its variables",
+    "exitCode": 2,
+    "stdout": "",
+    "stderr": "acp-mcp-call requires T3_ACP_MCP_ENDPOINT and T3_ACP_MCP_AUTHORIZATION.\n",
+    "requests": []
+  }
+]

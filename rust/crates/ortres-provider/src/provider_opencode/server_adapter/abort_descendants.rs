@@ -238,13 +238,14 @@ impl From<tokio::time::error::Elapsed> for OpenCodeFailure {
     }
 }
 
-/// The tagged error TypeScript throws.
+/// The tagged error TypeScript throws. Its `message` is empty, so the user reads the default text
+/// instead of `detail`.
 pub fn runtime_error_cause(error: &OpenCodeRuntimeError) -> Value {
     let mut cause = json!({
         "_tag": "OpenCodeRuntimeError",
         "operation": error.operation,
         "detail": error.detail,
-        "message": error.message(),
+        "message": "",
     });
     let thrown = error.cause_value.as_deref().cloned();
     if let Some(thrown) = thrown.or_else(|| error.cause.clone().map(Value::String)) {

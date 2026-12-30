@@ -6,36 +6,19 @@
     "./client": {
       "types": "./src/client.ts",
       "import": "./src/client.ts"
-    },
-    "./settings": {
-      "types": "./src/settings.ts",
-      "import": "./src/settings.ts"
-    },
-    "./server": {
-      "types": "./src/server.ts",
-      "import": "./src/server.ts"
-    },
-    "./bridge": {
-      "types": "./src/bridge.ts",
-      "import": "./src/bridge.ts"
     }
   },
   "scripts": {
     "typecheck": "effect-tsgo tsrs --noEmit",
-    "test": "vp test run --config ../../vite.config.ts --dir ."
+    "test": "vp test run --config ../../vite.config.ts --dir . --passWithNoTests"
   },
   "dependencies": {
     "@ortres/contracts": "workspace:*",
-    "@ortres/provider-acp": "workspace:*",
     "@ortres/provider-core": "workspace:*",
-    "@ortres/shared": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {
-    "@effect/platform-node": "catalog:",
-    "@effect/vitest": "catalog:",
     "@types/node": "catalog:",
-    "effect-acp": "workspace:*",
     "vite-plus": "catalog:"
   }
 }

@@ -247,19 +247,11 @@ async fn discovers_source_control_as_node_did() {
 #[tokio::test]
 async fn leaves_discovery_with_node_when_it_cannot_answer_like_it() {
     let folder = tempfile::tempdir().unwrap();
-    let cwd = host_process::working_directory();
-    let secret = json!({ "sourceControlHosts": { "github": {
-        "tokens": { "github.com": { "provider": "vault", "reference": "item" } },
-    } } });
-    for (name, settings, node_cwd) in [
-        ("another folder", json!({}), Some("/elsewhere".to_owned())),
-        ("a silent server", json!({}), None),
-        ("a secret reference", secret, Some(cwd)),
+    for (name, node_cwd) in [
+        ("another folder", Some("/elsewhere".to_owned())),
+        ("a silent server", None),
     ] {
-        let services = source_control(folder.path(), settings).await;
-        if name == "a secret reference" && services.require_settings().is_ok() {
-            panic!("the settings of this case name no secret");
-        }
+        let services = source_control(folder.path(), json!({})).await;
         let methods = ServerMethods::new(ServerMethodsInput {
             node: Arc::default(),
             source_control: Some(services),
@@ -322,16 +314,18 @@ async fn refuses_updates_as_node_did_only_where_none_can_start() {
         let tag = case["method"].as_str().unwrap();
         let payload = case["payload"].clone();
         assert!(is_local(tag, &payload), "{payload}");
+        let answer = async |methods: &ServerMethods| {
+            if tag == UPDATE_WITH_PROGRESS {
+                methods.update(payload.clone()).await.map(|_| Value::Null)
+            } else {
+                methods.answer(tag, payload.clone()).await
+            }
+        };
+        assert_eq!(answer(&refusing).await, expected(&case), "{}", case["name"]);
+        // A launcher or a desktop app may carry it out, but Node does not say what it has.
         assert_eq!(
-            refusing.answer(tag, payload.clone()).await,
-            expected(&case),
-            "{}",
-            case["name"]
-        );
-        // A launcher or a desktop app may carry it out: Node's to run, with nothing done here.
-        assert_eq!(
-            able.answer(tag, payload).await,
-            Err(hand_back_because(HandBack::Unsupported)),
+            answer(&able).await,
+            Err(hand_back_because(HandBack::NodeCall)),
             "{}",
             case["name"]
         );

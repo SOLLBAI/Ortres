@@ -105,7 +105,7 @@ const WINDOWS_POLICY_SUBKEY = "SOFTWARE\\Policies\\T3Tools\\T3Code";
 export const WINDOWS_POLICY_KEY = `HKLM\\${WINDOWS_POLICY_SUBKEY}`;
 
 /** Each value a Group Policy control writes, and where it lands in the document. */
-export const WINDOWS_POLICY_VALUES = {
+const WINDOWS_POLICY_VALUES = {
   Organization: { type: "string", path: ["organization"] },
   SupportUrl: { type: "string", path: ["supportUrl"] },
   Settings: { type: "json", path: ["settings"] },
@@ -125,12 +125,12 @@ export const WINDOWS_POLICY_VALUES = {
 >;
 
 /** Subkeys of checkboxes: every value set to 1 is one entry of the list at `path`. */
-export const WINDOWS_POLICY_LISTS = {
+const WINDOWS_POLICY_LISTS = {
   Clients: ["limits", "clients"],
   AllowedDrivers: ["limits", "providers", "allowedDrivers"],
 } as const satisfies Record<string, ReadonlyArray<string>>;
 // A disabled policy still writes its checkboxes' falseValue; its own DWORD disambiguates it.
-export const WINDOWS_POLICY_GROUPS = {
+const WINDOWS_POLICY_GROUPS = {
   ...WINDOWS_POLICY_LISTS,
   Updates: ["limits", "updates"],
 } as const satisfies Record<string, ReadonlyArray<string>>;

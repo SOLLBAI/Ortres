@@ -1,0 +1,175 @@
+{
+  "short": [
+    {
+      "name": "kinds",
+      "source": "{\"cells\":[{\"cell_type\":\"markdown\",\"source\":[\"# Survey\\n\",\"Vessel: Larkspur\"]},{\"cell_type\":\"code\",\"source\":\"print(1)\",\"outputs\":[]},{\"cell_type\":\"raw\",\"source\":\"raw\"},{\"cell_type\":\"other\",\"source\":\"other\"},{\"source\":\"no type\"},{\"cell_type\":\"code\"}]}",
+      "text": "## Cell 1 (markdown)\n# Survey\nVessel: Larkspur\n\n## Cell 2 (code)\nprint(1)\nOutput:\n\n## Cell 3 (raw)\nraw\n\n## Cell 4 (markdown)\nother\n\n## Cell 5 (markdown)\nno type\n\n## Cell 6 (code)"
+    },
+    {
+      "name": "cells of other shapes",
+      "source": "{\"cells\":[null,1,\"text\",[],{},[{\"source\":\"x\"}]]}",
+      "text": "## Cell 4 (markdown)\n\n## Cell 5 (markdown)\n\n## Cell 6 (markdown)"
+    },
+    {
+      "name": "sources of other shapes",
+      "source": "{\"cells\":[{\"source\":1},{\"source\":{\"a\":\"b\"}},{\"source\":[\"a\",1,null,[\"b\"],\"c\"]}]}",
+      "text": "## Cell 1 (markdown)\n\n## Cell 2 (markdown)\n\n## Cell 3 (markdown)\nac"
+    },
+    {
+      "name": "outputs of other shapes",
+      "source": "{\"cells\":[{\"cell_type\":\"code\",\"source\":\"run()\",\"outputs\":[null,1,\"text\",[],{},{\"output_type\":\"stream\"}]}]}",
+      "text": "## Cell 1 (code)\nrun()\nOutput:"
+    },
+    {
+      "name": "outputs that are no list",
+      "source": "{\"cells\":[{\"cell_type\":\"code\",\"source\":\"x\",\"outputs\":{\"text\":\"y\"}}]}",
+      "text": "## Cell 1 (code)\nx"
+    },
+    {
+      "name": "data",
+      "source": "{\"cells\":[{\"cell_type\":\"code\",\"source\":\"run()\",\"outputs\":[{\"output_type\":\"execute_result\",\"data\":{\"text/plain\":[\"a\",\"\\n\",\"b\"],\"text/html\":\"<b>\"}},{\"output_type\":\"display_data\",\"data\":{\"image/png\":\"AAAA\"}},{\"output_type\":\"error\",\"data\":[],\"ename\":\"E\"},{\"output_type\":\"error\",\"data\":{\"text/plain\":\"data wins\"},\"ename\":\"E\"},{\"output_type\":\"error\",\"text\":\"text wins\",\"data\":{\"text/plain\":\"data\"}},{\"text\":null,\"data\":{\"text/plain\":\"hidden by the empty text\"}}]}]}",
+      "text": "## Cell 1 (code)\nrun()\nOutput:\na\nb\n\nE\n\ndata wins\ntext wins"
+    },
+    {
+      "name": "errors",
+      "source": "{\"cells\":[{\"cell_type\":\"code\",\"source\":\"run()\",\"outputs\":[{\"output_type\":\"error\",\"ename\":\"ValueError\",\"evalue\":\"bad \\u001b[31mred\\u001b[0m\",\"traceback\":[\"\\u001b[0;31mValueError\\u001b[0m\",1,\"line 2\"]},{\"output_type\":\"error\",\"evalue\":[\"a\",\"b\"]},{\"output_type\":\"error\"}]}]}",
+      "text": "## Cell 1 (code)\nrun()\nOutput:\nValueError: bad \u001b[31mred\u001b[0m\nValueError\nline 2\n\n: ab"
+    },
+    {
+      "name": "escapes across fragments",
+      "source": "{\"cells\":[{\"cell_type\":\"code\",\"source\":\"run()\",\"outputs\":[{\"output_type\":\"stream\",\"name\":\"stdout\",\"text\":[\"\\u001b[3\",\"1mred\\u001b\",\"[0m plain\\r\",\"\\nnext\"]}]}]}",
+      "text": "## Cell 1 (code)\nrun()\nOutput:\nred plain\r\nnext"
+    },
+    {
+      "name": "redrawn lines",
+      "source": "{\"cells\":[{\"cell_type\":\"code\",\"source\":\"run()\",\"outputs\":[{\"output_type\":\"stream\",\"name\":\"stdout\",\"text\":\"10%\\r50%\\r100%\\nlong line\\rab\\r\\nab\\r\\r\\nkept\\r\"}]}]}",
+      "text": "## Cell 1 (code)\nrun()\nOutput:\n100%\nabng line\nab\nkept"
+    },
+    {
+      "name": "redrawn wide characters",
+      "source": "{\"cells\":[{\"cell_type\":\"code\",\"source\":\"run()\",\"outputs\":[{\"output_type\":\"stream\",\"name\":\"stdout\",\"text\":\"😀😀x\\ra\\né世界\\rab\\n😀\\r\"}]}]}",
+      "text": "## Cell 1 (code)\nrun()\nOutput:\na 😀x\nab界\n😀"
+    },
+    {
+      "name": "carriage returns outside a stream",
+      "source": "{\"cells\":[{\"cell_type\":\"code\",\"source\":\"run()\",\"outputs\":[{\"output_type\":\"execute_result\",\"data\":{\"text/plain\":\"10%\\r50%\\r\\nend\"}}]}]}",
+      "text": "## Cell 1 (code)\nrun()\nOutput:\n10%\r50%\r\nend"
+    },
+    {
+      "name": "blank lines",
+      "source": "{\"cells\":[{\"cell_type\":\"code\",\"source\":\"a\\n\\n\\nb\\n \\t\\n\\t\\nc\\n \\nd\\n \\n\\n\\n\\ne \\n\\n\\n\"}]}",
+      "text": "## Cell 1 (code)\na\n\nb\n\nc\n \nd\n \n\ne"
+    },
+    {
+      "name": "zero characters",
+      "source": "{\"cells\":[{\"cell_type\":\"code\",\"source\":\"a\\u0000b\\u0000\"}]}",
+      "text": "## Cell 1 (code)\nab"
+    },
+    {
+      "name": "white space around",
+      "source": "{\"cells\":[{\"cell_type\":\"code\",\"source\":\" ﻿ x  　\"}]}",
+      "text": "## Cell 1 (code)\n ﻿ x"
+    },
+    {
+      "name": "half a surrogate pair",
+      "source": "{\"cells\":[{\"source\":\"a\\ud83d b \\ud83d\\ude00 \\ude00\"}]}",
+      "text": "## Cell 1 (markdown)\na� b 😀 �"
+    },
+    {
+      "name": "the key twice",
+      "source": "{\"cells\":[],\"cells\":[{\"source\":\"last\"}]}",
+      "text": "## Cell 1 (markdown)\nlast"
+    },
+    {
+      "name": "no cells",
+      "source": "{\"cells\":[]}",
+      "text": null
+    },
+    {
+      "name": "only cells that count for nothing",
+      "source": "{\"cells\":[null]}",
+      "text": null
+    },
+    {
+      "name": "cells that are no list",
+      "source": "{\"cells\":{}}",
+      "text": null
+    },
+    {
+      "name": "a list",
+      "source": "[]",
+      "text": null
+    },
+    {
+      "name": "null",
+      "source": "null",
+      "text": null
+    },
+    {
+      "name": "text",
+      "source": "\"cells\"",
+      "text": null
+    },
+    {
+      "name": "no JSON",
+      "source": "{",
+      "text": null
+    },
+    {
+      "name": "empty",
+      "source": "",
+      "text": null
+    },
+    {
+      "name": "a byte order mark",
+      "source": "﻿{\"cells\":[{\"cell_type\":\"code\",\"source\":\"x\"}]}",
+      "text": null
+    }
+  ],
+  "repeated": [
+    {
+      "name": "more text than fits",
+      "source": "x",
+      "count": 1000100,
+      "length": 1000059,
+      "start": "## Cell 1 (code)\nxxxxxxxxxxxxxxxxxxxxxxx",
+      "end": "xxxxxxxxxxxxxxxxxxxxx\n\n[Extracted text truncated at document extraction limits.]"
+    },
+    {
+      "name": "a surrogate pair at the end",
+      "source": "😀",
+      "count": 500100,
+      "length": 1000058,
+      "start": "## Cell 1 (code)\n😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+      "end": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\n\n[Extracted text truncated at document extraction limits.]"
+    },
+    {
+      "name": "a surrogate pair across the end",
+      "source": "a😀",
+      "count": 499990,
+      "length": 1000058,
+      "start": "## Cell 1 (code)\na😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a",
+      "end": "a😀a😀a😀a😀a😀a😀a😀a😀a😀a😀a\n\n[Extracted text truncated at document extraction limits.]"
+    },
+    {
+      "name": "white space up to the end",
+      "source": " ",
+      "count": 1000100,
+      "length": 75,
+      "start": "## Cell 1 (code)\n\n[Extracted text trunca",
+      "end": "## Cell 1 (code)\n\n[Extracted text truncated at document extraction limits.]"
+    },
+    {
+      "name": "zero characters up to the end",
+      "source": "\u0000",
+      "count": 1000100,
+      "length": 75,
+      "start": "## Cell 1 (code)\n\n[Extracted text trunca",
+      "end": "## Cell 1 (code)\n\n[Extracted text truncated at document extraction limits.]"
+    }
+  ],
+  "tooManyCells": {
+    "length": 248951,
+    "end": "(markdown)\n\n## Cell 9999 (markdown)\n\n## Cell 10000 (markdown)\n\n[Extracted text truncated at document extraction limits.]"
+  }
+}

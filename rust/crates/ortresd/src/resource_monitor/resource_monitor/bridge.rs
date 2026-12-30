@@ -3,14 +3,17 @@
 //! (apps/server/src/ortresd/OrtresdResourceMonitor.ts).
 //!
 //! The monitor lives as long as Node holds `internal.resources.run` open, and there is at most
-//! one, so the tree whose processes may be signalled is the one Node named: its own.
+//! one, so the tree whose processes may be signalled is the one Node named: its own. Without Node
+//! it is the tree of ortresd, which [`Resources::run_alone`] samples.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 use futures::future::{BoxFuture, FutureExt as _};
 use futures::stream::{self, BoxStream, StreamExt as _};
 use ortres_protocol::{Failure, Router};
+use ortres_shared::host_process;
 use serde_json::{Map, Value, json};
 use tokio::sync::{broadcast, watch};
 
@@ -29,7 +32,7 @@ use crate::resource_monitor::desktop_host_channel::{
 use crate::resource_monitor::native_monitor_client::NativeMonitorClientError;
 use crate::resource_monitor::native_monitor_client::apply_collection_control as native;
 use crate::resource_monitor::native_monitor_client::decode_monitor_event::ResourceMonitorProcessTableEntry;
-use crate::resource_monitor::resource_monitor_binary;
+use crate::resource_monitor::resource_monitor_binary::{self, ResourceMonitorBinary};
 use crate::resource_monitor::resource_monitor_history::{
     ResourceMonitorHistoryBucket, ResourceMonitorHistoryWithLegacyBuckets,
     ResourceMonitorProcessSummary,
@@ -84,7 +87,7 @@ pub struct FedDesktop {
 }
 
 impl FedDesktop {
-    fn new(health: DesktopHostChannelHealth) -> Self {
+    pub(super) fn new(health: DesktopHostChannelHealth) -> Self {
         Self {
             state: Mutex::new((None, health)),
             changes: broadcast::Sender::new(8),
@@ -151,7 +154,8 @@ pub struct Running {
     pub history: ProcessResourceMonitor,
     sampler: Arc<dyn Sampler>,
     attribution: Arc<ResourceAttribution>,
-    desktop: Arc<FedDesktop>,
+    /// `None` without Node, where ortresd holds the descriptor itself.
+    desktop: Option<Arc<FedDesktop>>,
     stopped: watch::Sender<bool>,
 }
 
@@ -175,21 +179,45 @@ pub struct Resources {
 pub static RESOURCES: LazyLock<Resources> = LazyLock::new(|| Resources::new(Arc::new(sidecar)));
 
 fn sidecar(root_pid: u32, binary_path: &str) -> Arc<dyn Sampler> {
-    let platform = ortres_shared::host_process::platform();
-    let architecture = match std::env::consts::ARCH {
-        "x86_64" => "x64",
-        "aarch64" => "arm64",
-        other => other,
-    };
     // Only the path Node resolved: ortresd's environment does not choose the binary.
     let binary = resource_monitor_binary::make(
         Some(binary_path),
-        platform,
-        architecture,
+        host_process::platform(),
+        host_process::architecture(),
         None,
         &HashMap::new(),
         ".",
     );
+    sampler(root_pid, binary)
+}
+
+/// Without Node. `configured` is the path the desktop app names, and the others are looked for as
+/// Node does, from the folder of ortresd.
+pub fn own_binary(configured: Option<&str>) -> ResourceMonitorBinary {
+    let named = "ORTRES_RESOURCE_MONITOR_PATH";
+    let environment = std::env::var(named).map(|path| (named.to_owned(), path));
+    let libc = match host_process::linux_libc() {
+        host_process::LinuxLibc::Gnu => "gnu",
+        host_process::LinuxLibc::Musl => "musl",
+    };
+    let executable = host_process::executable_path();
+    let folder = Path::new(&executable).parent().unwrap_or(Path::new("."));
+    resource_monitor_binary::make(
+        configured,
+        host_process::platform(),
+        host_process::architecture(),
+        Some(libc),
+        &environment.into_iter().collect(),
+        &folder.to_string_lossy(),
+    )
+}
+
+/// Samples the tree of ortresd.
+pub fn own_sampler(binary: ResourceMonitorBinary) -> Arc<dyn Sampler> {
+    sampler(std::process::id(), binary)
+}
+
+fn sampler(root_pid: u32, binary: ResourceMonitorBinary) -> Arc<dyn Sampler> {
     let cwd = std::env::current_dir()
         .map(|cwd| cwd.to_string_lossy().into_owned())
         .unwrap_or_default();
@@ -202,8 +230,8 @@ fn sidecar(root_pid: u32, binary_path: &str) -> Arc<dyn Sampler> {
     ))
 }
 
-/// Ends the monitor when Node lets go of `run`.
-struct Claim {
+/// Ends the monitor when Node lets go of `run`, or whoever called [`Resources::run_alone`].
+pub struct Claim {
     slot: Arc<Mutex<Slot>>,
 }
 
@@ -236,7 +264,7 @@ fn unavailable(reason: &str) -> Failure {
     Failure::Die(json!(reason))
 }
 
-fn desktop_health(value: &Value) -> DesktopHostChannelHealth {
+pub(super) fn desktop_health(value: &Value) -> DesktopHostChannelHealth {
     let text = |name: &str| value.get(name).and_then(Value::as_str).map(str::to_string);
     DesktopHostChannelHealth {
         status: text("status").unwrap_or_else(|| "unavailable".to_string()),
@@ -297,24 +325,49 @@ impl Resources {
             .as_str()
             .filter(|path| !path.is_empty())
             .ok_or_else(|| unavailable("Expected the resource monitor's path"))?;
-        {
-            let mut slot = lock(&self.slot);
-            if slot.claimed {
-                return Err(unavailable("A resource monitor is already running"));
-            }
-            slot.claimed = true;
-        }
-        let claim = Claim {
-            slot: Arc::clone(&self.slot),
-        };
+        let claim = self.claim()?;
         let sampler = (self.start)(root_pid, binary_path);
         let desktop = Arc::new(FedDesktop::new(desktop_health(&payload["desktopHealth"])));
         let demand = desktop.demand.subscribe();
+        let fed = Some(Arc::clone(&desktop));
+        self.open(root_pid, sampler, desktop, fed).await;
+        Ok((claim, demand))
+    }
+
+    /// Without Node: samples the tree of this process, for as long as the claim is held.
+    pub async fn run_alone(
+        &self,
+        sampler: Arc<dyn Sampler>,
+        desktop: Arc<dyn DesktopReceiver>,
+    ) -> Result<Claim, Failure> {
+        let claim = self.claim()?;
+        self.open(std::process::id(), sampler, desktop, None).await;
+        Ok(claim)
+    }
+
+    fn claim(&self) -> Result<Claim, Failure> {
+        let mut slot = lock(&self.slot);
+        if slot.claimed {
+            return Err(unavailable("A resource monitor is already running"));
+        }
+        slot.claimed = true;
+        Ok(Claim {
+            slot: Arc::clone(&self.slot),
+        })
+    }
+
+    async fn open(
+        &self,
+        root_pid: u32,
+        sampler: Arc<dyn Sampler>,
+        receiver: Arc<dyn DesktopReceiver>,
+        desktop: Option<Arc<FedDesktop>>,
+    ) {
         let attribution = Arc::new(crate::resource_attribution::make());
         let monitor = Arc::new(
             make_for_server(
                 sampler.clone(),
-                desktop.clone(),
+                receiver,
                 attribution.clone(),
                 Arc::new(self.now),
                 i64::from(root_pid),
@@ -331,7 +384,6 @@ impl Resources {
             stopped: watch::Sender::new(false),
         }));
         self.started.send_replace(());
-        Ok((claim, demand))
     }
 
     pub(super) fn run(&self, payload: Value) -> ChunkStream {
@@ -450,9 +502,9 @@ impl Resources {
                     ),
                     None => None,
                 };
-                running
-                    .desktop
-                    .update(snapshot, desktop_health(&payload["health"]));
+                if let Some(desktop) = &running.desktop {
+                    desktop.update(snapshot, desktop_health(&payload["health"]));
+                }
                 Value::Null
             }
             _ => return Err(unavailable("Unknown resource monitor method")),

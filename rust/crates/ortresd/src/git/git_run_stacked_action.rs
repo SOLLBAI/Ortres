@@ -36,6 +36,7 @@ use crate::git_resolve_pull_request::provider_failure;
 use crate::git_stacked_pull_request::{Asker, HeadOf, OpenedPullRequest, PullRequests};
 use crate::git_stacked_push::{Details, Pushed, StackedGit};
 use crate::git_switch_ref_run::create_and_switch_ref_locked;
+use crate::git_without_node::refusals::BUSY;
 use crate::methods::{HandBack, hand_back_because, is_untrimmed, require_scope};
 use crate::project::project_clone_git::environment;
 use crate::server_source_control_provider::SourceControlProviderError;
@@ -46,7 +47,7 @@ use crate::source_control::source_control_services::SourceControlServices;
 use crate::vcs_branch::VcsState;
 use crate::vcs_status::owner::INVALIDATE_STATUS;
 use crate::vcs_write::{
-    LeasedConfigLock, WriteLease, WriteLock, refresh_status_after, share_branch_base,
+    LeasedConfigLock, NotGiven, WriteLease, WriteLock, refresh_status_after, share_branch_base,
 };
 use crate::workspace::workspace_lease::outlive;
 
@@ -270,13 +271,19 @@ async fn run(
     input: ActionInput,
     events: Events,
 ) {
-    let lease = WriteLease::acquire(vcs.node(), &input.cwd, WriteLock::Checkout).await;
-    let Some(lease) = lease else {
-        let _ = events.send(Err(hand_back_because(HandBack::Lease)));
-        return;
+    let lease = match WriteLease::ask(vcs.node(), &input.cwd, WriteLock::Checkout).await {
+        Ok(lease) => lease,
+        Err(why) => {
+            let refusal = without_lease(why, &input.cwd, vcs.node().answers_here());
+            let _ = events.send(Err(refusal));
+            return;
+        }
     };
     let planned = async {
         if input.kind.commits() && !input.is_in_work_tree(&git).await {
+            if vcs.node().answers_here() {
+                return Err(no_work_tree(&input.cwd));
+            }
             return Err(hand_back_because(HandBack::Unsupported));
         }
         if input.kind == Kind::Commit {
@@ -337,6 +344,19 @@ async fn run(
     }
 }
 
+fn without_lease(why: NotGiven, cwd: &str, is_alone: bool) -> Failure {
+    match why {
+        NotGiven::Busy => Failure::Fail(StepError::manager("runStackedAction", cwd, BUSY).error),
+        NotGiven::Refused if is_alone => no_work_tree(cwd),
+        NotGiven::Refused => hand_back_because(HandBack::Lease),
+    }
+}
+
+fn no_work_tree(cwd: &str) -> Failure {
+    let detail = "This folder is not a Git working tree.";
+    Failure::Fail(StepError::manager("runStackedAction", cwd, detail).error)
+}
+
 /// What an action that leaves the checkout works with.
 struct Published {
     pull_requests: PullRequests,
@@ -355,12 +375,21 @@ impl Published {
         cwd: &str,
     ) -> Result<Self, Failure> {
         let unsupported = || hand_back_because(HandBack::Unsupported);
-        services.require_settings()?;
-        crate::node_dispatch::ready(vcs.node()).await?;
+        services.require_settings_for(GIT_RUN_STACKED_ACTION, &json!({ "cwd": cwd }))?;
+        crate::node_dispatch::ready_for_git(vcs.node()).await?;
         let handle = services.providers.resolve_handle(cwd, None).await;
-        let handle = handle.map_err(|_| unsupported())?;
-        // A rescan of the hosts may still name it, and Node answers those.
-        if (handle.context.as_ref()).is_some_and(|context| context.provider.kind == "unknown") {
+        let is_alone = vcs.node().answers_here();
+        let handle = handle.map_err(|error| {
+            if is_alone {
+                provider_failure(error)
+            } else {
+                unsupported()
+            }
+        })?;
+        // A rescan of the hosts may still name it, and Node, if there is one, answers those.
+        if !is_alone
+            && (handle.context.as_ref()).is_some_and(|context| context.provider.kind == "unknown")
+        {
             return Err(unsupported());
         }
         let host = HostGit::new(git.to_owned(), Arc::clone(&services.definitions))
@@ -373,7 +402,13 @@ impl Published {
         git.refresh_upstream().await;
         let details = git.details().await;
         let details = details.filter(|details| details.is_repo);
-        let details = details.ok_or_else(unsupported)?;
+        let details = details.ok_or_else(|| {
+            if is_alone {
+                no_work_tree(cwd)
+            } else {
+                unsupported()
+            }
+        })?;
         let needs_push = match kind {
             Kind::CreatePr => needs_push(&git, &details).await,
             _ => true,
@@ -407,7 +442,7 @@ async fn needs_push(git: &StackedGit, details: &Details) -> bool {
 }
 
 /// `limitContext`.
-fn limited(text: &str, max: usize) -> String {
+pub(crate) fn limited(text: &str, max: usize) -> String {
     if utf16_len(text) <= max {
         return text.to_owned();
     }
@@ -792,10 +827,7 @@ impl Action {
         let name = resolve_auto_feature_branch_name(&existing, &preferred);
         self.progress.still_wanted()?;
         // Not cut off when the caller leaves: a checkout killed midway is a half-written tree.
-        let config = LeasedConfigLock {
-            node: self.vcs.node(),
-            cwd,
-        };
+        let config = LeasedConfigLock::new(self.vcs.node(), cwd);
         let made = create_and_switch_ref_locked(&self.git, cwd, &name, None, &config).await;
         self.vcs.status_caches().forget_refs(cwd);
         made.map_err(|failure| match failure {

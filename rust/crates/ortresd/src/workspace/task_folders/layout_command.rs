@@ -259,7 +259,7 @@ impl TaskFolderService {
             run.start(text).await
         };
         let key = folder.project_root.clone();
-        self.layout_locks.with_lock(key, turn).await
+        super::LAYOUT_LOCKS.with_lock(key, turn).await
     }
 }
 

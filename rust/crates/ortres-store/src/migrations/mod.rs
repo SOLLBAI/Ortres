@@ -9,6 +9,8 @@
 #[cfg(test)]
 mod fixture_001_065;
 #[cfg(test)]
+mod golden_rows_tests;
+#[cfg(test)]
 mod golden_schema_tests;
 mod legacy_thread_pull_request_key;
 mod m001_orchestration_events;
@@ -146,6 +148,7 @@ use ortres_shared::database_migration_log::{
 };
 use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
 
+pub use self::m069_thread_message_search::rebuild_message_search;
 use crate::reconcile_v2_preview_migration::{MigrationRow, reconcile_v2_preview_migration};
 
 /// `migrationEntries`: id and name of every migration; `run_migration_module`
@@ -997,25 +1000,6 @@ mod tests {
         migrate(&conn, None).unwrap();
         record(&conn, NEWER_MIGRATION_ID, "NewerV2Migration");
         assert_eq!(migrate(&conn, None).unwrap(), []);
-    }
-
-    #[test]
-    fn registers_every_migration_file() {
-        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../apps/server/src/persistence/Migrations");
-        let mut files: Vec<(i64, String)> = std::fs::read_dir(directory)
-            .unwrap()
-            .filter_map(|entry| {
-                let name = entry.unwrap().file_name().into_string().unwrap();
-                let (id, name) = name.strip_suffix(".ts")?.split_once('_')?;
-                let word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
-                name.bytes()
-                    .all(word)
-                    .then(|| Some((id.parse().ok()?, name.to_owned())))?
-            })
-            .collect();
-        files.sort();
-        assert_eq!(files, manifest(|_| true));
     }
 
     #[test]

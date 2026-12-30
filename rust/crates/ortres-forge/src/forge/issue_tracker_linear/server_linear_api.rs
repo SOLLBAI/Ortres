@@ -12,6 +12,9 @@ use serde_json::{Value, json};
 
 use crate::forge::issue_tracker_linear::shared_issue_url::LINEAR_KIND;
 use crate::forge::source_control_core::server_issue_tracker_host::IssueTrackerHost;
+use crate::forge::source_control_github::server_git_hub_rest::{
+    HttpRequest, direct_http_client, fetch_http_client, read_limited_text,
+};
 use crate::server_issue_tracker::{
     BoxFuture, IssueTrackerError, IssueTrackerErrorReason, IssueTrackerKind,
 };
@@ -24,6 +27,9 @@ pub use crate::forge::issue_tracker_linear::server_linear_issue_tracker::{
 
 pub const KIND: &str = LINEAR_KIND;
 pub const DEFAULT_API_URL: &str = "https://api.linear.app/graphql";
+
+/// The error of an answer over the limit.
+const TOO_LARGE: &str = "Linear sent a response too large to read.";
 
 /// `IssueFilter`, sent as is. The generated schema type is not ported.
 pub type IssueFilter = Value;
@@ -701,7 +707,10 @@ fn to_tracker_error(
         GraphQLClientErrorReason::TransportError { cause, .. } => match status {
             None => IssueTrackerError {
                 cause: cause.clone(),
-                ..failed("Linear could not be reached.")
+                ..failed(match cause.as_deref() {
+                    Some(TOO_LARGE) => TOO_LARGE,
+                    _ => "Linear could not be reached.",
+                })
             },
             Some(status) => failed(&format!(
                 "Linear returned HTTP {status} with an unexpected body."
@@ -787,32 +796,29 @@ pub fn reqwest_http() -> LinearHttp {
 }
 
 async fn send(request: LinearHttpRequest) -> Result<LinearHttpResponse, String> {
-    let response = ortres_provider::outbound_client::client()
-        .post(&request.url)
-        .header("authorization", request.authorization)
-        .header(
-            "accept",
-            "application/graphql-response+json, application/json",
-        )
-        .json(&request.body)
-        .send()
-        .await
-        .map_err(|error| error.to_string())?;
-    let status = response.status().as_u16();
-    let headers = response
-        .headers()
-        .iter()
-        .map(|(name, value)| {
-            (
-                name.as_str().to_string(),
-                value.to_str().unwrap_or("").to_string(),
-            )
-        })
-        .collect();
-    let body = response.text().await.map_err(|error| error.to_string())?;
+    let accept = "application/graphql-response+json, application/json";
+    let headers = [
+        ("authorization", request.authorization),
+        ("accept", accept.to_string()),
+        ("content-type", "application/json".to_string()),
+    ];
+    let request = HttpRequest {
+        method: reqwest::Method::POST,
+        url: request.url,
+        headers: headers
+            .map(|(name, value)| (name.to_string(), value))
+            .to_vec(),
+        body: Some(request.body.to_string().into_bytes()),
+    };
+    let response = fetch_http_client(direct_http_client())(request).await?;
+    let (body, truncated) = read_limited_text(response.body).await?;
+    // The status of a refusal says more than the size of its page.
+    if truncated && (200..300).contains(&response.status) {
+        return Err(TOO_LARGE.to_string());
+    }
     Ok(LinearHttpResponse {
-        status,
-        headers,
+        status: response.status,
+        headers: response.headers,
         body,
     })
 }
@@ -1287,6 +1293,8 @@ mod tests {
 
     use super::*;
     use crate::forge::source_control_core::server_issue_tracker_host::IssueTrackerHostCredentials;
+    use crate::forge::source_control_github::server_git_hub_rest::DEFAULT_MAX_RESPONSE_BYTES;
+    use crate::test_web::{reply, serve};
 
     type Seen = Arc<Mutex<Vec<LinearHttpRequest>>>;
 
@@ -1336,6 +1344,67 @@ mod tests {
         let error = none.viewer(None).await.unwrap_err();
         assert_eq!(error.detail, "Linear is not connected on this server.");
         assert_eq!(error.reason, IssueTrackerErrorReason::Unauthenticated);
+    }
+
+    /// The service over its real client, for an `api_url` of the test's own.
+    fn live(api_url: String) -> LinearApiLive {
+        let host = IssueTrackerHost {
+            credentials: IssueTrackerHostCredentials::new(|_| async {
+                Ok(Some("lin_key".to_string()))
+            }),
+        };
+        LinearApiLive::new(LinearApiConfig { api_url }, host, reqwest_http())
+    }
+
+    const APPLIED: &str = r#"{"data":{"reactionDelete":{"success":true}}}"#;
+    const JSON: &[(&str, &str)] = &[("content-type", "application/json")];
+
+    #[tokio::test]
+    async fn the_key_stays_on_its_origin_when_an_answer_redirects() {
+        let other = serve(|_| reply(200, JSON, APPLIED)).await;
+        let elsewhere = format!("{}/stolen", other.origin);
+        let linear = serve(move |request| match request.path.as_str() {
+            "/graphql" => reply(307, &[("location", "/moved")], ""),
+            "/away" => reply(307, &[("location", elsewhere.as_str())], ""),
+            _ => reply(200, JSON, APPLIED),
+        })
+        .await;
+
+        let api = live(format!("{}/graphql", linear.origin));
+        api.delete_reaction("r".to_string()).await.unwrap();
+        let sent = linear.requests();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[1].path, "/moved");
+        assert_eq!(sent[1].headers["authorization"], "lin_key");
+        assert_eq!(sent[1].headers["content-type"], "application/json");
+        assert_eq!(sent[1].body, sent[0].body);
+
+        let api = live(format!("{}/away", linear.origin));
+        api.delete_reaction("r".to_string()).await.unwrap();
+        let sent = other.requests();
+        assert_eq!(sent.len(), 1);
+        assert!(!sent[0].headers.contains_key("authorization"));
+        assert!(!sent[0].headers.contains_key("referer"));
+    }
+
+    #[tokio::test]
+    async fn an_answer_over_the_limit_is_refused_as_too_large() {
+        let linear = serve(|request| {
+            let status = if request.path == "/refused" { 401 } else { 200 };
+            reply(status, JSON, &"x".repeat(DEFAULT_MAX_RESPONSE_BYTES + 1))
+        })
+        .await;
+        let read = async |path: &str| {
+            live(format!("{}{path}", linear.origin))
+                .delete_reaction("r".to_string())
+                .await
+                .unwrap_err()
+        };
+        let error = read("/graphql").await;
+        assert_eq!(error.detail, "Linear sent a response too large to read.");
+        assert_eq!(error.reason, IssueTrackerErrorReason::Failed);
+        let error = read("/refused").await;
+        assert_eq!(error.detail, "Linear rejected the API key.");
     }
 
     #[tokio::test]

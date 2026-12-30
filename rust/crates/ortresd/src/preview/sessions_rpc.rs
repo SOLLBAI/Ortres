@@ -2,8 +2,10 @@
 //! `subscribePreviewEvents`), and `internal.preview.*`, with which Node's `PreviewManager` reaches
 //! them (apps/server/src/ortresd/OrtresdPreviews.ts).
 //!
-//! ortresd alone holds the sessions. The browser that draws the server's tabs still runs in Node:
-//! it follows the events, reports its pages' status here, and unloads a page before its session goes.
+//! `preview.reportProfiles` and `preview.clearProfile` are in `profiles_rpc`.
+//!
+//! ortresd alone holds the sessions. Beside Node, the browser that draws the server's tabs runs
+//! there: it follows the events, reports its pages' status here, and unloads a page before its session goes.
 
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -11,6 +13,7 @@ use std::time::Duration;
 use futures::{FutureExt as _, StreamExt as _, stream};
 use ortres_protocol::server::ChunkStream;
 use ortres_protocol::{Failure, Router};
+use ortres_shared::js_text::js_trim;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -20,7 +23,9 @@ use super::manager::{
     PreviewFileDownload, PreviewListInput, PreviewManager, PreviewNavStatus, PreviewOpenInput,
     PreviewReportStatusInput, PreviewResizeInput, PreviewSessionSnapshot, PreviewViewportSetting,
 };
-use crate::methods::{HandBack, hand_back_because, is_untrimmed, require_scope};
+use super::profiles_rpc;
+use crate::mcp::preview_automation_broker;
+use crate::methods::{HandBack, hand_back_because, require_scope};
 use crate::node_calls::NodeCalls;
 
 const CLIENT: &str = "preview.";
@@ -61,13 +66,13 @@ const URL_MAX_LENGTH: usize = 2_048;
 const TAB_ID_MAX_LENGTH: usize = 128;
 const TITLE_MAX_LENGTH: usize = 512;
 const PROFILE_ID_MAX_LENGTH: usize = 64;
-const VIEWPORT_DIMENSION: std::ops::RangeInclusive<i64> = 240..=3840;
-const VIEWPORT_MAX_AREA: i64 = 3840 * 2160;
+pub const VIEWPORT_DIMENSION: std::ops::RangeInclusive<i64> = 240..=3840;
+pub const VIEWPORT_MAX_AREA: i64 = 3840 * 2160;
 const ZOOM_LEVELS: [f64; 17] = [
     0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0,
 ];
-/// `StoredPreviewViewportPresetId`.
-const VIEWPORT_PRESET_IDS: [&str; 25] = [
+/// `PreviewViewportPresetId`.
+pub const VIEWPORT_PRESET_IDS: [&str; 17] = [
     "iphone-se",
     "iphone-xr",
     "iphone-12-pro",
@@ -85,6 +90,9 @@ const VIEWPORT_PRESET_IDS: [&str; 25] = [
     "samsung-galaxy-a51-71",
     "nest-hub",
     "nest-hub-max",
+];
+/// What `StoredPreviewViewportPresetId` has besides.
+const LEGACY_VIEWPORT_PRESET_IDS: [&str; 8] = [
     "desktop-1920x1080",
     "desktop-1440x900",
     "laptop-1366x768",
@@ -114,9 +122,13 @@ pub fn start(node: &Arc<NodeCalls>) {
     });
 }
 
+/// The sessions, once this process holds them.
+pub fn manager() -> Option<PreviewManager> {
+    SESSIONS.get().map(|sessions| sessions.manager.clone())
+}
+
 fn sessions() -> Result<PreviewManager, Failure> {
-    let sessions = SESSIONS.get().map(|sessions| sessions.manager.clone());
-    sessions.ok_or_else(|| hand_back_because(HandBack::Gate))
+    manager().ok_or_else(|| hand_back_because(HandBack::Gate))
 }
 
 fn ask_node_before_close(manager: &PreviewManager, node: Arc<NodeCalls>) -> BeforeCloseGuard {
@@ -162,10 +174,10 @@ enum Call {
     List(PreviewListInput),
 }
 
-/// A `TrimmedNonEmptyString` that is trimmed already.
+/// A `TrimmedNonEmptyString`.
 fn text(value: &Value, max_length: usize) -> Option<String> {
-    let text = value.as_str()?;
-    let kept = !text.is_empty() && is_untrimmed(text) && text.encode_utf16().count() <= max_length;
+    let text = js_trim(value.as_str()?);
+    let kept = !text.is_empty() && text.encode_utf16().count() <= max_length;
     kept.then(|| text.to_owned())
 }
 
@@ -220,13 +232,13 @@ fn viewport(value: &Value) -> Option<PreviewViewportSetting> {
         "freeform" => Some(PreviewViewportSetting::Freeform { width, height }),
         "preset" => {
             let preset_id = value.get("presetId")?.as_str()?;
-            VIEWPORT_PRESET_IDS
-                .contains(&preset_id)
-                .then(|| PreviewViewportSetting::Preset {
-                    width,
-                    height,
-                    preset_id: preset_id.to_owned(),
-                })
+            let known = VIEWPORT_PRESET_IDS.contains(&preset_id)
+                || LEGACY_VIEWPORT_PRESET_IDS.contains(&preset_id);
+            known.then(|| PreviewViewportSetting::Preset {
+                width,
+                height,
+                preset_id: preset_id.to_owned(),
+            })
         }
         _ => None,
     }
@@ -300,7 +312,7 @@ fn report_status_input(payload: &Value, by_node: bool) -> Option<PreviewReportSt
     })
 }
 
-/// `None` for a method or an input that Node has to refuse or rewrite.
+/// `None` for a method or an input that Node has to refuse.
 fn read(tag: &str, payload: &Value) -> Option<Call> {
     let (method, by_node) = match tag.strip_prefix(NODE) {
         Some(method) => (method, true),
@@ -352,13 +364,18 @@ fn read(tag: &str, payload: &Value) -> Option<Call> {
 
 /// Whether ortresd answers this client method.
 pub fn handles(tag: &str) -> bool {
-    tag == SUBSCRIBE_EVENTS || CLIENT_UNARY.iter().any(|(method, _)| *method == tag)
+    tag == SUBSCRIBE_EVENTS
+        || profiles_rpc::handles(tag)
+        || CLIENT_UNARY.iter().any(|(method, _)| *method == tag)
 }
 
 /// Node answers what this refuses, and reaches the same sessions for it.
 pub fn is_valid_input(tag: &str, payload: &Value) -> bool {
     if tag == SUBSCRIBE_EVENTS {
         return payload.is_object();
+    }
+    if profiles_rpc::handles(tag) {
+        return profiles_rpc::is_valid_input(tag, payload);
     }
     handles(tag) && read(tag, payload).is_some()
 }
@@ -452,8 +469,9 @@ fn client_routes_with(
 }
 
 /// The methods of one client connection, for a session with `scopes`.
-pub fn client_routes(router: Router, scopes: &Arc<Vec<String>>) -> Router {
-    client_routes_with(router, scopes, sessions)
+pub fn client_routes(router: Router, scopes: &Arc<Vec<String>>, node: &Arc<NodeCalls>) -> Router {
+    let router = client_routes_with(router, scopes, sessions);
+    profiles_rpc::client_routes(router, scopes, Arc::clone(node))
 }
 
 fn node_routes_with(
@@ -479,9 +497,10 @@ fn node_routes_with(
     })
 }
 
-/// The internal methods of Node's `PreviewManager`.
+/// The internal methods of Node's `PreviewManager` and of what is built on it.
 pub fn node_routes(router: Router) -> Router {
-    node_routes_with(router, sessions)
+    let router = profiles_rpc::node_routes(node_routes_with(router, sessions));
+    preview_automation_broker::rpc::node_routes(router)
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 import type { EnvironmentId, ServerProvider } from "@ortres/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 // The scroll test needs real layout (min-h-0, overflow) from the app styles.
 import "~/index.css";
@@ -75,7 +75,7 @@ it("hints without a tag and inserts a command for the tagged agent", async () =>
   );
   await userEvent.keyboard("{Enter}");
 
-  expect(onSendMessage).toHaveBeenCalledWith("@Backend /compact");
+  expect(onSendMessage).toHaveBeenCalledWith("@Backend /compact", backend.id);
 });
 
 it("refuses a second tagged agent with a visible reason", async () => {
@@ -825,14 +825,34 @@ it("does not send while an IME is composing", async () => {
     </div>,
   );
   const composer = screen.getByRole("textbox").element() as HTMLTextAreaElement;
-  await userEvent.type(composer, "xin chao");
-  composer.dispatchEvent(
-    new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }),
-  );
+  await userEvent.type(composer, "xin ");
+
+  // The browser's own composition, as a Vietnamese input method drives it.
+  const session = cdp() as unknown as {
+    send: (method: string, params: object) => Promise<unknown>;
+  };
+  const enters: boolean[] = [];
+  composer.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") enters.push(event.isComposing);
+  });
+  await session.send("Input.imeSetComposition", {
+    text: "chao",
+    selectionStart: 4,
+    selectionEnd: 4,
+  });
+  // The input method takes this Enter itself, so it comes with no text and key code 229.
+  const enter = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 229 };
+  await session.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...enter });
+  await session.send("Input.dispatchKeyEvent", { type: "keyUp", ...enter });
+  expect(enters).toEqual([true]);
   expect(onSendMessage).not.toHaveBeenCalled();
 
-  composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-  await vi.waitFor(() => expect(onSendMessage).toHaveBeenCalledWith("xin chao"));
+  await session.send("Input.insertText", { text: "chào" });
+  await expect.element(composer).toHaveValue("xin chào");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(onSendMessage).toHaveBeenCalledExactlyOnceWith("xin chào", undefined),
+  );
 });
 
 it("keeps line breaks in a user bubble", async () => {

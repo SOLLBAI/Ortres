@@ -92,7 +92,19 @@ pub fn make_cursor_credential_store(
     instance_id: &str,
     legacy_file: Option<&str>,
 ) -> CursorCredentialStore {
-    let credentials = (host.credentials)("cursor", instance_id);
+    cursor_credential_store_over(
+        (host.credentials)("cursor", instance_id),
+        instance_id,
+        legacy_file,
+    )
+}
+
+/// [`make_cursor_credential_store`] over the host's credentials for `cursor` and this instance.
+pub fn cursor_credential_store_over(
+    credentials: ProviderCredentials,
+    instance_id: &str,
+    legacy_file: Option<&str>,
+) -> CursorCredentialStore {
     if let Some(legacy_file) = legacy_file {
         let migration = (|| -> Result<(), String> {
             let Ok(legacy) = fs::read_to_string(legacy_file) else {
@@ -123,8 +135,12 @@ pub fn make_cursor_credential_store(
 
 pub fn read_stored_cursor_api_key(host: &ProviderHost, instance_id: &str) -> Option<String> {
     let credentials = (host.credentials)("cursor", instance_id);
-    let stored = (credentials.get)().ok().flatten()?;
-    let decoded = decode_credentials(&String::from_utf8_lossy(&stored)).ok()?;
+    unexpired_api_key(&(credentials.get)().ok().flatten()?)
+}
+
+/// The key of a stored sign-in, unless it has expired.
+pub fn unexpired_api_key(stored: &[u8]) -> Option<String> {
+    let decoded = decode_credentials(&String::from_utf8_lossy(stored)).ok()?;
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis() as f64)

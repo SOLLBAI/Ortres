@@ -59,14 +59,24 @@ impl ProjectClones {
     ) -> Option<Option<super::project_clone_tracker::ProjectCloneSnapshot>> {
         match self.settled.get() {
             None => Some(None),
-            Some(None) => None,
+            Some(None) => ortres_fs::collation::alone().then_some(None),
             Some(Some(clones)) => Some(clones.clones.get(project_id)),
         }
+    }
+
+    /// The source control of this process, `None` when Node has it.
+    pub fn source_control(&self) -> Option<Arc<SourceControlState>> {
+        self.settled.get()?.clone()
     }
 
     /// Whether a deleted project's clone can be stopped here.
     pub fn are_here(&self) -> bool {
         !matches!(self.settled.get(), Some(None))
+    }
+
+    /// Without Node nobody else has clones, so there is none to stop when there are none here.
+    pub fn may_delete(&self, is_alone: bool) -> bool {
+        is_alone || self.are_here()
     }
 
     /// Ends the clone of a deleted project and removes what it wrote. Ask [`Self::are_here`] first.

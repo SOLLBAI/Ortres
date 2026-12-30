@@ -1,7 +1,7 @@
 //! `server.importAcpRegistrySession` while ortresd runs the threads: `importSession` of
 //! `apps/server/src/provider/AcpRegistrySessions.ts` over the running threads. Node keeps the
 //! instances and the permit that holds a deletion off, so without the permit the request goes on
-//! to Node.
+//! to Node, where there is one.
 
 use std::sync::Arc;
 
@@ -15,7 +15,9 @@ use serde_json::{Value, json};
 use super::node_instances::KnownInstances;
 use super::run::{self, RunningThreads};
 use crate::acp_registry_catalog::NodeLease;
-use crate::acp_registry_management::{DELETE_TAGS, failure, read_session_id, to_its_end, trimmed};
+use crate::acp_registry_management::{
+    DELETE_TAGS, failure, no_turn, read_session_id, to_its_end, trimmed,
+};
 use crate::methods::{HandBack, hand_back_because, require_scope};
 use crate::node_calls::NodeCalls;
 use crate::owned_tables::now_millis;
@@ -28,6 +30,7 @@ use crate::provider::acp_registry_sessions::{
 };
 use crate::provider::provider_auth_rpc::read_instance;
 use crate::rpc_scopes::required_scope;
+use crate::without_node::acp_registry_answers::status_once_checked;
 
 pub const IMPORT: &str = "server.importAcpRegistrySession";
 
@@ -90,6 +93,49 @@ impl SessionInstances for KnownInstances {
     }
 }
 
+/// `known` with the status of one instance as its last probe left it, which the threads may not
+/// have been told yet.
+struct Checked {
+    known: Arc<dyn SessionInstances>,
+    instance_id: String,
+    status: Value,
+}
+
+impl SessionInstances for Checked {
+    fn get_instance(&self, instance_id: &str) -> Option<SessionInstance> {
+        let mut instance = self.known.get_instance(instance_id)?;
+        if instance_id == self.instance_id {
+            instance.snapshot = self.status.clone();
+        }
+        Some(instance)
+    }
+
+    fn get_providers(&self) -> Vec<Value> {
+        let mut providers = self.known.get_providers();
+        for provider in &mut providers {
+            if provider["instanceId"] == self.instance_id && provider["nativeSessions"].is_null() {
+                *provider = self.status.clone();
+            }
+        }
+        providers
+    }
+}
+
+/// Waits for a probe of the agent that runs, where the providers are here.
+async fn once_checked(
+    mut sessions: AcpRegistrySessions,
+    instance_id: &str,
+) -> Result<AcpRegistrySessions, Failure> {
+    if let Some(status) = status_once_checked(instance_id).await {
+        sessions.instances = Arc::new(Checked {
+            known: sessions.instances,
+            instance_id: instance_id.to_owned(),
+            status: status.map_err(Failure::Fail)?,
+        });
+    }
+    Ok(sessions)
+}
+
 impl SessionLaunches for RunningThreads {
     fn launch<'a>(&'a self, input: &'a Value) -> BoxFuture<'a, Result<(), WriteCause>> {
         async move {
@@ -128,7 +174,7 @@ async fn import(
 ) -> Result<Value, Failure> {
     let lease = NodeLease::acquire(&node, &DELETE_TAGS, json!({}))
         .await
-        .ok_or_else(|| hand_back_because(HandBack::Lease))?;
+        .ok_or_else(|| no_turn(&node, "session_import_failed"))?;
     let imported = sessions.import_session(input).await;
     lease.release().await;
     let imported = imported.map_err(|error| failure(&error))?;
@@ -145,7 +191,11 @@ pub fn routes(router: Router, scopes: &Arc<Vec<String>>, node: &Arc<NodeCalls>) 
             let input = read(&payload).ok_or_else(gate)?;
             let threads = run::running().map_err(|_| gate())?;
             // A client that leaves must not cut off a thread between its launch and its history.
-            to_its_end(import(sessions(&threads), node, input)).await
+            to_its_end(async move {
+                let sessions = once_checked(sessions(&threads), &input.instance_id).await?;
+                import(sessions, node, input).await
+            })
+            .await
         }
         .boxed()
     })

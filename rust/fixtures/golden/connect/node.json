@@ -1,0 +1,2137 @@
+{
+  "now": 1800000000123,
+  "environmentId": "test-environment",
+  "environmentKeyByte": 7,
+  "descriptor": {
+    "environmentId": "test-environment",
+    "label": "Golden",
+    "platform": {
+      "os": "linux",
+      "arch": "x64"
+    },
+    "serverVersion": "0.0.0-test",
+    "capabilities": {
+      "repositoryIdentity": false
+    }
+  },
+  "steps": [
+    {
+      "name": "health.no-public-key",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS0xIiwiaWF0IjoxODAwMDAwMDAwLCJleHAiOjE4MDAwMDAwNjAsImVudmlyb25tZW50SWQiOiJ0ZXN0LWVudmlyb25tZW50Iiwibm9uY2UiOiJub25jZS0xIiwic2NvcGUiOlsiZW52aXJvbm1lbnQ6c3RhdHVzIl19.yAh9zt_ZBeOAJ6r3LbXPPC0IBmm82DuC_Ueug-Q3epXN8IcfYRA_MSpM0nBCVp5xP0M58kJxYZlkMNUSWkaKBw\"}",
+      "status": 500,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpInternalServerError\",\"message\":\"Cloud mint public key is not installed for this environment.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.no-issuer",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS0yIiwiaWF0IjoxODAwMDAwMDAwLCJleHAiOjE4MDAwMDAwNjAsImVudmlyb25tZW50SWQiOiJ0ZXN0LWVudmlyb25tZW50Iiwibm9uY2UiOiJub25jZS0yIiwic2NvcGUiOlsiZW52aXJvbm1lbnQ6c3RhdHVzIl19.BGh_x74PMmEzinoBoQq1Q6GOPGcJWQH2g-QMkDlZ_ZDtfcUvpON83NQseGkGjQ7L_rYg37RGlvAIXx4L__pXDA\"}",
+      "secrets": {
+        "cloud-mint-ed25519-public-key": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\n-----END PUBLIC KEY-----\n",
+        "cloud-relay-url": null,
+        "cloud-relay-issuer": null,
+        "cloud-linked-user-id": "cloud-user-1",
+        "cloud-relay-environment-credential": "test-credential-1"
+      },
+      "status": 500,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpInternalServerError\",\"message\":\"Cloud relay issuer is not installed for this environment.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.no-account",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS0zIiwiaWF0IjoxODAwMDAwMDAwLCJleHAiOjE4MDAwMDAwNjAsImVudmlyb25tZW50SWQiOiJ0ZXN0LWVudmlyb25tZW50Iiwibm9uY2UiOiJub25jZS0zIiwic2NvcGUiOlsiZW52aXJvbm1lbnQ6c3RhdHVzIl19.5caJxkX-Xzsc4kPWKuxHEhpOQePU14OQLr2gwTKWENggUDe3Z3gYulJgHf21sYFmZTsV7Z3_DW8eK8Ldqtl2Cg\"}",
+      "secrets": {
+        "cloud-mint-ed25519-public-key": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\n-----END PUBLIC KEY-----\n",
+        "cloud-relay-url": "https://relay.example.test",
+        "cloud-relay-issuer": " https://issuer.example.test// ",
+        "cloud-linked-user-id": null,
+        "cloud-relay-environment-credential": "test-credential-1"
+      },
+      "status": 500,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpInternalServerError\",\"message\":\"Cloud linked user is not installed for this environment.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "mint.no-account",
+      "path": "/api/t3-connect/mint-credential",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLW1pbnQrand0In0.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS00IiwiaWF0IjoxODAwMDAwMDAwLCJleHAiOjE4MDAwMDAwNjAsImVudmlyb25tZW50SWQiOiJ0ZXN0LWVudmlyb25tZW50Iiwibm9uY2UiOiJub25jZS00IiwiY2xpZW50UHJvb2ZLZXlUaHVtYnByaW50IjoiY2xpZW50LWtleSIsImNuZiI6eyJqa3QiOiJjbGllbnQta2V5In0sInNjb3BlIjpbImVudmlyb25tZW50OmNvbm5lY3QiXX0.mu9yn26y3ikq9OzHwwEBtAQGjy0hAjABuRqWmOwhqdkpIKOqS_pUokwJPawU-bpDf9x2SMspev0dnlnpHlHRCw\"}",
+      "status": 500,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpInternalServerError\",\"message\":\"Cloud linked user is not installed for this environment.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS01IiwiaWF0IjoxODAwMDAwMDAwLCJleHAiOjE4MDAwMDAwNjAsImVudmlyb25tZW50SWQiOiJ0ZXN0LWVudmlyb25tZW50Iiwibm9uY2UiOiJub25jZS01Iiwic2NvcGUiOlsiZW52aXJvbm1lbnQ6c3RhdHVzIl19.XsPmUzq-jEouiuAz34YRTXz_qS2J4Fph-mnwvNpy9D33ctEvLELJlDQlVsiPFnBSPQsQHQKJaNR8VJd3imsZBw\"}",
+      "secrets": {
+        "cloud-mint-ed25519-public-key": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\n-----END PUBLIC KEY-----\n",
+        "cloud-relay-url": "https://relay.example.test",
+        "cloud-relay-issuer": " https://issuer.example.test// ",
+        "cloud-linked-user-id": "cloud-user-1",
+        "cloud-relay-environment-credential": "test-credential-1"
+      },
+      "status": 200,
+      "noStore": true,
+      "answer": "{\"environmentId\":\"test-environment\",\"status\":\"online\",\"descriptor\":{\"environmentId\":\"test-environment\",\"label\":\"Golden\",\"platform\":{\"os\":\"linux\",\"arch\":\"x64\"},\"serverVersion\":\"0.0.0-test\",\"capabilities\":{\"repositoryIdentity\":false}},\"checkedAt\":\"2027-01-15T08:00:00.123Z\",\"proof\":\"{{proof}}\"}",
+      "proof": "{\"header\":{\"alg\":\"EdDSA\",\"typ\":\"t3-env-health+jwt\"},\"payload\":{\"iss\":\"t3-env:test-environment\",\"aud\":\"https://issuer.example.test\",\"sub\":\"test-environment\",\"jti\":\"{{jti}}\",\"iat\":1800000000,\"exp\":1800000300,\"environmentId\":\"test-environment\",\"requestNonce\":\"nonce-5\",\"status\":\"online\",\"descriptor\":{\"environmentId\":\"test-environment\",\"label\":\"Golden\",\"platform\":{\"os\":\"linux\",\"arch\":\"x64\"},\"serverVersion\":\"0.0.0-test\",\"capabilities\":{\"repositoryIdentity\":false}},\"checkedAt\":\"2027-01-15T08:00:00.123Z\"}}",
+      "wrote": {
+        "cloud-health-jti-c5e97c781e14aa1203ad851cd4ddd675fd9c74648d6cb0d422ba0ee18688e114": "2027-01-15T08:00:00.123Z",
+        "cloud-health-nonce-b629ed66c7f4554af962a27a29db699435b178f8d548ffbf0719d103b5f00de4": "2027-01-15T08:00:00.123Z"
+      }
+    },
+    {
+      "name": "mint",
+      "path": "/api/t3-connect/mint-credential",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLW1pbnQrand0In0.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS02IiwiaWF0IjoxODAwMDAwMDAwLCJleHAiOjE4MDAwMDAwNjAsImVudmlyb25tZW50SWQiOiJ0ZXN0LWVudmlyb25tZW50Iiwibm9uY2UiOiJub25jZS02IiwiY2xpZW50UHJvb2ZLZXlUaHVtYnByaW50IjoiY2xpZW50LWtleSIsImNuZiI6eyJqa3QiOiJjbGllbnQta2V5In0sInNjb3BlIjpbImVudmlyb25tZW50OmNvbm5lY3QiXX0.dWyJrbW1K40yGrF2Vyl-jHfL8OIpDeQMzCeVZCqXELHVOthB8pDDU9NQ6WeS-AI51PyHp3oDFccKbFr66_OmCg\"}",
+      "status": 200,
+      "noStore": true,
+      "answer": "{\"credential\":\"{{credential}}\",\"expiresAt\":\"2027-01-15T08:02:00.123Z\",\"proof\":\"{{proof}}\"}",
+      "proof": "{\"header\":{\"alg\":\"EdDSA\",\"typ\":\"t3-env-mint+jwt\"},\"payload\":{\"iss\":\"t3-env:test-environment\",\"aud\":\"https://issuer.example.test\",\"sub\":\"test-environment\",\"jti\":\"{{jti}}\",\"iat\":1800000000,\"exp\":1800000120,\"environmentId\":\"test-environment\",\"clientProofKeyThumbprint\":\"client-key\",\"requestNonce\":\"nonce-6\",\"credential\":\"{{credential}}\"}}",
+      "wrote": {
+        "cloud-mint-jti-501beca9d4694a9765d9ae94386dd26b154f2db1bbb2b4b7c74c54668fcb4883": "2027-01-15T08:00:00.123Z",
+        "cloud-mint-nonce-2ac454ac1af404aa310306e026cce345a64e7bf41bba102a83ced32845073b01": "2027-01-15T08:00:00.123Z"
+      }
+    },
+    {
+      "name": "health.issuer-is-relay-url",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL3JlbGF5LmV4YW1wbGUudGVzdCIsImF1ZCI6InQzLWVudjp0ZXN0LWVudmlyb25tZW50Iiwic3ViIjoiY2xvdWQtdXNlci0xIiwianRpIjoiLi4vanRpLTciLCJpYXQiOjE4MDAwMDAwMDAsImV4cCI6MTgwMDAwMDA2MCwiZW52aXJvbm1lbnRJZCI6InRlc3QtZW52aXJvbm1lbnQiLCJub25jZSI6Im5vbmNlLTciLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0.QftlFoPAGjmeKzmuMy-UF40ktroBq1xkaFhoj6Uiy0BdgaJGUa5b3iF4Ulb_EbIa74NxU6hm1WxYQfqpInAECw\"}",
+      "secrets": {
+        "cloud-relay-issuer": null
+      },
+      "status": 200,
+      "noStore": true,
+      "answer": "{\"environmentId\":\"test-environment\",\"status\":\"online\",\"descriptor\":{\"environmentId\":\"test-environment\",\"label\":\"Golden\",\"platform\":{\"os\":\"linux\",\"arch\":\"x64\"},\"serverVersion\":\"0.0.0-test\",\"capabilities\":{\"repositoryIdentity\":false}},\"checkedAt\":\"2027-01-15T08:00:00.123Z\",\"proof\":\"{{proof}}\"}",
+      "proof": "{\"header\":{\"alg\":\"EdDSA\",\"typ\":\"t3-env-health+jwt\"},\"payload\":{\"iss\":\"t3-env:test-environment\",\"aud\":\"https://relay.example.test\",\"sub\":\"test-environment\",\"jti\":\"{{jti}}\",\"iat\":1800000000,\"exp\":1800000300,\"environmentId\":\"test-environment\",\"requestNonce\":\"nonce-7\",\"status\":\"online\",\"descriptor\":{\"environmentId\":\"test-environment\",\"label\":\"Golden\",\"platform\":{\"os\":\"linux\",\"arch\":\"x64\"},\"serverVersion\":\"0.0.0-test\",\"capabilities\":{\"repositoryIdentity\":false}},\"checkedAt\":\"2027-01-15T08:00:00.123Z\"}}",
+      "wrote": {
+        "cloud-health-jti-925f5e4eb0025583b4a8aa70e774e617360b16ef5b92256f13543cdcfd9a60df": "2027-01-15T08:00:00.123Z",
+        "cloud-health-nonce-6d6005643d2792470fd8639db0e7a76984d52fe67ab0d8ae15205794fb4865f0": "2027-01-15T08:00:00.123Z"
+      }
+    },
+    {
+      "name": "health.unreadable-key",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS04IiwiaWF0IjoxODAwMDAwMDAwLCJleHAiOjE4MDAwMDAwNjAsImVudmlyb25tZW50SWQiOiJ0ZXN0LWVudmlyb25tZW50Iiwibm9uY2UiOiJub25jZS04Iiwic2NvcGUiOlsiZW52aXJvbm1lbnQ6c3RhdHVzIl19.om2tTzvsnEOfFSUTPpxOFKcakCr7xwyOSz-Pyt-qyBid4HQyJ9Cif61AUvUyY4DfCa5JslKlAT-IYQruWUF5CA\"}",
+      "secrets": {
+        "cloud-mint-ed25519-public-key": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\n-----END PUBLIC KEY-----\n",
+        "cloud-relay-url": "https://relay.example.test",
+        "cloud-relay-issuer": " https://issuer.example.test// ",
+        "cloud-linked-user-id": "cloud-user-1",
+        "cloud-relay-environment-credential": "test-credential-1"
+      },
+      "unreadable": ["cloud-mint-ed25519-public-key"],
+      "status": 500,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpInternalServerError\",\"message\":\"Could not answer cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "mint.unreadable-issuer",
+      "path": "/api/t3-connect/mint-credential",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLW1pbnQrand0In0.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS05IiwiaWF0IjoxODAwMDAwMDAwLCJleHAiOjE4MDAwMDAwNjAsImVudmlyb25tZW50SWQiOiJ0ZXN0LWVudmlyb25tZW50Iiwibm9uY2UiOiJub25jZS05IiwiY2xpZW50UHJvb2ZLZXlUaHVtYnByaW50IjoiY2xpZW50LWtleSIsImNuZiI6eyJqa3QiOiJjbGllbnQta2V5In0sInNjb3BlIjpbImVudmlyb25tZW50OmNvbm5lY3QiXX0.eCM7aOR9uYxQUZfcpgLi2tGwLvYyaQwXf86jNdtpBdEwCblkIly3-rgYu10pBUS66kbeVyltB5Q9UVVaLDrbBA\"}",
+      "unreadable": ["cloud-relay-issuer"],
+      "status": 500,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpInternalServerError\",\"message\":\"Could not issue cloud connection credential.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "mint.unreadable-account",
+      "path": "/api/t3-connect/mint-credential",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLW1pbnQrand0In0.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS0xMCIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtMTAiLCJjbGllbnRQcm9vZktleVRodW1icHJpbnQiOiJjbGllbnQta2V5IiwiY25mIjp7ImprdCI6ImNsaWVudC1rZXkifSwic2NvcGUiOlsiZW52aXJvbm1lbnQ6Y29ubmVjdCJdfQ.Dc6-SSRiEXDiAzlwlPYPld2iOPKpIi1KoW5XcyHsHLAxFmNqLEG3XTafzeGX01gqrq-FH41YtMEIHOH459ucBA\"}",
+      "unreadable": ["cloud-linked-user-id"],
+      "status": 500,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpInternalServerError\",\"message\":\"Could not read the linked cloud account.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.once",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS0xMSIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtMTEiLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0.7YMbhievwFeY9MXBKfeLGcYVs0Q6MVbu2v5HIrwqq7jthsXJ6Xly9igoQMZShUyO8JkURixZ0refWExOilCGBQ\"}",
+      "status": 200,
+      "noStore": true,
+      "answer": "{\"environmentId\":\"test-environment\",\"status\":\"online\",\"descriptor\":{\"environmentId\":\"test-environment\",\"label\":\"Golden\",\"platform\":{\"os\":\"linux\",\"arch\":\"x64\"},\"serverVersion\":\"0.0.0-test\",\"capabilities\":{\"repositoryIdentity\":false}},\"checkedAt\":\"2027-01-15T08:00:00.123Z\",\"proof\":\"{{proof}}\"}",
+      "proof": "{\"header\":{\"alg\":\"EdDSA\",\"typ\":\"t3-env-health+jwt\"},\"payload\":{\"iss\":\"t3-env:test-environment\",\"aud\":\"https://issuer.example.test\",\"sub\":\"test-environment\",\"jti\":\"{{jti}}\",\"iat\":1800000000,\"exp\":1800000300,\"environmentId\":\"test-environment\",\"requestNonce\":\"nonce-11\",\"status\":\"online\",\"descriptor\":{\"environmentId\":\"test-environment\",\"label\":\"Golden\",\"platform\":{\"os\":\"linux\",\"arch\":\"x64\"},\"serverVersion\":\"0.0.0-test\",\"capabilities\":{\"repositoryIdentity\":false}},\"checkedAt\":\"2027-01-15T08:00:00.123Z\"}}",
+      "wrote": {
+        "cloud-health-jti-8b46efe08756494fd1b8d0a0b81773a4ee9f12d84baf5ad15506ebe034b3277e": "2027-01-15T08:00:00.123Z",
+        "cloud-health-nonce-74d451004cae7233008b0b8455f10290163f96e55c42b3e9224fa81baeb755bb": "2027-01-15T08:00:00.123Z"
+      }
+    },
+    {
+      "name": "health.replayed",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS0xMSIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtMTEiLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0.7YMbhievwFeY9MXBKfeLGcYVs0Q6MVbu2v5HIrwqq7jthsXJ6Xly9igoQMZShUyO8JkURixZ0refWExOilCGBQ\"}",
+      "status": 409,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpConflictError\",\"message\":\"Cloud health request was already consumed.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.jti-again",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6InNhbWUtanRpIiwiaWF0IjoxODAwMDAwMDAwLCJleHAiOjE4MDAwMDAwNjAsImVudmlyb25tZW50SWQiOiJ0ZXN0LWVudmlyb25tZW50Iiwibm9uY2UiOiJub25jZS0xMiIsInNjb3BlIjpbImVudmlyb25tZW50OnN0YXR1cyJdfQ.r1z3lvwayR901eyg5LInCKNH6SsiHBWdfag6PtTy2ggIlmn_hmD42VHI8jZQuzr9RLEKSJ0OLXUxEuzL3_NAAw\"}",
+      "status": 200,
+      "noStore": true,
+      "answer": "{\"environmentId\":\"test-environment\",\"status\":\"online\",\"descriptor\":{\"environmentId\":\"test-environment\",\"label\":\"Golden\",\"platform\":{\"os\":\"linux\",\"arch\":\"x64\"},\"serverVersion\":\"0.0.0-test\",\"capabilities\":{\"repositoryIdentity\":false}},\"checkedAt\":\"2027-01-15T08:00:00.123Z\",\"proof\":\"{{proof}}\"}",
+      "proof": "{\"header\":{\"alg\":\"EdDSA\",\"typ\":\"t3-env-health+jwt\"},\"payload\":{\"iss\":\"t3-env:test-environment\",\"aud\":\"https://issuer.example.test\",\"sub\":\"test-environment\",\"jti\":\"{{jti}}\",\"iat\":1800000000,\"exp\":1800000300,\"environmentId\":\"test-environment\",\"requestNonce\":\"nonce-12\",\"status\":\"online\",\"descriptor\":{\"environmentId\":\"test-environment\",\"label\":\"Golden\",\"platform\":{\"os\":\"linux\",\"arch\":\"x64\"},\"serverVersion\":\"0.0.0-test\",\"capabilities\":{\"repositoryIdentity\":false}},\"checkedAt\":\"2027-01-15T08:00:00.123Z\"}}",
+      "wrote": {
+        "cloud-health-jti-70bdb7151946c3759ea1177661a11c3b32f3bb62a14b4a3fc5640a9c84305cfe": "2027-01-15T08:00:00.123Z",
+        "cloud-health-nonce-2377a8d8b1d8eab615925c71480d1ea564a789fd6eb700aef06ca9c32e6b2f24": "2027-01-15T08:00:00.123Z"
+      }
+    },
+    {
+      "name": "health.jti-replayed",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6InNhbWUtanRpIiwiaWF0IjoxODAwMDAwMDAwLCJleHAiOjE4MDAwMDAwNjAsImVudmlyb25tZW50SWQiOiJ0ZXN0LWVudmlyb25tZW50Iiwibm9uY2UiOiJub25jZS0xMyIsInNjb3BlIjpbImVudmlyb25tZW50OnN0YXR1cyJdfQ.icn0CA0I-bh0ddO76SWaU3Aq8Jc28wpEJrm7eclWc4lDSjTqoD7IEoXRJX4Ii2o9PFeColAAqoj7yOejgXQXCw\"}",
+      "status": 409,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpConflictError\",\"message\":\"Cloud health request was already consumed.\"}",
+      "wrote": {
+        "cloud-health-nonce-2a875b3913111e9e97188e17a24a1964e2005645ad6a6cce459829c002931270": "2027-01-15T08:00:00.123Z"
+      }
+    },
+    {
+      "name": "health.nonce-again",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS0xNCIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoic2FtZS1ub25jZSIsInNjb3BlIjpbImVudmlyb25tZW50OnN0YXR1cyJdfQ.qUXQuBduR0YG2HV7B3GNxynCshlh0rbWjzZrRbNQ6ET-nZNAvfniUOrT2aUHfXe4tADpVDPb7bT9oEoh2LuDCQ\"}",
+      "status": 200,
+      "noStore": true,
+      "answer": "{\"environmentId\":\"test-environment\",\"status\":\"online\",\"descriptor\":{\"environmentId\":\"test-environment\",\"label\":\"Golden\",\"platform\":{\"os\":\"linux\",\"arch\":\"x64\"},\"serverVersion\":\"0.0.0-test\",\"capabilities\":{\"repositoryIdentity\":false}},\"checkedAt\":\"2027-01-15T08:00:00.123Z\",\"proof\":\"{{proof}}\"}",
+      "proof": "{\"header\":{\"alg\":\"EdDSA\",\"typ\":\"t3-env-health+jwt\"},\"payload\":{\"iss\":\"t3-env:test-environment\",\"aud\":\"https://issuer.example.test\",\"sub\":\"test-environment\",\"jti\":\"{{jti}}\",\"iat\":1800000000,\"exp\":1800000300,\"environmentId\":\"test-environment\",\"requestNonce\":\"same-nonce\",\"status\":\"online\",\"descriptor\":{\"environmentId\":\"test-environment\",\"label\":\"Golden\",\"platform\":{\"os\":\"linux\",\"arch\":\"x64\"},\"serverVersion\":\"0.0.0-test\",\"capabilities\":{\"repositoryIdentity\":false}},\"checkedAt\":\"2027-01-15T08:00:00.123Z\"}}",
+      "wrote": {
+        "cloud-health-jti-6c9c116ddef650b0e8a6ae612f9ebf5ac6d4889c9889e6e0b90411fd4f73fda2": "2027-01-15T08:00:00.123Z",
+        "cloud-health-nonce-0284272e910ab6c72bda2a2aebf7a6547a30b167622011d7bce9510ed75e1702": "2027-01-15T08:00:00.123Z"
+      }
+    },
+    {
+      "name": "health.nonce-replayed",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS0xNSIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoiIHNhbWUtbm9uY2UgIiwic2NvcGUiOlsiZW52aXJvbm1lbnQ6c3RhdHVzIl19.LHfeuPEa708kWDT6QpqHmBwcbPsXzRhYQUyuAxvRvswX5Qend-G27KLmqclRQvcyCatYplzDz5mtqWwIZP5HBQ\"}",
+      "status": 409,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpConflictError\",\"message\":\"Cloud health request was already consumed.\"}",
+      "wrote": {
+        "cloud-health-jti-a790454aac3a81c6701855ce472f2be816013d7c5e8c8f15bff7255221d1f067": "2027-01-15T08:00:00.123Z"
+      }
+    },
+    {
+      "name": "mint.names-of-health-are-its-own",
+      "path": "/api/t3-connect/mint-credential",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLW1pbnQrand0In0.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6InNhbWUtanRpIiwiaWF0IjoxODAwMDAwMDAwLCJleHAiOjE4MDAwMDAwNjAsImVudmlyb25tZW50SWQiOiJ0ZXN0LWVudmlyb25tZW50Iiwibm9uY2UiOiJzYW1lLW5vbmNlIiwiY2xpZW50UHJvb2ZLZXlUaHVtYnByaW50IjoiY2xpZW50LWtleSIsImNuZiI6eyJqa3QiOiJjbGllbnQta2V5In0sInNjb3BlIjpbImVudmlyb25tZW50OmNvbm5lY3QiXX0.Cs0GoGBmt7tUZ2uxtUUXrjZItzYD4VnzMs91XmI9tKKJZEszvJzuZ-Fl71XheI2HpKhNpXx-ZRMSyAe6fz5vDQ\"}",
+      "status": 200,
+      "noStore": true,
+      "answer": "{\"credential\":\"{{credential}}\",\"expiresAt\":\"2027-01-15T08:02:00.123Z\",\"proof\":\"{{proof}}\"}",
+      "proof": "{\"header\":{\"alg\":\"EdDSA\",\"typ\":\"t3-env-mint+jwt\"},\"payload\":{\"iss\":\"t3-env:test-environment\",\"aud\":\"https://issuer.example.test\",\"sub\":\"test-environment\",\"jti\":\"{{jti}}\",\"iat\":1800000000,\"exp\":1800000120,\"environmentId\":\"test-environment\",\"clientProofKeyThumbprint\":\"client-key\",\"requestNonce\":\"same-nonce\",\"credential\":\"{{credential}}\"}}",
+      "wrote": {
+        "cloud-mint-jti-70bdb7151946c3759ea1177661a11c3b32f3bb62a14b4a3fc5640a9c84305cfe": "2027-01-15T08:00:00.123Z",
+        "cloud-mint-nonce-0284272e910ab6c72bda2a2aebf7a6547a30b167622011d7bce9510ed75e1702": "2027-01-15T08:00:00.123Z"
+      }
+    },
+    {
+      "name": "mint.replayed",
+      "path": "/api/t3-connect/mint-credential",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLW1pbnQrand0In0.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6InNhbWUtanRpIiwiaWF0IjoxODAwMDAwMDAwLCJleHAiOjE4MDAwMDAwNjAsImVudmlyb25tZW50SWQiOiJ0ZXN0LWVudmlyb25tZW50Iiwibm9uY2UiOiJzYW1lLW5vbmNlIiwiY2xpZW50UHJvb2ZLZXlUaHVtYnByaW50IjoiY2xpZW50LWtleSIsImNuZiI6eyJqa3QiOiJjbGllbnQta2V5In0sInNjb3BlIjpbImVudmlyb25tZW50OmNvbm5lY3QiXX0.Cs0GoGBmt7tUZ2uxtUUXrjZItzYD4VnzMs91XmI9tKKJZEszvJzuZ-Fl71XheI2HpKhNpXx-ZRMSyAe6fz5vDQ\"}",
+      "status": 409,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpConflictError\",\"message\":\"Cloud mint request was already consumed.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.wrong-issuer",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL3JlbGF5LmV4YW1wbGUudGVzdCIsImF1ZCI6InQzLWVudjp0ZXN0LWVudmlyb25tZW50Iiwic3ViIjoiY2xvdWQtdXNlci0xIiwianRpIjoiLi4vanRpLTE4IiwiaWF0IjoxODAwMDAwMDAwLCJleHAiOjE4MDAwMDAwNjAsImVudmlyb25tZW50SWQiOiJ0ZXN0LWVudmlyb25tZW50Iiwibm9uY2UiOiJub25jZS0xOCIsInNjb3BlIjpbImVudmlyb25tZW50OnN0YXR1cyJdfQ.t1fOKD_gQM9uLZO6FYdXI42VQgpIkb3G8T2tnBMrrsfqp_SPmf69lTPv6y4cKFVAe4IQ_ULbk99YzjnKLF2oAg\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.issuer-not-trimmed",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QgIiwiYXVkIjoidDMtZW52OnRlc3QtZW52aXJvbm1lbnQiLCJzdWIiOiJjbG91ZC11c2VyLTEiLCJqdGkiOiIuLi9qdGktMTkiLCJpYXQiOjE4MDAwMDAwMDAsImV4cCI6MTgwMDAwMDA2MCwiZW52aXJvbm1lbnRJZCI6InRlc3QtZW52aXJvbm1lbnQiLCJub25jZSI6Im5vbmNlLTE5Iiwic2NvcGUiOlsiZW52aXJvbm1lbnQ6c3RhdHVzIl19.sCcEkLoH0sV67LOMOds6GCXmDioaCnCnnaxedNnXpZ8gV-IarlY5wVqFGGMzpJIL66snmSwvpHRMlMKd9gB0CA\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.wrong-audience",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6b3RoZXIiLCJzdWIiOiJjbG91ZC11c2VyLTEiLCJqdGkiOiIuLi9qdGktMjAiLCJpYXQiOjE4MDAwMDAwMDAsImV4cCI6MTgwMDAwMDA2MCwiZW52aXJvbm1lbnRJZCI6InRlc3QtZW52aXJvbm1lbnQiLCJub25jZSI6Im5vbmNlLTIwIiwic2NvcGUiOlsiZW52aXJvbm1lbnQ6c3RhdHVzIl19.vzvrCiYInOYtJlMrp09T5_vds4D2C-vRXdrNWCWgUCQ0EYN7dKmbQIMJeOE19yOzJZe7OWOE-XcNv-vntqBKAA\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.audience-list",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOlsidDMtZW52OnRlc3QtZW52aXJvbm1lbnQiXSwic3ViIjoiY2xvdWQtdXNlci0xIiwianRpIjoiLi4vanRpLTIxIiwiaWF0IjoxODAwMDAwMDAwLCJleHAiOjE4MDAwMDAwNjAsImVudmlyb25tZW50SWQiOiJ0ZXN0LWVudmlyb25tZW50Iiwibm9uY2UiOiJub25jZS0yMSIsInNjb3BlIjpbImVudmlyb25tZW50OnN0YXR1cyJdfQ.U-LQ0iLfFVJDizUF-xCjg2E4vseLHDKjpsK8PXtqlUK9iLfQxmEZeXOosVz0lJATWW9LykOCGVVk-WagGNUDDA\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.wrong-account",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMiIsImp0aSI6Ii4uL2p0aS0yMiIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtMjIiLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0.vzEb9-N7IqSzV8Eqi5En53mzxWPwbjYd1ZQKlRNtE7J5-XZlNqjebynnV2mEVM3yIHz9Hw_oz-M1E4EW7RArCA\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.wrong-environment",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS0yMyIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoib3RoZXIiLCJub25jZSI6Im5vbmNlLTIzIiwic2NvcGUiOlsiZW52aXJvbm1lbnQ6c3RhdHVzIl19.gR2-DG0QPMeePgLoWkpSTTkeNUXqCobl4I7b67LjYTUl-xg3SIPInWazMC7FqM4WG1SRsPFLJCkd2Sai_mLgCg\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.wrong-scope",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS0yNCIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtMjQiLCJzY29wZSI6WyJlbnZpcm9ubWVudDpjb25uZWN0Il19.UweAvXHgRcyqkyda3ZQv6Gt-SZqBA4nUSbM7CLCsgq5bR71Pd6ouVIge7DyxYH4Az-CFkqHoKqmj12V6PlcwDA\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.two-scopes",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS0yNSIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtMjUiLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiLCJlbnZpcm9ubWVudDpzdGF0dXMiXX0.AdEQfXCE9x4Mdc87i-Pdyvl_s-SMgwve2EYBn3MdZtC6U-HX2GNeyeXLkBSvUQEL29wmqhRf0b8dt1Vk6rrBAQ\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.no-scope",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS0yNiIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtMjYiLCJzY29wZSI6W119.eOtOi4Fh-0A5JE9kUmria-leUW5kRB8dUXBSBda0CW2S67LjvPlrGECx_gaEjzFkw9PCTBTRSOSHjz7ba4DuCA\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.scope-is-text",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS0yNyIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtMjciLCJzY29wZSI6ImVudmlyb25tZW50OnN0YXR1cyJ9.-H7zmrHQoJ3_rAV_WAX0DPlQkK1Szejz-7fdpa6dpka_Brzc1e3e6l74xuVAW8nUdq0ITmfVDtTDE1x2xxmUBw\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.blank-jti",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6IiAiLCJpYXQiOjE4MDAwMDAwMDAsImV4cCI6MTgwMDAwMDA2MCwiZW52aXJvbm1lbnRJZCI6InRlc3QtZW52aXJvbm1lbnQiLCJub25jZSI6Im5vbmNlLTI4Iiwic2NvcGUiOlsiZW52aXJvbm1lbnQ6c3RhdHVzIl19.AqTIuvc7PUf2zVWTyMwoDsDql8Q1xpieDIp_dPg8B1ABKFvSGzzcRxtEc_T_PqzDEB2tv_StuoiXKcQp21nJBA\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.no-nonce",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS0yOSIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsInNjb3BlIjpbImVudmlyb25tZW50OnN0YXR1cyJdfQ.Zy3WdKP34M9P0G1in6-_qibDZnMpxkdAtwtgBMjoEJjw0kKY9ioUdKXeWN-kuZssNeWkRzu8TlCyI3cRdQNZCw\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.number-jti",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6NSwiaWF0IjoxODAwMDAwMDAwLCJleHAiOjE4MDAwMDAwNjAsImVudmlyb25tZW50SWQiOiJ0ZXN0LWVudmlyb25tZW50Iiwibm9uY2UiOiJub25jZS0zMCIsInNjb3BlIjpbImVudmlyb25tZW50OnN0YXR1cyJdfQ.PMok29wI5hfuTKkFkktXdf3nYO_xYYhGc1dHAKkiM7rMoiSBWkb27H29xX_qTw6zTWTrBNGRyPi4nb9jHCXaBg\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.no-iat",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS0zMSIsImV4cCI6MTgwMDAwMDA2MCwiZW52aXJvbm1lbnRJZCI6InRlc3QtZW52aXJvbm1lbnQiLCJub25jZSI6Im5vbmNlLTMxIiwic2NvcGUiOlsiZW52aXJvbm1lbnQ6c3RhdHVzIl19.RtKWWi7Wcwp-BAeGSYeATLJvTCEGDEKtsDQoQFYJbKe0i_KmfvqmEkdObEqhH5QHbv0euXWlH3N-4CCExR-wAg\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.no-exp",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS0zMiIsImlhdCI6MTgwMDAwMDAwMCwiZW52aXJvbm1lbnRJZCI6InRlc3QtZW52aXJvbm1lbnQiLCJub25jZSI6Im5vbmNlLTMyIiwic2NvcGUiOlsiZW52aXJvbm1lbnQ6c3RhdHVzIl19.chU58VNc7UHt_-38eL86D3v-PIlpwWxU98o44537-pir8eNlwIKUb2OezjHGEeo-en7yYBmA9ObV_g7RZOf-BQ\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.fraction-iat",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS0zMyIsImlhdCI6MTgwMDAwMDAwMC41LCJleHAiOjE4MDAwMDAwNjAsImVudmlyb25tZW50SWQiOiJ0ZXN0LWVudmlyb25tZW50Iiwibm9uY2UiOiJub25jZS0zMyIsInNjb3BlIjpbImVudmlyb25tZW50OnN0YXR1cyJdfQ.2cAG5EEnPQwKthltb6Na3sCh9CpmJRUgUDLau0boBKR5X9K2n3ILh9rYfhrr8TsRjR64ibWPG9mnwM5utTqbCA\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.text-exp",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS0zNCIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoiMTgwMDAwMDA2MCIsImVudmlyb25tZW50SWQiOiJ0ZXN0LWVudmlyb25tZW50Iiwibm9uY2UiOiJub25jZS0zNCIsInNjb3BlIjpbImVudmlyb25tZW50OnN0YXR1cyJdfQ.gTooSMVNIxeXbZyhdoh-A3sQRNFJ6ISIzCqaIVrisB4IpwCgodmPxIFDZxlAY7yEzcyiF2vqkc852QrEwFjLCw\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.just-expired",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS0zNSIsImlhdCI6MTc5OTk5OTg4MCwiZXhwIjoxNzk5OTk5OTQwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtMzUiLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0.mtIAUP5ZqRhlYPLPx5jFZeXU-McvbOa1Gz-ddMhRZLW4NPu6obmfb3xsRv998XGTTDFLRR8tN_GbJu3LeSl8DA\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.just-before-expiry",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS0zNiIsImlhdCI6MTc5OTk5OTg4MCwiZXhwIjoxNzk5OTk5OTQxLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtMzYiLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0.OGwFOQbI7ThKigyTl_nsgF2oxulFkEohoQA9AMJICYoJt-K9uVm0xRtU3BAEPmIsHUCFdRoqYGG_UfqRiAqmCg\"}",
+      "status": 200,
+      "noStore": true,
+      "answer": "{\"environmentId\":\"test-environment\",\"status\":\"online\",\"descriptor\":{\"environmentId\":\"test-environment\",\"label\":\"Golden\",\"platform\":{\"os\":\"linux\",\"arch\":\"x64\"},\"serverVersion\":\"0.0.0-test\",\"capabilities\":{\"repositoryIdentity\":false}},\"checkedAt\":\"2027-01-15T08:00:00.123Z\",\"proof\":\"{{proof}}\"}",
+      "proof": "{\"header\":{\"alg\":\"EdDSA\",\"typ\":\"t3-env-health+jwt\"},\"payload\":{\"iss\":\"t3-env:test-environment\",\"aud\":\"https://issuer.example.test\",\"sub\":\"test-environment\",\"jti\":\"{{jti}}\",\"iat\":1800000000,\"exp\":1800000300,\"environmentId\":\"test-environment\",\"requestNonce\":\"nonce-36\",\"status\":\"online\",\"descriptor\":{\"environmentId\":\"test-environment\",\"label\":\"Golden\",\"platform\":{\"os\":\"linux\",\"arch\":\"x64\"},\"serverVersion\":\"0.0.0-test\",\"capabilities\":{\"repositoryIdentity\":false}},\"checkedAt\":\"2027-01-15T08:00:00.123Z\"}}",
+      "wrote": {
+        "cloud-health-jti-3fbea4238aab21c8ed5c6f4cdbb328b9ad92757bb9b9083433d627db33a96b7a": "2027-01-15T08:00:00.123Z",
+        "cloud-health-nonce-371f4e2c0b4ce4247fc0c4fc81a3aaa160a79892540ba3b6bd9e3572731e4102": "2027-01-15T08:00:00.123Z"
+      }
+    },
+    {
+      "name": "health.from-the-future",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS0zNyIsImlhdCI6MTgwMDAwMDA2MSwiZXhwIjoxODAwMDAwMDkwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtMzciLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0.oqAlY36AD8iN8W196hKMwF_H75df4A1pGp1Cq03-sRUNmGLolFK0pLfi2kGSBVtLJevk-LIYsaZZuj6t8ht-BA\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.just-from-the-future",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS0zOCIsImlhdCI6MTgwMDAwMDA2MCwiZXhwIjoxODAwMDAwMDkwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtMzgiLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0.2qGeB5qqH_qHT7bwlEDM659qZWn83AYORiPyoxa4quDVWEIJKvghXK7kC7kjzjhLGw6tD0hBzA7drfl1bA7ECQ\"}",
+      "status": 200,
+      "noStore": true,
+      "answer": "{\"environmentId\":\"test-environment\",\"status\":\"online\",\"descriptor\":{\"environmentId\":\"test-environment\",\"label\":\"Golden\",\"platform\":{\"os\":\"linux\",\"arch\":\"x64\"},\"serverVersion\":\"0.0.0-test\",\"capabilities\":{\"repositoryIdentity\":false}},\"checkedAt\":\"2027-01-15T08:00:00.123Z\",\"proof\":\"{{proof}}\"}",
+      "proof": "{\"header\":{\"alg\":\"EdDSA\",\"typ\":\"t3-env-health+jwt\"},\"payload\":{\"iss\":\"t3-env:test-environment\",\"aud\":\"https://issuer.example.test\",\"sub\":\"test-environment\",\"jti\":\"{{jti}}\",\"iat\":1800000000,\"exp\":1800000300,\"environmentId\":\"test-environment\",\"requestNonce\":\"nonce-38\",\"status\":\"online\",\"descriptor\":{\"environmentId\":\"test-environment\",\"label\":\"Golden\",\"platform\":{\"os\":\"linux\",\"arch\":\"x64\"},\"serverVersion\":\"0.0.0-test\",\"capabilities\":{\"repositoryIdentity\":false}},\"checkedAt\":\"2027-01-15T08:00:00.123Z\"}}",
+      "wrote": {
+        "cloud-health-jti-f970118a105ce3d523022e9e3b646dcd070f7a45fcb227f0d12b5f8dfc6457dd": "2027-01-15T08:00:00.123Z",
+        "cloud-health-nonce-acf2d01b256454565e46c97a3132097ed0f29d5263a6b8bce70c1ecc3f008473": "2027-01-15T08:00:00.123Z"
+      }
+    },
+    {
+      "name": "health.too-long",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS0zOSIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMzAxLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtMzkiLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0.XfSShCFhM2Fiy3HnSQswAYpWRSL9eQ37-7Tw9CfyCX0bUE2hXfelFsPJ8zdpvk-85ObTbRho7yCM-cbeQ4KjCw\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.just-long-enough",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS00MCIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMzAwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNDAiLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0.43-L3dD37mgjB74rVBZw5HIH7zpatw7j4dE5Mn_JbPNdVOQzQruKRkVN8Vue_0GXtTt-mL4NW_9qitchFBe0Dg\"}",
+      "status": 200,
+      "noStore": true,
+      "answer": "{\"environmentId\":\"test-environment\",\"status\":\"online\",\"descriptor\":{\"environmentId\":\"test-environment\",\"label\":\"Golden\",\"platform\":{\"os\":\"linux\",\"arch\":\"x64\"},\"serverVersion\":\"0.0.0-test\",\"capabilities\":{\"repositoryIdentity\":false}},\"checkedAt\":\"2027-01-15T08:00:00.123Z\",\"proof\":\"{{proof}}\"}",
+      "proof": "{\"header\":{\"alg\":\"EdDSA\",\"typ\":\"t3-env-health+jwt\"},\"payload\":{\"iss\":\"t3-env:test-environment\",\"aud\":\"https://issuer.example.test\",\"sub\":\"test-environment\",\"jti\":\"{{jti}}\",\"iat\":1800000000,\"exp\":1800000300,\"environmentId\":\"test-environment\",\"requestNonce\":\"nonce-40\",\"status\":\"online\",\"descriptor\":{\"environmentId\":\"test-environment\",\"label\":\"Golden\",\"platform\":{\"os\":\"linux\",\"arch\":\"x64\"},\"serverVersion\":\"0.0.0-test\",\"capabilities\":{\"repositoryIdentity\":false}},\"checkedAt\":\"2027-01-15T08:00:00.123Z\"}}",
+      "wrote": {
+        "cloud-health-jti-6b1f33e14e498c16cc4011269797d0f1e1d782acad2c55d6b3441f634c1fde90": "2027-01-15T08:00:00.123Z",
+        "cloud-health-nonce-f45c60128652320aeed705fd5f13565165d46da334c57efef10aea0ecf92e75a": "2027-01-15T08:00:00.123Z"
+      }
+    },
+    {
+      "name": "health.no-lifetime",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS00MSIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDAwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNDEiLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0.WJ18Ssd4i3dmGeTV1YL-u5BXECKPX4FYeqO-bC4q2arslcWI5d-wHB_vsB6BjtBbvbXfL_cdAnPQD1mTDYSoAQ\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.too-old",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS00MiIsImlhdCI6MTc5OTk5OTYzOSwiZXhwIjoxNzk5OTk5OTM5LCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNDIiLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0.xS1gYbRiqn2A6qt4ScA9eHfpoIN0l6R3xLB4nBtShZ5fb1sJ7bLbwOnvj4K_sObExKNFky4TyWiWVLfWVF-1BA\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.just-too-old",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS00MyIsImlhdCI6MTc5OTk5OTYzOSwiZXhwIjoxNzk5OTk5OTQxLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNDMiLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0.tImPDlACyaX0uNT9vUbYuJMOc2f1wG_jbBkAyx1kdNzqh7HTw4dUmOsd7cYSGBp3MgRsQRj15cvB_44joWa4Bg\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.not-yet",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS00NCIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNDQiLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXSwibmJmIjoxODAwMDAwMDYxfQ.VViGQNeYTE3buKPvZ6maxRniJRSUQbcyRonNjxqA8ZDS2Yu0Zovn8_7tLWP41IKawoKIBREQUcRKTHgvG7BoCQ\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.just-yet",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS00NSIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNDUiLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXSwibmJmIjoxODAwMDAwMDYwfQ.Op---AHkkppcgxk3rCMtnHTsDiiAWnFg47jYZ11IAywkF1-2QPeESNsTU9QTkyP_JCmKUaauHdffIb-pzoY7CA\"}",
+      "status": 200,
+      "noStore": true,
+      "answer": "{\"environmentId\":\"test-environment\",\"status\":\"online\",\"descriptor\":{\"environmentId\":\"test-environment\",\"label\":\"Golden\",\"platform\":{\"os\":\"linux\",\"arch\":\"x64\"},\"serverVersion\":\"0.0.0-test\",\"capabilities\":{\"repositoryIdentity\":false}},\"checkedAt\":\"2027-01-15T08:00:00.123Z\",\"proof\":\"{{proof}}\"}",
+      "proof": "{\"header\":{\"alg\":\"EdDSA\",\"typ\":\"t3-env-health+jwt\"},\"payload\":{\"iss\":\"t3-env:test-environment\",\"aud\":\"https://issuer.example.test\",\"sub\":\"test-environment\",\"jti\":\"{{jti}}\",\"iat\":1800000000,\"exp\":1800000300,\"environmentId\":\"test-environment\",\"requestNonce\":\"nonce-45\",\"status\":\"online\",\"descriptor\":{\"environmentId\":\"test-environment\",\"label\":\"Golden\",\"platform\":{\"os\":\"linux\",\"arch\":\"x64\"},\"serverVersion\":\"0.0.0-test\",\"capabilities\":{\"repositoryIdentity\":false}},\"checkedAt\":\"2027-01-15T08:00:00.123Z\"}}",
+      "wrote": {
+        "cloud-health-jti-e39ba339f7c642ef8a8b8b8b4f09eff8feece0990fe332e1e7e3d69d734e8d59": "2027-01-15T08:00:00.123Z",
+        "cloud-health-nonce-5e55ee4098dd8e25e61b955ff8d50d93cca768237c19dae1e1eb461d21705a8c": "2027-01-15T08:00:00.123Z"
+      }
+    },
+    {
+      "name": "health.text-nbf",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS00NiIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNDYiLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXSwibmJmIjoiMCJ9.A9L0GKf9h1AcVXiU53R-p6QObfLhw5u62mm3RFl6YMRSZsGcqcUpFZzCgarQ3erBBzUnGAzBI5Fbj3xFVTdSCg\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.more-claims",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6IiBjbG91ZC11c2VyLTEgIiwianRpIjoiLi4vanRpLTQ3IiwiaWF0IjoxODAwMDAwMDAwLCJleHAiOjE4MDAwMDAwNjAsImVudmlyb25tZW50SWQiOiJ0ZXN0LWVudmlyb25tZW50Iiwibm9uY2UiOiJub25jZS00NyIsInNjb3BlIjpbImVudmlyb25tZW50OnN0YXR1cyJdLCJtb3JlIjp0cnVlfQ.bZ51aPv-Yg_ZzGvSuETss1BItLomX1Iu7Jq91UoLhK3NkcBfwrhFoN3C0yW3XZCfXLpj93QJzo0W5Ms48f5BCw\"}",
+      "status": 200,
+      "noStore": true,
+      "answer": "{\"environmentId\":\"test-environment\",\"status\":\"online\",\"descriptor\":{\"environmentId\":\"test-environment\",\"label\":\"Golden\",\"platform\":{\"os\":\"linux\",\"arch\":\"x64\"},\"serverVersion\":\"0.0.0-test\",\"capabilities\":{\"repositoryIdentity\":false}},\"checkedAt\":\"2027-01-15T08:00:00.123Z\",\"proof\":\"{{proof}}\"}",
+      "proof": "{\"header\":{\"alg\":\"EdDSA\",\"typ\":\"t3-env-health+jwt\"},\"payload\":{\"iss\":\"t3-env:test-environment\",\"aud\":\"https://issuer.example.test\",\"sub\":\"test-environment\",\"jti\":\"{{jti}}\",\"iat\":1800000000,\"exp\":1800000300,\"environmentId\":\"test-environment\",\"requestNonce\":\"nonce-47\",\"status\":\"online\",\"descriptor\":{\"environmentId\":\"test-environment\",\"label\":\"Golden\",\"platform\":{\"os\":\"linux\",\"arch\":\"x64\"},\"serverVersion\":\"0.0.0-test\",\"capabilities\":{\"repositoryIdentity\":false}},\"checkedAt\":\"2027-01-15T08:00:00.123Z\"}}",
+      "wrote": {
+        "cloud-health-jti-c3012e9b1a233284c94dce19b611b2e469cb1abedc7ed5141b9dade1262701bd": "2027-01-15T08:00:00.123Z",
+        "cloud-health-nonce-268ff63b766e113927bdd7cde47d10d9a862a3c315435c6e8b4d0e53a47d8efb": "2027-01-15T08:00:00.123Z"
+      }
+    },
+    {
+      "name": "health.mint-type",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLW1pbnQrand0In0.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS00OCIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNDgiLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0.9EQIeLEcrTKdkVdNquoZFbgbEF4-yx9GHP1tFHASMERhdjFRaClM_kw6D9IMEAGRUFMKuUnS0dmgDtUM1FZVAA\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.type-of-any-case",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6ImFwcGxpY2F0aW9uL1QzLUNsb3VkLUhlYWx0aCtKV1QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS00OSIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNDkiLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0.QrTMF-wNqjVeh_tvx5HGzqZR2oom3aNb_MvOBIVYtWVw4lmVnSOYnmTgloF14GfNlSGWjLKY1jETkT_ehnh6BA\"}",
+      "status": 200,
+      "noStore": true,
+      "answer": "{\"environmentId\":\"test-environment\",\"status\":\"online\",\"descriptor\":{\"environmentId\":\"test-environment\",\"label\":\"Golden\",\"platform\":{\"os\":\"linux\",\"arch\":\"x64\"},\"serverVersion\":\"0.0.0-test\",\"capabilities\":{\"repositoryIdentity\":false}},\"checkedAt\":\"2027-01-15T08:00:00.123Z\",\"proof\":\"{{proof}}\"}",
+      "proof": "{\"header\":{\"alg\":\"EdDSA\",\"typ\":\"t3-env-health+jwt\"},\"payload\":{\"iss\":\"t3-env:test-environment\",\"aud\":\"https://issuer.example.test\",\"sub\":\"test-environment\",\"jti\":\"{{jti}}\",\"iat\":1800000000,\"exp\":1800000300,\"environmentId\":\"test-environment\",\"requestNonce\":\"nonce-49\",\"status\":\"online\",\"descriptor\":{\"environmentId\":\"test-environment\",\"label\":\"Golden\",\"platform\":{\"os\":\"linux\",\"arch\":\"x64\"},\"serverVersion\":\"0.0.0-test\",\"capabilities\":{\"repositoryIdentity\":false}},\"checkedAt\":\"2027-01-15T08:00:00.123Z\"}}",
+      "wrote": {
+        "cloud-health-jti-dd2d0830ca1d698c63a76a7a9e92e6aa04a9b65a30735dfbc935d901e50cc8b3": "2027-01-15T08:00:00.123Z",
+        "cloud-health-nonce-3d85e1bad5de65a320e3a3ff5dc6398767c43acbe37553ec65e65d29936bf22b": "2027-01-15T08:00:00.123Z"
+      }
+    },
+    {
+      "name": "health.other-key",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS01MCIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNTAiLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0.tfjpITkwNcT72731GGR85UZsoRlrKq1RD0y7YGIsslQd6YBuBwefFxLeTIJ1-Yv9-68XN3E36HTHaUqNOCLsAw\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.header-key-id",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QiLCJraWQiOiJhIn0.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS01MSIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNTEiLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0.0fuu3HjgHXT2ZFsDhgCrELuz3mzGgnAAqo_vj4s8Y3-I3KvXv_-PKNN8-8g7RdkWLlgkGQ4a4vvAowwZY8GUDQ\"}",
+      "status": 200,
+      "noStore": true,
+      "answer": "{\"environmentId\":\"test-environment\",\"status\":\"online\",\"descriptor\":{\"environmentId\":\"test-environment\",\"label\":\"Golden\",\"platform\":{\"os\":\"linux\",\"arch\":\"x64\"},\"serverVersion\":\"0.0.0-test\",\"capabilities\":{\"repositoryIdentity\":false}},\"checkedAt\":\"2027-01-15T08:00:00.123Z\",\"proof\":\"{{proof}}\"}",
+      "proof": "{\"header\":{\"alg\":\"EdDSA\",\"typ\":\"t3-env-health+jwt\"},\"payload\":{\"iss\":\"t3-env:test-environment\",\"aud\":\"https://issuer.example.test\",\"sub\":\"test-environment\",\"jti\":\"{{jti}}\",\"iat\":1800000000,\"exp\":1800000300,\"environmentId\":\"test-environment\",\"requestNonce\":\"nonce-51\",\"status\":\"online\",\"descriptor\":{\"environmentId\":\"test-environment\",\"label\":\"Golden\",\"platform\":{\"os\":\"linux\",\"arch\":\"x64\"},\"serverVersion\":\"0.0.0-test\",\"capabilities\":{\"repositoryIdentity\":false}},\"checkedAt\":\"2027-01-15T08:00:00.123Z\"}}",
+      "wrote": {
+        "cloud-health-jti-3e0dd909dd16180d0213e1c0109db54347063b5dd792992da474fb3b722fb420": "2027-01-15T08:00:00.123Z",
+        "cloud-health-nonce-c164f9ab5c0eb5473afd6a40f4489d3506d67e00afbc3f79dd94acbef78a03d6": "2027-01-15T08:00:00.123Z"
+      }
+    },
+    {
+      "name": "health.header-number-key-id",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QiLCJraWQiOjF9.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS01MiIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNTIiLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0.K0XEADJnjRs-mOsgX19ySQ17xKtTh5tGv8gq-Val0ERHeHKvHF4YC77Yp0H2pMr8BhA_y7TwUh6rvdDCrinmAA\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.header-crit",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QiLCJjcml0IjpbImV4cCJdfQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS01MyIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNTMiLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0.lUmpDAgOc-gXZ79PS3ediQkLltE5SZ1SsnEInOXcDAHktRGx_BjGEcT3MNc1OC2YgLhqitX_rYQqrI5A8VJqBA\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.header-b64",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QiLCJiNjQiOnRydWV9.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS01NCIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNTQiLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0.3urWEwPsOuI1hV3uNMiEd3usDwzkHDBayviMEA8JTfo81Ii0lC1wkgXJVCtyzFyx40tRg-xKOyEKIrXXX8vcDg\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.header-alg",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJub25lIiwidHlwIjoidDMtY2xvdWQtaGVhbHRoK2p3dCJ9.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS01NSIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNTUiLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0.doOkqJcHYl_vFXHmiorcCgRFmGf3SJ03dK4WcK_txQRa6Jmu4_F4hGO8ymg3v5WUBnQMcQJJz6YuYC3TK_4nDg\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.header-no-type",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSJ9.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS01NiIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNTYiLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0.pyZQODMgT-mogf8VOb9nz2GJbnM53lMCXMieGMCUgGTuI0kEH7eXehJebFqIEMovr1fsZ6WL_bKPX9DvzYDCDA\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.payload-is-a-list",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.W10.NgxLXPI4nrkhXhKEaG6qaQCEDREIp1AQPtgKlvel110pSd88j7MX2saMVNR2zbH4lRLWLBWXnpuRRo0l-e9FBw\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.payload-is-no-json",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.ew.-Wz8MM5WzILejVAsz6buS8vlYeJIvC9z6F-YDSXRLA2oUCcbQ0YdZ0Qwj_OkiOX_SFePhvLK7iaMObtrQPNDDQ\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.padded",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS01NyIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNTciLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0.3YjlN54IsAUHJkvUhyPgCwrwKtysPSaqM25fcRjoQCZBOYe9yxUIOorS86iQQZ19AFYLCxl5E5_02k71wE7zCg==\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.four-parts",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS01NyIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNTciLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0.3YjlN54IsAUHJkvUhyPgCwrwKtysPSaqM25fcRjoQCZBOYe9yxUIOorS86iQQZ19AFYLCxl5E5_02k71wE7zCg.\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.two-parts",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS01NyIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNTciLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.no-signature",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS01NyIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNTciLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0.\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.spaces-around",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\" eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS01NyIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNTciLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0.3YjlN54IsAUHJkvUhyPgCwrwKtysPSaqM25fcRjoQCZBOYe9yxUIOorS86iQQZ19AFYLCxl5E5_02k71wE7zCg\\n\"}",
+      "status": 200,
+      "noStore": true,
+      "answer": "{\"environmentId\":\"test-environment\",\"status\":\"online\",\"descriptor\":{\"environmentId\":\"test-environment\",\"label\":\"Golden\",\"platform\":{\"os\":\"linux\",\"arch\":\"x64\"},\"serverVersion\":\"0.0.0-test\",\"capabilities\":{\"repositoryIdentity\":false}},\"checkedAt\":\"2027-01-15T08:00:00.123Z\",\"proof\":\"{{proof}}\"}",
+      "proof": "{\"header\":{\"alg\":\"EdDSA\",\"typ\":\"t3-env-health+jwt\"},\"payload\":{\"iss\":\"t3-env:test-environment\",\"aud\":\"https://issuer.example.test\",\"sub\":\"test-environment\",\"jti\":\"{{jti}}\",\"iat\":1800000000,\"exp\":1800000300,\"environmentId\":\"test-environment\",\"requestNonce\":\"nonce-57\",\"status\":\"online\",\"descriptor\":{\"environmentId\":\"test-environment\",\"label\":\"Golden\",\"platform\":{\"os\":\"linux\",\"arch\":\"x64\"},\"serverVersion\":\"0.0.0-test\",\"capabilities\":{\"repositoryIdentity\":false}},\"checkedAt\":\"2027-01-15T08:00:00.123Z\"}}",
+      "wrote": {
+        "cloud-health-jti-73edf293a29d9fafa21cacbec29e0e0b6a6c3e3e83c334b433b89a4727ff98d5": "2027-01-15T08:00:00.123Z",
+        "cloud-health-nonce-417d4b251d94fbefe754bbe97db666740ada6ca89652f10870147b01242b63eb": "2027-01-15T08:00:00.123Z"
+      }
+    },
+    {
+      "name": "mint.other-confirmed-key",
+      "path": "/api/t3-connect/mint-credential",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLW1pbnQrand0In0.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS01OCIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNTgiLCJjbGllbnRQcm9vZktleVRodW1icHJpbnQiOiJjbGllbnQta2V5IiwiY25mIjp7ImprdCI6Im90aGVyLWtleSJ9LCJzY29wZSI6WyJlbnZpcm9ubWVudDpjb25uZWN0Il19.JTKm13NdTLHWsEVp6ZdXmdaiE_sEgRgCdvkvYwCqY4yDb3v6lvf-kLca5Tdeu6mLZik1aShSoCz88SBMduwcCQ\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud mint request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "mint.no-confirmed-key",
+      "path": "/api/t3-connect/mint-credential",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLW1pbnQrand0In0.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS01OSIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNTkiLCJjbGllbnRQcm9vZktleVRodW1icHJpbnQiOiJjbGllbnQta2V5IiwiY25mIjp7fSwic2NvcGUiOlsiZW52aXJvbm1lbnQ6Y29ubmVjdCJdfQ.zp7ZSE6EwnpGAvdjhlNjfKKsLDmIux2NStJU2PkUMRaFHXmUTSjrkkGVrchtDfZSMW50rpvEQXtL1ieWiwkSAw\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud mint request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "mint.no-confirmation",
+      "path": "/api/t3-connect/mint-credential",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLW1pbnQrand0In0.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS02MCIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNjAiLCJjbGllbnRQcm9vZktleVRodW1icHJpbnQiOiJjbGllbnQta2V5Iiwic2NvcGUiOlsiZW52aXJvbm1lbnQ6Y29ubmVjdCJdfQ.VMZTpnrJWutcBA9hw-dVLyn4_jyjxj6_H4eS_DHRiFtGLP4inzHvk0BhCwYYAcy6GwwGd45QUKcpPKJ7m2VQAQ\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud mint request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "mint.no-client-key",
+      "path": "/api/t3-connect/mint-credential",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLW1pbnQrand0In0.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS02MSIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNjEiLCJjbmYiOnsiamt0IjoiY2xpZW50LWtleSJ9LCJzY29wZSI6WyJlbnZpcm9ubWVudDpjb25uZWN0Il19.KzYg1Jx4tgCa_5BA92sxoy61pXz2kcY05XckRvg6mmtiaCtui1H3KiBPlYuqSJZ-8Oty4tROLh4XEUmoz36kDA\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud mint request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "mint.trimmed-client-key",
+      "path": "/api/t3-connect/mint-credential",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLW1pbnQrand0In0.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS02MiIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNjIiLCJjbGllbnRQcm9vZktleVRodW1icHJpbnQiOiIgY2xpZW50LWtleS0yICIsImNuZiI6eyJqa3QiOiJjbGllbnQta2V5LTIifSwic2NvcGUiOlsiZW52aXJvbm1lbnQ6Y29ubmVjdCJdfQ.cD50jgztm3qcaZpjZ0fj8L778PTTGosTYA8ckrzjVMbl9yHgr9X_6HTNKfUWyxF6Hn-raS7ideRbM8lVlRsGCQ\"}",
+      "status": 200,
+      "noStore": true,
+      "answer": "{\"credential\":\"{{credential}}\",\"expiresAt\":\"2027-01-15T08:02:00.123Z\",\"proof\":\"{{proof}}\"}",
+      "proof": "{\"header\":{\"alg\":\"EdDSA\",\"typ\":\"t3-env-mint+jwt\"},\"payload\":{\"iss\":\"t3-env:test-environment\",\"aud\":\"https://issuer.example.test\",\"sub\":\"test-environment\",\"jti\":\"{{jti}}\",\"iat\":1800000000,\"exp\":1800000120,\"environmentId\":\"test-environment\",\"clientProofKeyThumbprint\":\"client-key-2\",\"requestNonce\":\"nonce-62\",\"credential\":\"{{credential}}\"}}",
+      "wrote": {
+        "cloud-mint-jti-82f9be761453653940ef29b07f4884e01a164902462fe84798ac3655bc98c801": "2027-01-15T08:00:00.123Z",
+        "cloud-mint-nonce-5d223d0659572aab7f0acfbedb3ab1585f153e36216f52992088b6d937b58f77": "2027-01-15T08:00:00.123Z"
+      }
+    },
+    {
+      "name": "mint.named-device",
+      "path": "/api/t3-connect/mint-credential",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLW1pbnQrand0In0.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS02MyIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNjMiLCJjbGllbnRQcm9vZktleVRodW1icHJpbnQiOiJjbGllbnQta2V5IiwiY25mIjp7ImprdCI6ImNsaWVudC1rZXkifSwic2NvcGUiOlsiZW52aXJvbm1lbnQ6Y29ubmVjdCJdLCJkZXZpY2VJZCI6ImRldmljZS0xIn0.IQrwL8D-k3BtS4W3Juq9UgdLBbO6sTqsnEgK826VuA-U5AaBfwB77jbrVnbk9-LV_4RBgmorQDcIchgoYK7-Bg\"}",
+      "status": 200,
+      "noStore": true,
+      "answer": "{\"credential\":\"{{credential}}\",\"expiresAt\":\"2027-01-15T08:02:00.123Z\",\"proof\":\"{{proof}}\"}",
+      "proof": "{\"header\":{\"alg\":\"EdDSA\",\"typ\":\"t3-env-mint+jwt\"},\"payload\":{\"iss\":\"t3-env:test-environment\",\"aud\":\"https://issuer.example.test\",\"sub\":\"test-environment\",\"jti\":\"{{jti}}\",\"iat\":1800000000,\"exp\":1800000120,\"environmentId\":\"test-environment\",\"clientProofKeyThumbprint\":\"client-key\",\"requestNonce\":\"nonce-63\",\"credential\":\"{{credential}}\"}}",
+      "wrote": {
+        "cloud-mint-jti-42beeeda9734bf16b19bf2630f5f9fe0196bee93f302251608f59e33015725dc": "2027-01-15T08:00:00.123Z",
+        "cloud-mint-nonce-3639f925696451035d2d2d361853c4230d5c0fed286b38177918d47cac52d62e": "2027-01-15T08:00:00.123Z"
+      }
+    },
+    {
+      "name": "mint.blank-device",
+      "path": "/api/t3-connect/mint-credential",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLW1pbnQrand0In0.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS02NCIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNjQiLCJjbGllbnRQcm9vZktleVRodW1icHJpbnQiOiJjbGllbnQta2V5IiwiY25mIjp7ImprdCI6ImNsaWVudC1rZXkifSwic2NvcGUiOlsiZW52aXJvbm1lbnQ6Y29ubmVjdCJdLCJkZXZpY2VJZCI6IiAifQ.3FmIAPYpGl6ZIXtdErjAvHgs-hjGVyUAkszs3EdVUii4n8HY7tqArbM3pdhnBtNplEgR6HlWV3hxwqK0a8guAQ\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud mint request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "mint.null-device",
+      "path": "/api/t3-connect/mint-credential",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLW1pbnQrand0In0.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS02NSIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNjUiLCJjbGllbnRQcm9vZktleVRodW1icHJpbnQiOiJjbGllbnQta2V5IiwiY25mIjp7ImprdCI6ImNsaWVudC1rZXkifSwic2NvcGUiOlsiZW52aXJvbm1lbnQ6Y29ubmVjdCJdLCJkZXZpY2VJZCI6bnVsbH0.wqFVfwpgeIAx6NIV74C0qzv7-DlkaP65cVrxo0JOlwofdYZgOOSjLR4hrzTjw-MIneR8j_y1WBICLuphDr4nAA\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud mint request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "mint.wrong-scope",
+      "path": "/api/t3-connect/mint-credential",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLW1pbnQrand0In0.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS02NiIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNjYiLCJjbGllbnRQcm9vZktleVRodW1icHJpbnQiOiJjbGllbnQta2V5IiwiY25mIjp7ImprdCI6ImNsaWVudC1rZXkifSwic2NvcGUiOlsiZW52aXJvbm1lbnQ6c3RhdHVzIl19.rde-Dzm0vtzAZ3hdto2Jai0wwB6r3Oxb7DTFwP-2_2xBkyOP1TM9R3zzUrxlVOe9VtE1GGGRNnrC8iLoVlVYCw\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud mint request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "mint.health-type",
+      "path": "/api/t3-connect/mint-credential",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS02NyIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNjciLCJjbGllbnRQcm9vZktleVRodW1icHJpbnQiOiJjbGllbnQta2V5IiwiY25mIjp7ImprdCI6ImNsaWVudC1rZXkifSwic2NvcGUiOlsiZW52aXJvbm1lbnQ6Y29ubmVjdCJdfQ.1rAgPD32r8VBZ0-spY8J1nbHmV-PPBp32RJN-CWBNWB_1RAfrdFyqIwVBq7XMqY_pKP7FAlG4lFdY4yFlJYxAA\"}",
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud mint request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "mint.with-approval",
+      "path": "/api/t3-connect/mint-credential",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLW1pbnQrand0In0.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS02OCIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNjgiLCJjbGllbnRQcm9vZktleVRodW1icHJpbnQiOiJjbGllbnQta2V5IiwiY25mIjp7ImprdCI6ImNsaWVudC1rZXkifSwic2NvcGUiOlsiZW52aXJvbm1lbnQ6Y29ubmVjdCJdfQ.5MITMcksxFgvthfOey-h7YdWIjSplob9ZNrVfyU_6QyXzIHvW_uVUb2vJtIXbgpLAitBi3vLC1Svk_RKaJ9GCw\"}",
+      "requireApproval": true,
+      "status": 200,
+      "noStore": true,
+      "answer": "{\"credential\":\"{{credential}}\",\"expiresAt\":\"2027-01-15T08:10:00.123Z\",\"proof\":\"{{proof}}\"}",
+      "proof": "{\"header\":{\"alg\":\"EdDSA\",\"typ\":\"t3-env-mint+jwt\"},\"payload\":{\"iss\":\"t3-env:test-environment\",\"aud\":\"https://issuer.example.test\",\"sub\":\"test-environment\",\"jti\":\"{{jti}}\",\"iat\":1800000000,\"exp\":1800000600,\"environmentId\":\"test-environment\",\"clientProofKeyThumbprint\":\"client-key\",\"requestNonce\":\"nonce-68\",\"credential\":\"{{credential}}\"}}",
+      "wrote": {
+        "cloud-mint-jti-e04c89db59689cd19de68f8fbb0da244f16acaec51d803d3a4e47817df842e77": "2027-01-15T08:00:00.123Z",
+        "cloud-mint-nonce-a3ac5c339860674f2a04fc2782ec68b80d494b5c4198dbc9ab3dc43572f6c6a8": "2027-01-15T08:00:00.123Z"
+      }
+    },
+    {
+      "name": "mint.with-approval-again",
+      "path": "/api/t3-connect/mint-credential",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLW1pbnQrand0In0.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS02OSIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNjkiLCJjbGllbnRQcm9vZktleVRodW1icHJpbnQiOiJjbGllbnQta2V5IiwiY25mIjp7ImprdCI6ImNsaWVudC1rZXkifSwic2NvcGUiOlsiZW52aXJvbm1lbnQ6Y29ubmVjdCJdfQ.bDH_rUWj8U-q-FCBznf6ABBScFXy6csS-L_bXxetO7PhuaMuH0qd7TbzkbuXTnTyv_V4iPiVzZpETLssgeDeBg\"}",
+      "status": 200,
+      "noStore": true,
+      "answer": "{\"credential\":\"{{credential}}\",\"expiresAt\":\"2027-01-15T08:10:00.123Z\",\"proof\":\"{{proof}}\"}",
+      "proof": "{\"header\":{\"alg\":\"EdDSA\",\"typ\":\"t3-env-mint+jwt\"},\"payload\":{\"iss\":\"t3-env:test-environment\",\"aud\":\"https://issuer.example.test\",\"sub\":\"test-environment\",\"jti\":\"{{jti}}\",\"iat\":1800000000,\"exp\":1800000600,\"environmentId\":\"test-environment\",\"clientProofKeyThumbprint\":\"client-key\",\"requestNonce\":\"nonce-69\",\"credential\":\"{{credential}}\"}}",
+      "wrote": {
+        "cloud-mint-jti-9fc588b4f897bb1609251131294b6ebf443bcfa0c45f2ea8c737a51aa80da601": "2027-01-15T08:00:00.123Z",
+        "cloud-mint-nonce-ad677b877d391ab3c56aebfbdabea91c2f21d8ba948894ab9be0aa843daaae79": "2027-01-15T08:00:00.123Z"
+      }
+    },
+    {
+      "name": "mint.without-approval",
+      "path": "/api/t3-connect/mint-credential",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLW1pbnQrand0In0.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS03MCIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNzAiLCJjbGllbnRQcm9vZktleVRodW1icHJpbnQiOiJjbGllbnQta2V5IiwiY25mIjp7ImprdCI6ImNsaWVudC1rZXkifSwic2NvcGUiOlsiZW52aXJvbm1lbnQ6Y29ubmVjdCJdfQ.81CsOAXQokc8h9K7iVgNk1Ou610FVVJ0PqidenrlZbjDt2ZhmOG7TvhXQiJLRGoR1vumwNRfPqDBniLELdW4Dg\"}",
+      "requireApproval": false,
+      "status": 200,
+      "noStore": true,
+      "answer": "{\"credential\":\"{{credential}}\",\"expiresAt\":\"2027-01-15T08:02:00.123Z\",\"proof\":\"{{proof}}\"}",
+      "proof": "{\"header\":{\"alg\":\"EdDSA\",\"typ\":\"t3-env-mint+jwt\"},\"payload\":{\"iss\":\"t3-env:test-environment\",\"aud\":\"https://issuer.example.test\",\"sub\":\"test-environment\",\"jti\":\"{{jti}}\",\"iat\":1800000000,\"exp\":1800000120,\"environmentId\":\"test-environment\",\"clientProofKeyThumbprint\":\"client-key\",\"requestNonce\":\"nonce-70\",\"credential\":\"{{credential}}\"}}",
+      "wrote": {
+        "cloud-mint-jti-f6d9ca1c5930127a317feafa5155761a478b7ead71005fe7b38df845ef810ad3": "2027-01-15T08:00:00.123Z",
+        "cloud-mint-nonce-e6435da7561f220b02af41e9af673bd0ae74380a298c09e30bb50522eb63943c": "2027-01-15T08:00:00.123Z"
+      }
+    },
+    {
+      "name": "health.escaped-key",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS03MSIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNzEiLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0.DYiX7Ov4DA2Zz4hB_i017W9ej7DsGasbbd3B8BvB-51SYjzruTh1xE9Mhu8VxbgomdHRizvVRvzQMM5xTteVDg\"}",
+      "secrets": {
+        "cloud-mint-ed25519-public-key": "-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\n-----END PUBLIC KEY-----"
+      },
+      "status": 200,
+      "noStore": true,
+      "answer": "{\"environmentId\":\"test-environment\",\"status\":\"online\",\"descriptor\":{\"environmentId\":\"test-environment\",\"label\":\"Golden\",\"platform\":{\"os\":\"linux\",\"arch\":\"x64\"},\"serverVersion\":\"0.0.0-test\",\"capabilities\":{\"repositoryIdentity\":false}},\"checkedAt\":\"2027-01-15T08:00:00.123Z\",\"proof\":\"{{proof}}\"}",
+      "proof": "{\"header\":{\"alg\":\"EdDSA\",\"typ\":\"t3-env-health+jwt\"},\"payload\":{\"iss\":\"t3-env:test-environment\",\"aud\":\"https://issuer.example.test\",\"sub\":\"test-environment\",\"jti\":\"{{jti}}\",\"iat\":1800000000,\"exp\":1800000300,\"environmentId\":\"test-environment\",\"requestNonce\":\"nonce-71\",\"status\":\"online\",\"descriptor\":{\"environmentId\":\"test-environment\",\"label\":\"Golden\",\"platform\":{\"os\":\"linux\",\"arch\":\"x64\"},\"serverVersion\":\"0.0.0-test\",\"capabilities\":{\"repositoryIdentity\":false}},\"checkedAt\":\"2027-01-15T08:00:00.123Z\"}}",
+      "wrote": {
+        "cloud-health-jti-1ea787555d42ee3264127e12b51ee190ff8c64671c99d6e80942a14e8d1cb045": "2027-01-15T08:00:00.123Z",
+        "cloud-health-nonce-2ec3b5c33018be3de3def3b508f6c8849aa4875194f382852e03211b551d55b4": "2027-01-15T08:00:00.123Z"
+      }
+    },
+    {
+      "name": "health.byte-order-mark",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS03MiIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNzIiLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0.YwiLicYwYsCInGCED0OAHy6gVL1KRBkPT_7sYXWU_2GMRalYTH_Ic-m_sy-0JU6VQFYg4Mgl0_itOrH2VDj6Dw\"}",
+      "secrets": {
+        "cloud-mint-ed25519-public-key": "﻿-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\n-----END PUBLIC KEY-----\n"
+      },
+      "status": 200,
+      "noStore": true,
+      "answer": "{\"environmentId\":\"test-environment\",\"status\":\"online\",\"descriptor\":{\"environmentId\":\"test-environment\",\"label\":\"Golden\",\"platform\":{\"os\":\"linux\",\"arch\":\"x64\"},\"serverVersion\":\"0.0.0-test\",\"capabilities\":{\"repositoryIdentity\":false}},\"checkedAt\":\"2027-01-15T08:00:00.123Z\",\"proof\":\"{{proof}}\"}",
+      "proof": "{\"header\":{\"alg\":\"EdDSA\",\"typ\":\"t3-env-health+jwt\"},\"payload\":{\"iss\":\"t3-env:test-environment\",\"aud\":\"https://issuer.example.test\",\"sub\":\"test-environment\",\"jti\":\"{{jti}}\",\"iat\":1800000000,\"exp\":1800000300,\"environmentId\":\"test-environment\",\"requestNonce\":\"nonce-72\",\"status\":\"online\",\"descriptor\":{\"environmentId\":\"test-environment\",\"label\":\"Golden\",\"platform\":{\"os\":\"linux\",\"arch\":\"x64\"},\"serverVersion\":\"0.0.0-test\",\"capabilities\":{\"repositoryIdentity\":false}},\"checkedAt\":\"2027-01-15T08:00:00.123Z\"}}",
+      "wrote": {
+        "cloud-health-jti-bef2fba87564ed183fc3e10b9ae7c3d39ab06b2e24834ab2a0585f8d200a68e2": "2027-01-15T08:00:00.123Z",
+        "cloud-health-nonce-2e85bb9f4a81dd95e9aef95334c46df41dd2c3eb3c4f1317559e0912e3aaadbf": "2027-01-15T08:00:00.123Z"
+      }
+    },
+    {
+      "name": "health.two-keys",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS03MyIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNzMiLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0.PU-kDS8GOH8ZjklviBSsqX99FAeqOE4xm3uJTRiWgZ8g9A_WDwIKIHHRxMKru3ek9wFWELHiVvwfHe6NByjgAQ\"}",
+      "secrets": {
+        "cloud-mint-ed25519-public-key": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\n-----END PUBLIC KEY-----\n-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\n-----END PUBLIC KEY-----\n"
+      },
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.key-of-another-kind",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS03NCIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNzQiLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0.POV1PyzhpVwxbIkzCo_bC8P0ctgdQt1F7803FrrkLfBSPn57_51ocvDR-GAG1_NCdrMsMhe_xhJvxH64PyNUAQ\"}",
+      "secrets": {
+        "cloud-mint-ed25519-public-key": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VuAyEAV9tLNZ8jrl4Ubk4lEgVnBHIlBjSMFQwUdT0Mkz0E1CE=\n-----END PUBLIC KEY-----\n"
+      },
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "health.no-key",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\"eyJhbGciOiJFZERTQSIsInR5cCI6InQzLWNsb3VkLWhlYWx0aCtqd3QifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJhdWQiOiJ0My1lbnY6dGVzdC1lbnZpcm9ubWVudCIsInN1YiI6ImNsb3VkLXVzZXItMSIsImp0aSI6Ii4uL2p0aS03NSIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwMDYwLCJlbnZpcm9ubWVudElkIjoidGVzdC1lbnZpcm9ubWVudCIsIm5vbmNlIjoibm9uY2UtNzUiLCJzY29wZSI6WyJlbnZpcm9ubWVudDpzdGF0dXMiXX0._XkC3fJWG1vN01UgbPDAbBbGk6HYl6KYOPUEZ2XXuL36Alt8eAE38UXCwsPBkGR1iIa9vEVg3kuTc42mF4p5AQ\"}",
+      "secrets": {
+        "cloud-mint-ed25519-public-key": "nothing"
+      },
+      "status": 401,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpUnauthorizedError\",\"message\":\"Invalid cloud health request.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "route.no-proof",
+      "path": "/api/t3-connect/health",
+      "sent": "{}",
+      "secrets": {
+        "cloud-mint-ed25519-public-key": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\n-----END PUBLIC KEY-----\n",
+        "cloud-relay-url": "https://relay.example.test",
+        "cloud-relay-issuer": " https://issuer.example.test// ",
+        "cloud-linked-user-id": "cloud-user-1",
+        "cloud-relay-environment-credential": "test-credential-1"
+      },
+      "status": 400,
+      "noStore": false,
+      "answer": "",
+      "wrote": {}
+    },
+    {
+      "name": "route.blank-proof",
+      "path": "/api/t3-connect/health",
+      "sent": "{\"proof\":\" \"}",
+      "status": 400,
+      "noStore": false,
+      "answer": "",
+      "wrote": {}
+    },
+    {
+      "name": "route.no-json",
+      "path": "/api/t3-connect/mint-credential",
+      "sent": "{",
+      "status": 400,
+      "noStore": false,
+      "answer": "",
+      "wrote": {}
+    },
+    {
+      "name": "route.form",
+      "path": "/api/t3-connect/mint-credential",
+      "sent": "proof=a",
+      "status": 415,
+      "noStore": false,
+      "answer": "Unsupported content-type: application/x-www-form-urlencoded",
+      "wrote": {}
+    },
+    {
+      "name": "route.too-large",
+      "path": "/api/t3-connect/health",
+      "sent": null,
+      "status": 413,
+      "noStore": false,
+      "answer": "",
+      "wrote": {}
+    },
+    {
+      "name": "state.nothing",
+      "path": "/api/connect/link-state",
+      "sent": "",
+      "secrets": {
+        "cloud-health-jti-1ea787555d42ee3264127e12b51ee190ff8c64671c99d6e80942a14e8d1cb045": null,
+        "cloud-health-jti-3e0dd909dd16180d0213e1c0109db54347063b5dd792992da474fb3b722fb420": null,
+        "cloud-health-jti-3fbea4238aab21c8ed5c6f4cdbb328b9ad92757bb9b9083433d627db33a96b7a": null,
+        "cloud-health-jti-6b1f33e14e498c16cc4011269797d0f1e1d782acad2c55d6b3441f634c1fde90": null,
+        "cloud-health-jti-6c9c116ddef650b0e8a6ae612f9ebf5ac6d4889c9889e6e0b90411fd4f73fda2": null,
+        "cloud-health-jti-70bdb7151946c3759ea1177661a11c3b32f3bb62a14b4a3fc5640a9c84305cfe": null,
+        "cloud-health-jti-73edf293a29d9fafa21cacbec29e0e0b6a6c3e3e83c334b433b89a4727ff98d5": null,
+        "cloud-health-jti-8b46efe08756494fd1b8d0a0b81773a4ee9f12d84baf5ad15506ebe034b3277e": null,
+        "cloud-health-jti-925f5e4eb0025583b4a8aa70e774e617360b16ef5b92256f13543cdcfd9a60df": null,
+        "cloud-health-jti-a790454aac3a81c6701855ce472f2be816013d7c5e8c8f15bff7255221d1f067": null,
+        "cloud-health-jti-bef2fba87564ed183fc3e10b9ae7c3d39ab06b2e24834ab2a0585f8d200a68e2": null,
+        "cloud-health-jti-c3012e9b1a233284c94dce19b611b2e469cb1abedc7ed5141b9dade1262701bd": null,
+        "cloud-health-jti-c5e97c781e14aa1203ad851cd4ddd675fd9c74648d6cb0d422ba0ee18688e114": null,
+        "cloud-health-jti-dd2d0830ca1d698c63a76a7a9e92e6aa04a9b65a30735dfbc935d901e50cc8b3": null,
+        "cloud-health-jti-e39ba339f7c642ef8a8b8b8b4f09eff8feece0990fe332e1e7e3d69d734e8d59": null,
+        "cloud-health-jti-f970118a105ce3d523022e9e3b646dcd070f7a45fcb227f0d12b5f8dfc6457dd": null,
+        "cloud-health-nonce-0284272e910ab6c72bda2a2aebf7a6547a30b167622011d7bce9510ed75e1702": null,
+        "cloud-health-nonce-2377a8d8b1d8eab615925c71480d1ea564a789fd6eb700aef06ca9c32e6b2f24": null,
+        "cloud-health-nonce-268ff63b766e113927bdd7cde47d10d9a862a3c315435c6e8b4d0e53a47d8efb": null,
+        "cloud-health-nonce-2a875b3913111e9e97188e17a24a1964e2005645ad6a6cce459829c002931270": null,
+        "cloud-health-nonce-2e85bb9f4a81dd95e9aef95334c46df41dd2c3eb3c4f1317559e0912e3aaadbf": null,
+        "cloud-health-nonce-2ec3b5c33018be3de3def3b508f6c8849aa4875194f382852e03211b551d55b4": null,
+        "cloud-health-nonce-371f4e2c0b4ce4247fc0c4fc81a3aaa160a79892540ba3b6bd9e3572731e4102": null,
+        "cloud-health-nonce-3d85e1bad5de65a320e3a3ff5dc6398767c43acbe37553ec65e65d29936bf22b": null,
+        "cloud-health-nonce-417d4b251d94fbefe754bbe97db666740ada6ca89652f10870147b01242b63eb": null,
+        "cloud-health-nonce-5e55ee4098dd8e25e61b955ff8d50d93cca768237c19dae1e1eb461d21705a8c": null,
+        "cloud-health-nonce-6d6005643d2792470fd8639db0e7a76984d52fe67ab0d8ae15205794fb4865f0": null,
+        "cloud-health-nonce-74d451004cae7233008b0b8455f10290163f96e55c42b3e9224fa81baeb755bb": null,
+        "cloud-health-nonce-acf2d01b256454565e46c97a3132097ed0f29d5263a6b8bce70c1ecc3f008473": null,
+        "cloud-health-nonce-b629ed66c7f4554af962a27a29db699435b178f8d548ffbf0719d103b5f00de4": null,
+        "cloud-health-nonce-c164f9ab5c0eb5473afd6a40f4489d3506d67e00afbc3f79dd94acbef78a03d6": null,
+        "cloud-health-nonce-f45c60128652320aeed705fd5f13565165d46da334c57efef10aea0ecf92e75a": null,
+        "cloud-linked-user-id": null,
+        "cloud-mint-ed25519-public-key": null,
+        "cloud-mint-jti-42beeeda9734bf16b19bf2630f5f9fe0196bee93f302251608f59e33015725dc": null,
+        "cloud-mint-jti-501beca9d4694a9765d9ae94386dd26b154f2db1bbb2b4b7c74c54668fcb4883": null,
+        "cloud-mint-jti-70bdb7151946c3759ea1177661a11c3b32f3bb62a14b4a3fc5640a9c84305cfe": null,
+        "cloud-mint-jti-82f9be761453653940ef29b07f4884e01a164902462fe84798ac3655bc98c801": null,
+        "cloud-mint-jti-9fc588b4f897bb1609251131294b6ebf443bcfa0c45f2ea8c737a51aa80da601": null,
+        "cloud-mint-jti-e04c89db59689cd19de68f8fbb0da244f16acaec51d803d3a4e47817df842e77": null,
+        "cloud-mint-jti-f6d9ca1c5930127a317feafa5155761a478b7ead71005fe7b38df845ef810ad3": null,
+        "cloud-mint-nonce-0284272e910ab6c72bda2a2aebf7a6547a30b167622011d7bce9510ed75e1702": null,
+        "cloud-mint-nonce-2ac454ac1af404aa310306e026cce345a64e7bf41bba102a83ced32845073b01": null,
+        "cloud-mint-nonce-3639f925696451035d2d2d361853c4230d5c0fed286b38177918d47cac52d62e": null,
+        "cloud-mint-nonce-5d223d0659572aab7f0acfbedb3ab1585f153e36216f52992088b6d937b58f77": null,
+        "cloud-mint-nonce-a3ac5c339860674f2a04fc2782ec68b80d494b5c4198dbc9ab3dc43572f6c6a8": null,
+        "cloud-mint-nonce-ad677b877d391ab3c56aebfbdabea91c2f21d8ba948894ab9be0aa843daaae79": null,
+        "cloud-mint-nonce-e6435da7561f220b02af41e9af673bd0ae74380a298c09e30bb50522eb63943c": null,
+        "cloud-relay-environment-credential": null,
+        "cloud-relay-issuer": null,
+        "cloud-relay-url": null
+      },
+      "status": 200,
+      "noStore": false,
+      "answer": "{\"linked\":false,\"cloudUserId\":null,\"relayUrl\":null,\"relayIssuer\":null,\"managedTunnelActive\":false,\"publishAgentActivity\":false,\"holdWebhooksWhileOffline\":false,\"linkRevoked\":false,\"linkableHere\":true}",
+      "wrote": {}
+    },
+    {
+      "name": "link.http-url",
+      "path": "/api/connect/relay-config",
+      "sent": "{\"relayUrl\":\"http://relay.example.test\",\"relayIssuer\":\"https://issuer.example.test\",\"cloudUserId\":\"cloud-user-1\",\"environmentCredential\":\"test-credential-1\",\"cloudMintPublicKey\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\n-----END PUBLIC KEY-----\\n\",\"endpointRuntime\":null}",
+      "status": 400,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpBadRequestError\",\"message\":\"Relay URL must be a secure absolute HTTPS URL.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "link.url-with-path",
+      "path": "/api/connect/relay-config",
+      "sent": "{\"relayUrl\":\"https://relay.example.test/a\",\"relayIssuer\":\"https://issuer.example.test\",\"cloudUserId\":\"cloud-user-1\",\"environmentCredential\":\"test-credential-1\",\"cloudMintPublicKey\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\n-----END PUBLIC KEY-----\\n\",\"endpointRuntime\":null}",
+      "status": 400,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpBadRequestError\",\"message\":\"Relay URL must be a secure absolute HTTPS URL.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "link.url-with-user",
+      "path": "/api/connect/relay-config",
+      "sent": "{\"relayUrl\":\"https://a@relay.example.test\",\"relayIssuer\":\"https://issuer.example.test\",\"cloudUserId\":\"cloud-user-1\",\"environmentCredential\":\"test-credential-1\",\"cloudMintPublicKey\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\n-----END PUBLIC KEY-----\\n\",\"endpointRuntime\":null}",
+      "status": 400,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpBadRequestError\",\"message\":\"Relay URL must be a secure absolute HTTPS URL.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "link.url-with-query",
+      "path": "/api/connect/relay-config",
+      "sent": "{\"relayUrl\":\"https://relay.example.test/?a=1\",\"relayIssuer\":\"https://issuer.example.test\",\"cloudUserId\":\"cloud-user-1\",\"environmentCredential\":\"test-credential-1\",\"cloudMintPublicKey\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\n-----END PUBLIC KEY-----\\n\",\"endpointRuntime\":null}",
+      "status": 400,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpBadRequestError\",\"message\":\"Relay URL must be a secure absolute HTTPS URL.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "link.url-with-hash",
+      "path": "/api/connect/relay-config",
+      "sent": "{\"relayUrl\":\"https://relay.example.test/#a\",\"relayIssuer\":\"https://issuer.example.test\",\"cloudUserId\":\"cloud-user-1\",\"environmentCredential\":\"test-credential-1\",\"cloudMintPublicKey\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\n-----END PUBLIC KEY-----\\n\",\"endpointRuntime\":null}",
+      "status": 400,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpBadRequestError\",\"message\":\"Relay URL must be a secure absolute HTTPS URL.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "link.no-url",
+      "path": "/api/connect/relay-config",
+      "sent": "{\"relayUrl\":\"relay\",\"relayIssuer\":\"https://issuer.example.test\",\"cloudUserId\":\"cloud-user-1\",\"environmentCredential\":\"test-credential-1\",\"cloudMintPublicKey\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\n-----END PUBLIC KEY-----\\n\",\"endpointRuntime\":null}",
+      "status": 400,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpBadRequestError\",\"message\":\"Relay URL must be a secure absolute HTTPS URL.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "link.bad-issuer",
+      "path": "/api/connect/relay-config",
+      "sent": "{\"relayUrl\":\"https://relay.example.test\",\"relayIssuer\":\"http://issuer.example.test\",\"cloudUserId\":\"cloud-user-1\",\"environmentCredential\":\"test-credential-1\",\"cloudMintPublicKey\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\n-----END PUBLIC KEY-----\\n\",\"endpointRuntime\":null}",
+      "status": 400,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpBadRequestError\",\"message\":\"Relay issuer must be a secure absolute HTTPS URL.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "link.blank-credential",
+      "path": "/api/connect/relay-config",
+      "sent": "{\"relayUrl\":\"https://relay.example.test\",\"relayIssuer\":\"https://issuer.example.test\",\"cloudUserId\":\"cloud-user-1\",\"environmentCredential\":\" \",\"cloudMintPublicKey\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\n-----END PUBLIC KEY-----\\n\",\"endpointRuntime\":null}",
+      "status": 400,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpBadRequestError\",\"message\":\"Relay environment credential is required.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "link.blank-account",
+      "path": "/api/connect/relay-config",
+      "sent": "{\"relayUrl\":\"https://relay.example.test\",\"relayIssuer\":\"https://issuer.example.test\",\"cloudUserId\":\"\\t\",\"environmentCredential\":\"test-credential-1\",\"cloudMintPublicKey\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\n-----END PUBLIC KEY-----\\n\",\"endpointRuntime\":null}",
+      "status": 400,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpBadRequestError\",\"message\":\"Cloud user id is required.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "link.bad-key",
+      "path": "/api/connect/relay-config",
+      "sent": "{\"relayUrl\":\"https://relay.example.test\",\"relayIssuer\":\"https://issuer.example.test\",\"cloudUserId\":\"cloud-user-1\",\"environmentCredential\":\"test-credential-1\",\"cloudMintPublicKey\":\"key\",\"endpointRuntime\":null}",
+      "status": 400,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpBadRequestError\",\"message\":\"Cloud mint public key must be a valid Ed25519 public key.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "link.relay-runtime",
+      "path": "/api/connect/relay-config",
+      "sent": "{\"relayUrl\":\"https://relay.example.test\",\"relayIssuer\":\"https://issuer.example.test\",\"cloudUserId\":\"cloud-user-1\",\"environmentCredential\":\"test-credential-1\",\"cloudMintPublicKey\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\n-----END PUBLIC KEY-----\\n\",\"endpointRuntime\":{\"providerKind\":\"t3_relay\",\"connectorToken\":\"test-token\",\"tunnelId\":\"t1\"}}",
+      "status": 503,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentCloudEndpointUnavailableError\",\"message\":\"Managed endpoint runtime could not be started.\",\"endpointRuntimeStatus\":{\"status\":\"unsupported\",\"providerKind\":\"t3_relay\"}}",
+      "wrote": {}
+    },
+    {
+      "name": "link.manual-runtime",
+      "path": "/api/connect/relay-config",
+      "sent": "{\"relayUrl\":\"https://relay.example.test\",\"relayIssuer\":\"https://issuer.example.test\",\"cloudUserId\":\"cloud-user-1\",\"environmentCredential\":\"test-credential-1\",\"cloudMintPublicKey\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\n-----END PUBLIC KEY-----\\n\",\"endpointRuntime\":{\"providerKind\":\"manual\",\"connectorToken\":\"test-token\",\"tunnelId\":\"t1\"}}",
+      "status": 503,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentCloudEndpointUnavailableError\",\"message\":\"Managed endpoint runtime could not be started.\",\"endpointRuntimeStatus\":{\"status\":\"unsupported\",\"providerKind\":\"manual\"}}",
+      "wrote": {}
+    },
+    {
+      "name": "link.unknown-runtime",
+      "path": "/api/connect/relay-config",
+      "sent": "{\"relayUrl\":\"https://relay.example.test\",\"relayIssuer\":\"https://issuer.example.test\",\"cloudUserId\":\"cloud-user-1\",\"environmentCredential\":\"test-credential-1\",\"cloudMintPublicKey\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\n-----END PUBLIC KEY-----\\n\",\"endpointRuntime\":{\"providerKind\":\"other\",\"connectorToken\":\"test-token\",\"tunnelId\":\"t1\"}}",
+      "status": 400,
+      "noStore": false,
+      "answer": "",
+      "wrote": {}
+    },
+    {
+      "name": "link.no-runtime",
+      "path": "/api/connect/relay-config",
+      "sent": "{\"relayUrl\":\"https://relay.example.test\",\"relayIssuer\":\"https://issuer.example.test\",\"cloudUserId\":\"cloud-user-1\",\"environmentCredential\":\"test-credential-1\",\"cloudMintPublicKey\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\n-----END PUBLIC KEY-----\\n\"}",
+      "status": 400,
+      "noStore": false,
+      "answer": "",
+      "wrote": {}
+    },
+    {
+      "name": "link.null-issuer",
+      "path": "/api/connect/relay-config",
+      "sent": "{\"relayUrl\":\"https://relay.example.test\",\"relayIssuer\":null,\"cloudUserId\":\"cloud-user-1\",\"environmentCredential\":\"test-credential-1\",\"cloudMintPublicKey\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\n-----END PUBLIC KEY-----\\n\",\"endpointRuntime\":null}",
+      "status": 200,
+      "noStore": false,
+      "answer": "{\"ok\":true,\"endpointRuntimeStatus\":{\"status\":\"disabled\"}}",
+      "wrote": {
+        "cloud-linked-user-id": "cloud-user-1",
+        "cloud-mint-ed25519-public-key": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\n-----END PUBLIC KEY-----\n",
+        "cloud-relay-environment-credential": "test-credential-1",
+        "cloud-relay-issuer": "https://relay.example.test",
+        "cloud-relay-url": "https://relay.example.test"
+      }
+    },
+    {
+      "name": "link.number-account",
+      "path": "/api/connect/relay-config",
+      "sent": "{\"relayUrl\":\"https://relay.example.test\",\"relayIssuer\":\"https://issuer.example.test\",\"cloudUserId\":1,\"environmentCredential\":\"test-credential-1\",\"cloudMintPublicKey\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\n-----END PUBLIC KEY-----\\n\",\"endpointRuntime\":null}",
+      "status": 400,
+      "noStore": false,
+      "answer": "",
+      "wrote": {}
+    },
+    {
+      "name": "unlink.after-refusals",
+      "path": "/api/connect/unlink",
+      "sent": "",
+      "status": 200,
+      "noStore": false,
+      "answer": "{\"ok\":true,\"endpointRuntimeStatus\":{\"status\":\"disabled\"}}",
+      "wrote": {
+        "cloud-linked-user-id": null,
+        "cloud-mint-ed25519-public-key": null,
+        "cloud-relay-environment-credential": null,
+        "cloud-relay-issuer": null,
+        "cloud-relay-url": null
+      }
+    },
+    {
+      "name": "link",
+      "path": "/api/connect/relay-config",
+      "sent": "{\"relayUrl\":\"https://relay.example.test\",\"relayIssuer\":\"https://issuer.example.test\",\"cloudUserId\":\"cloud-user-1\",\"environmentCredential\":\"test-credential-1\",\"cloudMintPublicKey\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\n-----END PUBLIC KEY-----\\n\",\"endpointRuntime\":null}",
+      "status": 200,
+      "noStore": false,
+      "answer": "{\"ok\":true,\"endpointRuntimeStatus\":{\"status\":\"disabled\"}}",
+      "wrote": {
+        "cloud-linked-user-id": "cloud-user-1",
+        "cloud-mint-ed25519-public-key": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\n-----END PUBLIC KEY-----\n",
+        "cloud-relay-environment-credential": "test-credential-1",
+        "cloud-relay-issuer": "https://issuer.example.test",
+        "cloud-relay-url": "https://relay.example.test"
+      }
+    },
+    {
+      "name": "state.linked",
+      "path": "/api/connect/link-state",
+      "sent": "",
+      "status": 200,
+      "noStore": false,
+      "answer": "{\"linked\":true,\"cloudUserId\":\"cloud-user-1\",\"relayUrl\":\"https://relay.example.test\",\"relayIssuer\":\"https://issuer.example.test\",\"managedTunnelActive\":false,\"publishAgentActivity\":false,\"holdWebhooksWhileOffline\":false,\"linkRevoked\":false,\"linkableHere\":true}",
+      "wrote": {}
+    },
+    {
+      "name": "link.again-without-issuer",
+      "path": "/api/connect/relay-config",
+      "sent": "{\"relayUrl\":\" https://relay.example.test// \",\"cloudUserId\":\"cloud-user-1\",\"environmentCredential\":\"test-credential-1\",\"cloudMintPublicKey\":\"-----BEGIN PUBLIC KEY-----\\\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\\\n-----END PUBLIC KEY-----\",\"endpointRuntime\":null}",
+      "status": 200,
+      "noStore": false,
+      "answer": "{\"ok\":true,\"endpointRuntimeStatus\":{\"status\":\"disabled\"}}",
+      "wrote": {
+        "cloud-mint-ed25519-public-key": "-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\n-----END PUBLIC KEY-----",
+        "cloud-relay-issuer": " https://relay.example.test// ",
+        "cloud-relay-url": " https://relay.example.test// "
+      }
+    },
+    {
+      "name": "link.other-account",
+      "path": "/api/connect/relay-config",
+      "sent": "{\"relayUrl\":\"https://relay.example.test\",\"relayIssuer\":\"https://issuer.example.test\",\"cloudUserId\":\"cloud-user-2\",\"environmentCredential\":\"test-credential-1\",\"cloudMintPublicKey\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\n-----END PUBLIC KEY-----\\n\",\"endpointRuntime\":null}",
+      "status": 409,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpConflictError\",\"message\":\"This environment is already linked to a different cloud account. Unlink it before switching accounts.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "link.unreadable-account",
+      "path": "/api/connect/relay-config",
+      "sent": "{\"relayUrl\":\"https://relay.example.test\",\"relayIssuer\":\"https://issuer.example.test\",\"cloudUserId\":\"cloud-user-1\",\"environmentCredential\":\"test-credential-1\",\"cloudMintPublicKey\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\n-----END PUBLIC KEY-----\\n\",\"endpointRuntime\":null}",
+      "unreadable": ["cloud-linked-user-id"],
+      "status": 500,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpInternalServerError\",\"message\":\"Could not persist environment relay configuration.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "state.unreadable",
+      "path": "/api/connect/link-state",
+      "sent": "",
+      "unreadable": ["cloud-relay-url"],
+      "status": 500,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentHttpInternalServerError\",\"message\":\"Could not read environment relay configuration.\"}",
+      "wrote": {}
+    },
+    {
+      "name": "state.preferences-and-tunnel",
+      "path": "/api/connect/link-state",
+      "sent": "",
+      "secrets": {
+        "cloud-publish-agent-activity": "true",
+        "cloud-hold-webhooks-while-offline": "true",
+        "cloud-endpoint-runtime-config": "{\"providerKind\":\"cloudflare_tunnel\",\"connectorToken\":\"test-token\",\"tunnelId\":\"t1\"}",
+        "cloud-endpoint-confirmed-origin": "{}",
+        "cloud-cli-desired-link": "managed",
+        "cloud-link-revoked": "true"
+      },
+      "status": 200,
+      "noStore": false,
+      "answer": "{\"linked\":true,\"cloudUserId\":\"cloud-user-1\",\"relayUrl\":\" https://relay.example.test// \",\"relayIssuer\":\" https://relay.example.test// \",\"managedTunnelActive\":true,\"publishAgentActivity\":true,\"holdWebhooksWhileOffline\":true,\"linkRevoked\":true,\"linkableHere\":true}",
+      "wrote": {}
+    },
+    {
+      "name": "link.revoked-same-account",
+      "path": "/api/connect/relay-config",
+      "sent": "{\"relayUrl\":\"https://relay.example.test\",\"relayIssuer\":\"https://issuer.example.test\",\"cloudUserId\":\"cloud-user-1\",\"environmentCredential\":\"test-credential-1\",\"cloudMintPublicKey\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\n-----END PUBLIC KEY-----\\n\",\"endpointRuntime\":null}",
+      "status": 200,
+      "noStore": false,
+      "answer": "{\"ok\":true,\"endpointRuntimeStatus\":{\"status\":\"disabled\"}}",
+      "wrote": {
+        "cloud-endpoint-confirmed-origin": null,
+        "cloud-endpoint-runtime-config": null,
+        "cloud-link-revoked": null,
+        "cloud-mint-ed25519-public-key": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\n-----END PUBLIC KEY-----\n",
+        "cloud-relay-issuer": "https://issuer.example.test",
+        "cloud-relay-url": "https://relay.example.test"
+      }
+    },
+    {
+      "name": "link.revoked-other-account",
+      "path": "/api/connect/relay-config",
+      "sent": "{\"relayUrl\":\"https://relay.example.test\",\"relayIssuer\":\"https://issuer.example.test\",\"cloudUserId\":\"cloud-user-2\",\"environmentCredential\":\"test-credential-1\",\"cloudMintPublicKey\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\n-----END PUBLIC KEY-----\\n\",\"endpointRuntime\":null}",
+      "secrets": {
+        "cloud-link-revoked": "true"
+      },
+      "status": 200,
+      "noStore": false,
+      "answer": "{\"ok\":true,\"endpointRuntimeStatus\":{\"status\":\"disabled\"}}",
+      "wrote": {
+        "cloud-cli-desired-link": null,
+        "cloud-link-revoked": null,
+        "cloud-linked-user-id": "cloud-user-2"
+      }
+    },
+    {
+      "name": "state.revoked-without-account",
+      "path": "/api/connect/link-state",
+      "sent": "",
+      "secrets": {
+        "cloud-link-revoked": "true",
+        "cloud-linked-user-id": null
+      },
+      "status": 200,
+      "noStore": false,
+      "answer": "{\"linked\":false,\"cloudUserId\":null,\"relayUrl\":\"https://relay.example.test\",\"relayIssuer\":\"https://issuer.example.test\",\"managedTunnelActive\":false,\"publishAgentActivity\":true,\"holdWebhooksWhileOffline\":true,\"linkRevoked\":false,\"linkableHere\":true}",
+      "wrote": {}
+    },
+    {
+      "name": "link.tunnel-with-nulls-is-refused",
+      "path": "/api/connect/relay-config",
+      "sent": "{\"relayUrl\":\"https://relay.example.test\",\"relayIssuer\":\"https://issuer.example.test\",\"cloudUserId\":\"cloud-user-1\",\"environmentCredential\":\"test-credential-1\",\"cloudMintPublicKey\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\n-----END PUBLIC KEY-----\\n\",\"endpointRuntime\":{\"providerKind\":\"manual\",\"connectorToken\":\"test-token\",\"tunnelId\":null}}",
+      "status": 503,
+      "noStore": false,
+      "answer": "{\"_tag\":\"EnvironmentCloudEndpointUnavailableError\",\"message\":\"Managed endpoint runtime could not be started.\",\"endpointRuntimeStatus\":{\"status\":\"unsupported\",\"providerKind\":\"manual\"}}",
+      "wrote": {}
+    },
+    {
+      "name": "link.tunnel",
+      "path": "/api/connect/relay-config",
+      "sent": "{\"relayUrl\":\"https://relay.example.test\",\"relayIssuer\":\"https://issuer.example.test\",\"cloudUserId\":\"cloud-user-1\",\"environmentCredential\":\"test-credential-1\",\"cloudMintPublicKey\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\n-----END PUBLIC KEY-----\\n\",\"endpointRuntime\":{\"providerKind\":\"cloudflare_tunnel\",\"connectorToken\":\" test-token \",\"tunnelId\":null,\"tunnelName\":\"one\"}}",
+      "status": 500,
+      "noStore": false,
+      "answer": "",
+      "wrote": {
+        "cloud-link-revoked": null,
+        "cloud-endpoint-runtime-config": "{\"providerKind\":\"cloudflare_tunnel\",\"connectorToken\":\"test-token\",\"tunnelName\":\"one\"}",
+        "cloud-linked-user-id": "cloud-user-1"
+      }
+    },
+    {
+      "name": "state.tunnel",
+      "path": "/api/connect/link-state",
+      "sent": "",
+      "status": 200,
+      "noStore": false,
+      "answer": "{\"linked\":true,\"cloudUserId\":\"cloud-user-1\",\"relayUrl\":\"https://relay.example.test\",\"relayIssuer\":\"https://issuer.example.test\",\"managedTunnelActive\":true,\"publishAgentActivity\":true,\"holdWebhooksWhileOffline\":true,\"linkRevoked\":false,\"linkableHere\":true}",
+      "wrote": {}
+    },
+    {
+      "name": "unlink",
+      "path": "/api/connect/unlink",
+      "sent": "",
+      "secrets": {
+        "cloud-mint-ed25519-public-key": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\n-----END PUBLIC KEY-----\n",
+        "cloud-relay-url": "https://relay.example.test",
+        "cloud-relay-issuer": " https://issuer.example.test// ",
+        "cloud-linked-user-id": "cloud-user-1",
+        "cloud-relay-environment-credential": "test-credential-1",
+        "cloud-endpoint-runtime-config": "{}",
+        "cloud-cli-desired-link": "managed"
+      },
+      "status": 200,
+      "noStore": false,
+      "answer": "{\"ok\":true,\"endpointRuntimeStatus\":{\"status\":\"disabled\"}}",
+      "wrote": {
+        "cloud-cli-desired-link": null,
+        "cloud-endpoint-runtime-config": null,
+        "cloud-hold-webhooks-while-offline": null,
+        "cloud-linked-user-id": null,
+        "cloud-mint-ed25519-public-key": null,
+        "cloud-publish-agent-activity": null,
+        "cloud-relay-environment-credential": null,
+        "cloud-relay-issuer": null,
+        "cloud-relay-url": null
+      }
+    },
+    {
+      "name": "state.unlinked",
+      "path": "/api/connect/link-state",
+      "sent": "",
+      "status": 200,
+      "noStore": false,
+      "answer": "{\"linked\":false,\"cloudUserId\":null,\"relayUrl\":null,\"relayIssuer\":null,\"managedTunnelActive\":false,\"publishAgentActivity\":false,\"holdWebhooksWhileOffline\":false,\"linkRevoked\":false,\"linkableHere\":true}",
+      "wrote": {}
+    }
+  ],
+  "clientSteps": [
+    {
+      "scopes": null,
+      "method": "POST",
+      "path": "/api/connect/link-proof",
+      "sent": "{\"challenge\":\"challenge\",\"relayIssuer\":\"https://relay.example.test\",\"endpoint\":{\"httpBaseUrl\":\"https://a.example.test\",\"wsBaseUrl\":\"wss://a.example.test\",\"providerKind\":\"cloudflare_tunnel\"},\"origin\":{\"localHttpHost\":\"127.0.0.1\",\"localHttpPort\":3773}}",
+      "status": 401,
+      "noStore": false,
+      "answer": {
+        "_tag": "EnvironmentAuthInvalidError",
+        "code": "auth_invalid",
+        "reason": "missing_credential",
+        "traceId": "{{traceId}}"
+      }
+    },
+    {
+      "scopes": null,
+      "method": "POST",
+      "path": "/api/connect/link-proof",
+      "sent": "{}",
+      "status": 401,
+      "noStore": false,
+      "answer": {
+        "_tag": "EnvironmentAuthInvalidError",
+        "code": "auth_invalid",
+        "reason": "missing_credential",
+        "traceId": "{{traceId}}"
+      }
+    },
+    {
+      "scopes": null,
+      "method": "POST",
+      "path": "/api/connect/relay-config",
+      "sent": "{\"relayUrl\":\"relay\",\"relayIssuer\":\"https://issuer.example.test\",\"cloudUserId\":\"cloud-user-1\",\"environmentCredential\":\"test-credential-1\",\"cloudMintPublicKey\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\n-----END PUBLIC KEY-----\\n\",\"endpointRuntime\":null}",
+      "status": 401,
+      "noStore": false,
+      "answer": {
+        "_tag": "EnvironmentAuthInvalidError",
+        "code": "auth_invalid",
+        "reason": "missing_credential",
+        "traceId": "{{traceId}}"
+      }
+    },
+    {
+      "scopes": null,
+      "method": "POST",
+      "path": "/api/connect/relay-config",
+      "sent": "{}",
+      "status": 401,
+      "noStore": false,
+      "answer": {
+        "_tag": "EnvironmentAuthInvalidError",
+        "code": "auth_invalid",
+        "reason": "missing_credential",
+        "traceId": "{{traceId}}"
+      }
+    },
+    {
+      "scopes": null,
+      "method": "GET",
+      "path": "/api/connect/link-state",
+      "sent": "",
+      "status": 401,
+      "noStore": false,
+      "answer": {
+        "_tag": "EnvironmentAuthInvalidError",
+        "code": "auth_invalid",
+        "reason": "missing_credential",
+        "traceId": "{{traceId}}"
+      }
+    },
+    {
+      "scopes": null,
+      "method": "POST",
+      "path": "/api/connect/unlink",
+      "sent": "",
+      "status": 401,
+      "noStore": false,
+      "answer": {
+        "_tag": "EnvironmentAuthInvalidError",
+        "code": "auth_invalid",
+        "reason": "missing_credential",
+        "traceId": "{{traceId}}"
+      }
+    },
+    {
+      "scopes": null,
+      "method": "POST",
+      "path": "/api/connect/preferences",
+      "sent": "{\"publishAgentActivity\":true}",
+      "status": 401,
+      "noStore": false,
+      "answer": {
+        "_tag": "EnvironmentAuthInvalidError",
+        "code": "auth_invalid",
+        "reason": "missing_credential",
+        "traceId": "{{traceId}}"
+      }
+    },
+    {
+      "scopes": null,
+      "method": "POST",
+      "path": "/api/connect/preferences",
+      "sent": "{}",
+      "status": 401,
+      "noStore": false,
+      "answer": {
+        "_tag": "EnvironmentAuthInvalidError",
+        "code": "auth_invalid",
+        "reason": "missing_credential",
+        "traceId": "{{traceId}}"
+      }
+    },
+    {
+      "scopes": null,
+      "method": "POST",
+      "path": "/api/connect/live-activity-preference",
+      "sent": "{\"liveActivitiesEnabled\":true}",
+      "status": 401,
+      "noStore": false,
+      "answer": {
+        "_tag": "EnvironmentAuthInvalidError",
+        "code": "auth_invalid",
+        "reason": "missing_credential",
+        "traceId": "{{traceId}}"
+      }
+    },
+    {
+      "scopes": null,
+      "method": "POST",
+      "path": "/api/connect/live-activity-preference",
+      "sent": "{}",
+      "status": 401,
+      "noStore": false,
+      "answer": {
+        "_tag": "EnvironmentAuthInvalidError",
+        "code": "auth_invalid",
+        "reason": "missing_credential",
+        "traceId": "{{traceId}}"
+      }
+    },
+    {
+      "scopes": ["orchestration:read"],
+      "method": "POST",
+      "path": "/api/connect/link-proof",
+      "sent": "{\"challenge\":\"challenge\",\"relayIssuer\":\"https://relay.example.test\",\"endpoint\":{\"httpBaseUrl\":\"https://a.example.test\",\"wsBaseUrl\":\"wss://a.example.test\",\"providerKind\":\"cloudflare_tunnel\"},\"origin\":{\"localHttpHost\":\"127.0.0.1\",\"localHttpPort\":3773}}",
+      "status": 403,
+      "noStore": false,
+      "answer": {
+        "_tag": "EnvironmentScopeRequiredError",
+        "code": "insufficient_scope",
+        "requiredScope": "relay:write",
+        "requiredPermission": "relay:configure",
+        "traceId": "{{traceId}}"
+      }
+    },
+    {
+      "scopes": ["orchestration:read"],
+      "method": "POST",
+      "path": "/api/connect/link-proof",
+      "sent": "{}",
+      "status": 400,
+      "noStore": false,
+      "answer": ""
+    },
+    {
+      "scopes": ["orchestration:read"],
+      "method": "POST",
+      "path": "/api/connect/relay-config",
+      "sent": "{\"relayUrl\":\"relay\",\"relayIssuer\":\"https://issuer.example.test\",\"cloudUserId\":\"cloud-user-1\",\"environmentCredential\":\"test-credential-1\",\"cloudMintPublicKey\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\n-----END PUBLIC KEY-----\\n\",\"endpointRuntime\":null}",
+      "status": 403,
+      "noStore": false,
+      "answer": {
+        "_tag": "EnvironmentScopeRequiredError",
+        "code": "insufficient_scope",
+        "requiredScope": "relay:write",
+        "requiredPermission": "relay:configure",
+        "traceId": "{{traceId}}"
+      }
+    },
+    {
+      "scopes": ["orchestration:read"],
+      "method": "POST",
+      "path": "/api/connect/relay-config",
+      "sent": "{}",
+      "status": 400,
+      "noStore": false,
+      "answer": ""
+    },
+    {
+      "scopes": ["orchestration:read"],
+      "method": "GET",
+      "path": "/api/connect/link-state",
+      "sent": "",
+      "status": 403,
+      "noStore": false,
+      "answer": {
+        "_tag": "EnvironmentScopeRequiredError",
+        "code": "insufficient_scope",
+        "requiredScope": "relay:read",
+        "requiredPermission": "relay:read",
+        "traceId": "{{traceId}}"
+      }
+    },
+    {
+      "scopes": ["orchestration:read"],
+      "method": "POST",
+      "path": "/api/connect/unlink",
+      "sent": "",
+      "status": 403,
+      "noStore": false,
+      "answer": {
+        "_tag": "EnvironmentScopeRequiredError",
+        "code": "insufficient_scope",
+        "requiredScope": "relay:write",
+        "requiredPermission": "relay:write",
+        "traceId": "{{traceId}}"
+      }
+    },
+    {
+      "scopes": ["orchestration:read"],
+      "method": "POST",
+      "path": "/api/connect/preferences",
+      "sent": "{\"publishAgentActivity\":true}",
+      "status": 403,
+      "noStore": false,
+      "answer": {
+        "_tag": "EnvironmentScopeRequiredError",
+        "code": "insufficient_scope",
+        "requiredScope": "relay:write",
+        "requiredPermission": "relay:write",
+        "traceId": "{{traceId}}"
+      }
+    },
+    {
+      "scopes": ["orchestration:read"],
+      "method": "POST",
+      "path": "/api/connect/preferences",
+      "sent": "{}",
+      "status": 400,
+      "noStore": false,
+      "answer": ""
+    },
+    {
+      "scopes": ["orchestration:read"],
+      "method": "POST",
+      "path": "/api/connect/live-activity-preference",
+      "sent": "{\"liveActivitiesEnabled\":true}",
+      "status": 403,
+      "noStore": false,
+      "answer": {
+        "_tag": "EnvironmentScopeRequiredError",
+        "code": "insufficient_scope",
+        "requiredScope": "relay:write",
+        "requiredPermission": "relay:write",
+        "traceId": "{{traceId}}"
+      }
+    },
+    {
+      "scopes": ["orchestration:read"],
+      "method": "POST",
+      "path": "/api/connect/live-activity-preference",
+      "sent": "{}",
+      "status": 400,
+      "noStore": false,
+      "answer": ""
+    },
+    {
+      "scopes": ["relay:read"],
+      "method": "POST",
+      "path": "/api/connect/link-proof",
+      "sent": "{\"challenge\":\"challenge\",\"relayIssuer\":\"https://relay.example.test\",\"endpoint\":{\"httpBaseUrl\":\"https://a.example.test\",\"wsBaseUrl\":\"wss://a.example.test\",\"providerKind\":\"cloudflare_tunnel\"},\"origin\":{\"localHttpHost\":\"127.0.0.1\",\"localHttpPort\":3773}}",
+      "status": 403,
+      "noStore": false,
+      "answer": {
+        "_tag": "EnvironmentScopeRequiredError",
+        "code": "insufficient_scope",
+        "requiredScope": "relay:write",
+        "requiredPermission": "relay:configure",
+        "traceId": "{{traceId}}"
+      }
+    },
+    {
+      "scopes": ["relay:read"],
+      "method": "POST",
+      "path": "/api/connect/link-proof",
+      "sent": "{}",
+      "status": 400,
+      "noStore": false,
+      "answer": ""
+    },
+    {
+      "scopes": ["relay:read"],
+      "method": "POST",
+      "path": "/api/connect/relay-config",
+      "sent": "{\"relayUrl\":\"relay\",\"relayIssuer\":\"https://issuer.example.test\",\"cloudUserId\":\"cloud-user-1\",\"environmentCredential\":\"test-credential-1\",\"cloudMintPublicKey\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\n-----END PUBLIC KEY-----\\n\",\"endpointRuntime\":null}",
+      "status": 403,
+      "noStore": false,
+      "answer": {
+        "_tag": "EnvironmentScopeRequiredError",
+        "code": "insufficient_scope",
+        "requiredScope": "relay:write",
+        "requiredPermission": "relay:configure",
+        "traceId": "{{traceId}}"
+      }
+    },
+    {
+      "scopes": ["relay:read"],
+      "method": "POST",
+      "path": "/api/connect/relay-config",
+      "sent": "{}",
+      "status": 400,
+      "noStore": false,
+      "answer": ""
+    },
+    {
+      "scopes": ["relay:read"],
+      "method": "GET",
+      "path": "/api/connect/link-state",
+      "sent": "",
+      "status": 200,
+      "noStore": false,
+      "answer": {
+        "linked": false,
+        "cloudUserId": null,
+        "relayUrl": null,
+        "relayIssuer": null,
+        "managedTunnelActive": false,
+        "publishAgentActivity": false,
+        "holdWebhooksWhileOffline": false,
+        "linkRevoked": false,
+        "linkableHere": false
+      }
+    },
+    {
+      "scopes": ["relay:read"],
+      "method": "POST",
+      "path": "/api/connect/unlink",
+      "sent": "",
+      "status": 403,
+      "noStore": false,
+      "answer": {
+        "_tag": "EnvironmentScopeRequiredError",
+        "code": "insufficient_scope",
+        "requiredScope": "relay:write",
+        "requiredPermission": "relay:write",
+        "traceId": "{{traceId}}"
+      }
+    },
+    {
+      "scopes": ["relay:read"],
+      "method": "POST",
+      "path": "/api/connect/preferences",
+      "sent": "{\"publishAgentActivity\":true}",
+      "status": 403,
+      "noStore": false,
+      "answer": {
+        "_tag": "EnvironmentScopeRequiredError",
+        "code": "insufficient_scope",
+        "requiredScope": "relay:write",
+        "requiredPermission": "relay:write",
+        "traceId": "{{traceId}}"
+      }
+    },
+    {
+      "scopes": ["relay:read"],
+      "method": "POST",
+      "path": "/api/connect/preferences",
+      "sent": "{}",
+      "status": 400,
+      "noStore": false,
+      "answer": ""
+    },
+    {
+      "scopes": ["relay:read"],
+      "method": "POST",
+      "path": "/api/connect/live-activity-preference",
+      "sent": "{\"liveActivitiesEnabled\":true}",
+      "status": 403,
+      "noStore": false,
+      "answer": {
+        "_tag": "EnvironmentScopeRequiredError",
+        "code": "insufficient_scope",
+        "requiredScope": "relay:write",
+        "requiredPermission": "relay:write",
+        "traceId": "{{traceId}}"
+      }
+    },
+    {
+      "scopes": ["relay:read"],
+      "method": "POST",
+      "path": "/api/connect/live-activity-preference",
+      "sent": "{}",
+      "status": 400,
+      "noStore": false,
+      "answer": ""
+    },
+    {
+      "scopes": ["relay:write"],
+      "method": "POST",
+      "path": "/api/connect/link-proof",
+      "sent": "{\"challenge\":\"challenge\",\"relayIssuer\":\"https://relay.example.test\",\"endpoint\":{\"httpBaseUrl\":\"https://a.example.test\",\"wsBaseUrl\":\"wss://a.example.test\",\"providerKind\":\"cloudflare_tunnel\"},\"origin\":{\"localHttpHost\":\"127.0.0.1\",\"localHttpPort\":3773}}",
+      "status": 403,
+      "noStore": false,
+      "answer": {
+        "_tag": "EnvironmentScopeRequiredError",
+        "code": "insufficient_scope",
+        "requiredScope": "relay:write",
+        "requiredPermission": "relay:configure",
+        "traceId": "{{traceId}}"
+      }
+    },
+    {
+      "scopes": ["relay:write"],
+      "method": "POST",
+      "path": "/api/connect/link-proof",
+      "sent": "{}",
+      "status": 400,
+      "noStore": false,
+      "answer": ""
+    },
+    {
+      "scopes": ["relay:write"],
+      "method": "POST",
+      "path": "/api/connect/relay-config",
+      "sent": "{\"relayUrl\":\"relay\",\"relayIssuer\":\"https://issuer.example.test\",\"cloudUserId\":\"cloud-user-1\",\"environmentCredential\":\"test-credential-1\",\"cloudMintPublicKey\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\n-----END PUBLIC KEY-----\\n\",\"endpointRuntime\":null}",
+      "status": 403,
+      "noStore": false,
+      "answer": {
+        "_tag": "EnvironmentScopeRequiredError",
+        "code": "insufficient_scope",
+        "requiredScope": "relay:write",
+        "requiredPermission": "relay:configure",
+        "traceId": "{{traceId}}"
+      }
+    },
+    {
+      "scopes": ["relay:write"],
+      "method": "POST",
+      "path": "/api/connect/relay-config",
+      "sent": "{}",
+      "status": 400,
+      "noStore": false,
+      "answer": ""
+    },
+    {
+      "scopes": ["relay:write"],
+      "method": "GET",
+      "path": "/api/connect/link-state",
+      "sent": "",
+      "status": 403,
+      "noStore": false,
+      "answer": {
+        "_tag": "EnvironmentScopeRequiredError",
+        "code": "insufficient_scope",
+        "requiredScope": "relay:read",
+        "requiredPermission": "relay:read",
+        "traceId": "{{traceId}}"
+      }
+    },
+    {
+      "scopes": ["relay:write"],
+      "method": "POST",
+      "path": "/api/connect/unlink",
+      "sent": "",
+      "status": 200,
+      "noStore": false,
+      "answer": {
+        "ok": true,
+        "endpointRuntimeStatus": {
+          "status": "disabled"
+        }
+      }
+    },
+    {
+      "scopes": ["relay:write"],
+      "method": "POST",
+      "path": "/api/connect/preferences",
+      "sent": "{\"publishAgentActivity\":true}",
+      "status": 200,
+      "noStore": false,
+      "answer": {
+        "linked": false,
+        "cloudUserId": null,
+        "relayUrl": null,
+        "relayIssuer": null,
+        "managedTunnelActive": false,
+        "publishAgentActivity": true,
+        "holdWebhooksWhileOffline": false,
+        "linkRevoked": false
+      }
+    },
+    {
+      "scopes": ["relay:write"],
+      "method": "POST",
+      "path": "/api/connect/preferences",
+      "sent": "{}",
+      "status": 400,
+      "noStore": false,
+      "answer": ""
+    },
+    {
+      "scopes": ["relay:write"],
+      "method": "POST",
+      "path": "/api/connect/live-activity-preference",
+      "sent": "{\"liveActivitiesEnabled\":true}",
+      "status": 200,
+      "noStore": false,
+      "answer": {
+        "ok": false
+      }
+    },
+    {
+      "scopes": ["relay:write"],
+      "method": "POST",
+      "path": "/api/connect/live-activity-preference",
+      "sent": "{}",
+      "status": 400,
+      "noStore": false,
+      "answer": ""
+    },
+    {
+      "scopes": ["relay:read", "relay:configure"],
+      "method": "POST",
+      "path": "/api/connect/link-proof",
+      "sent": "{\"challenge\":\"challenge\",\"relayIssuer\":\"https://relay.example.test\",\"endpoint\":{\"httpBaseUrl\":\"https://a.example.test\",\"wsBaseUrl\":\"wss://a.example.test\",\"providerKind\":\"cloudflare_tunnel\"},\"origin\":{\"localHttpHost\":\"127.0.0.1\",\"localHttpPort\":3773}}",
+      "status": 200,
+      "noStore": true,
+      "answer": null
+    },
+    {
+      "scopes": ["relay:read", "relay:configure"],
+      "method": "POST",
+      "path": "/api/connect/link-proof",
+      "sent": "{}",
+      "status": 400,
+      "noStore": false,
+      "answer": ""
+    },
+    {
+      "scopes": ["relay:read", "relay:configure"],
+      "method": "POST",
+      "path": "/api/connect/relay-config",
+      "sent": "{\"relayUrl\":\"relay\",\"relayIssuer\":\"https://issuer.example.test\",\"cloudUserId\":\"cloud-user-1\",\"environmentCredential\":\"test-credential-1\",\"cloudMintPublicKey\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\n-----END PUBLIC KEY-----\\n\",\"endpointRuntime\":null}",
+      "status": 400,
+      "noStore": false,
+      "answer": {
+        "_tag": "EnvironmentHttpBadRequestError",
+        "message": "Relay URL must be a secure absolute HTTPS URL."
+      }
+    },
+    {
+      "scopes": ["relay:read", "relay:configure"],
+      "method": "POST",
+      "path": "/api/connect/relay-config",
+      "sent": "{}",
+      "status": 400,
+      "noStore": false,
+      "answer": ""
+    },
+    {
+      "scopes": ["relay:read", "relay:configure"],
+      "method": "GET",
+      "path": "/api/connect/link-state",
+      "sent": "",
+      "status": 200,
+      "noStore": false,
+      "answer": {
+        "linked": false,
+        "cloudUserId": null,
+        "relayUrl": null,
+        "relayIssuer": null,
+        "managedTunnelActive": false,
+        "publishAgentActivity": true,
+        "holdWebhooksWhileOffline": false,
+        "linkRevoked": false,
+        "linkableHere": false
+      }
+    },
+    {
+      "scopes": ["relay:read", "relay:configure"],
+      "method": "POST",
+      "path": "/api/connect/unlink",
+      "sent": "",
+      "status": 403,
+      "noStore": false,
+      "answer": {
+        "_tag": "EnvironmentScopeRequiredError",
+        "code": "insufficient_scope",
+        "requiredScope": "relay:write",
+        "requiredPermission": "relay:write",
+        "traceId": "{{traceId}}"
+      }
+    },
+    {
+      "scopes": ["relay:read", "relay:configure"],
+      "method": "POST",
+      "path": "/api/connect/preferences",
+      "sent": "{\"publishAgentActivity\":true}",
+      "status": 403,
+      "noStore": false,
+      "answer": {
+        "_tag": "EnvironmentScopeRequiredError",
+        "code": "insufficient_scope",
+        "requiredScope": "relay:write",
+        "requiredPermission": "relay:write",
+        "traceId": "{{traceId}}"
+      }
+    },
+    {
+      "scopes": ["relay:read", "relay:configure"],
+      "method": "POST",
+      "path": "/api/connect/preferences",
+      "sent": "{}",
+      "status": 400,
+      "noStore": false,
+      "answer": ""
+    },
+    {
+      "scopes": ["relay:read", "relay:configure"],
+      "method": "POST",
+      "path": "/api/connect/live-activity-preference",
+      "sent": "{\"liveActivitiesEnabled\":true}",
+      "status": 403,
+      "noStore": false,
+      "answer": {
+        "_tag": "EnvironmentScopeRequiredError",
+        "code": "insufficient_scope",
+        "requiredScope": "relay:write",
+        "requiredPermission": "relay:write",
+        "traceId": "{{traceId}}"
+      }
+    },
+    {
+      "scopes": ["relay:read", "relay:configure"],
+      "method": "POST",
+      "path": "/api/connect/live-activity-preference",
+      "sent": "{}",
+      "status": 400,
+      "noStore": false,
+      "answer": ""
+    },
+    {
+      "scopes": ["relay:read", "relay:write", "relay:configure"],
+      "method": "POST",
+      "path": "/api/connect/link-proof",
+      "sent": "{\"challenge\":\"challenge\",\"relayIssuer\":\"https://relay.example.test\",\"endpoint\":{\"httpBaseUrl\":\"https://a.example.test\",\"wsBaseUrl\":\"wss://a.example.test\",\"providerKind\":\"cloudflare_tunnel\"},\"origin\":{\"localHttpHost\":\"127.0.0.1\",\"localHttpPort\":3773}}",
+      "status": 200,
+      "noStore": true,
+      "answer": null
+    },
+    {
+      "scopes": ["relay:read", "relay:write", "relay:configure"],
+      "method": "POST",
+      "path": "/api/connect/link-proof",
+      "sent": "{}",
+      "status": 400,
+      "noStore": false,
+      "answer": ""
+    },
+    {
+      "scopes": ["relay:read", "relay:write", "relay:configure"],
+      "method": "POST",
+      "path": "/api/connect/relay-config",
+      "sent": "{\"relayUrl\":\"relay\",\"relayIssuer\":\"https://issuer.example.test\",\"cloudUserId\":\"cloud-user-1\",\"environmentCredential\":\"test-credential-1\",\"cloudMintPublicKey\":\"-----BEGIN PUBLIC KEY-----\\nMCowBQYDK2VwAyEA/RckOFqgx1tk+3jNYC+h2ZH96/drE8WO1wLqyDXp9hg=\\n-----END PUBLIC KEY-----\\n\",\"endpointRuntime\":null}",
+      "status": 400,
+      "noStore": false,
+      "answer": {
+        "_tag": "EnvironmentHttpBadRequestError",
+        "message": "Relay URL must be a secure absolute HTTPS URL."
+      }
+    },
+    {
+      "scopes": ["relay:read", "relay:write", "relay:configure"],
+      "method": "POST",
+      "path": "/api/connect/relay-config",
+      "sent": "{}",
+      "status": 400,
+      "noStore": false,
+      "answer": ""
+    },
+    {
+      "scopes": ["relay:read", "relay:write", "relay:configure"],
+      "method": "GET",
+      "path": "/api/connect/link-state",
+      "sent": "",
+      "status": 200,
+      "noStore": false,
+      "answer": {
+        "linked": false,
+        "cloudUserId": null,
+        "relayUrl": null,
+        "relayIssuer": null,
+        "managedTunnelActive": false,
+        "publishAgentActivity": true,
+        "holdWebhooksWhileOffline": false,
+        "linkRevoked": false,
+        "linkableHere": true
+      }
+    },
+    {
+      "scopes": ["relay:read", "relay:write", "relay:configure"],
+      "method": "POST",
+      "path": "/api/connect/unlink",
+      "sent": "",
+      "status": 200,
+      "noStore": false,
+      "answer": {
+        "ok": true,
+        "endpointRuntimeStatus": {
+          "status": "disabled"
+        }
+      }
+    },
+    {
+      "scopes": ["relay:read", "relay:write", "relay:configure"],
+      "method": "POST",
+      "path": "/api/connect/preferences",
+      "sent": "{\"publishAgentActivity\":true}",
+      "status": 200,
+      "noStore": false,
+      "answer": {
+        "linked": false,
+        "cloudUserId": null,
+        "relayUrl": null,
+        "relayIssuer": null,
+        "managedTunnelActive": false,
+        "publishAgentActivity": true,
+        "holdWebhooksWhileOffline": false,
+        "linkRevoked": false
+      }
+    },
+    {
+      "scopes": ["relay:read", "relay:write", "relay:configure"],
+      "method": "POST",
+      "path": "/api/connect/preferences",
+      "sent": "{}",
+      "status": 400,
+      "noStore": false,
+      "answer": ""
+    },
+    {
+      "scopes": ["relay:read", "relay:write", "relay:configure"],
+      "method": "POST",
+      "path": "/api/connect/live-activity-preference",
+      "sent": "{\"liveActivitiesEnabled\":true}",
+      "status": 200,
+      "noStore": false,
+      "answer": {
+        "ok": false
+      }
+    },
+    {
+      "scopes": ["relay:read", "relay:write", "relay:configure"],
+      "method": "POST",
+      "path": "/api/connect/live-activity-preference",
+      "sent": "{}",
+      "status": 400,
+      "noStore": false,
+      "answer": ""
+    }
+  ]
+}

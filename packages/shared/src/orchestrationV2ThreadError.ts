@@ -92,7 +92,7 @@ export function orchestrationV2WorktreePending(
 }
 
 /** Held queues can execute out of ordinal order; unfinished runs count as latest. */
-export function runRanAfter(
+function runRanAfter(
   run: Pick<OrchestrationV2Run, "ordinal" | "completedAt">,
   other: Pick<OrchestrationV2Run, "ordinal" | "completedAt">,
 ): boolean {

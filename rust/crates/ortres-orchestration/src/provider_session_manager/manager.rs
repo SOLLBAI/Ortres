@@ -49,6 +49,7 @@ pub(super) struct Manager {
     pub(super) max_live_sessions: i64,
     /// `options.configureMcp !== false`.
     pub(super) configure_mcp: bool,
+    pub(super) without_browser: bool,
     pub(super) sessions: Sessions,
     /// By provider session id.
     pub(super) session_open: KeyedLock<String>,
@@ -228,6 +229,7 @@ pub fn layer_with_options(
             .max(0),
         max_live_sessions: max_live_sessions.unwrap_or(0).max(0),
         configure_mcp: options.configure_mcp != Some(false),
+        without_browser: options.without_browser,
         sessions: Sessions::default(),
         session_open: keyed_lock::make(),
         thread_attachment: keyed_lock::make(),

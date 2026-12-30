@@ -1,0 +1,1502 @@
+[
+  {
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "folders": [
+          {
+            "discovered": true,
+            "name": "Named",
+            "path": "<tmp>\\project\\src\\nested",
+            "state": "git"
+          },
+          {
+            "discovered": true,
+            "name": "own",
+            "path": "<tmp>\\project\\own",
+            "state": "git"
+          }
+        ]
+      }
+    },
+    "payload": {
+      "projectId": "project"
+    },
+    "tag": "workspace.listFolders"
+  },
+  {
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "commands": [
+          {
+            "approved": false,
+            "command": "make layout",
+            "kind": "create"
+          },
+          {
+            "approved": false,
+            "command": "make clean",
+            "kind": "remove"
+          }
+        ]
+      }
+    },
+    "payload": {
+      "projectId": "project"
+    },
+    "tag": "workspace.layoutCommands"
+  },
+  {
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "taskFolder": null
+      }
+    },
+    "payload": {
+      "worktreePath": "relative"
+    },
+    "tag": "workspace.taskFolder"
+  },
+  {
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "codeWorkspaceFile": "<tmp>\\project\\x.code-workspace",
+        "folders": [
+          {
+            "isGitRepository": true,
+            "name": "Named",
+            "path": "<tmp>\\project\\src\\nested",
+            "source": "code-workspace"
+          },
+          {
+            "isGitRepository": true,
+            "name": "left-out",
+            "path": "<tmp>\\project\\left-out",
+            "source": "child"
+          },
+          {
+            "isGitRepository": true,
+            "name": "own",
+            "path": "<tmp>\\project\\own",
+            "source": "child"
+          }
+        ],
+        "isGitRepository": false,
+        "workspaceRoot": "<tmp>\\project"
+      }
+    },
+    "payload": {
+      "workspaceRoot": "<tmp>\\project"
+    },
+    "tag": "workspace.scanFolders"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "ProjectListEntriesError",
+            "cause": {
+              "message": "Workspace root does not exist: <tmp>\\gone",
+              "name": "WorkspaceRootNotExistsError"
+            },
+            "cwd": "<tmp>\\gone",
+            "failure": "workspace_root_not_found",
+            "message": "Failed to list workspace entries in '<tmp>\\gone'.",
+            "normalizedCwd": "<tmp>\\gone"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "cwd": "<tmp>\\gone"
+    },
+    "tag": "projects.listEntries"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "ProjectListEntriesError",
+            "cause": {
+              "message": "Workspace root does not exist: <tmp>\\gone",
+              "name": "WorkspaceRootNotExistsError"
+            },
+            "cwd": "<tmp>\\gone",
+            "failure": "workspace_root_not_found",
+            "message": "Failed to list workspace entries in '<tmp>\\gone'.",
+            "normalizedCwd": "<tmp>\\gone"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "cwd": "<tmp>\\gone"
+    },
+    "tag": "projects.listIgnoredFiles"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "ProjectSearchEntriesError",
+            "cause": {
+              "message": "Workspace root does not exist: <tmp>\\gone",
+              "name": "WorkspaceRootNotExistsError"
+            },
+            "cwd": "<tmp>\\gone",
+            "failure": "workspace_root_not_found",
+            "limit": 5,
+            "message": "Failed to search workspace entries in '<tmp>\\gone'.",
+            "normalizedCwd": "<tmp>\\gone",
+            "queryLength": 1
+          }
+        }
+      ]
+    },
+    "payload": {
+      "cwd": "<tmp>\\gone",
+      "limit": 5,
+      "query": "a"
+    },
+    "tag": "projects.searchEntries"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "ProjectSearchContentsError",
+            "cause": {
+              "message": "Workspace root does not exist: <tmp>\\gone",
+              "name": "WorkspaceRootNotExistsError"
+            },
+            "cwd": "<tmp>\\gone",
+            "failure": "workspace_root_not_found",
+            "limit": 5,
+            "message": "Failed to search workspace contents in '<tmp>\\gone'.",
+            "normalizedCwd": "<tmp>\\gone",
+            "queryLength": 3
+          }
+        }
+      ]
+    },
+    "payload": {
+      "caseSensitive": false,
+      "cwd": "<tmp>\\gone",
+      "limit": 5,
+      "query": "ab ",
+      "useRegex": false,
+      "wholeWord": false
+    },
+    "tag": "projects.searchContents"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "ProjectListEntriesError",
+            "cause": {
+              "message": "Workspace root is not a directory: <tmp>\\file",
+              "name": "WorkspaceRootNotDirectoryError"
+            },
+            "cwd": "<tmp>\\file",
+            "failure": "workspace_root_not_directory",
+            "message": "Failed to list workspace entries in '<tmp>\\file'.",
+            "normalizedCwd": "<tmp>\\file"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "cwd": "<tmp>\\file"
+    },
+    "tag": "projects.listEntries"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "ProjectListEntriesError",
+            "cause": {
+              "message": "Workspace root is not a directory: <tmp>\\file",
+              "name": "WorkspaceRootNotDirectoryError"
+            },
+            "cwd": "<tmp>\\file",
+            "failure": "workspace_root_not_directory",
+            "message": "Failed to list workspace entries in '<tmp>\\file'.",
+            "normalizedCwd": "<tmp>\\file"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "cwd": "<tmp>\\file"
+    },
+    "tag": "projects.listIgnoredFiles"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "ProjectSearchEntriesError",
+            "cause": {
+              "message": "Workspace root is not a directory: <tmp>\\file",
+              "name": "WorkspaceRootNotDirectoryError"
+            },
+            "cwd": "<tmp>\\file",
+            "failure": "workspace_root_not_directory",
+            "limit": 5,
+            "message": "Failed to search workspace entries in '<tmp>\\file'.",
+            "normalizedCwd": "<tmp>\\file",
+            "queryLength": 1
+          }
+        }
+      ]
+    },
+    "payload": {
+      "cwd": "<tmp>\\file",
+      "limit": 5,
+      "query": "a"
+    },
+    "tag": "projects.searchEntries"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "ProjectSearchContentsError",
+            "cause": {
+              "message": "Workspace root is not a directory: <tmp>\\file",
+              "name": "WorkspaceRootNotDirectoryError"
+            },
+            "cwd": "<tmp>\\file",
+            "failure": "workspace_root_not_directory",
+            "limit": 5,
+            "message": "Failed to search workspace contents in '<tmp>\\file'.",
+            "normalizedCwd": "<tmp>\\file",
+            "queryLength": 3
+          }
+        }
+      ]
+    },
+    "payload": {
+      "caseSensitive": false,
+      "cwd": "<tmp>\\file",
+      "limit": 5,
+      "query": "ab ",
+      "useRegex": false,
+      "wholeWord": false
+    },
+    "tag": "projects.searchContents"
+  },
+  {
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "entries": [
+          {
+            "kind": "directory",
+            "path": "AppData"
+          }
+        ],
+        "truncated": false
+      }
+    },
+    "payload": {
+      "cwd": "<user>"
+    },
+    "tag": "projects.listEntries"
+  },
+  {
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "entries": [
+          {
+            "kind": "directory",
+            "path": "AppData"
+          }
+        ],
+        "truncated": false
+      }
+    },
+    "payload": {
+      "cwd": "<user>",
+      "limit": 5,
+      "query": "a"
+    },
+    "tag": "projects.searchEntries"
+  },
+  {
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "matches": [],
+        "truncated": false
+      }
+    },
+    "payload": {
+      "caseSensitive": false,
+      "cwd": "<user>",
+      "limit": 5,
+      "query": "a",
+      "useRegex": false,
+      "wholeWord": false
+    },
+    "tag": "projects.searchContents"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "FilesystemBrowseError",
+            "cause": {
+              "cause": {
+                "message": "ENOENT: no such file or directory, scandir '<tmp>\\gone'",
+                "name": "Error"
+              },
+              "message": "Failed to read workspace directory '<tmp>\\gone' while browsing '<tmp>\\gone\\'.",
+              "name": "WorkspaceEntriesReadDirectoryError"
+            },
+            "failure": "read_directory_failed",
+            "message": "Failed to browse filesystem path '<tmp>\\gone\\'.",
+            "parentPath": "<tmp>\\gone",
+            "partialPath": "<tmp>\\gone\\",
+            "pathMissing": true
+          }
+        }
+      ]
+    },
+    "payload": {
+      "partialPath": "<tmp>\\gone\\"
+    },
+    "tag": "filesystem.browse"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "FilesystemBrowseError",
+            "cause": {
+              "cause": {
+                "message": "ENOTDIR: not a directory, scandir '<tmp>\\file'",
+                "name": "Error"
+              },
+              "message": "Failed to read workspace directory '<tmp>\\file' while browsing '<tmp>\\file\\'.",
+              "name": "WorkspaceEntriesReadDirectoryError"
+            },
+            "failure": "read_directory_failed",
+            "message": "Failed to browse filesystem path '<tmp>\\file\\'.",
+            "parentPath": "<tmp>\\file",
+            "partialPath": "<tmp>\\file\\"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "partialPath": "<tmp>\\file\\"
+    },
+    "tag": "filesystem.browse"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "FilesystemBrowseError",
+            "cause": {
+              "cause": {
+                "message": "ENOENT: no such file or directory, scandir '<tmp>\\gone'",
+                "name": "Error"
+              },
+              "message": "Failed to read workspace directory '<tmp>\\gone' while browsing './a' from '<tmp>\\gone'.",
+              "name": "WorkspaceEntriesReadDirectoryError"
+            },
+            "cwd": "<tmp>\\gone",
+            "failure": "read_directory_failed",
+            "message": "Failed to browse filesystem path './a' from '<tmp>\\gone'.",
+            "parentPath": "<tmp>\\gone",
+            "partialPath": "./a",
+            "pathMissing": true
+          }
+        }
+      ]
+    },
+    "payload": {
+      "cwd": "<tmp>\\gone",
+      "partialPath": "./a"
+    },
+    "tag": "filesystem.browse"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "FilesystemBrowseError",
+            "cause": {
+              "message": "A current project is required to browse relative workspace path './a'.",
+              "name": "WorkspaceEntriesCurrentProjectRequiredError"
+            },
+            "failure": "current_project_required",
+            "message": "Failed to browse filesystem path './a'.",
+            "partialPath": "./a"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "partialPath": "./a"
+    },
+    "tag": "filesystem.browse"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "OrchestrationGetWorkflowScriptError",
+            "cause": {
+              "message": "Workflow files must be absolute paths with the expected extension.",
+              "name": "OrchestrationWorkflowFileError"
+            },
+            "reason": "invalid-path",
+            "scriptPath": "relative.js"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "scriptPath": "relative.js",
+      "threadId": "t"
+    },
+    "tag": "orchestration.getWorkflowScript"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "OrchestrationGetWorkflowScriptError",
+            "cause": {
+              "message": "Path is outside the workflow files root.",
+              "name": "OrchestrationWorkflowFileError"
+            },
+            "reason": "outside-root",
+            "scriptPath": "<tmp>\\outside.js"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "scriptPath": "<tmp>\\outside.js",
+      "threadId": "t"
+    },
+    "tag": "orchestration.getWorkflowScript"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "OrchestrationGetWorkflowScriptError",
+            "cause": {
+              "message": "Workflow files must be absolute paths with the expected extension.",
+              "name": "OrchestrationWorkflowFileError"
+            },
+            "reason": "invalid-path",
+            "scriptPath": "<user>\\.claude\\projects\\a.txt"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "scriptPath": "<user>\\.claude\\projects\\a.txt",
+      "threadId": "t"
+    },
+    "tag": "orchestration.getWorkflowScript"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "OrchestrationGetWorkflowScriptError",
+            "cause": {
+              "cause": {
+                "message": "ENOENT: no such file or directory, realpath '<user>\\.claude\\projects\\gone.js'",
+                "name": "Error"
+              },
+              "message": "Workflow file not found.",
+              "name": "OrchestrationWorkflowFileError"
+            },
+            "reason": "not-found",
+            "scriptPath": "<user>\\.claude\\projects\\gone.js"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "scriptPath": "<user>\\.claude\\projects\\gone.js",
+      "threadId": "t"
+    },
+    "tag": "orchestration.getWorkflowScript"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "OrchestrationGetWorkflowScriptError",
+            "cause": {
+              "message": "Workflow file is not a regular file.",
+              "name": "OrchestrationWorkflowFileError"
+            },
+            "reason": "not-regular-file",
+            "scriptPath": "<user>\\.claude\\projects\\folder.js"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "scriptPath": "<user>\\.claude\\projects\\folder.js",
+      "threadId": "t"
+    },
+    "tag": "orchestration.getWorkflowScript"
+  },
+  {
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "hasPrimaryRemote": false,
+        "isRepo": false,
+        "nextCursor": null,
+        "refs": [],
+        "totalCount": 0
+      }
+    },
+    "payload": {
+      "cwd": "<tmp>\\gone"
+    },
+    "tag": "vcs.listRefs"
+  },
+  {
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "aheadCount": 0,
+        "aheadOfDefaultCount": 0,
+        "behindCount": 0,
+        "hasPrimaryRemote": false,
+        "hasUpstream": false,
+        "hasWorkingTreeChanges": false,
+        "isDefaultRef": false,
+        "isRepo": false,
+        "pr": null,
+        "refName": null,
+        "workingTree": {
+          "deletions": 0,
+          "files": [],
+          "insertions": 0
+        }
+      }
+    },
+    "payload": {
+      "cwd": "<tmp>\\gone"
+    },
+    "tag": "vcs.refreshStatus"
+  },
+  {
+    "exit": {
+      "_tag": "Success",
+      "value": null
+    },
+    "payload": {
+      "cwd": "<tmp>\\gone"
+    },
+    "tag": "vcs.refreshBranch"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "GitCommandError",
+            "cause": {
+              "message": "VCS operation is unsupported for unknown in VcsDriverRegistry.resolve: No supported VCS repository was detected at <tmp>\\gone.",
+              "name": "VcsUnsupportedOperationError"
+            },
+            "command": "vcs-route",
+            "cwd": "<tmp>\\gone",
+            "detail": "Failed to resolve the VCS driver for this Git command.",
+            "operation": "GitWorkflowService.pullCurrentBranch"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "cwd": "<tmp>\\gone"
+    },
+    "tag": "vcs.pull"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "GitCommandError",
+            "cause": {
+              "message": "VCS operation is unsupported for unknown in VcsDriverRegistry.resolve: No supported VCS repository was detected at <tmp>\\gone.",
+              "name": "VcsUnsupportedOperationError"
+            },
+            "command": "vcs-route",
+            "cwd": "<tmp>\\gone",
+            "detail": "Failed to resolve the VCS driver for this Git command.",
+            "operation": "GitWorkflowService.createRef"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "cwd": "<tmp>\\gone",
+      "refName": "b"
+    },
+    "tag": "vcs.createRef"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "GitCommandError",
+            "cause": {
+              "message": "VCS operation is unsupported for unknown in VcsDriverRegistry.resolve: No supported VCS repository was detected at <tmp>\\gone.",
+              "name": "VcsUnsupportedOperationError"
+            },
+            "command": "vcs-route",
+            "cwd": "<tmp>\\gone",
+            "detail": "Failed to resolve the VCS driver for this Git command.",
+            "operation": "GitWorkflowService.createRef"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "cwd": "<tmp>\\gone",
+      "refName": "b",
+      "switchRef": true
+    },
+    "tag": "vcs.createRef"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "GitCommandError",
+            "cause": {
+              "message": "VCS operation is unsupported for unknown in VcsDriverRegistry.resolve: No supported VCS repository was detected at <tmp>\\gone.",
+              "name": "VcsUnsupportedOperationError"
+            },
+            "command": "vcs-route",
+            "cwd": "<tmp>\\gone",
+            "detail": "Failed to resolve the VCS driver for this Git command.",
+            "operation": "GitWorkflowService.switchRef"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "cwd": "<tmp>\\gone",
+      "refName": "b"
+    },
+    "tag": "vcs.switchRef"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "GitCommandError",
+            "cause": {
+              "message": "VCS operation is unsupported for unknown in VcsDriverRegistry.resolve: No supported VCS repository was detected at <tmp>\\gone.",
+              "name": "VcsUnsupportedOperationError"
+            },
+            "command": "vcs-route",
+            "cwd": "<tmp>\\gone",
+            "detail": "Failed to resolve the VCS driver for this Git command.",
+            "operation": "GitWorkflowService.createWorktree"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "cwd": "<tmp>\\gone",
+      "path": null,
+      "refName": "main"
+    },
+    "tag": "vcs.createWorktree"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "GitCommandError",
+            "cause": {
+              "message": "VCS operation is unsupported for unknown in VcsDriverRegistry.resolve: No supported VCS repository was detected at <tmp>\\gone.",
+              "name": "VcsUnsupportedOperationError"
+            },
+            "command": "vcs-route",
+            "cwd": "<tmp>\\gone",
+            "detail": "Failed to resolve the VCS driver for this Git command.",
+            "operation": "GitWorkflowService.removeWorktree"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "cwd": "<tmp>\\gone",
+      "path": "<tmp>\\worktree"
+    },
+    "tag": "vcs.removeWorktree"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "GitManagerError",
+            "cause": {
+              "message": "VCS operation is unsupported for unknown in VcsDriverRegistry.resolve: No supported VCS repository was detected at <tmp>\\gone.",
+              "name": "VcsUnsupportedOperationError"
+            },
+            "cwd": "<tmp>\\gone",
+            "detail": "Failed to resolve the VCS driver for this Git workflow.",
+            "operation": "GitWorkflowService.resolvePullRequest"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "cwd": "<tmp>\\gone",
+      "reference": "1"
+    },
+    "tag": "git.resolvePullRequest"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "GitManagerError",
+            "cause": {
+              "message": "VCS operation is unsupported for unknown in VcsDriverRegistry.resolve: No supported VCS repository was detected at <tmp>\\gone.",
+              "name": "VcsUnsupportedOperationError"
+            },
+            "cwd": "<tmp>\\gone",
+            "detail": "Failed to resolve the VCS driver for this Git workflow.",
+            "operation": "GitWorkflowService.preparePullRequestThread"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "cwd": "<tmp>\\gone",
+      "mode": "local",
+      "reference": "1"
+    },
+    "tag": "git.preparePullRequestThread"
+  },
+  {
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "hasPrimaryRemote": false,
+        "isRepo": false,
+        "nextCursor": null,
+        "refs": [],
+        "totalCount": 0
+      }
+    },
+    "payload": {
+      "cwd": "<tmp>\\plain"
+    },
+    "tag": "vcs.listRefs"
+  },
+  {
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "aheadCount": 0,
+        "aheadOfDefaultCount": 0,
+        "behindCount": 0,
+        "hasPrimaryRemote": false,
+        "hasUpstream": false,
+        "hasWorkingTreeChanges": false,
+        "isDefaultRef": false,
+        "isRepo": false,
+        "pr": null,
+        "refName": null,
+        "workingTree": {
+          "deletions": 0,
+          "files": [],
+          "insertions": 0
+        }
+      }
+    },
+    "payload": {
+      "cwd": "<tmp>\\plain"
+    },
+    "tag": "vcs.refreshStatus"
+  },
+  {
+    "exit": {
+      "_tag": "Success",
+      "value": null
+    },
+    "payload": {
+      "cwd": "<tmp>\\plain"
+    },
+    "tag": "vcs.refreshBranch"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "GitCommandError",
+            "cause": {
+              "message": "VCS operation is unsupported for unknown in VcsDriverRegistry.resolve: No supported VCS repository was detected at <tmp>\\plain.",
+              "name": "VcsUnsupportedOperationError"
+            },
+            "command": "vcs-route",
+            "cwd": "<tmp>\\plain",
+            "detail": "Failed to resolve the VCS driver for this Git command.",
+            "operation": "GitWorkflowService.pullCurrentBranch"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "cwd": "<tmp>\\plain"
+    },
+    "tag": "vcs.pull"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "GitCommandError",
+            "cause": {
+              "message": "VCS operation is unsupported for unknown in VcsDriverRegistry.resolve: No supported VCS repository was detected at <tmp>\\plain.",
+              "name": "VcsUnsupportedOperationError"
+            },
+            "command": "vcs-route",
+            "cwd": "<tmp>\\plain",
+            "detail": "Failed to resolve the VCS driver for this Git command.",
+            "operation": "GitWorkflowService.createRef"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "cwd": "<tmp>\\plain",
+      "refName": "b"
+    },
+    "tag": "vcs.createRef"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "GitCommandError",
+            "cause": {
+              "message": "VCS operation is unsupported for unknown in VcsDriverRegistry.resolve: No supported VCS repository was detected at <tmp>\\plain.",
+              "name": "VcsUnsupportedOperationError"
+            },
+            "command": "vcs-route",
+            "cwd": "<tmp>\\plain",
+            "detail": "Failed to resolve the VCS driver for this Git command.",
+            "operation": "GitWorkflowService.createRef"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "cwd": "<tmp>\\plain",
+      "refName": "b",
+      "switchRef": true
+    },
+    "tag": "vcs.createRef"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "GitCommandError",
+            "cause": {
+              "message": "VCS operation is unsupported for unknown in VcsDriverRegistry.resolve: No supported VCS repository was detected at <tmp>\\plain.",
+              "name": "VcsUnsupportedOperationError"
+            },
+            "command": "vcs-route",
+            "cwd": "<tmp>\\plain",
+            "detail": "Failed to resolve the VCS driver for this Git command.",
+            "operation": "GitWorkflowService.switchRef"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "cwd": "<tmp>\\plain",
+      "refName": "b"
+    },
+    "tag": "vcs.switchRef"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "GitCommandError",
+            "cause": {
+              "message": "VCS operation is unsupported for unknown in VcsDriverRegistry.resolve: No supported VCS repository was detected at <tmp>\\plain.",
+              "name": "VcsUnsupportedOperationError"
+            },
+            "command": "vcs-route",
+            "cwd": "<tmp>\\plain",
+            "detail": "Failed to resolve the VCS driver for this Git command.",
+            "operation": "GitWorkflowService.createWorktree"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "cwd": "<tmp>\\plain",
+      "path": null,
+      "refName": "main"
+    },
+    "tag": "vcs.createWorktree"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "GitCommandError",
+            "cause": {
+              "message": "VCS operation is unsupported for unknown in VcsDriverRegistry.resolve: No supported VCS repository was detected at <tmp>\\plain.",
+              "name": "VcsUnsupportedOperationError"
+            },
+            "command": "vcs-route",
+            "cwd": "<tmp>\\plain",
+            "detail": "Failed to resolve the VCS driver for this Git command.",
+            "operation": "GitWorkflowService.removeWorktree"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "cwd": "<tmp>\\plain",
+      "path": "<tmp>\\worktree"
+    },
+    "tag": "vcs.removeWorktree"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "GitManagerError",
+            "cause": {
+              "message": "VCS operation is unsupported for unknown in VcsDriverRegistry.resolve: No supported VCS repository was detected at <tmp>\\plain.",
+              "name": "VcsUnsupportedOperationError"
+            },
+            "cwd": "<tmp>\\plain",
+            "detail": "Failed to resolve the VCS driver for this Git workflow.",
+            "operation": "GitWorkflowService.resolvePullRequest"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "cwd": "<tmp>\\plain",
+      "reference": "1"
+    },
+    "tag": "git.resolvePullRequest"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "GitManagerError",
+            "cause": {
+              "message": "VCS operation is unsupported for unknown in VcsDriverRegistry.resolve: No supported VCS repository was detected at <tmp>\\plain.",
+              "name": "VcsUnsupportedOperationError"
+            },
+            "cwd": "<tmp>\\plain",
+            "detail": "Failed to resolve the VCS driver for this Git workflow.",
+            "operation": "GitWorkflowService.preparePullRequestThread"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "cwd": "<tmp>\\plain",
+      "mode": "local",
+      "reference": "1"
+    },
+    "tag": "git.preparePullRequestThread"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "VcsProcessExitError",
+            "argumentCount": 3,
+            "command": "git",
+            "cwd": "<tmp>\\gone",
+            "detail": "Process exited with a non-zero status.",
+            "exitCode": 128,
+            "failureKind": "command-failed",
+            "operation": "GitVcsDriver.initRepository",
+            "stderrLength": 121,
+            "stderrTruncated": false
+          }
+        }
+      ]
+    },
+    "payload": {
+      "cwd": "<tmp>\\gone"
+    },
+    "tag": "vcs.init"
+  },
+  {
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "taskFolder": null
+      }
+    },
+    "payload": {
+      "worktreePath": "<tmp>\\gone"
+    },
+    "tag": "workspace.taskFolder"
+  },
+  {
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "taskFolder": null
+      }
+    },
+    "payload": {
+      "worktreePath": "<tmp>\\file"
+    },
+    "tag": "workspace.taskFolder"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "WorkspaceFoldersError",
+            "detail": "Could not read <tmp>\\gone.",
+            "operation": "scan"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "workspaceRoot": "<tmp>\\gone"
+    },
+    "tag": "workspace.scanFolders"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "WorkspaceFoldersError",
+            "detail": "Could not read <tmp>\\file.",
+            "operation": "scan"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "workspaceRoot": "<tmp>\\file"
+    },
+    "tag": "workspace.scanFolders"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "WorkspaceFoldersError",
+            "detail": "Could not read <repo>\\relative.",
+            "operation": "scan"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "workspaceRoot": "relative"
+    },
+    "tag": "workspace.scanFolders"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "WorkspaceFoldersError",
+            "detail": "Project none was not found.",
+            "operation": "list"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "projectId": "none"
+    },
+    "tag": "workspace.listFolders"
+  },
+  {
+    "exit": {
+      "_tag": "Failure",
+      "cause": [
+        {
+          "_tag": "Fail",
+          "error": {
+            "_tag": "TaskFolderError",
+            "detail": "Project none was not found.",
+            "operation": "read"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "projectId": "none"
+    },
+    "tag": "workspace.layoutCommands"
+  },
+  {
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "attachmentId": ""
+      }
+    },
+    "payload": {
+      "mimeType": "image/png",
+      "name": "a/b.png",
+      "sizeBytes": 3,
+      "type": "image"
+    },
+    "tag": "attachments.createUploadUrl"
+  },
+  {
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "attachmentId": ""
+      }
+    },
+    "payload": {
+      "mimeType": "image/png",
+      "name": "a\\b.png",
+      "sizeBytes": 3,
+      "type": "image"
+    },
+    "tag": "attachments.createUploadUrl"
+  },
+  {
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "attachmentId": ""
+      }
+    },
+    "payload": {
+      "mimeType": "image/png",
+      "name": "a:b.png",
+      "sizeBytes": 3,
+      "type": "image"
+    },
+    "tag": "attachments.createUploadUrl"
+  },
+  {
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "attachmentId": ""
+      }
+    },
+    "payload": {
+      "mimeType": "image/png",
+      "name": "a.PNG",
+      "sizeBytes": 3,
+      "type": "image"
+    },
+    "tag": "attachments.createUploadUrl"
+  },
+  {
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "attachmentId": "-txt"
+      }
+    },
+    "payload": {
+      "mimeType": "text/plain",
+      "name": "a/b.txt",
+      "sizeBytes": 3,
+      "type": "file"
+    },
+    "tag": "attachments.createUploadUrl"
+  },
+  {
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "attachmentId": "-gz"
+      }
+    },
+    "payload": {
+      "mimeType": "Ünï/x",
+      "name": "b.tar.gz",
+      "sizeBytes": 3,
+      "type": "file"
+    },
+    "tag": "attachments.createUploadUrl"
+  },
+  {
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "attachmentId": "-bin"
+      }
+    },
+    "payload": {
+      "mimeType": "TEXT/plain; charset=utf-8",
+      "name": ".x",
+      "sizeBytes": 3,
+      "type": "file"
+    },
+    "tag": "attachments.createUploadUrl"
+  },
+  {
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "attachmentId": "-bin"
+      }
+    },
+    "payload": {
+      "mimeType": "x",
+      "name": "b.",
+      "sizeBytes": 3,
+      "type": "file"
+    },
+    "tag": "attachments.createUploadUrl"
+  },
+  {
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "attachmentId": "-bin"
+      }
+    },
+    "payload": {
+      "mimeType": "x",
+      "name": "b.toolongextension1",
+      "sizeBytes": 3,
+      "type": "file"
+    },
+    "tag": "attachments.createUploadUrl"
+  },
+  {
+    "exit": {
+      "_tag": "Success",
+      "value": {
+        "attachmentId": "-bin"
+      }
+    },
+    "payload": {
+      "mimeType": "x",
+      "name": "b.ö",
+      "sizeBytes": 3,
+      "type": "file"
+    },
+    "tag": "attachments.createUploadUrl"
+  },
+  {
+    "exit": {
+      "_tag": "Success",
+      "value": null
+    },
+    "payload": {
+      "attachmentId": "../a b"
+    },
+    "tag": "attachments.delete"
+  },
+  {
+    "payload": {
+      "cwd": "<tmp>\\gone"
+    },
+    "tag": "subscribeVcsStatus",
+    "value": {
+      "_tag": "snapshot",
+      "local": {
+        "hasPrimaryRemote": false,
+        "hasWorkingTreeChanges": false,
+        "isDefaultRef": false,
+        "isRepo": false,
+        "refName": null,
+        "workingTree": {
+          "deletions": 0,
+          "files": [],
+          "insertions": 0
+        }
+      },
+      "remote": null
+    }
+  },
+  {
+    "payload": {
+      "cwd": "<tmp>\\gone"
+    },
+    "tag": "subscribeVcsBranch",
+    "value": {
+      "isRepo": false,
+      "refName": null
+    }
+  },
+  {
+    "payload": {
+      "cwd": "<tmp>\\plain"
+    },
+    "tag": "subscribeVcsStatus",
+    "value": {
+      "_tag": "snapshot",
+      "local": {
+        "hasPrimaryRemote": false,
+        "hasWorkingTreeChanges": false,
+        "isDefaultRef": false,
+        "isRepo": false,
+        "refName": null,
+        "workingTree": {
+          "deletions": 0,
+          "files": [],
+          "insertions": 0
+        }
+      },
+      "remote": null
+    }
+  },
+  {
+    "payload": {
+      "cwd": "<tmp>\\plain"
+    },
+    "tag": "subscribeVcsBranch",
+    "value": {
+      "isRepo": false,
+      "refName": null
+    }
+  }
+]

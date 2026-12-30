@@ -157,7 +157,7 @@ fn replay(name: &str) -> (Vec<Value>, Vec<Value>) {
         "rust/fixtures/claude_session_runtime/{name}.ndjson"
     )));
     let transcript = read_ndjson(repo_root().join(format!(
-        "apps/server/src/orchestration-v2/testkit/fixtures/{name}/claude_transcript.ndjson"
+        "rust/fixtures/claude_session_runtime/transcripts/{name}.ndjson"
     )));
     let mut starts: VecDeque<Value> = VecDeque::new();
     let mut interrupts: VecDeque<Value> = VecDeque::new();

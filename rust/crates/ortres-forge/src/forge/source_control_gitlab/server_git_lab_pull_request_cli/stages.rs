@@ -193,8 +193,12 @@ impl GitLabPullRequestCli {
         repository: &str,
         numbers: &[i64],
     ) -> Result<IndexMap<i64, GitLabMergeRequestListState>, GitLabPullRequestCliError> {
-        let pages: Vec<_> = futures::stream::iter(numbers.chunks(MAX_PAGE_SIZE))
-            .map(|batch| self.list_states_of(cwd, host, repository, batch))
+        let reads: Vec<_> = (numbers.chunks(MAX_PAGE_SIZE))
+            .map(|batch| {
+                futures::FutureExt::boxed(self.list_states_of(cwd, host, repository, batch))
+            })
+            .collect();
+        let pages: Vec<_> = futures::stream::iter(reads)
             .buffered(2)
             .try_collect()
             .await?;
@@ -514,7 +518,7 @@ impl GitLabPullRequestCli {
             .map(|entry| PullRequestLabelCandidate {
                 name: entry.label.name.clone(),
                 color: entry.label.color.clone(),
-                description: entry.label.description.clone(),
+                description: entry.label.description.clone().flatten(),
                 is_applied: applied.contains(entry.label.name.as_str()),
             });
         Ok(PullRequestLabelCandidateList {
@@ -530,33 +534,37 @@ impl GitLabPullRequestCli {
         applied: bool,
     ) -> Result<(), GitLabPullRequestCliError> {
         if applied {
-            let found: Vec<bool> = futures::stream::iter(labels)
-                .map(|label| async move {
-                    let params: Params = vec![("include_ancestor_groups", "true".to_string())];
-                    let read = self
-                        .api(ApiInput {
-                            cwd: input.cwd,
-                            host: input.host,
-                            path: format!(
-                                "projects/{}/labels/{}?{}",
-                                project_path(input.repository),
-                                encode_uri_component(label),
-                                query(&params)
-                            ),
-                            ..Default::default()
-                        })
-                        .await;
-                    match read {
-                        Ok(result) => Ok(matches!(
-                            decode_label_name_json(js_trim(&result.stdout)),
-                            Ok(Some(name)) if name == *label
-                        )),
-                        Err(GitLabPullRequestCliError::Cli(error)) if is_not_found(&error) => {
-                            Ok(false)
+            let reads: Vec<_> = (labels.iter())
+                .map(|label| {
+                    futures::FutureExt::boxed(async move {
+                        let params: Params = vec![("include_ancestor_groups", "true".to_string())];
+                        let read = self
+                            .api(ApiInput {
+                                cwd: input.cwd,
+                                host: input.host,
+                                path: format!(
+                                    "projects/{}/labels/{}?{}",
+                                    project_path(input.repository),
+                                    encode_uri_component(label),
+                                    query(&params)
+                                ),
+                                ..Default::default()
+                            })
+                            .await;
+                        match read {
+                            Ok(result) => Ok(matches!(
+                                decode_label_name_json(js_trim(&result.stdout)),
+                                Ok(Some(name)) if name == *label
+                            )),
+                            Err(GitLabPullRequestCliError::Cli(error)) if is_not_found(&error) => {
+                                Ok(false)
+                            }
+                            Err(error) => Err(error),
                         }
-                        Err(error) => Err(error),
-                    }
+                    })
                 })
+                .collect();
+            let found: Vec<bool> = futures::stream::iter(reads)
                 .buffered(4)
                 .try_collect()
                 .await?;

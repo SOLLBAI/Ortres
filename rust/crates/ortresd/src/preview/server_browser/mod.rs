@@ -35,6 +35,8 @@ use crate::preview::desktop_browser_channel::{
     DesktopBrowserChannel, DesktopBrowserPointerPhase, DesktopTabKey, PreviewAutomationLoadError,
 };
 use crate::preview::manager::PreviewManager;
+use crate::preview::preview_browser_host::PreviewBrowserHostError;
+use crate::preview::reported_profiles::{ProfileReporter, ProfileStore};
 use crate::preview::server_browser_page::{
     Error, Page, PointerReporter, ServerBrowserOperationError,
 };
@@ -42,7 +44,6 @@ use crate::preview::session_control::BrowserControlInterrupted;
 use crate::preview_agent_activity::PreviewAgentTurnChange;
 use crate::server_browser_contexts::{MovedExecutable, ServerBrowserContextsOptions};
 
-use take_session_copies::ReportedProfiles;
 use viewer_state::{ServerTab, ViewerState};
 
 /// What a rejected promise carries: any error, shared by everyone who awaits it.
@@ -90,7 +91,7 @@ const VIEWER_NAVIGATION_OPTIONS: NavigationOptions = NavigationOptions {
 };
 const ACTION_TIMELINE_LIMIT: usize = 50;
 /// `PROVIDER_SEND_TURN_MAX_FILE_BYTES`.
-const PROVIDER_SEND_TURN_MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
+pub const PROVIDER_SEND_TURN_MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
 
 #[rustfmt::skip]
 const EDITABLE_AT_POINT_SCRIPT: &str = r#"(x, y) => {
@@ -794,10 +795,11 @@ impl DesktopChannel for SharedDesktopChannel {
 }
 
 /// `previewBrowser.executable`.
-pub type FindExecutable = Arc<dyn Fn() -> BoxFuture<'static, Result<String, String>> + Send + Sync>;
+pub type FindExecutable =
+    Arc<dyn Fn() -> BoxFuture<'static, Result<String, SharedError>> + Send + Sync>;
 /// `diagnoseLaunchFailure({ executable, setupCommand, output })`.
 pub type DiagnoseLaunchFailure =
-    Arc<dyn Fn(LaunchFailure) -> BoxFuture<'static, Result<String, String>> + Send + Sync>;
+    Arc<dyn Fn(LaunchFailure) -> BoxFuture<'static, Option<PreviewBrowserHostError>> + Send + Sync>;
 /// `presentAsChrome(cdp, host)`.
 pub type PresentAsChrome = Arc<
     dyn Fn(Arc<dyn BrowserCdpSession>) -> BoxFuture<'static, Result<(), SharedError>> + Send + Sync,
@@ -830,6 +832,8 @@ pub struct ServerBrowserInputs {
     pub agent_scope: Arc<dyn ortres_shared::agent_scope::AgentScopeShape>,
     pub executable: FindExecutable,
     pub diagnose: DiagnoseLaunchFailure,
+    /// `None` reads the saved ones.
+    pub profiles: Option<Arc<ProfileStore>>,
     pub contexts: MakeContexts,
     pub present_as_chrome: PresentAsChrome,
     pub page_operations: Arc<dyn ServerBrowserPageOperations>,
@@ -860,7 +864,6 @@ struct State {
     prepared_contexts: HashSet<usize>,
     /// Keys of `reclaimingTabs`.
     reclaiming_tabs: HashSet<String>,
-    profiles: ReportedProfiles,
 }
 
 struct Inner {
@@ -875,8 +878,7 @@ struct Inner {
     environment_id: String,
     attachments_dir: PathBuf,
     downloads_root: PathBuf,
-    saved_profiles_path: PathBuf,
-    save_profiles_lock: tokio::sync::Mutex<()>,
+    profiles: Arc<ProfileStore>,
     viewer_resize_order: AtomicU64,
     pointer_sequence: AtomicU64,
     state: Mutex<State>,
@@ -1009,8 +1011,13 @@ pub struct ServerBrowserViewer {
 /// `ServerBrowser`. Dropping it stops its loops and closes the browser.
 pub struct ServerBrowser {
     inner: Arc<Inner>,
+    /// `None` once it is closing.
+    running: Mutex<Option<Running>>,
+}
+
+struct Running {
     tasks: Vec<tokio::task::AbortHandle>,
-    before_close: Option<crate::preview::manager::BeforeCloseGuard>,
+    before_close: crate::preview::manager::BeforeCloseGuard,
 }
 
 #[cfg(test)]

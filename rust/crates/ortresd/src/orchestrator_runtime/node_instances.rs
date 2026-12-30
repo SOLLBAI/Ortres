@@ -31,17 +31,18 @@ use ortres_provider::provider_core::server_provider_auth_flow::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::sync::watch;
 
 use crate::node_calls::NodeCalls;
 
 const SIGN_IN_CHANGING: &str = "orchestrationSignInChanging";
 const PROMPT_COMMAND: &str = "orchestrationPromptCommand";
-const REFRESH: &str = "orchestrationProviderRefresh";
+pub(crate) const REFRESH: &str = "orchestrationProviderRefresh";
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10);
 /// A sign-out stops the sessions first, and an agent gets 30 seconds to end.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 /// A probe starts the agent.
-const REFRESH_TIMEOUT: Duration = Duration::from_secs(120);
+pub(crate) const REFRESH_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Makes the adapter of an instance: the same one for the same input, since each lookup calls it.
 /// Its error reaches the user, so it must hold nothing of the config or the environment.
@@ -79,8 +80,26 @@ struct Entry {
     continuation_key: String,
     #[serde(default)]
     credential_binding: Option<Binding>,
+    /// Cursor's models, for Ortres and as its SDK has them.
+    #[serde(default)]
+    cursor_catalog: Value,
     /// The encoded `ServerProvider`.
     snapshot: Value,
+}
+
+impl Entry {
+    /// What the adapter is made from.
+    fn driver_input(&self) -> ProviderDriverCreateInput<Value> {
+        ProviderDriverCreateInput {
+            instance_id: self.instance_id.clone(),
+            display_name: self.display_name.clone(),
+            accent_color: self.accent_color.clone(),
+            environment: self.environment.clone(),
+            enabled: self.enabled,
+            config: self.config.clone(),
+            inference_server_id: self.inference_server_id.clone(),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -102,11 +121,14 @@ struct Known {
 
 /// What Node sent last. Node sends it before the threads run here, so it outlives no adapter.
 #[derive(Clone, Default)]
-pub struct KnownInstances(Arc<Mutex<Known>>);
+pub struct KnownInstances {
+    known: Arc<Mutex<Known>>,
+    changes: watch::Sender<()>,
+}
 
 impl KnownInstances {
     fn lock(&self) -> MutexGuard<'_, Known> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.known.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// `internal.orchestration.instances`. `None` for a payload that is not one.
@@ -119,8 +141,30 @@ impl KnownInstances {
                 instances: sent.instances,
                 providers: sent.providers,
             };
+            drop(known);
+            self.changes.send_replace(());
         }
         Some(())
+    }
+
+    /// Resolves once Node has made the instance anew from something else than `input`, or removed
+    /// it.
+    pub fn replaced(
+        &self,
+        input: ProviderDriverCreateInput<Value>,
+    ) -> impl Future<Output = ()> + Send + use<> {
+        let (instances, mut changes) = (self.clone(), self.changes.subscribe());
+        async move {
+            loop {
+                let entry = instances.entry(&input.instance_id);
+                if entry.is_none_or(|entry| entry.driver_input() != input) {
+                    return;
+                }
+                if changes.changed().await.is_err() {
+                    return;
+                }
+            }
+        }
     }
 
     fn entry(&self, instance_id: &str) -> Option<Entry> {
@@ -143,6 +187,12 @@ impl KnownInstances {
     /// The last status of an instance, as an encoded `ServerProvider`.
     pub fn status(&self, instance_id: &str) -> Option<Value> {
         self.entry(instance_id).map(|entry| entry.snapshot)
+    }
+
+    /// `{ models, sdkModels }`; `null` for an instance of another driver.
+    pub fn cursor_catalog(&self, instance_id: &str) -> Value {
+        let entry = self.entry(instance_id);
+        entry.map_or(Value::Null, |entry| entry.cursor_catalog)
     }
 }
 
@@ -216,18 +266,7 @@ impl NodeInstances {
 
     async fn registered(&self, entry: Entry) -> RegisteredProviderInstance {
         let adapter = match self.make_adapters.get(&entry.driver) {
-            Some(make) => {
-                make(ProviderDriverCreateInput {
-                    instance_id: entry.instance_id.clone(),
-                    display_name: entry.display_name.clone(),
-                    accent_color: entry.accent_color.clone(),
-                    environment: entry.environment,
-                    enabled: entry.enabled,
-                    config: entry.config,
-                    inference_server_id: entry.inference_server_id,
-                })
-                .await
-            }
+            Some(make) => make(entry.driver_input()).await,
             // Node takes the threads back at the next start, because this provider is on.
             None => Err(format!(
                 "{} was turned on while Ortres was running. Restart Ortres to use it.",
@@ -340,11 +379,17 @@ impl NodeSignIn {
     }
 
     /// How often Node stopped the sessions for a change so far, or why none may start.
-    async fn settled(&self) -> Result<u64, SessionOpenRefusal> {
+    async fn settled(&self, started: bool) -> Result<u64, SessionOpenRefusal> {
         let request = json!({ "instanceId": self.instance_id });
         let answer = self.node.call(SIGN_IN_CHANGING, request, SIGN_IN_TIMEOUT);
         let answer = answer.await.unwrap_or_default();
+        if let Some(detail) = answer["refused"].as_str() {
+            return Err(self.refused(detail));
+        }
+        // Before the start the adapter says it itself, as Antigravity's does.
+        let refuses = started && answer["refusesProcesses"] == true;
         match (answer["changing"].as_bool(), answer["stops"].as_u64()) {
+            (Some(false), Some(_)) if refuses => Err(self.refused(CHANGING)),
             (Some(false), Some(stops)) => Ok(stops),
             (Some(true), _) => Err(self.refused(CHANGING)),
             _ => Err(self.refused(
@@ -367,9 +412,9 @@ impl ProviderAdapterAuth for NodeSignIn {
     fn with_access(self: Arc<Self>, start: SessionStart) -> SessionStart {
         Box::new(move |scope| {
             async move {
-                let before = self.settled().await?;
+                let before = self.settled(false).await?;
                 let session = start(scope).await?;
-                let after = self.settled().await.and_then(|after| {
+                let after = self.settled(true).await.and_then(|after| {
                     let unchanged = (after == before).then_some(());
                     unchanged.ok_or_else(|| self.refused(CHANGING))
                 });
@@ -387,10 +432,10 @@ impl ProviderAdapterAuth for NodeSignIn {
 }
 
 /// An instance whose agent this process cannot run, and says so.
-struct NotHere {
-    instance_id: String,
-    driver: String,
-    detail: String,
+pub struct NotHere {
+    pub instance_id: String,
+    pub driver: String,
+    pub detail: String,
 }
 
 impl NotHere {

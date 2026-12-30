@@ -5,6 +5,8 @@
 //! GitHub's clients are built once, so that all of them share one view of each quota and of the app
 //! sign-in.
 
+pub mod unread_settings;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -54,7 +56,6 @@ use crate::project::repository_identity::{
     self, RepositoryIdentityResolver, RepositoryIdentityResolverOptions,
 };
 use crate::server_secret_resolver::SecretResolver;
-use crate::source_control::source_control_host_secrets::collect_source_control_host_secret_references;
 use crate::server_settings::{self, SettingsClient};
 use crate::server_source_control_host::SourceControlHost;
 use crate::source_control::built_in_drivers::{self, SourceControlDrivers};
@@ -117,7 +118,7 @@ pub struct SourceControlServices {
     pub repository_identities: Arc<RepositoryIdentityResolver>,
     pub trackers: Arc<IssueTrackerRegistry>,
     pub connections: IssueTrackerConnections,
-    pub issues: IssueService,
+    pub issues: Arc<IssueService>,
     pub vcs: Arc<VcsDriverRegistry>,
     /// The server's one rate-limit pause.
     pub limits: Arc<SourceControlRateLimit>,
@@ -132,20 +133,18 @@ impl SourceControlServices {
     /// Where a request goes back to Node for settings ortresd cannot answer: asked before a method
     /// runs, so that nothing has been done yet.
     pub fn require_settings(&self) -> Result<(), Failure> {
-        let settings = (self.read_settings)().ok_or_else(hand_back)?;
-        // These answers have not been compared with Node's.
-        let references = settings
-            .get("sourceControlHosts")
-            .map(collect_source_control_host_secret_references);
-        if references.is_some_and(|references| !references.is_empty()) {
-            return Err(hand_back());
-        }
-        Ok(())
+        (self.read_settings)().map(drop).ok_or_else(hand_back)
+    }
+
+    /// [`Self::require_settings`]; without Node it fails with what `method` declares.
+    pub fn require_settings_for(&self, method: &str, payload: &Value) -> Result<(), Failure> {
+        self.require_settings()
+            .map_err(|left| unread_settings::refusal(method, payload, left))
     }
 
     /// Answers one of [`issue_rpc::METHODS`]; the caller has checked the scope.
     pub async fn issue_call(&self, method: &str, payload: Value) -> Result<Value, Failure> {
-        self.require_settings()?;
+        self.require_settings_for(method, &payload)?;
         issue_rpc::call(method, payload, &self.issues, &self.connections).await
     }
 }
@@ -188,7 +187,7 @@ fn definition_host(
         .ok_or_else(|| format!("No source control definition for {kind}."))
 }
 
-async fn built_in_drivers_for(
+pub(crate) async fn built_in_drivers_for(
     definitions: &SourceControlDefinitionRegistry,
     tanstack: bool,
     host: &Arc<dyn SourceControlHost>,
@@ -359,7 +358,7 @@ pub async fn make(inputs: SourceControlInputs) -> Result<SourceControlServices, 
         repository_identities,
         trackers,
         connections,
-        issues,
+        issues: Arc::new(issues),
         vcs: inputs.vcs,
         limits: inputs.limits,
     })
@@ -681,7 +680,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn a_host_token_kept_in_a_secret_provider_stays_with_node() {
+    async fn a_host_token_kept_in_a_secret_provider_is_answered_here() {
         let folder = tempfile::tempdir().expect("tempdir");
         let mut inputs = inputs(folder.path(), false);
         inputs.read_settings = Arc::new(|| {
@@ -691,7 +690,7 @@ pub(crate) mod tests {
         });
         let services = make(inputs).await.expect("services");
 
-        assert_eq!(services.require_settings(), Err(hand_back()));
+        assert_eq!(services.require_settings(), Ok(()));
     }
 
     #[test]

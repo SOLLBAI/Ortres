@@ -36,6 +36,7 @@ fn services(
     host: Arc<dyn SourceControlHost>,
     http_client: HttpClient,
     server: &HostServices,
+    working_directory: String,
 ) -> Services {
     let runner = Arc::clone(&host);
     let process: ProcessRun = Arc::new(move |input| {
@@ -46,7 +47,7 @@ fn services(
         Arc::new(HostSettingsOf(host)),
         process,
         server.environment.clone(),
-        ortres_shared::host_process::working_directory(),
+        working_directory,
     ));
     Services {
         api: Arc::new(TanStackSourceApi::make(
@@ -83,6 +84,17 @@ fn make_instance(
     }
 }
 
+/// `makeInstance` on a server of the caller's. `http_client` must follow no redirect.
+pub fn instance_over(
+    host: Arc<dyn SourceControlHost>,
+    http_client: HttpClient,
+    server: Arc<HostServices>,
+    working_directory: String,
+) -> SourceControlDriverInstance {
+    let own = services(Arc::clone(&host), http_client, &server, working_directory);
+    make_instance(own, host, server)
+}
+
 /// `driver`. `definition` is TanStack Source's entry in the definition registry.
 pub fn driver(definition: SourceControlDefinition) -> SourceControlDriver {
     define_source_control_driver(SourceControlDriver {
@@ -93,7 +105,10 @@ pub fn driver(definition: SourceControlDefinition) -> SourceControlDriver {
             let (host, environment) = (Arc::clone(&given.host), Arc::clone(&server));
             Box::pin(with_own_services(
                 move |own| async move { make_instance(own, given.host, server) },
-                move || async move { services(host, direct_http_client(), &environment) },
+                move || async move {
+                    let working_directory = ortres_shared::host_process::working_directory();
+                    services(host, direct_http_client(), &environment, working_directory)
+                },
             ))
         }),
     })
@@ -188,7 +203,7 @@ mod tests {
             environment: HashMap::from([("SRC_TOKEN".to_owned(), "env-token".to_owned())]),
             resolve_executable: Arc::new(|_, _, _| None),
         };
-        let services = services(host(), client, &server);
+        let services = services(host(), client, &server, "/server".to_owned());
         let instance = make_instance(services, host(), Arc::new(server));
 
         let pull_requests = instance

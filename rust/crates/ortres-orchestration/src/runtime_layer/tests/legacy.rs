@@ -95,3 +95,47 @@ async fn hydrates_imported_transcripts_before_commands_and_propagates_hydration_
     let after_retry = world.projection("failure").await;
     assert!(!after_retry["thread"]["archivedAt"].is_null());
 }
+
+/// What a client that opens an imported thread asks for without subscribing to it.
+#[tokio::test]
+async fn a_client_reads_an_imported_thread_and_its_items_at_once() {
+    let world = World::new().await;
+    execute(&world, LEGACY).await;
+    let stores = &world.runtime.stores;
+    stores.legacy_importer.reconcile_shells().await.unwrap();
+
+    let read = world.runtime.thread_projection("metadata").await.unwrap();
+    let messages = list(&read, "messages").iter();
+    let texts: Vec<_> = messages.map(|message| &message["text"]).collect();
+    assert_eq!(texts.last().unwrap(), &"Latest imported question");
+    assert_eq!(read["thread"]["title"], "Legacy metadata title");
+
+    // The first read of this one is for an item.
+    let missing = world.runtime.turn_item("failure", "none").await;
+    assert_eq!(missing, Ok(json!({ "item": null })));
+    let imported = world.projection("failure").await;
+    assert_eq!(list(&imported, "messages").len(), 1);
+
+    let error = world.runtime.thread_projection("gone").await.unwrap_err();
+    assert_eq!(error["_tag"], "OrchestrationV2GetThreadProjectionError");
+    let message = "Failed to load orchestration V2 thread gone";
+    assert_eq!(error["message"], message);
+    assert_eq!(error["cause"]["name"], "OrchestratorProjectionError");
+}
+
+#[tokio::test]
+async fn a_transcript_that_cannot_be_read_fails_the_read_of_its_thread() {
+    let world = World::new().await;
+    execute(&world, LEGACY).await;
+    let stores = &world.runtime.stores;
+    stores.legacy_importer.reconcile_shells().await.unwrap();
+    let rename = "ALTER TABLE projection_thread_messages RENAME TO messages_unavailable";
+    execute(&world, rename).await;
+
+    let unread = world.runtime.thread_projection("failure").await;
+    let error = unread.unwrap_err();
+    assert_eq!(error["_tag"], "OrchestrationV2GetThreadProjectionError");
+    assert_eq!(error["threadId"], "failure");
+    let cause = error["cause"].to_string();
+    assert!(cause.contains("hydrate transcript for"), "{cause}");
+}

@@ -278,8 +278,10 @@ async fn node_reads_its_own_config_folder_and_the_worker_any_other() {
         },
     });
     let host = environment("/home/claude");
-    let history: Arc<dyn ClaudeHistory> =
-        Arc::new(NodeHistory::new(Arc::clone(&node.calls), &host));
+    let history: Arc<dyn ClaudeHistory> = Arc::new(NodeHistory::new(
+        Arc::clone(&node.calls),
+        Some("/home/claude".to_owned()),
+    ));
 
     let resolve = resolve_claude_settings(Arc::clone(&history), host.clone());
     let resolved = resolve(ResolveSettingsOptions {
@@ -339,9 +341,27 @@ async fn node_reads_its_own_config_folder_and_the_worker_any_other() {
 }
 
 #[tokio::test]
+async fn a_server_without_node_reads_the_files_of_claude_itself() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join("settings.json"), r#"{ "model": "opus" }"#).unwrap();
+    let node = away();
+    node.answer_here(Box::new(|tag, _| {
+        assert_ne!(tag, ORCHESTRATION_CLAUDE, "nothing here can answer it");
+        None
+    }));
+    let resolve = resolve_claude_settings(history(&node, None), claude_home(home.path()));
+    let resolved = resolve(ResolveSettingsOptions {
+        cwd: Some(text(home.path())),
+        setting_sources: vec!["user".to_owned()],
+        server_managed_settings: None,
+    });
+    assert_eq!(resolved.await.unwrap().effective["model"], "opus");
+}
+
+#[tokio::test]
 async fn an_unanswered_history_fails_and_is_asked_again() {
     let host = environment("/home/claude");
-    let history = NodeHistory::new(away(), &host);
+    let history = NodeHistory::new(away(), Some("/home/claude".to_owned()));
     for method in ["forkSession", "getSessionMessages"] {
         let error = history.run(method, "s", &json!({}), &host).await;
         assert_eq!(error.unwrap_err().method, method);

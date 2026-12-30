@@ -6,6 +6,8 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
+import { closeWorld, keepClosed } from "../../../tools/scenarios/closed-world.mjs";
+
 const [checkout, root, port] = process.argv.slice(2);
 const here = import.meta.dirname;
 const base = NodePath.join(root, "base");
@@ -37,10 +39,10 @@ NodeFS.writeFileSync(
   JSON.stringify({ providerInstances }),
 );
 
-const env = Object.fromEntries(
-  Object.entries(process.env).filter(([name]) => !/^(ORTRES_|T3|GH_|GITHUB_)/i.test(name)),
-);
-Object.assign(env, { HOME: home, USERPROFILE: home, ORTRES_HOME: base });
+closeWorld();
+const given = { ...process.env };
+Object.assign(given, { HOME: home, USERPROFILE: home, ORTRES_HOME: base });
+const env = keepClosed(given, { own: [root] });
 const bin = NodePath.join(checkout, "apps/server/src/bin.ts");
 const log = NodeFS.openSync(NodePath.join(root, "server.log"), "w");
 const server = NodeChildProcess.spawn(

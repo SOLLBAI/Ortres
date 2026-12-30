@@ -274,123 +274,127 @@ export function M3PluginSlotHost() {
     const source = installSource.trim();
     if (!source) return;
     setBusy(true);
-    try {
-      const response = await fetchPrimaryEnvironment(`${API_BASE}/install`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ source, link: installLink }),
-      });
-      const json = (await response.json().catch(() => null)) as {
-        ok?: boolean;
-        error?: string;
-      } | null;
-      if (!response.ok || json?.ok !== true) {
+    const request = async () => {
+      try {
+        const response = await fetchPrimaryEnvironment(`${API_BASE}/install`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ source, link: installLink }),
+        });
+        const json = (await response.json().catch(() => null)) as {
+          ok?: boolean;
+          error?: string;
+        } | null;
+        if (!response.ok || json?.ok !== true) {
+          reportActionFailure(
+            gt("Install failed"),
+            await actionError(response, json, gt("Install failed")),
+          );
+          return;
+        }
+        setInstallSource("");
+        await fetchPlugins();
+        broadcastEvent("plugins:reloaded", { source });
+      } catch (error) {
         reportActionFailure(
           gt("Install failed"),
-          await actionError(response, json, gt("Install failed")),
+          error instanceof Error && error.message ? error.message : gt("Install failed"),
         );
-        return;
       }
-      setInstallSource("");
-      await fetchPlugins();
-      broadcastEvent("plugins:reloaded", { source });
-    } catch (error) {
-      reportActionFailure(
-        gt("Install failed"),
-        error instanceof Error && error.message ? error.message : gt("Install failed"),
-      );
-    } finally {
-      setBusy(false);
-    }
+    };
+    await request().finally(() => setBusy(false));
   };
 
   const handleToggle = async (pluginId: string, enabled: boolean) => {
     setBusy(true);
-    try {
-      const response = await fetchPrimaryEnvironment(`${API_BASE}/toggle`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ pluginId, enabled }),
-      });
-      const json = (await response.json().catch(() => null)) as {
-        ok?: boolean;
-        error?: string;
-      } | null;
-      if (!response.ok || json?.ok !== true) {
+    const request = async () => {
+      try {
+        const response = await fetchPrimaryEnvironment(`${API_BASE}/toggle`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ pluginId, enabled }),
+        });
+        const json = (await response.json().catch(() => null)) as {
+          ok?: boolean;
+          error?: string;
+        } | null;
+        if (!response.ok || json?.ok !== true) {
+          reportActionFailure(
+            gt("Action failed"),
+            await actionError(response, json, gt("Action failed")),
+          );
+        }
+        await fetchPlugins();
+      } catch (error) {
         reportActionFailure(
           gt("Action failed"),
-          await actionError(response, json, gt("Action failed")),
+          error instanceof Error && error.message ? error.message : gt("Action failed"),
         );
       }
-      await fetchPlugins();
-    } catch (error) {
-      reportActionFailure(
-        gt("Action failed"),
-        error instanceof Error && error.message ? error.message : gt("Action failed"),
-      );
-    } finally {
-      setBusy(false);
-    }
+    };
+    await request().finally(() => setBusy(false));
   };
 
   const handleUninstall = async (pluginId: string) => {
     setBusy(true);
-    try {
-      const response = await fetchPrimaryEnvironment(`${API_BASE}/uninstall`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ pluginId }),
-      });
-      const json = (await response.json().catch(() => null)) as {
-        ok?: boolean;
-        error?: string;
-      } | null;
-      if (!response.ok || json?.ok !== true) {
+    const request = async () => {
+      try {
+        const response = await fetchPrimaryEnvironment(`${API_BASE}/uninstall`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ pluginId }),
+        });
+        const json = (await response.json().catch(() => null)) as {
+          ok?: boolean;
+          error?: string;
+        } | null;
+        if (!response.ok || json?.ok !== true) {
+          reportActionFailure(
+            gt("Action failed"),
+            await actionError(response, json, gt("Action failed")),
+          );
+          return;
+        }
+        if (activeRightPluginId === pluginId) setActiveRightPluginId(null);
+        if (activeTabPluginId === pluginId) setActiveTabPluginId(null);
+        if (activeModalPluginId === pluginId) setActiveModalPluginId(null);
+        await fetchPlugins();
+      } catch (error) {
         reportActionFailure(
           gt("Action failed"),
-          await actionError(response, json, gt("Action failed")),
+          error instanceof Error && error.message ? error.message : gt("Action failed"),
         );
-        return;
       }
-      if (activeRightPluginId === pluginId) setActiveRightPluginId(null);
-      if (activeTabPluginId === pluginId) setActiveTabPluginId(null);
-      if (activeModalPluginId === pluginId) setActiveModalPluginId(null);
-      await fetchPlugins();
-    } catch (error) {
-      reportActionFailure(
-        gt("Action failed"),
-        error instanceof Error && error.message ? error.message : gt("Action failed"),
-      );
-    } finally {
-      setBusy(false);
-    }
+    };
+    await request().finally(() => setBusy(false));
   };
 
   const handleReload = async () => {
     setBusy(true);
-    try {
-      const response = await fetchPrimaryEnvironment(`${API_BASE}/reload`, { method: "POST" });
-      const json = (await response.json().catch(() => null)) as {
-        ok?: boolean;
-        error?: string;
-      } | null;
-      if (!response.ok || json?.ok !== true) {
+    const request = async () => {
+      try {
+        const response = await fetchPrimaryEnvironment(`${API_BASE}/reload`, { method: "POST" });
+        const json = (await response.json().catch(() => null)) as {
+          ok?: boolean;
+          error?: string;
+        } | null;
+        if (!response.ok || json?.ok !== true) {
+          reportActionFailure(
+            gt("Action failed"),
+            await actionError(response, json, gt("Action failed")),
+          );
+          return;
+        }
+        await fetchPlugins();
+        toastManager.add({ type: "success", title: gt("Plugins reloaded") });
+      } catch (error) {
         reportActionFailure(
           gt("Action failed"),
-          await actionError(response, json, gt("Action failed")),
+          error instanceof Error && error.message ? error.message : gt("Action failed"),
         );
-        return;
       }
-      await fetchPlugins();
-      toastManager.add({ type: "success", title: gt("Plugins reloaded") });
-    } catch (error) {
-      reportActionFailure(
-        gt("Action failed"),
-        error instanceof Error && error.message ? error.message : gt("Action failed"),
-      );
-    } finally {
-      setBusy(false);
-    }
+    };
+    await request().finally(() => setBusy(false));
   };
 
   return (

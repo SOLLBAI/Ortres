@@ -260,7 +260,7 @@ pub(super) fn num(value: Option<&Value>, fallback: f64) -> f64 {
 }
 
 /// A number as JavaScript writes it: `1280`, not `1280.0`.
-pub(super) fn js_number(value: f64) -> Value {
+pub(crate) fn js_number(value: f64) -> Value {
     crate::inference::js_number(value).unwrap_or_else(|| json!(value))
 }
 
@@ -413,10 +413,12 @@ pub async fn make(inputs: ServerBrowserInputs) -> ServerBrowser {
         &["--base-dir", &inputs.base_dir],
     );
     let browser_dir = inputs.state_dir.join("server-browser");
-    let saved_profiles_path = browser_dir.join("reported-profiles.json");
     let downloads_root = browser_dir.join("downloads");
     remeasure::clear_downloads_root(&downloads_root).await;
-    let profiles = take_session_copies::read_saved_profiles(&saved_profiles_path).await;
+    let profiles = match &inputs.profiles {
+        Some(profiles) => Arc::clone(profiles),
+        None => ProfileStore::read(browser_dir.join("reported-profiles.json")).await,
+    };
 
     if !sandbox_disabled(&inputs.host.environment) && inputs.sandbox_blocked {
         tracing::warn!(
@@ -441,14 +443,10 @@ pub async fn make(inputs: ServerBrowserInputs) -> ServerBrowser {
             environment_id: inputs.environment_id,
             attachments_dir: inputs.attachments_dir,
             downloads_root,
-            saved_profiles_path,
-            save_profiles_lock: tokio::sync::Mutex::new(()),
+            profiles,
             viewer_resize_order: AtomicU64::new(0),
             pointer_sequence: AtomicU64::new(0),
-            state: Mutex::new(State {
-                profiles,
-                ..State::default()
-            }),
+            state: Mutex::default(),
         }
     });
     ServerBrowser::start(inner, inputs.agent_turns)
@@ -479,11 +477,12 @@ fn contexts_options(
             } else {
                 ""
             };
-            diagnose(LaunchFailure {
+            let diagnosed = diagnose(LaunchFailure {
                 executable,
                 setup_command: setup_command.clone(),
                 output: output.to_owned(),
-            })
+            });
+            async move { diagnosed.await.map(|error| Arc::new(error) as SharedError) }.boxed()
         })),
         env: None,
         chrome: ChromeIdentityInput {

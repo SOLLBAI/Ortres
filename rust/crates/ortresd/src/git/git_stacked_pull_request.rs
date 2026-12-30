@@ -59,8 +59,8 @@ struct RemoteRepository {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Base {
-    branch: String,
+pub struct Base {
+    pub branch: String,
     reference: String,
 }
 
@@ -112,7 +112,7 @@ fn branch_of_remote_ref(reference: &str, remote: Option<&str>) -> String {
 }
 
 /// `matchesBranchHeadContext`.
-fn is_from(pr: &ChangeRequest, head: &HeadContext) -> bool {
+pub(crate) fn is_from(pr: &ChangeRequest, head: &HeadContext) -> bool {
     if pr.head_ref_name != head.head_branch {
         return false;
     }
@@ -241,7 +241,7 @@ impl PullRequests {
     }
 
     /// `readRemoteUrl`: Git fetches from a remote's first URL.
-    async fn remote_url(&self, remote: &str) -> Option<String> {
+    pub(crate) async fn remote_url(&self, remote: &str) -> Option<String> {
         let key = format!("remote.{remote}.url");
         let args = ["config", "--get-all", &key];
         let urls = self.git.read("GitManager.readRemoteUrl", &args, true).await;
@@ -483,7 +483,7 @@ impl PullRequests {
     }
 
     /// `resolvePrBase`.
-    async fn base(
+    pub async fn base(
         &self,
         branch: &str,
         upstream_ref: Option<&str>,
@@ -664,7 +664,7 @@ impl PullRequests {
 }
 
 /// Removed once it is dropped.
-fn write_body(body: &str) -> std::io::Result<tempfile::TempPath> {
+pub fn write_body(body: &str) -> std::io::Result<tempfile::TempPath> {
     let mut file = tempfile::Builder::new()
         .prefix("ortres-pr-body-")
         .suffix(".md")

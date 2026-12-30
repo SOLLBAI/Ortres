@@ -101,6 +101,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
         Effect.provideService(ElectronApp.ElectronApp, {
           setPath: () => Effect.void,
           whenReady: stub.record("ready"),
+          requestSingleInstanceLock: Effect.succeed(true),
         } as unknown as ElectronApp.ElectronApp["Service"]),
         Effect.provideService(ElectronDialog.ElectronDialog, {
           showErrorBox: () => Effect.die("unexpected fatal startup error"),
@@ -346,7 +347,7 @@ it.effect(
       yield* fs.writeFileString(
         launcher,
         DesktopCliShim.renderCliShim({
-          target: { kind: "appimage", appImage: removedAppImage, executableName: "t3code" },
+          target: { kind: "appimage", appImage: removedAppImage, executableName: "ortres" },
           shimPath: launcher,
           t3Home: baseDir,
         }),
@@ -361,7 +362,7 @@ it.effect(
         environment: {
           path,
           baseDir,
-          serverRoot: path.join(baseDir, "resources", "app.asar"),
+          resourcesPath: path.join(baseDir, "resources"),
           appImagePath: Option.some(updatedAppImage),
         },
         fileSystem: Layer.succeed(FileSystem.FileSystem, fs),

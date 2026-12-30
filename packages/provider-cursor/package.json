@@ -7,45 +7,9 @@
       "types": "./src/client.ts",
       "import": "./src/client.ts"
     },
-    "./settings": {
-      "types": "./src/settings.ts",
-      "import": "./src/settings.ts"
-    },
-    "./server": {
-      "types": "./src/server.ts",
-      "import": "./src/server.ts"
-    },
-    "./testing": {
-      "types": "./src/testing.ts",
-      "import": "./src/testing.ts"
-    },
-    "./server/CursorAuthHost": {
-      "types": "./src/server/CursorAuthHost.ts",
-      "import": "./src/server/CursorAuthHost.ts"
-    },
-    "./server/CursorAgentSdk": {
-      "types": "./src/server/CursorAgentSdk.ts",
-      "import": "./src/server/CursorAgentSdk.ts"
-    },
-    "./server/CursorAgentSdkProcessRunner": {
-      "types": "./src/server/CursorAgentSdkProcessRunner.ts",
-      "import": "./src/server/CursorAgentSdkProcessRunner.ts"
-    },
     "./server/worker": {
       "types": "./src/server/CursorAgentSdkWorker.ts",
       "import": "./src/server/CursorAgentSdkWorker.ts"
-    },
-    "./server/accountUsage": {
-      "types": "./src/server/accountUsage.ts",
-      "import": "./src/server/accountUsage.ts"
-    },
-    "./server/CursorAccountReader": {
-      "types": "./src/server/CursorAccountReader.ts",
-      "import": "./src/server/CursorAccountReader.ts"
-    },
-    "./server/CursorUsageAccounts": {
-      "types": "./src/server/CursorUsageAccounts.ts",
-      "import": "./src/server/CursorUsageAccounts.ts"
     },
     "./server/CursorSdk": {
       "types": "./src/server/CursorSdk.ts",
@@ -61,14 +25,11 @@
     "@ortres/contracts": "workspace:*",
     "@ortres/provider-core": "workspace:*",
     "@ortres/shared": "workspace:*",
-    "effect": "catalog:",
-    "jsonc-parser": "3.3.1",
-    "yaml": "catalog:"
+    "effect": "catalog:"
   },
   "devDependencies": {
     "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
-    "@ortres/provider-testing": "workspace:*",
     "@types/node": "catalog:",
     "vite-plus": "catalog:"
   }

@@ -27,7 +27,7 @@ use crate::speech::platform::is_speech_platform_supported;
 use crate::turn_diff_repositories::basename;
 
 /// `ORCHESTRATION_PROTOCOL_VERSION` in `packages/contracts/src/environment.ts`.
-const ORCHESTRATION_PROTOCOL_VERSION: u32 = 2;
+pub const ORCHESTRATION_PROTOCOL_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServerEnvironmentIdOperation {
@@ -243,6 +243,10 @@ pub struct ServerEnvironmentConfig {
     pub db_path: String,
     pub desktop_app_update: bool,
     pub desktop_host_control_fd: Option<i32>,
+    /// Whether browser tabs can run in this server.
+    pub server_browser: bool,
+    /// Whether this server can write recordings down by itself.
+    pub speech_engine: bool,
 }
 
 /// The `HostProcess` facts the descriptor reads.
@@ -456,11 +460,10 @@ pub async fn make(services: ServerEnvironmentServices<'_>) -> ServerEnvironment 
         ("npmReleaseLookup", yes()),
         (
             "voiceTranscription",
-            Some(Value::Bool(is_speech_platform_supported(
-                platform,
-                &host.architecture,
-                linux_libc,
-            ))),
+            Some(Value::Bool(
+                config.speech_engine
+                    && is_speech_platform_supported(platform, &host.architecture, linux_libc),
+            )),
         ),
         ("cloudVoiceTranscription", yes()),
         (
@@ -478,7 +481,7 @@ pub async fn make(services: ServerEnvironmentServices<'_>) -> ServerEnvironment 
         ("serverUpdateStaging", when(boot_service)),
         ("desktopAppUpdate", when(desktop_app_update)),
         ("desktopAppChannelSwitch", when(desktop_app_update)),
-        ("serverBrowser", yes()),
+        ("serverBrowser", when(config.server_browser)),
         ("peerLinks", yes()),
         ("mcpModeLimitHeader", yes()),
         ("linkFence", yes()),

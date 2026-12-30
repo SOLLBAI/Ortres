@@ -64,6 +64,8 @@ pub struct Header {
     pub internal_port: u16,
     pub ortresd_url: String,
     pub secret: String,
+    /// Whether this ortresd can serve local mTLS; the parent runs Node alone when it needs that.
+    pub mtls: bool,
 }
 
 impl Header {
@@ -72,6 +74,7 @@ impl Header {
             "internalPort": self.internal_port,
             "ortresdUrl": self.ortresd_url,
             "secret": self.secret,
+            "mtls": self.mtls,
             "version": version(),
         });
         format!("{HEADER_LINE}{body}")
@@ -86,6 +89,7 @@ impl Header {
             internal_port: u16::try_from(value.get("internalPort")?.as_u64()?).ok()?,
             ortresd_url: value.get("ortresdUrl")?.as_str()?.to_string(),
             secret: value.get("secret")?.as_str()?.to_string(),
+            mtls: value["mtls"] == true,
         })
     }
 }
@@ -100,7 +104,7 @@ pub enum Error {
     Usage,
     /// Another ortresd still holds the lock file, or it cannot be opened.
     Locked(rusqlite::Error),
-    /// Node serves local mTLS, which ortresd cannot front yet.
+    /// Node serves local mTLS, which ortresd fronts only when it may own sign-in.
     Mtls,
     /// The public port could not be bound; the message names the address.
     Bind(String),
@@ -186,16 +190,18 @@ pub fn hold_lock(file: &Path) -> Result<HeldLock, Error> {
     Ok(HeldLock { _db: db })
 }
 
-/// Reads lines until Node's listen line, skipping the rest of its output.
-pub async fn read_listen<R: AsyncBufRead + Unpin>(lines: &mut Lines<R>) -> Result<Listen, Error> {
+/// Reads lines until Node's listen line, skipping the rest of its output. `serves_mtls` is what
+/// the [`Header`] said.
+pub async fn read_listen<R: AsyncBufRead + Unpin>(
+    lines: &mut Lines<R>,
+    serves_mtls: bool,
+) -> Result<Listen, Error> {
     loop {
         let Some(line) = lines.next_line().await.map_err(Error::Io)? else {
             return Err(Error::NoListen);
         };
         if let Some(listen) = Listen::parse(line.trim_end_matches('\r')) {
-            if listen.mtls {
-                return Err(Error::Mtls);
-            }
+            listen.check_mtls(serves_mtls)?;
             return Ok(listen);
         }
     }
@@ -224,6 +230,7 @@ mod tests {
             internal_port: 51234,
             ortresd_url: "ws://127.0.0.1:51235/internal".into(),
             secret: "ab".repeat(32),
+            mtls: true,
         };
         let line = header.line();
         assert!(line.starts_with("ORTRESD_ATTACH {\"internalPort\":51234,"));
@@ -236,6 +243,7 @@ mod tests {
                 internal_port: 1,
                 ortresd_url: "ws://x".into(),
                 secret: "s".into(),
+                mtls: false,
             })
         );
         assert_eq!(
@@ -252,6 +260,7 @@ mod tests {
             internal_port: 1,
             ortresd_url: "ws://127.0.0.1:2/internal".into(),
             secret: "ab".repeat(32),
+            mtls: false,
         };
         let value: serde_json::Value = header
             .line()
@@ -305,7 +314,9 @@ mod tests {
     async fn attach_ignores_lines_before_the_listen_line() {
         let input = format!("booting\r\npairingUrl: http://x\r\n{LISTEN}\r\nafter\n");
         let mut lines = lines(&input);
-        let listen = read_listen(&mut lines).await.map_err(|e| e.to_string());
+        let listen = read_listen(&mut lines, false)
+            .await
+            .map_err(|e| e.to_string());
         assert_eq!(
             listen.map(|l| (l.host, l.port)),
             Ok((Some("127.0.0.1".into()), 3773))
@@ -318,16 +329,23 @@ mod tests {
 
     #[tokio::test]
     async fn attach_refuses_mtls_with_exit_65() {
-        let input = LISTEN.replace(r#""mtls":false"#, r#""mtls":true"#);
-        let error = read_listen(&mut lines(&input)).await.err();
-        assert!(matches!(error, Some(Error::Mtls)));
-        assert_eq!(error.map(|e| e.exit_code()), Some(65));
+        let silent = LISTEN.replace(r#""mtls":false"#, r#""mtls":true"#);
+        let files = r#""mtls":true,"tls":{"certPath":null,"keyPath":null,"caPath":null}"#;
+        let input = LISTEN.replace(r#""mtls":false"#, files);
+        // Without the files Node uses, ortresd could show another certificate than was asked for.
+        for (input, serves_mtls) in [(&input, false), (&silent, false), (&silent, true)] {
+            let error = read_listen(&mut lines(input), serves_mtls).await.err();
+            assert!(matches!(error, Some(Error::Mtls)));
+            assert_eq!(error.map(|e| e.exit_code()), Some(65));
+        }
+        let listen = read_listen(&mut lines(&input), true).await.ok();
+        assert!(listen.is_some_and(|listen| listen.mtls));
         assert_eq!(Error::Bind("x".into()).exit_code(), 66);
     }
 
     #[tokio::test]
     async fn attach_fails_when_stdin_closes_before_the_listen_line() {
-        let error = read_listen(&mut lines("booting\nstill booting\n"))
+        let error = read_listen(&mut lines("booting\nstill booting\n"), false)
             .await
             .err();
         assert!(matches!(error, Some(Error::NoListen)));

@@ -32,7 +32,7 @@ const LOGIN_FAILURES = {
 };
 
 /** How the message of a login failure the user can act on begins. It holds nothing else of it. */
-export const loginFailurePrefix = (cause: unknown) =>
+const loginFailurePrefix = (cause: unknown) =>
   isCursorSdkError(cause, "CursorSdkError")
     ? (Object.keys(LOGIN_FAILURES) as Array<keyof typeof LOGIN_FAILURES>).find((prefix) =>
         cause.message.startsWith(prefix),
@@ -46,8 +46,7 @@ const loginFailureDetail = (cause: unknown) => {
     : LOGIN_FAILURES[prefix];
 };
 
-export const SIGN_IN_CHANGING =
-  "Cursor sign-in or sign-out is in progress. Try again after it finishes.";
+const SIGN_IN_CHANGING = "Cursor sign-in or sign-out is in progress. Try again after it finishes.";
 
 interface AuthFlow {
   readonly id: string;

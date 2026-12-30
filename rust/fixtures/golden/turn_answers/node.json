@@ -1,0 +1,896 @@
+{
+  "gateways": [
+    {
+      "instanceId": "pi_local",
+      "protocol": "chat-completions",
+      "snapshots": [
+        {
+          "id": "rtx",
+          "displayName": "The RTX",
+          "baseUrl": "http://localhost:8888/v1",
+          "enabled": true,
+          "status": "ready",
+          "checkedAt": null,
+          "models": [
+            {
+              "id": "plain"
+            },
+            {
+              "id": "Lab/GLM-5.3-Flash",
+              "servedContextWindow": 813056,
+              "trainedContextWindow": 1000000,
+              "maxOutputTokens": 4096,
+              "reasoningEfforts": ["high", "low"],
+              "capabilities": {
+                "image": {
+                  "supported": false,
+                  "source": "checked",
+                  "checkedAt": "2026-11-07T00:00:00Z"
+                }
+              }
+            }
+          ],
+          "apiProtocols": ["chat-completions", "messages"]
+        }
+      ],
+      "settings": {
+        "inferenceServers": {
+          "rtx": {
+            "baseUrl": "http://localhost:8888/v1",
+            "apiKey": "",
+            "enabled": true
+          }
+        },
+        "providerInstances": {
+          "pi_local": {
+            "driver": "pi",
+            "inferenceServerId": "rtx"
+          },
+          "pi": {
+            "driver": "pi"
+          }
+        }
+      },
+      "resolution": {
+        "managed": true,
+        "server": {
+          "serverId": "rtx",
+          "displayName": "The RTX",
+          "models": [
+            {
+              "id": "plain"
+            },
+            {
+              "id": "Lab/GLM-5.3-Flash",
+              "contextWindow": 813056,
+              "maxOutputTokens": 4096,
+              "reasoningEfforts": ["high", "low"],
+              "images": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "instanceId": "pi",
+      "protocol": "chat-completions",
+      "snapshots": [
+        {
+          "id": "rtx",
+          "displayName": "The RTX",
+          "baseUrl": "http://localhost:8888/v1",
+          "enabled": true,
+          "status": "ready",
+          "checkedAt": null,
+          "models": [
+            {
+              "id": "plain"
+            },
+            {
+              "id": "Lab/GLM-5.3-Flash",
+              "servedContextWindow": 813056,
+              "trainedContextWindow": 1000000,
+              "maxOutputTokens": 4096,
+              "reasoningEfforts": ["high", "low"],
+              "capabilities": {
+                "image": {
+                  "supported": false,
+                  "source": "checked",
+                  "checkedAt": "2026-11-07T00:00:00Z"
+                }
+              }
+            }
+          ],
+          "apiProtocols": ["chat-completions", "messages"]
+        }
+      ],
+      "settings": {
+        "inferenceServers": {
+          "rtx": {
+            "baseUrl": "http://localhost:8888/v1",
+            "apiKey": "",
+            "enabled": true
+          }
+        },
+        "providerInstances": {
+          "pi_local": {
+            "driver": "pi",
+            "inferenceServerId": "rtx"
+          },
+          "pi": {
+            "driver": "pi"
+          }
+        }
+      },
+      "resolution": null
+    },
+    {
+      "instanceId": "gone",
+      "protocol": "chat-completions",
+      "snapshots": [
+        {
+          "id": "rtx",
+          "displayName": "The RTX",
+          "baseUrl": "http://localhost:8888/v1",
+          "enabled": true,
+          "status": "ready",
+          "checkedAt": null,
+          "models": [
+            {
+              "id": "plain"
+            },
+            {
+              "id": "Lab/GLM-5.3-Flash",
+              "servedContextWindow": 813056,
+              "trainedContextWindow": 1000000,
+              "maxOutputTokens": 4096,
+              "reasoningEfforts": ["high", "low"],
+              "capabilities": {
+                "image": {
+                  "supported": false,
+                  "source": "checked",
+                  "checkedAt": "2026-11-07T00:00:00Z"
+                }
+              }
+            }
+          ],
+          "apiProtocols": ["chat-completions", "messages"]
+        }
+      ],
+      "settings": {
+        "inferenceServers": {
+          "rtx": {
+            "baseUrl": "http://localhost:8888/v1",
+            "apiKey": "",
+            "enabled": true
+          }
+        },
+        "providerInstances": {
+          "pi_local": {
+            "driver": "pi",
+            "inferenceServerId": "rtx"
+          },
+          "pi": {
+            "driver": "pi"
+          }
+        }
+      },
+      "resolution": null
+    },
+    {
+      "instanceId": "pi_local",
+      "protocol": "messages",
+      "snapshots": [
+        {
+          "id": "rtx",
+          "displayName": "The RTX",
+          "baseUrl": "http://localhost:8888/v1",
+          "enabled": true,
+          "status": "ready",
+          "checkedAt": null,
+          "models": [
+            {
+              "id": "plain"
+            },
+            {
+              "id": "Lab/GLM-5.3-Flash",
+              "servedContextWindow": 813056,
+              "trainedContextWindow": 1000000,
+              "maxOutputTokens": 4096,
+              "reasoningEfforts": ["high", "low"],
+              "capabilities": {
+                "image": {
+                  "supported": false,
+                  "source": "checked",
+                  "checkedAt": "2026-11-07T00:00:00Z"
+                }
+              }
+            }
+          ],
+          "apiProtocols": ["chat-completions", "messages"]
+        }
+      ],
+      "settings": {
+        "inferenceServers": {
+          "rtx": {
+            "baseUrl": "http://localhost:8888/v1",
+            "apiKey": "",
+            "enabled": true
+          }
+        },
+        "providerInstances": {
+          "pi_local": {
+            "driver": "pi",
+            "inferenceServerId": "rtx"
+          },
+          "pi": {
+            "driver": "pi"
+          }
+        }
+      },
+      "resolution": {
+        "managed": true,
+        "server": {
+          "serverId": "rtx",
+          "displayName": "The RTX",
+          "models": [
+            {
+              "id": "plain"
+            },
+            {
+              "id": "Lab/GLM-5.3-Flash",
+              "contextWindow": 813056,
+              "maxOutputTokens": 4096,
+              "reasoningEfforts": ["high", "low"],
+              "images": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "instanceId": "pi_local",
+      "protocol": "completions",
+      "snapshots": [
+        {
+          "id": "rtx",
+          "displayName": "The RTX",
+          "baseUrl": "http://localhost:8888/v1",
+          "enabled": true,
+          "status": "ready",
+          "checkedAt": null,
+          "models": [
+            {
+              "id": "plain"
+            },
+            {
+              "id": "Lab/GLM-5.3-Flash",
+              "servedContextWindow": 813056,
+              "trainedContextWindow": 1000000,
+              "maxOutputTokens": 4096,
+              "reasoningEfforts": ["high", "low"],
+              "capabilities": {
+                "image": {
+                  "supported": false,
+                  "source": "checked",
+                  "checkedAt": "2026-11-07T00:00:00Z"
+                }
+              }
+            }
+          ],
+          "apiProtocols": ["chat-completions", "messages"]
+        }
+      ],
+      "settings": {
+        "inferenceServers": {
+          "rtx": {
+            "baseUrl": "http://localhost:8888/v1",
+            "apiKey": "",
+            "enabled": true
+          }
+        },
+        "providerInstances": {
+          "pi_local": {
+            "driver": "pi",
+            "inferenceServerId": "rtx"
+          },
+          "pi": {
+            "driver": "pi"
+          }
+        }
+      },
+      "resolution": {
+        "managed": false,
+        "reason": "Inference server The RTX does not serve the OpenAI Completions API this provider needs.",
+        "local": true
+      }
+    },
+    {
+      "instanceId": "pi_local",
+      "protocol": "responses",
+      "snapshots": [
+        {
+          "id": "rtx",
+          "displayName": "The RTX",
+          "baseUrl": "http://localhost:8888/v1",
+          "enabled": true,
+          "status": "ready",
+          "checkedAt": null,
+          "models": [
+            {
+              "id": "plain"
+            },
+            {
+              "id": "Lab/GLM-5.3-Flash",
+              "servedContextWindow": 813056,
+              "trainedContextWindow": 1000000,
+              "maxOutputTokens": 4096,
+              "reasoningEfforts": ["high", "low"],
+              "capabilities": {
+                "image": {
+                  "supported": false,
+                  "source": "checked",
+                  "checkedAt": "2026-11-07T00:00:00Z"
+                }
+              }
+            }
+          ],
+          "apiProtocols": ["chat-completions", "messages"]
+        }
+      ],
+      "settings": {
+        "inferenceServers": {
+          "rtx": {
+            "baseUrl": "http://localhost:8888/v1",
+            "apiKey": "",
+            "enabled": true
+          }
+        },
+        "providerInstances": {
+          "pi_local": {
+            "driver": "pi",
+            "inferenceServerId": "rtx"
+          },
+          "pi": {
+            "driver": "pi"
+          }
+        }
+      },
+      "resolution": {
+        "managed": false,
+        "reason": "Inference server The RTX does not serve the OpenAI Responses API this provider needs.",
+        "local": true
+      }
+    },
+    {
+      "instanceId": "pi_local",
+      "protocol": "chat-completions",
+      "snapshots": [
+        {
+          "id": "rtx",
+          "displayName": "The RTX",
+          "baseUrl": "http://localhost:8888/v1",
+          "enabled": true,
+          "status": "ready",
+          "checkedAt": null,
+          "models": [
+            {
+              "id": "plain"
+            },
+            {
+              "id": "Lab/GLM-5.3-Flash",
+              "servedContextWindow": 813056,
+              "trainedContextWindow": 1000000,
+              "maxOutputTokens": 4096,
+              "reasoningEfforts": ["high", "low"],
+              "capabilities": {
+                "image": {
+                  "supported": false,
+                  "source": "checked",
+                  "checkedAt": "2026-11-07T00:00:00Z"
+                }
+              }
+            }
+          ],
+          "apiProtocols": ["chat-completions", "messages"]
+        }
+      ],
+      "settings": {
+        "inferenceServers": {
+          "rtx": {
+            "baseUrl": "http://localhost:8888/v1",
+            "apiKey": "",
+            "enabled": false
+          }
+        },
+        "providerInstances": {
+          "pi_local": {
+            "driver": "pi",
+            "inferenceServerId": "rtx"
+          },
+          "pi": {
+            "driver": "pi"
+          }
+        }
+      },
+      "resolution": {
+        "managed": false,
+        "reason": "Inference server The RTX is disabled."
+      }
+    },
+    {
+      "instanceId": "pi_local",
+      "protocol": "chat-completions",
+      "snapshots": [
+        {
+          "id": "rtx",
+          "displayName": "The RTX",
+          "baseUrl": "http://localhost:8888/v1",
+          "enabled": true,
+          "status": "ready",
+          "checkedAt": null,
+          "models": [
+            {
+              "id": "plain"
+            },
+            {
+              "id": "Lab/GLM-5.3-Flash",
+              "servedContextWindow": 813056,
+              "trainedContextWindow": 1000000,
+              "maxOutputTokens": 4096,
+              "reasoningEfforts": ["high", "low"],
+              "capabilities": {
+                "image": {
+                  "supported": false,
+                  "source": "checked",
+                  "checkedAt": "2026-11-07T00:00:00Z"
+                }
+              }
+            }
+          ],
+          "apiProtocols": ["chat-completions", "messages"]
+        }
+      ],
+      "settings": {
+        "inferenceServers": {},
+        "providerInstances": {
+          "pi_local": {
+            "driver": "pi",
+            "inferenceServerId": "rtx"
+          },
+          "pi": {
+            "driver": "pi"
+          }
+        }
+      },
+      "resolution": {
+        "managed": false,
+        "reason": "Inference server The RTX is no longer registered.",
+        "local": true
+      }
+    },
+    {
+      "instanceId": "pi_local",
+      "protocol": "chat-completions",
+      "snapshots": [],
+      "settings": {
+        "inferenceServers": {},
+        "providerInstances": {
+          "pi_local": {
+            "driver": "pi",
+            "inferenceServerId": "rtx"
+          },
+          "pi": {
+            "driver": "pi"
+          }
+        }
+      },
+      "resolution": {
+        "managed": false,
+        "reason": "Inference server rtx is no longer registered.",
+        "local": true
+      }
+    },
+    {
+      "instanceId": "pi_local",
+      "protocol": "chat-completions",
+      "snapshots": [],
+      "settings": {
+        "inferenceServers": {
+          "rtx": {
+            "baseUrl": "http://localhost:8888/v1",
+            "apiKey": "",
+            "enabled": true
+          }
+        },
+        "providerInstances": {
+          "pi_local": {
+            "driver": "pi",
+            "inferenceServerId": "rtx"
+          },
+          "pi": {
+            "driver": "pi"
+          }
+        }
+      },
+      "resolution": {
+        "managed": false,
+        "reason": "Inference server rtx is not ready.",
+        "local": true
+      }
+    },
+    {
+      "instanceId": "pi_local",
+      "protocol": "chat-completions",
+      "snapshots": [
+        {
+          "id": "rtx",
+          "displayName": "The RTX",
+          "baseUrl": "http://localhost:8888/v1",
+          "enabled": true,
+          "status": "unreachable",
+          "checkedAt": null,
+          "models": [
+            {
+              "id": "plain"
+            },
+            {
+              "id": "Lab/GLM-5.3-Flash",
+              "servedContextWindow": 813056,
+              "trainedContextWindow": 1000000,
+              "maxOutputTokens": 4096,
+              "reasoningEfforts": ["high", "low"],
+              "capabilities": {
+                "image": {
+                  "supported": false,
+                  "source": "checked",
+                  "checkedAt": "2026-11-07T00:00:00Z"
+                }
+              }
+            }
+          ],
+          "apiProtocols": ["chat-completions", "messages"]
+        }
+      ],
+      "settings": {
+        "inferenceServers": {
+          "rtx": {
+            "baseUrl": "http://localhost:8888/v1",
+            "apiKey": "",
+            "enabled": true
+          }
+        },
+        "providerInstances": {
+          "pi_local": {
+            "driver": "pi",
+            "inferenceServerId": "rtx"
+          },
+          "pi": {
+            "driver": "pi"
+          }
+        }
+      },
+      "resolution": {
+        "managed": false,
+        "reason": "Inference server The RTX is not ready.",
+        "local": true
+      }
+    },
+    {
+      "instanceId": "pi_local",
+      "protocol": "chat-completions",
+      "snapshots": [
+        {
+          "id": "rtx",
+          "displayName": "The RTX",
+          "baseUrl": "http://localhost:8888/v1",
+          "enabled": true,
+          "status": "ready",
+          "checkedAt": null,
+          "models": [
+            {
+              "id": "plain"
+            },
+            {
+              "id": "Lab/GLM-5.3-Flash",
+              "servedContextWindow": 813056,
+              "trainedContextWindow": 1000000,
+              "maxOutputTokens": 4096,
+              "reasoningEfforts": ["high", "low"],
+              "capabilities": {
+                "image": {
+                  "supported": false,
+                  "source": "checked",
+                  "checkedAt": "2026-11-07T00:00:00Z"
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "settings": {
+        "inferenceServers": {
+          "rtx": {
+            "baseUrl": "http://localhost:8888/v1",
+            "apiKey": "",
+            "enabled": true
+          }
+        },
+        "providerInstances": {
+          "pi_local": {
+            "driver": "pi",
+            "inferenceServerId": "rtx"
+          },
+          "pi": {
+            "driver": "pi"
+          }
+        }
+      },
+      "resolution": {
+        "managed": false,
+        "reason": "Inference server The RTX does not serve the OpenAI Chat Completions API this provider needs.",
+        "local": true
+      }
+    },
+    {
+      "instanceId": "pi_local",
+      "protocol": "chat-completions",
+      "snapshots": [
+        {
+          "id": "rtx",
+          "displayName": "The RTX",
+          "baseUrl": "http://localhost:8888/v1",
+          "enabled": true,
+          "status": "ready",
+          "checkedAt": null,
+          "models": [],
+          "apiProtocols": ["chat-completions", "messages"]
+        }
+      ],
+      "settings": {
+        "inferenceServers": {
+          "rtx": {
+            "baseUrl": "http://localhost:8888/v1",
+            "apiKey": "",
+            "enabled": true
+          }
+        },
+        "providerInstances": {
+          "pi_local": {
+            "driver": "pi",
+            "inferenceServerId": "rtx"
+          },
+          "pi": {
+            "driver": "pi"
+          }
+        }
+      },
+      "resolution": {
+        "managed": false,
+        "reason": "Inference server The RTX lists no models.",
+        "local": true
+      }
+    }
+  ],
+  "usages": [
+    {
+      "providers": [
+        {
+          "inference": "local",
+          "models": [
+            {
+              "slug": " Mine/Big ",
+              "name": " Mine/Big ",
+              "isCustom": false,
+              "capabilities": null
+            },
+            {
+              "slug": "ｚ",
+              "name": "ｚ",
+              "isCustom": false,
+              "capabilities": null
+            },
+            {
+              "slug": "😀",
+              "name": "😀",
+              "isCustom": false,
+              "capabilities": null
+            }
+          ]
+        },
+        {
+          "inferenceServerId": "rtx",
+          "models": [
+            {
+              "slug": "Linked",
+              "name": "Linked",
+              "isCustom": false,
+              "capabilities": null
+            }
+          ]
+        },
+        {
+          "inference": "local",
+          "inferenceServerId": "rtx",
+          "models": [
+            {
+              "slug": "both",
+              "name": "both",
+              "isCustom": false,
+              "capabilities": null
+            }
+          ]
+        },
+        {
+          "inferenceServerId": "gone",
+          "models": [
+            {
+              "slug": "gone",
+              "name": "gone",
+              "isCustom": false,
+              "capabilities": null
+            }
+          ]
+        },
+        {
+          "models": [
+            {
+              "slug": "cloud",
+              "name": "cloud",
+              "isCustom": false,
+              "capabilities": null
+            }
+          ]
+        }
+      ],
+      "servers": [
+        {
+          "id": "rtx",
+          "displayName": "The RTX",
+          "baseUrl": "http://localhost:8888/v1",
+          "enabled": true,
+          "status": "ready",
+          "checkedAt": null,
+          "models": [
+            {
+              "id": "plain"
+            },
+            {
+              "id": "Lab/GLM-5.3-Flash",
+              "servedContextWindow": 813056,
+              "trainedContextWindow": 1000000,
+              "maxOutputTokens": 4096,
+              "reasoningEfforts": ["high", "low"],
+              "capabilities": {
+                "image": {
+                  "supported": false,
+                  "source": "checked",
+                  "checkedAt": "2026-11-07T00:00:00Z"
+                }
+              }
+            }
+          ],
+          "apiProtocols": ["chat-completions", "messages"]
+        }
+      ],
+      "localModels": [
+        "big",
+        "both",
+        "glm-5.3-flash",
+        "lab/glm-5.3-flash",
+        "linked",
+        "mine/big",
+        "plain",
+        "😀",
+        "ｚ"
+      ]
+    },
+    {
+      "providers": [
+        {
+          "inference": "local",
+          "models": [
+            {
+              "slug": " Mine/Big ",
+              "name": " Mine/Big ",
+              "isCustom": false,
+              "capabilities": null
+            },
+            {
+              "slug": "ｚ",
+              "name": "ｚ",
+              "isCustom": false,
+              "capabilities": null
+            },
+            {
+              "slug": "😀",
+              "name": "😀",
+              "isCustom": false,
+              "capabilities": null
+            }
+          ]
+        },
+        {
+          "inferenceServerId": "rtx",
+          "models": [
+            {
+              "slug": "Linked",
+              "name": "Linked",
+              "isCustom": false,
+              "capabilities": null
+            }
+          ]
+        },
+        {
+          "inference": "local",
+          "inferenceServerId": "rtx",
+          "models": [
+            {
+              "slug": "both",
+              "name": "both",
+              "isCustom": false,
+              "capabilities": null
+            }
+          ]
+        },
+        {
+          "inferenceServerId": "gone",
+          "models": [
+            {
+              "slug": "gone",
+              "name": "gone",
+              "isCustom": false,
+              "capabilities": null
+            }
+          ]
+        },
+        {
+          "models": [
+            {
+              "slug": "cloud",
+              "name": "cloud",
+              "isCustom": false,
+              "capabilities": null
+            }
+          ]
+        }
+      ],
+      "servers": [
+        {
+          "id": "rtx",
+          "displayName": "The RTX",
+          "baseUrl": "http://localhost:8888/v1",
+          "enabled": false,
+          "status": "ready",
+          "checkedAt": null,
+          "models": [
+            {
+              "id": "plain"
+            },
+            {
+              "id": "Lab/GLM-5.3-Flash",
+              "servedContextWindow": 813056,
+              "trainedContextWindow": 1000000,
+              "maxOutputTokens": 4096,
+              "reasoningEfforts": ["high", "low"],
+              "capabilities": {
+                "image": {
+                  "supported": false,
+                  "source": "checked",
+                  "checkedAt": "2026-11-07T00:00:00Z"
+                }
+              }
+            }
+          ],
+          "apiProtocols": ["chat-completions", "messages"]
+        }
+      ],
+      "localModels": ["big", "mine/big", "😀", "ｚ"]
+    },
+    {
+      "providers": [],
+      "servers": [],
+      "localModels": []
+    }
+  ]
+}

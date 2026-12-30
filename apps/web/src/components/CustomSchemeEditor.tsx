@@ -621,9 +621,8 @@ export function CustomSchemeEditor() {
         title: gt("Could not read file"),
         description: gt("Try another file."),
       });
-    } finally {
-      setHtmlReading(false);
     }
+    setHtmlReading(false);
   };
 
   const left = Math.max(8, Math.min(menu?.x ?? 0, window.innerWidth - MENU_WIDTH - 8));

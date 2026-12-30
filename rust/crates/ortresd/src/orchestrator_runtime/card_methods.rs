@@ -32,6 +32,7 @@ use crate::secrets::secret_requests::{
     self, SecretRequestAnswer, SecretRequests, SecretRequestsDependencies,
 };
 use crate::settings_plain::utf16_len;
+use crate::without_node::acp_registry_answers;
 
 pub const ANSWER_SECRET: &str = "secrets.answerRequest";
 pub const ACCEPT_URL_AUTH: &str = "server.acceptAcpRegistryUrlAuth";
@@ -147,7 +148,7 @@ fn sign_ins(threads: &RunningThreads) -> McpSignIn {
 /// Made at the first answer, and kept: only one answer may be stored at a time.
 static SECRET_REQUESTS: Mutex<Option<Arc<SecretRequests>>> = Mutex::new(None);
 
-fn secret_requests(
+pub(crate) fn secret_requests(
     threads: &RunningThreads,
     host: &SecretHost,
     secrets_dir: &Path,
@@ -167,6 +168,17 @@ fn secret_requests(
     })?);
     *made = Some(Arc::clone(&requests));
     Ok(requests)
+}
+
+/// Node made this service at its start: what earlier runs left goes then, and every hour after.
+pub(crate) fn sweep_secret_requests(secrets_dir: &Path) {
+    let (Ok(threads), Some(host)) = (run::running(), SECRETS.get()) else {
+        tracing::warn!("Could not sweep expired secrets");
+        return;
+    };
+    if let Err(cause) = secret_requests(&threads, host, secrets_dir) {
+        tracing::warn!(%cause, "Could not sweep expired secrets");
+    }
 }
 
 /// The agent's tools take the stored answer in Node, from the same secret store.
@@ -191,13 +203,16 @@ async fn answer_secret(
     answered.await.map_err(failed)?
 }
 
-/// Node keeps the pages that its own agents and the provider settings ask for.
+/// The pages that the provider settings ask for are where the providers are: in Node, or here
+/// without it.
 async fn accept_url_auth(threads: &RunningThreads, payload: &Value) -> Result<Value, Failure> {
     let input = read_url_auth(payload).ok_or_else(|| invalid(ACCEPT_URL_AUTH))?;
     if threads.agents.accept_url_authentication(&input).await {
-        Ok(json!({ "accepted": true }))
-    } else {
-        Err(hand_back_because(HandBack::Unsupported))
+        return Ok(json!({ "accepted": true }));
+    }
+    match acp_registry_answers::accept_url_authentication(&input).await {
+        Some(accepted) => Ok(json!({ "accepted": accepted })),
+        None => Err(hand_back_because(HandBack::Unsupported)),
     }
 }
 

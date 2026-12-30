@@ -6,8 +6,10 @@
 
 use crate::git::{GitOutput, capture};
 use crate::methods::is_untrimmed;
-use ortres_fs::collation::{Unsortable, check_sortable};
-use ortres_fs::read_file::{is_plain_root, node_realpath, resolve_absolute};
+use crate::vcs_driver_registry;
+use crate::vcs_project_config::{self, VcsProjectConfigResolveInput};
+use ortres_fs::collation::{Unsortable, alone, check_sortable};
+use ortres_fs::read_file::{is_plain_root, node_realpath, resolve_absolute, root_length};
 use serde_json::{Map, Value, json};
 use std::time::Duration;
 
@@ -113,8 +115,16 @@ pub async fn answer(git: &str, payload: &Value) -> Option<Result<Value, Unsortab
     Some(Ok(Value::Object(result)))
 }
 
-/// `VcsProjectConfig.findConfigPath`: a `.t3code/vcs.json` may pick another VCS.
+/// `VcsProjectConfig.findConfigPath`: a `.t3code/vcs.json` may pick another VCS. Without Node only
+/// one that does counts, which no driver answers for (`VcsDriverRegistry.get`).
 pub(crate) fn has_project_vcs_config(cwd: &str) -> bool {
+    if alone() {
+        let kind = vcs_project_config::layer().resolve_kind(&VcsProjectConfigResolveInput {
+            cwd: cwd.to_owned(),
+            requested_kind: None,
+        });
+        return !matches!(kind.as_str(), "auto" | "unknown" | "git");
+    }
     let mut current = std::path::Path::new(cwd);
     loop {
         if current.join(".t3code").join("vcs.json").exists() {
@@ -136,8 +146,28 @@ pub(crate) struct Layout {
     pub(crate) common_dir_output: String,
 }
 
+/// `VcsDriverRegistry.detect` whole, for a server without Node: a folder Git refuses, such as one of
+/// another owner on a share, is no repository. `None` is a detection that failed.
+pub(crate) async fn detect_alone(cwd: &str) -> Option<Option<Layout>> {
+    let input = VcsProjectConfigResolveInput {
+        cwd: cwd.to_owned(),
+        requested_kind: Some("git".to_owned()),
+    };
+    let detected = vcs_driver_registry::layer().detect(&input).await.ok()?;
+    let Some(repository) = detected.map(|detected| detected.repository) else {
+        return Some(None);
+    };
+    Some(Some(Layout {
+        toplevel: repository.root_path,
+        common_dir_output: repository.metadata_path?,
+    }))
+}
+
 /// `detectRepository`'s probe. `Some(None)` is no work tree; `None` hands back.
 pub(crate) async fn probe(git: &str, cwd: &str) -> Option<Option<Layout>> {
+    if alone() {
+        return detect_alone(cwd).await;
+    }
     if !std::path::Path::new(cwd).is_dir() {
         return None;
     }
@@ -193,7 +223,7 @@ pub(crate) fn parent_if_dot_git(git_common_dir: &str) -> String {
     let sep = sep();
     match git_common_dir.rsplit_once(sep.as_str()) {
         Some((parent, ".git")) => {
-            if parent.ends_with(':') {
+            if parent.len() < root_length(git_common_dir) {
                 format!("{parent}{sep}")
             } else {
                 parent.to_string()

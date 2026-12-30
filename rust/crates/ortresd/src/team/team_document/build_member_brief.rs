@@ -86,6 +86,9 @@ pub fn build_member_brief(
             row.insert("title".into(), json!(task.title));
             row.insert("status".into(), json!(task.status));
             row.insert("assigneeId".into(), json!(task.agent_id));
+            if let Some(card) = task.card {
+                row.insert("card".into(), json!(card));
+            }
             if let Some(parent_todo_id) = &task.parent_todo_id {
                 row.insert("parentTodoId".into(), json!(parent_todo_id));
             }
@@ -247,6 +250,7 @@ pub fn plan_tasks(input: &PlanTasksInput<'_>) -> PlannedTasks {
             parent_todo_id: item.parent_todo_id.clone(),
             card: None,
             returned: None,
+            takeover: None,
             queue: None,
         });
     }

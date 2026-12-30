@@ -11,6 +11,7 @@ import * as NodeURL from "node:url";
 
 import { startFakeOpenai } from "./fake-openai.mjs";
 import { createProject, getProjection, launchThread, makeIds, waitForThread } from "./flows.mjs";
+import { keepClosed } from "./closed-world.mjs";
 import {
   createRpcClient,
   issueToken,
@@ -24,6 +25,7 @@ import {
   unwrapExit,
   waitForRuntime,
 } from "./harness.mjs";
+import { nodeBin } from "./node-reference.mjs";
 
 const repoRoot = NodePath.resolve(
   NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
@@ -123,15 +125,18 @@ function prepare() {
   };
   NodeFS.writeFileSync(NodePath.join(userdata, "settings.json"), JSON.stringify(settings));
   const pathKey = Object.keys(process.env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
-  return sanitizedEnv({
-    ...offlineEnv(tmp),
-    HOME: userHome,
-    USERPROFILE: userHome,
-    CODEX_HOME: NodePath.join(userHome, ".codex"),
-    OPENAI_API_KEY: "",
-    ORTRESD_FAKE_OPENAI: openai.origin,
-    [pathKey]: `${bin}${NodePath.delimiter}${process.env[pathKey] ?? ""}`,
-  });
+  return keepClosed(
+    sanitizedEnv({
+      ...offlineEnv(tmp),
+      HOME: userHome,
+      USERPROFILE: userHome,
+      CODEX_HOME: NodePath.join(userHome, ".codex"),
+      OPENAI_API_KEY: "",
+      ORTRESD_FAKE_OPENAI: openai.origin,
+      [pathKey]: `${bin}${NodePath.delimiter}${process.env[pathKey] ?? ""}`,
+    }),
+    { throughProxy: true },
+  );
 }
 const env = prepare();
 
@@ -192,7 +197,7 @@ async function startServer({ withOrtresd }) {
     [
       "--import",
       NodeURL.pathToFileURL(reroute).href,
-      NodePath.join(repoRoot, "apps/server/src/bin.ts"),
+      nodeBin,
       "--base-dir",
       home,
       "--port",

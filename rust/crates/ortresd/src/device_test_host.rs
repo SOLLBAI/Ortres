@@ -131,7 +131,7 @@ pub async fn test_host(host: &DeviceTestHost, payload: &Value) -> Result<Value, 
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::HashMap;
     use std::sync::Mutex;
 
@@ -173,7 +173,7 @@ mod tests {
     }
 
     /// Answers like the recording script: `-G`, the Windows question, then the case's `ssh`.
-    struct FakeSsh {
+    pub(crate) struct FakeSsh {
         config: &'static str,
         ssh: Value,
         commands: Mutex<Vec<Vec<String>>>,
@@ -225,9 +225,14 @@ mod tests {
         }
     }
 
-    const REMOTE: &str = "hostname 192.0.2.1\nport 22\n";
+    pub(crate) const REMOTE: &str = "hostname 192.0.2.1\nport 22\n";
+    pub(crate) const THIS_MACHINE: &str = "hostname 192.0.2.9\nport 22\n";
 
-    fn host(config: &'static str, ssh: Value, state_dir: &Path) -> (DeviceTestHost, Arc<FakeSsh>) {
+    pub(crate) fn host(
+        config: &'static str,
+        ssh: Value,
+        state_dir: &Path,
+    ) -> (DeviceTestHost, Arc<FakeSsh>) {
         let spawner = Arc::new(FakeSsh {
             config,
             ssh,
@@ -273,8 +278,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let payload = json!({ "id": "probe", "label": "Probe", "target": "probe.test" });
         let ready = json!({ "exitCode": 0, "stdout": "{}" });
-        let (this_machine, spawner) =
-            host("hostname 192.0.2.9\nport 22\n", ready, directory.path());
+        let (this_machine, spawner) = host(THIS_MACHINE, ready, directory.path());
         assert!(is_hand_back(
             test_host(&this_machine, &payload).await.unwrap_err()
         ));

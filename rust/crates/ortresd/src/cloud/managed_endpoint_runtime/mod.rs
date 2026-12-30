@@ -477,6 +477,8 @@ pub(crate) struct State {
     pub(crate) quic_stalls: Vec<i64>,
     /// The tasks forked into the runtime's own scope.
     pub(crate) runtime_scope: Vec<AbortHandle>,
+    /// A link that was still under way at the end must not start a connector.
+    pub(crate) is_shut_down: bool,
 }
 
 pub struct CloudManagedEndpointRuntime {
@@ -625,6 +627,7 @@ impl CloudManagedEndpointRuntime {
 
     /// Closes the runtime scope: the connector is removed and every forked task ends.
     pub async fn shutdown(self: &Arc<Self>) {
+        lock(&self.state).is_shut_down = true;
         self.apply_config(None).await;
         let tasks = std::mem::take(&mut lock(&self.state).runtime_scope);
         for task in tasks {

@@ -378,7 +378,7 @@ async fn row_only(rig: &Rig, key: &str) -> String {
     let row = workflow_store::RunStarted {
         run_id: run_id.clone(),
         workflow: "w".to_owned(),
-        version: 1,
+        version: 1.0,
         engine_tag: "w@1".to_owned(),
         idempotency_key: key.to_owned(),
         input: json!({}),
@@ -641,7 +641,7 @@ async fn a_run_of_another_engine_is_paused_and_never_executed() {
     let row = workflow_store::RunStarted {
         run_id: run_id.clone(),
         workflow: "w".to_owned(),
-        version: 1,
+        version: 1.0,
         engine_tag: "w@1".to_owned(),
         idempotency_key: "k".to_owned(),
         input: json!({}),
@@ -843,4 +843,49 @@ async fn watch_and_counts_give_a_snapshot_first_and_then_the_change() {
     let changed = watching.next().await.unwrap();
     assert_eq!(changed["runs"][0]["runId"], json!(id));
     assert_eq!(counting.next().await.unwrap()["total"], json!(1));
+}
+
+#[tokio::test]
+async fn a_step_whose_result_is_damaged_waits_for_a_person() {
+    let rig = Rig::new();
+    let before = counter();
+    let flows = vec![waiting("w", Some(failing(&before, 0)), "ask", None)];
+    let (engine, service) = rig.build(flows.clone()).await;
+    let id = started(&service, "w", "k").await;
+    reached(&service, &id, "waiting").await;
+    spin().await;
+    engine.close().await;
+    let damage = "UPDATE workflow_engine_journal SET value_json = '{' WHERE kind = 'activity'";
+    let damaged = rig
+        .fixture
+        .sql
+        .run(|connection| connection.execute(damage, []));
+    assert!(damaged.await.unwrap() > 0);
+
+    let (_engine, service) = rig.build(flows).await;
+    service.sweep().await.unwrap();
+    let run = reached(&service, &id, "paused").await;
+    let detail = run["detail"].as_str().unwrap();
+    assert!(detail.contains("cannot be read"), "{detail}");
+    assert_eq!(count(&before), 1);
+    service.resume(&id).await.unwrap();
+    reached(&service, &id, "waiting").await;
+    assert_eq!(count(&before), 2);
+}
+
+#[tokio::test]
+async fn a_damaged_result_is_a_defect_and_not_a_refusal() {
+    let rig = Rig::new();
+    let flows = vec![waiting("w", Some(failing(&counter(), 0)), "ask", None)];
+    let (_engine, service) = rig.build(flows).await;
+    let id = started(&service, "w", "k").await;
+    reached(&service, &id, "waiting").await;
+    let damage = "UPDATE workflow_steps SET result_json = '{' WHERE name = 'before'";
+    let damaged = rig
+        .fixture
+        .sql
+        .run(|connection| connection.execute(damage, []));
+    assert_eq!(damaged.await.unwrap(), 1);
+    let broke = service.get(&id).await.unwrap_err();
+    assert!(matches!(broke, WorkflowError::Broke(_)), "{broke}");
 }

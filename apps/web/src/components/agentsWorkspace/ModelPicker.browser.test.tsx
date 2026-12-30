@@ -35,8 +35,8 @@ it("shows friendly labels while handing back the stored slug", async () => {
   await userEvent.click(trigger);
 
   await userEvent.fill(screen.getByPlaceholder("Search models"), "tokenrouter");
-  await expect.element(screen.getByRole("option", { name: /claude\/claude-opus-4/ })).toBeVisible();
+  await expect.element(screen.getByRole("option", { name: "Claude Opus 4" })).toBeVisible();
 
-  await userEvent.click(screen.getByRole("option", { name: /claude\/claude-opus-4/ }));
+  await userEvent.click(screen.getByRole("option", { name: "Claude Opus 4" }));
   expect(onChange).toHaveBeenLastCalledWith("1/claude/claude-opus-4");
 });

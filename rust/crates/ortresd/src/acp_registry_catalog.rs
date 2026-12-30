@@ -18,7 +18,8 @@
 //! - Prepare: the agent's install permit, and the reservation of a binary just installed.
 //!
 //! A failure hands the request back, so Node's cached index and error texts apply; only a
-//! prepare that already holds its lease answers with its own error.
+//! prepare that already holds its lease answers with its own error. Without Node the cached index is
+//! read here.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -29,38 +30,42 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use futures::StreamExt;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
-use ortres_protocol::Failure;
+use ortres_protocol::{CauseReason, Failure};
 use ortres_provider::provider_acp_registry::server_acp_registry_support::paths::{
     AcpRegistrySearchInput, search,
 };
 use ortres_provider::provider_acp_registry::server_acp_registry_support::{
-    ACP_REGISTRY_MAX_AGENTS, ACP_REGISTRY_URL, AcpRegistryAgent, MAX_REGISTRY_BYTES,
-    REGISTRY_SEARCH_MAX_AGE_MS, decode_registry_agent, decode_registry_index_envelope,
-    is_bounded_agent_id, resolve_acp_registry_platform_target,
+    ACP_REGISTRY_MAX_AGENTS, ACP_REGISTRY_URL, AcpRegistryAgent, AcpRegistryError,
+    MAX_REGISTRY_BYTES, REGISTRY_SEARCH_MAX_AGE_MS, decode_registry_agent,
+    decode_registry_index_envelope, is_bounded_agent_id, resolve_acp_registry_platform_target,
 };
 use ortres_shared::js_text::js_trim;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::methods::{HandBack, hand_back_because};
-use crate::node_calls::NodeCalls;
+use crate::node_calls::{NodeCallError, NodeCalls};
 use crate::vcs_write::Held;
 
 #[path = "acp_registry_install.rs"]
-mod install;
+pub(crate) mod install;
 #[path = "acp_registry_prepare.rs"]
-mod prepare;
+pub(crate) mod prepare;
 
 pub const SEARCH_HOST: &str = "acpRegistrySearchHost";
 pub const UNINSTALL_LEASE: &str = "acpRegistryUninstallLease";
 pub const UNINSTALL_LEASE_RENEW: &str = "acpRegistryUninstallLeaseRenew";
 pub const UNINSTALL_LEASE_RELEASE: &str = "acpRegistryUninstallLeaseRelease";
+/// Why this process gives no [`UNINSTALL_LEASE`]. Node gives no reason.
+pub const AGENT_IN_USE: &str = "The agent is in use, so its lease was not given";
+pub const REFERENCES_UNREAD: &str =
+    "Could not read provider settings while checking managed ACP binary references.";
 
 /// `ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH` in packages/contracts/src/acpRegistry.ts.
 const QUERY_MAX_LENGTH: usize = 120;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// `REGISTRY_REQUEST_TIMEOUT`, for the response and again for its body.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 /// Past Node's own 30 s wait for the permit (`ACQUIRE_TIMEOUT`), so Node answers first.
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(35);
@@ -98,9 +103,9 @@ pub fn is_valid_prepare(payload: &Value) -> bool {
 /// Downloads the index; `None` for anything but a complete successful response.
 type FetchIndex = Box<dyn Fn() -> BoxFuture<'static, Option<Vec<u8>>> + Send + Sync>;
 
-type ArchiveChunks = BoxStream<'static, Result<Vec<u8>, ()>>;
+pub(crate) type ArchiveChunks = BoxStream<'static, Result<Vec<u8>, ()>>;
 /// Starts the download of an archive; an error for anything but a successful response.
-type OpenArchive =
+pub(crate) type OpenArchive =
     Arc<dyn Fn(String) -> BoxFuture<'static, Result<ArchiveChunks, ()>> + Send + Sync>;
 
 #[derive(Clone)]
@@ -135,21 +140,13 @@ impl AcpRegistryCatalog {
     /// For the server whose `stateDir` is given: `deriveServerPaths` (apps/server/src/config.ts)
     /// puts it, `caches` and `tools` side by side in the base directory.
     pub fn new(state_dir: &Path) -> Self {
-        let client = ortres_provider::outbound_client::client_builder()
-            .connect_timeout(CONNECT_TIMEOUT)
-            .user_agent("ortres")
-            .build()
-            .ok();
+        let client = client();
         let index_client = client.clone();
         let fetch: FetchIndex = Box::new(move || {
             let client = index_client.clone();
             Box::pin(async move { download(&client?, ACP_REGISTRY_URL).await })
         });
-        let open_archive: OpenArchive = Arc::new(move |url| {
-            let client = client.clone();
-            Box::pin(async move { open_archive(&client.ok_or(())?, &url).await })
-        });
-        Self::with_downloads(state_dir, fetch, open_archive)
+        Self::with_downloads(state_dir, fetch, archives(client))
     }
 
     #[cfg(test)]
@@ -181,10 +178,10 @@ impl AcpRegistryCatalog {
         payload: &Value,
         now_ms: u64,
     ) -> Result<Value, Failure> {
-        let index = self
-            .recent_index(now_ms)
-            .await
-            .ok_or_else(|| hand_back_because(HandBack::Io))?;
+        let index = match self.recent_index(now_ms).await {
+            Some(index) => index,
+            None => self.cached_index(node).await?,
+        };
         let host = self
             .host(node, &index)
             .await
@@ -270,6 +267,28 @@ impl AcpRegistryCatalog {
         Some(index)
     }
 
+    /// After a failed download. The next request downloads again, as this index is not kept.
+    async fn cached_index(&self, node: &NodeCalls) -> Result<Index, Failure> {
+        if !node.answers_here() {
+            return Err(hand_back_because(HandBack::Io));
+        }
+        let cache_file = self.cache_file.clone();
+        let cached = tokio::task::spawn_blocking(move || {
+            decode_index(&std::fs::read_to_string(cache_file).ok()?)
+        });
+        let agents = cached.await.ok().flatten().ok_or_else(|| {
+            prepare::failure(&AcpRegistryError {
+                reason: "registry_unavailable".to_owned(),
+                detail: format!("Could not fetch ACP Registry index from {ACP_REGISTRY_URL}."),
+            })
+        })?;
+        Ok(Index {
+            agents: Arc::new(agents),
+            fetched_at_ms: 0,
+            adopted: true,
+        })
+    }
+
     async fn mark_adopted(&self, fetched_at_ms: u64) {
         if let Some(index) = self.index.lock().await.as_mut()
             && index.fetched_at_ms == fetched_at_ms
@@ -293,23 +312,70 @@ impl AcpRegistryCatalog {
         let agent_root = self.tools_dir.join(&agent_id);
         let node = node.clone();
         tokio::spawn(async move {
-            let lease = NodeLease::acquire(&node, &UNINSTALL_TAGS, json!({ "agentId": agent_id }))
-                .await
-                .ok_or_else(|| hand_back_because(HandBack::Lease))?;
+            let is_alone = node.answers_here();
+            let lease = NodeLease::ask(&node, &UNINSTALL_TAGS, json!({ "agentId": agent_id }));
+            let lease = match lease.await {
+                Ok(lease) => lease,
+                Err(_) if !is_alone => return Err(hand_back_because(HandBack::Lease)),
+                Err(refusal) => return not_removed(&agent_id, &refusal),
+            };
             let held = lease.held.clone();
             let removed = tokio::task::spawn_blocking(move || {
-                remove_managed_binaries(&agent_root, &|| held.is_held())
+                remove_managed_binaries(&agent_root, &|| held.is_held()).map_err(|_| {
+                    match agent_root.try_exists() {
+                        Ok(_) => "Could not remove managed binaries for",
+                        Err(_) => "Could not inspect the managed binary cache for",
+                    }
+                })
             })
             .await;
             lease.release().await;
             match removed {
                 Ok(Ok(removed)) => Ok(json!({ "agentId": agent_id, "removed": removed })),
+                Ok(Err(failed)) if is_alone => Err(prepare::failure(&install::install_failed(
+                    format!("{failed} ACP Registry agent {agent_id}."),
+                ))),
                 _ => Err(hand_back_because(HandBack::Io)),
             }
         })
         .await
         .unwrap_or_else(|_| Err(hand_back_because(HandBack::Io)))
     }
+}
+
+/// The answer without Node to an uninstall whose lease was refused.
+fn not_removed(agent_id: &str, refusal: &NodeCallError) -> Result<Value, Failure> {
+    let is = |reason: &str| match refusal {
+        NodeCallError::Failed(causes) => causes.contains(&CauseReason::Die(json!(reason))),
+        _ => false,
+    };
+    if is(AGENT_IN_USE) {
+        return Ok(json!({ "agentId": agent_id, "removed": false }));
+    }
+    let detail = if is(REFERENCES_UNREAD) {
+        REFERENCES_UNREAD.to_owned()
+    } else {
+        format!(
+            "ACP Registry agent {agent_id} is being installed or changed. Try again when that is done."
+        )
+    };
+    Err(prepare::failure(&install::install_failed(detail)))
+}
+
+/// For the index and the archives.
+pub(crate) fn client() -> Option<reqwest::Client> {
+    ortres_provider::outbound_client::client_builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .user_agent("ortres")
+        .build()
+        .ok()
+}
+
+pub(crate) fn archives(client: Option<reqwest::Client>) -> OpenArchive {
+    Arc::new(move |url| {
+        let client = client.clone();
+        Box::pin(async move { open_archive(&client.ok_or(())?, &url).await })
+    })
 }
 
 fn now_ms() -> u64 {
@@ -356,7 +422,11 @@ async fn open_archive(client: &reqwest::Client, url: &str) -> Result<ArchiveChun
 
 /// `decodeRegistryText`.
 fn decode_index(text: &str) -> Option<Vec<AcpRegistryAgent>> {
-    let envelope = decode_registry_index_envelope(&serde_json::from_str(text).ok()?)?;
+    decode_index_value(&serde_json::from_str(text).ok()?)
+}
+
+pub(crate) fn decode_index_value(index: &Value) -> Option<Vec<AcpRegistryAgent>> {
+    let envelope = decode_registry_index_envelope(index)?;
     let agents: Vec<_> = envelope
         .agents
         .iter()
@@ -370,7 +440,7 @@ fn decode_index(text: &str) -> Option<Vec<AcpRegistryAgent>> {
 }
 
 /// `writeRegistryCache`: Node may read or replace the file at any time.
-fn write_cache(cache_file: &Path, text: &str) -> io::Result<()> {
+pub(crate) fn write_cache(cache_file: &Path, text: &str) -> io::Result<()> {
     let directory = cache_file.parent().unwrap_or(cache_file);
     std::fs::create_dir_all(directory)?;
     let temporary = directory.join(format!(
@@ -415,20 +485,32 @@ impl NodeLease {
     pub(crate) async fn acquire(
         node: &Arc<NodeCalls>,
         tags: &'static LeaseTags,
-        mut payload: Value,
+        payload: Value,
     ) -> Option<Self> {
+        Self::ask(node, tags, payload).await.ok()
+    }
+
+    /// [`Self::acquire`], with why it was not given.
+    async fn ask(
+        node: &Arc<NodeCalls>,
+        tags: &'static LeaseTags,
+        mut payload: Value,
+    ) -> Result<Self, NodeCallError> {
         let id = uuid::Uuid::new_v4().to_string();
         let held = Arc::new(Held::default());
         payload["leaseId"] = json!(id);
-        let given = node
+        let mut given = node
             .call(tags.acquire, payload, ACQUIRE_TIMEOUT)
             .await
-            .is_ok();
+            .map(drop);
         // The wait may have used up the lease's time, so it counts from a renewal.
-        if !given || !renew(node, tags, &id, &held).await {
+        if given.is_ok() && !renew(node, tags, &id, &held).await {
+            given = Err(NodeCallError::TimedOut);
+        }
+        if let Err(refusal) = given {
             // Cancels an acquisition still running in Node, or a lease it took late.
             give_back(node, tags, &id).await;
-            return None;
+            return Err(refusal);
         }
         let renewer = tokio::spawn({
             let (node, id, held) = (node.clone(), id.clone(), held.clone());
@@ -441,7 +523,7 @@ impl NodeLease {
                 }
             }
         });
-        Some(Self {
+        Ok(Self {
             node: node.clone(),
             tags,
             id,

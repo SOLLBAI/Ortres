@@ -1,4 +1,5 @@
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
@@ -87,6 +88,29 @@ export function unfinishedEffects(home) {
   );
 }
 
+/** What the threads of an `ortresd --without-node` could not do from `since` on, for want of Node. */
+export function threadRefusals(home, since) {
+  if (!NodeFS.existsSync(NodePath.join(home, "userdata", "statev2.sqlite"))) return [];
+  return withDatabase(home, (database) => {
+    const exists = database.prepare("SELECT 1 FROM sqlite_master WHERE name = ?");
+    if (exists.get("orchestration_v2_effect_outbox") === undefined) return [];
+    const from = new Date(since).toISOString();
+    const texts = [
+      ...database
+        .prepare("SELECT payload_json AS text FROM orchestration_events WHERE occurred_at >= ?")
+        .all(from),
+      ...database
+        .prepare(
+          "SELECT last_error AS text FROM orchestration_v2_effect_outbox WHERE updated_at >= ?",
+        )
+        .all(from),
+    ];
+    const refusal =
+      /[^"\\]*(?:without Node|not registered in this build|provider instance is unavailable)[^"\\]*/g;
+    return [...new Set(texts.flatMap(({ text }) => text?.match(refusal) ?? []))];
+  });
+}
+
 /** Whether the worker has nothing left to do for the threads. */
 export function isQuiet(home, threadIds) {
   return withDatabase(home, (database) => {
@@ -107,6 +131,16 @@ const parsed = (value) => {
     return value;
   }
 };
+
+/** The stored workflow values, parsed, in key order. */
+export function workflowStore(home) {
+  return withDatabase(home, (database) =>
+    database
+      .prepare("SELECT key, value_json FROM workflow_store ORDER BY key")
+      .all()
+      .map(({ key, value_json: value }) => ({ key, value: parsed(value) })),
+  );
+}
 
 /** The rows of the threads and projects `owners`, as `{ kind, value }`, events in their order. */
 export function readRows(home, owners) {
@@ -201,6 +235,19 @@ function withoutStreamed(value) {
 }
 
 /**
+ * An agent that reopens its session says the thread is idle, once more before the run makes it
+ * active. Node keeps that only when the run already listens, which depends on the clock.
+ */
+function reopened(history, { type, payload }) {
+  if (type !== "provider-thread.updated" || payload?.status !== "active") return false;
+  const [before, last] = history.slice(-2).map(({ item }) => item.payload);
+  return (
+    last?.status === "idle" &&
+    [before, last].every(({ lastRunOrdinal }) => lastRunOrdinal === payload.lastRunOrdinal)
+  );
+}
+
+/**
  * Items of different entities may come in any order, those of one entity may not: each item gets
  * its place among the items of its own entity. `item` names its `entity`, `type` and `payload`.
  * A streamed text arrives in as many pieces as the clock allowed, so only the finished one counts.
@@ -213,6 +260,7 @@ export function histories(items) {
     if (payload?.waitingForCapacity === true) continue;
     const history = kept.get(entity) ?? [];
     kept.set(entity, history);
+    if (reopened(history, item)) history.pop();
     const streams = payload?.streaming === true || payload?.status === "running";
     const mark = streams ? `${type} ${JSON.stringify(withoutStreamed(payload))}` : undefined;
     if (streams) {

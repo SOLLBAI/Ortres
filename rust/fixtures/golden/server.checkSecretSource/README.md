@@ -16,8 +16,8 @@ Put a program called `op` that runs `node fake-op.mjs "$@"` in a directory of it
 ```sh
 node -p 'JSON.stringify(require("./rust/fixtures/golden/server.checkSecretSource/op.json").settings)' \
   > "$tmp/base/userdata/settings.json"
-node apps/server/src/bin.ts --base-dir "$tmp/base" --port 38990 --no-browser &
-node apps/server/src/bin.ts auth session issue --base-dir "$tmp/base" --token-only > "$tmp/token"
+node rust/tools/scenarios/closed-server.mjs --base-dir "$tmp/base" --port 38990 --no-browser &
+node rust/tools/scenarios/closed-server.mjs auth session issue --base-dir "$tmp/base" --token-only > "$tmp/token"
 node rust/fixtures/golden/server.checkSecretSource/record.mjs --url http://127.0.0.1:38990 \
   --token-file "$tmp/token" --out node.ndjson
 ```

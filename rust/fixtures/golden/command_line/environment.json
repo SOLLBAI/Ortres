@@ -1,0 +1,409 @@
+{
+  "parsed": [
+    {
+      "args": ["environment", "--help"],
+      "code": 0,
+      "stdout": "DESCRIPTION\n  Link other Ortres environments, so agents here can work there.\n\nUSAGE\n  t3 environment <subcommand> [flags]\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n\nSUBCOMMANDS\n  link      Link another Ortres environment, so agents here can work there. It shows up there under Authorized clients in Settings → Sharing & access, where it can be revoked.\n  list      List linked environments and whether each answers now.\n  unlink    Forget a linked environment here, and end its session there when that environment answers.\n",
+      "stderr": ""
+    },
+    {
+      "args": ["environment", "link", "--help"],
+      "code": 0,
+      "stdout": "DESCRIPTION\n  Link another Ortres environment, so agents here can work there. It shows up there under Authorized clients in Settings → Sharing & access, where it can be revoked.\n\nUSAGE\n  t3 environment link [flags] [<url>]\n\nARGUMENTS\n  url string    Where the other environment answers: its Ortres Connect, Tailscale, LAN or loopback address. (optional)\n\nFLAGS\n  --base-dir string        Explicit Ortres data directory; runtime state is stored under userdata (equivalent to ORTRES_HOME).\n  --dev-url string         Dev web URL to proxy/redirect to (equivalent to VITE_DEV_SERVER_URL).\n  --url string             Another address for the same environment, tried after the first.\n  --pairing-code string    A pairing code from the other environment (`t3 pair` there).\n  --from string            Link several environments: a file with one `<url> <pairing-code>` per line, or - for stdin. Environments already linked are left as they are.\n  --access choice          What this environment's agents may do there: read-only, or the broadest runtime mode. (choices: read-only, approval-required, auto-accept-edits, auto, full-access)\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": ""
+    },
+    {
+      "args": ["environment", "list", "--help"],
+      "code": 0,
+      "stdout": "DESCRIPTION\n  List linked environments and whether each answers now.\n\nUSAGE\n  t3 environment list [flags]\n\nFLAGS\n  --base-dir string    Explicit Ortres data directory; runtime state is stored under userdata (equivalent to ORTRES_HOME).\n  --dev-url string     Dev web URL to proxy/redirect to (equivalent to VITE_DEV_SERVER_URL).\n  --json               Emit JSON instead of human-readable output.\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": ""
+    },
+    {
+      "args": ["environment", "unlink", "--help"],
+      "code": 0,
+      "stdout": "DESCRIPTION\n  Forget a linked environment here, and end its session there when that environment answers.\n\nUSAGE\n  t3 environment unlink [flags] <environment-id>\n\nARGUMENTS\n  environment-id string    The linked environment's id, from `t3 environment list`.\n\nFLAGS\n  --base-dir string    Explicit Ortres data directory; runtime state is stored under userdata (equivalent to ORTRES_HOME).\n  --dev-url string     Dev web URL to proxy/redirect to (equivalent to VITE_DEV_SERVER_URL).\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": ""
+    },
+    {
+      "args": ["environment"],
+      "code": 0,
+      "stdout": "DESCRIPTION\n  Link other Ortres environments, so agents here can work there.\n\nUSAGE\n  t3 environment <subcommand> [flags]\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n\nSUBCOMMANDS\n  link      Link another Ortres environment, so agents here can work there. It shows up there under Authorized clients in Settings → Sharing & access, where it can be revoked.\n  list      List linked environments and whether each answers now.\n  unlink    Forget a linked environment here, and end its session there when that environment answers.\n",
+      "stderr": ""
+    },
+    {
+      "args": ["environment", "unlnk"],
+      "code": 1,
+      "stdout": "DESCRIPTION\n  Link other Ortres environments, so agents here can work there.\n\nUSAGE\n  t3 environment <subcommand> [flags]\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n\nSUBCOMMANDS\n  link      Link another Ortres environment, so agents here can work there. It shows up there under Authorized clients in Settings → Sharing & access, where it can be revoked.\n  list      List linked environments and whether each answers now.\n  unlink    Forget a linked environment here, and end its session there when that environment answers.\n",
+      "stderr": "\nERROR\n  Unknown subcommand \"unlnk\" for \"t3 environment\"\n\n  Did you mean this?\n    unlink\n"
+    },
+    {
+      "args": ["environment", "link", "--access", "all"],
+      "code": 1,
+      "stdout": "DESCRIPTION\n  Link another Ortres environment, so agents here can work there. It shows up there under Authorized clients in Settings → Sharing & access, where it can be revoked.\n\nUSAGE\n  t3 environment link [flags] [<url>]\n\nARGUMENTS\n  url string    Where the other environment answers: its Ortres Connect, Tailscale, LAN or loopback address. (optional)\n\nFLAGS\n  --base-dir string        Explicit Ortres data directory; runtime state is stored under userdata (equivalent to ORTRES_HOME).\n  --dev-url string         Dev web URL to proxy/redirect to (equivalent to VITE_DEV_SERVER_URL).\n  --url string             Another address for the same environment, tried after the first.\n  --pairing-code string    A pairing code from the other environment (`t3 pair` there).\n  --from string            Link several environments: a file with one `<url> <pairing-code>` per line, or - for stdin. Environments already linked are left as they are.\n  --access choice          What this environment's agents may do there: read-only, or the broadest runtime mode. (choices: read-only, approval-required, auto-accept-edits, auto, full-access)\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": "\nERROR\n  Invalid value for flag --access: \"all\". Expected: \"read-only\" | \"approval-required\" | \"auto-accept-edits\" | \"auto\" | \"full-access\"\n"
+    },
+    {
+      "args": ["environment", "link", "a", "b"],
+      "code": 1,
+      "stdout": "DESCRIPTION\n  Link another Ortres environment, so agents here can work there. It shows up there under Authorized clients in Settings → Sharing & access, where it can be revoked.\n\nUSAGE\n  t3 environment link [flags] [<url>]\n\nARGUMENTS\n  url string    Where the other environment answers: its Ortres Connect, Tailscale, LAN or loopback address. (optional)\n\nFLAGS\n  --base-dir string        Explicit Ortres data directory; runtime state is stored under userdata (equivalent to ORTRES_HOME).\n  --dev-url string         Dev web URL to proxy/redirect to (equivalent to VITE_DEV_SERVER_URL).\n  --url string             Another address for the same environment, tried after the first.\n  --pairing-code string    A pairing code from the other environment (`t3 pair` there).\n  --from string            Link several environments: a file with one `<url> <pairing-code>` per line, or - for stdin. Environments already linked are left as they are.\n  --access choice          What this environment's agents may do there: read-only, or the broadest runtime mode. (choices: read-only, approval-required, auto-accept-edits, auto, full-access)\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": "\nERROR\n  Unexpected positional argument: \"b\"\n"
+    },
+    {
+      "args": ["environment", "link", "--url"],
+      "code": 1,
+      "stdout": "DESCRIPTION\n  Link another Ortres environment, so agents here can work there. It shows up there under Authorized clients in Settings → Sharing & access, where it can be revoked.\n\nUSAGE\n  t3 environment link [flags] [<url>]\n\nARGUMENTS\n  url string    Where the other environment answers: its Ortres Connect, Tailscale, LAN or loopback address. (optional)\n\nFLAGS\n  --base-dir string        Explicit Ortres data directory; runtime state is stored under userdata (equivalent to ORTRES_HOME).\n  --dev-url string         Dev web URL to proxy/redirect to (equivalent to VITE_DEV_SERVER_URL).\n  --url string             Another address for the same environment, tried after the first.\n  --pairing-code string    A pairing code from the other environment (`t3 pair` there).\n  --from string            Link several environments: a file with one `<url> <pairing-code>` per line, or - for stdin. Environments already linked are left as they are.\n  --access choice          What this environment's agents may do there: read-only, or the broadest runtime mode. (choices: read-only, approval-required, auto-accept-edits, auto, full-access)\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": "\nERROR\n  Missing value for flag --url. Expected: string\n"
+    },
+    {
+      "args": ["environment", "list", "--jsn"],
+      "code": 1,
+      "stdout": "DESCRIPTION\n  List linked environments and whether each answers now.\n\nUSAGE\n  t3 environment list [flags]\n\nFLAGS\n  --base-dir string    Explicit Ortres data directory; runtime state is stored under userdata (equivalent to ORTRES_HOME).\n  --dev-url string     Dev web URL to proxy/redirect to (equivalent to VITE_DEV_SERVER_URL).\n  --json               Emit JSON instead of human-readable output.\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": "\nERROR\n  Unrecognized flag: --jsn in command t3 environment list\n\n  Did you mean this?\n    --json\n"
+    },
+    {
+      "args": ["environment", "unlink"],
+      "code": 1,
+      "stdout": "DESCRIPTION\n  Forget a linked environment here, and end its session there when that environment answers.\n\nUSAGE\n  t3 environment unlink [flags] <environment-id>\n\nARGUMENTS\n  environment-id string    The linked environment's id, from `t3 environment list`.\n\nFLAGS\n  --base-dir string    Explicit Ortres data directory; runtime state is stored under userdata (equivalent to ORTRES_HOME).\n  --dev-url string     Dev web URL to proxy/redirect to (equivalent to VITE_DEV_SERVER_URL).\n\nGLOBAL FLAGS\n  --help, -h                                                          Show help information\n  --version, -v                                                       Show version information\n  --wizard                                                            Start wizard mode for a command\n  --completions <bash|zsh|fish|powershell|sh|pwsh>                    Print shell completion script (choices: bash, zsh, fish, powershell, sh, pwsh)\n  --log-level <all|trace|debug|info|warn|warning|error|fatal|none>    Sets the minimum log level (choices: all, trace, debug, info, warn, warning, error, fatal, none)\n",
+      "stderr": "\nERROR\n  Missing required argument: environment-id\n"
+    }
+  ],
+  "machines": {
+    "one": {
+      "environmentId": "environment-1",
+      "label": "VM 1",
+      "capabilities": {
+        "repositoryIdentity": true,
+        "mcpModeLimitHeader": true,
+        "linkFence": true
+      }
+    },
+    "moved": {
+      "environmentId": "environment-1",
+      "label": "VM 1",
+      "capabilities": {
+        "repositoryIdentity": true,
+        "mcpModeLimitHeader": true,
+        "linkFence": true
+      }
+    },
+    "two": {
+      "environmentId": "environment-2",
+      "label": "VM 2",
+      "capabilities": {
+        "repositoryIdentity": true,
+        "mcpModeLimitHeader": true,
+        "linkFence": true
+      }
+    },
+    "own": {
+      "environmentId": "environment-own",
+      "label": "Here",
+      "capabilities": {
+        "repositoryIdentity": true,
+        "mcpModeLimitHeader": true,
+        "linkFence": true
+      }
+    },
+    "old": {
+      "environmentId": "environment-old",
+      "label": "Old",
+      "capabilities": {}
+    },
+    "page": null,
+    "gone": "nothing"
+  },
+  "code": "GOOD-CODE",
+  "flows": {
+    "off": [
+      {
+        "files": {},
+        "stop": [],
+        "args": ["environment", "list"],
+        "stdout": "No linked environments.\n\n"
+      },
+      {
+        "files": {},
+        "stop": [],
+        "args": ["environment", "list", "--json"],
+        "stdout": "[]\n\n"
+      },
+      {
+        "files": {},
+        "stop": [],
+        "args": ["environment", "unlink", "environment-1"],
+        "stdout": "No linked environment environment-1.\n\n"
+      },
+      {
+        "files": {
+          "home/userdata/settings.json": "{\"linkedEnvironmentsEnabled\":false}"
+        },
+        "stop": [],
+        "args": ["environment", "link", "{one}", "--pairing-code", "GOOD-CODE"],
+        "message": "Linked environments is off on this machine. Turn it on in Settings → Labs."
+      },
+      {
+        "files": {
+          "fleet.txt": "{one} GOOD-CODE\n"
+        },
+        "stop": [],
+        "args": ["environment", "link", "--from", "fleet.txt"],
+        "stdout": "{one}: failed: Linked environments is off on this machine. Turn it on in Settings → Labs.\n\n0 of 1 linked.\n\n",
+        "message": "1 of 1 environments were not linked."
+      },
+      {
+        "files": {},
+        "stop": [],
+        "args": ["environment", "list"],
+        "stdout": "No linked environments.\n\n"
+      }
+    ],
+    "usage": [
+      {
+        "files": {},
+        "stop": [],
+        "args": ["environment", "link"],
+        "message": "Give an address and --pairing-code, or --from <file>."
+      },
+      {
+        "files": {},
+        "stop": [],
+        "args": ["environment", "link", "{one}"],
+        "message": "Give an address and --pairing-code, or --from <file>."
+      },
+      {
+        "files": {},
+        "stop": [],
+        "args": ["environment", "link", "--pairing-code", "GOOD-CODE"],
+        "message": "Give an address and --pairing-code, or --from <file>."
+      },
+      {
+        "files": {
+          "fleet.txt": "# none\n\n"
+        },
+        "stop": [],
+        "args": ["environment", "link", "--from", "fleet.txt"],
+        "message": "Nothing to link: expected lines of `<url> <pairing-code>`."
+      },
+      {
+        "files": {},
+        "stop": [],
+        "args": ["environment", "link", "--from", "-"],
+        "message": "Nothing to link: expected lines of `<url> <pairing-code>`."
+      },
+      {
+        "files": {},
+        "stop": [],
+        "args": ["environment", "link", "--from", "none.txt"],
+        "message": "NotFound: FileSystem.readFile (none.txt)"
+      },
+      {
+        "files": {},
+        "stop": [],
+        "args": ["environment", "link", "--from", "fleet.txt", "{one}"],
+        "message": "--from takes its addresses and pairing codes from the file."
+      },
+      {
+        "files": {},
+        "stop": [],
+        "args": ["environment", "link", "--from", "fleet.txt", "--url", "{one}"],
+        "message": "--from takes its addresses and pairing codes from the file."
+      },
+      {
+        "files": {},
+        "stop": [],
+        "args": ["environment", "link", "--from", "fleet.txt", "--pairing-code", "GOOD-CODE"],
+        "message": "--from takes its addresses and pairing codes from the file."
+      }
+    ],
+    "one": [
+      {
+        "files": {
+          "home/userdata/settings.json": "{\"linkedEnvironmentsEnabled\":true}",
+          "home/userdata/environment-id": "environment-own\n"
+        },
+        "stop": [],
+        "args": ["environment", "link", "{one}", "--pairing-code", "BAD-CODE"],
+        "message": "That code is not valid."
+      },
+      {
+        "files": {},
+        "stop": [],
+        "args": ["environment", "link", "{one}/pair?x=1", "--pairing-code", "GOOD-CODE"],
+        "stdout": "Linked VM 1 (environment-1) with approval-required access, until <time>.\n\n"
+      },
+      {
+        "files": {},
+        "stop": [],
+        "args": ["environment", "list"],
+        "stdout": "VM 1 (environment-1)\n  reachable, access approval-required, expires <time>\n  {one}\n\n"
+      },
+      {
+        "files": {},
+        "stop": [],
+        "args": ["environment", "list", "--json"],
+        "stdout": "[{\"environmentId\":\"environment-1\",\"label\":\"VM 1\",\"urls\":[\"{one}\"],\"access\":\"approval-required\",\"linkedAt\":\"<time>\",\"expiresAt\":\"<time>\",\"lastReachedAt\":\"<time>\",\"lastError\":null,\"status\":\"reachable\"}]\n\n"
+      },
+      {
+        "files": {},
+        "stop": [],
+        "args": [
+          "environment",
+          "link",
+          "{one}",
+          "--url",
+          "{moved}",
+          "--access",
+          "full-access",
+          "--pairing-code",
+          "GOOD-CODE"
+        ],
+        "stdout": "Linked VM 1 (environment-1) with full-access access, until <time>.\n\n"
+      },
+      {
+        "files": {},
+        "stop": [],
+        "args": ["environment", "list"],
+        "stdout": "VM 1 (environment-1)\n  reachable, access full-access, expires <time>\n  {one}, {moved}\n\n"
+      },
+      {
+        "files": {},
+        "stop": [],
+        "args": [
+          "environment",
+          "link",
+          "{two}",
+          "--pairing-code",
+          "GOOD-CODE",
+          "--access=read-only"
+        ],
+        "stdout": "Linked VM 2 (environment-2) with read-only access, until <time>.\n\n"
+      },
+      {
+        "files": {},
+        "stop": [],
+        "args": ["environment", "list", "--json"],
+        "stdout": "[{\"environmentId\":\"environment-1\",\"label\":\"VM 1\",\"urls\":[\"{one}\",\"{moved}\"],\"access\":\"full-access\",\"linkedAt\":\"<time>\",\"expiresAt\":\"<time>\",\"lastReachedAt\":\"<time>\",\"lastError\":null,\"status\":\"reachable\"},{\"environmentId\":\"environment-2\",\"label\":\"VM 2\",\"urls\":[\"{two}\"],\"access\":\"read-only\",\"linkedAt\":\"<time>\",\"expiresAt\":\"<time>\",\"lastReachedAt\":\"<time>\",\"lastError\":null,\"status\":\"reachable\"}]\n\n"
+      },
+      {
+        "files": {},
+        "stop": [],
+        "args": ["environment", "link", "{own}", "--pairing-code", "GOOD-CODE"],
+        "message": "That address is this environment."
+      },
+      {
+        "files": {},
+        "stop": [],
+        "args": ["environment", "link", "{old}", "--pairing-code", "GOOD-CODE"],
+        "message": "Old runs an Ortres version that cannot keep a linked agent's limits. Update it, then link again."
+      },
+      {
+        "files": {},
+        "stop": [],
+        "args": ["environment", "link", "{page}", "--pairing-code", "GOOD-CODE"],
+        "message": "{page} answered, but not as an Ortres environment this version understands."
+      },
+      {
+        "files": {},
+        "stop": [],
+        "args": ["environment", "link", "{gone}", "--pairing-code", "GOOD-CODE"],
+        "message": "{gone} did not answer (ECONNREFUSED)."
+      },
+      {
+        "files": {},
+        "stop": [],
+        "args": ["environment", "link", "", "--pairing-code", "GOOD-CODE"],
+        "message": "That address is not an http or https address."
+      },
+      {
+        "files": {},
+        "stop": [],
+        "args": ["environment", "link", "ftp://a:b@files.example", "--pairing-code", "GOOD-CODE"],
+        "message": "That address is not an http or https address."
+      },
+      {
+        "files": {},
+        "stop": [],
+        "args": [
+          "environment",
+          "link",
+          "http://a:b@192.168.1.20:3773",
+          "--pairing-code",
+          "GOOD-CODE"
+        ],
+        "message": "http://192.168.1.20:3773 is plain http, which would send the link's credentials unencrypted. Use its https address, or its Tailscale address."
+      },
+      {
+        "files": {},
+        "stop": [],
+        "args": ["environment", "unlink", "environment-1"],
+        "stdout": "Forgot environment-1 and ended its session there.\n\n"
+      },
+      {
+        "files": {},
+        "stop": [],
+        "args": ["environment", "unlink", "environment-1"],
+        "stdout": "No linked environment environment-1.\n\n"
+      },
+      {
+        "files": {},
+        "stop": ["two"],
+        "args": ["environment", "list"],
+        "stdout": "VM 2 (environment-2)\n  unreachable, access read-only, expires <time>\n  {two}\n\n"
+      },
+      {
+        "files": {},
+        "stop": [],
+        "args": ["environment", "unlink", "environment-2"],
+        "stdout": "Forgot environment-2. It did not answer, so revoke it in that environment's Sharing & access to end its session there.\n\n"
+      },
+      {
+        "files": {},
+        "stop": [],
+        "args": ["environment", "list"],
+        "stdout": "No linked environments.\n\n"
+      }
+    ],
+    "moved": [
+      {
+        "files": {
+          "home/userdata/settings.json": "{\"linkedEnvironmentsEnabled\":true}"
+        },
+        "stop": [],
+        "args": ["environment", "link", "{one}", "--pairing-code", "GOOD-CODE"],
+        "stdout": "Linked VM 1 (environment-1) with approval-required access, until <time>.\n\n"
+      },
+      {
+        "files": {},
+        "stop": [],
+        "args": ["environment", "link", "{moved}", "--pairing-code", "GOOD-CODE"],
+        "message": "{moved} answers as VM 1, which is already linked at another address. If VM 1 moved, forget that link first."
+      }
+    ],
+    "batch": [
+      {
+        "files": {
+          "home/userdata/settings.json": "{\"linkedEnvironmentsEnabled\":true}",
+          "fleet.txt": "﻿# fleet\r\n{one} GOOD-CODE\r\n\r\n{two}\tBAD-CODE\n  {page}   GOOD-CODE  \n{gone} GOOD-CODE\n{old} GOOD-CODE\n{two}\n{two} a b\nftp://alice:hunter2@files.example/?token=s3cret some-code\n"
+        },
+        "stop": [],
+        "args": ["environment", "link", "--from", "$/fleet.txt", "--access", "auto"],
+        "stdout": "{one}: linked VM 1 (environment-1) with auto access\n{two}: code refused: That code is not valid.\n{page}: unreachable: {page} answered, but not as an Ortres environment this version understands.\n{gone}: unreachable: {gone} did not answer (ECONNREFUSED).\n{old}: failed: Old runs an Ortres version that cannot keep a linked agent's limits. Update it, then link again.\nline 8: failed: expected `<url> <pairing-code>`\nline 9: failed: expected `<url> <pairing-code>`\nline 10: unreachable: That address is not an http or https address.\n\n1 of 8 linked.\n\n",
+        "message": "7 of 8 environments were not linked."
+      },
+      {
+        "files": {
+          "user/again.txt": "{moved} never-asked\n{two}/?token=s3cret GOOD-CODE"
+        },
+        "stop": [],
+        "args": ["environment", "link", "--from", "~/again.txt"],
+        "stdout": "{moved}: already linked as VM 1 (environment-1), left as it is\n{two}: linked VM 2 (environment-2) with approval-required access\n\n2 of 2 linked.\n\n"
+      },
+      {
+        "files": {},
+        "stop": [],
+        "args": ["environment", "list"],
+        "stdout": "VM 1 (environment-1)\n  reachable, access auto, expires <time>\n  {one}\n\nVM 2 (environment-2)\n  reachable, access approval-required, expires <time>\n  {two}\n\n"
+      }
+    ]
+  }
+}

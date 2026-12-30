@@ -16,7 +16,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use ortres_db::backup::{BackupError, back_up};
+use ortres_db::backup::{BackupError, back_up, remove_unfinished};
 use ortres_db::{OpenError, WritableDatabase};
 use rusqlite::{Connection, ErrorCode};
 use serde::{Deserialize, Serialize};
@@ -37,6 +37,7 @@ pub enum Refusal {
     Owned,
     Lock(rusqlite::Error),
     Backup(BackupError),
+    Space(String),
     Record(std::io::Error),
     Open(OpenError),
 }
@@ -47,6 +48,7 @@ impl fmt::Display for Refusal {
             Self::Owned => f.write_str("another ortresd still owns the orchestration tables"),
             Self::Lock(error) => write!(f, "could not take the orchestration lock: {error}"),
             Self::Backup(error) => write!(f, "could not back up the database: {error}"),
+            Self::Space(error) => f.write_str(error),
             Self::Record(error) => write!(f, "could not record the backup: {error}"),
             Self::Open(error) => write!(f, "could not open the database: {error}"),
         }
@@ -136,8 +138,20 @@ fn ensure_backup(
 ) -> Result<PathBuf, Refusal> {
     let folder = database_path.with_file_name(BACKUP_FOLDER);
     if let Some(backup) = current_backup(&folder, migration_head) {
+        // A copy for another version can have been cut off since. It costs only disk space.
+        if let Err(error) = remove_unfinished(&folder) {
+            tracing::warn!(%error, "an unfinished backup of the database could not be removed");
+        }
         return Ok(backup);
     }
+    let needed = [database_path.to_path_buf(), sidecar(database_path, "-wal")]
+        .into_iter()
+        .filter_map(|path| fs::metadata(path).ok())
+        .map(|metadata| metadata.len())
+        .fold(4096_u64, |total, len| total.saturating_add(len));
+    let state_dir = database_path.parent().unwrap_or(Path::new("."));
+    crate::without_node::first_start::ensure_free_space(state_dir, needed)
+        .map_err(|error| Refusal::Space(format!("{error:#}")))?;
     let stem = database_path.file_stem().unwrap_or_default();
     let name = format!("{}-{taken_at}.sqlite", stem.to_string_lossy());
     let backup = back_up(database_path, migration_head, &folder, &name).map_err(Refusal::Backup)?;
@@ -172,6 +186,12 @@ fn record(folder: &Path, current: &Current) -> std::io::Result<()> {
     let written = folder.join(format!("{CURRENT_FILE}.new"));
     fs::write(&written, serde_json::to_vec(current)?)?;
     fs::rename(written, folder.join(CURRENT_FILE))
+}
+
+fn sidecar(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
 }
 
 #[cfg(test)]

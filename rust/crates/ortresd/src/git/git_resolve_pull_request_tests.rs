@@ -240,7 +240,7 @@ async fn resolve(
     payload: Value,
 ) -> Result<Value, Failure> {
     let input = ResolvePullRequestInput::read(&payload).expect("payload");
-    resolve_pull_request(&crate::vcs_driver_registry::layer(), registry, input).await
+    resolve_pull_request(&crate::vcs_driver_registry::layer(), registry, input, false).await
 }
 
 #[tokio::test]

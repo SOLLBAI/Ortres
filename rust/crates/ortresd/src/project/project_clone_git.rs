@@ -414,4 +414,47 @@ mod tests {
         drop(waiting);
         git.settled(temp.path()).await;
     }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn dropping_a_clone_leaves_no_partial_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let git = process_git();
+        let (started, cloning) = tokio::sync::oneshot::channel();
+        let started = Mutex::new(Some(started));
+        let args = [
+            "clone",
+            "--progress",
+            "--",
+            "ssh://host.invalid/repo",
+            "copy",
+        ];
+        let mut clone = command(temp.path(), &args);
+        // An ssh that never answers, so the clone waits with its folder already made.
+        clone.env = vec![
+            (
+                "GIT_SSH_COMMAND".to_owned(),
+                "echo asked the host >&2; sleep 30 #".to_owned(),
+            ),
+            ("GIT_SSH_VARIANT".to_owned(), "simple".to_owned()),
+        ];
+        clone.on_stderr_line = Some(Arc::new(move |line| {
+            // Until then git is still writing the folder, and a stop can leave some of it.
+            if line == "asked the host"
+                && let Some(started) = started.lock().unwrap().take()
+            {
+                let _ = started.send(());
+            }
+        }));
+        let folder = temp.path().join("copy");
+        let mut running = git.execute(clone);
+        tokio::select! {
+            ended = &mut running => panic!("the clone ended: {ended:?}"),
+            seen = cloning => seen.unwrap(),
+        }
+        assert!(folder.is_dir());
+        drop(running);
+        git.settled(&folder).await;
+        assert!(!folder.exists());
+    }
 }

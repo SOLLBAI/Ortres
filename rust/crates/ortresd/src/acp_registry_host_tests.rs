@@ -11,6 +11,7 @@ use ortres_provider::provider_adapter_input::{
     ProviderAdapterV2TurnInput, ProviderApprovalDecision,
 };
 use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2EventStream;
+use ortres_provider::server_harness_memory_limit::harness_memory_limit_bytes;
 use pretty_assertions::{assert_eq, assert_ne};
 use serde_json::json;
 
@@ -143,6 +144,31 @@ pub(crate) fn test_process_host() -> AcpProcessHost {
     process
 }
 
+#[test]
+fn a_memory_limit_finds_its_supervisor_without_node() {
+    let limit = || {
+        let name = "T3_HARNESS_MEMORY_LIMIT_BYTES".to_owned();
+        vec![(name, Some("1024".to_owned()))]
+    };
+    let own = Some("/opt/t3-resource-monitor".to_owned());
+    let environment = agent_environment(limit(), Some(&own));
+    let supervisor = environment.get("T3_RESOURCE_MONITOR_PATH");
+    assert_eq!(supervisor, own.as_ref());
+    assert_eq!(harness_memory_limit_bytes(&environment), 1_024);
+
+    let mut given = limit();
+    given.push((
+        "T3_RESOURCE_MONITOR_PATH".to_owned(),
+        Some("given".to_owned()),
+    ));
+    let environment = agent_environment(given, Some(&own));
+    assert_eq!(environment["T3_RESOURCE_MONITOR_PATH"], "given");
+
+    // Node has said all of it.
+    let environment = agent_environment(limit(), None);
+    assert_eq!(environment.len(), 1);
+}
+
 struct Fixture {
     host: AcpRegistryHost,
     folder: tempfile::TempDir,
@@ -172,6 +198,7 @@ fn fixture() -> Fixture {
             entrypoint: None,
         },
         process,
+        session_runtimes: None,
     });
     Fixture { host, folder }
 }

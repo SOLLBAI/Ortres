@@ -11,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
+import { DESKTOP_UPDATE_IN_PROGRESS_TTL_MS } from "@ortres/contracts";
 import { launchOrReuseRemoteServer, type RemoteT3RunnerOptions } from "./tunnel.ts";
 
 // Capture exactly the script sent over SSH, then run it with fake remote commands.
@@ -58,6 +59,36 @@ export const captureLauncherFor = Effect.fn("test.captureLauncher")(function* (
 });
 
 export const captureLauncher = captureLauncherFor({ nodeScriptPath: "/fake/server.ts" });
+
+/** The two `t3 __ssh-helper` commands of ortresd whose answers the launcher tests depend on. */
+const ARCHIVE_HELPER = `
+const fs = require("node:fs");
+const path = require("node:path");
+const { DatabaseSync } = require("node:sqlite");
+const [command, target] = process.argv.slice(2);
+const read = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return {}; } };
+const isLocked = (file) => {
+  if (!fs.existsSync(file)) return false;
+  const db = new DatabaseSync(file);
+  try { db.exec("BEGIN EXCLUSIVE;"); return false; } catch { return true; } finally { db.close(); }
+};
+const isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+if (command === "update-remaining") {
+  const { startedAt, expiresAt } = read(target);
+  const now = Date.now();
+  if (startedAt <= now && expiresAt > now) {
+    process.stdout.write(String(Math.min(expiresAt - now, ${DESKTOP_UPDATE_IN_PROGRESS_TTL_MS})));
+  }
+} else {
+  const userdata = path.join(target, "userdata");
+  const runtime = read(path.join(userdata, "server-runtime.json"));
+  const isOwned =
+    isLocked(path.join(target, "runtime", "service-serving.lock")) ||
+    isLocked(path.join(userdata, "server-owner.sqlite")) ||
+    (runtime.ownerId === undefined && Number.isInteger(runtime.pid) && isAlive(runtime.pid));
+  process.exitCode = isOwned ? 0 : 1;
+}
+`;
 
 function holdLock(path: string) {
   const db = new NodeSqlite.DatabaseSync(path);
@@ -184,16 +215,7 @@ PATH=/usr/bin:/bin exec ps "$@"`,
       const version = NodePath.join(home, ".t3/runtime/versions/1.2.3");
       NodeFS.mkdirSync(version, { recursive: true });
       NodeFS.writeFileSync(NodePath.join(version, ".install-complete"), "1.2.3");
-      NodeFS.writeFileSync(
-        NodePath.join(home, "helper.ts"),
-        `
-import * as Effect from "effect/Effect";
-import * as NodeServices from "@effect/platform-node/NodeServices";
-import { Command } from "effect/cli";
-import { sshHelperCommand } from ${JSON.stringify(NodePath.join(root, "apps/server/src/cli/sshHelper.ts"))};
-await Effect.runPromise(Command.runWith(sshHelperCommand, { version: "1.2.3" })(process.argv.slice(2)).pipe(Effect.provide(NodeServices.layer)));
-`,
-      );
+      NodeFS.writeFileSync(NodePath.join(home, "helper.cjs"), ARCHIVE_HELPER);
       NodeFS.writeFileSync(
         NodePath.join(version, "t3"),
         `#!/bin/sh
@@ -201,8 +223,8 @@ set -eu
 if [ "$1" = --version ]; then printf 1.2.3; exit; fi
 [ "$1" = __ssh-helper ]
 case "$2" in
-  update-remaining) printf 'marker %s\\n' "$(cat "$HOME/clock")" >> "$HOME/events"; exec "$TEST_REAL_NODE" --require "$HOME/clock.cjs" "$HOME/helper.ts" "$2" "$3" ;;
-  home-owned) exec "$TEST_REAL_NODE" "$HOME/helper.ts" "$2" "$3" ;;
+  update-remaining) printf 'marker %s\\n' "$(cat "$HOME/clock")" >> "$HOME/events"; exec "$TEST_REAL_NODE" --require "$HOME/clock.cjs" "$HOME/helper.cjs" "$2" "$3" ;;
+  home-owned) exec "$TEST_REAL_NODE" "$HOME/helper.cjs" "$2" "$3" ;;
   runtime-port | pick-port | wait-ready) exec "$HOME/bin/test-node" - "$3" ;;
   *) exit 1 ;;
 esac

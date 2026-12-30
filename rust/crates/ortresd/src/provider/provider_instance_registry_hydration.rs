@@ -2,7 +2,7 @@
 //! Port of `apps/server/src/provider/ProviderInstanceRegistryHydration.ts`: builds the instance
 //! registry from the settings, and follows them.
 //!
-//! The settings service that writes is still Node's, so [`ServerSettingsService`] is an input.
+//! With Node its settings service is the one that writes, so [`ServerSettingsService`] is an input.
 
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
@@ -151,7 +151,7 @@ pub const DEV_REPLAY_INSTANCE_ID: &str = "devReplay";
 pub struct DevReplayHost {
     /// `ServerConfig.devUrl`.
     pub dev_url: Option<String>,
-    /// `apps/server/scripts/dev-replay-agent.ts` of the checkout the server runs from.
+    /// `scripts/dev-replay-agent.ts` of the checkout the server runs from.
     pub agent_path: String,
     /// `HostProcess.ExecutablePath`: the Node that runs the agent.
     pub executable_path: String,
@@ -419,7 +419,7 @@ pub async fn layer(
     layer_with_drivers(env, drivers, scope).await
 }
 
-async fn layer_with_drivers(
+pub(crate) async fn layer_with_drivers(
     env: ProviderInstanceRegistryHydrationEnv,
     drivers: impl FnOnce(ProviderHostEnvironment) -> Vec<Arc<dyn AnyProviderDriver>> + Send,
     scope: &Scope,

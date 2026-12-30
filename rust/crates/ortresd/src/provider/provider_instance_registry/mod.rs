@@ -88,6 +88,11 @@ pub struct ProviderInstance {
 pub trait ProviderInstanceRegistry: Send + Sync {
     fn get_instance(&self, instance_id: &str) -> Option<ProviderInstance>;
     fn list_instances(&self) -> Vec<ProviderInstance>;
+    /// The instances with their `launch`: what each was made from, under the labels it has now.
+    /// None in a registry that makes no instances.
+    fn list_launched(&self) -> Vec<(ProviderInstance, ProviderDriverCreateInput)> {
+        Vec::new()
+    }
     fn list_unavailable(&self) -> Vec<ServerProvider>;
     /// `stream_changes` subscribes on consumption; use `subscribe_changes` before spawning to avoid
     /// missing the next publish.
@@ -194,6 +199,8 @@ pub(crate) struct LiveEntry {
     pub(crate) instance: ProviderInstance,
     pub(crate) scope: Scope,
     pub(crate) entry: ProviderInstanceConfig,
+    /// As the driver got it, so with the labels of that time.
+    pub(crate) launch: Arc<ProviderDriverCreateInput>,
     pub(crate) secrets: InstanceSecrets,
     pub(crate) set_presentation: SetPresentation,
 }
@@ -711,7 +718,7 @@ where
         .iter()
         .map(|slot| (slot.field.clone(), slot.key.clone(), slot.value.clone()))
         .collect();
-    let create_input = ProviderDriverCreateInput {
+    let launch = Arc::new(ProviderDriverCreateInput {
         instance_id: instance_id.to_owned(),
         display_name: display_name.clone(),
         accent_color: accent_color.clone(),
@@ -725,7 +732,8 @@ where
         } else {
             with_settings_secrets(&typed_config, &slots)
         },
-    };
+    });
+    let create_input = ProviderDriverCreateInput::clone(&launch);
     let created = match driver.create(create_input, scope.clone()).await {
         Ok(created) => created,
         Err(failure) => {
@@ -748,6 +756,7 @@ where
         instance,
         scope,
         entry: entry.clone(),
+        launch,
         secrets,
         set_presentation,
     }))

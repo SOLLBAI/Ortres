@@ -251,9 +251,12 @@ fn a_roll_back_leaves_a_secret_somebody_saved_since() {
     let change = |name: &str, value: Option<&str>| secrets::SecretChange {
         secret_name: name.to_owned(),
         value: value.map(|value| value.as_bytes().to_vec()),
+        provider_instance_id: None,
+        environment_variable: None,
+        stale: false,
     };
     let changes = [change("a", Some("fake-a2")), change("b", None)];
-    let Ok(written) = secrets::apply(&store, &changes, &held()) else {
+    let Ok(written) = secrets::apply(&store, &changes, &*held()) else {
         panic!("not written");
     };
     files.set_secret("a", "fake-a3");
@@ -323,6 +326,15 @@ async fn leaves_a_managed_server_to_node() {
 }
 
 #[test]
+fn knows_an_update_that_names_device_hosts() {
+    let of = |hosts: Value| json!({ "patch": { "deviceHosts": hosts } });
+    let host = json!({ "kind": "ssh", "id": "a", "label": "A", "target": "a.test" });
+    assert!(update(&of(json!([host]))).names_device_hosts());
+    assert!(!update(&of(json!([]))).names_device_hosts());
+    assert!(!update(&json!({ "patch": {} })).names_device_hosts());
+}
+
+#[test]
 fn takes_only_what_node_decodes_and_this_build_knows() {
     let session = Session::new(Arc::new(Router::new()), Vec::new());
     let taken = |payload: Value| {
@@ -358,7 +370,6 @@ fn takes_only_what_node_decodes_and_this_build_knows() {
         json!({ "patch": { "favorites": null } }),
         // JavaScript moves these keys to the front.
         json!({ "patch": { "usageModelAliases": { "b": "x", "1": "y" } } }),
-        // Compared with this machine first.
         json!({ "patch": { "deviceHosts": [{ "id": "a", "label": "A", "hostname": "a" }] } }),
     ] {
         assert!(!taken(payload.clone()), "{payload}");

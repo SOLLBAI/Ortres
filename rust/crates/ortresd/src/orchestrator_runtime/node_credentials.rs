@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
-//! `McpSessionRegistry` of the orchestrator. Node keeps the credentials, because it answers `/mcp`
-//! and the inference gateway (apps/server/src/ortresd/OrtresdThreadCredentials.ts).
+//! `McpSessionRegistry` of the orchestrator. Node keeps the credentials: it checks them for `/mcp`
+//! and answers the inference gateway (apps/server/src/ortresd/OrtresdThreadCredentials.ts).
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -17,9 +17,10 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::node_calls::NodeCalls;
+use crate::mcp::http_server::LOCAL_ENDPOINT;
+use crate::node_calls::{NodeCallError, NodeCalls};
 
-const CREDENTIALS: &str = "orchestrationCredentials";
+pub const CREDENTIALS: &str = "orchestrationCredentials";
 const TIMEOUT: Duration = Duration::from_secs(10);
 const RETRY_AFTER: Duration = Duration::from_millis(250);
 const TELL_ATTEMPTS: usize = 3;
@@ -95,9 +96,13 @@ async fn answer<T: DeserializeOwned>(node: &NodeCalls, request: Value) -> T {
 /// Gives up after a few times: without Node its credentials are gone too, and a session that
 /// closes must not wait for it.
 async fn tell(node: &NodeCalls, request: Value) {
-    for _ in 0..TELL_ATTEMPTS {
-        if ask::<()>(node, &request).await.is_some() {
-            return;
+    let mut attempts = 0;
+    while attempts < TELL_ATTEMPTS {
+        match node.call(CREDENTIALS, request.clone(), TIMEOUT).await {
+            Ok(_) => return,
+            // It has not heard of this yet, and its credentials are not gone.
+            Err(NodeCallError::Busy) => {}
+            Err(_) => attempts += 1,
         }
         tokio::time::sleep(RETRY_AFTER).await;
     }
@@ -124,7 +129,8 @@ impl ProviderSessionMcpRegistry for NodeCredentials {
                 provider_instance_id: issued.provider_instance_id,
                 project_id: None,
                 agent_profile_id: None,
-                endpoint: issued.endpoint,
+                // `/mcp` passes on to Node what this process does not answer.
+                endpoint: LOCAL_ENDPOINT.get().cloned().unwrap_or(issued.endpoint),
                 authorization_header: issued.authorization_header,
                 browser_tools_available: issued.browser_tools_available,
                 capabilities: Some(issued.capabilities),
@@ -202,6 +208,7 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
+    use crate::node_calls::MAX_PENDING;
 
     /// Runs `call` while Node gives `answers` in turn, and returns the requests it got.
     async fn with_node<T>(
@@ -297,5 +304,27 @@ mod tests {
         NodeCredentials(Arc::default())
             .revoke_thread("thread-1")
             .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn revokes_once_a_busy_node_takes_requests_again() {
+        let node = Arc::<NodeCalls>::default();
+        let mut requests = node.subscribe();
+        let others = (0..MAX_PENDING).map(|_| node.call("other", Value::Null, 2 * TIMEOUT));
+        let others = futures::future::join_all(others);
+        let credentials = NodeCredentials(Arc::clone(&node));
+        let answering = async {
+            while let Some(Ok(asked)) = requests.next().await {
+                if let Some(request) = asked.iter().find(|request| request["tag"] == CREDENTIALS) {
+                    node.answer(request["id"].as_u64().unwrap(), Exit::Success(Value::Null));
+                    return request["payload"].clone();
+                }
+            }
+            Value::Null
+        };
+        let revoking = credentials.revoke_thread("thread-1");
+        let told = tokio::time::timeout(4 * TIMEOUT, answering);
+        let (_, (), told) = tokio::join!(others, revoking, told);
+        assert_eq!(told.unwrap()["op"], "revokeThread");
     }
 }

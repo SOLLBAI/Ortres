@@ -2,12 +2,14 @@
 //! page's revisions live in the memory of the process that serves its files.
 
 use std::path::Path;
+use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures::future::{BoxFuture, FutureExt};
 use ortres_fs::metadata::ServerDirs;
 use ortres_protocol::Failure;
+use ortres_shared::host_process;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
@@ -27,7 +29,8 @@ pub struct AssetDirs {
     pub mtls_dir: String,
 }
 
-/// A development server answers for another origin, with credentials; Node knows which.
+/// Beside Node: a development server answers for another origin, with credentials, and Node knows
+/// which.
 pub fn served_here() -> bool {
     !std::env::var_os("VITE_DEV_SERVER_URL").is_some_and(|url| !url.is_empty())
         && !std::env::args_os().any(|argument| {
@@ -79,6 +82,20 @@ fn get_turn_item(db: Arc<crate::db::Store>) -> GetTurnItem {
     })
 }
 
+/// What a command printed. As in Node, how it ended does not matter: the caller looks at what it
+/// left.
+async fn output_of(command: String, arguments: Vec<String>) -> Result<String, String> {
+    let output = tokio::process::Command::new(command)
+        .args(arguments)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
 /// `None` when the source control hosts cannot be listed; assets then stay with Node.
 pub fn asset_access(dirs: &AssetDirs, db: Arc<crate::db::Store>) -> Option<AssetAccess> {
     let state_dir = Path::new(&dirs.state_dir);
@@ -105,12 +122,14 @@ pub fn asset_access(dirs: &AssetDirs, db: Arc<crate::db::Store>) -> Option<Asset
             dirs.home.clone(),
             crate::project::t3_project_file_loader::make(),
         )),
-        // Node draws the icons (`served_by_node`), so this one runs no command.
+        // Only asked without Node, which otherwise draws the icons (`served_by_node`).
         native_app_icon_resolver: Arc::new(native_app_icon_resolver::make(
-            std::env::consts::OS.to_owned(),
+            host_process::platform().to_owned(),
             dirs.home.clone(),
-            state_dir.join("caches"),
-            Arc::new(|_, _| async { Err("Node draws app icons".to_owned()) }.boxed()),
+            state_dir.parent().unwrap_or(state_dir).join("caches"),
+            Arc::new(|command: &str, arguments: Vec<String>| {
+                output_of(command.to_owned(), arguments).boxed()
+            }),
         )),
         preview_revisions: Arc::new(workspace_preview_revisions::make()),
         source_control_definitions: Arc::new(definitions),

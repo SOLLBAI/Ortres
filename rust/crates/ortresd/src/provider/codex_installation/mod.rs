@@ -14,6 +14,7 @@ use std::time::Duration;
 use futures::StreamExt;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
+use ortres_provider::outbound_client::trusting;
 use ortres_shared::cli_release::parse_checksums;
 use ortres_shared::shell::{
     CommandResolutionCache, SpawnExecutableResolution,
@@ -381,7 +382,7 @@ pub type HttpClient = Arc<
 /// The server's `FetchHttpClient`: `fetch`'s redirect limit and idle timeouts, and no proxy.
 /// Overall deadlines and size limits are applied by the callers of `HttpClient`.
 pub fn fetch_http_client() -> Result<HttpClient, reqwest::Error> {
-    let client = reqwest::Client::builder()
+    let client = trusting(reqwest::Client::builder())
         .redirect(reqwest::redirect::Policy::limited(20))
         .connect_timeout(Duration::from_secs(10))
         .read_timeout(Duration::from_secs(300))

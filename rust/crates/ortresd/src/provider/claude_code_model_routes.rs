@@ -177,12 +177,7 @@ impl ClaudeCodeModelRoutes {
         self.first_probe_settled.send_replace(true);
     }
 
-    pub async fn route(
-        &self,
-        base: Arc<ClaudeModelCatalog>,
-        cwd: Option<&str>,
-        launch_settings: Option<&Value>,
-    ) -> Arc<ClaudeModelCatalog> {
+    async fn settled(&self) {
         let mut settled = self.first_probe_settled.subscribe();
         let wait = async { settled.wait_for(|settled| *settled).await.is_ok() };
         if tokio::time::timeout(self.first_probe_timeout, wait)
@@ -192,6 +187,32 @@ impl ClaudeCodeModelRoutes {
             // An expired wait counts as settled so later calls do not wait again.
             self.settle();
         }
+    }
+
+    /// `reportedFor`: the reported models that [`Self::route`] applies in `cwd`.
+    pub async fn reported_for(&self, cwd: Option<String>) -> Vec<ReportedModel> {
+        self.settled().await;
+        let (models, probe_key) = {
+            let reported = self.reported.lock().unwrap_or_else(PoisonError::into_inner);
+            (reported.models.clone(), reported.settings_key.clone())
+        };
+        if models.is_empty() || probe_key.is_none() {
+            return Vec::new();
+        }
+        if (self.settings_key)(cwd).await == probe_key {
+            models
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub async fn route(
+        &self,
+        base: Arc<ClaudeModelCatalog>,
+        cwd: Option<&str>,
+        launch_settings: Option<&Value>,
+    ) -> Arc<ClaudeModelCatalog> {
+        self.settled().await;
         if launch_settings.is_some_and(touches_model_settings) {
             return base;
         }

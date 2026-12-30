@@ -1,18 +1,24 @@
 //! WebSocket upgrades. The Node server authenticates every upgrade; ortresd
 //! opens the same upgrade to it and pipes frames. On the RPC socket (`/ws`),
-//! requests for methods ported to Rust are answered here instead.
+//! requests for methods ported to Rust are answered here instead. With no Node there, `direct`
+//! serves that socket alone, and `http_without_node/live` the others.
 
+pub mod direct;
+
+use crate::auth::upgrade_shadow::WatchedUpgrade;
+use crate::http_without_node::live::{Live, Rest};
 use crate::methods;
-use crate::net::upstream_headers;
+use crate::net::{SIDECAR_E2EE_HEADER, upstream_headers};
 use crate::peer::rpc::SessionClient;
 use crate::proxy::{AppState, status};
 use crate::rpc_log::{self, Outcome};
+use crate::socket_e2ee::{self, ClientSocket, ServerIdentity};
 use axum::body::Body;
 use axum::extract::ws::{
     CloseFrame as AxumClose, Message as AxumMessage, WebSocket, WebSocketUpgrade,
 };
 use axum::http::request::Parts;
-use axum::http::{Response, StatusCode};
+use axum::http::{HeaderValue, Response, StatusCode};
 use futures::{SinkExt, StreamExt};
 use ortres_protocol::frame::{FRAME_PARTS_QUERY_PARAM, decode_frame};
 use ortres_protocol::{Exit, FromServer, Router, Session, encode_frames};
@@ -33,12 +39,30 @@ type Upstream = WebSocketStream<MaybeTlsStream<TcpStream>>;
 const MAX_MESSAGE_BYTES: usize = 256 << 20;
 const SESSION_FRAME_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// What answers `/ws` behind this server.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Behind {
+    /// Signs each client in, and answers what is not ported.
+    Node,
+    Nothing,
+}
+
 pub async fn handle(
     state: Arc<AppState>,
     peer: SocketAddr,
     parts: Parts,
     upgrade: WebSocketUpgrade,
 ) -> Response<Body> {
+    if state.socket == Behind::Nothing {
+        let path = parts.uri.path();
+        if path == "/ws" {
+            return direct::handle(state, peer, parts, upgrade).await;
+        }
+        if let Some(live) = Live::of(&parts.method, path) {
+            let rest = Rest::Socket(Box::new(upgrade));
+            return live.serve(&state, peer.ip(), parts, rest).await;
+        }
+    }
     let path = parts.uri.path_and_query().map_or("/", |p| p.as_str());
     let url = format!("ws://127.0.0.1:{}{path}", state.upstream_port);
     let Ok(mut request) = url.into_client_request() else {
@@ -51,15 +75,31 @@ pub async fn handle(
             request.headers_mut().append(name.clone(), value.clone());
         }
     }
+    let query = parts.uri.query().unwrap_or_default();
+    // Node still refuses what its policy refuses; the header only keeps it from encrypting too.
+    let encryption = if parts.uri.path() == "/ws" {
+        socket_e2ee::identity_for(query).await
+    } else {
+        None
+    };
+    if encryption.is_some() {
+        request
+            .headers_mut()
+            .insert(SIDECAR_E2EE_HEADER, HeaderValue::from_static("1"));
+    }
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_MESSAGE_BYTES))
         .max_frame_size(None);
+    let watched = crate::auth::upgrade_shadow::begin(&parts, peer.ip());
     let (upstream, handshake) =
         match tokio_tungstenite::connect_async_with_config(request, Some(config), false).await {
             Ok(connected) => connected,
             // Node refused the upgrade (auth, protocol version): give the client its answer.
             Err(tokio_tungstenite::tungstenite::Error::Http(refusal)) => {
                 let (head, body) = refusal.into_parts();
+                if let Some(watched) = watched {
+                    watched.refused(head.status.as_u16(), body.as_deref());
+                }
                 let mut response = Response::new(Body::from(body.unwrap_or_default()));
                 *response.status_mut() = head.status;
                 *response.headers_mut() = head.headers;
@@ -72,13 +112,12 @@ pub async fn handle(
         .get("sec-websocket-protocol")
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
-    let query = parts.uri.query().unwrap_or_default();
     let mode = if parts.uri.path() != "/ws" {
         Mode::Passthrough
     } else {
         Mode::Rpc {
-            // An encrypted socket carries records ortresd cannot read.
-            local: !has_query_param(query, "e2ee"),
+            // A socket that Node encrypts carries records ortresd cannot read.
+            local: encryption.is_some() || !has_query_param(query, "e2ee"),
             split_frames: has_query_param(query, FRAME_PARTS_QUERY_PARAM),
             settings_client: crate::server_settings::SettingsClient::from_query(query),
         }
@@ -87,10 +126,15 @@ pub async fn handle(
         Some(protocol) => upgrade.protocols([protocol]),
         None => upgrade,
     };
+    let max_bytes = if encryption.is_some() {
+        socket_e2ee::MAX_FRAME_BYTES
+    } else {
+        MAX_MESSAGE_BYTES
+    };
     upgrade
-        .max_message_size(MAX_MESSAGE_BYTES)
-        .max_frame_size(MAX_MESSAGE_BYTES)
-        .on_upgrade(move |client| pipe(client, upstream, mode, state))
+        .max_message_size(max_bytes)
+        .max_frame_size(max_bytes)
+        .on_upgrade(move |client| pipe(client, upstream, mode, state, watched, encryption))
 }
 
 fn has_query_param(query: &str, name: &str) -> bool {
@@ -109,7 +153,14 @@ enum Mode {
     },
 }
 
-async fn pipe(mut client: WebSocket, mut upstream: Upstream, mode: Mode, state: Arc<AppState>) {
+async fn pipe(
+    mut client: WebSocket,
+    mut upstream: Upstream,
+    mode: Mode,
+    state: Arc<AppState>,
+    watched: Option<WatchedUpgrade>,
+    encryption: Option<ServerIdentity>,
+) {
     let mut local = None;
     let mut calls = Calls::default();
     let mut split_frames = false;
@@ -120,24 +171,28 @@ async fn pipe(mut client: WebSocket, mut upstream: Upstream, mode: Mode, state: 
     } = mode
     {
         // Node writes the session's scopes first on every socket it gets from us.
-        let Some(session) = read_session_frame(&mut upstream).await else {
+        let Some(session) = read_session_frame(&mut upstream, watched).await else {
             let _ = upstream.close(None).await;
             let _ = client.send(AxumMessage::Close(None)).await;
             return;
         };
         split_frames = split;
         if answer_locally {
-            let scopes = session.scopes.as_ref().clone();
-            let router = methods::router(scopes, &state, settings_client);
-            let router = crate::peer::rpc::routes(router, &session);
-            let router = crate::provider_sign_in::routes(router, &session, state.vcs.node());
-            let router =
-                crate::auth::access_stream::routes(router, &session, &state.db, state.vcs.node());
-            let router = Arc::new(router);
+            let router = Arc::new(client_router(&state, &session, settings_client));
             calls.routed = Some(router.clone());
             local = Some(Session::new(router, Vec::new()));
         }
     }
+    let mut client = match encryption {
+        None => ClientSocket::plain(client),
+        Some(identity) => {
+            let Some(client) = ClientSocket::encrypted(client, &identity).await else {
+                let _ = upstream.close(None).await;
+                return;
+            };
+            client
+        }
+    };
     // Local replies wait while Node is mid-way through a split frame.
     let mut in_parts = false;
     let mut held: VecDeque<String> = VecDeque::new();
@@ -147,7 +202,7 @@ async fn pipe(mut client: WebSocket, mut upstream: Upstream, mode: Mode, state: 
     loop {
         tokio::select! {
             message = client.recv() => {
-                let Some(Ok(message)) = message else { break };
+                let Some(message) = message else { break };
                 let forward = match (message, local.as_mut()) {
                     (AxumMessage::Text(text), Some(session)) => {
                         let (remote, replies) =
@@ -214,10 +269,25 @@ async fn pipe(mut client: WebSocket, mut upstream: Upstream, mode: Mode, state: 
         }
     }
     let _ = upstream.close(None).await;
-    let _ = client.send(AxumMessage::Close(None)).await;
+    client.close().await;
 }
 
-async fn read_session_frame(upstream: &mut Upstream) -> Option<SessionClient> {
+/// The methods ported to Rust, for the client of one socket.
+fn client_router(
+    state: &AppState,
+    session: &SessionClient,
+    settings_client: crate::server_settings::SettingsClient,
+) -> Router {
+    let router = methods::router(session.scopes.as_ref().clone(), state, settings_client);
+    let router = crate::peer::rpc::routes(router, session);
+    let router = crate::provider_sign_in::routes(router, session, state.vcs.node());
+    crate::auth::access_stream::routes(router, session, &state.db, state.vcs.node())
+}
+
+async fn read_session_frame(
+    upstream: &mut Upstream,
+    watched: Option<WatchedUpgrade>,
+) -> Option<SessionClient> {
     let first = tokio::time::timeout(SESSION_FRAME_TIMEOUT, upstream.next()).await;
     let Ok(Some(Ok(UpMessage::Text(text)))) = first else {
         return None;
@@ -230,6 +300,9 @@ async fn read_session_frame(upstream: &mut Upstream) -> Option<SessionClient> {
     let scopes: Option<Vec<String>> = scopes
         .map(|scope| scope.as_str().map(str::to_string))
         .collect();
+    if let Some(watched) = watched {
+        watched.accepted(&value);
+    }
     Some(SessionClient {
         scopes: Arc::new(scopes?),
         id: value["sessionId"].as_str().map(str::to_string),
@@ -296,6 +369,24 @@ impl Calls {
             rpc_log::record(&tag, outcome, reason, ms);
         }
     }
+
+    /// Logs the request that a local reply belongs to.
+    fn log(&mut self, reply: &FromServer) {
+        match reply {
+            FromServer::Chunk { request_id, .. } => {
+                self.finish(&request_id.to_string(), Outcome::Answered, None);
+            }
+            FromServer::Exit { request_id, exit } => {
+                let outcome = match exit {
+                    Exit::Success(_) => Outcome::Answered,
+                    Exit::Failure(_) => Outcome::Failed,
+                };
+                let reason = methods::deferred_reason(reply);
+                self.finish(&request_id.to_string(), outcome, reason);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Queues a local reply for the client, or hands its request to Node when the
@@ -321,23 +412,7 @@ fn settle(
         to_node.push(request);
         return;
     }
-    match &reply {
-        FromServer::Chunk { request_id, .. } => {
-            calls.finish(&request_id.to_string(), Outcome::Answered, None);
-        }
-        FromServer::Exit { request_id, exit } => {
-            let outcome = match exit {
-                Exit::Success(_) => Outcome::Answered,
-                Exit::Failure(_) => Outcome::Failed,
-            };
-            calls.finish(
-                &request_id.to_string(),
-                outcome,
-                methods::deferred_reason(&reply),
-            );
-        }
-        _ => {}
-    }
+    calls.log(&reply);
     if let FromServer::Chunk { request_id, .. } | FromServer::Exit { request_id, .. } = &reply {
         handed_back.remove(&request_id.to_string());
     }

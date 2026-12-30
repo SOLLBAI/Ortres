@@ -48,8 +48,8 @@ fn scan_host() -> Option<ScanHost> {
 }
 
 /// The one service of this server, whose cache every connection shares.
-static DISCOVERY: LazyLock<HarnessDiscoveryService> = LazyLock::new(|| {
-    HarnessDiscoveryService::make(
+pub static DISCOVERY: LazyLock<Arc<HarnessDiscoveryService>> = LazyLock::new(|| {
+    Arc::new(HarnessDiscoveryService::make(
         Arc::new(|| {
             tokio::task::spawn_blocking(|| {
                 let host = scan_host().ok_or_else(|| "no environment".to_owned())?;
@@ -60,7 +60,7 @@ static DISCOVERY: LazyLock<HarnessDiscoveryService> = LazyLock::new(|| {
         }),
         Arc::new(now_millis),
         Arc::new(now_iso),
-    )
+    ))
 });
 
 pub async fn discover(payload: &Value) -> Result<Value, Failure> {

@@ -123,6 +123,7 @@ async fn starts_once_with_the_first_settings_and_never_after_it_closed() {
             base_dir: "/base".to_owned(),
             executable_path: "/opt/node".to_owned(),
             is_executable: false,
+            own_launcher: None,
         };
         assert_eq!(*locked(&seen.process), Some(process));
 

@@ -89,7 +89,7 @@ fn normalize_pem(value: &str) -> String {
     value.replace("\\n", "\n").trim().to_owned()
 }
 
-fn base64url_decode(segment: &str) -> Option<Vec<u8>> {
+pub fn base64url_decode(segment: &str) -> Option<Vec<u8>> {
     let mut output = Vec::new();
     let mut buffer: u32 = 0;
     let mut bits: u32 = 0;

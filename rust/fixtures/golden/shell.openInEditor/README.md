@@ -53,36 +53,189 @@ type Case = {
 const display = { DISPLAY: ":0" };
 const desktopFiles = { "xdg-mime": { stdout: "org.kde.dolphin.desktop\n" } };
 const wsl = { WSL_DISTRO_NAME: "Ubuntu-24.04", WSL_INTEROP: "/run/WSL/1_interop" };
-const stock = { stdout: "\r\nHKEY_CLASSES_ROOT\\Directory\\shell\r\n    (Default)    REG_SZ    none\r\n\r\n" };
+const stock = {
+  stdout: "\r\nHKEY_CLASSES_ROOT\\Directory\\shell\r\n    (Default)    REG_SZ    none\r\n\r\n",
+};
 const reveal = (cwd: string) => ({ editor: "file-manager", cwd, reveal: true });
 const linux = { platform: "linux", env: display } as const;
 
 const cases: Case[] = [
-  { name: "home folder", platform: "darwin", commands: ["open"], input: { editor: "file-manager", cwd: "~/My App.app" } },
-  { name: "position in the path", ...linux, commands: ["code"], input: { editor: "vscode", cwd: "/p/file.ts:3:7" } },
-  { name: "folder with a position's name", ...linux, commands: ["code"], folders: ["/p/build:2026"], input: { editor: "vscode", cwd: "/p/build:2026" } },
-  { name: "exact path", ...linux, commands: ["code"], input: { editor: "vscode", cwd: "/p/a:12", position: { line: 5 } } },
-  { name: "position", ...linux, commands: ["code"], input: { editor: "vscode", cwd: "/p/file.ts", position: { line: 5, column: 3 } } },
-  { name: "zed position", ...linux, commands: ["zeditor"], input: { editor: "zed", cwd: "/p/file.ts", position: { line: 5, column: 3 } } },
-  { name: "zed position that is a file", ...linux, commands: ["zeditor"], files: ["/p/file.ts:7"], input: { editor: "zed", cwd: "/p/file.ts", position: { line: 7 } } },
-  { name: "JetBrains project", ...linux, commands: ["idea"], input: { editor: "idea", cwd: "/p/file.ts", projectRoot: "/p", position: { line: 5, column: 3 } } },
-  { name: "Kiro", ...linux, commands: ["kiro"], folders: ["/p"], input: { editor: "kiro", cwd: "/p" } },
-  { name: "display of the desktop session", platform: "linux", commands: ["codium"], answers: { busctl: { stdout: JSON.stringify({ type: "as", data: ["DISPLAY=:1", "XAUTHORITY=/run/a b", "HOME=/home/x"] }) } }, input: { editor: "vscodium", cwd: "/p" } },
-  { name: "ELECTRON_RUN_AS_NODE", platform: "linux", env: { ...display, ELECTRON_RUN_AS_NODE: "1" }, commands: ["code"], input: { editor: "vscode", cwd: "/p" } },
+  {
+    name: "home folder",
+    platform: "darwin",
+    commands: ["open"],
+    input: { editor: "file-manager", cwd: "~/My App.app" },
+  },
+  {
+    name: "position in the path",
+    ...linux,
+    commands: ["code"],
+    input: { editor: "vscode", cwd: "/p/file.ts:3:7" },
+  },
+  {
+    name: "folder with a position's name",
+    ...linux,
+    commands: ["code"],
+    folders: ["/p/build:2026"],
+    input: { editor: "vscode", cwd: "/p/build:2026" },
+  },
+  {
+    name: "exact path",
+    ...linux,
+    commands: ["code"],
+    input: { editor: "vscode", cwd: "/p/a:12", position: { line: 5 } },
+  },
+  {
+    name: "position",
+    ...linux,
+    commands: ["code"],
+    input: { editor: "vscode", cwd: "/p/file.ts", position: { line: 5, column: 3 } },
+  },
+  {
+    name: "zed position",
+    ...linux,
+    commands: ["zeditor"],
+    input: { editor: "zed", cwd: "/p/file.ts", position: { line: 5, column: 3 } },
+  },
+  {
+    name: "zed position that is a file",
+    ...linux,
+    commands: ["zeditor"],
+    files: ["/p/file.ts:7"],
+    input: { editor: "zed", cwd: "/p/file.ts", position: { line: 7 } },
+  },
+  {
+    name: "JetBrains project",
+    ...linux,
+    commands: ["idea"],
+    input: {
+      editor: "idea",
+      cwd: "/p/file.ts",
+      projectRoot: "/p",
+      position: { line: 5, column: 3 },
+    },
+  },
+  {
+    name: "Kiro",
+    ...linux,
+    commands: ["kiro"],
+    folders: ["/p"],
+    input: { editor: "kiro", cwd: "/p" },
+  },
+  {
+    name: "display of the desktop session",
+    platform: "linux",
+    commands: ["codium"],
+    answers: {
+      busctl: {
+        stdout: JSON.stringify({
+          type: "as",
+          data: ["DISPLAY=:1", "XAUTHORITY=/run/a b", "HOME=/home/x"],
+        }),
+      },
+    },
+    input: { editor: "vscodium", cwd: "/p" },
+  },
+  {
+    name: "ELECTRON_RUN_AS_NODE",
+    platform: "linux",
+    env: { ...display, ELECTRON_RUN_AS_NODE: "1" },
+    commands: ["code"],
+    input: { editor: "vscode", cwd: "/p" },
+  },
   { name: "missing editor", ...linux, commands: [], input: { editor: "webstorm", cwd: "/p" } },
-  { name: "file manager without a display", platform: "linux", commands: ["xdg-open", "xdg-mime"], input: { editor: "file-manager", cwd: "/p" } },
-  { name: "editor that does not start", ...linux, commands: ["code"], answers: { code: { error: "spawn code EACCES" } }, input: { editor: "vscode", cwd: "/p" } },
-  { name: "Finder", platform: "darwin", commands: ["open"], files: ["/p/a b.txt"], input: reveal("/p/a b.txt") },
-  { name: "Finder refuses", platform: "darwin", commands: ["open"], files: ["/p/a.txt"], answers: { open: { exitCode: 1 } }, input: reveal("/p/a.txt") },
+  {
+    name: "file manager without a display",
+    platform: "linux",
+    commands: ["xdg-open", "xdg-mime"],
+    input: { editor: "file-manager", cwd: "/p" },
+  },
+  {
+    name: "editor that does not start",
+    ...linux,
+    commands: ["code"],
+    answers: { code: { error: "spawn code EACCES" } },
+    input: { editor: "vscode", cwd: "/p" },
+  },
+  {
+    name: "Finder",
+    platform: "darwin",
+    commands: ["open"],
+    files: ["/p/a b.txt"],
+    input: reveal("/p/a b.txt"),
+  },
+  {
+    name: "Finder refuses",
+    platform: "darwin",
+    commands: ["open"],
+    files: ["/p/a.txt"],
+    answers: { open: { exitCode: 1 } },
+    input: reveal("/p/a.txt"),
+  },
   { name: "nothing to reveal", platform: "darwin", commands: ["open"], input: reveal("/p/gone") },
-  { name: "Linux file manager over D-Bus", ...linux, commands: ["xdg-open", "xdg-mime", "gdbus"], files: ["/p/a b.txt"], answers: desktopFiles, input: reveal("/p/a b.txt") },
-  { name: "Linux file manager without D-Bus", ...linux, commands: ["xdg-open", "xdg-mime"], files: ["/p/a.txt"], answers: desktopFiles, input: reveal("/p/a.txt") },
-  { name: "Windows folder", platform: "win32", commands: ["explorer", "powershell"], input: { editor: "file-manager", cwd: "C:/work/it's" } },
-  { name: "Explorer", platform: "win32", commands: ["explorer", "powershell"], files: ["C:\\work\\a b.txt"], answers: { reg: stock }, input: reveal("C:\\work\\a b.txt") },
-  { name: "another Windows file manager", platform: "win32", commands: ["explorer", "powershell"], files: ["C:\\a.txt"], answers: { reg: { stdout: "    (Default)    REG_SZ    opendirectory\r\n" } }, input: reveal("C:\\a.txt") },
-  { name: "WSL folder", platform: "linux", env: wsl, commands: ["explorer.exe"], answers: { wslpath: { stdout: "E:\\project\n" } }, input: { editor: "file-manager", cwd: "/mnt/d/project" } },
-  { name: "WSL without wslpath", platform: "linux", env: wsl, commands: ["explorer.exe"], answers: { wslpath: { exitCode: 1 } }, input: { editor: "file-manager", cwd: "/home/user/repo" } },
-  { name: "WSL reveal", platform: "linux", env: wsl, commands: ["explorer.exe", "powershell.exe"], files: ["/home/user/a.txt"], answers: { wslpath: { exitCode: 1 } }, input: reveal("/home/user/a.txt") },
+  {
+    name: "Linux file manager over D-Bus",
+    ...linux,
+    commands: ["xdg-open", "xdg-mime", "gdbus"],
+    files: ["/p/a b.txt"],
+    answers: desktopFiles,
+    input: reveal("/p/a b.txt"),
+  },
+  {
+    name: "Linux file manager without D-Bus",
+    ...linux,
+    commands: ["xdg-open", "xdg-mime"],
+    files: ["/p/a.txt"],
+    answers: desktopFiles,
+    input: reveal("/p/a.txt"),
+  },
+  {
+    name: "Windows folder",
+    platform: "win32",
+    commands: ["explorer", "powershell"],
+    input: { editor: "file-manager", cwd: "C:/work/it's" },
+  },
+  {
+    name: "Explorer",
+    platform: "win32",
+    commands: ["explorer", "powershell"],
+    files: ["C:\\work\\a b.txt"],
+    answers: { reg: stock },
+    input: reveal("C:\\work\\a b.txt"),
+  },
+  {
+    name: "another Windows file manager",
+    platform: "win32",
+    commands: ["explorer", "powershell"],
+    files: ["C:\\a.txt"],
+    answers: { reg: { stdout: "    (Default)    REG_SZ    opendirectory\r\n" } },
+    input: reveal("C:\\a.txt"),
+  },
+  {
+    name: "WSL folder",
+    platform: "linux",
+    env: wsl,
+    commands: ["explorer.exe"],
+    answers: { wslpath: { stdout: "E:\\project\n" } },
+    input: { editor: "file-manager", cwd: "/mnt/d/project" },
+  },
+  {
+    name: "WSL without wslpath",
+    platform: "linux",
+    env: wsl,
+    commands: ["explorer.exe"],
+    answers: { wslpath: { exitCode: 1 } },
+    input: { editor: "file-manager", cwd: "/home/user/repo" },
+  },
+  {
+    name: "WSL reveal",
+    platform: "linux",
+    env: wsl,
+    commands: ["explorer.exe", "powershell.exe"],
+    files: ["/home/user/a.txt"],
+    answers: { wslpath: { exitCode: 1 } },
+    input: reveal("/home/user/a.txt"),
+  },
 ];
 
 const root = NodeFS.mkdtempSync(Path.join(NodeOS.tmpdir(), "golden-"));
@@ -97,7 +250,9 @@ const record = (testCase: Case, index: number) =>
     NodeFS.mkdirSync(powershell, { recursive: true });
     for (const command of testCase.commands) {
       const folder = windows && command === "powershell" ? powershell : bin;
-      NodeFS.writeFileSync(Path.join(folder, windows ? `${command}.exe` : command), "", { mode: 0o755 });
+      NodeFS.writeFileSync(Path.join(folder, windows ? `${command}.exe` : command), "", {
+        mode: 0o755,
+      });
     }
     // A POSIX PATH cannot hold a drive; the same folder is found without it.
     const env: Record<string, string> = {
@@ -115,7 +270,10 @@ const record = (testCase: Case, index: number) =>
           detached: command.options.detached ?? null,
           env: command.options.env ?? null,
         });
-        const name = command.command.split(/[\\/]/).at(-1).replace(/\.exe$/, "");
+        const name = command.command
+          .split(/[\\/]/)
+          .at(-1)
+          .replace(/\.exe$/, "");
         const answer = testCase.answers?.[name] ?? {};
         if (answer.error !== undefined) {
           return yield* PlatformError.systemError({
@@ -133,7 +291,10 @@ const record = (testCase: Case, index: number) =>
           kill: () => Effect.void,
           unref: Effect.sync(() => Effect.void),
           stdin: Sink.drain,
-          stdout: answer.stdout === undefined ? Stream.empty : Stream.make(new TextEncoder().encode(answer.stdout)),
+          stdout:
+            answer.stdout === undefined
+              ? Stream.empty
+              : Stream.make(new TextEncoder().encode(answer.stdout)),
           stderr: Stream.empty,
           all: Stream.empty,
           getInputFd: () => Sink.drain,
@@ -145,11 +306,15 @@ const record = (testCase: Case, index: number) =>
       FileSystem.FileSystem,
       Effect.map(FileSystem.FileSystem, (real) => ({
         ...real,
-        exists: (path: string) => Effect.succeed([...(testCase.files ?? []), ...(testCase.folders ?? [])].includes(path)),
+        exists: (path: string) =>
+          Effect.succeed([...(testCase.files ?? []), ...(testCase.folders ?? [])].includes(path)),
         stat: (path: string) =>
-          testCase.folders?.includes(path) ? Effect.succeed({ type: "Directory" } as any) : real.stat(path),
+          testCase.folders?.includes(path)
+            ? Effect.succeed({ type: "Directory" } as any)
+            : real.stat(path),
         // Nothing installed on this computer may answer.
-        readDirectory: (path: string) => (path.startsWith(root) ? real.readDirectory(path) : Effect.succeed([])),
+        readDirectory: (path: string) =>
+          path.startsWith(root) ? real.readDirectory(path) : Effect.succeed([]),
       })),
     ).pipe(Layer.provide(NodeServices.layer));
     const exit = yield* Effect.gen(function* () {
@@ -181,7 +346,11 @@ const record = (testCase: Case, index: number) =>
     );
     const answer = Exit.isSuccess(exit)
       ? { ok: exit.value ?? null }
-      : { error: yield* Schema.encodeUnknownEffect(ExternalLauncherError)(Cause.squash(exit.cause)).pipe(Effect.orDie) };
+      : {
+          error: yield* Schema.encodeUnknownEffect(ExternalLauncherError)(
+            Cause.squash(exit.cause),
+          ).pipe(Effect.orDie),
+        };
     const text = JSON.stringify({ ...testCase, env, spawned, verbatim, ...answer })
       .replaceAll(JSON.stringify(systemRoot).slice(1, -1), "C:\\\\Windows")
       .replaceAll(JSON.stringify(bin).slice(1, -1), "C:\\\\bin")
@@ -191,12 +360,15 @@ const record = (testCase: Case, index: number) =>
     return JSON.parse(text);
   });
 
-it.live("records", () =>
-  Effect.gen(function* () {
-    const recorded = [];
-    for (const [index, testCase] of cases.entries()) recorded.push(yield* record(testCase, index));
-    NodeFS.writeFileSync(process.env.GOLDEN_OUT!, `${JSON.stringify(recorded, null, 1)}\n`);
-    NodeFS.rmSync(root, { recursive: true });
-  }) as any,
+it.live(
+  "records",
+  () =>
+    Effect.gen(function* () {
+      const recorded = [];
+      for (const [index, testCase] of cases.entries())
+        recorded.push(yield* record(testCase, index));
+      NodeFS.writeFileSync(process.env.GOLDEN_OUT!, `${JSON.stringify(recorded, null, 1)}\n`);
+      NodeFS.rmSync(root, { recursive: true });
+    }) as any,
 );
 ```

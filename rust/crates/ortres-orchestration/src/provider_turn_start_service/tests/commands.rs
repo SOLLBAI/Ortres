@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use ortres_provider::provider_acp_registry::server_driver::CHECKING_AGENT;
 use ortres_provider::provider_options::ModelSelection;
 use ortres_shared::assistant_citations::{
     AssistantCitation, expand_assistant_citations_for_provider, serialize_assistant_citation,
@@ -163,6 +164,10 @@ async fn rejects_citation_expansion_before_opening_a_provider_session() {
 
 /// A run on a saved `gpt-5.4`, with a ready catalog that holds only `model`.
 fn with_catalog(model: Value) -> Arc<World> {
+    with_announced_catalog(model, None)
+}
+
+fn with_announced_catalog(model: Value, message: Option<&str>) -> Arc<World> {
     World::new(Options {
         text: "Continue".to_owned(),
         previous_turn: Some(PreviousTurn {
@@ -178,6 +183,7 @@ fn with_catalog(model: Value) -> Arc<World> {
             "installed": true,
             "version": "2.0.0",
             "status": "ready",
+            "message": message,
             "auth": { "status": "authenticated" },
             "checkedAt": "2026-10-30T00:00:00.000Z",
             "models": [model],
@@ -215,6 +221,23 @@ async fn fails_with_an_actionable_error_before_opening_a_session_when_the_saved_
         "{message}"
     );
     assert!(message.contains("GPT-5.6 (gpt-5.6)"), "{message}");
+}
+
+#[tokio::test]
+async fn runs_a_saved_model_while_the_agent_is_still_asked_for_its_models() {
+    let placeholder = json!({
+        "slug": "default", "name": "Default", "isCustom": false, "capabilities": null,
+    });
+    let world = with_announced_catalog(placeholder, Some(CHECKING_AGENT));
+
+    assert_eq!(world.start().await, Ok(()));
+
+    let opens = world.state().opens.clone();
+    assert!(!opens.is_empty());
+    assert!(
+        (opens.iter()).all(|(selection, _)| selection.model == "gpt-5.4"),
+        "{opens:?}"
+    );
 }
 
 #[tokio::test]

@@ -8,15 +8,17 @@
 //! asks it to admit none while the sign-in changes (`Begin`, until its `Release`), to stop those
 //! that run, and to take up the change. The end of the stream ends the sign-in and what it asked.
 //!
-//! A request for any other instance is handed back to Node before anything starts.
+//! A request for any other instance is handed back to Node before anything starts. Without Node
+//! there is no registration, and the sign-ins of the instances here answer every request.
 
-mod antigravity;
+pub(crate) mod antigravity;
 pub(crate) mod chat_gpt;
 mod cursor;
+pub(crate) mod own_chat_gpt;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::Duration;
 
 use futures::future::{BoxFuture, FutureExt as _, join_all, ready};
@@ -44,6 +46,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::sync::{OwnedMutexGuard, broadcast, mpsc};
 
+use self::own_chat_gpt::OwnChatGpt;
 use crate::acp_registry_routes::sign_in::pty::SignInPty;
 use crate::methods::{HandBack, gate, hand_back_because, require_scope};
 use crate::node_calls::NodeCalls;
@@ -67,6 +70,8 @@ const LOGOUT_ACP_REGISTRY: &str = "server.logoutAcpRegistry";
 /// Its payload holds a refresh token, which never crosses the link to Node: one that reaches Node
 /// is imported there.
 const IMPORT_PROFILE: &str = "provider.chatgpt.import-profile";
+/// `provider_chatgpt_reconnect_profile` answers it where Node words its errors.
+const RECONNECT_PROFILE: &str = "provider.chatgpt.reconnect-profile";
 
 const SCOPE: &str = "providers:manage";
 /// Those that Node passes on as `internal.providerAuth.<name>` with the session that asks.
@@ -538,11 +543,19 @@ impl ProviderAuthInstances for Instances {
     }
 }
 
+/// Of a server without Node.
+#[derive(Default)]
+struct Own {
+    service: OnceLock<ProviderAuthService>,
+    chat_gpt: OnceLock<OwnChatGpt>,
+}
+
 /// The sign-ins of this process.
 #[derive(Clone)]
 struct SignIns {
     instances: Arc<Instances>,
     service: ProviderAuthService,
+    own: Arc<Own>,
     process: fn() -> AcpProcessHost,
 }
 
@@ -627,6 +640,7 @@ impl SignIns {
                 Arc::clone(&instances) as Arc<dyn ProviderAuthInstances>
             ),
             instances,
+            own: Arc::default(),
             process,
         }
     }
@@ -786,10 +800,17 @@ impl SignIns {
         // All scopes first: a sign-in that waits for its user keeps the others from settling.
         join_all(registrations.iter().map(|known| known.scope.close())).await;
         join_all(registrations.iter().map(|known| known.settled())).await;
+        if let Some(chat_gpt) = self.own.chat_gpt.get() {
+            chat_gpt.settled().await;
+        }
     }
 
-    async fn answer(&self, tag: &str, payload: &Value, session_id: &str) -> Result<Value, Failure> {
-        let service = &self.service;
+    async fn answer(
+        service: &ProviderAuthService,
+        tag: &str,
+        payload: &Value,
+        session_id: &str,
+    ) -> Result<Value, Failure> {
         match tag {
             START => {
                 let input = provider_auth_rpc::read_start(payload).ok_or_else(gate)?;
@@ -819,13 +840,17 @@ impl SignIns {
                 let input = provider_auth_rpc::read_import_profile(payload).ok_or_else(gate)?;
                 provider_auth_rpc::import_profile(service, input).await
             }
+            RECONNECT_PROFILE => {
+                let input = provider_auth_rpc::read_reconnect_profile(payload).ok_or_else(gate)?;
+                provider_auth_rpc::reconnect_profile(service, input).await
+            }
             _ => Err(gate()),
         }
     }
 
     /// `server.logoutAcpRegistry`. Node says what the agent's last probe found, and probes again.
     async fn logout_acp_registry(
-        &self,
+        service: &ProviderAuthService,
         node: &NodeCalls,
         instance_id: String,
     ) -> Result<Value, Failure> {
@@ -841,7 +866,7 @@ impl SignIns {
                 "The ACP agent does not advertise logout.",
             )));
         }
-        self.service.logout(&instance_id).await.map_err(|error| {
+        service.logout(&instance_id).await.map_err(|error| {
             let mut cause = json!({ "name": "ProviderSetupError", "message": error.detail });
             if let Some(reason) = error.cause {
                 cause["cause"] = *reason;
@@ -872,24 +897,27 @@ impl SignIns {
         client: &SessionClient,
     ) -> Result<Value, Failure> {
         require_scope(&client.scopes, SCOPE)?;
-        let (instance_id, session_id) = self.client_target(payload, client)?;
+        let (service, instance_id, session_id) = self.client_target(payload, client)?;
         if tag == LOGOUT_ACP_REGISTRY {
-            if !self.signs_in_an_acp_agent(&instance_id) {
+            // Without Node, what says whether the agent can sign out refuses the others.
+            if self.own.service.get().is_none() && !self.signs_in_an_acp_agent(&instance_id) {
                 return Err(hand_back_because(HandBack::Unsupported));
             }
-            return self.logout_acp_registry(node, instance_id).await;
+            return Self::logout_acp_registry(service, node, instance_id).await;
         }
-        self.answer(tag, payload, session_id).await
+        Self::answer(service, tag, payload, session_id).await
     }
 
     fn client_target<'a>(
-        &self,
+        &'a self,
         payload: &Value,
         client: &'a SessionClient,
-    ) -> Result<(String, &'a str), Failure> {
+    ) -> Result<(&'a ProviderAuthService, String, &'a str), Failure> {
         let instance_id = read_instance(payload).ok_or_else(gate)?;
-        match &client.id {
-            Some(session_id) if self.owns(&instance_id) => Ok((instance_id, session_id.as_str())),
+        let registered = || self.owns(&instance_id).then_some(&self.service);
+        let service = self.own.service.get().or_else(registered);
+        match (service, &client.id) {
+            (Some(service), Some(session_id)) => Ok((service, instance_id, session_id.as_str())),
             _ => Err(hand_back_because(HandBack::Unsupported)),
         }
     }
@@ -898,8 +926,8 @@ impl SignIns {
         let target =
             require_scope(&client.scopes, SCOPE).and_then(|()| self.client_target(payload, client));
         match target {
-            Ok((instance_id, session_id)) => {
-                provider_auth_rpc::subscribe(&self.service, &instance_id, session_id)
+            Ok((service, instance_id, session_id)) => {
+                provider_auth_rpc::subscribe(service, &instance_id, session_id)
             }
             Err(failure) => failed(failure),
         }
@@ -907,18 +935,19 @@ impl SignIns {
 
     fn routes(&self, router: Router, client: &SessionClient, node: &Arc<NodeCalls>) -> Router {
         let unary = PASSED_ON.iter().map(|(own, _)| *own);
-        let router =
-            unary
-                .chain([IMPORT_PROFILE, LOGOUT_ACP_REGISTRY])
-                .fold(router, |router, tag| {
-                    let (sign_ins, client, node) = (self.clone(), client.clone(), Arc::clone(node));
-                    router.unary(tag, move |payload, _| {
-                        let (sign_ins, client, node) =
-                            (sign_ins.clone(), client.clone(), Arc::clone(&node));
-                        async move { sign_ins.answer_client(&node, tag, &payload, &client).await }
-                            .boxed()
-                    })
-                });
+        let alone = self.own.service.get().map(|_| RECONNECT_PROFILE);
+        let router = unary
+            .chain([IMPORT_PROFILE, LOGOUT_ACP_REGISTRY])
+            .chain(alone)
+            .fold(router, |router, tag| {
+                let (sign_ins, client, node) = (self.clone(), client.clone(), Arc::clone(node));
+                router.unary(tag, move |payload, _| {
+                    let (sign_ins, client, node) =
+                        (sign_ins.clone(), client.clone(), Arc::clone(&node));
+                    async move { sign_ins.answer_client(&node, tag, &payload, &client).await }
+                        .boxed()
+                })
+            });
         let (sign_ins, client) = (self.clone(), client.clone());
         router.stream(SUBSCRIBE, move |payload, _| {
             sign_ins.subscribe_client(&payload, &client)
@@ -961,9 +990,8 @@ impl SignIns {
                 let sign_ins = sign_ins.clone();
                 async move {
                     let passed: PassedOnPayload = decode(internal, payload)?;
-                    sign_ins
-                        .answer(own, &passed.input, &passed.owner_session_id)
-                        .await
+                    let (input, session_id) = (&passed.input, &passed.owner_session_id);
+                    SignIns::answer(&sign_ins.service, own, input, session_id).await
                 }
                 .boxed()
             });
@@ -997,6 +1025,20 @@ impl SignIns {
 /// The methods of one client, whose session owns the sign-ins it starts.
 pub fn routes(router: Router, client: &SessionClient, node: &Arc<NodeCalls>) -> Router {
     SIGN_INS.routes(router, client, node)
+}
+
+/// Has `service`, which has the instances of this process, answer every client from now on.
+pub fn answer_alone(service: ProviderAuthService) {
+    if SIGN_INS.own.service.set(service).is_err() {
+        tracing::error!("The sign-ins of this process already answer the clients");
+    }
+}
+
+/// Has [`close_all`] wait for the tokens that these connections renew. Before any of them is made.
+pub fn settle_at_end(chat_gpt: OwnChatGpt) {
+    if SIGN_INS.own.chat_gpt.set(chat_gpt).is_err() {
+        tracing::error!("This process already keeps its ChatGPT connections");
+    }
 }
 
 /// `internal.providerAuth.*`, for Node.

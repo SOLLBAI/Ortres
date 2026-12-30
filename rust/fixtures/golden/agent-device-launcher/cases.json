@@ -1,0 +1,40 @@
+[
+  { "name": "no arguments", "args": [] },
+  { "name": "help", "args": ["help", "snapshot"] },
+  { "name": "version", "args": ["--version"] },
+  { "name": "help of a managed command", "args": ["connect", "--help"] },
+  { "name": "help after the separator", "args": ["connect", "--", "--help"] },
+  { "name": "help without the program", "args": ["help"], "missing": true },
+  { "name": "managed command", "args": ["daemon", "stop"] },
+  { "name": "managed command past flags", "args": ["--udid", "x", "--json", "auth"] },
+  { "name": "managed command after the separator", "args": ["--", "disconnect"] },
+  { "name": "a name that is the value of a flag", "args": ["--app", "connect", "open"] },
+  { "name": "a flag with its value inline", "args": ["--app=x", "connect"] },
+  { "name": "device claims", "args": ["device", "status"] },
+  { "name": "bound flags", "args": ["snapshot", "-i"] },
+  { "name": "bound flags before the separator", "args": ["type", "--", "--udid", "x y"] },
+  { "name": "given flags stay", "args": ["snapshot", "--udid=other", "--session", "mine"] },
+  { "name": "cdp takes no target", "args": ["cdp", "list"], "url": "http://127.0.0.1:$closed" },
+  { "name": "connection takes its session", "args": ["connection", "status"] },
+  { "name": "not bound", "args": ["snapshot"], "bound": [] },
+  { "name": "an empty session", "args": ["snapshot", "--session="] },
+  { "name": "a flag in place of a session", "args": ["--session", "--json", "snapshot"] },
+  { "name": "nothing after the session flag", "args": ["snapshot", "--session"] },
+  { "name": "an odd bound flag", "args": ["cdp"], "bound": ["--json"] },
+  { "name": "no program", "args": ["snapshot"], "missing": true },
+  { "name": "a daemon that answers", "args": ["snapshot"], "url": "http://127.0.0.1:$open/x" },
+  { "name": "a daemon that is gone", "args": ["snapshot"], "url": "http://127.0.0.1:$closed" },
+  { "name": "a daemon elsewhere", "args": ["snapshot"], "url": "http://device.test:1" },
+  { "name": "a daemon without a port", "args": ["snapshot"], "url": "http://127.0.0.1" },
+  { "name": "an address that is none", "args": ["snapshot"], "url": "nothing" },
+  {
+    "name": "the flag before the config",
+    "args": ["snapshot", "--daemon-base-url", "http://127.0.0.1:$closed"],
+    "url": "http://127.0.0.1:$open"
+  },
+  {
+    "name": "an empty flag before the config",
+    "args": ["snapshot", "--daemon-base-url="],
+    "url": "http://127.0.0.1:$closed"
+  }
+]

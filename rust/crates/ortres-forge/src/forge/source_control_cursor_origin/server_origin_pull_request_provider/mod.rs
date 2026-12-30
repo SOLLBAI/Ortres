@@ -532,7 +532,8 @@ impl OriginPullRequestProvider {
             let read = dependents(pull_request.clone()).await?;
             return Ok((pull_request, read));
         };
-        let early = dependents(seen.clone()).map(Ok);
+        let early = dependents(seen.clone());
+        let early = async { Ok(early.await) };
         let (pull_request, guess) = futures::try_join!(self.get_pull(input, number), early)?;
         // A refused or rate-limited account fails the fresh read too; asking again spends quota.
         // Any other guess that fails, say for a head since force-pushed away, is only a missed

@@ -1,0 +1,1367 @@
+[
+  {
+    "step": "issue.forge",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "issue",
+      "threadId": "thread-forge",
+      "providerInstanceId": "replay",
+      "browserToolsAvailable": false,
+      "capabilities": ["preview", "team-member", "server-instructions"],
+      "subagent": false,
+      "inferenceServerId": null
+    },
+    "keep": {
+      "forge": "/authorizationHeader",
+      "forgeSession": "/providerSessionId"
+    },
+    "answer": {
+      "environmentId": "environment-1",
+      "threadId": "thread-forge",
+      "providerSessionId": "{{forgeSession}}",
+      "providerInstanceId": "replay",
+      "endpoint": "http://127.0.0.1:43123/mcp",
+      "authorizationHeader": "Bearer {{forge}}",
+      "browserToolsAvailable": true,
+      "capabilities": [
+        "orchestration",
+        "worktree",
+        "pull-requests",
+        "issues",
+        "preview",
+        "team-member",
+        "server-instructions"
+      ],
+      "inferenceGateway": null
+    }
+  },
+  {
+    "step": "issue.plain",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "issue",
+      "threadId": "thread-plain",
+      "providerInstanceId": "replay",
+      "browserToolsAvailable": true,
+      "capabilities": [],
+      "subagent": true,
+      "inferenceServerId": null
+    },
+    "keep": {
+      "plain": "/authorizationHeader",
+      "plainSession": "/providerSessionId"
+    },
+    "answer": {
+      "environmentId": "environment-1",
+      "threadId": "thread-plain",
+      "providerSessionId": "{{plainSession}}",
+      "providerInstanceId": "replay",
+      "endpoint": "http://127.0.0.1:43123/mcp",
+      "authorizationHeader": "Bearer {{plain}}",
+      "browserToolsAvailable": false,
+      "capabilities": ["orchestration", "worktree", "pull-requests", "issues"],
+      "inferenceGateway": null
+    }
+  },
+  {
+    "step": "issue.gone",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "issue",
+      "threadId": "thread-gone",
+      "providerInstanceId": "replay",
+      "browserToolsAvailable": false,
+      "capabilities": ["device", "background-wait"],
+      "subagent": false,
+      "inferenceServerId": null
+    },
+    "keep": {
+      "gone": "/authorizationHeader",
+      "goneSession": "/providerSessionId"
+    },
+    "answer": {
+      "environmentId": "environment-1",
+      "threadId": "thread-gone",
+      "providerSessionId": "{{goneSession}}",
+      "providerInstanceId": "replay",
+      "endpoint": "http://127.0.0.1:43123/mcp",
+      "authorizationHeader": "Bearer {{gone}}",
+      "browserToolsAvailable": false,
+      "capabilities": [
+        "orchestration",
+        "worktree",
+        "pull-requests",
+        "issues",
+        "device",
+        "background-wait"
+      ],
+      "inferenceGateway": null
+    }
+  },
+  {
+    "step": "issue.unread",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "issue",
+      "threadId": "thread-unread",
+      "providerInstanceId": "replay",
+      "browserToolsAvailable": false,
+      "capabilities": ["orchestration"],
+      "subagent": false,
+      "inferenceServerId": null
+    },
+    "keep": {
+      "unread": "/authorizationHeader",
+      "unreadSession": "/providerSessionId"
+    },
+    "answer": {
+      "environmentId": "environment-1",
+      "threadId": "thread-unread",
+      "providerSessionId": "{{unreadSession}}",
+      "providerInstanceId": "replay",
+      "endpoint": "http://127.0.0.1:43123/mcp",
+      "authorizationHeader": "Bearer {{unread}}",
+      "browserToolsAvailable": false,
+      "capabilities": ["orchestration", "worktree", "pull-requests", "issues"],
+      "inferenceGateway": null
+    }
+  },
+  {
+    "step": "issue.linked",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "issue",
+      "threadId": "thread-linked",
+      "providerInstanceId": "replay",
+      "browserToolsAvailable": false,
+      "capabilities": ["orchestration"],
+      "subagent": false,
+      "inferenceServerId": "local"
+    },
+    "keep": {
+      "linked": "/authorizationHeader",
+      "linkedSession": "/providerSessionId",
+      "linkedGateway": "/inferenceGateway/token"
+    },
+    "answer": {
+      "environmentId": "environment-1",
+      "threadId": "thread-linked",
+      "providerSessionId": "{{linkedSession}}",
+      "providerInstanceId": "replay",
+      "endpoint": "http://127.0.0.1:43123/mcp",
+      "authorizationHeader": "Bearer {{linked}}",
+      "browserToolsAvailable": false,
+      "capabilities": ["orchestration", "worktree", "pull-requests", "issues"],
+      "inferenceGateway": {
+        "serverId": "local",
+        "baseUrl": "http://127.0.0.1:43123/inference/local/v1",
+        "token": "{{linkedGateway}}"
+      }
+    }
+  },
+  {
+    "step": "issue.off",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "issue",
+      "threadId": "thread-off",
+      "providerInstanceId": "replay",
+      "browserToolsAvailable": false,
+      "capabilities": ["orchestration"],
+      "subagent": false,
+      "inferenceServerId": "off"
+    },
+    "keep": {
+      "off": "/authorizationHeader",
+      "offSession": "/providerSessionId"
+    },
+    "answer": {
+      "environmentId": "environment-1",
+      "threadId": "thread-off",
+      "providerSessionId": "{{offSession}}",
+      "providerInstanceId": "replay",
+      "endpoint": "http://127.0.0.1:43123/mcp",
+      "authorizationHeader": "Bearer {{off}}",
+      "browserToolsAvailable": false,
+      "capabilities": ["orchestration", "worktree", "pull-requests", "issues"],
+      "inferenceGateway": null
+    }
+  },
+  {
+    "step": "issue.unlinked",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "issue",
+      "threadId": "thread-unlinked",
+      "providerInstanceId": "replay",
+      "browserToolsAvailable": false,
+      "capabilities": ["orchestration"],
+      "subagent": false,
+      "inferenceServerId": "missing"
+    },
+    "keep": {
+      "unlinked": "/authorizationHeader",
+      "unlinkedSession": "/providerSessionId"
+    },
+    "answer": {
+      "environmentId": "environment-1",
+      "threadId": "thread-unlinked",
+      "providerSessionId": "{{unlinkedSession}}",
+      "providerInstanceId": "replay",
+      "endpoint": "http://127.0.0.1:43123/mcp",
+      "authorizationHeader": "Bearer {{unlinked}}",
+      "browserToolsAvailable": false,
+      "capabilities": ["orchestration", "worktree", "pull-requests", "issues"],
+      "inferenceGateway": null
+    }
+  },
+  {
+    "step": "malformed.capability",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "issue",
+      "threadId": "thread-malformed",
+      "providerInstanceId": "replay",
+      "browserToolsAvailable": false,
+      "capabilities": ["everything"],
+      "subagent": false,
+      "inferenceServerId": null
+    },
+    "keep": {}
+  },
+  {
+    "step": "malformed.thread",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "issue",
+      "threadId": 1,
+      "providerInstanceId": "replay",
+      "browserToolsAvailable": false,
+      "capabilities": [],
+      "subagent": false,
+      "inferenceServerId": null
+    },
+    "keep": {}
+  },
+  {
+    "step": "malformed.server",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "issue",
+      "threadId": "thread-malformed",
+      "providerInstanceId": "replay",
+      "browserToolsAvailable": false,
+      "capabilities": [],
+      "subagent": false,
+      "inferenceServerId": 1
+    },
+    "keep": {}
+  },
+  {
+    "step": "malformed.subagent",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "issue",
+      "threadId": "thread-malformed",
+      "providerInstanceId": "replay",
+      "browserToolsAvailable": false,
+      "capabilities": [],
+      "subagent": null,
+      "inferenceServerId": null
+    },
+    "keep": {}
+  },
+  {
+    "step": "malformed.op",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "revokeAll"
+    },
+    "keep": {}
+  },
+  {
+    "step": "malformed.token",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "resolve"
+    },
+    "keep": {}
+  },
+  {
+    "step": "resolve.forge",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "resolve",
+      "token": "{{forge}}"
+    },
+    "keep": {},
+    "answer": {
+      "threadId": "thread-forge",
+      "providerInstanceId": "replay",
+      "subagent": false,
+      "capabilities": [
+        "orchestration",
+        "worktree",
+        "pull-requests",
+        "issues",
+        "preview",
+        "team-member",
+        "server-instructions"
+      ]
+    }
+  },
+  {
+    "step": "resolveInference.forge",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "resolveInference",
+      "token": "{{forge}}"
+    },
+    "keep": {},
+    "answer": null
+  },
+  {
+    "step": "resolve.plain",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "resolve",
+      "token": "{{plain}}"
+    },
+    "keep": {},
+    "answer": {
+      "threadId": "thread-plain",
+      "providerInstanceId": "replay",
+      "subagent": true,
+      "capabilities": ["orchestration", "worktree", "pull-requests", "issues"]
+    }
+  },
+  {
+    "step": "resolveInference.plain",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "resolveInference",
+      "token": "{{plain}}"
+    },
+    "keep": {},
+    "answer": null
+  },
+  {
+    "step": "resolve.linkedGateway",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "resolve",
+      "token": "{{linkedGateway}}"
+    },
+    "keep": {},
+    "answer": null
+  },
+  {
+    "step": "resolveInference.linkedGateway",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "resolveInference",
+      "token": "{{linkedGateway}}"
+    },
+    "keep": {},
+    "answer": {
+      "serverId": "local",
+      "routesToServer": true
+    }
+  },
+  {
+    "step": "resolve.forgeSession",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "resolve",
+      "token": "{{forgeSession}}"
+    },
+    "keep": {},
+    "answer": null
+  },
+  {
+    "step": "resolveInference.forgeSession",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "resolveInference",
+      "token": "{{forgeSession}}"
+    },
+    "keep": {},
+    "answer": null
+  },
+  {
+    "step": "resolve.empty",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "resolve",
+      "token": ""
+    },
+    "keep": {},
+    "answer": null
+  },
+  {
+    "step": "caller.forge",
+    "tag": "mcpCaller",
+    "payload": {
+      "method": "POST",
+      "headers": {
+        "authorization": "Bearer {{forge}}",
+        "host": "127.0.0.1:43123"
+      }
+    },
+    "keep": {},
+    "answer": {
+      "environmentId": "environment-1",
+      "requestNamespace": "{{forgeSession}}",
+      "issuedAt": 1000,
+      "linkedEnvironments": false,
+      "workflows": false,
+      "origin": "http://127.0.0.1:43123",
+      "forge": true,
+      "capabilities": [
+        "orchestration",
+        "worktree",
+        "pull-requests",
+        "issues",
+        "preview",
+        "team-member",
+        "server-instructions"
+      ],
+      "thread": {
+        "threadId": "thread-forge",
+        "providerSessionId": "{{forgeSession}}",
+        "providerInstanceId": "replay",
+        "subagent": false
+      }
+    }
+  },
+  {
+    "step": "caller.plain",
+    "tag": "mcpCaller",
+    "payload": {
+      "method": "POST",
+      "headers": {
+        "authorization": "Bearer {{plain}}",
+        "host": "127.0.0.1:43123"
+      }
+    },
+    "keep": {},
+    "answer": {
+      "environmentId": "environment-1",
+      "requestNamespace": "{{plainSession}}",
+      "issuedAt": 1000,
+      "linkedEnvironments": false,
+      "workflows": false,
+      "origin": "http://127.0.0.1:43123",
+      "forge": false,
+      "capabilities": ["orchestration", "worktree", "pull-requests", "issues"],
+      "thread": {
+        "threadId": "thread-plain",
+        "providerSessionId": "{{plainSession}}",
+        "providerInstanceId": "replay",
+        "subagent": true
+      }
+    }
+  },
+  {
+    "step": "caller.gone",
+    "tag": "mcpCaller",
+    "payload": {
+      "method": "POST",
+      "headers": {
+        "authorization": "Bearer {{gone}}",
+        "host": "127.0.0.1:43123"
+      }
+    },
+    "keep": {},
+    "answer": {
+      "environmentId": "environment-1",
+      "requestNamespace": "{{goneSession}}",
+      "issuedAt": 1000,
+      "linkedEnvironments": false,
+      "workflows": false,
+      "origin": "http://127.0.0.1:43123",
+      "capabilities": [
+        "orchestration",
+        "worktree",
+        "pull-requests",
+        "issues",
+        "device",
+        "background-wait"
+      ],
+      "thread": {
+        "threadId": "thread-gone",
+        "providerSessionId": "{{goneSession}}",
+        "providerInstanceId": "replay",
+        "subagent": false
+      }
+    }
+  },
+  {
+    "step": "caller.unread",
+    "tag": "mcpCaller",
+    "payload": {
+      "method": "POST",
+      "headers": {
+        "authorization": "Bearer {{unread}}",
+        "host": "127.0.0.1:43123"
+      }
+    },
+    "keep": {},
+    "answer": {
+      "environmentId": "environment-1",
+      "requestNamespace": "{{unreadSession}}",
+      "issuedAt": 1000,
+      "linkedEnvironments": false,
+      "workflows": false,
+      "origin": "http://127.0.0.1:43123",
+      "capabilities": ["orchestration", "worktree", "pull-requests", "issues"],
+      "thread": {
+        "threadId": "thread-unread",
+        "providerSessionId": "{{unreadSession}}",
+        "providerInstanceId": "replay",
+        "subagent": false
+      }
+    }
+  },
+  {
+    "step": "caller.linkedGateway",
+    "tag": "mcpCaller",
+    "payload": {
+      "method": "POST",
+      "headers": {
+        "authorization": "Bearer {{linkedGateway}}",
+        "host": "127.0.0.1:43123"
+      }
+    },
+    "keep": {},
+    "answer": null
+  },
+  {
+    "step": "caller.none",
+    "tag": "mcpCaller",
+    "payload": {
+      "method": "POST",
+      "headers": {
+        "host": "127.0.0.1:43123"
+      }
+    },
+    "keep": {},
+    "answer": null
+  },
+  {
+    "step": "caller.unknown",
+    "tag": "mcpCaller",
+    "payload": {
+      "method": "POST",
+      "headers": {
+        "authorization": "Bearer unknown"
+      }
+    },
+    "keep": {},
+    "answer": null
+  },
+  {
+    "step": "caller.empty",
+    "tag": "mcpCaller",
+    "payload": {
+      "method": "POST",
+      "headers": {
+        "authorization": "Bearer "
+      }
+    },
+    "keep": {},
+    "answer": null
+  },
+  {
+    "step": "caller.basic",
+    "tag": "mcpCaller",
+    "payload": {
+      "method": "POST",
+      "headers": {
+        "authorization": "Basic {{forge}}"
+      }
+    },
+    "keep": {},
+    "answer": null
+  },
+  {
+    "step": "caller.lowercase",
+    "tag": "mcpCaller",
+    "payload": {
+      "method": "POST",
+      "headers": {
+        "authorization": "bearer {{forge}}"
+      }
+    },
+    "keep": {},
+    "answer": {
+      "environmentId": "environment-1",
+      "requestNamespace": "{{forgeSession}}",
+      "issuedAt": 1000,
+      "linkedEnvironments": false,
+      "workflows": false,
+      "origin": "http://localhost",
+      "forge": true,
+      "capabilities": [
+        "orchestration",
+        "worktree",
+        "pull-requests",
+        "issues",
+        "preview",
+        "team-member",
+        "server-instructions"
+      ],
+      "thread": {
+        "threadId": "thread-forge",
+        "providerSessionId": "{{forgeSession}}",
+        "providerInstanceId": "replay",
+        "subagent": false
+      }
+    }
+  },
+  {
+    "step": "caller.spaces",
+    "tag": "mcpCaller",
+    "payload": {
+      "method": "POST",
+      "headers": {
+        "authorization": "Bearer   {{forge}}  "
+      }
+    },
+    "keep": {},
+    "answer": {
+      "environmentId": "environment-1",
+      "requestNamespace": "{{forgeSession}}",
+      "issuedAt": 1000,
+      "linkedEnvironments": false,
+      "workflows": false,
+      "origin": "http://localhost",
+      "forge": true,
+      "capabilities": [
+        "orchestration",
+        "worktree",
+        "pull-requests",
+        "issues",
+        "preview",
+        "team-member",
+        "server-instructions"
+      ],
+      "thread": {
+        "threadId": "thread-forge",
+        "providerSessionId": "{{forgeSession}}",
+        "providerInstanceId": "replay",
+        "subagent": false
+      }
+    }
+  },
+  {
+    "step": "caller.noHost",
+    "tag": "mcpCaller",
+    "payload": {
+      "method": "DELETE",
+      "headers": {
+        "authorization": "Bearer {{forge}}"
+      }
+    },
+    "keep": {},
+    "answer": {
+      "environmentId": "environment-1",
+      "requestNamespace": "{{forgeSession}}",
+      "issuedAt": 1000,
+      "linkedEnvironments": false,
+      "workflows": false,
+      "origin": "http://localhost",
+      "forge": true,
+      "capabilities": [
+        "orchestration",
+        "worktree",
+        "pull-requests",
+        "issues",
+        "preview",
+        "team-member",
+        "server-instructions"
+      ],
+      "thread": {
+        "threadId": "thread-forge",
+        "providerSessionId": "{{forgeSession}}",
+        "providerInstanceId": "replay",
+        "subagent": false
+      }
+    }
+  },
+  {
+    "step": "caller.badHost",
+    "tag": "mcpCaller",
+    "payload": {
+      "method": "POST",
+      "headers": {
+        "authorization": "Bearer {{forge}}",
+        "host": "not a host"
+      }
+    },
+    "keep": {},
+    "answer": {
+      "environmentId": "environment-1",
+      "requestNamespace": "{{forgeSession}}",
+      "issuedAt": 1000,
+      "linkedEnvironments": false,
+      "workflows": false,
+      "forge": true,
+      "capabilities": [
+        "orchestration",
+        "worktree",
+        "pull-requests",
+        "issues",
+        "preview",
+        "team-member",
+        "server-instructions"
+      ],
+      "thread": {
+        "threadId": "thread-forge",
+        "providerSessionId": "{{forgeSession}}",
+        "providerInstanceId": "replay",
+        "subagent": false
+      }
+    }
+  },
+  {
+    "step": "caller.secure",
+    "tag": "mcpCaller",
+    "payload": {
+      "method": "POST",
+      "headers": {
+        "authorization": "Bearer {{forge}}",
+        "host": "box.example.test:443",
+        "x-forwarded-proto": "https"
+      }
+    },
+    "keep": {},
+    "answer": {
+      "environmentId": "environment-1",
+      "requestNamespace": "{{forgeSession}}",
+      "issuedAt": 1000,
+      "linkedEnvironments": false,
+      "workflows": false,
+      "origin": "https://box.example.test",
+      "forge": true,
+      "capabilities": [
+        "orchestration",
+        "worktree",
+        "pull-requests",
+        "issues",
+        "preview",
+        "team-member",
+        "server-instructions"
+      ],
+      "thread": {
+        "threadId": "thread-forge",
+        "providerSessionId": "{{forgeSession}}",
+        "providerInstanceId": "replay",
+        "subagent": false
+      }
+    }
+  },
+  {
+    "step": "caller.headers",
+    "tag": "mcpCaller",
+    "payload": {
+      "method": "POST",
+      "headers": {
+        "authorization": "Bearer {{forge}}",
+        "host": "127.0.0.1",
+        "t3-mode-limit": "everything",
+        "t3-sender-thread": "environment-2/thread-2/Title"
+      }
+    },
+    "keep": {},
+    "answer": {
+      "environmentId": "environment-1",
+      "requestNamespace": "{{forgeSession}}",
+      "issuedAt": 1000,
+      "linkedEnvironments": false,
+      "workflows": false,
+      "origin": "http://127.0.0.1",
+      "forge": true,
+      "capabilities": [
+        "orchestration",
+        "worktree",
+        "pull-requests",
+        "issues",
+        "preview",
+        "team-member",
+        "server-instructions"
+      ],
+      "thread": {
+        "threadId": "thread-forge",
+        "providerSessionId": "{{forgeSession}}",
+        "providerInstanceId": "replay",
+        "subagent": false
+      }
+    }
+  },
+  {
+    "step": "caller.malformed.headers",
+    "tag": "mcpCaller",
+    "payload": {
+      "method": "POST",
+      "headers": {
+        "host": 1
+      }
+    },
+    "keep": {}
+  },
+  {
+    "step": "caller.malformed.method",
+    "tag": "mcpCaller",
+    "payload": {
+      "headers": {}
+    },
+    "keep": {}
+  },
+  {
+    "step": "refusal.none",
+    "headers": {},
+    "status": 401,
+    "answered": {
+      "cache-control": "no-store",
+      "content-type": "application/json",
+      "www-authenticate": "Bearer"
+    },
+    "body": "{\"error\":\"invalid_mcp_credential\",\"message\":\"A valid Ortres MCP credential is required.\"}"
+  },
+  {
+    "step": "refusal.empty",
+    "headers": {
+      "authorization": "Bearer"
+    },
+    "status": 401,
+    "answered": {
+      "cache-control": "no-store",
+      "content-type": "application/json",
+      "www-authenticate": "Bearer"
+    },
+    "body": "{\"error\":\"invalid_mcp_credential\",\"message\":\"A valid Ortres MCP credential is required.\"}"
+  },
+  {
+    "step": "refusal.basic",
+    "headers": {
+      "authorization": "Basic unknown"
+    },
+    "status": 401,
+    "answered": {
+      "cache-control": "no-store",
+      "content-type": "application/json",
+      "www-authenticate": "Bearer"
+    },
+    "body": "{\"error\":\"invalid_mcp_credential\",\"message\":\"A valid Ortres MCP credential is required.\"}"
+  },
+  {
+    "step": "refusal.unknown",
+    "headers": {
+      "authorization": "Bearer unknown"
+    },
+    "status": 401,
+    "answered": {
+      "cache-control": "no-store",
+      "content-type": "application/json",
+      "www-authenticate": "Bearer error=\"invalid_token\""
+    },
+    "body": "{\"error\":\"invalid_mcp_credential\",\"message\":\"A valid Ortres MCP credential is required.\"}"
+  },
+  {
+    "settings": {
+      "linkedEnvironmentsEnabled": true
+    }
+  },
+  {
+    "step": "switched.links",
+    "tag": "mcpCaller",
+    "payload": {
+      "method": "POST",
+      "headers": {
+        "authorization": "Bearer {{forge}}"
+      }
+    },
+    "keep": {},
+    "answer": {
+      "environmentId": "environment-1",
+      "requestNamespace": "{{forgeSession}}",
+      "issuedAt": 1000,
+      "linkedEnvironments": true,
+      "workflows": false,
+      "origin": "http://localhost",
+      "forge": true,
+      "capabilities": [
+        "orchestration",
+        "worktree",
+        "pull-requests",
+        "issues",
+        "preview",
+        "team-member",
+        "server-instructions"
+      ],
+      "thread": {
+        "threadId": "thread-forge",
+        "providerSessionId": "{{forgeSession}}",
+        "providerInstanceId": "replay",
+        "subagent": false
+      }
+    }
+  },
+  {
+    "settings": {
+      "linkedEnvironmentsEnabled": false,
+      "workflowsEnabled": true
+    }
+  },
+  {
+    "step": "switched.workflows",
+    "tag": "mcpCaller",
+    "payload": {
+      "method": "POST",
+      "headers": {
+        "authorization": "Bearer {{forge}}"
+      }
+    },
+    "keep": {},
+    "answer": {
+      "environmentId": "environment-1",
+      "requestNamespace": "{{forgeSession}}",
+      "issuedAt": 1000,
+      "linkedEnvironments": false,
+      "workflows": true,
+      "origin": "http://localhost",
+      "forge": true,
+      "capabilities": [
+        "orchestration",
+        "worktree",
+        "pull-requests",
+        "issues",
+        "preview",
+        "team-member",
+        "server-instructions"
+      ],
+      "thread": {
+        "threadId": "thread-forge",
+        "providerSessionId": "{{forgeSession}}",
+        "providerInstanceId": "replay",
+        "subagent": false
+      }
+    }
+  },
+  {
+    "settings": {
+      "inferenceServers": {
+        "local": {
+          "baseUrl": "http://127.0.0.1:1234/v1",
+          "apiKey": "saved-key",
+          "enabled": false
+        }
+      }
+    }
+  },
+  {
+    "step": "routes.disabled",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "resolveInference",
+      "token": "{{linkedGateway}}"
+    },
+    "keep": {},
+    "answer": {
+      "serverId": "local",
+      "routesToServer": true
+    }
+  },
+  {
+    "settings": {
+      "inferenceServers": {
+        "local": {
+          "baseUrl": "http://127.0.0.1:1234/v1",
+          "apiKey": "new-key",
+          "enabled": true
+        }
+      }
+    }
+  },
+  {
+    "step": "routes.key",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "resolveInference",
+      "token": "{{linkedGateway}}"
+    },
+    "keep": {},
+    "answer": {
+      "serverId": "local",
+      "routesToServer": false
+    }
+  },
+  {
+    "settings": {
+      "inferenceServers": {
+        "local": {
+          "baseUrl": "http://127.0.0.1:4321/v1",
+          "apiKey": "saved-key",
+          "enabled": true
+        }
+      }
+    }
+  },
+  {
+    "step": "routes.url",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "resolveInference",
+      "token": "{{linkedGateway}}"
+    },
+    "keep": {},
+    "answer": {
+      "serverId": "local",
+      "routesToServer": false
+    }
+  },
+  {
+    "settings": {
+      "inferenceServers": {
+        "local": {
+          "baseUrl": "http://127.0.0.1:1234/v1",
+          "apiKey": "saved-key",
+          "enabled": true,
+          "fallbackServerId": "off"
+        }
+      }
+    }
+  },
+  {
+    "step": "routes.fallback",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "resolveInference",
+      "token": "{{linkedGateway}}"
+    },
+    "keep": {},
+    "answer": {
+      "serverId": "local",
+      "routesToServer": false
+    }
+  },
+  {
+    "settings": {
+      "inferenceServers": {
+        "local": null
+      }
+    }
+  },
+  {
+    "step": "routes.removed",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "resolveInference",
+      "token": "{{linkedGateway}}"
+    },
+    "keep": {},
+    "answer": {
+      "serverId": "local",
+      "routesToServer": false
+    }
+  },
+  {
+    "settings": {
+      "inferenceServers": {
+        "local": {
+          "baseUrl": "http://127.0.0.1:1234/v1",
+          "apiKey": "saved-key",
+          "enabled": true
+        }
+      }
+    }
+  },
+  {
+    "step": "routes.back",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "resolveInference",
+      "token": "{{linkedGateway}}"
+    },
+    "keep": {},
+    "answer": {
+      "serverId": "local",
+      "routesToServer": true
+    }
+  },
+  {
+    "passes": 82800000
+  },
+  {
+    "step": "alive.used",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "resolve",
+      "token": "{{forge}}"
+    },
+    "keep": {},
+    "answer": {
+      "threadId": "thread-forge",
+      "providerInstanceId": "replay",
+      "subagent": false,
+      "capabilities": [
+        "orchestration",
+        "worktree",
+        "pull-requests",
+        "issues",
+        "preview",
+        "team-member",
+        "server-instructions"
+      ]
+    }
+  },
+  {
+    "step": "alive.touch",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "touch",
+      "threadId": "thread-plain"
+    },
+    "keep": {},
+    "answer": null
+  },
+  {
+    "passes": 3600000
+  },
+  {
+    "step": "alive.atTheEnd",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "resolve",
+      "token": "{{gone}}"
+    },
+    "keep": {},
+    "answer": {
+      "threadId": "thread-gone",
+      "providerInstanceId": "replay",
+      "subagent": false,
+      "capabilities": [
+        "orchestration",
+        "worktree",
+        "pull-requests",
+        "issues",
+        "device",
+        "background-wait"
+      ]
+    }
+  },
+  {
+    "step": "alive.after",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "resolve",
+      "token": "{{unread}}"
+    },
+    "keep": {},
+    "answer": {
+      "threadId": "thread-unread",
+      "providerInstanceId": "replay",
+      "subagent": false,
+      "capabilities": ["orchestration", "worktree", "pull-requests", "issues"]
+    }
+  },
+  {
+    "passes": 1
+  },
+  {
+    "step": "idle.expired",
+    "tag": "mcpCaller",
+    "payload": {
+      "method": "POST",
+      "headers": {
+        "authorization": "Bearer {{linked}}"
+      }
+    },
+    "keep": {},
+    "answer": null
+  },
+  {
+    "step": "idle.gateway",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "resolveInference",
+      "token": "{{linkedGateway}}"
+    },
+    "keep": {},
+    "answer": null
+  },
+  {
+    "step": "idle.used",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "resolve",
+      "token": "{{forge}}"
+    },
+    "keep": {},
+    "answer": {
+      "threadId": "thread-forge",
+      "providerInstanceId": "replay",
+      "subagent": false,
+      "capabilities": [
+        "orchestration",
+        "worktree",
+        "pull-requests",
+        "issues",
+        "preview",
+        "team-member",
+        "server-instructions"
+      ]
+    }
+  },
+  {
+    "step": "idle.touched",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "resolve",
+      "token": "{{plain}}"
+    },
+    "keep": {},
+    "answer": {
+      "threadId": "thread-plain",
+      "providerInstanceId": "replay",
+      "subagent": true,
+      "capabilities": ["orchestration", "worktree", "pull-requests", "issues"]
+    }
+  },
+  {
+    "step": "idle.touch",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "touch",
+      "threadId": "thread-linked"
+    },
+    "keep": {},
+    "answer": null
+  },
+  {
+    "step": "idle.back",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "resolve",
+      "token": "{{linked}}"
+    },
+    "keep": {},
+    "answer": {
+      "threadId": "thread-linked",
+      "providerInstanceId": "replay",
+      "subagent": false,
+      "capabilities": ["orchestration", "worktree", "pull-requests", "issues"]
+    }
+  },
+  {
+    "step": "idle.gateway.back",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "resolveInference",
+      "token": "{{linkedGateway}}"
+    },
+    "keep": {},
+    "answer": {
+      "serverId": "local",
+      "routesToServer": true
+    }
+  },
+  {
+    "step": "revoke.session",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "revokeProviderSession",
+      "providerSessionId": "{{linkedSession}}"
+    },
+    "keep": {},
+    "answer": null
+  },
+  {
+    "step": "revoked.session",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "resolve",
+      "token": "{{linked}}"
+    },
+    "keep": {},
+    "answer": null
+  },
+  {
+    "step": "revoked.gateway",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "resolveInference",
+      "token": "{{linkedGateway}}"
+    },
+    "keep": {},
+    "answer": null
+  },
+  {
+    "step": "revoked.touch",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "touch",
+      "threadId": "thread-linked"
+    },
+    "keep": {},
+    "answer": null
+  },
+  {
+    "step": "revoked.session.still",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "resolve",
+      "token": "{{linked}}"
+    },
+    "keep": {},
+    "answer": null
+  },
+  {
+    "step": "revoke.thread",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "revokeThread",
+      "threadId": "thread-forge"
+    },
+    "keep": {},
+    "answer": null
+  },
+  {
+    "step": "revoked.thread",
+    "tag": "mcpCaller",
+    "payload": {
+      "method": "POST",
+      "headers": {
+        "authorization": "Bearer {{forge}}"
+      }
+    },
+    "keep": {},
+    "answer": null
+  },
+  {
+    "step": "revoked.other",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "resolve",
+      "token": "{{plain}}"
+    },
+    "keep": {},
+    "answer": {
+      "threadId": "thread-plain",
+      "providerInstanceId": "replay",
+      "subagent": true,
+      "capabilities": ["orchestration", "worktree", "pull-requests", "issues"]
+    }
+  },
+  {
+    "step": "revoke.unknown",
+    "tag": "orchestrationCredentials",
+    "payload": {
+      "op": "revokeThread",
+      "threadId": "thread-unknown"
+    },
+    "keep": {},
+    "answer": null
+  }
+]

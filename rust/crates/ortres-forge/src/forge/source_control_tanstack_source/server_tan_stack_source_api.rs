@@ -10,7 +10,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use futures::TryStreamExt;
 use ortres_shared::js_text::{is_js_space, js_trim};
 use reqwest::{Method, Url};
 use serde::Serialize;
@@ -20,7 +19,9 @@ use super::server_tan_stack_source_credentials::{
     TanStackSourceCredentialUnavailableError, TanStackSourceCredentials,
 };
 use super::server_tan_stack_source_hosts::{TANSTACK_SOURCE_HOSTS, tan_stack_source_host};
-use crate::forge::source_control_github::server_git_hub_rest::{HttpClient, HttpRequest};
+use crate::forge::source_control_github::server_git_hub_rest::{
+    HttpClient, HttpRequest, read_limited_text,
+};
 
 const MAX_REDIRECTS: usize = 3;
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -220,13 +221,14 @@ impl TanStackSourceApi {
         }
     }
 
+    /// The answer, and whether its text was cut short.
     async fn send(
         &self,
         input: &TanStackSourceApiRequest,
         method: &Method,
         url: &str,
         token: &str,
-    ) -> Result<TanStackSourceApiResponse, String> {
+    ) -> Result<(TanStackSourceApiResponse, bool), String> {
         let mut headers = vec![
             ("authorization".to_string(), format!("Bearer {token}")),
             (
@@ -252,15 +254,13 @@ impl TanStackSourceApi {
         };
         let exchange = async {
             let response = (self.http_client)(request).await?;
-            let chunks: Vec<Vec<u8>> = response.body.try_collect().await?;
-            let bytes = chunks.concat();
-            let text = String::from_utf8_lossy(&bytes);
-            Ok::<_, String>(TanStackSourceApiResponse {
+            let (text, truncated) = read_limited_text(response.body).await?;
+            let answer = TanStackSourceApiResponse {
                 status: response.status,
                 headers: response.headers,
-                // `TextDecoder` drops a byte order mark.
-                text: text.strip_prefix('\u{feff}').unwrap_or(&text).to_string(),
-            })
+                text,
+            };
+            Ok::<_, String>((answer, truncated))
         };
         tokio::time::timeout(TIMEOUT, exchange)
             .await
@@ -319,7 +319,7 @@ impl TanStackSourceApi {
         let origin = format!("https://{host}");
         let token = credential.token.value();
         let mut url = format!("{origin}/api/v1{}", input.path);
-        let mut reply = self
+        let (mut reply, mut truncated) = self
             .send(&input, &method, &url, token)
             .await
             .map_err(unreachable)?;
@@ -329,13 +329,22 @@ impl TanStackSourceApi {
                 break;
             };
             url = next;
-            reply = self
+            (reply, truncated) = self
                 .send(&input, &method, &url, token)
                 .await
                 .map_err(unreachable)?;
         }
         let status = reply.status;
         if (200..300).contains(&status) {
+            if truncated {
+                return Err(fail(
+                    Some(status),
+                    TanStackSourceApiFailure::Failed,
+                    "TanStack Source sent a response too large to read.".to_string(),
+                    None,
+                    None,
+                ));
+            }
             return Ok(reply);
         }
         // The source may hold a newer token than the one that was refused.
@@ -450,6 +459,7 @@ mod tests {
 
     use super::testing::{credentials, source};
     use super::*;
+    use crate::forge::source_control_github::server_git_hub_rest::DEFAULT_MAX_RESPONSE_BYTES;
 
     fn input(host: &str, method: Method) -> TanStackSourceApiRequest {
         TanStackSourceApiRequest {
@@ -527,6 +537,29 @@ mod tests {
             bounded_problem_text(Some(&"x".repeat(MAX_PROBLEM_TEXT + 1))),
             Some(format!("{}…", "x".repeat(MAX_PROBLEM_TEXT)))
         );
+    }
+
+    #[tokio::test]
+    async fn refuses_an_answer_over_the_limit_and_says_so() {
+        let whole = "x".repeat(DEFAULT_MAX_RESPONSE_BYTES);
+        let over = || vec![whole.clone(), "x".to_string()];
+        let (client, _) = source(vec![
+            (200, Vec::new(), vec![whole.clone()]),
+            (200, Vec::new(), over()),
+            (404, Vec::new(), over()),
+        ]);
+        let api = TanStackSourceApi::make(client, credentials());
+        let read = async || api.request(input("source.tanstack.com", Method::GET)).await;
+        assert_eq!(read().await.unwrap().len(), whole.len());
+        let error = read().await.unwrap_err();
+        assert_eq!(
+            error.detail,
+            "TanStack Source sent a response too large to read."
+        );
+        assert_eq!(error.reason, TanStackSourceApiFailure::Failed);
+        // A refusal keeps its own reason, however long its page is.
+        let error = read().await.unwrap_err();
+        assert_eq!(error.reason, TanStackSourceApiFailure::NotFound);
     }
 
     #[test]

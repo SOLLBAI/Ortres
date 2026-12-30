@@ -1,6 +1,6 @@
 //! Requests for a project that lays its own folder out (`worktreeLayout` in its `t3.json`). Node
 //! holds `layoutLocks` and `neverLaidOut` for those in memory, so they stay with Node, and these
-//! are asked before anything is written.
+//! are asked before anything is written. Without Node nothing is left to it.
 
 use std::sync::Arc;
 
@@ -17,6 +17,9 @@ use crate::worktrees_directory::join;
 impl TaskFolderService {
     /// Whether the project has a layout, or a `t3.json` that Node may read otherwise.
     async fn may_have_layout(&self, project_root: &str) -> bool {
+        if ortres_fs::collation::alone() {
+            return false;
+        }
         let files = Arc::clone(&self.file_system);
         let path = join(project_root, T3_PROJECT_FILE_NAME);
         blocking(move || {

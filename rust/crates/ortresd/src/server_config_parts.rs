@@ -28,7 +28,7 @@ use crate::process_runner;
 pub const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(5);
 /// For the discovery that reports after the first config, which may take what it needs.
 pub const LATE_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(600);
-const IDENTITY_SECRET_NAME: &str = "e2ee-identity-seed-v1";
+pub const IDENTITY_SECRET_NAME: &str = "e2ee-identity-seed-v1";
 
 /// What Node's listen line says about the server.
 #[derive(Debug, Clone)]
@@ -36,6 +36,7 @@ pub struct ServerInputs {
     pub host: Option<String>,
     pub port: u16,
     pub private_network_only: bool,
+    pub mtls: bool,
     pub state_dir: String,
     pub secrets_dir: String,
     pub db_path: String,
@@ -76,6 +77,9 @@ fn environment_inputs(
         db_path: inputs.db_path.clone(),
         desktop_app_update,
         desktop_host_control_fd: desktop_app_update.then_some(0),
+        // Node does not say these, and always has both.
+        server_browser: facts["serverBrowser"].as_bool().unwrap_or(true),
+        speech_engine: facts["speechEngine"].as_bool().unwrap_or(true),
     };
     let linux_libc = match host_process::linux_libc() {
         LinuxLibc::Musl => "musl",
@@ -190,8 +194,7 @@ async fn make_here(inputs: ServerInputs) -> Option<ServerParts> {
             tailscale_serve_enabled: inputs.facts["tailscaleServeEnabled"].as_bool()?,
             tailscale_serve_port: u16::try_from(inputs.facts["tailscaleServePort"].as_u64()?)
                 .ok()?,
-            // ortresd does not run with local mTLS.
-            mtls_enabled: Some(false),
+            mtls_enabled: Some(inputs.mtls),
             tls_cert_path: None,
             tls_key_path: None,
             tls_ca_path: None,
@@ -239,14 +242,15 @@ impl ServerParts {
     }
 
     /// `None` when the seed is missing or unreadable. It is only read.
-    pub async fn identity(self: &Arc<Self>) -> Option<(String, String)> {
+    pub async fn identity_seed(self: &Arc<Self>) -> Option<Vec<u8>> {
         let parts = Arc::clone(self);
-        tokio::task::spawn_blocking(move || {
-            let seed = parts.secrets.get(IDENTITY_SECRET_NAME).ok()??;
-            identity_descriptor(&seed)
-        })
-        .await
-        .ok()?
+        tokio::task::spawn_blocking(move || parts.secrets.get(IDENTITY_SECRET_NAME).ok()?)
+            .await
+            .ok()?
+    }
+
+    pub async fn identity(self: &Arc<Self>) -> Option<(String, String)> {
+        identity_descriptor(&self.identity_seed().await?)
     }
 
     pub fn set_interfaces(&self, interfaces: NetworkInterfacesMap) {

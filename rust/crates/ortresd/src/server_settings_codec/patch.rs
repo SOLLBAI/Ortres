@@ -4,12 +4,16 @@
 
 use super::*;
 
-/// The settings a client cannot patch.
-const NOT_IN_PATCH: [&str; 8] = [
+/// The settings no patch holds.
+const NOT_IN_PATCH: [&str; 4] = [
     "modelUsage",
     "previousWorktreesDirectories",
     "projectSettingsFolded",
     "usageModelFilter",
+];
+
+/// The settings only the server itself patches.
+const NOT_IN_CLIENT_PATCH: [&str; 4] = [
     "defaultTheme",
     "defaultThemeSetAt",
     "defaultAppearance",
@@ -164,14 +168,17 @@ fn changes() -> Vec<Field> {
     ]
 }
 
-static PATCH: LazyLock<Schema> = LazyLock::new(|| {
+fn patch_without(left_out: &[&str]) -> Schema {
     let settings = server_settings()
         .fields
         .into_iter()
-        .filter(|field| !NOT_IN_PATCH.contains(&field.name))
+        .filter(|field| !NOT_IN_PATCH.contains(&field.name) && !left_out.contains(&field.name))
         .map(|field| optional(field.name, patch_field(field.name, field.schema)));
     object(changes().into_iter().chain(settings).collect())
-});
+}
+
+static PATCH: LazyLock<Schema> = LazyLock::new(|| patch_without(&NOT_IN_CLIENT_PATCH));
+static SERVER_PATCH: LazyLock<Schema> = LazyLock::new(|| patch_without(&[]));
 
 static INSTANCE_MUTATION: LazyLock<Schema> = LazyLock::new(|| {
     Schema::Union(vec![
@@ -187,8 +194,17 @@ static INSTANCE_MUTATION: LazyLock<Schema> = LazyLock::new(|| {
     ])
 });
 
+/// `Schema.decode(ServerSettingsPatch)`, which drops the keys it does not know.
+pub fn decode_server_patch(encoded: &Value) -> Option<Map<String, Value>> {
+    match SERVER_PATCH.decode(encoded)? {
+        Value::Object(patch) => Some(patch),
+        _ => None,
+    }
+}
+
 /// `Schema.decode(ClientServerSettingsPatch)`, and `None` too for a patch that holds a key this
-/// build does not know: Node may know it, and would save it.
+/// build does not know: Node may know it, and would save it. Without Node such a key is dropped,
+/// as Node drops one that it does not know.
 pub fn decode_client_patch(encoded: &Value) -> Option<Map<String, Value>> {
     match decode_whole(&PATCH, encoded)? {
         Value::Object(patch) => Some(patch),
@@ -208,6 +224,9 @@ pub fn patch_fields() -> impl Iterator<Item = &'static str> {
 
 fn decode_whole(schema: &Schema, encoded: &Value) -> Option<Value> {
     let decoded = schema.decode(encoded)?;
+    if ortres_fs::collation::alone() {
+        return Some(decoded);
+    }
     keeps_every_key(encoded, &schema.encode(&decoded)?).then_some(decoded)
 }
 

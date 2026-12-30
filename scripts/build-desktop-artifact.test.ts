@@ -1,9 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off - Tests use Node's glob matcher to verify electron-builder exclusions.
-import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { createPackageWithOptions, extractFile } from "@electron/asar";
+
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
@@ -25,24 +24,18 @@ import {
   buildDesktopBundles,
   copyDesktopBuildArtifacts,
   DesktopBuildManifestRestoreError,
-  BundleNotSelfContainedError,
   BuildCommandFailedError,
-  parseWslRuntimeArchiveMembers,
   readWorkspaceConfig,
   createBuildConfig,
   DESKTOP_FILE_EXCLUSIONS,
   MAC_SIGNED_RESOURCE_BINARIES,
-  ORTRESD_POLICY_FILE,
-  ORTRESD_VERSION_FILE,
   PackagedOrtresdInvalidError,
-  resolveOrtresdPolicy,
   verifyWindowsResourceSignatures,
   WINDOWS_SIGNED_RESOURCE_EXECUTABLES,
   windowsConfigSignsExtraResource,
   WindowsSignatureVerificationError,
   ortresdAttachVersion,
   ortresdExecutableName,
-  OrtresdVersionUnresolvedError,
   parseCargoPackageVersion,
   stageOrtresd,
   InvalidMacPasskeyRpDomainError,
@@ -50,17 +43,12 @@ import {
   UnsupportedDesktopBuildArchitectureError,
   MacPasskeySigningConfigurationResolutionError,
   MissingMacPasskeyProvisioningProfileError,
-  packWindowsServerAsar,
   preflightWindowsDesktopBuild,
   renderMacPasskeyEntitlements,
   resolveMacFileExclusions,
   resolveMacWebAuthnEntitlements,
   resolveMacPasskeySigningConfiguration,
-  resolveMergedStageDependencies,
   resolveBuildOptions,
-  stageWslRuntimeArchive,
-  ancestorNodeModulesPaths,
-  copyDirectoryPreservingSymlinks,
   LinuxBrowserSecretHostError,
   LinuxPackagedAppMissingError,
   MacPackagedAppMissingError,
@@ -68,19 +56,8 @@ import {
   validateLinuxPackagedPayload,
   validateMacPackagedPayload,
   validateWindowsPackagedPayload,
-  verifyPackagedBundleIsSelfContained,
-  WindowsPrimaryNativeProbeError,
   WindowsDesktopBuildPrerequisitesMissingError,
   WindowsPackagedPayloadValidationError,
-  stageCursorSdkPlatformPackages,
-  WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT,
-  WINDOWS_SERVER_ASAR_IGNORE_GLOBS,
-  WINDOWS_SERVER_ASAR_RESOURCE,
-  WSL_RUNTIME_ARCHIVE_EXTRA_RESOURCE,
-  WSL_RUNTIME_ARCHIVE_HASH_EXTRA_RESOURCE,
-  WSL_RUNTIME_ARCHIVE_HASH_NAME,
-  WSL_RUNTIME_ARCHIVE_NAME,
-  wslRuntimeArchiveStem,
 } from "./build-desktop-artifact.ts";
 import {
   ReleasePackageManifestError,
@@ -93,42 +70,6 @@ const encodeModuleUrl = Schema.encodeEffect(Schema.fromJsonString(Schema.String)
 const decodePackageVersion = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ version: Schema.String })),
 );
-
-// Keeps pnpm from auto-installing TypeScript, a types-only peer, into the app.
-
-const makeLinuxCliArchiveFixture = Effect.fn("test.makeLinuxCliArchiveFixture")(function* (input: {
-  readonly root: string;
-  readonly stem: string;
-  readonly extraMembers?: ReadonlyArray<string>;
-  readonly omitMembers?: ReadonlyArray<string>;
-}) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const contentRoot = path.join(input.root, "content");
-  const members = [
-    `${input.stem}/t3`,
-    `${input.stem}/client/index.html`,
-    `${input.stem}/node_modules/node-pty/package.json`,
-    `${input.stem}/node_modules/node-pty/build/Release/pty.node`,
-    ...(input.extraMembers ?? []),
-  ].filter((member) => !(input.omitMembers ?? []).includes(member));
-  for (const member of members) {
-    const memberPath = path.join(contentRoot, member);
-    yield* fs.makeDirectory(path.dirname(memberPath), { recursive: true });
-    yield* fs.writeFileString(memberPath, member);
-  }
-  const archivePath = path.join(input.root, `${input.stem}.tar.gz`);
-  const tar = yield* spawner.spawn(
-    ChildProcess.make("tar", ["-czf", archivePath, "-C", contentRoot, "."], {
-      stdin: "ignore",
-      stdout: "ignore",
-      stderr: "pipe",
-    }),
-  );
-  assert.equal(Number(yield* tar.exitCode), 0);
-  return archivePath;
-});
 
 function mockProcess(exitCode: number, stdout = "") {
   const encodedStdout = new TextEncoder().encode(stdout);
@@ -147,136 +88,52 @@ function mockProcess(exitCode: number, stdout = "") {
   });
 }
 
-const WINDOWS_PAYLOAD_FIXTURE_VERSION = "1.2.3";
-
-const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(function* (input: {
-  readonly copyUnpackedNatives: boolean;
-  readonly serverEntrySource?: string;
-  readonly wslRuntime?: "valid" | "loose-server-tree" | "missing-pty" | "bad-digest";
-  readonly targetArch?: "x64" | "arm64";
-  readonly ptyPrebuildArch?: "x64" | "arm64";
-}) {
+const writePackagedOrtresd = Effect.fn("test.writePackagedOrtresd")(function* (
+  resourcesDir: string,
+  executableName: string,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const tempDir = yield* fs.makeTempDirectoryScoped({
-    prefix: "t3-windows-payload-test-",
-  });
-  const sourceDir = path.join(tempDir, "server-source");
-  const serverEntryPath = path.join(sourceDir, "apps/server/dist/bin.mjs");
-  const nativePath = path.join(sourceDir, "node_modules/native/addon.node");
-  yield* fs.makeDirectory(path.dirname(serverEntryPath), { recursive: true });
-  yield* fs.makeDirectory(path.dirname(nativePath), { recursive: true });
-  yield* fs.writeFileString(serverEntryPath, input.serverEntrySource ?? "console.log('server');\n");
-  yield* fs.writeFileString(nativePath, "MZ native-binary");
+  const directory = path.join(resourcesDir, "ortresd");
+  yield* fs.makeDirectory(path.join(directory, "web/assets"), { recursive: true });
+  yield* fs.writeFileString(path.join(directory, executableName), "ortresd");
+  yield* fs.chmod(path.join(directory, executableName), 0o755);
+  yield* fs.writeFileString(path.join(directory, "web/index.html"), "<html></html>");
+  yield* fs.writeFileString(path.join(directory, "web/assets/index.js"), "");
+  yield* fs.writeFileString(path.join(directory, "ortres-js-helper.mjs"), "");
+  yield* fs.makeDirectory(path.join(directory, "node_modules/@cursor/sdk"), { recursive: true });
+  yield* fs.writeFileString(path.join(directory, "node_modules/@cursor/sdk/package.json"), "{}");
+});
 
-  const generatedAsarPath = path.join(tempDir, WINDOWS_SERVER_ASAR_RESOURCE);
-  yield* packWindowsServerAsar({ sourceDir, asarPath: generatedAsarPath, arch: "x64" });
-
-  const stageDistDir = path.join(tempDir, "dist");
+const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const stageDistDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-windows-payload-test-" });
   const packagedAppDir = path.join(stageDistDir, "win-unpacked");
   const resourcesDir = path.join(packagedAppDir, "resources");
   yield* fs.makeDirectory(path.join(resourcesDir, "resource-monitor"), { recursive: true });
-  yield* fs.copyFile(generatedAsarPath, path.join(resourcesDir, WINDOWS_SERVER_ASAR_RESOURCE));
-  if (input.copyUnpackedNatives) {
-    yield* fs.copy(
-      `${generatedAsarPath}.unpacked`,
-      path.join(resourcesDir, `${WINDOWS_SERVER_ASAR_RESOURCE}.unpacked`),
-    );
-  }
   yield* fs.writeFileString(
     path.join(resourcesDir, "resource-monitor/t3-resource-monitor.exe"),
     "monitor",
   );
-  yield* fs.makeDirectory(path.join(resourcesDir, "ortresd"), { recursive: true });
-  yield* fs.writeFileString(path.join(resourcesDir, "ortresd/ortresd.exe"), "ortresd");
-  yield* fs.writeFileString(
-    path.join(resourcesDir, "ortresd", ORTRESD_VERSION_FILE),
-    '{"version":"0.1.0"}\n',
-  );
-  yield* fs.writeFileString(
-    path.join(resourcesDir, "ortresd", ORTRESD_POLICY_FILE),
-    '{"defaultOn":false,"forceOff":false}\n',
-  );
-  const appExecutableName = "t3code.exe";
-  yield* fs.writeFileString(path.join(packagedAppDir, appExecutableName), "electron");
-  yield* fs.writeFileString(path.join(packagedAppDir, "chrome_crashpad_handler.exe"), "crashpad");
-
-  if (input.wslRuntime !== undefined) {
-    const stem = wslRuntimeArchiveStem(WINDOWS_PAYLOAD_FIXTURE_VERSION, input.targetArch ?? "x64");
-    const sourceArchivePath =
-      input.wslRuntime === "loose-server-tree"
-        ? yield* makeLinuxCliArchiveFixture({
-            root: path.join(tempDir, "wsl-runtime"),
-            stem: "apps",
-            omitMembers: ["apps/t3", "apps/client/index.html"],
-            extraMembers: ["apps/server/dist/bin.mjs", "node_modules/node-pty/package.json"],
-          })
-        : yield* makeLinuxCliArchiveFixture({
-            root: path.join(tempDir, "wsl-runtime"),
-            stem,
-            ...(input.wslRuntime === "missing-pty" || input.ptyPrebuildArch !== undefined
-              ? { omitMembers: [`${stem}/node_modules/node-pty/build/Release/pty.node`] }
-              : {}),
-            ...(input.ptyPrebuildArch !== undefined
-              ? {
-                  extraMembers: [
-                    `${stem}/node_modules/node-pty/prebuilds/linux-${input.ptyPrebuildArch}/pty.node`,
-                  ],
-                }
-              : {}),
-          });
-    const archivePath = path.join(resourcesDir, WSL_RUNTIME_ARCHIVE_NAME);
-    const hashPath = path.join(resourcesDir, WSL_RUNTIME_ARCHIVE_HASH_NAME);
-    yield* stageWslRuntimeArchive({ sourceArchivePath, archivePath, hashPath });
-    if (input.wslRuntime === "bad-digest") {
-      yield* fs.writeFileString(hashPath, `${"0".repeat(64)}\n`);
-    }
-  }
-
-  return {
-    stageDistDir,
-    packagedAppDir,
-    sourceDir,
-    generatedAsarPath,
-    appExecutableName,
-  } as const;
+  yield* writePackagedOrtresd(resourcesDir, "ortresd.exe");
+  yield* fs.writeFileString(path.join(packagedAppDir, "t3code.exe"), "electron");
+  return { stageDistDir, resourcesDir } as const;
 });
 
 const makePackagedAppFixture = Effect.fn("test.makePackagedAppFixture")(function* (input: {
-  readonly serverEntrySource?: string;
   readonly resourcesPath?: string;
   readonly ortresd?: false;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-mac-payload-test-" });
-  const sourceDir = path.join(tempDir, "app-source");
-  const serverEntryPath = path.join(sourceDir, "apps/server/dist/bin.mjs");
-  yield* fs.makeDirectory(path.dirname(serverEntryPath), { recursive: true });
-  yield* fs.writeFileString(serverEntryPath, input.serverEntrySource ?? "console.log('server');\n");
-
-  const stageDistDir = path.join(tempDir, "dist");
+  const stageDistDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-packaged-app-test-" });
   const resourcesDir = path.join(
     stageDistDir,
     input.resourcesPath ?? "mac-arm64/Ortres.app/Contents/Resources",
   );
   yield* fs.makeDirectory(resourcesDir, { recursive: true });
-  yield* Effect.promise(() =>
-    createPackageWithOptions(sourceDir, path.join(resourcesDir, "app.asar"), {}),
-  );
-  if (input.ortresd !== false) {
-    yield* fs.makeDirectory(path.join(resourcesDir, "ortresd"), { recursive: true });
-    yield* fs.writeFileString(path.join(resourcesDir, "ortresd/ortresd"), "ortresd");
-    yield* fs.chmod(path.join(resourcesDir, "ortresd/ortresd"), 0o755);
-    yield* fs.writeFileString(
-      path.join(resourcesDir, "ortresd", ORTRESD_VERSION_FILE),
-      '{"version":"0.1.0"}\n',
-    );
-    yield* fs.writeFileString(
-      path.join(resourcesDir, "ortresd", ORTRESD_POLICY_FILE),
-      '{"defaultOn":false,"forceOff":false}\n',
-    );
-  }
+  if (input.ortresd !== false) yield* writePackagedOrtresd(resourcesDir, "ortresd");
   return { stageDistDir, resourcesDir } as const;
 });
 
@@ -724,105 +581,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }),
   );
 
-  it("stages only the externals of both bundles in merged packages", () => {
-    assert.deepStrictEqual(
-      resolveMergedStageDependencies({
-        platform: "mac",
-        serverDependencies: {
-          "@cursor/sdk": "1.0.22",
-          "@anthropic-ai/claude-agent-sdk": "^0.3.170",
-          "@ff-labs/fff-node": "0.9.4",
-          "@opencode-ai/sdk": "^1.3.15",
-          "@pierre/diffs": "1.3.0",
-          "node-pty": "1.1.0",
-        },
-        desktopDependencies: {
-          "@napi-rs/keyring": "1.3.0",
-          "playwright-core": "1.60.0",
-        },
-        arch: "arm64",
-        fffNodeVersion: "0.9.4",
-      }),
-      {
-        "@cursor/sdk": "1.0.22",
-        "@ff-labs/fff-node": "0.9.4",
-        "node-pty": "1.1.0",
-        "@napi-rs/keyring": "1.3.0",
-        "playwright-core": "1.60.0",
-        "@ff-labs/fff-bin-darwin-arm64": "0.9.4",
-      },
-    );
-
-    assert.deepStrictEqual(
-      resolveMergedStageDependencies({
-        platform: "linux",
-        serverDependencies: { "@ff-labs/fff-node": "0.9.4", "node-pty": "1.1.0", effect: "4.0.0" },
-        desktopDependencies: { "@crowecawcaw/xa11y": "0.13.0" },
-        arch: "x64",
-        fffNodeVersion: "0.9.4",
-      }),
-      {
-        "@ff-labs/fff-node": "0.9.4",
-        "node-pty": "1.1.0",
-        "@crowecawcaw/xa11y": "0.13.0",
-        "@ff-labs/fff-bin-linux-x64-gnu": "0.9.4",
-        "@ff-labs/fff-bin-linux-x64-musl": "0.9.4",
-      },
-    );
-  });
-
-  it.effect("ships Cursor platform assets outside asar for spawning and native loading", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cursor-helpers-" });
-        const nodeModules = path.join(root, "node_modules");
-        const destination = path.join(root, "resources/node_modules/@cursor");
-        const cursorDirectory = symlinksSupported
-          ? path.join(root, "store/@cursor")
-          : path.join(nodeModules, "@cursor");
-        yield* fs.makeDirectory(path.join(cursorDirectory, "sdk"), { recursive: true });
-        if (symlinksSupported) {
-          yield* fs.makeDirectory(path.join(nodeModules, "@cursor"), { recursive: true });
-          yield* fs.symlink(
-            path.join(cursorDirectory, "sdk"),
-            path.join(nodeModules, "@cursor/sdk"),
-          );
-        }
-        const helpers = [
-          "sdk-darwin-arm64/bin/rg",
-          "sdk-darwin-arm64/bin/cursorsandbox",
-          "sdk-darwin-arm64/vendor/tree-sitter/index.js",
-          "sdk-darwin-arm64/vendor/tree-sitter/binding.node",
-          "sdk-darwin-arm64/vendor/tree-sitter-bash/binding.node",
-          "sdk-darwin-arm64/package.json",
-          "sdk-win32-x64/bin/rg.exe",
-        ];
-        for (const helper of helpers) {
-          const source = path.join(cursorDirectory, helper);
-          yield* fs.makeDirectory(path.dirname(source), { recursive: true });
-          yield* fs.writeFileString(source, "fixture helper", { mode: 0o755 });
-        }
-        yield* stageCursorSdkPlatformPackages(nodeModules, destination);
-        for (const helper of helpers) {
-          assert.equal(yield* fs.readFileString(path.join(destination, helper)), "fixture helper");
-          const packagedPath = `node_modules/@cursor/${helper}`;
-          assert.isTrue(
-            DESKTOP_FILE_EXCLUSIONS.some((glob) =>
-              NodePath.matchesGlob(packagedPath, glob.slice(1)),
-            ),
-          );
-          assert.isTrue(
-            WINDOWS_SERVER_ASAR_IGNORE_GLOBS.some((glob) =>
-              NodePath.matchesGlob(packagedPath, glob),
-            ),
-          );
-        }
-      }),
-    ),
-  );
-
   it("drops the other architecture's Darwin prebuilds from single-architecture Mac builds", () => {
     const excludes = (arch: "arm64" | "x64" | "universal", file: string) =>
       resolveMacFileExclusions(arch).some((glob) => NodePath.matchesGlob(file, glob.slice(1)));
@@ -847,69 +605,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }
   });
 
-  it.effect("unpacks target Windows natives while excluding the other architecture", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const tempDir = yield* fs.makeTempDirectoryScoped({
-          prefix: "t3-windows-architecture-test-",
-        });
-        const sourceDir = path.join(tempDir, "server");
-        const nativeFiles = [
-          "node_modules/node-pty/prebuilds/win32-x64/conpty/OpenConsole.exe",
-          "node_modules/node-pty/prebuilds/win32-arm64/conpty/OpenConsole.exe",
-          "node_modules/node-pty/third_party/conpty/1.0.0/win10-x64/OpenConsole.exe",
-          "node_modules/node-pty/third_party/conpty/1.0.0/win10-arm64/OpenConsole.exe",
-          "node_modules/node-pty/prebuilds/win32-x64/pty.node",
-          "node_modules/node-pty/prebuilds/linux-x64/pty.node",
-        ];
-
-        for (const nativeFile of nativeFiles) {
-          const nativePath = path.join(sourceDir, nativeFile);
-          yield* fs.makeDirectory(path.dirname(nativePath), { recursive: true });
-          yield* fs.writeFileString(nativePath, nativeFile.includes("linux") ? "\x7fELF" : "MZ");
-        }
-
-        const asarPath = path.join(tempDir, "server.asar");
-        yield* packWindowsServerAsar({ sourceDir, asarPath, arch: "x64" });
-        const unpackedRoot = `${asarPath}.unpacked`;
-
-        assert.isTrue(
-          yield* fs.exists(
-            path.join(
-              unpackedRoot,
-              "node_modules/node-pty/prebuilds/win32-x64/conpty/OpenConsole.exe",
-            ),
-          ),
-        );
-        assert.isTrue(
-          yield* fs.exists(
-            path.join(unpackedRoot, "node_modules/node-pty/prebuilds/win32-x64/pty.node"),
-          ),
-        );
-        assert.isFalse(
-          yield* fs.exists(path.join(unpackedRoot, "node_modules/node-pty/prebuilds/linux-x64")),
-        );
-        assert.equal(
-          extractFile(
-            asarPath,
-            path.join("node_modules", "node-pty", "prebuilds", "linux-x64", "pty.node"),
-          ).toString(),
-          "\x7fELF",
-        );
-        assert.isFalse(
-          yield* fs.exists(path.join(unpackedRoot, "node_modules/node-pty/prebuilds/win32-arm64")),
-        );
-        assert.isFalse(
-          yield* fs.exists(
-            path.join(unpackedRoot, "node_modules/node-pty/third_party/conpty/1.0.0/win10-arm64"),
-          ),
-        );
-      }),
-    ),
-  );
-
   it.effect("reports missing Windows toolchain capabilities before building", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -929,10 +624,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
             return Effect.succeed(mockProcess(fails ? 1 : 0));
           }),
         );
-        const error = yield* preflightWindowsDesktopBuild({
-          arch: "x64",
-          bundlesWslRuntime: true,
-        }).pipe(
+        const error = yield* preflightWindowsDesktopBuild("x64").pipe(
           Effect.provide(
             Layer.merge(
               spawner,
@@ -970,10 +662,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           }),
         );
 
-        yield* preflightWindowsDesktopBuild({
-          arch: "x64",
-          bundlesWslRuntime: true,
-        }).pipe(
+        yield* preflightWindowsDesktopBuild("x64").pipe(
           Effect.provide(
             Layer.merge(
               spawner,
@@ -1018,10 +707,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
             return Effect.succeed(mockProcess(0));
           }),
         );
-        const error = yield* preflightWindowsDesktopBuild({
-          arch: "x64",
-          bundlesWslRuntime: false,
-        }).pipe(
+        const error = yield* preflightWindowsDesktopBuild("x64").pipe(
           Effect.provide(
             Layer.merge(
               spawner,
@@ -1041,240 +727,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
-  // The fixture's t3code.exe is a text placeholder, not an executable. These
-  // cases reach the native-load probe, so pin only that host-platform check to
-  // Linux. Host-native paths and the real Windows tar/archive checks still run.
-  it.effect("validates every ASAR-unpacked native in the packaged Windows payload", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
-        const result = yield* validateWindowsPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-          appExecutableName: fixture.appExecutableName,
-          targetArch: "x64",
-          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
-        });
-
-        const secondAsarPath = path.join(path.dirname(fixture.generatedAsarPath), "second.asar");
-        yield* packWindowsServerAsar({
-          sourceDir: fixture.sourceDir,
-          asarPath: secondAsarPath,
-          arch: "x64",
-        });
-        const [firstAsar, secondAsar] = yield* Effect.all([
-          fs.readFile(fixture.generatedAsarPath),
-          fs.readFile(secondAsarPath),
-        ]);
-
-        assert.equal(result.packagedAppDir, fixture.packagedAppDir);
-        assert.deepStrictEqual(result.unpackedFiles, ["node_modules/native/addon.node"]);
-        assert.isBelow(result.fileCount, WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT);
-        assert.deepStrictEqual(secondAsar, firstAsar);
-      }),
-    ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
-  );
-
-  it.effect.each(["x64", "arm64"] as const)(
-    "accepts an embedded archive with the Linux %s node-pty prebuild",
-    (targetArch) =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const fixture = yield* makeWindowsPayloadFixture({
-            copyUnpackedNatives: true,
-            wslRuntime: "valid",
-            targetArch,
-            ptyPrebuildArch: targetArch,
-          });
-          const result = yield* validateWindowsPackagedPayload({
-            stageDistDir: fixture.stageDistDir,
-            appExecutableName: fixture.appExecutableName,
-            targetArch,
-            appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
-            expectWslRuntime: true,
-          });
-
-          assert.equal(result.packagedAppDir, fixture.packagedAppDir);
-        }),
-      ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
-  );
-
-  it.effect.each(["x64", "arm64"] as const)(
-    "rejects a node-pty prebuild for the wrong architecture in a Linux %s archive",
-    (targetArch) =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const fixture = yield* makeWindowsPayloadFixture({
-            copyUnpackedNatives: true,
-            wslRuntime: "valid",
-            targetArch,
-            ptyPrebuildArch: targetArch === "x64" ? "arm64" : "x64",
-          });
-          const error = yield* validateWindowsPackagedPayload({
-            stageDistDir: fixture.stageDistDir,
-            appExecutableName: fixture.appExecutableName,
-            targetArch,
-            appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
-            expectWslRuntime: true,
-          }).pipe(Effect.flip);
-
-          assert.instanceOf(error, WindowsPackagedPayloadValidationError);
-          assert.equal(error.reason, "wsl-runtime-invalid");
-        }),
-      ),
-  );
-
-  it.effect("rejects an embedded archive built for a different release version", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fixture = yield* makeWindowsPayloadFixture({
-          copyUnpackedNatives: true,
-          wslRuntime: "valid",
-        });
-        const error = yield* validateWindowsPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-          appExecutableName: fixture.appExecutableName,
-          targetArch: "x64",
-          appVersion: "9.9.9",
-          expectWslRuntime: true,
-        }).pipe(Effect.flip);
-
-        assert.instanceOf(error, WindowsPackagedPayloadValidationError);
-        assert.equal(error.reason, "wsl-runtime-invalid");
-      }),
-    ),
-  );
-
-  it.effect("rejects a Windows package missing its expected WSL runtime", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
-        const error = yield* validateWindowsPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-          appExecutableName: fixture.appExecutableName,
-          targetArch: "x64",
-          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
-          expectWslRuntime: true,
-        }).pipe(Effect.flip);
-
-        assert.instanceOf(error, WindowsPackagedPayloadValidationError);
-        assert.equal(error.reason, "wsl-runtime-missing");
-      }),
-    ),
-  );
-
-  it.effect("rejects an embedded archive without the Linux node-pty binary", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fixture = yield* makeWindowsPayloadFixture({
-          copyUnpackedNatives: true,
-          wslRuntime: "missing-pty",
-        });
-        const error = yield* validateWindowsPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-          appExecutableName: fixture.appExecutableName,
-          targetArch: "x64",
-          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
-          expectWslRuntime: true,
-        }).pipe(Effect.flip);
-
-        assert.instanceOf(error, WindowsPackagedPayloadValidationError);
-        assert.equal(error.reason, "wsl-runtime-invalid");
-        assert.deepStrictEqual(error.missingFiles, [
-          `${wslRuntimeArchiveStem(WINDOWS_PAYLOAD_FIXTURE_VERSION, "x64")}/node_modules/node-pty/build/Release/pty.node`,
-          `${wslRuntimeArchiveStem(WINDOWS_PAYLOAD_FIXTURE_VERSION, "x64")}/node_modules/node-pty/prebuilds/linux-x64/pty.node`,
-        ]);
-      }),
-    ),
-  );
-
-  it.effect("rejects an emitted WSL archive whose sidecar digest does not match", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fixture = yield* makeWindowsPayloadFixture({
-          copyUnpackedNatives: true,
-          wslRuntime: "bad-digest",
-        });
-        const error = yield* validateWindowsPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-          appExecutableName: fixture.appExecutableName,
-          targetArch: "x64",
-          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
-          expectWslRuntime: true,
-        }).pipe(Effect.flip);
-
-        assert.instanceOf(error, WindowsPackagedPayloadValidationError);
-        assert.equal(error.reason, "wsl-runtime-invalid");
-      }),
-    ),
-  );
-
-  it.effect("probes fff through the packaged Windows primary instead of helper executables", () => {
-    const commands: Array<{
-      readonly command: string;
-      readonly args: ReadonlyArray<string>;
-      readonly options: {
-        readonly cwd?: string;
-        readonly env?: Readonly<Record<string, string | undefined>>;
-      };
-    }> = [];
-    const spawnerLayer = Layer.succeed(
-      ChildProcessSpawner.ChildProcessSpawner,
-      ChildProcessSpawner.make((command) => {
-        commands.push(command as unknown as (typeof commands)[number]);
-        return Effect.succeed(mockProcess(0));
-      }),
-    );
-
-    return Effect.scoped(
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
-        yield* validateWindowsPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-          appExecutableName: fixture.appExecutableName,
-          targetArch: "x64",
-          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
-        });
-
-        const primaryProbe = commands.find(
-          (command) => command.options.env?.ELECTRON_RUN_AS_NODE === "1",
-        );
-        if (primaryProbe === undefined) return assert.fail("Windows primary probe was not spawned");
-
-        assert.equal(
-          primaryProbe.command,
-          path.join(fixture.packagedAppDir, fixture.appExecutableName),
-        );
-        assert.deepStrictEqual(primaryProbe.args.slice(0, 3), [
-          "--no-global-search-paths",
-          "--input-type=module",
-          "--eval",
-        ]);
-        assert.include(primaryProbe.args[3], "FileFinder.create");
-        assert.equal(
-          primaryProbe.args[4],
-          path.join(
-            fixture.packagedAppDir,
-            "resources/server.asar/node_modules/@ff-labs/fff-node/dist/index.js",
-          ),
-        );
-        assert.equal(primaryProbe.options.cwd, fixture.packagedAppDir);
-        assert.equal(primaryProbe.options.env?.NODE_PATH, "");
-      }),
-    ).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          spawnerLayer,
-          Layer.succeed(HostProcess.Platform, "win32"),
-          Layer.succeed(HostProcess.Architecture, "x64"),
-        ),
-      ),
-    );
-  });
-
-  it.effect("ships ortresd and its version file as an extra resource outside app.asar", () =>
+  it.effect("ships ortresd and the web app as an extra resource outside app.asar", () =>
     Effect.gen(function* () {
       for (const [platform, target] of [
         ["win", "nsis"],
@@ -1299,6 +752,14 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           { from: "apps/desktop/prod-resources/ortresd", to: "ortresd" },
           platform,
         );
+        assert.deepInclude(
+          extraResources,
+          {
+            from: "apps/desktop/prod-resources/ortresd/node_modules",
+            to: "ortresd/node_modules",
+          },
+          platform,
+        );
       }
 
       // extraResources never enter app.asar; the exclusions keep the copy that
@@ -1307,7 +768,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       const appFiles = [
         "apps/desktop/prod-resources/ortresd",
         "apps/desktop/prod-resources/ortresd/ortresd.exe",
-        `apps/desktop/prod-resources/ortresd/${ORTRESD_VERSION_FILE}`,
+        "apps/desktop/prod-resources/ortresd/web/index.html",
       ];
       for (const file of appFiles) {
         const excluded = DESKTOP_FILE_EXCLUSIONS.some(
@@ -1357,7 +818,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
   const makeOrtresdRepo = Effect.fn("test.makeOrtresdRepo")(function* (input: {
     readonly rustTarget: string;
     readonly executableName: string;
-    readonly manifest?: string;
   }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -1365,15 +825,19 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     yield* fs.makeDirectory(path.join(repoRoot, "rust/crates/ortresd"), { recursive: true });
     yield* fs.writeFileString(
       path.join(repoRoot, "rust/crates/ortresd/Cargo.toml"),
-      input.manifest ?? '[package]\nname = "ortresd"\nversion = "7.8.9"\n',
+      '[package]\nname = "ortresd"\nversion = "7.8.9"\n',
     );
     const releaseDir = path.join(repoRoot, "rust/target", input.rustTarget, "release");
     yield* fs.makeDirectory(releaseDir, { recursive: true });
     yield* fs.writeFileString(path.join(releaseDir, input.executableName), "ortresd-binary");
-    return { repoRoot, stageResourcesDir: path.join(repoRoot, "stage/resources") };
+    const webAppDir = path.join(repoRoot, "web");
+    yield* fs.makeDirectory(webAppDir);
+    yield* fs.writeFileString(path.join(webAppDir, "index.html"), "web app");
+    yield* fs.writeFileString(path.join(webAppDir, "index.js.map"), "{}");
+    return { repoRoot, webAppDir, stageResourcesDir: path.join(repoRoot, "stage/resources") };
   });
 
-  it.effect("stages a reused ortresd with its version file and runs no cargo", () => {
+  it.effect("stages a reused ortresd with the web app and the Linux one, and runs no cargo", () => {
     const commands: string[] = [];
     const spawnerLayer = Layer.succeed(
       ChildProcessSpawner.ChildProcessSpawner,
@@ -1386,18 +850,22 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const { repoRoot, stageResourcesDir } = yield* makeOrtresdRepo({
+        const { repoRoot, webAppDir, stageResourcesDir } = yield* makeOrtresdRepo({
           rustTarget: "x86_64-pc-windows-msvc",
           executableName: "ortresd.exe",
         });
 
+        const linuxOrtresd = path.join(repoRoot, "linux-ortresd");
+        yield* fs.writeFileString(linuxOrtresd, "linux-binary");
+
         yield* stageOrtresd({
           repoRoot,
           stageResourcesDir,
+          linuxOrtresd,
           platform: "win",
           arch: "x64",
           verbose: false,
-          policy: resolveOrtresdPolicy(false),
+          webAppDir,
         });
 
         assert.lengthOf(commands, 0);
@@ -1405,14 +873,13 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           yield* fs.readFileString(path.join(stageResourcesDir, "ortresd/ortresd.exe")),
           "ortresd-binary",
         );
-        // Exactly the attach line's `version` of a build without ORTRESD_GIT_SHA.
+        const ortresdDir = path.join(stageResourcesDir, "ortresd");
+        assert.deepStrictEqual(yield* fs.readDirectory(path.join(ortresdDir, "web")), [
+          "index.html",
+        ]);
         assert.equal(
-          yield* fs.readFileString(path.join(stageResourcesDir, "ortresd", ORTRESD_VERSION_FILE)),
-          '{"version":"7.8.9"}\n',
-        );
-        assert.equal(
-          yield* fs.readFileString(path.join(stageResourcesDir, "ortresd", ORTRESD_POLICY_FILE)),
-          '{"defaultOn":true,"forceOff":false}\n',
+          yield* fs.readFileString(path.join(ortresdDir, "linux-x64/ortresd")),
+          "linux-binary",
         );
       }),
     ).pipe(
@@ -1444,7 +911,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const { repoRoot, stageResourcesDir } = yield* makeOrtresdRepo({
+        const { repoRoot, webAppDir, stageResourcesDir } = yield* makeOrtresdRepo({
           rustTarget: "aarch64-unknown-linux-gnu",
           executableName: "ortresd",
         });
@@ -1455,7 +922,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           platform: "linux",
           arch: "arm64",
           verbose: false,
-          policy: resolveOrtresdPolicy(true),
+          webAppDir,
         });
 
         assert.lengthOf(commands, 1);
@@ -1475,57 +942,17 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         if (NodePath.sep === "/") {
           assert.equal((yield* fs.stat(staged)).mode & 0o777, 0o755);
         }
-        assert.equal(
-          yield* fs.readFileString(path.join(stageResourcesDir, "ortresd", ORTRESD_VERSION_FILE)),
-          '{"version":"7.8.9+deadbee"}\n',
-        );
-        assert.equal(
-          yield* fs.readFileString(path.join(stageResourcesDir, "ortresd", ORTRESD_POLICY_FILE)),
-          '{"defaultOn":true,"forceOff":true}\n',
-        );
       }),
     ).pipe(
       Effect.provide(
         Layer.mergeAll(
           spawnerLayer,
           Layer.succeed(HostProcess.Platform, "linux"),
-          ConfigProvider.layer(ConfigProvider.fromEnv({ env: { ORTRESD_GIT_SHA: "deadbee" } })),
+          ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
         ),
       ),
     );
   });
-
-  it("turns ortresd on by default, and lets --ortresd-force-off set only forceOff", () => {
-    assert.deepStrictEqual(resolveOrtresdPolicy(false), { defaultOn: true, forceOff: false });
-    assert.deepStrictEqual(resolveOrtresdPolicy(true), { defaultOn: true, forceOff: true });
-  });
-
-  it.effect("refuses to stage ortresd without a literal crate version", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { repoRoot, stageResourcesDir } = yield* makeOrtresdRepo({
-          rustTarget: "aarch64-apple-darwin",
-          executableName: "ortresd",
-          manifest: '[package]\nname = "ortresd"\nversion.workspace = true\n',
-        });
-        const error = yield* stageOrtresd({
-          repoRoot,
-          stageResourcesDir,
-          platform: "mac",
-          arch: "arm64",
-          verbose: false,
-          policy: resolveOrtresdPolicy(false),
-        }).pipe(Effect.flip);
-        assert.instanceOf(error, OrtresdVersionUnresolvedError);
-      }),
-    ).pipe(
-      Effect.provide(
-        ConfigProvider.layer(
-          ConfigProvider.fromEnv({ env: { ORTRES_DESKTOP_REUSE_ORTRESD: "true" } }),
-        ),
-      ),
-    ),
-  );
 
   it.effect("refuses a Linux build on a host that cannot build the browser secret helper", () => {
     const commands: Array<{ readonly command: string }> = [];
@@ -1560,266 +987,56 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     );
   });
 
-  it.effect("skips the primary native probe for cross-architecture Windows payloads", () => {
-    const commands: Array<{
-      readonly command: string;
-      readonly options: {
-        readonly env?: Readonly<Record<string, string | undefined>>;
-      };
-    }> = [];
-    const spawnerLayer = Layer.succeed(
-      ChildProcessSpawner.ChildProcessSpawner,
-      ChildProcessSpawner.make((command) => {
-        commands.push(command as unknown as (typeof commands)[number]);
-        return Effect.succeed(mockProcess(0));
-      }),
-    );
-
-    return Effect.scoped(
-      Effect.gen(function* () {
-        const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
-        yield* validateWindowsPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-          appExecutableName: fixture.appExecutableName,
-          targetArch: "arm64",
-          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
-        });
-
-        assert.isFalse(
-          commands.some(
-            (command) =>
-              command.command === NodePath.join(fixture.packagedAppDir, fixture.appExecutableName),
-          ),
-        );
-        assert.isTrue(
-          commands.some(
-            (command) =>
-              command.command === process.execPath && command.options.env?.NODE_PATH === "",
-          ),
-        );
-      }),
-    ).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          spawnerLayer,
-          Layer.succeed(HostProcess.Platform, "win32"),
-          Layer.succeed(HostProcess.Architecture, "x64"),
-        ),
-      ),
-    );
-  });
-
-  it.effect("rejects a cross-architecture Windows payload without its primary executable", () =>
+  it.effect("rejects a Windows payload without its helper executables or web app", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
-        const executablePath = path.join(fixture.packagedAppDir, fixture.appExecutableName);
-        yield* fs.remove(executablePath);
+        const { stageDistDir, resourcesDir } = yield* makeWindowsPayloadFixture();
+        const input = { stageDistDir, targetArch: "x64" } as const;
+        yield* validateWindowsPackagedPayload(input);
 
-        const error = yield* validateWindowsPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-          appExecutableName: fixture.appExecutableName,
-          targetArch: "arm64",
-          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+        const linuxError = yield* validateWindowsPackagedPayload({
+          ...input,
+          expectLinuxOrtresd: true,
         }).pipe(Effect.flip);
+        assert.instanceOf(linuxError, WindowsPackagedPayloadValidationError);
+        assert.deepStrictEqual(linuxError.missingFiles, ["ortresd/linux-x64/ortresd"]);
 
-        assert.instanceOf(error, WindowsPrimaryNativeProbeError);
-        assert.equal(error.executablePath, executablePath);
-      }),
-    ).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.succeed(HostProcess.Platform, "win32"),
-          Layer.succeed(HostProcess.Architecture, "x64"),
-        ),
-      ),
-    ),
-  );
+        yield* fs.remove(path.join(resourcesDir, "ortresd/web/index.html"));
+        const webError = yield* validateWindowsPackagedPayload(input).pipe(Effect.flip);
+        assert.instanceOf(webError, WindowsPackagedPayloadValidationError);
+        assert.equal(webError.reason, "ortresd-missing");
+        assert.deepStrictEqual(webError.missingFiles, ["ortresd/web/index.html"]);
 
-  it.effect("rejects a packaged sidecar whose ASAR-unpacked native is missing", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: false });
-        const error = yield* validateWindowsPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-          appExecutableName: fixture.appExecutableName,
-          targetArch: "x64",
-          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
-        }).pipe(Effect.flip);
-
-        assert.instanceOf(error, WindowsPackagedPayloadValidationError);
-        assert.equal(error.reason, "unpacked-native-missing");
-        assert.deepStrictEqual(error.missingFiles, [
-          "server.asar.unpacked/node_modules/native/addon.node",
-        ]);
-      }),
-    ),
-  );
-
-  it.effect("rejects directories in place of packaged executable files", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
-        const nativePath = path.join(
-          fixture.packagedAppDir,
-          "resources/server.asar.unpacked/node_modules/native/addon.node",
-        );
-        yield* fs.remove(nativePath);
-        yield* fs.makeDirectory(nativePath);
-
-        const nativeError = yield* validateWindowsPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-          appExecutableName: fixture.appExecutableName,
-          targetArch: "x64",
-          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
-        }).pipe(Effect.flip);
-        assert.instanceOf(nativeError, WindowsPackagedPayloadValidationError);
-        assert.equal(nativeError.reason, "unpacked-native-missing");
-        assert.deepStrictEqual(nativeError.missingFiles, [
-          "server.asar.unpacked/node_modules/native/addon.node",
-        ]);
-
-        yield* fs.remove(nativePath, { recursive: true });
-        yield* fs.writeFileString(nativePath, "native-binary");
         const resourceMonitorPath = path.join(
-          fixture.packagedAppDir,
-          "resources/resource-monitor/t3-resource-monitor.exe",
+          resourcesDir,
+          "resource-monitor/t3-resource-monitor.exe",
         );
         yield* fs.remove(resourceMonitorPath);
         yield* fs.makeDirectory(resourceMonitorPath);
-
-        const resourceMonitorError = yield* validateWindowsPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-          appExecutableName: fixture.appExecutableName,
-          targetArch: "x64",
-          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
-        }).pipe(Effect.flip);
-        assert.instanceOf(resourceMonitorError, WindowsPackagedPayloadValidationError);
-        assert.equal(resourceMonitorError.reason, "resource-monitor-missing");
-        assert.deepStrictEqual(resourceMonitorError.missingFiles, [
-          "resource-monitor/t3-resource-monitor.exe",
-        ]);
-
-        yield* fs.remove(resourceMonitorPath, { recursive: true });
-        yield* fs.writeFileString(resourceMonitorPath, "monitor");
-        yield* fs.remove(
-          path.join(fixture.packagedAppDir, "resources/ortresd", ORTRESD_VERSION_FILE),
-        );
-        const ortresdError = yield* validateWindowsPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-          appExecutableName: fixture.appExecutableName,
-          targetArch: "x64",
-          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
-        }).pipe(Effect.flip);
-        assert.instanceOf(ortresdError, WindowsPackagedPayloadValidationError);
-        assert.equal(ortresdError.reason, "ortresd-missing");
-        assert.deepStrictEqual(ortresdError.missingFiles, [`ortresd/${ORTRESD_VERSION_FILE}`]);
-
-        yield* fs.writeFileString(
-          path.join(fixture.packagedAppDir, "resources/ortresd", ORTRESD_VERSION_FILE),
-          '{"version":"0.1.0"}\n',
-        );
-        yield* fs.remove(
-          path.join(fixture.packagedAppDir, "resources/ortresd", ORTRESD_POLICY_FILE),
-        );
-        const policyError = yield* validateWindowsPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-          appExecutableName: fixture.appExecutableName,
-          targetArch: "x64",
-          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
-        }).pipe(Effect.flip);
-        assert.instanceOf(policyError, WindowsPackagedPayloadValidationError);
-        assert.equal(policyError.reason, "ortresd-missing");
-        assert.deepStrictEqual(policyError.missingFiles, [`ortresd/${ORTRESD_POLICY_FILE}`]);
+        const monitorError = yield* validateWindowsPackagedPayload(input).pipe(Effect.flip);
+        assert.instanceOf(monitorError, WindowsPackagedPayloadValidationError);
+        assert.equal(monitorError.reason, "resource-monitor-missing");
       }),
     ),
   );
 
-  it.effect("rejects a Windows payload that regresses above the file-count budget", () =>
+  it.effect("limits the files of a Windows payload besides the web app", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
-        const error = yield* validateWindowsPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-          appExecutableName: fixture.appExecutableName,
-          targetArch: "x64",
-          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
-          fileLimit: 2,
-        }).pipe(Effect.flip);
-
+        const { stageDistDir } = yield* makeWindowsPayloadFixture();
+        const input = { stageDistDir, targetArch: "x64" } as const;
+        assert.equal(
+          (yield* validateWindowsPackagedPayload({ ...input, fileLimit: 5 })).fileCount,
+          5,
+        );
+        const error = yield* validateWindowsPackagedPayload({ ...input, fileLimit: 4 }).pipe(
+          Effect.flip,
+        );
         assert.instanceOf(error, WindowsPackagedPayloadValidationError);
         assert.equal(error.reason, "file-limit-exceeded");
-        assert.isAbove(error.fileCount ?? 0, 2);
       }),
-    ),
-  );
-
-  it.effect("rejects a sidecar whose extracted server bundle cannot resolve", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const path = yield* Path.Path;
-        const fixture = yield* makeWindowsPayloadFixture({
-          copyUnpackedNatives: true,
-          serverEntrySource: 'import "t3code-deliberately-missing-package";\n',
-        });
-        const error = yield* verifyPackagedBundleIsSelfContained({
-          asarPath: path.join(fixture.packagedAppDir, "resources", WINDOWS_SERVER_ASAR_RESOURCE),
-          verbose: false,
-        }).pipe(Effect.flip);
-
-        assert.instanceOf(error, BundleNotSelfContainedError);
-        assert.include(error.output, "t3code-deliberately-missing-package");
-      }),
-    ),
-  );
-
-  it.effect("rejects a macOS app whose packaged server bundle cannot resolve", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fixture = yield* makePackagedAppFixture({
-          serverEntrySource: 'import "t3code-deliberately-missing-package";\n',
-        });
-        const error = yield* validateMacPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-        }).pipe(Effect.flip);
-
-        assert.instanceOf(error, BundleNotSelfContainedError);
-        assert.include(error.output, "t3code-deliberately-missing-package");
-      }),
-    ),
-  );
-
-  it.effect("accepts a macOS app whose packaged server bundle resolves", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fixture = yield* makePackagedAppFixture({});
-        yield* validateMacPackagedPayload({ stageDistDir: fixture.stageDistDir });
-      }),
-    ),
-  );
-
-  it.effect("never runs an untrusted macOS bundle", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const marker = path.join(yield* fs.makeTempDirectoryScoped(), "ran");
-        const fixture = yield* makePackagedAppFixture({
-          serverEntrySource: `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "");\n`,
-        });
-        yield* validateMacPackagedPayload({ stageDistDir: fixture.stageDistDir });
-        assert.isFalse(yield* fs.exists(marker));
-      }),
-    ).pipe(
-      Effect.provide(
-        ConfigProvider.layer(
-          ConfigProvider.fromEnv({ env: { ORTRES_DESKTOP_UNTRUSTED_BUNDLE: "true" } }),
-        ),
-      ),
     ),
   );
 
@@ -1960,48 +1177,35 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }).pipe(Effect.provide(spawnerLayer));
   });
 
-  it.effect(
-    "rejects packaged macOS and Linux apps without ortresd, its version or policy file",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const mac = yield* makePackagedAppFixture({ ortresd: false });
-          const macError = yield* validateMacPackagedPayload({
-            stageDistDir: mac.stageDistDir,
-          }).pipe(Effect.flip);
-          assert.instanceOf(macError, PackagedOrtresdInvalidError);
-          assert.deepStrictEqual(macError.problems, [
-            "ortresd/ortresd is missing",
-            `ortresd/${ORTRESD_VERSION_FILE} is missing`,
-            `ortresd/${ORTRESD_POLICY_FILE} is missing`,
-          ]);
+  it.effect("rejects packaged macOS and Linux apps without ortresd or the web app", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const mac = yield* makePackagedAppFixture({ ortresd: false });
+        const macError = yield* validateMacPackagedPayload({
+          stageDistDir: mac.stageDistDir,
+        }).pipe(Effect.flip);
+        assert.instanceOf(macError, PackagedOrtresdInvalidError);
+        assert.deepStrictEqual(macError.problems, [
+          "ortresd/ortresd is missing",
+          "ortresd/web/index.html is missing",
+          "ortresd/ortres-js-helper.mjs is missing",
+          "ortresd/node_modules/@cursor/sdk/package.json is missing",
+        ]);
 
-          const linux = yield* makePackagedAppFixture({
-            resourcesPath: "linux-x64-unpacked/resources",
-          });
-          yield* validateLinuxPackagedPayload({ stageDistDir: linux.stageDistDir });
-          yield* fs.remove(path.join(linux.resourcesDir, "ortresd", ORTRESD_VERSION_FILE));
-          const linuxError = yield* validateLinuxPackagedPayload({
-            stageDistDir: linux.stageDistDir,
-          }).pipe(Effect.flip);
-          assert.instanceOf(linuxError, PackagedOrtresdInvalidError);
-          assert.deepStrictEqual(linuxError.problems, [
-            `ortresd/${ORTRESD_VERSION_FILE} is missing`,
-          ]);
-
-          const macPolicy = yield* makePackagedAppFixture({});
-          yield* fs.remove(path.join(macPolicy.resourcesDir, "ortresd", ORTRESD_POLICY_FILE));
-          const macPolicyError = yield* validateMacPackagedPayload({
-            stageDistDir: macPolicy.stageDistDir,
-          }).pipe(Effect.flip);
-          assert.instanceOf(macPolicyError, PackagedOrtresdInvalidError);
-          assert.deepStrictEqual(macPolicyError.problems, [
-            `ortresd/${ORTRESD_POLICY_FILE} is missing`,
-          ]);
-        }),
-      ),
+        const linux = yield* makePackagedAppFixture({
+          resourcesPath: "linux-x64-unpacked/resources",
+        });
+        yield* validateLinuxPackagedPayload({ stageDistDir: linux.stageDistDir });
+        yield* fs.remove(path.join(linux.resourcesDir, "ortresd/web/index.html"));
+        const linuxError = yield* validateLinuxPackagedPayload({
+          stageDistDir: linux.stageDistDir,
+        }).pipe(Effect.flip);
+        assert.instanceOf(linuxError, PackagedOrtresdInvalidError);
+        assert.deepStrictEqual(linuxError.problems, ["ortresd/web/index.html is missing"]);
+      }),
+    ),
   );
 
   it.effect("rejects a packaged Linux ortresd that is not mode 0755", () =>
@@ -2023,77 +1227,16 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
-  it.effect("rejects a macOS stage without a packaged app", () =>
+  it.effect("rejects a macOS or Linux stage without a packaged app", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const stageDistDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-mac-payload-test-" });
         const error = yield* validateMacPackagedPayload({ stageDistDir }).pipe(Effect.flip);
-
         assert.instanceOf(error, MacPackagedAppMissingError);
+        const linuxError = yield* validateLinuxPackagedPayload({ stageDistDir }).pipe(Effect.flip);
+        assert.instanceOf(linuxError, LinuxPackagedAppMissingError);
       }),
-    ),
-  );
-
-  it.effect("rejects a macOS app without app.asar", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const stageDistDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-mac-payload-test-" });
-        yield* fs.makeDirectory(`${stageDistDir}/mac-arm64/Ortres.app/Contents/Resources`, {
-          recursive: true,
-        });
-        const error = yield* validateMacPackagedPayload({ stageDistDir }).pipe(Effect.flip);
-
-        assert.instanceOf(error, BundleNotSelfContainedError);
-      }),
-    ),
-  );
-
-  it.effect("rejects a Linux app whose packaged server bundle cannot resolve", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const fixture = yield* makePackagedAppFixture({
-          resourcesPath: "linux-arm64-unpacked/resources",
-          serverEntrySource: 'import "t3code-deliberately-missing-package";\n',
-        });
-        const error = yield* validateLinuxPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-        }).pipe(Effect.flip);
-        assert.instanceOf(error, BundleNotSelfContainedError);
-        assert.include(error.output, "t3code-deliberately-missing-package");
-
-        const emptyStage = yield* fs.makeTempDirectoryScoped({ prefix: "t3-linux-payload-test-" });
-        const missing = yield* validateLinuxPackagedPayload({ stageDistDir: emptyStage }).pipe(
-          Effect.flip,
-        );
-        assert.instanceOf(missing, LinuxPackagedAppMissingError);
-      }),
-    ),
-  );
-
-  it.effect("leaves the bundle self-check of a cross-built payload to the verify job", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fixture = yield* makeWindowsPayloadFixture({
-          copyUnpackedNatives: true,
-          serverEntrySource: 'import "t3code-deliberately-missing-package";\n',
-        });
-        yield* validateWindowsPackagedPayload({
-          stageDistDir: fixture.stageDistDir,
-          appExecutableName: fixture.appExecutableName,
-          targetArch: "arm64",
-          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
-        });
-      }),
-    ).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.succeed(HostProcess.Platform, "linux"),
-          Layer.succeed(HostProcess.Architecture, "x64"),
-        ),
-      ),
     ),
   );
 
@@ -2313,40 +1456,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
-  it("parses Windows bsdtar member listings with CRLF line endings", () => {
-    assert.deepStrictEqual(
-      parseWslRuntimeArchiveMembers("./t3-1.2.3-linux-x64/t3\r\nt3-1.2.3-linux-x64/client/\r\n"),
-      ["t3-1.2.3-linux-x64/t3", "t3-1.2.3-linux-x64/client"],
-    );
-  });
-
-  it.effect("stages the Linux CLI archive verbatim with its SHA-256 sidecar", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-wsl-runtime-stage-" });
-        const sourceArchivePath = yield* makeLinuxCliArchiveFixture({
-          root,
-          stem: "t3-1.2.3-linux-x64",
-        });
-        const stageAppDir = path.join(root, "app");
-        const archivePath = path.join(stageAppDir, WSL_RUNTIME_ARCHIVE_EXTRA_RESOURCE.from);
-        const hashPath = path.join(stageAppDir, WSL_RUNTIME_ARCHIVE_HASH_EXTRA_RESOURCE.from);
-
-        yield* stageWslRuntimeArchive({ sourceArchivePath, archivePath, hashPath });
-
-        const [source, staged] = yield* Effect.all([
-          fs.readFile(sourceArchivePath),
-          fs.readFile(archivePath),
-        ]);
-        assert.deepStrictEqual(staged, source);
-        const hash = yield* fs.readFileString(hashPath);
-        assert.equal(hash, `${NodeCrypto.createHash("sha256").update(source).digest("hex")}\n`);
-      }),
-    ),
-  );
-
   it.effect("rejects universal builds on Linux and Windows before staging binaries", () =>
     Effect.gen(function* () {
       for (const platform of ["linux", "win"] as const) {
@@ -2363,8 +1472,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
             verbose: Option.none(),
             mockUpdates: Option.none(),
             mockUpdateServerPort: Option.none(),
-            wslRuntime: Option.none(),
-            ortresdForceOff: Option.none(),
+            linuxOrtresd: Option.none(),
           }),
         );
 
@@ -2388,8 +1496,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         verbose: Option.some(false),
         mockUpdates: Option.some(false),
         mockUpdateServerPort: Option.none(),
-        wslRuntime: Option.none(),
-        ortresdForceOff: Option.some(false),
+        linuxOrtresd: Option.none(),
       }).pipe(
         Effect.provide(
           ConfigProvider.layer(
@@ -2400,7 +1507,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
                 ORTRES_DESKTOP_SIGNED: "true",
                 ORTRES_DESKTOP_VERBOSE: "true",
                 ORTRES_DESKTOP_MOCK_UPDATES: "true",
-                ORTRES_DESKTOP_ORTRESD_FORCE_OFF: "true",
               },
             }),
           ),
@@ -2412,92 +1518,9 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.equal(resolved.signed, false);
       assert.equal(resolved.verbose, false);
       assert.equal(resolved.mockUpdates, false);
-      assert.equal(resolved.ortresdForceOff, false);
-    }),
-  );
-
-  it.effect("forces ortresd off from --ortresd-force-off or its env var only", () =>
-    Effect.gen(function* () {
-      const resolve = (ortresdForceOff: Option.Option<boolean>, env: Record<string, string>) =>
-        resolveBuildOptions({
-          platform: Option.some("mac"),
-          target: Option.none(),
-          arch: Option.some("arm64"),
-          buildVersion: Option.none(),
-          outputDir: Option.some("release-test"),
-          skipBuild: Option.none(),
-          keepStage: Option.none(),
-          signed: Option.none(),
-          verbose: Option.none(),
-          mockUpdates: Option.none(),
-          mockUpdateServerPort: Option.none(),
-          wslRuntime: Option.none(),
-          ortresdForceOff,
-        }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))));
-
-      assert.equal((yield* resolve(Option.none(), {})).ortresdForceOff, false);
-      assert.equal((yield* resolve(Option.some(true), {})).ortresdForceOff, true);
-      assert.equal(
-        (yield* resolve(Option.none(), { ORTRES_DESKTOP_ORTRESD_FORCE_OFF: "true" }))
-          .ortresdForceOff,
-        true,
-      );
     }),
   );
 });
-
-it("keeps the prefix of a UNC path instead of going relative", () => {
-  const paths = ancestorNodeModulesPaths("\\\\server\\share\\tmp\\app", "\\");
-  for (const candidate of paths) {
-    assert.ok(candidate.startsWith("\\\\server\\share"), candidate);
-  }
-  assert.deepStrictEqual(paths[0], "\\\\server\\share\\tmp\\node_modules");
-});
-
-it.effect.skipIf(!symlinksSupported)("rebases packaged links into the isolated tree", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-copy-symlinks-" });
-    const source = path.join(root, "source");
-    const destination = path.join(root, "destination");
-    const packageDir = path.join(source, "node_modules/.pnpm/example@1/node_modules/example");
-    const relativePackageLink = path.join(source, "node_modules/example-relative");
-    const absolutePackageLink = path.join(source, "node_modules/example-absolute");
-
-    yield* fs.makeDirectory(packageDir, { recursive: true });
-    yield* fs.writeFileString(path.join(packageDir, "index.js"), "module.exports = true;\n");
-    yield* fs.symlink(
-      path.join(".pnpm", "example@1", "node_modules", "example"),
-      relativePackageLink,
-    );
-    yield* fs.symlink(packageDir, absolutePackageLink);
-
-    yield* copyDirectoryPreservingSymlinks(source, destination);
-
-    const copiedPackage = path.join(
-      destination,
-      "node_modules/.pnpm/example@1/node_modules/example",
-    );
-    const resolvedCopiedPackage = yield* fs.realPath(copiedPackage);
-    assert.equal(
-      yield* fs.readLink(path.join(destination, "node_modules/example-relative")),
-      copiedPackage,
-    );
-    assert.equal(
-      yield* fs.readLink(path.join(destination, "node_modules/example-absolute")),
-      copiedPackage,
-    );
-    assert.equal(
-      yield* fs.realPath(path.join(destination, "node_modules/example-relative")),
-      resolvedCopiedPackage,
-    );
-    assert.equal(
-      yield* fs.realPath(path.join(destination, "node_modules/example-absolute")),
-      resolvedCopiedPackage,
-    );
-  }).pipe(Effect.provide(NodeServices.layer)),
-);
 
 it.effect("preserves packaged app directories from the dir target", () =>
   Effect.gen(function* () {

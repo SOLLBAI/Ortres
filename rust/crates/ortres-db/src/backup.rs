@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{Connection, OpenFlags};
 
-use crate::{Database, OpenError};
+use crate::{OpenError, connect};
 
 /// The copy in progress. One name, so that what a crash left is found and replaced.
 const UNFINISHED: &str = "unfinished.sqlite";
@@ -39,40 +39,55 @@ pub fn back_up(
     folder: &Path,
     name: &str,
 ) -> Result<PathBuf, BackupError> {
+    back_up_checked(source, Some(expected_head), folder, name)
+}
+
+/// [`back_up`] of a database of any version, such as one that is upgraded next.
+pub fn back_up_any_version(
+    source: &Path,
+    folder: &Path,
+    name: &str,
+) -> Result<PathBuf, BackupError> {
+    back_up_checked(source, None, folder, name)
+}
+
+fn back_up_checked(
+    source: &Path,
+    expected_head: Option<i64>,
+    folder: &Path,
+    name: &str,
+) -> Result<PathBuf, BackupError> {
     let finished = folder.join(name);
     if finished.try_exists()? {
         return Err(BackupError::Exists(finished));
     }
     // Before the folder, which must not appear when there is nothing to copy.
-    let database = Database::open(source, expected_head)?;
+    let database = connect(source, expected_head, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     fs::create_dir_all(folder)?;
     let unfinished = folder.join(UNFINISHED);
-    remove_unfinished(&unfinished)?;
+    remove_copy(&unfinished)?;
     let copied = copy(&database, source, expected_head, &unfinished)
         .and_then(|()| Ok(fs::rename(&unfinished, &finished)?))
         .and_then(|()| Ok(sync_folder(folder)?));
     if let Err(error) = copied {
         // The first error says more than a failure to clean up, which the next backup repeats.
-        let _ = remove_unfinished(&unfinished);
+        let _ = remove_copy(&unfinished);
         return Err(error);
     }
     Ok(finished)
 }
 
-fn copy(
-    database: &Database,
-    source: &Path,
-    expected_head: i64,
-    to: &Path,
-) -> Result<(), BackupError> {
+/// Copies every page of the database file `source_path`, read through `source`, to the new file `to`.
+/// Rowids stay as they are, and the copy is one file with a rollback journal instead of a log.
+pub fn copy_pages(source: &Connection, source_path: &Path, to: &Path) -> Result<(), BackupError> {
     fs::File::create_new(to)?;
-    fs::set_permissions(to, fs::metadata(source)?.permissions())?;
+    fs::set_permissions(to, fs::metadata(source_path)?.permissions())?;
     let mut target = Connection::open_with_flags(
         to,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     {
-        let backup = Backup::new(database.connection(), &mut target)?;
+        let backup = Backup::new(source, &mut target)?;
         // All pages in one step: between steps, a commit elsewhere starts the copy over.
         match backup.step(-1)? {
             StepResult::Done => {}
@@ -85,18 +100,33 @@ fn copy(
         return Err(BackupError::Damaged(format!("journal mode is {mode}")));
     }
     target.close().map_err(|(_, error)| error)?;
+    Ok(())
+}
+
+fn copy(
+    database: &Connection,
+    source: &Path,
+    expected_head: Option<i64>,
+    to: &Path,
+) -> Result<(), BackupError> {
+    copy_pages(database, source, to)?;
     // Opened again, so that the check reads the file and not the pages just written.
-    let copy = Database::open(to, expected_head)?;
-    let verdict: String = copy
-        .connection()
-        .query_row("PRAGMA integrity_check(1)", [], |row| row.get(0))?;
+    let copy = connect(to, expected_head, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let verdict: String = copy.query_row("PRAGMA integrity_check(1)", [], |row| row.get(0))?;
     if verdict != "ok" {
         return Err(BackupError::Damaged(verdict));
     }
     Ok(())
 }
 
-fn remove_unfinished(path: &Path) -> io::Result<()> {
+/// Removes what a [`back_up`] that was cut off left in `folder`. A backup has another name from the
+/// moment it is complete, so this never touches one. The caller must be the only one that writes to
+/// `folder`.
+pub fn remove_unfinished(folder: &Path) -> io::Result<()> {
+    remove_copy(&folder.join(UNFINISHED))
+}
+
+fn remove_copy(path: &Path) -> io::Result<()> {
     for suffix in ["", "-journal", "-wal", "-shm"] {
         let mut file = path.as_os_str().to_owned();
         file.push(suffix);
@@ -124,6 +154,7 @@ fn sync_folder(_: &Path) -> io::Result<()> {
 #[allow(clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use crate::Database;
 
     const HEAD: i64 = 7;
 
@@ -182,6 +213,19 @@ mod tests {
     }
 
     #[test]
+    fn copies_a_database_of_another_version_only_when_asked() {
+        let dir = tempfile::tempdir().expect("dir");
+        let (path, _node) = database(dir.path());
+        let folder = dir.path().join("backups");
+        assert!(matches!(
+            back_up(&path, HEAD + 1, &folder, "one.sqlite"),
+            Err(BackupError::Open(OpenError::MigrationHead { .. }))
+        ));
+        let copy = back_up_any_version(&path, &folder, "one.sqlite").expect("backup");
+        assert_eq!(rows(&copy).len(), 2);
+    }
+
+    #[test]
     fn leaves_out_an_open_transaction_and_does_not_wait_for_it() {
         let dir = tempfile::tempdir().expect("dir");
         let (path, node) = database(dir.path());
@@ -202,6 +246,22 @@ mod tests {
         fs::write(folder.join(format!("{UNFINISHED}-journal")), "log").expect("file");
         back_up(&path, HEAD, &folder, "one.sqlite").expect("backup");
         assert_eq!(files(&folder), ["one.sqlite"]);
+    }
+
+    #[test]
+    fn removes_only_the_unfinished_copy() {
+        let dir = tempfile::tempdir().expect("dir");
+        let folder = dir.path().join("backups");
+        remove_unfinished(&folder).expect("no folder");
+        assert!(!folder.exists());
+        fs::create_dir(&folder).expect("folder");
+        let left = ["", "-journal", "-wal", "-shm"].map(|suffix| format!("{UNFINISHED}{suffix}"));
+        let others = ["current.json", "my-unfinished.sqlite", "statev2-1.sqlite"];
+        for name in left.iter().map(String::as_str).chain(others) {
+            fs::write(folder.join(name), name).expect("file");
+        }
+        remove_unfinished(&folder).expect("remove");
+        assert_eq!(files(&folder), others);
     }
 
     #[test]

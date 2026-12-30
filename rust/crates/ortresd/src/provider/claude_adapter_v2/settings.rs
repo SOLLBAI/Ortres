@@ -272,27 +272,31 @@ impl ClaudeSettingsReader {
         .map_err(|error| error.cause)
     }
 
-    /// `resolveBypassAvailability`. An error means the policy could not be confirmed.
+    /// `resolveBypassAvailability`. An error means the policy could not be confirmed. It says only
+    /// what could not be read, as the causes can quote the settings.
     pub(super) async fn bypass_availability(
         &self,
         cwd: Option<&str>,
-    ) -> Result<ClaudeBypassAvailability, String> {
-        let remote = read_bypass_settings(&join(&self.home_path, &["remote-settings.json"]))?;
+    ) -> Result<ClaudeBypassAvailability, &'static str> {
+        let remote = read_bypass_settings(&join(&self.home_path, &["remote-settings.json"]))
+            .map_err(|_| "remote-settings.json cannot be read")?;
         let home = if self.custom_home {
-            read_bypass_settings(&join(&self.home_path, &["settings.json"]))?
+            read_bypass_settings(&join(&self.home_path, &["settings.json"]))
+                .map_err(|_| "settings.json of the custom home cannot be read")?
         } else {
             Settings::new()
         };
         // The payload stays intact so the SDK also honors managedSourcesBehavior.
         let resolved = self
             .resolve(cwd, Some(Value::Object(sdk_bypass_settings(&remote))))
-            .await?;
+            .await
+            .map_err(|_| "Claude's settings cannot be resolved")?;
         let launch = self
             .launch_arg_settings(cwd)
-            .map_err(|error| error.to_string())?
+            .map_err(|_| "The --settings launch argument cannot be read")?
             .unwrap_or_default();
         if !bypass_settings_decode(&launch) {
-            return Err("The --settings launch argument holds an unknown bypass setting".into());
+            return Err("The --settings launch argument holds an unknown bypass setting");
         }
         let sources = [
             resolved.effective,

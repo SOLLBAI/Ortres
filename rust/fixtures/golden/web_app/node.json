@@ -1,0 +1,2362 @@
+{
+  "mtimeSeconds": 1767225600,
+  "files": {
+    "index.html": "<!doctype html><title>root</title>",
+    "docs/index.html": "<!doctype html><title>docs</title>",
+    "docs/big.html": {
+      "repeat": "<p>big</p>\n",
+      "times": 400
+    },
+    "secret.txt.d/kept.txt": "kept",
+    "empty.txt": "",
+    "app.js": "export{}\n",
+    "big.js": {
+      "repeat": "export const x = 1;\n",
+      "times": 400
+    },
+    "big.svg": {
+      "repeat": "<g/>",
+      "times": 400
+    },
+    "logo.png": "PNG",
+    "big.png": {
+      "repeat": "PNG ",
+      "times": 400
+    },
+    "site.webmanifest": "{}",
+    "data.unknown-type": "?",
+    "UPPER.HTML": "<!doctype html><title>upper</title>",
+    ".hidden": "hidden",
+    "a b.txt": "space",
+    "a%20b.txt": "encoded",
+    "é.txt": "accent",
+    "%C3%A9.txt": "encoded accent",
+    "assets/index-abcd1234.js": {
+      "repeat": "export const a = 1;\n",
+      "times": 400
+    },
+    "assets/index-abcd1234.css": "body{}",
+    "assets/font-AB_d-234.woff2": "font",
+    "assets/custom-abcd1234.js": "export const custom = 1;",
+    "assets/plain.js": "export const plain = 1;",
+    "assets/page-abcd1234.html": "<p>asset</p>",
+    "assets/deep/chunk-abcd1234.js": "export const deep = 1;",
+    ".vite/manifest.json": "{\"index.html\":{\"file\":\"assets/index-abcd1234.js\",\"css\":[\"assets/index-abcd1234.css\"],\"assets\":[\"assets/font-AB_d-234.woff2\",\"assets/page-abcd1234.html\"],\"isEntry\":true},\"plain.ts\":{\"file\":\"assets/plain.js\"},\"deep.ts\":{\"file\":\"assets/deep/chunk-abcd1234.js\"}}"
+  },
+  "cases": [
+    {
+      "name": "root",
+      "tree": "full",
+      "method": "GET",
+      "path": "/",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "34",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<!doctype html><title>root</title>"
+      }
+    },
+    {
+      "name": "root with a query",
+      "tree": "full",
+      "method": "GET",
+      "path": "/?token=x",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "34",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<!doctype html><title>root</title>"
+      }
+    },
+    {
+      "name": "index",
+      "tree": "full",
+      "method": "GET",
+      "path": "/index.html",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "34",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<!doctype html><title>root</title>"
+      }
+    },
+    {
+      "name": "client route",
+      "tree": "full",
+      "method": "GET",
+      "path": "/threads/1",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "34",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<!doctype html><title>root</title>"
+      }
+    },
+    {
+      "name": "client route with a slash",
+      "tree": "full",
+      "method": "GET",
+      "path": "/threads/1/",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "34",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<!doctype html><title>root</title>"
+      }
+    },
+    {
+      "name": "folder with an index",
+      "tree": "full",
+      "method": "GET",
+      "path": "/docs",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "34",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<!doctype html><title>docs</title>"
+      }
+    },
+    {
+      "name": "folder with an index and a slash",
+      "tree": "full",
+      "method": "GET",
+      "path": "/docs/",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "34",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<!doctype html><title>docs</title>"
+      }
+    },
+    {
+      "name": "folder with a dot",
+      "tree": "full",
+      "method": "GET",
+      "path": "/secret.txt.d",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "34",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<!doctype html><title>root</title>"
+      }
+    },
+    {
+      "name": "folder with a dot and a slash",
+      "tree": "full",
+      "method": "GET",
+      "path": "/secret.txt.d/",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "34",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<!doctype html><title>root</title>"
+      }
+    },
+    {
+      "name": "missing file",
+      "tree": "full",
+      "method": "GET",
+      "path": "/missing.js",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "34",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<!doctype html><title>root</title>"
+      }
+    },
+    {
+      "name": "file under a file",
+      "tree": "full",
+      "method": "GET",
+      "path": "/app.js/x.js",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "34",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<!doctype html><title>root</title>"
+      }
+    },
+    {
+      "name": "upper-case html",
+      "tree": "full",
+      "method": "GET",
+      "path": "/UPPER.HTML",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "35",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<!doctype html><title>upper</title>"
+      }
+    },
+    {
+      "name": "empty file",
+      "tree": "full",
+      "method": "GET",
+      "path": "/empty.txt",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"0-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/plain",
+          "content-length": "0",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "svg",
+      "tree": "full",
+      "method": "GET",
+      "path": "/big.svg",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"640-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "image/svg+xml",
+          "content-length": "1600",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/>"
+      }
+    },
+    {
+      "name": "png",
+      "tree": "full",
+      "method": "GET",
+      "path": "/logo.png",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"3-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "image/png",
+          "content-length": "3",
+          "access-control-allow-origin": "*"
+        },
+        "body": "PNG"
+      }
+    },
+    {
+      "name": "web manifest",
+      "tree": "full",
+      "method": "GET",
+      "path": "/site.webmanifest",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"2-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "application/manifest+json",
+          "content-length": "2",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "{}"
+      }
+    },
+    {
+      "name": "unknown type",
+      "tree": "full",
+      "method": "GET",
+      "path": "/data.unknown-type",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"1-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "application/octet-stream",
+          "content-length": "1",
+          "access-control-allow-origin": "*"
+        },
+        "body": "?"
+      }
+    },
+    {
+      "name": "hidden file",
+      "tree": "full",
+      "method": "GET",
+      "path": "/.hidden",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "34",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<!doctype html><title>root</title>"
+      }
+    },
+    {
+      "name": "build manifest",
+      "tree": "full",
+      "method": "GET",
+      "path": "/.vite/manifest.json",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"102-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "application/json",
+          "content-length": "258",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "{\"index.html\":{\"file\":\"assets/index-abcd1234.js\",\"css\":[\"assets/index-abcd1234.css\"],\"assets\":[\"assets/font-AB_d-234.woff2\",\"assets/page-abcd1234.html\"],\"isEntry\":true},\"plain.ts\":{\"file\":\"assets/plain.js\"},\"deep.ts\":{\"file\":\"assets/deep/chunk-abcd1234.js\"}}"
+      }
+    },
+    {
+      "name": "encoded space",
+      "tree": "full",
+      "method": "GET",
+      "path": "/a%20b.txt",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"7-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/plain",
+          "content-length": "7",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "encoded"
+      }
+    },
+    {
+      "name": "encoded accent",
+      "tree": "full",
+      "method": "GET",
+      "path": "/%C3%A9.txt",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"e-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/plain",
+          "content-length": "14",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "encoded accent"
+      }
+    },
+    {
+      "name": "lower-case escape",
+      "tree": "full",
+      "method": "GET",
+      "path": "/%c3%a9.txt",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"e-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/plain",
+          "content-length": "14",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "encoded accent"
+      }
+    },
+    {
+      "name": "bad escape",
+      "tree": "full",
+      "method": "GET",
+      "path": "/%zz.txt",
+      "headers": {},
+      "answer": {
+        "status": 404,
+        "headers": {
+          "access-control-allow-origin": "*"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "cut escape",
+      "tree": "full",
+      "method": "GET",
+      "path": "/x%2",
+      "headers": {},
+      "answer": {
+        "status": 404,
+        "headers": {
+          "access-control-allow-origin": "*"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "lone percent",
+      "tree": "full",
+      "method": "GET",
+      "path": "/x%",
+      "headers": {},
+      "answer": {
+        "status": 404,
+        "headers": {
+          "access-control-allow-origin": "*"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "cut character",
+      "tree": "full",
+      "method": "GET",
+      "path": "/%C3.txt",
+      "headers": {},
+      "answer": {
+        "status": 404,
+        "headers": {
+          "access-control-allow-origin": "*"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "byte that is no character",
+      "tree": "full",
+      "method": "GET",
+      "path": "/%ff.txt",
+      "headers": {},
+      "answer": {
+        "status": 404,
+        "headers": {
+          "access-control-allow-origin": "*"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "surrogate",
+      "tree": "full",
+      "method": "GET",
+      "path": "/%ED%A0%80.txt",
+      "headers": {},
+      "answer": {
+        "status": 404,
+        "headers": {
+          "access-control-allow-origin": "*"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "bad escape in the query",
+      "tree": "full",
+      "method": "GET",
+      "path": "/app.js?x=%zz",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"9-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "content-length": "9",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export{}\n"
+      }
+    },
+    {
+      "name": "bad escape after a parent",
+      "tree": "full",
+      "method": "GET",
+      "path": "/%zz/../app.js",
+      "headers": {},
+      "answer": {
+        "status": 404,
+        "headers": {
+          "access-control-allow-origin": "*"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "semicolon",
+      "tree": "full",
+      "method": "GET",
+      "path": "/app.js;x=1",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "34",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<!doctype html><title>root</title>"
+      }
+    },
+    {
+      "name": "long path",
+      "tree": "full",
+      "method": "GET",
+      "path": "/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "34",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<!doctype html><title>root</title>"
+      }
+    },
+    {
+      "name": "encoded nul",
+      "tree": "full",
+      "method": "GET",
+      "path": "/x%00.txt",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "34",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<!doctype html><title>root</title>"
+      }
+    },
+    {
+      "name": "double slash",
+      "tree": "full",
+      "method": "GET",
+      "path": "//app.js",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"9-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "content-length": "9",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export{}\n"
+      }
+    },
+    {
+      "name": "triple slash",
+      "tree": "full",
+      "method": "GET",
+      "path": "///docs//big.html",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "4400",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n"
+      }
+    },
+    {
+      "name": "only slashes",
+      "tree": "full",
+      "method": "GET",
+      "path": "//",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "34",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<!doctype html><title>root</title>"
+      }
+    },
+    {
+      "name": "slash dot",
+      "tree": "full",
+      "method": "GET",
+      "path": "/.",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "34",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<!doctype html><title>root</title>"
+      }
+    },
+    {
+      "name": "slash double slash dot",
+      "tree": "full",
+      "method": "GET",
+      "path": "//.",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "34",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<!doctype html><title>root</title>"
+      }
+    },
+    {
+      "name": "dot segment",
+      "tree": "full",
+      "method": "GET",
+      "path": "/docs/./big.html",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "4400",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n"
+      }
+    },
+    {
+      "name": "parent inside",
+      "tree": "full",
+      "method": "GET",
+      "path": "/docs/../app.js",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"9-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "content-length": "9",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export{}\n"
+      }
+    },
+    {
+      "name": "parent outside",
+      "tree": "full",
+      "method": "GET",
+      "path": "/../app.js",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"9-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "content-length": "9",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export{}\n"
+      }
+    },
+    {
+      "name": "parents outside",
+      "tree": "full",
+      "method": "GET",
+      "path": "/../../../../etc/passwd",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "34",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<!doctype html><title>root</title>"
+      }
+    },
+    {
+      "name": "encoded parent",
+      "tree": "full",
+      "method": "GET",
+      "path": "/%2e%2e/app.js",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"9-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "content-length": "9",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export{}\n"
+      }
+    },
+    {
+      "name": "half encoded parent",
+      "tree": "full",
+      "method": "GET",
+      "path": "/.%2E/%2e./app.js",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"9-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "content-length": "9",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export{}\n"
+      }
+    },
+    {
+      "name": "encoded slash parent",
+      "tree": "full",
+      "method": "GET",
+      "path": "/..%2fapp.js",
+      "headers": {},
+      "answer": {
+        "status": 400,
+        "headers": {
+          "content-type": "text/plain",
+          "content-length": "24",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "Invalid static file path"
+      }
+    },
+    {
+      "name": "encoded backslash parent",
+      "tree": "full",
+      "method": "GET",
+      "path": "/..%5capp.js",
+      "headers": {},
+      "answer": {
+        "status": 400,
+        "headers": {
+          "content-type": "text/plain",
+          "content-length": "24",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "Invalid static file path"
+      }
+    },
+    {
+      "name": "nested encoded slash parent",
+      "tree": "full",
+      "method": "GET",
+      "path": "/docs/..%2f..%2fapp.js",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "34",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<!doctype html><title>root</title>"
+      }
+    },
+    {
+      "name": "leading dots name",
+      "tree": "full",
+      "method": "GET",
+      "path": "/..app.js",
+      "headers": {},
+      "answer": {
+        "status": 400,
+        "headers": {
+          "content-type": "text/plain",
+          "content-length": "24",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "Invalid static file path"
+      }
+    },
+    {
+      "name": "leading dots after a slash",
+      "tree": "full",
+      "method": "GET",
+      "path": "//..app.js",
+      "headers": {},
+      "answer": {
+        "status": 400,
+        "headers": {
+          "content-type": "text/plain",
+          "content-length": "24",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "Invalid static file path"
+      }
+    },
+    {
+      "name": "nested leading dots",
+      "tree": "full",
+      "method": "GET",
+      "path": "/docs/..app.js",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "34",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<!doctype html><title>root</title>"
+      }
+    },
+    {
+      "name": "three dots",
+      "tree": "full",
+      "method": "GET",
+      "path": "/...",
+      "headers": {},
+      "answer": {
+        "status": 400,
+        "headers": {
+          "content-type": "text/plain",
+          "content-length": "24",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "Invalid static file path"
+      }
+    },
+    {
+      "name": "backslash",
+      "tree": "full",
+      "method": "GET",
+      "path": "/docs\\big.html",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "4400",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n"
+      }
+    },
+    {
+      "name": "backslash parent",
+      "tree": "full",
+      "method": "GET",
+      "path": "/..\\..\\app.js",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"9-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "content-length": "9",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export{}\n"
+      }
+    },
+    {
+      "name": "trailing dot",
+      "tree": "full",
+      "method": "GET",
+      "path": "/app.",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "34",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<!doctype html><title>root</title>"
+      }
+    },
+    {
+      "name": "query with parent",
+      "tree": "full",
+      "method": "GET",
+      "path": "/app.js?/../x",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"9-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "content-length": "9",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export{}\n"
+      }
+    },
+    {
+      "name": "fragment",
+      "tree": "full",
+      "method": "GET",
+      "path": "/app.js#x",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"9-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "content-length": "9",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export{}\n"
+      }
+    },
+    {
+      "name": "built script",
+      "tree": "full",
+      "method": "GET",
+      "path": "/assets/index-abcd1234.js",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "public, max-age=31536000, immutable",
+          "etag": "W/\"1f40-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "content-length": "8000",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\n"
+      }
+    },
+    {
+      "name": "built style",
+      "tree": "full",
+      "method": "GET",
+      "path": "/assets/index-abcd1234.css",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "public, max-age=31536000, immutable",
+          "etag": "W/\"6-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/css",
+          "content-length": "6",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "body{}"
+      }
+    },
+    {
+      "name": "built font",
+      "tree": "full",
+      "method": "GET",
+      "path": "/assets/font-AB_d-234.woff2",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "public, max-age=31536000, immutable",
+          "etag": "W/\"4-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "font/woff2",
+          "content-length": "4",
+          "access-control-allow-origin": "*"
+        },
+        "body": "font"
+      }
+    },
+    {
+      "name": "hash-like name of no build",
+      "tree": "full",
+      "method": "GET",
+      "path": "/assets/custom-abcd1234.js",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"18-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "content-length": "24",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export const custom = 1;"
+      }
+    },
+    {
+      "name": "built without a hash",
+      "tree": "full",
+      "method": "GET",
+      "path": "/assets/plain.js",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"17-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "content-length": "23",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export const plain = 1;"
+      }
+    },
+    {
+      "name": "built html",
+      "tree": "full",
+      "method": "GET",
+      "path": "/assets/page-abcd1234.html",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "12",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<p>asset</p>"
+      }
+    },
+    {
+      "name": "built in a folder",
+      "tree": "full",
+      "method": "GET",
+      "path": "/assets/deep/chunk-abcd1234.js",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "public, max-age=31536000, immutable",
+          "etag": "W/\"16-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "content-length": "22",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export const deep = 1;"
+      }
+    },
+    {
+      "name": "built, missing",
+      "tree": "full",
+      "method": "GET",
+      "path": "/assets/gone-abcd1234.js",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "34",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<!doctype html><title>root</title>"
+      }
+    },
+    {
+      "name": "HEAD root",
+      "tree": "full",
+      "method": "HEAD",
+      "path": "/",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "34",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "HEAD big script",
+      "tree": "full",
+      "method": "HEAD",
+      "path": "/big.js",
+      "headers": {
+        "accept-encoding": "gzip"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"1f40-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "access-control-allow-origin": "*",
+          "content-encoding": "gzip",
+          "vary": "Accept-Encoding"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "POST root",
+      "tree": "full",
+      "method": "POST",
+      "path": "/",
+      "headers": {},
+      "answer": {
+        "status": 404,
+        "headers": {
+          "access-control-allow-origin": "*"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "POST big script",
+      "tree": "full",
+      "method": "POST",
+      "path": "/big.js",
+      "headers": {
+        "accept-encoding": "gzip"
+      },
+      "answer": {
+        "status": 404,
+        "headers": {
+          "access-control-allow-origin": "*"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "PUT root",
+      "tree": "full",
+      "method": "PUT",
+      "path": "/",
+      "headers": {},
+      "answer": {
+        "status": 404,
+        "headers": {
+          "access-control-allow-origin": "*"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "PUT big script",
+      "tree": "full",
+      "method": "PUT",
+      "path": "/big.js",
+      "headers": {
+        "accept-encoding": "gzip"
+      },
+      "answer": {
+        "status": 404,
+        "headers": {
+          "access-control-allow-origin": "*"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "DELETE root",
+      "tree": "full",
+      "method": "DELETE",
+      "path": "/",
+      "headers": {},
+      "answer": {
+        "status": 404,
+        "headers": {
+          "access-control-allow-origin": "*"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "DELETE big script",
+      "tree": "full",
+      "method": "DELETE",
+      "path": "/big.js",
+      "headers": {
+        "accept-encoding": "gzip"
+      },
+      "answer": {
+        "status": 404,
+        "headers": {
+          "access-control-allow-origin": "*"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "OPTIONS root",
+      "tree": "full",
+      "method": "OPTIONS",
+      "path": "/",
+      "headers": {},
+      "answer": {
+        "status": 204,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-allow-methods": "GET, POST, OPTIONS",
+          "access-control-max-age": "600",
+          "access-control-allow-headers": "authorization,b3,traceparent,content-type,dpop,x-t3-orchestration-protocol"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "OPTIONS big script",
+      "tree": "full",
+      "method": "OPTIONS",
+      "path": "/big.js",
+      "headers": {
+        "accept-encoding": "gzip"
+      },
+      "answer": {
+        "status": 204,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-allow-methods": "GET, POST, OPTIONS",
+          "access-control-max-age": "600",
+          "access-control-allow-headers": "authorization,b3,traceparent,content-type,dpop,x-t3-orchestration-protocol"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "HEAD png",
+      "tree": "full",
+      "method": "HEAD",
+      "path": "/big.png",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"640-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "image/png",
+          "content-length": "1600",
+          "access-control-allow-origin": "*"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "HEAD parent outside",
+      "tree": "full",
+      "method": "HEAD",
+      "path": "/..%2fapp.js",
+      "headers": {},
+      "answer": {
+        "status": 400,
+        "headers": {
+          "content-type": "text/plain",
+          "content-length": "24",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "preflight",
+      "tree": "full",
+      "method": "OPTIONS",
+      "path": "/",
+      "headers": {
+        "origin": "https://app.example",
+        "access-control-request-method": "GET",
+        "access-control-request-headers": "authorization"
+      },
+      "answer": {
+        "status": 204,
+        "headers": {
+          "access-control-allow-origin": "*",
+          "access-control-allow-methods": "GET, POST, OPTIONS",
+          "access-control-max-age": "600",
+          "access-control-allow-headers": "authorization,b3,traceparent,content-type,dpop,x-t3-orchestration-protocol"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "origin",
+      "tree": "full",
+      "method": "GET",
+      "path": "/app.js",
+      "headers": {
+        "origin": "https://app.example"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"9-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "content-length": "9",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export{}\n"
+      }
+    },
+    {
+      "name": "same etag",
+      "tree": "full",
+      "method": "GET",
+      "path": "/app.js",
+      "headers": {
+        "if-none-match": "W/\"9-19b76daa800\""
+      },
+      "answer": {
+        "status": 304,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"9-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "vary": "Accept-Encoding",
+          "access-control-allow-origin": "*"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "same etag, strong",
+      "tree": "full",
+      "method": "GET",
+      "path": "/app.js",
+      "headers": {
+        "if-none-match": "\"9-19b76daa800\""
+      },
+      "answer": {
+        "status": 304,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"9-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "vary": "Accept-Encoding",
+          "access-control-allow-origin": "*"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "same etag, lower-case w",
+      "tree": "full",
+      "method": "GET",
+      "path": "/app.js",
+      "headers": {
+        "if-none-match": "w/\"9-19b76daa800\""
+      },
+      "answer": {
+        "status": 304,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"9-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "vary": "Accept-Encoding",
+          "access-control-allow-origin": "*"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "etag in a list",
+      "tree": "full",
+      "method": "GET",
+      "path": "/app.js",
+      "headers": {
+        "if-none-match": "\"x\" , W/\"9-19b76daa800\""
+      },
+      "answer": {
+        "status": 304,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"9-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "vary": "Accept-Encoding",
+          "access-control-allow-origin": "*"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "any etag",
+      "tree": "full",
+      "method": "GET",
+      "path": "/app.js",
+      "headers": {
+        "if-none-match": "*"
+      },
+      "answer": {
+        "status": 304,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"9-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "vary": "Accept-Encoding",
+          "access-control-allow-origin": "*"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "other etag",
+      "tree": "full",
+      "method": "GET",
+      "path": "/app.js",
+      "headers": {
+        "if-none-match": "\"x\""
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"9-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "content-length": "9",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export{}\n"
+      }
+    },
+    {
+      "name": "empty etag",
+      "tree": "full",
+      "method": "GET",
+      "path": "/app.js",
+      "headers": {
+        "if-none-match": ""
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"9-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "content-length": "9",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export{}\n"
+      }
+    },
+    {
+      "name": "other etag, same date",
+      "tree": "full",
+      "method": "GET",
+      "path": "/app.js",
+      "headers": {
+        "if-none-match": "\"x\"",
+        "if-modified-since": "Thu, 01 Jan 2026 00:00:00 GMT"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"9-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "content-length": "9",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export{}\n"
+      }
+    },
+    {
+      "name": "same date",
+      "tree": "full",
+      "method": "GET",
+      "path": "/app.js",
+      "headers": {
+        "if-modified-since": "Thu, 01 Jan 2026 00:00:00 GMT"
+      },
+      "answer": {
+        "status": 304,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"9-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "vary": "Accept-Encoding",
+          "access-control-allow-origin": "*"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "later date",
+      "tree": "full",
+      "method": "GET",
+      "path": "/app.js",
+      "headers": {
+        "if-modified-since": "Thu, 01 Jan 2026 00:01:00 GMT"
+      },
+      "answer": {
+        "status": 304,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"9-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "vary": "Accept-Encoding",
+          "access-control-allow-origin": "*"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "earlier date",
+      "tree": "full",
+      "method": "GET",
+      "path": "/app.js",
+      "headers": {
+        "if-modified-since": "Wed, 31 Dec 2025 23:59:59 GMT"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"9-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "content-length": "9",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export{}\n"
+      }
+    },
+    {
+      "name": "ISO date",
+      "tree": "full",
+      "method": "GET",
+      "path": "/app.js",
+      "headers": {
+        "if-modified-since": "2026-01-01T00:00:00Z"
+      },
+      "answer": {
+        "status": 304,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"9-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "vary": "Accept-Encoding",
+          "access-control-allow-origin": "*"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "bad date",
+      "tree": "full",
+      "method": "GET",
+      "path": "/app.js",
+      "headers": {
+        "if-modified-since": "yesterday"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"9-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "content-length": "9",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export{}\n"
+      }
+    },
+    {
+      "name": "same etag, HEAD",
+      "tree": "full",
+      "method": "HEAD",
+      "path": "/app.js",
+      "headers": {
+        "if-none-match": "W/\"9-19b76daa800\""
+      },
+      "answer": {
+        "status": 304,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"9-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "vary": "Accept-Encoding",
+          "access-control-allow-origin": "*"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "any etag, html",
+      "tree": "full",
+      "method": "GET",
+      "path": "/",
+      "headers": {
+        "if-none-match": "*"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "34",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<!doctype html><title>root</title>"
+      }
+    },
+    {
+      "name": "later date, html",
+      "tree": "full",
+      "method": "GET",
+      "path": "/",
+      "headers": {
+        "if-modified-since": "Fri, 01 Jan 2100 00:00:00 GMT"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "content-length": "34",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<!doctype html><title>root</title>"
+      }
+    },
+    {
+      "name": "any etag, built script",
+      "tree": "full",
+      "method": "GET",
+      "path": "/assets/index-abcd1234.js",
+      "headers": {
+        "if-none-match": "*"
+      },
+      "answer": {
+        "status": 304,
+        "headers": {
+          "cache-control": "public, max-age=31536000, immutable",
+          "etag": "W/\"1f40-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "vary": "Accept-Encoding",
+          "access-control-allow-origin": "*"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "range is ignored",
+      "tree": "full",
+      "method": "GET",
+      "path": "/app.js",
+      "headers": {
+        "range": "bytes=0-1"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"9-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "content-length": "9",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export{}\n"
+      }
+    },
+    {
+      "name": "gzip, big script",
+      "tree": "full",
+      "method": "GET",
+      "path": "/big.js",
+      "headers": {
+        "accept-encoding": "gzip"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"1f40-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "access-control-allow-origin": "*",
+          "content-encoding": "gzip",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\n"
+      }
+    },
+    {
+      "name": "deflate, big script",
+      "tree": "full",
+      "method": "GET",
+      "path": "/big.js",
+      "headers": {
+        "accept-encoding": "deflate"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"1f40-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "access-control-allow-origin": "*",
+          "content-encoding": "deflate",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\n"
+      }
+    },
+    {
+      "name": "gzip and deflate, big script",
+      "tree": "full",
+      "method": "GET",
+      "path": "/big.js",
+      "headers": {
+        "accept-encoding": "deflate, gzip"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"1f40-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "access-control-allow-origin": "*",
+          "content-encoding": "gzip",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\n"
+      }
+    },
+    {
+      "name": "identity, big script",
+      "tree": "full",
+      "method": "GET",
+      "path": "/big.js",
+      "headers": {
+        "accept-encoding": "identity"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"1f40-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "content-length": "8000",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\n"
+      }
+    },
+    {
+      "name": "gzip refused, big script",
+      "tree": "full",
+      "method": "GET",
+      "path": "/big.js",
+      "headers": {
+        "accept-encoding": "gzip;q=0"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"1f40-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "content-length": "8000",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\n"
+      }
+    },
+    {
+      "name": "anything but gzip, big script",
+      "tree": "full",
+      "method": "GET",
+      "path": "/big.js",
+      "headers": {
+        "accept-encoding": "gzip;q=0, br;q=0, *"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"1f40-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "access-control-allow-origin": "*",
+          "content-encoding": "deflate",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\n"
+      }
+    },
+    {
+      "name": "bad encoding, big script",
+      "tree": "full",
+      "method": "GET",
+      "path": "/big.js",
+      "headers": {
+        "accept-encoding": "gzip;q=2"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"1f40-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "content-length": "8000",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\n"
+      }
+    },
+    {
+      "name": "browser, big script",
+      "tree": "full",
+      "method": "GET",
+      "path": "/big.js",
+      "headers": {
+        "accept-encoding": "gzip, deflate, br, zstd"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"1f40-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "access-control-allow-origin": "*",
+          "content-encoding": "br",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\nexport const x = 1;\n"
+      }
+    },
+    {
+      "name": "gzip, small script",
+      "tree": "full",
+      "method": "GET",
+      "path": "/app.js",
+      "headers": {
+        "accept-encoding": "gzip"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"9-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "content-length": "9",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export{}\n"
+      }
+    },
+    {
+      "name": "gzip, big png",
+      "tree": "full",
+      "method": "GET",
+      "path": "/big.png",
+      "headers": {
+        "accept-encoding": "gzip"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"640-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "image/png",
+          "content-length": "1600",
+          "access-control-allow-origin": "*"
+        },
+        "body": "PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG PNG "
+      }
+    },
+    {
+      "name": "gzip, big svg",
+      "tree": "full",
+      "method": "GET",
+      "path": "/big.svg",
+      "headers": {
+        "accept-encoding": "gzip"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"640-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "image/svg+xml",
+          "access-control-allow-origin": "*",
+          "content-encoding": "gzip",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/>"
+      }
+    },
+    {
+      "name": "gzip, big html",
+      "tree": "full",
+      "method": "GET",
+      "path": "/docs/big.html",
+      "headers": {
+        "accept-encoding": "gzip"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "content-security-policy": "frame-ancestors 'none'",
+          "x-frame-options": "DENY",
+          "content-type": "text/html; charset=utf-8",
+          "access-control-allow-origin": "*",
+          "content-encoding": "gzip",
+          "vary": "Accept-Encoding"
+        },
+        "body": "<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n<p>big</p>\n"
+      }
+    },
+    {
+      "name": "gzip, built script",
+      "tree": "full",
+      "method": "GET",
+      "path": "/assets/index-abcd1234.js",
+      "headers": {
+        "accept-encoding": "gzip"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "public, max-age=31536000, immutable",
+          "etag": "W/\"1f40-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "access-control-allow-origin": "*",
+          "content-encoding": "gzip",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\n"
+      }
+    },
+    {
+      "name": "gzip, empty file",
+      "tree": "full",
+      "method": "GET",
+      "path": "/empty.txt",
+      "headers": {
+        "accept-encoding": "gzip"
+      },
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"0-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/plain",
+          "content-length": "0",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "gzip, refused path",
+      "tree": "full",
+      "method": "GET",
+      "path": "/..%2fapp.js",
+      "headers": {
+        "accept-encoding": "gzip"
+      },
+      "answer": {
+        "status": 400,
+        "headers": {
+          "content-type": "text/plain",
+          "content-length": "24",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "Invalid static file path"
+      }
+    },
+    {
+      "name": "bad host",
+      "tree": "full",
+      "method": "GET",
+      "path": "/",
+      "headers": {
+        "host": "[bad"
+      },
+      "answer": {
+        "status": 400,
+        "headers": {
+          "content-type": "text/plain",
+          "content-length": "11",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "Bad Request"
+      }
+    },
+    {
+      "name": "HEAD missing",
+      "tree": "noIndex",
+      "method": "HEAD",
+      "path": "/x",
+      "headers": {},
+      "answer": {
+        "status": 404,
+        "headers": {
+          "content-type": "text/plain",
+          "content-length": "9",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": ""
+      }
+    },
+    {
+      "name": "no index",
+      "tree": "noIndex",
+      "method": "GET",
+      "path": "/",
+      "headers": {},
+      "answer": {
+        "status": 404,
+        "headers": {
+          "content-type": "text/plain",
+          "content-length": "9",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "Not Found"
+      }
+    },
+    {
+      "name": "no index, missing file",
+      "tree": "noIndex",
+      "method": "GET",
+      "path": "/missing.js",
+      "headers": {},
+      "answer": {
+        "status": 404,
+        "headers": {
+          "content-type": "text/plain",
+          "content-length": "9",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "Not Found"
+      }
+    },
+    {
+      "name": "no index, file",
+      "tree": "noIndex",
+      "method": "GET",
+      "path": "/app.js",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"9-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "content-length": "9",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export{}\n"
+      }
+    },
+    {
+      "name": "built script, bad manifest",
+      "tree": "badManifest",
+      "method": "GET",
+      "path": "/assets/index-abcd1234.js",
+      "headers": {},
+      "answer": {
+        "status": 200,
+        "headers": {
+          "cache-control": "no-cache",
+          "etag": "W/\"1f40-19b76daa800\"",
+          "last-modified": "Thu, 01 Jan 2026 00:00:00 GMT",
+          "content-type": "text/javascript",
+          "content-length": "8000",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "export const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\nexport const a = 1;\n"
+      }
+    },
+    {
+      "name": "no static folder",
+      "tree": "none",
+      "method": "GET",
+      "path": "/",
+      "headers": {},
+      "answer": {
+        "status": 503,
+        "headers": {
+          "content-type": "text/plain",
+          "content-length": "50",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "No static directory configured and no dev URL set."
+      }
+    },
+    {
+      "name": "no static folder, parent outside",
+      "tree": "none",
+      "method": "GET",
+      "path": "/..%2fapp.js",
+      "headers": {},
+      "answer": {
+        "status": 503,
+        "headers": {
+          "content-type": "text/plain",
+          "content-length": "50",
+          "access-control-allow-origin": "*",
+          "vary": "Accept-Encoding"
+        },
+        "body": "No static directory configured and no dev URL set."
+      }
+    }
+  ]
+}

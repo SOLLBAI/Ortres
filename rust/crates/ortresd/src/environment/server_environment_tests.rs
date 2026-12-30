@@ -75,6 +75,8 @@ impl Server {
                 db_path: state_dir.join("statev2.sqlite").display().to_string(),
                 desktop_app_update: false,
                 desktop_host_control_fd: None,
+                server_browser: true,
+                speech_engine: true,
             },
             host: ServerEnvironmentHost {
                 process: invocation::HostProcess {
@@ -210,6 +212,16 @@ async fn advertises_desktop_app_updates_only_when_the_desktop_can_install_them()
 }
 
 #[tokio::test]
+async fn offers_browser_tabs_only_where_its_browser_can_run() {
+    let mut server = Server::new();
+    let offered = server.capabilities().await;
+    assert_eq!(offered.get("serverBrowser"), Some(&json!(true)));
+    server.config.server_browser = false;
+    let withheld = server.capabilities().await;
+    assert_eq!(withheld.get("serverBrowser"), None);
+}
+
+#[tokio::test]
 async fn a_server_the_launcher_manages_updates_itself_through_it() {
     let mut server = Server::new();
     server.launcher.connected = true;
@@ -260,6 +272,10 @@ async fn advertises_voice_transcription_on_supported_platforms() {
             supported,
             "{platform}-{architecture}-{libc}"
         );
+        server.config.speech_engine = false;
+        let without = server.capabilities().await;
+        assert_eq!(without["voiceTranscription"], false);
+        assert_eq!(without["cloudVoiceTranscription"], true);
     }
 }
 

@@ -7,6 +7,7 @@ mod fakes;
 mod file_pickers;
 mod navigation;
 mod profiles;
+mod real_browser;
 mod recording;
 mod tab_budget;
 mod viewers;
@@ -33,8 +34,10 @@ use crate::preview::manager::{
 };
 use crate::preview_agent_activity::PreviewAgentActivity;
 
+use crate::preview::reported_profiles::{
+    BrowserProfile, BrowserProfileKind, PreviewReportProfilesInput,
+};
 use fakes::*;
-use take_session_copies::{BrowserProfile, BrowserProfileKind, PreviewReportProfilesInput};
 
 const THREAD: &str = "browser-test-thread";
 const ENVIRONMENT: &str = "browser-test-environment";
@@ -111,9 +114,10 @@ impl Harness {
             agent_turns: activity.changes(),
             agent_scope: Arc::new(ortres_shared::agent_scope::AgentScope),
             executable: Arc::new(|| {
-                async { Err("mock Chromium does not need an executable".to_owned()) }.boxed()
+                async { Err(js_error("mock Chromium does not need an executable")) }.boxed()
             }),
-            diagnose: Arc::new(|failure| async move { Ok(failure.output) }.boxed()),
+            diagnose: Arc::new(|_| async { None }.boxed()),
+            profiles: None,
             contexts: Box::new(move |options| {
                 *lock(&contexts.on_context_close) = options.on_context_close;
                 Arc::new(FakeContexts(contexts))

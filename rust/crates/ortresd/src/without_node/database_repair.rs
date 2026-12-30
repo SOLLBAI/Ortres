@@ -1,0 +1,143 @@
+//! The repair of a database that does not shrink on its own, which needs the file for itself:
+//! `compact` and `runRequestedReclaim` of DatabaseMaintenance.ts. It runs before this server opens
+//! the database when Settings asked for it, and by `t3 doctor`, which Settings names where nothing
+//! starts the server again.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use futures::FutureExt as _;
+use ortres_store::database_maintenance::{
+    CompactSummary, DatabaseCompactError, DatabaseMaintenanceError, DatabaseMissingError, OnStepFn,
+    RebuildSearchFn, ReclaimOutcome, SqlFn, compact, run_requested_reclaim,
+};
+use ortres_store::migrations::rebuild_message_search;
+use rusqlite::{Connection, ErrorCode, OpenFlags};
+
+use super::ARGUMENT;
+use crate::cli::invocation::host_shell_word;
+use crate::database_storage_host::{Shared, prune, rows_of, with_connection};
+
+/// The first argument after [`ARGUMENT`].
+pub const COMMAND: &str = "doctor";
+/// Programs of a server that just stopped can hold the file for a moment.
+const RETRIES: usize = 10;
+const RETRY_DELAY: Duration = Duration::from_secs(1);
+
+/// What Settings shows for a server that nothing starts again, by the path of this program, as `t3`
+/// need not be installed.
+pub fn command(platform: &str, program: &str, base_dir: &str) -> String {
+    // PowerShell runs a quoted path only through the call operator.
+    let call = if platform == "win32" { "& " } else { "" };
+    let word = |text: &str| host_shell_word(platform, text);
+    format!(
+        "{call}{} {ARGUMENT} {COMMAND} --base-dir {}",
+        word(program),
+        word(base_dir)
+    )
+}
+
+fn open(path: &Path) -> rusqlite::Result<Connection> {
+    // Never made here.
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let connection = Connection::open_with_flags(path, flags)?;
+    ortres_db::prepare_writer(&connection)?;
+    Ok(connection)
+}
+
+fn sql_over(connection: &Shared) -> SqlFn {
+    let connection = Arc::clone(connection);
+    Arc::new(move |sql| {
+        let connection = Arc::clone(&connection);
+        async move {
+            let ran = with_connection(&connection, move |connection| {
+                rows_of(connection, &sql).map_err(|error| match error.sqlite_error_code() {
+                    // The name by which `lock_exclusively` knows it.
+                    Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => {
+                        format!("LockTimeoutError: {error}")
+                    }
+                    _ => error.to_string(),
+                })
+            });
+            ran.await
+        }
+        .boxed()
+    })
+}
+
+/// Refuses while anything else has the database open.
+pub async fn compact_once(
+    database: &Path,
+    on_step: &OnStepFn,
+) -> Result<CompactSummary, DatabaseMaintenanceError> {
+    let path = database.to_string_lossy().into_owned();
+    if !database.exists() {
+        let missing = DatabaseMissingError::new(&path);
+        return Err(DatabaseMaintenanceError::Missing(missing));
+    }
+    let opened = open(database).map_err(|error| {
+        DatabaseMaintenanceError::Compact(DatabaseCompactError {
+            path: path.clone(),
+            cause: error.to_string(),
+        })
+    })?;
+    let connection: Shared = Arc::new(Mutex::new(opened));
+    let (pruned, searched) = (Arc::clone(&connection), Arc::clone(&connection));
+    let prune_event_store = || async move {
+        let pruned = with_connection(&pruned, |connection| prune(connection, &mut || {})).await?;
+        Ok(CompactSummary {
+            deleted_event_count: pruned.deleted_event_count,
+            deleted_receipt_count: pruned.deleted_receipt_count,
+        })
+    };
+    let rebuild_search: RebuildSearchFn = Arc::new(move |_| {
+        let connection = Arc::clone(&searched);
+        async move {
+            let rebuilt = with_connection(&connection, |connection| {
+                rebuild_message_search(connection).map_err(|error| error.to_string())
+            });
+            rebuilt.await
+        }
+        .boxed()
+    });
+    let sql = sql_over(&connection);
+    compact(&sql, &path, prune_event_store, rebuild_search, on_step).await
+}
+
+/// Killed midway, it leaves the database as it was or with whole pages of old events gone.
+async fn compact_alone(
+    database: &Path,
+    on_step: &OnStepFn,
+) -> Result<CompactSummary, DatabaseMaintenanceError> {
+    for _ in 0..RETRIES {
+        match compact_once(database, on_step).await {
+            Err(DatabaseMaintenanceError::InUse(_)) => tokio::time::sleep(RETRY_DELAY).await,
+            done => return done,
+        }
+    }
+    compact_once(database, on_step).await
+}
+
+/// The repair that Settings asked for, if it did. A failure stays for Settings to show and does not
+/// keep the server from starting.
+pub async fn run_requested(database: &Path) {
+    let path = database.to_string_lossy();
+    let repair = || async {
+        println!("Reclaiming database space. This can take minutes.");
+        compact_alone(database, &|_| std::future::ready(()).boxed()).await
+    };
+    match run_requested_reclaim(&path, repair).await {
+        ReclaimOutcome::NoRequest => {}
+        ReclaimOutcome::Reclaimed(result) => {
+            tracing::info!(?result, "Reclaimed database space");
+        }
+        ReclaimOutcome::Failed(message) => {
+            tracing::warn!(message, "Database space reclamation failed");
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "database_repair_tests.rs"]
+mod tests;

@@ -1,0 +1,666 @@
+{
+  "archive": "a made-up agent",
+  "steps": [
+    {
+      "serve": null
+    },
+    {
+      "step": "no agent",
+      "op": "inspect",
+      "settings": {},
+      "answer": {
+        "status": "unconfigured"
+      }
+    },
+    {
+      "step": "no agent",
+      "op": "resolve",
+      "settings": {},
+      "answer": {
+        "error": {
+          "reason": "registry_unavailable",
+          "detail": "Could not fetch ACP Registry index from {{registry}}."
+        }
+      }
+    },
+    {
+      "step": "no registry",
+      "op": "inspect",
+      "settings": {
+        "agentId": "alpha"
+      },
+      "answer": {
+        "error": {
+          "reason": "registry_unavailable",
+          "detail": "Could not fetch ACP Registry index from {{registry}}."
+        }
+      }
+    },
+    {
+      "serve": "{"
+    },
+    {
+      "step": "a registry without JSON",
+      "op": "inspect",
+      "settings": {
+        "agentId": "alpha"
+      },
+      "answer": {
+        "error": {
+          "reason": "registry_unavailable",
+          "detail": "ACP Registry returned invalid JSON."
+        }
+      }
+    },
+    {
+      "serve": "{\"agents\":1}"
+    },
+    {
+      "step": "a registry without agents",
+      "op": "resolve",
+      "settings": {
+        "agentId": "alpha"
+      },
+      "answer": {
+        "error": {
+          "reason": "registry_unavailable",
+          "detail": "ACP Registry returned an invalid index."
+        }
+      }
+    },
+    {
+      "serve": "{\"version\":\"1.0.0\",\"agents\":[{\"id\":\"alpha\",\"name\":\"alpha\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"binary\":{\"darwin-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"acp\"],\"env\":{\"FROM\":\"registry\"},\"sha256\":\"b1f61ae98e70535852c0de49fbbaa86c0fd08a02110b4ff07929d28f678e9d99\"},\"darwin-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"acp\"],\"env\":{\"FROM\":\"registry\"},\"sha256\":\"b1f61ae98e70535852c0de49fbbaa86c0fd08a02110b4ff07929d28f678e9d99\"},\"linux-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"acp\"],\"env\":{\"FROM\":\"registry\"},\"sha256\":\"b1f61ae98e70535852c0de49fbbaa86c0fd08a02110b4ff07929d28f678e9d99\"},\"linux-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"acp\"],\"env\":{\"FROM\":\"registry\"},\"sha256\":\"b1f61ae98e70535852c0de49fbbaa86c0fd08a02110b4ff07929d28f678e9d99\"},\"windows-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"acp\"],\"env\":{\"FROM\":\"registry\"},\"sha256\":\"b1f61ae98e70535852c0de49fbbaa86c0fd08a02110b4ff07929d28f678e9d99\"},\"windows-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"acp\"],\"env\":{\"FROM\":\"registry\"},\"sha256\":\"b1f61ae98e70535852c0de49fbbaa86c0fd08a02110b4ff07929d28f678e9d99\"}}},\"website\":\"https://alpha.test/\",\"repository\":\"https://code.test/alpha\"},{\"id\":\"cline\",\"name\":\"cline\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"binary\":{\"darwin-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"--acp\"]},\"darwin-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"--acp\"]},\"linux-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"--acp\"]},\"linux-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"--acp\"]},\"windows-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"--acp\"]},\"windows-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"--acp\"]}}}},{\"id\":\"forged\",\"name\":\"forged\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"binary\":{\"darwin-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"},\"darwin-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"},\"linux-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"},\"linux-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"},\"windows-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"},\"windows-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"}}}},{\"id\":\"package\",\"name\":\"package\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"npx\":{\"package\":\"@made/up@1.0.0\",\"args\":[\"--stdio\"]}}},{\"id\":\"python\",\"name\":\"python\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"uvx\":{\"package\":\"made-up@1.0.0\"}}},{\"id\":\"antigravity-acp\",\"name\":\"antigravity-acp\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"binary\":{\"darwin-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"},\"darwin-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"},\"linux-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"},\"linux-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"},\"windows-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"},\"windows-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"}}}},{\"id\":\"unsafe\",\"name\":\"unsafe\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"binary\":{\"darwin-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"../agent.exe\"},\"darwin-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"../agent.exe\"},\"linux-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"../agent.exe\"},\"linux-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"../agent.exe\"},\"windows-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"../agent.exe\"},\"windows-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"../agent.exe\"}}}},{\"id\":\"lost\",\"name\":\"lost\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"binary\":{\"darwin-aarch64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"},\"darwin-x86_64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"},\"linux-aarch64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"},\"linux-x86_64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"},\"windows-aarch64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"},\"windows-x86_64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"}}}},{\"id\":\"moved\",\"name\":\"moved\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"binary\":{\"darwin-aarch64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"},\"darwin-x86_64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"},\"linux-aarch64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"},\"linux-x86_64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"},\"windows-aarch64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"},\"windows-x86_64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"}}}}]}"
+    },
+    {
+      "step": "a binary that is not there",
+      "op": "inspect",
+      "settings": {
+        "agentId": "alpha"
+      },
+      "answer": {
+        "status": "unprepared",
+        "agentId": "alpha",
+        "version": "1.0.0",
+        "distribution": "binary"
+      }
+    },
+    {
+      "serve": null
+    },
+    {
+      "step": "an unknown agent",
+      "op": "inspect",
+      "settings": {
+        "agentId": "nobody"
+      },
+      "answer": {
+        "status": "not_found",
+        "agentId": "nobody"
+      }
+    },
+    {
+      "step": "an unknown agent",
+      "op": "resolve",
+      "settings": {
+        "agentId": "nobody"
+      },
+      "answer": {
+        "error": {
+          "reason": "agent_not_found",
+          "detail": "ACP Registry does not contain agent 'nobody'."
+        }
+      }
+    },
+    {
+      "step": "a distribution the agent lacks",
+      "op": "inspect",
+      "settings": {
+        "agentId": "alpha",
+        "distribution": "uvx"
+      },
+      "answer": {
+        "status": "unsupported",
+        "agentId": "alpha",
+        "version": "1.0.0"
+      }
+    },
+    {
+      "step": "a distribution the agent lacks",
+      "op": "resolve",
+      "settings": {
+        "agentId": "alpha",
+        "distribution": "uvx"
+      },
+      "answer": {
+        "error": {
+          "reason": "unsupported_distribution",
+          "detail": "ACP Registry agent alpha has no uvx distribution for {{platform}}."
+        }
+      }
+    },
+    {
+      "step": "a command that leaves its folder",
+      "op": "inspect",
+      "settings": {
+        "agentId": "unsafe"
+      },
+      "answer": {
+        "status": "unsupported",
+        "agentId": "unsafe",
+        "version": "1.0.0"
+      }
+    },
+    {
+      "step": "a command that leaves its folder",
+      "op": "resolve",
+      "settings": {
+        "agentId": "unsafe"
+      },
+      "answer": {
+        "error": {
+          "reason": "archive_invalid",
+          "detail": "ACP Registry agent unsafe declares an unsafe command path '../agent.exe'."
+        }
+      }
+    },
+    {
+      "step": "a binary",
+      "op": "resolve",
+      "settings": {
+        "agentId": " alpha "
+      },
+      "answer": {
+        "distribution": "binary",
+        "spawn": {
+          "command": "{{home}}/tools/alpha/1.0.0/{{target}}/bin/agent.exe",
+          "args": ["acp"],
+          "cwd": "/work",
+          "env": {
+            "PATH": "{{home}}/bin",
+            "MADE_UP": "given",
+            "FROM": "registry"
+          }
+        }
+      }
+    },
+    {
+      "step": "a binary that is there",
+      "op": "inspect",
+      "settings": {
+        "agentId": "alpha"
+      },
+      "answer": {
+        "status": "ready",
+        "agentId": "alpha",
+        "version": "1.0.0",
+        "distribution": "binary",
+        "documentationUrl": "https://alpha.test/"
+      }
+    },
+    {
+      "step": "a binary that is there",
+      "op": "resolve",
+      "settings": {
+        "agentId": "alpha"
+      },
+      "answer": {
+        "distribution": "binary",
+        "spawn": {
+          "command": "{{home}}/tools/alpha/1.0.0/{{target}}/bin/agent.exe",
+          "args": ["acp"],
+          "cwd": "/work",
+          "env": {
+            "PATH": "{{home}}/bin",
+            "MADE_UP": "given",
+            "FROM": "registry"
+          }
+        }
+      }
+    },
+    {
+      "step": "a binary that thinks",
+      "op": "resolve",
+      "settings": {
+        "agentId": "cline",
+        "thinking": "High"
+      },
+      "answer": {
+        "distribution": "binary",
+        "spawn": {
+          "command": "{{home}}/tools/cline/1.0.0/{{target}}/bin/agent.exe",
+          "args": ["--acp", "--thinking", "high"],
+          "cwd": "/work",
+          "env": {
+            "PATH": "{{home}}/bin",
+            "MADE_UP": "given"
+          }
+        }
+      }
+    },
+    {
+      "step": "a binary with another digest",
+      "op": "resolve",
+      "settings": {
+        "agentId": "forged"
+      },
+      "answer": {
+        "error": {
+          "reason": "checksum_mismatch",
+          "detail": "ACP Registry agent forged download did not match its declared SHA-256."
+        }
+      }
+    },
+    {
+      "step": "a binary with another digest",
+      "op": "inspect",
+      "settings": {
+        "agentId": "forged"
+      },
+      "answer": {
+        "status": "unprepared",
+        "agentId": "forged",
+        "version": "1.0.0",
+        "distribution": "binary"
+      }
+    },
+    {
+      "step": "a binary that unpacks itself",
+      "op": "resolve",
+      "settings": {
+        "agentId": "antigravity-acp"
+      },
+      "answer": {
+        "distribution": "binary",
+        "spawn": {
+          "command": "{{home}}/tools/antigravity-acp/1.0.0/{{target}}/bin/agent.exe",
+          "args": [],
+          "cwd": "/work",
+          "env": {
+            "PATH": "{{home}}/bin",
+            "MADE_UP": "given",
+            "{{temp}}": "{{home}}/userdata/antigravity-tmp/acp-registry/{{run}}"
+          }
+        }
+      }
+    },
+    {
+      "step": "a package",
+      "op": "inspect",
+      "settings": {
+        "agentId": "package"
+      },
+      "answer": {
+        "status": "ready",
+        "agentId": "package",
+        "version": "1.0.0",
+        "distribution": "npx"
+      }
+    },
+    {
+      "step": "a package without its manager",
+      "op": "inspect",
+      "settings": {
+        "agentId": "python"
+      },
+      "answer": {
+        "status": "missing_runner",
+        "agentId": "python",
+        "version": "1.0.0",
+        "distribution": "uvx",
+        "runner": "uv"
+      }
+    },
+    {
+      "step": "a package without its manager",
+      "op": "resolve",
+      "settings": {
+        "agentId": "python"
+      },
+      "answer": {
+        "error": {
+          "reason": "runner_unavailable",
+          "detail": "ACP Registry agent python requires 'uv', but it is not available on this environment's PATH."
+        }
+      }
+    },
+    {
+      "step": "a command of the user",
+      "op": "inspect",
+      "settings": {
+        "agentId": "python",
+        "commandPath": "tool.exe"
+      },
+      "answer": {
+        "status": "ready",
+        "agentId": "python",
+        "version": null,
+        "distribution": "uvx"
+      }
+    },
+    {
+      "step": "a missing command of the user",
+      "op": "inspect",
+      "settings": {
+        "agentId": "python",
+        "commandPath": "gone"
+      },
+      "answer": {
+        "status": "missing_runner",
+        "agentId": "python",
+        "version": "1.0.0",
+        "distribution": "uvx",
+        "runner": "gone"
+      }
+    },
+    {
+      "step": "a missing command of the user",
+      "op": "resolve",
+      "settings": {
+        "agentId": "python",
+        "commandPath": "gone"
+      },
+      "answer": {
+        "error": {
+          "reason": "runner_unavailable",
+          "detail": "ACP Registry agent python requires 'gone', but it is not available on this provider instance's PATH."
+        }
+      }
+    },
+    {
+      "step": "a command of the user",
+      "op": "resolve",
+      "settings": {
+        "agentId": "package",
+        "commandPath": "tool.exe"
+      },
+      "answer": {
+        "distribution": "npx",
+        "spawn": {
+          "command": "{{home}}/bin/tool.exe",
+          "args": ["--stdio"],
+          "cwd": "/work",
+          "env": {
+            "PATH": "{{home}}/bin",
+            "MADE_UP": "given"
+          }
+        }
+      }
+    },
+    {
+      "step": "an archive that is gone, and no newer index",
+      "op": "resolve",
+      "settings": {
+        "agentId": "moved"
+      },
+      "answer": {
+        "error": {
+          "reason": "download_failed",
+          "detail": "Could not download ACP Registry agent moved 1.0.0."
+        }
+      }
+    },
+    {
+      "serve": "{\"version\":\"1.0.0\",\"agents\":[{\"id\":\"alpha\",\"name\":\"alpha\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"binary\":{\"darwin-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"acp\"],\"env\":{\"FROM\":\"registry\"},\"sha256\":\"b1f61ae98e70535852c0de49fbbaa86c0fd08a02110b4ff07929d28f678e9d99\"},\"darwin-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"acp\"],\"env\":{\"FROM\":\"registry\"},\"sha256\":\"b1f61ae98e70535852c0de49fbbaa86c0fd08a02110b4ff07929d28f678e9d99\"},\"linux-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"acp\"],\"env\":{\"FROM\":\"registry\"},\"sha256\":\"b1f61ae98e70535852c0de49fbbaa86c0fd08a02110b4ff07929d28f678e9d99\"},\"linux-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"acp\"],\"env\":{\"FROM\":\"registry\"},\"sha256\":\"b1f61ae98e70535852c0de49fbbaa86c0fd08a02110b4ff07929d28f678e9d99\"},\"windows-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"acp\"],\"env\":{\"FROM\":\"registry\"},\"sha256\":\"b1f61ae98e70535852c0de49fbbaa86c0fd08a02110b4ff07929d28f678e9d99\"},\"windows-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"acp\"],\"env\":{\"FROM\":\"registry\"},\"sha256\":\"b1f61ae98e70535852c0de49fbbaa86c0fd08a02110b4ff07929d28f678e9d99\"}}},\"website\":\"https://alpha.test/\",\"repository\":\"https://code.test/alpha\"},{\"id\":\"cline\",\"name\":\"cline\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"binary\":{\"darwin-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"--acp\"]},\"darwin-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"--acp\"]},\"linux-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"--acp\"]},\"linux-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"--acp\"]},\"windows-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"--acp\"]},\"windows-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"--acp\"]}}}},{\"id\":\"forged\",\"name\":\"forged\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"binary\":{\"darwin-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"},\"darwin-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"},\"linux-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"},\"linux-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"},\"windows-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"},\"windows-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"}}}},{\"id\":\"package\",\"name\":\"package\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"npx\":{\"package\":\"@made/up@1.0.0\",\"args\":[\"--stdio\"]}}},{\"id\":\"python\",\"name\":\"python\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"uvx\":{\"package\":\"made-up@1.0.0\"}}},{\"id\":\"antigravity-acp\",\"name\":\"antigravity-acp\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"binary\":{\"darwin-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"},\"darwin-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"},\"linux-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"},\"linux-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"},\"windows-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"},\"windows-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"}}}},{\"id\":\"unsafe\",\"name\":\"unsafe\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"binary\":{\"darwin-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"../agent.exe\"},\"darwin-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"../agent.exe\"},\"linux-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"../agent.exe\"},\"linux-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"../agent.exe\"},\"windows-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"../agent.exe\"},\"windows-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"../agent.exe\"}}}},{\"id\":\"lost\",\"name\":\"lost\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"binary\":{\"darwin-aarch64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"},\"darwin-x86_64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"},\"linux-aarch64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"},\"linux-x86_64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"},\"windows-aarch64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"},\"windows-x86_64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"}}}},{\"id\":\"moved\",\"name\":\"moved\",\"version\":\"2.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"binary\":{\"darwin-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"},\"darwin-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"},\"linux-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"},\"linux-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"},\"windows-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"},\"windows-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"}}}}]}"
+    },
+    {
+      "step": "an archive that is gone from the newer index too",
+      "op": "resolve",
+      "settings": {
+        "agentId": "lost"
+      },
+      "answer": {
+        "error": {
+          "reason": "download_failed",
+          "detail": "Could not download ACP Registry agent lost 1.0.0."
+        }
+      }
+    },
+    {
+      "serve": "{\"version\":\"1.0.0\",\"agents\":[{\"id\":\"alpha\",\"name\":\"alpha\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"binary\":{\"darwin-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"acp\"],\"env\":{\"FROM\":\"registry\"},\"sha256\":\"b1f61ae98e70535852c0de49fbbaa86c0fd08a02110b4ff07929d28f678e9d99\"},\"darwin-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"acp\"],\"env\":{\"FROM\":\"registry\"},\"sha256\":\"b1f61ae98e70535852c0de49fbbaa86c0fd08a02110b4ff07929d28f678e9d99\"},\"linux-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"acp\"],\"env\":{\"FROM\":\"registry\"},\"sha256\":\"b1f61ae98e70535852c0de49fbbaa86c0fd08a02110b4ff07929d28f678e9d99\"},\"linux-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"acp\"],\"env\":{\"FROM\":\"registry\"},\"sha256\":\"b1f61ae98e70535852c0de49fbbaa86c0fd08a02110b4ff07929d28f678e9d99\"},\"windows-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"acp\"],\"env\":{\"FROM\":\"registry\"},\"sha256\":\"b1f61ae98e70535852c0de49fbbaa86c0fd08a02110b4ff07929d28f678e9d99\"},\"windows-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"acp\"],\"env\":{\"FROM\":\"registry\"},\"sha256\":\"b1f61ae98e70535852c0de49fbbaa86c0fd08a02110b4ff07929d28f678e9d99\"}}},\"website\":\"https://alpha.test/\",\"repository\":\"https://code.test/alpha\"},{\"id\":\"cline\",\"name\":\"cline\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"binary\":{\"darwin-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"--acp\"]},\"darwin-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"--acp\"]},\"linux-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"--acp\"]},\"linux-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"--acp\"]},\"windows-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"--acp\"]},\"windows-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"--acp\"]}}}},{\"id\":\"forged\",\"name\":\"forged\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"binary\":{\"darwin-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"},\"darwin-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"},\"linux-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"},\"linux-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"},\"windows-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"},\"windows-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"}}}},{\"id\":\"package\",\"name\":\"package\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"npx\":{\"package\":\"@made/up@1.0.0\",\"args\":[\"--stdio\"]}}},{\"id\":\"python\",\"name\":\"python\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"uvx\":{\"package\":\"made-up@1.0.0\"}}},{\"id\":\"antigravity-acp\",\"name\":\"antigravity-acp\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"binary\":{\"darwin-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"},\"darwin-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"},\"linux-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"},\"linux-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"},\"windows-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"},\"windows-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"}}}},{\"id\":\"unsafe\",\"name\":\"unsafe\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"binary\":{\"darwin-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"../agent.exe\"},\"darwin-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"../agent.exe\"},\"linux-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"../agent.exe\"},\"linux-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"../agent.exe\"},\"windows-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"../agent.exe\"},\"windows-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"../agent.exe\"}}}},{\"id\":\"lost\",\"name\":\"lost\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"binary\":{\"darwin-aarch64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"},\"darwin-x86_64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"},\"linux-aarch64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"},\"linux-x86_64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"},\"windows-aarch64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"},\"windows-x86_64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"}}}},{\"id\":\"moved\",\"name\":\"moved\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"binary\":{\"darwin-aarch64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"},\"darwin-x86_64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"},\"linux-aarch64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"},\"linux-x86_64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"},\"windows-aarch64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"},\"windows-x86_64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"}}}}]}"
+    },
+    {
+      "step": "a downgraded index",
+      "op": "resolve",
+      "settings": {
+        "agentId": "lost"
+      },
+      "answer": {
+        "error": {
+          "reason": "download_failed",
+          "detail": "Could not download ACP Registry agent lost 1.0.0."
+        }
+      }
+    },
+    {
+      "serve": "{\"version\":\"1.0.0\",\"agents\":[{\"id\":\"alpha\",\"name\":\"alpha\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"binary\":{\"darwin-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"acp\"],\"env\":{\"FROM\":\"registry\"},\"sha256\":\"b1f61ae98e70535852c0de49fbbaa86c0fd08a02110b4ff07929d28f678e9d99\"},\"darwin-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"acp\"],\"env\":{\"FROM\":\"registry\"},\"sha256\":\"b1f61ae98e70535852c0de49fbbaa86c0fd08a02110b4ff07929d28f678e9d99\"},\"linux-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"acp\"],\"env\":{\"FROM\":\"registry\"},\"sha256\":\"b1f61ae98e70535852c0de49fbbaa86c0fd08a02110b4ff07929d28f678e9d99\"},\"linux-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"acp\"],\"env\":{\"FROM\":\"registry\"},\"sha256\":\"b1f61ae98e70535852c0de49fbbaa86c0fd08a02110b4ff07929d28f678e9d99\"},\"windows-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"acp\"],\"env\":{\"FROM\":\"registry\"},\"sha256\":\"b1f61ae98e70535852c0de49fbbaa86c0fd08a02110b4ff07929d28f678e9d99\"},\"windows-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"acp\"],\"env\":{\"FROM\":\"registry\"},\"sha256\":\"b1f61ae98e70535852c0de49fbbaa86c0fd08a02110b4ff07929d28f678e9d99\"}}},\"website\":\"https://alpha.test/\",\"repository\":\"https://code.test/alpha\"},{\"id\":\"cline\",\"name\":\"cline\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"binary\":{\"darwin-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"--acp\"]},\"darwin-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"--acp\"]},\"linux-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"--acp\"]},\"linux-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"--acp\"]},\"windows-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"--acp\"]},\"windows-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"args\":[\"--acp\"]}}}},{\"id\":\"forged\",\"name\":\"forged\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"binary\":{\"darwin-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"},\"darwin-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"},\"linux-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"},\"linux-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"},\"windows-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"},\"windows-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"}}}},{\"id\":\"package\",\"name\":\"package\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"npx\":{\"package\":\"@made/up@1.0.0\",\"args\":[\"--stdio\"]}}},{\"id\":\"python\",\"name\":\"python\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"uvx\":{\"package\":\"made-up@1.0.0\"}}},{\"id\":\"antigravity-acp\",\"name\":\"antigravity-acp\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"binary\":{\"darwin-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"},\"darwin-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"},\"linux-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"},\"linux-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"},\"windows-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"},\"windows-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"}}}},{\"id\":\"unsafe\",\"name\":\"unsafe\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"binary\":{\"darwin-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"../agent.exe\"},\"darwin-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"../agent.exe\"},\"linux-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"../agent.exe\"},\"linux-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"../agent.exe\"},\"windows-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"../agent.exe\"},\"windows-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"../agent.exe\"}}}},{\"id\":\"lost\",\"name\":\"lost\",\"version\":\"1.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"binary\":{\"darwin-aarch64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"},\"darwin-x86_64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"},\"linux-aarch64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"},\"linux-x86_64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"},\"windows-aarch64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"},\"windows-x86_64\":{\"archive\":\"https://registry.test/missing.bin\",\"cmd\":\"./bin/agent.exe\"}}}},{\"id\":\"moved\",\"name\":\"moved\",\"version\":\"2.0.0\",\"description\":\"A made-up agent\",\"distribution\":{\"binary\":{\"darwin-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"},\"darwin-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"},\"linux-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"},\"linux-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"},\"windows-aarch64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"},\"windows-x86_64\":{\"archive\":\"https://registry.test/agent.bin\",\"cmd\":\"./bin/agent.exe\"}}}}]}"
+    },
+    {
+      "step": "an archive that a newer index has",
+      "op": "resolve",
+      "settings": {
+        "agentId": "moved"
+      },
+      "answer": {
+        "distribution": "binary",
+        "spawn": {
+          "command": "{{home}}/tools/moved/2.0.0/{{target}}/bin/agent.exe",
+          "args": [],
+          "cwd": "/work",
+          "env": {
+            "PATH": "{{home}}/bin",
+            "MADE_UP": "given"
+          }
+        }
+      }
+    },
+    {
+      "step": "a local agent without a command",
+      "op": "inspect",
+      "settings": {
+        "source": "local"
+      },
+      "answer": {
+        "status": "unconfigured"
+      }
+    },
+    {
+      "step": "a local agent without a command",
+      "op": "resolve",
+      "settings": {
+        "source": "local"
+      },
+      "answer": {
+        "error": {
+          "reason": "agent_not_configured",
+          "detail": "Local ACP provider requires an executable."
+        }
+      }
+    },
+    {
+      "step": "a local agent",
+      "op": "inspect",
+      "settings": {
+        "source": "local",
+        "commandPath": "tool.exe"
+      },
+      "answer": {
+        "status": "ready",
+        "agentId": "tool.exe",
+        "version": null,
+        "distribution": "local"
+      }
+    },
+    {
+      "step": "a local agent",
+      "op": "resolve",
+      "settings": {
+        "source": "local",
+        "commandPath": "tool.exe",
+        "commandArgs": ["--acp", "", " spaced "]
+      },
+      "answer": {
+        "distribution": "local",
+        "spawn": {
+          "command": "{{home}}/bin/tool.exe",
+          "args": ["--acp", "", " spaced "],
+          "cwd": "/work",
+          "env": {
+            "PATH": "{{home}}/bin",
+            "MADE_UP": "given"
+          },
+          "shell": false
+        }
+      }
+    },
+    {
+      "step": "a local agent that thinks",
+      "op": "resolve",
+      "settings": {
+        "source": "local",
+        "agentId": "cline",
+        "commandPath": "tool.exe",
+        "thinking": "low"
+      },
+      "answer": {
+        "distribution": "local",
+        "spawn": {
+          "command": "{{home}}/bin/tool.exe",
+          "args": ["--thinking", "low"],
+          "cwd": "/work",
+          "env": {
+            "PATH": "{{home}}/bin",
+            "MADE_UP": "given"
+          },
+          "shell": false
+        }
+      }
+    },
+    {
+      "step": "a missing local agent",
+      "op": "inspect",
+      "settings": {
+        "source": "local",
+        "commandPath": "gone"
+      },
+      "answer": {
+        "status": "missing_runner",
+        "version": null,
+        "distribution": "local"
+      }
+    },
+    {
+      "step": "a missing local agent",
+      "op": "resolve",
+      "settings": {
+        "source": "local",
+        "commandPath": "gone"
+      },
+      "answer": {
+        "error": {
+          "reason": "runner_unavailable",
+          "detail": "Local ACP executable is not available on this environment's PATH."
+        }
+      }
+    },
+    {
+      "step": "an agent nobody uses",
+      "op": "uninstallable",
+      "agentId": "alpha",
+      "providerInstances": {},
+      "answer": true
+    },
+    {
+      "step": "an agent in use",
+      "op": "uninstallable",
+      "agentId": "alpha",
+      "providerInstances": {
+        "lab": {
+          "driver": "acpRegistry",
+          "enabled": true,
+          "config": {
+            "agentId": " alpha "
+          }
+        }
+      },
+      "answer": false
+    },
+    {
+      "step": "an agent of the same name elsewhere",
+      "op": "uninstallable",
+      "agentId": "alpha",
+      "providerInstances": {
+        "local": {
+          "driver": "acpRegistry",
+          "enabled": true,
+          "config": {
+            "source": "local",
+            "agentId": "alpha"
+          }
+        },
+        "other": {
+          "driver": "codex",
+          "enabled": true,
+          "config": {
+            "agentId": "alpha"
+          }
+        },
+        "odd": {
+          "driver": "acpRegistry",
+          "enabled": true,
+          "config": {
+            "agentId": 1
+          }
+        },
+        "none": {
+          "driver": "acpRegistry",
+          "enabled": true,
+          "config": null
+        }
+      },
+      "answer": true
+    }
+  ],
+  "management": {
+    "instance": {
+      "driver": "acpRegistry",
+      "canList": true,
+      "canDelete": false,
+      "configurableProviders": false,
+      "canLogout": true
+    },
+    "unknown": {
+      "refused": {
+        "_tag": "AcpRegistryOperationError",
+        "reason": "instance_not_found",
+        "message": "Provider instance nobody was not found."
+      }
+    },
+    "plain": {
+      "refused": {
+        "_tag": "AcpRegistryOperationError",
+        "reason": "session_list_unsupported",
+        "message": "Provider instance plain does not expose ACP session management."
+      }
+    },
+    "openUnknown": {
+      "refused": {
+        "_tag": "AcpRegistryOperationError",
+        "reason": "instance_not_found",
+        "message": "Provider instance nobody was not found."
+      }
+    },
+    "openRefused": {
+      "refused": {
+        "_tag": "AcpRegistryOperationError",
+        "reason": "runner_unavailable",
+        "message": "Local ACP executable is not available on this environment's PATH.",
+        "cause": {
+          "name": "AcpRegistryError",
+          "message": "Local ACP executable is not available on this environment's PATH."
+        }
+      }
+    },
+    "closeUnknown": null,
+    "urlAuthUnknown": false
+  }
+}

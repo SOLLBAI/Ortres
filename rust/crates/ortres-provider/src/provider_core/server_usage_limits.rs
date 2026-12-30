@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerProviderUsageWindow {
     pub id: String,

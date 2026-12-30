@@ -15,10 +15,12 @@ use tokio::sync::watch;
 use tokio::task::{AbortHandle, JoinSet};
 
 use super::{
-    OpenCodeDriverEnv, RuntimeProbe, SelectedAdapter, is_local_open_code_server_url, is_v2,
-    open_code_update_for, provider_probe_environment, run_command_of,
+    OpenCodeDriverEnv, RuntimeProbe, is_local_open_code_server_url, is_v2, open_code_update_for,
+    provider_probe_environment,
 };
-use crate::provider_acp::server_adapter::acp_driver_services::provider_instance_variables;
+use super::sessions::{
+    OpenCodeSessions, OpenCodeSessionsEnv, make_open_code_sessions, process_env,
+};
 use crate::provider_core::server_compatibility::ProviderCompatibilityLookup;
 use crate::provider_core::server_driver::{ProviderDriverCreateInput, ProviderInstance};
 use crate::provider_core::server_driver_snapshot::{
@@ -26,7 +28,6 @@ use crate::provider_core::server_driver_snapshot::{
     make_driver_snapshot_with, manual_only_maintenance, snapshot_json,
 };
 use crate::provider_core::server_errors::ProviderDriverError;
-use crate::provider_core::server_instance_environment::merge_provider_instance_environment;
 use crate::provider_core::server_maintenance_resolver::is_win_get_claude_command_path::ResolvedMaintenance;
 use crate::provider_core::server_maintenance_resolver::make_cached_provider_maintenance_resolution::{
     enrich_provider_snapshot_with_version_advisory, make_cached_provider_maintenance_resolution,
@@ -36,7 +37,6 @@ use crate::provider_core::server_maintenance_resolver::{
     ManualOnlyInput, make_manual_only_provider_maintenance_capabilities,
 };
 use crate::provider_core::server_managed_provider::{EnrichSnapshotInput, RefreshOnInterval};
-use crate::provider_core::server_provider_adapter::ProviderAdapterV2;
 use crate::provider_core::server_snapshot::ManagedServerProvider;
 use crate::provider_core::server_snapshot_probe::Sleep;
 use crate::provider_core::server_snapshot_settings::ProviderSnapshotSettings;
@@ -45,16 +45,10 @@ use crate::provider_core::server_text_generation_operations::{
     GitBranchNames, Request, Runner, from_runner,
 };
 use crate::provider_opencode::server_adapter::active_open_code_turn::OpenCodeFlavor;
-use crate::provider_opencode::server_adapter::input_provider_session_id::{
-    OpenCodeAdapterV2DriverServices, create_open_code_adapter_v2,
-};
-use crate::provider_opencode::server_adapter::task_session_id::make_open_code_server_owner;
-use crate::provider_opencode::server_gateway::{OpenCodeGatewaySource, open_code_gateway_status_note};
-use crate::provider_opencode::server_gateway_source::make_open_code_gateway_source;
+use crate::provider_opencode::server_gateway::open_code_gateway_status_note;
 use crate::provider_opencode::server_open_code_runtime::OpenCodeRuntimeError;
 use crate::provider_opencode::server_open_code_runtime::resolve_open_code_variant::{
-    CreateOpenCodeSdkClientInput, OpenCodeRuntime, OpenCodeServerProcess as RunningServer,
-    StartOpenCodeServerProcessInput,
+    CreateOpenCodeSdkClientInput, OpenCodeRuntime,
 };
 use crate::provider_opencode::server_open_code_runtime::squashed::{
     ConnectToOpenCodeServerInput,
@@ -63,8 +57,7 @@ use crate::provider_opencode::server_open_code_runtime_inventory::{
     OpenCodeInventory, SdkCallFn, load_open_code_commands, load_open_code_provider_catalog,
 };
 use crate::provider_opencode::server_open_code_server_owner::{
-    EnvironmentKeyFn, OpenCodeServerOwner, OpenCodeServerOwnerInput, OpenCodeServerProcess,
-    PrepareEnvironment, TreeError,
+    OpenCodeServerOwner, OpenCodeServerProcess, TreeError,
 };
 use crate::provider_opencode::server_open_code2_catalog::{
     ListModelsFn, ListProvidersFn, OpenCode2Model, load_open_code2_catalog,
@@ -79,10 +72,6 @@ use crate::provider_opencode::server_status::open_code_release::{
     open_code_commands_to_server_provider_slash_commands, open_code_provider_models,
     open_code_skills_to_server_provider_skills,
 };
-use crate::provider_opencode::server_v2_adapter::shell::{
-    OpenCode2AdapterServices, make as make_open_code2_adapter_v2,
-};
-use crate::provider_opencode::server_v2_adapter::{OpenCode2Timeouts, file_stat};
 use crate::provider_opencode::server_status::read_settled_open_code2_catalog::{
     FollowedDirectory, OpenCode2CatalogWatch, OpenCode2LocationEvent, OpenCode2Workspace,
     OpenCode2WorkspaceCommand, OpenCode2WorkspaceSkill, SubscribeOpenCode2Events,
@@ -99,7 +88,7 @@ use crate::provider_opencode::server_v2_open_code2_client::{
     OpenCode2Api, OpenCode2Events, OpenCode2StreamEvent,
 };
 use crate::provider_opencode::server_v2_open_code2_server::{
-    OpenCode2Connection, OpenCode2Runtime, OpenCode2Server, OpenCode2ServerInput,
+    OpenCode2Connection, OpenCode2Server,
 };
 use crate::provider_opencode::server_v2_open_code2_service::{
     ReplaceOutdatedServiceInput, replace_outdated_service,
@@ -113,7 +102,7 @@ use crate::provider_opencode::server_version_probe::{
 };
 use crate::provider_opencode::settings::OpenCodeSettings;
 
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(super) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -125,134 +114,9 @@ impl Drop for AbortOnDrop {
     }
 }
 
-fn process_env(environment: &HashMap<String, String>) -> HashMap<String, Option<String>> {
-    environment
-        .iter()
-        .map(|(name, value)| (name.clone(), Some(value.clone())))
-        .collect()
-}
-
 fn tree_error(error: TreeError<OpenCodeRuntimeError>) -> OpenCodeRuntimeError {
     match error {
         TreeError::Runtime(error) | TreeError::Use(error) => error,
-    }
-}
-
-/// `effectiveConfig`.
-fn effective_config(
-    input: &ProviderDriverCreateInput<OpenCodeSettings>,
-    home: &str,
-) -> OpenCodeSettings {
-    OpenCodeSettings {
-        enabled: input.enabled,
-        binary_path: ortres_paths::expand_home_path(&input.config.binary_path, home),
-        // The instance registry has already read a referenced password from its secret provider.
-        server_password: json!(input.config.server_password.as_str().unwrap_or_default()),
-        ..input.config.clone()
-    }
-}
-
-/// The gateway's preparation, then the flavor's.
-fn prepare_with(
-    gateway: Arc<dyn OpenCodeGatewaySource>,
-    flavor: Option<PrepareEnvironment>,
-) -> PrepareEnvironment {
-    Arc::new(move |environment| {
-        let (gateway, flavor) = (gateway.for_process(environment), flavor.clone());
-        Box::pin(async move {
-            let (environment, release) = gateway.await;
-            let Some(flavor) = flavor else {
-                return (environment, release);
-            };
-            let (environment, release_flavor) = flavor(environment).await;
-            let both: Box<dyn Fn() + Send + Sync> = Box::new(move || {
-                release_flavor();
-                release();
-            });
-            (environment, both)
-        })
-    })
-}
-
-fn environment_key_with(
-    gateway: Arc<dyn OpenCodeGatewaySource>,
-    flavor: Option<EnvironmentKeyFn>,
-) -> EnvironmentKeyFn {
-    Arc::new(move || {
-        let (gateway, flavor) = (gateway.process_key(), flavor.clone());
-        Box::pin(async move {
-            let mut key = gateway.await;
-            if let Some(flavor) = flavor {
-                key.push_str(&flavor().await);
-            }
-            key
-        })
-    })
-}
-
-/// `OpenCodeRuntime`'s server slices for [`OpenCode2Server`]. A process is known by its url.
-fn open_code2_runtime(runtime: &Arc<OpenCodeRuntime>) -> OpenCode2Runtime {
-    let servers = Arc::<Mutex<HashMap<String, Arc<RunningServer>>>>::default();
-    let (started, exiting, checked, closed) = (
-        Arc::clone(&servers),
-        Arc::clone(&servers),
-        Arc::clone(&servers),
-        servers,
-    );
-    let runtime = Arc::clone(runtime);
-    OpenCode2Runtime {
-        start: Arc::new(
-            move |binary_path, directory, server_password, environment, _verify| {
-                let (runtime, started) = (Arc::clone(&runtime), Arc::clone(&started));
-                Box::pin(async move {
-                    let server = runtime
-                        .start_open_code_server_process(&StartOpenCodeServerProcessInput {
-                            binary_path,
-                            directory,
-                            server_password,
-                            environment,
-                            // The default check is the 1.x one. `OpenCode2Server` asks
-                            // `/api/info` before it lends the process.
-                            verify: Some(Arc::new(|_| Box::pin(async { Ok(String::new()) }))),
-                            ..StartOpenCodeServerProcessInput::default()
-                        })
-                        .await?;
-                    let process = OpenCodeServerProcess {
-                        url: server.url.clone(),
-                        server_password: server.server_password.clone(),
-                        version: server.version.clone(),
-                    };
-                    lock(&started).insert(process.url.clone(), Arc::new(server));
-                    Ok(process)
-                })
-            },
-        ),
-        wait_exit: Arc::new(move |process| {
-            let server = lock(&exiting).get(&process.url).cloned();
-            Box::pin(async move {
-                match server {
-                    Some(server) => server.exit_code().await,
-                    None => 0,
-                }
-            })
-        }),
-        is_running: Arc::new(move |process| {
-            let server = lock(&checked).get(&process.url).cloned();
-            Box::pin(async move {
-                match server {
-                    Some(server) => server.is_running().await,
-                    None => false,
-                }
-            })
-        }),
-        close_server: Arc::new(move |process| {
-            let server = lock(&closed).remove(&process.url);
-            Box::pin(async move {
-                if let Some(server) = server {
-                    server.close().await;
-                }
-            })
-        }),
     }
 }
 
@@ -728,12 +592,32 @@ pub async fn create_open_code_provider_instance(
     let services = env.adapter.clone();
     let runtime = Arc::clone(&services.runtime);
     let cwd = services.host.cwd.clone();
-    let environment = Arc::new(merge_provider_instance_environment(
-        Some(&provider_instance_variables(&input.environment)),
-        &services.host_environment,
-        &services.home,
-        &services.platform,
-    ));
+    let OpenCodeSessions {
+        adapter: orchestration_adapter,
+        server_owner,
+        open_code2,
+        settings,
+        environment,
+        run_command,
+        probe,
+        gateway,
+    } = make_open_code_sessions(
+        &flavor,
+        &input,
+        OpenCodeSessionsEnv {
+            adapter: services.clone(),
+            http_get: env.http_get,
+            open_code2_client: env.open_code2_client,
+            id_allocator: env.id_allocator,
+            log_info: env.log_info,
+            open_code2_adapter: env.open_code2_adapter,
+            known_runtime: None,
+        },
+    );
+    (env.keep_owner)(&server_owner);
+    if let Some(owner) = open_code2.owner() {
+        (env.keep_owner)(owner);
+    }
     let identity = DriverIdentity::new(driver, &input);
     // The limits and compatibility notes belong to OpenCode itself, which a fork is not.
     let is_open_code = driver == "opencode";
@@ -741,22 +625,6 @@ pub async fn create_open_code_provider_instance(
         Arc::clone(&services.host.compatibility)
     } else {
         Arc::new(|_, _| None)
-    };
-    let settings = effective_config(&input, &services.home);
-    let password = settings
-        .server_password
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    let run_command = run_command_of(Arc::clone(&runtime));
-    let probe = RuntimeProbe {
-        state: Default::default(),
-        run_command: Arc::clone(&run_command),
-        http_get: Arc::clone(&env.http_get),
-        binary_path: settings.binary_path.clone(),
-        server_url: settings.server_url.clone(),
-        server_password: password.clone(),
-        environment: Arc::clone(&environment),
     };
 
     let resolve_maintenance = {
@@ -818,84 +686,6 @@ pub async fn create_open_code_provider_instance(
             .boxed()
         })
     };
-
-    let gateway =
-        make_open_code_gateway_source(&input.instance_id, services.gateway_access.clone());
-    // Sessions, text generation and status probes share one pooled 1.x `serve`.
-    let server_owner = Arc::new(make_open_code_server_owner(
-        Arc::clone(&runtime),
-        OpenCodeServerOwnerInput {
-            binary_path: settings.binary_path.clone(),
-            directory: cwd.clone(),
-            server_password: (!password.is_empty()).then(|| password.clone()),
-            environment: Some(process_env(&environment)),
-            prepare_environment: Some(prepare_with(
-                Arc::clone(&gateway),
-                flavor.prepare_environment.clone(),
-            )),
-            environment_key: Some(environment_key_with(
-                Arc::clone(&gateway),
-                flavor.environment_key.clone(),
-            )),
-            verify: None,
-        },
-    ));
-    let v1: Arc<dyn ProviderAdapterV2> = Arc::new(create_open_code_adapter_v2(
-        flavor.clone(),
-        &ProviderDriverCreateInput {
-            config: settings.clone(),
-            ..input.clone()
-        },
-        &OpenCodeAdapterV2DriverServices {
-            server_owner: Some(Arc::clone(&server_owner)),
-            ..services.clone()
-        },
-    ));
-    let random = Arc::clone(&runtime.random_bytes);
-    let open_code2 = Arc::new(OpenCode2Server::make(
-        OpenCode2ServerInput {
-            binary_path: settings.binary_path.clone(),
-            server_url: settings.server_url.clone(),
-            server_password: password.clone(),
-            directory: cwd.clone(),
-            environment: process_env(&environment),
-            prepare_environment: Some(prepare_with(Arc::clone(&gateway), None)),
-            environment_key: Some(environment_key_with(Arc::clone(&gateway), None)),
-        },
-        env.open_code2_client,
-        &(Arc::new(move |bytes: &mut [u8]| {
-            let filled = random(bytes.len());
-            for (slot, byte) in bytes.iter_mut().zip(filled) {
-                *slot = byte;
-            }
-        }) as _),
-        open_code2_runtime(&runtime),
-    ));
-    let orchestration_adapter: Arc<dyn ProviderAdapterV2> = Arc::new(SelectedAdapter {
-        instance_id: input.instance_id.clone(),
-        probe: probe.clone(),
-        v1,
-        v2: match &env.open_code2_adapter {
-            Some(make) => make(&input.instance_id, Arc::clone(&open_code2)),
-            None => Arc::new(
-                make_open_code2_adapter_v2(
-                    &input.instance_id,
-                    OpenCode2AdapterServices {
-                        server: Arc::clone(&open_code2),
-                        id_allocator: Arc::clone(&env.id_allocator),
-                        host: services.host.clone(),
-                        mcp_sessions: services.mcp_sessions.clone(),
-                        continuation_requests: services.continuation_requests.clone(),
-                        gateway: services.gateway_access.clone(),
-                        log_warning: Arc::clone(&services.log_warning),
-                        stat: file_stat(),
-                        timeouts: OpenCode2Timeouts::default(),
-                    },
-                )
-                .with_log_info(Arc::clone(&env.log_info)),
-            ),
-        },
-    });
 
     let (catalog_watch, rescans) =
         make_open_code2_catalog_watch((*environment).clone(), Arc::clone(&env.sleep));

@@ -37,6 +37,8 @@ struct NodeHost {
     db_path: String,
     settings_path: String,
     logs_dir: String,
+    /// Only from a server without Node.
+    server_log_path: Option<String>,
     provider_event_log_path: String,
     terminal_logs_dir: String,
     provider_status_cache_dir: String,
@@ -85,7 +87,7 @@ fn execute_with(git: HostGit) -> GitExecuteFn {
     })
 }
 
-async fn make(node: &NodeCalls, git: &str) -> Result<TriageService, Failure> {
+async fn make(node: &Arc<NodeCalls>, git: &str) -> Result<TriageService, Failure> {
     let unavailable = || hand_back_because(HandBack::NodeCall);
     let answer = node.call(HOST, json!({}), HOST_TIMEOUT).await;
     let host: NodeHost =
@@ -99,6 +101,7 @@ async fn make(node: &NodeCalls, git: &str) -> Result<TriageService, Failure> {
             db_path: host.db_path,
             settings_path: host.settings_path,
             logs_dir: host.logs_dir,
+            server_log_path: host.server_log_path,
             provider_event_log_path: host.provider_event_log_path,
             terminal_logs_dir: host.terminal_logs_dir,
             provider_status_cache_dir: host.provider_status_cache_dir,
@@ -106,7 +109,9 @@ async fn make(node: &NodeCalls, git: &str) -> Result<TriageService, Failure> {
         },
     };
     let services = TriageServiceHost {
-        execute_git: execute_with(HostGit::new(git.to_owned(), Arc::new(definitions))),
+        execute_git: execute_with(
+            HostGit::new(git.to_owned(), Arc::new(definitions)).locked_by(Arc::clone(node)),
+        ),
         server_version: host.server_version,
         node_version: host.node_version,
         pid: host.pid,
@@ -116,23 +121,28 @@ async fn make(node: &NodeCalls, git: &str) -> Result<TriageService, Failure> {
 
 /// `git` is the executable Node resolved.
 pub async fn handler(
-    node: &NodeCalls,
+    node: &Arc<NodeCalls>,
     git: Option<&str>,
     payload: &Value,
 ) -> Result<Value, Failure> {
     let input = read_input(payload).ok_or_else(|| hand_back_because(HandBack::Gate))?;
     let git = git.ok_or_else(|| hand_back_because(HandBack::NoGit))?;
     let triage = TRIAGE.get_or_try_init(|| make(node, git)).await?;
-    prepare(triage, &input).await
+    prepare(triage, &input, node.answers_here()).await
 }
 
 async fn prepare(
     triage: &TriageService,
     input: &ServerPrepareTriageInput,
+    is_alone: bool,
 ) -> Result<Value, Failure> {
-    // Files that could not be written: Node tries again, and reports its own error.
-    let prepared = triage.prepare(input).await;
-    let prepared = prepared.map_err(|_| hand_back_because(HandBack::Io))?;
+    let prepared = triage.prepare(input).await.map_err(|error| {
+        // Files that could not be written: Node, if there is one, tries again.
+        match serde_json::to_value(error) {
+            Ok(error) if is_alone => Failure::Fail(error),
+            _ => hand_back_because(HandBack::Io),
+        }
+    })?;
     serde_json::to_value(prepared).map_err(|error| Failure::Die(json!(error.to_string())))
 }
 

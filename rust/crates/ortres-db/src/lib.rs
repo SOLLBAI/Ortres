@@ -1,6 +1,6 @@
 //! Access to Ortres's SQLite database while the Node server runs beside ortresd.
-//! The rules are in SOLLBAI/Ortres#1021: Node migrates and sets every file pragma,
-//! so [`Database`] only reads and [`WritableDatabase`] writes only the tables ortresd
+//! The rules are in SOLLBAI/Ortres#1021: Node migrates and sets every file pragma (without a Node,
+//! `without_node/new_database.rs` of ortresd does), so [`Database`] only reads and [`WritableDatabase`] writes only the tables ortresd
 //! owns, and both open only once the schema is the one this build knows.
 
 use std::path::{Path, PathBuf};
@@ -26,7 +26,7 @@ pub struct Database {
 impl Database {
     /// Opens `path` read-only. `expected_head` is Node's `BUILD_MIGRATION_HEAD`.
     pub fn open(path: &Path, expected_head: i64) -> Result<Database, OpenError> {
-        let connection = connect(path, expected_head, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let connection = connect(path, Some(expected_head), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         Ok(Database { connection })
     }
 
@@ -47,7 +47,8 @@ pub struct WritableDatabase {
 impl WritableDatabase {
     /// Opens `path` read-write, never creating it. `expected_head` as in [`Database::open`].
     pub fn open(path: &Path, expected_head: i64) -> Result<WritableDatabase, OpenError> {
-        let connection = connect(path, expected_head, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let connection = connect(path, Some(expected_head), OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        prepare_writer(&connection)?;
         Ok(WritableDatabase { connection })
     }
 
@@ -64,7 +65,20 @@ impl WritableDatabase {
     }
 }
 
-fn connect(path: &Path, expected_head: i64, access: OpenFlags) -> Result<Connection, OpenError> {
+/// What a connection that writes, and so checkpoints, takes from `persistence/Sqlite.ts`: a
+/// checkpoint gets past the drive cache of a Mac, and a log that grew once does not stay that big.
+/// `synchronous` stays at SQLite's FULL, where Node has NORMAL: a commit survives a power cut.
+pub fn prepare_writer(connection: &Connection) -> rusqlite::Result<()> {
+    connection
+        .execute_batch("PRAGMA checkpoint_fullfsync = ON; PRAGMA journal_size_limit = 134217728;")
+}
+
+/// Without an `expected_head` the database may be of any version.
+fn connect(
+    path: &Path,
+    expected_head: Option<i64>,
+    access: OpenFlags,
+) -> Result<Connection, OpenError> {
     // Checked first: SQLite must never create the file Node would then find empty.
     if !path.is_file() {
         return Err(OpenError::Missing(path.to_path_buf()));
@@ -75,12 +89,11 @@ fn connect(path: &Path, expected_head: i64, access: OpenFlags) -> Result<Connect
     )?;
     // The same as Node's connections (persistence/Sqlite.ts); file pragmas are Node's.
     connection.execute_batch("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;")?;
-    let found = recorded_head(&connection)?;
-    if found != Some(expected_head) {
-        return Err(OpenError::MigrationHead {
-            expected: expected_head,
-            found,
-        });
+    if let Some(expected) = expected_head {
+        let found = recorded_head(&connection)?;
+        if found != Some(expected) {
+            return Err(OpenError::MigrationHead { expected, found });
+        }
     }
     Ok(connection)
 }
@@ -298,5 +311,22 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM t", [], |row| row.get(0))
             .expect("count");
         assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn a_writer_commits_and_checkpoints_to_the_disk() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = database_with_head(dir.path(), &[1]);
+        let database = WritableDatabase::open(&path, 1).expect("open");
+        let pragma = |name: &str| -> i64 {
+            let sql = format!("PRAGMA {name}");
+            let read = database.connection.query_row(&sql, [], |row| row.get(0));
+            read.expect("pragma")
+        };
+        assert_eq!(pragma("synchronous"), 2);
+        assert_eq!(pragma("checkpoint_fullfsync"), 1);
+        assert_eq!(pragma("journal_size_limit"), 128 * 1024 * 1024);
+        assert_eq!(pragma("busy_timeout"), 5000);
+        assert_eq!(pragma("foreign_keys"), 1);
     }
 }

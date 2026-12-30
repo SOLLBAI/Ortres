@@ -9,6 +9,8 @@ use ortres_fs::read_file::{is_plain_root, node_realpath, resolve_absolute};
 use rusqlite::Connection;
 use std::io;
 
+use crate::worktrees_directory::is_filesystem_root;
+
 /// `Some(true)` when `cwd` resolves inside an active project's folder.
 /// `None` means Node must decide.
 pub fn is_in_project(connection: &Connection, cwd: &str) -> Option<bool> {
@@ -55,11 +57,12 @@ fn resolve_root(root: &str) -> Option<String> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => lexical,
         Err(_) => return None,
     };
-    let trimmed = real.trim_end_matches(['\\', '/']);
-    let is_filesystem_root = trimmed.is_empty() || (trimmed.len() == 2 && trimmed.ends_with(':'));
-    (!is_filesystem_root).then_some(real)
+    (!is_filesystem_root(&resolve_absolute(&real))).then_some(real)
 }
 
+pub(crate) mod client_bounds;
+pub(crate) mod folder_answers;
+pub(crate) mod folder_failures;
 pub(crate) mod restore_missing_worktree;
 #[cfg(test)]
 mod runtime_policy_task_folder;

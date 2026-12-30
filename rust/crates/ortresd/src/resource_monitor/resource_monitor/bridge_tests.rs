@@ -8,7 +8,7 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 use tokio::sync::Notify;
 
-use super::super::bridge::Sampler;
+use super::super::bridge::{Claim, FedDesktop, Sampler, desktop_health};
 use super::super::{ExternalProcess, NativeMonitorClient};
 use super::*;
 use crate::resource_monitor::desktop_host_channel::record_desktop_host_sample_health::DesktopHostPowerSnapshot;
@@ -406,6 +406,78 @@ async fn answers_the_five_methods_from_the_tree_of_node() {
     assert_eq!(retry["accepted"], true);
 }
 
+/// Without Node: the tree of this process, which `Fake` gives one child that is not there.
+async fn running_alone() -> (Resources, Arc<Seen>, Claim) {
+    let (resources, seen) = resources();
+    let sampler = Arc::new(Fake {
+        root: std::process::id(),
+        seen: Arc::clone(&seen),
+    });
+    let health = json!({ "status": "unavailable" });
+    let desktop = Arc::new(FedDesktop::new(desktop_health(&health)));
+    let claim = resources.run_alone(sampler, desktop).await.unwrap();
+    (resources, seen, claim)
+}
+
+#[tokio::test]
+async fn answers_from_its_own_tree_without_node() {
+    let own = std::process::id();
+    let (resources, seen, claim) = running_alone().await;
+    let mut client = resources.client_stream();
+    next_with(&mut client, own).await;
+    drop(client);
+    let diagnostics = answer(&resources, PROCESS_DIAGNOSTICS, json!({}));
+    let diagnostics = diagnostics.await.unwrap();
+    assert_eq!(diagnostics["serverPid"], own);
+    let shown = diagnostics["processes"].as_array().unwrap().iter();
+    let shown: Vec<_> = shown.map(|process| process["pid"].clone()).collect();
+    // The list has all that was sampled, as Node's does. A signal goes to fewer of them.
+    assert_eq!(shown, [json!(own + 1), json!(own + 2)]);
+    let window = json!({ "windowMs": 60_000, "bucketMs": 1_000 });
+    for tag in [PROCESS_HISTORY, MONITOR_HISTORY] {
+        let history = answer(&resources, tag, window.clone()).await.unwrap();
+        assert_eq!(history["retainedSampleCount"], 4, "{tag}");
+    }
+    let retry = answer(&resources, RETRY, json!({})).await.unwrap();
+    assert_eq!(retry["accepted"], true);
+
+    // There is one monitor, whoever asks for another.
+    let mut second = resources.run(run_payload(node()));
+    assert!(second.next().await.unwrap().is_err());
+    drop(claim);
+    assert!(resources.running().is_none());
+    seen.close.notified().await;
+}
+
+#[tokio::test]
+async fn signals_nothing_outside_its_own_tree_without_node() {
+    let own = std::process::id();
+    let (resources, _seen, _claim) = running_alone().await;
+    let server = "Refusing to signal the Ortres server process.".to_owned();
+    let stranger = own + 2;
+    let stale = own + 1;
+    for (pid, started, message) in [
+        (own, 2_000, server),
+        (
+            stranger,
+            2_000,
+            format!("Process {stranger} is not a signalable T3 backend descendant."),
+        ),
+        // The number went to another process since the client saw it.
+        (
+            stale,
+            2_001,
+            format!("Process {stale} no longer matches the selected process identity."),
+        ),
+    ] {
+        let input = json!({ "pid": pid, "startTimeMs": started, "signal": "SIGKILL" });
+        let result = answer(&resources, SIGNAL, input).await.unwrap();
+        assert_eq!(result["signaled"], false, "{pid}");
+        let message = json!({ "_tag": "Some", "value": message });
+        assert_eq!(result["message"], message);
+    }
+}
+
 #[tokio::test]
 async fn signals_nothing_outside_the_tree_of_node() {
     let (resources, _seen, _run) = running().await;
@@ -474,9 +546,9 @@ fn takes_only_the_inputs_node_reads_the_same_way() {
 
 #[test]
 fn signalling_needs_more_than_reading() {
-    assert_eq!(scope(SIGNAL), "environment:maintain");
-    assert_eq!(scope(RETRY), "diagnostics:read");
-    assert_eq!(scope(SUBSCRIBE), "diagnostics:read");
+    assert_eq!(scopes(SIGNAL), ["environment:maintain"]);
+    assert_eq!(scopes(RETRY), ["environment:maintain", "diagnostics:read"]);
+    assert_eq!(scopes(SUBSCRIBE), ["diagnostics:read"]);
 }
 
 /// The answers Node gave for one sample, recorded while it still sampled itself.

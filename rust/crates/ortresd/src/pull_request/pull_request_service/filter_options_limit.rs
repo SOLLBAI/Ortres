@@ -289,7 +289,9 @@ pub async fn for_each<T, F>(items: Vec<T>, run: impl Fn(T) -> F) -> Vec<F::Outpu
 where
     F: Future,
 {
-    stream::iter(items.into_iter().map(run))
+    // Gathered first: a closure inside the stream hides that the whole is `Send`.
+    let running: Vec<_> = items.into_iter().map(run).collect();
+    stream::iter(running)
         .buffered(REPOSITORY_CONCURRENCY)
         .collect()
         .await

@@ -313,6 +313,8 @@ pub struct ProviderSessionManagerV2LayerOptions {
     /// Live harness processes allowed at once (a shared process counts once); 0 or unset is no cap.
     pub max_live_sessions: Option<i64>,
     pub configure_mcp: Option<bool>,
+    /// The server has no browser for agents, whatever the settings allow. Not in Node.
+    pub without_browser: bool,
 }
 
 /// An `Effect.Effect<void>` that may run once.

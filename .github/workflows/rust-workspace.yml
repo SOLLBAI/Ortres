@@ -31,6 +31,10 @@ jobs:
     name: Rust ${{ matrix.part }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    env:
+      # Line numbers of a backtrace are not worth the memory; a failed test names its own line.
+      CARGO_PROFILE_DEV_DEBUG: ${{ matrix.part == 'ortresd' && 'none' || 'line-tables-only' }}
+      CARGO_BUILD_JOBS: ${{ matrix.part == 'ortresd' && '2' || '4' }}
     strategy:
       fail-fast: false
       matrix:
@@ -39,15 +43,21 @@ jobs:
             part: workspace
             lint: true
             packages: --workspace --exclude ortresd --exclude ortres-types
-          # The feature lets the ortresd that the tests build sign in at a fake OpenAI, for the last
-          # step of this part. It does not compile in a release build.
+          # The feature lets the ortresd that the tests build sign in at a fake OpenAI. It does not
+          # compile in a release build.
           - os: ubuntu-24.04
             part: ortresd
             packages: -p ortresd --features fake-openai
-            chatgpt: true
           - os: ubuntu-24.04
             part: release
-            scenarios: true
+            release: true
+            half: 1/2
+          # All the scenarios after one build took more than an hour. A build of its own lets each
+          # of these start without waiting for the other parts.
+          - os: ubuntu-24.04
+            part: scenarios
+            release: true
+            half: 2/2
           - os: windows-latest
             part: workspace
             packages: --workspace --exclude ortresd --exclude ortres-types
@@ -56,6 +66,7 @@ jobs:
             packages: -p ortresd
           - os: windows-latest
             part: release
+            release: true
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -76,12 +87,12 @@ jobs:
       # deletes the ones everybody uses. rust-branch-check.yml reads those of the tests. The quick
       # release build of a pull request has other settings than main's and cannot use its cache.
       - name: Cache rust/target
-        if: ${{ matrix.part != 'release' || github.event_name != 'pull_request' }}
+        if: ${{ !matrix.release || github.event_name != 'pull_request' }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: rust
-          key: ${{ matrix.part != 'workspace' && matrix.part || '' }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          key: ${{ matrix.release && 'release' || matrix.part != 'workspace' && matrix.part || '' }}
+          save-if: ${{ github.ref == 'refs/heads/main' && (!matrix.release || matrix.part == 'release') }}
 
       - name: Check formatting
         if: ${{ matrix.lint }}
@@ -93,6 +104,17 @@ jobs:
         if: ${{ matrix.lint }}
         working-directory: rust
         run: cargo clippy --locked --workspace --all-targets --keep-going --exclude ortres-types -- -D warnings
+
+      # The unit tests of ortresd are one program, and compiling it takes about all the memory of the
+      # Linux runner, which GitHub then shuts down without a word. As in rust-branch-check.yml.
+      - name: Add swap space
+        if: ${{ matrix.part == 'ortresd' && runner.os == 'Linux' }}
+        run: |
+          sudo dd if=/dev/zero of=/mnt/more.swap bs=1M count=10240 status=none
+          sudo chmod 600 /mnt/more.swap
+          sudo mkswap /mnt/more.swap
+          sudo swapon /mnt/more.swap
+          free -m
 
       # Without this step Cargo builds ortresd and its unit tests at once, which
       # takes 14 GB. The Linux runner has 16 GB and was shut down.
@@ -113,28 +135,17 @@ jobs:
       #
       # --no-fail-fast: a round takes 18 minutes, so it has to show every crate that fails.
       - name: Test
-        if: ${{ matrix.part != 'release' }}
+        if: ${{ !matrix.release }}
         working-directory: rust
         env:
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
         run: cargo test --locked --no-fail-fast ${{ matrix.packages }}
 
-      # The release part saves the package store of the same install.
-      - name: Setup Vite+ for the ChatGPT scenario
-        if: ${{ matrix.chatgpt }}
-        uses: ./.github/actions/setup-ci-deps
-        with:
-          save-pnpm-store: "false"
-
-      - name: ChatGPT sign-in (Node and ortresd on one home)
-        if: ${{ matrix.chatgpt }}
-        run: node rust/tools/scenarios/chatgpt.mjs --ortresd rust/target/debug/ortresd
-
       # main builds with the settings we ship. A pull request leaves link-time optimization out, which
       # alone takes five minutes: a fault that only shows with it is found on main.
       - name: Build ortresd (release)
-        if: ${{ matrix.part == 'release' }}
+        if: ${{ matrix.release }}
         working-directory: rust
         shell: bash
         env:
@@ -149,7 +160,7 @@ jobs:
       # The build above has compiled the dependencies with these settings, so this one stops at the
       # compile_error of the feature within seconds, and leaves the binary alone.
       - name: Refuse the fake OpenAI in a release build
-        if: ${{ matrix.scenarios }}
+        if: ${{ matrix.half == '1/2' }}
         working-directory: rust
         env:
           QUICK: ${{ github.event_name == 'pull_request' && '1' || '' }}
@@ -166,40 +177,28 @@ jobs:
           grep -q "fake-openai sends the tokens of users to another server" "$RUNNER_TEMP/refused.txt"
 
       - name: Setup Vite+
-        if: ${{ matrix.scenarios }}
+        if: ${{ matrix.half }}
         uses: ./.github/actions/setup-ci-deps
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
 
-      - name: Scenario suite (Node vs ortresd)
-        if: ${{ matrix.scenarios }}
+      - name: Check out the Node server
+        if: ${{ matrix.half }}
+        uses: ./.github/actions/node-reference
+
+      - name: Scenario suite
+        if: ${{ matrix.half }}
         run: >-
-          node --test rust/tools/scenarios/thread-tables.test.mjs &&
-          node rust/tools/scenarios/run.mjs --backend both
+          node --test rust/tools/scenarios/without-node.test.mjs rust/tools/trial/trial.test.mjs &&
+          node rust/tools/scenarios/run.mjs --backend without-node --part ${{ matrix.half }}
           --ortresd rust/target/release/ortresd
           --out "${{ runner.temp }}/scenario-results.json"
 
-      # The way `t3 serve` and the background service run, which start ortresd themselves.
-      - name: Scenario suite (t3 starting ortresd)
-        if: ${{ matrix.scenarios }}
-        run: >-
-          node rust/tools/scenarios/run.mjs --backend t3
-          --ortresd rust/target/release/ortresd
-          --out "${{ runner.temp }}/scenario-results-t3.json"
-
-      # The desktop app runs the server and ortresd as a pair of its own children.
-      - name: Scenario suite (started as the desktop app does)
-        if: ${{ matrix.scenarios }}
-        run: >-
-          node rust/tools/scenarios/run.mjs --backend desktop
-          --ortresd rust/target/release/ortresd
-          --out "${{ runner.temp }}/scenario-results-desktop.json"
-
       - name: Upload scenario results
-        if: ${{ matrix.scenarios && failure() }}
+        if: ${{ matrix.half && failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: scenario-results-${{ runner.os }}
+          name: scenario-results-${{ runner.os }}-${{ matrix.part }}
           path: ${{ runner.temp }}/scenario-results*.json
           if-no-files-found: ignore
           retention-days: 7

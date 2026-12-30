@@ -273,7 +273,10 @@ async fn fails_when_no_sign_in_can_read_pull_requests() {
 
 #[tokio::test]
 async fn does_not_look_for_a_viewer_without_the_cli() {
-    let missing = json!({ "_tag": "VcsProcessSpawnError", "spawn_not_found": true });
+    let missing = json!({
+        "_tag": "VcsProcessSpawnError",
+        "cause": { "_tag": "PlatformError", "reason": { "_tag": "NotFound" } },
+    });
     let (cli, calls) = cli(vec![Err(missing)]);
     let error = cli.get_viewer(cwd()).await.unwrap_err();
     assert_eq!(error.tag(), "AzureDevOpsCliUnavailableError");

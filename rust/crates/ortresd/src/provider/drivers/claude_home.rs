@@ -366,7 +366,7 @@ pub fn make_claude_environment(
     environment
 }
 
-fn merge_provider_instance_environment(
+pub(crate) fn merge_provider_instance_environment(
     environment: Option<&[ProviderInstanceEnvironmentVariable]>,
     base_env: &[(String, String)],
 ) -> HostEnvironment {
