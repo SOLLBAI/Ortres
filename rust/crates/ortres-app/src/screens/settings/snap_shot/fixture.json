@@ -1,0 +1,22 @@
+{
+  "connection": "ready",
+  "canWrite": true,
+  "desktop": true,
+  "settings": {
+    "snapShotEnabled": true,
+    "snapShotIncludeAppText": true,
+    "snapShotPlaySound": true,
+    "snapShotSound": "whoosh",
+    "snapShotFlash": true,
+    "snapShotAnimate": true
+  },
+  "state": {
+    "mode": "direct",
+    "enabled": true,
+    "shortcutRegistered": true,
+    "shortcutLabel": "Ctrl+Shift+2",
+    "shortcutPending": false,
+    "shortcutVerified": true,
+    "message": null
+  }
+}
