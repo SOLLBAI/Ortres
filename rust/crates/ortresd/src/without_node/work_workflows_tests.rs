@@ -1,7 +1,9 @@
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::without_node::js_helper::tests::{refusal, with_script, without_node};
+use crate::without_node::js_helper::tests::{
+    on_desktop_without_node, refusal, with_script, without_node,
+};
 
 /// Tells of itself and of what it was asked to load.
 const SCRIPT: &str = r#"
@@ -28,6 +30,20 @@ fn code_over(helper: Arc<JsHelper>, idle: Duration) -> Arc<WorkflowCode> {
 
 async fn ask(code: &Arc<WorkflowCode>, tag: &str, payload: Value) -> Value {
     code.answer(tag, &payload).unwrap().await.unwrap()
+}
+
+#[tokio::test]
+async fn the_desktop_runtime_runs_the_code_as_a_node() {
+    let folder = tempfile::tempdir().unwrap();
+    let script = folder.path().join("helper.mjs");
+    let answers = r#"process.stdin.once("data", (line) => console.log(JSON.stringify(
+        { answer: JSON.parse(line).id, value: process.env.ELECTRON_RUN_AS_NODE ?? null })));
+        process.stdin.on("end", () => process.exit(0));"#;
+    std::fs::write(&script, answers).unwrap();
+    let code = code_over(on_desktop_without_node(script), IDLE);
+    let encode = json!({ "definition": "definition-1-1", "input": null });
+    assert_eq!(ask(&code, "workflowEncode", encode).await, "1");
+    code.close().await;
 }
 
 #[tokio::test]

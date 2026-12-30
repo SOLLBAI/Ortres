@@ -39,7 +39,7 @@ const run = (shim: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv =
   });
 
 const REPORTER =
-  '#!/bin/sh\necho "cli=$ORTRES_CLI_PATH home=$ORTRES_HOME appimage=$APPIMAGE"\nprintf "%s\\n" "$@"\nexit 3\n';
+  '#!/bin/sh\necho "cli=$ORTRES_CLI_PATH home=$ORTRES_HOME appimage=$APPIMAGE runtime=$ORTRES_FALLBACK_NODE_PATH"\nprintf "%s\\n" "$@"\nexit 3\n';
 
 const fakeAppImage = (canMount = true, app = REPORTER) => {
   const root = tempRoot();
@@ -62,7 +62,7 @@ const fakeAppImage = (canMount = true, app = REPORTER) => {
       "",
     ].join("\n"),
   );
-  const shim = writeShim(root, { kind: "appimage", appImage });
+  const shim = writeShim(root, { kind: "appimage", appImage, executableName: "T3's app" });
   return { root, image, appImage, shim };
 };
 
@@ -161,6 +161,9 @@ describe("renderCliShim", () => {
     const result = run(shim, ["--version"]);
     expect(result.status).toBe(3);
     expect(result.stdout).toContain(`appimage=${appImage}`);
+    // The app's Electron in the mount of this run, for a computer without Node.js.
+    // Without setsid, as on macOS, the image is extracted instead of mounted.
+    expect(result.stdout).toMatch(/runtime=.*(\/image|\/squashfs-root)\/T3's app\n/);
     const closedStdin = NodeChildProcess.spawnSync("sh", ["-c", '"$0" --version <&-', shim]);
     expect(closedStdin.status).toBe(3);
   });
@@ -171,8 +174,10 @@ describe("renderCliShim", () => {
     const shim = writeShim(root, {
       kind: "direct",
       executable: NodePath.join(root, "app"),
+      runtime: "/opt/T3's/ortres",
     });
     expect(run(shim, []).stdout).toContain(`home=${root}/home`);
+    expect(run(shim, []).stdout).toContain("runtime=/opt/T3's/ortres\n");
     expect(run(shim, [], { ORTRES_HOME: "/elsewhere" }).stdout).toContain("home=/elsewhere");
     const relative = NodeChildProcess.spawnSync("./bin/t3", [], { cwd: root, encoding: "utf8" });
     expect(relative.stdout).toContain(`cli=${shim}`);
@@ -185,6 +190,7 @@ describe("renderCliShim", () => {
     const shim = writeShim(root, {
       kind: "direct",
       executable,
+      runtime: "/opt/ortres",
     });
     expect(run(shim, ["./app"]).stdout).toContain("--without-node\nstart\n./app\n");
     expect(run(shim, ["browser", "setup"]).stdout.split("\n").slice(1)).toEqual([
@@ -198,7 +204,7 @@ describe("renderCliShim", () => {
   it("writes a Windows launcher that keeps cmd from reinterpreting paths", () => {
     const executable = "C:\\Apps\\R&whoami&X 100%\\!CHANNEL!\\ortresd.exe";
     const script = renderCliShim({
-      target: { kind: "windows", executable },
+      target: { kind: "windows", executable, runtime: "C:\\Apps\\100%\\Ortres.exe" },
       shimPath: "C:\\Users\\JosÃƒÂ©\\.t3\\bin\\t3.cmd",
       t3Home: "C:\\Users\\JosÃƒÂ©\\.t3",
     });
@@ -212,6 +218,7 @@ describe("renderCliShim", () => {
       (line) => line.includes("whoami") && !/"[^"]*whoami[^"]*"/.test(line),
     );
     expect(bare).toEqual([]);
+    expect(lines).toContain('set "ORTRES_FALLBACK_NODE_PATH=C:\\Apps\\100%%\\Ortres.exe"');
     expect(lines).toContain('set "ORTRES_CLI_PATH=C:\\Users\\JosÃƒÂ©\\.t3\\bin\\t3.cmd"');
   });
 });

@@ -116,7 +116,7 @@ Most code changes do not need an internal documentation change. Agents can read 
 ## Where code lives
 
 - `rust/crates` - the server. `ortresd` holds the WebSocket, HTTP, MCP and CLI entry points and the start of the server; `ortres-orchestration` the event-sourced orchestration (`Orchestrator` → `EventSink` → `EffectWorker`); `ortres-provider` the providers. Read [01_architecture.md](docs/internals/01_architecture.md).
-- `apps/server` - only the JavaScript helper that `ortresd` starts, with the user's own Node, for the SDKs of Cursor and Muse Code, speech and workflows.
+- `apps/server` - only the JavaScript helper that `ortresd` starts, with the user's Node or else the desktop app's own runtime, for the SDKs of Cursor and Muse Code, speech and workflows.
 - `apps/web` - React/Vite UI. `apps/desktop` wraps it; `apps/mobile` is React Native; `apps/marketing` is the site.
 - `packages/contracts` - Effect/Schema wire contracts plus small derived helpers. No heavy runtime logic.
 - `packages/shared` - shared runtime utils, subpath exports, no barrel.

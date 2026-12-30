@@ -212,6 +212,7 @@ async fn ends_the_process() {
     let launch = SdkWorker {
         command: "sh".to_owned(),
         args: vec!["-c".to_owned(), script.to_owned()],
+        env: std::collections::BTreeMap::new(),
     };
     let start: StartWorker = Arc::new(move |task| {
         let worker = Worker::spawn(&launch, task).map_err(|error| error.to_string());

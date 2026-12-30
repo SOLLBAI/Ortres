@@ -91,9 +91,8 @@ impl MuseWorkers {
         resolve_launch: ResolveSdkWorker,
         agent_scope: Arc<dyn AgentScopeShape>,
         watch: Option<AcpProcessWatch>,
-        mut environment: HashMap<String, String>,
+        environment: HashMap<String, String>,
     ) -> Arc<Self> {
-        environment.insert("ELECTRON_RUN_AS_NODE".to_owned(), "1".to_owned());
         let workers = Arc::new(Self {
             resolve_launch,
             agent_scope,
@@ -147,7 +146,8 @@ impl MuseWorkers {
 
     async fn spawn(&self) -> Result<Worker, String> {
         let launch = (self.resolve_launch)().await?;
-        let environment = self.environment.clone();
+        let mut environment = self.environment.clone();
+        environment.extend(launch.env);
         let wrapped = self
             .agent_scope
             .wrap(
