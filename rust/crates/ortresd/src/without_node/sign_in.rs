@@ -5,12 +5,16 @@
 use std::path::Path;
 
 use anyhow::{Context, anyhow};
+use ortres_shared::host_classification::is_wildcard_host;
+use ortres_shared::host_process;
 use serde_json::{Value, json};
 
 use super::options::{Mode, Options};
-use super::text;
+use super::{facts, text};
+use crate::auth::environment_auth::EnvironmentAuth;
 use crate::auth::owner;
 use crate::cloud::public_config::HostedApps;
+use crate::direct_endpoints::NetworkInterfacesMap;
 use crate::environment::server_environment::make_identity;
 use crate::server_ownership::ServerOwnership;
 use crate::server_runtime_state::{
@@ -18,6 +22,7 @@ use crate::server_runtime_state::{
     make_persisted_server_runtime_state,
 };
 use crate::sidecar::Listen;
+use crate::startup_access::{format_headless_serve_output, resolve_headless_connection_string};
 
 fn version(listen: &Listen) -> &str {
     let facts = listen.server_facts.as_ref();
@@ -83,6 +88,32 @@ pub enum SignIn {
     Open { pairing_link: Option<String> },
 }
 
+/// `formatHeadlessServeOutput(issueHeadlessServeAccessInfo())`: it issues one pairing credential.
+async fn headless_serve_output(
+    options: &Options,
+    auth: &EnvironmentAuth,
+    port: u16,
+) -> anyhow::Result<String> {
+    let host = options.host.as_deref();
+    let interfaces = if is_wildcard_host(host) {
+        tokio::task::spawn_blocking(facts::network_interfaces).await?
+    } else {
+        NetworkInterfacesMap::default()
+    };
+    let connection_string = resolve_headless_connection_string(
+        host,
+        port,
+        &interfaces,
+        options.private_network_only,
+        options.mtls.is_some(),
+        host_process::platform(),
+    );
+    let issued = auth.issue_startup_pairing_credential().await;
+    let issued = issued.map_err(|error| anyhow!("{error}"))?;
+    format_headless_serve_output(&connection_string, issued.credential.value())
+        .map_err(|error| anyhow!(error))
+}
+
 /// Call it once the public listener is open on `port`.
 pub async fn start(
     options: &Options,
@@ -104,6 +135,12 @@ pub async fn start(
         tracing::warn!(%error, "Failed to persist server runtime state");
     }
     routes.connect().start(state.origin);
+    if options.is_headless {
+        let output = headless_serve_output(options, routes.auth(), port).await?;
+        // It holds a credential, so it goes to stdout only and never to a log.
+        println!("{output}");
+        return Ok(SignIn::Open { pairing_link: None });
+    }
     // The app signs its own windows in, with what its envelope said.
     if options.mode == Mode::Desktop {
         return Ok(SignIn::Open { pairing_link: None });
@@ -118,12 +155,6 @@ pub async fn start(
     // The link is a credential, so it goes to stdout only and never to a log.
     println!("Authentication required. Open Ortres using the pairing URL.");
     println!("  pairingUrl: {link}");
-    if options.mtls.is_some() {
-        println!(
-            "Transport: local mTLS (TLS 1.3 mutual authentication). Issue client certs with \
-             `t3 auth mtls issue`."
-        );
-    }
     Ok(SignIn::Open {
         pairing_link: Some(link),
     })
@@ -138,6 +169,7 @@ mod tests {
 
     use super::super::options::{DesktopBootstrap, DevServer};
     use super::*;
+    use crate::auth::environment_auth::http_routes::tests::server as server_with_sign_in;
     use crate::forge::source_control_github::server_git_hub_credentials::Redacted;
     use crate::sidecar::TlsFiles;
 
@@ -159,6 +191,7 @@ mod tests {
             opens_browser: false,
             log_level: tracing::level_filters::LevelFilter::WARN,
             is_supervised: false,
+            is_headless: false,
             desktop_bootstrap: None,
         }
     }
@@ -278,6 +311,19 @@ mod tests {
         assert_eq!(said["mode"], "desktop");
         assert_eq!(said["desktopBootstrapToken"], "token");
         assert_eq!(said["desktopBootstrapSecret"], "secret");
+    }
+
+    #[tokio::test]
+    async fn serve_prints_one_pairing_credential_at_the_address_it_listens_on() {
+        let server = server_with_sign_in().await;
+        let auth = server.routes.auth();
+        let options = options(Some("192.168.1.42"), false);
+        let output = headless_serve_output(&options, auth, 4000).await.unwrap();
+        let links = auth.list_pairing_links(Some(&[])).await.unwrap();
+        assert_eq!(links.len(), 1);
+        let token = output.lines().find_map(|line| line.strip_prefix("Token: "));
+        let expected = format_headless_serve_output("http://192.168.1.42:4000", token.unwrap());
+        assert_eq!(output, expected.unwrap());
     }
 
     #[tokio::test]

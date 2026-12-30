@@ -685,6 +685,7 @@ mod tests {
         let given = Given::parse(args, environment).unwrap();
         let options = given.resolve(None, Path::new("/"), "/home/user").unwrap();
         assert!(options.starts_again());
+        assert!(options.is_headless);
         assert!(!options.bootstraps_project && !options.opens_browser);
     }
 

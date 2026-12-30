@@ -1064,6 +1064,7 @@ mod tests {
             tailscale_serve_port: None,
             bootstraps_project: false,
             opens_browser: false,
+            is_headless: false,
             log_level: LevelFilter::WARN,
             is_supervised: false,
             desktop_bootstrap: None,

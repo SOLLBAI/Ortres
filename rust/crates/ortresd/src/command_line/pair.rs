@@ -5,12 +5,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ortres_shared::dev_home::resolve_worktree_t3_home;
-use ortres_shared::host_classification::{
-    format_host_for_url, is_shared_address_space_host, is_wildcard_host,
-};
+use ortres_shared::host_classification::{format_host_for_url, is_wildcard_host};
 use ortres_shared::host_process;
 use ortres_shared::js_text::js_trim;
-use ortres_shared::qr_code::{QrCode, QrCodeEcc};
 use ortres_shared::remote::{build_pairing_app_link, set_pairing_token_on_url};
 use reqwest::Url;
 use serde_json::Value;
@@ -22,9 +19,7 @@ use super::parse::Invocation;
 use super::sign_in::{SignIn, millis};
 use crate::auth::cli_channel::CliCall;
 use crate::cli::invocation::host_shell_word;
-use crate::direct_endpoints::{
-    NetworkInterfacesMap, is_loopback_host, is_virtual_interface, is_windows_host_adapter_mac,
-};
+use crate::direct_endpoints::{NetworkInterfacesMap, is_loopback_host};
 use crate::environment::server_environment::ORCHESTRATION_PROTOCOL_VERSION;
 use crate::forge::tailscale::dialed_host_port::{
     ServeRootHolderKind, read_tailscale_serve_root_holder, read_tailscale_serve_root_holders,
@@ -35,19 +30,18 @@ use crate::forge::tailscale::read_tailscale_status::{
 use crate::forge::tailscale::tailscale::{
     DEFAULT_TAILSCALE_SERVE_PORT, TailscaleCommandError, TailscaleStderrDiagnostic,
 };
-use crate::net::is_private_network_address;
 use crate::process::node_child_process_spawner::NodeChildProcessSpawner;
 use crate::process_runner::ChildProcessSpawner;
 use crate::server_runtime_state::{
     PersistedServerRuntimeState, is_process_alive, read_persisted_server_runtime_state,
 };
+use crate::startup_access::{render_terminal_qr_code, resolve_headless_connection_host};
 use crate::without_node::facts::network_interfaces;
 
 const PROBE_TIMEOUT: Duration = Duration::from_millis(2_500);
 /// Tailscale's first HTTPS request may take seconds to provision a certificate.
 const TAILSCALE_PROBE_ATTEMPTS: usize = 5;
 const TAILSCALE_PROBE_RETRY_DELAY: Duration = Duration::from_secs(1);
-const QR_MARGIN: i32 = 2;
 
 /// The part of `ExecutionEnvironmentDescriptor` that pairing reads.
 #[derive(Debug)]
@@ -178,58 +172,6 @@ fn no_server(checked: &[PathBuf], is_worktree: bool, serve: &str, connect: &str)
         "Start one with `{serve}`, or connect this machine with Ortres Connect: `{connect}`."
     ));
     lines.join("\n")
-}
-
-/// `resolveHeadlessConnectionHost`: the address that other devices reach this server at.
-fn connection_host(
-    host: Option<&str>,
-    interfaces: &NetworkInterfacesMap,
-    is_private_only: bool,
-    platform: &str,
-) -> String {
-    let plain = |host: &str| {
-        let inner = host
-            .strip_prefix('[')
-            .and_then(|host| host.strip_suffix(']'));
-        inner.unwrap_or(host).to_owned()
-    };
-    let loopback = || match host.map(plain).as_deref() {
-        Some("::") => "::1".to_owned(),
-        _ => "127.0.0.1".to_owned(),
-    };
-    let Some(host) = host.filter(|host| !host.is_empty()) else {
-        return loopback();
-    };
-    if !is_wildcard_host(Some(host)) {
-        return plain(host);
-    }
-    let entries: Vec<_> = interfaces
-        .iter()
-        .filter(|(name, _)| !(is_private_only && is_virtual_interface(name, platform)))
-        .flat_map(|(_, entries)| entries)
-        .filter(|entry| !entry.internal)
-        .collect();
-    let reaches_devices = |address: &str, mac: &str| {
-        let is_private = address.parse().is_ok_and(is_private_network_address);
-        is_private && !(platform == "win32" && is_windows_host_adapter_mac(mac))
-    };
-    let ipv4: Vec<_> = entries
-        .iter()
-        .filter(|entry| entry.family == "IPv4")
-        .filter(|entry| !is_private_only || reaches_devices(&entry.address, &entry.mac))
-        .collect();
-    // A tailnet address reaches fewer devices than the one of the local network.
-    let nearest = ipv4
-        .iter()
-        .find(|entry| is_private_only && !is_shared_address_space_host(&entry.address));
-    if let Some(entry) = nearest.or_else(|| ipv4.first()) {
-        return entry.address.clone();
-    }
-    if is_private_only {
-        return loopback();
-    }
-    let ipv6 = entries.iter().find(|entry| entry.family == "IPv6");
-    ipv6.map_or_else(loopback, |entry| plain(&entry.address))
 }
 
 struct Tailscale {
@@ -397,7 +339,7 @@ fn direct(state: &PersistedServerRuntimeState, is_dev: bool) -> (String, Vec<&'s
         } else {
             NetworkInterfacesMap::default()
         };
-        let host = connection_host(
+        let host = resolve_headless_connection_host(
             state.host.as_deref(),
             &interfaces,
             is_private_only,
@@ -418,23 +360,6 @@ fn direct(state: &PersistedServerRuntimeState, is_dev: bool) -> (String, Vec<&'s
     (base_url, notes)
 }
 
-/// `renderTerminalQrCode`.
-fn qr_code(text: &str) -> Result<String, Failure> {
-    let code = QrCode::encode_text(text, QrCodeEcc::Medium).map_err(|error| error.to_string())?;
-    let rows = (-QR_MARGIN..code.size() + QR_MARGIN).step_by(2).map(|y| {
-        let cells = (-QR_MARGIN..code.size() + QR_MARGIN).map(|x| {
-            match (code.get_module(x, y), code.get_module(x, y + 1)) {
-                (true, true) => '█',
-                (true, false) => '▀',
-                (false, true) => '▄',
-                (false, false) => ' ',
-            }
-        });
-        cells.collect::<String>()
-    });
-    Ok(rows.collect::<Vec<_>>().join("\n"))
-}
-
 /// What a printed token belongs to. No `Debug`, for the token.
 struct Issued<'a> {
     label: &'a str,
@@ -452,7 +377,7 @@ fn pairing_text(issued: &Issued<'_>, notes: &[String]) -> Result<String, Failure
     let mut lines = vec![
         format!("Pairing with {} ({}).", issued.label, issued.origin),
         String::new(),
-        qr_code(&url)?,
+        render_terminal_qr_code(&url)?,
         String::new(),
         format!("Pairing URL: {url}"),
         format!("App link: {}", build_pairing_app_link(&url)),
