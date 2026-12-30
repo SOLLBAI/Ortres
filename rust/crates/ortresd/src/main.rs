@@ -660,6 +660,10 @@ mod speech {
     pub mod cloud_speech;
     pub mod custom_words;
     pub mod filler_words;
+    pub mod local_speech;
+    pub mod model;
+    pub mod model_store;
+    pub mod native;
     #[path = "platform.rs"]
     pub mod platform;
     pub mod post_processing;

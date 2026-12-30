@@ -31,7 +31,7 @@ export async function runCliCommand() {
   } else if (command === "__speech-worker") {
     const mode = process.argv[3];
     if (mode !== "discover" && mode !== "model") throw new Error("Unknown speech worker mode.");
-    const { runNativeSpeechWorker } = await import("./speech/native.ts");
+    const { runNativeSpeechWorker } = await import("./jsHelper/speechWorker.ts");
     await runNativeSpeechWorker(mode, process.argv[4]);
   } else if (command === "__cursor-sdk-worker") {
     const [NodeServices, { runCursorSdkWorker }] = await Promise.all([

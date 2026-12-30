@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 
-import catalog from "./catalog.json" with { type: "json" };
+import catalog from "../../../../rust/crates/ortresd/src/speech/catalog.json" with { type: "json" };
 import {
   DEFAULT_SPEECH_MODEL_ID,
   effectiveSpeechLanguage,

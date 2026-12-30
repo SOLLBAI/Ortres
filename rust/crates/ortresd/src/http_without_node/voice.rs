@@ -1,6 +1,5 @@
 //! `/api/voice/*`: `apps/server/src/speech/http.ts`. Recordings are written down by a cloud
-//! provider. What the server's own computer would do is refused, as on a platform that Node's
-//! engine does not support.
+//! provider or by the server's own computer.
 
 use std::sync::OnceLock;
 
@@ -22,6 +21,7 @@ use crate::settings_secret_value::is_secret_reference;
 use crate::speech::cloud_speech::{
     CloudSpeech, CloudSpeechError, CloudSpeechProvider, TranscribeError, is_api_key, is_model_id,
 };
+use crate::speech::local_speech::{LocalSpeech, SpeechError};
 use crate::speech::post_processing;
 use crate::speech::request::{
     MAX_OPTIONS_BYTES, MAX_SPEECH_BYTES, PostProcessingRequest, TranscriptionOptions,
@@ -34,9 +34,6 @@ const MAX_TRANSCRIBE_BODY_BYTES: usize = MAX_SPEECH_BYTES + MAX_OPTIONS_BYTES + 
 const OPERATE: &str = "orchestration:operate";
 const SETTINGS: &str = "settings:write";
 const FILES: &str = "filesystem:read";
-/// Shown to the user where a computer's own recognition would be offered.
-const NO_LOCAL_SPEECH: &str = "voice transcription on the server's own computer is not available \
-                               on this server";
 
 /// An endpoint of `EnvironmentVoiceHttpApi`, with its `:provider` as the path has it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,8 +45,8 @@ pub enum VoiceRoute {
     Status,
     PrepareModel,
     Models,
-    /// Downloads, selects, cancels or removes the model that the payload names.
-    ChangeModel,
+    /// Of the model that the payload names.
+    ChangeModel(ModelChange),
     LinkModels,
     Acceleration,
     ModelUnloadTimeout,
@@ -57,9 +54,18 @@ pub enum VoiceRoute {
     PostProcess,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelChange {
+    Download,
+    Select,
+    Cancel,
+    Remove,
+}
+
 /// What the endpoints work with.
 pub struct Voice {
     pub cloud: CloudSpeech,
+    pub local: LocalSpeech,
     pub settings: ReadSettings,
     pub writer: GetWriter,
 }
@@ -92,9 +98,10 @@ impl VoiceRoute {
         }
         Some(match path {
             "models/prepare" => Self::PrepareModel,
-            "models/download" | "models/select" | "models/cancel" | "models/remove" => {
-                Self::ChangeModel
-            }
+            "models/download" => Self::ChangeModel(ModelChange::Download),
+            "models/select" => Self::ChangeModel(ModelChange::Select),
+            "models/cancel" => Self::ChangeModel(ModelChange::Cancel),
+            "models/remove" => Self::ChangeModel(ModelChange::Remove),
             "models/link" => Self::LinkModels,
             "acceleration" => Self::Acceleration,
             "model-unload-timeout" => Self::ModelUnloadTimeout,
@@ -172,20 +179,33 @@ impl VoiceRoute {
             }
             Self::Status => {
                 caller.require(OPERATE)?;
-                let status = json!({ "supported": false, "reason": NO_LOCAL_SPEECH });
-                answer_with(move || status).await
+                told(voice.local.status().await).await
             }
-            Self::PrepareModel => no_local_speech(caller, &[OPERATE]),
+            Self::PrepareModel => {
+                caller.require(OPERATE)?;
+                voice.local.prepare_model().await.map_err(local_failure)?;
+                Ok(no_content())
+            }
             Self::Models => {
-                if request.parameter("benchmarks")?.is_some_and(|on| on != "1") {
+                let benchmarks = request.parameter("benchmarks")?;
+                if benchmarks.as_deref().is_some_and(|on| on != "1") {
                     return Err(undecodable());
                 }
-                no_local_speech(caller, &[OPERATE])
+                caller.require(OPERATE)?;
+                let models = voice.local.models(benchmarks.is_some()).await;
+                told(models.map(|models| shown_to(caller, models))).await
             }
-            Self::ChangeModel => {
+            Self::ChangeModel(change) => {
                 let payload = request.json(body).await?;
-                text_of(&payload, "modelId", 1..=160)?;
-                no_local_speech(caller, &[SETTINGS])
+                let id = text_of(&payload, "modelId", 1..=160)?;
+                caller.require(SETTINGS)?;
+                let models = match change {
+                    ModelChange::Download => voice.local.download_model(id).await,
+                    ModelChange::Select => voice.local.select_model(id).await,
+                    ModelChange::Cancel => voice.local.cancel_download(id).await,
+                    ModelChange::Remove => voice.local.remove_model(id).await,
+                };
+                told(models.map(|models| shown_to(caller, models))).await
             }
             Self::LinkModels => {
                 let payload = request.json(body).await?;
@@ -193,7 +213,9 @@ impl VoiceRoute {
                 if path.encode_utf16().count() > 4096 {
                     return Err(undecodable());
                 }
-                no_local_speech(caller, &[SETTINGS, FILES])
+                caller.require(SETTINGS)?;
+                caller.require(FILES)?;
+                told(voice.local.link_models(path).await).await
             }
             Self::Acceleration => {
                 let payload = request.json(body).await?;
@@ -205,7 +227,8 @@ impl VoiceRoute {
                 if !is_device && !matches!(wanted, "auto" | "cpu") {
                     return Err(undecodable());
                 }
-                no_local_speech(caller, &[SETTINGS])
+                caller.require(SETTINGS)?;
+                told(voice.local.update_acceleration(wanted).await).await
             }
             Self::ModelUnloadTimeout => {
                 const TIMEOUTS: [&str; 7] = [
@@ -219,17 +242,18 @@ impl VoiceRoute {
                 ];
                 let payload = request.json(body).await?;
                 let timeout = payload["timeout"].as_str();
-                if !timeout.is_some_and(|timeout| TIMEOUTS.contains(&timeout)) {
-                    return Err(undecodable());
-                }
-                no_local_speech(caller, &[SETTINGS])
+                let timeout = timeout.filter(|timeout| TIMEOUTS.contains(timeout));
+                let timeout = timeout.ok_or_else(undecodable)?;
+                caller.require(SETTINGS)?;
+                told(voice.local.update_unload_timeout(timeout).await).await
             }
             Self::Transcribe => {
                 refuse_a_longer_body(request)?;
                 let body = octets(request, body).await?;
                 caller.require(OPERATE)?;
-                recording(&body)?;
-                no_local_speech(caller, &[])
+                let (options, pcm) = recording(&body)?;
+                let text = voice.local.transcribe(pcm, options).await;
+                told(text.map(|text| json!({ "text": text }))).await
             }
             Self::PostProcess => {
                 let payload = request.json(body).await?;
@@ -295,23 +319,48 @@ async fn set_cloud_key(
     }
     let saved = cloud.set_key(provider, key).await;
     saved.map_err(|_| internal("internal_error", UNREADABLE))?;
-    Ok(AssetResponse {
+    Ok(no_content())
+}
+
+fn no_content() -> AssetResponse {
+    AssetResponse {
         status: 204,
         headers: Vec::new(),
         body: AssetBody::Empty,
-    })
+    }
 }
 
 fn cloud_failure(error: CloudSpeechError) -> AssetResponse {
     json_answer(422, error.encoded().to_string().into_bytes())
 }
 
-/// `SpeechUnsupportedPlatformError`, for a caller who may ask.
-fn no_local_speech(caller: &Caller, needed: &[&str]) -> Answer {
-    for scope in needed {
-        caller.require(scope)?;
+async fn told(result: Result<Value, SpeechError>) -> Answer {
+    let answer = result.map_err(local_failure)?;
+    answer_with(move || answer).await
+}
+
+fn local_failure(error: SpeechError) -> Refusal {
+    match error {
+        SpeechError::InvalidAudio => invalid("invalid_audio"),
+        SpeechError::Unsupported => invalid("speech_unavailable"),
+        SpeechError::Busy | SpeechError::Cancelled => invalid("speech_busy"),
+        SpeechError::ModelNotFound => invalid("invalid_command"),
+        SpeechError::Operation(operation, cause) => {
+            tracing::error!(operation, cause, "local speech failed");
+            internal("internal_error", "local speech failed")
+        }
     }
-    Err(invalid("speech_unavailable"))
+}
+
+/// Where a linked model is on this computer is for who may read its files.
+fn shown_to(caller: &Caller, mut models: Value) -> Value {
+    if caller.require(FILES).is_err() {
+        let models = models["models"].as_array_mut().into_iter().flatten();
+        for model in models.filter_map(Value::as_object_mut) {
+            model.remove("linkedFrom");
+        }
+    }
+    models
 }
 
 /// `EnvironmentVoiceBodyLimit`, for a body whose length is known. [`octets`] has the other half.

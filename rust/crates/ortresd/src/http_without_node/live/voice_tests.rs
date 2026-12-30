@@ -36,6 +36,17 @@ impl Drop for FakeRecording {
     }
 }
 
+struct NoEngine;
+
+impl Engine for NoEngine {
+    fn start(
+        &self,
+        _options: TranscriptionOptions,
+    ) -> BoxFuture<'_, Result<Box<dyn Recording>, String>> {
+        std::future::ready(Err("no engine".to_owned())).boxed()
+    }
+}
+
 struct FakeEngine(Arc<Fake>);
 
 impl Engine for FakeEngine {
