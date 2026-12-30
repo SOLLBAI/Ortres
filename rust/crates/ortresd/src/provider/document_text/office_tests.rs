@@ -10,6 +10,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
 use super::super::extract_text;
+use super::super::package::Files;
 use super::*;
 
 const TRUNCATED: &str = "\n\n[Extracted text truncated at document extraction limits.]";
@@ -191,4 +192,22 @@ fn a_document_that_repeats_much_for_nothing_stops_in_time() {
     let stopped = extract_text(&document, "odt", deadline);
     assert_eq!(stopped, Err(Stop::TimedOut));
     assert!(deadline.elapsed() < Duration::from_secs(10));
+}
+
+#[test]
+fn notes_of_skipped_parts_end_where_the_text_does() {
+    let files = Files::read(&archive([]), Instant::now() + Duration::from_secs(60)).unwrap();
+    let mut package = Package {
+        files: &files,
+        extension: "xlsx",
+        entities: None,
+        skipped: Vec::new(),
+        noted: 0,
+    };
+    let name = "x".repeat(100_000);
+    for _ in 0..1000 {
+        package.skip(&name);
+    }
+    // Ten notes are the first to be longer than the text can be.
+    assert_eq!(package.skipped.len(), 10);
 }

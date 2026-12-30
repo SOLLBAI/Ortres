@@ -4870,5 +4870,1247 @@
       "ppt/s.xml": "<s><p>slide</p></s>"
     },
     "text": "## Slide 1\nslide\n\n## Slide 2\nslide\n\n## Slide 3\nslide"
+  },
+  {
+    "name": "docx: no archive",
+    "extension": "docx",
+    "source": "Vessel: Larkspur",
+    "text": null
+  },
+  {
+    "name": "docx: an empty file",
+    "extension": "docx",
+    "source": "",
+    "text": null
+  },
+  {
+    "name": "docx: an archive cut short",
+    "extension": "docx",
+    "source": "PK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000yc\u0002;>\u0000\u0000\u0000[\u0000\u0000\u0000\u0011\u0000\u0000\u0000word/document.xml³)·JÉO.ÍMÍ+±³)·JÊO©\u0004Ñ\u0005 ¢\bDØ¥\u0016\u0017§æX)ø$\u0016e\u0017\u0017\u0016ÙèDAd\u0011,\u0000\u0010úHÆ\u0001\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000yc\u0002;>\u0000\u0000\u0000[\u0000\u0000\u0000\u0011\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000word/docu",
+    "text": null
+  },
+  {
+    "name": "docx: an archive with its start cut off",
+    "extension": "docx",
+    "source": "\u0000\u0000\u0000\u0000yc\u0002;>\u0000\u0000\u0000[\u0000\u0000\u0000\u0011\u0000\u0000\u0000word/document.xml³)·JÉO.ÍMÍ+±³)·JÊO©\u0004Ñ\u0005 ¢\bDØ¥\u0016\u0017§æX)ø$\u0016e\u0017\u0017\u0016ÙèDAd\u0011,\u0000\u0010úHÆ\u0001\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000yc\u0002;>\u0000\u0000\u0000[\u0000\u0000\u0000\u0011\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000word/document.xmlPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u0000?\u0000\u0000\u0000m\u0000\u0000\u0000\u0000\u0000",
+    "text": null
+  },
+  {
+    "name": "docx: bytes before the archive",
+    "extension": "docx",
+    "source": "junkPK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000yc\u0002;>\u0000\u0000\u0000[\u0000\u0000\u0000\u0011\u0000\u0000\u0000word/document.xml³)·JÉO.ÍMÍ+±³)·JÊO©\u0004Ñ\u0005 ¢\bDØ¥\u0016\u0017§æX)ø$\u0016e\u0017\u0017\u0016ÙèDAd\u0011,\u0000\u0010úHÆ\u0001\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000yc\u0002;>\u0000\u0000\u0000[\u0000\u0000\u0000\u0011\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000word/document.xmlPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u0000?\u0000\u0000\u0000m\u0000\u0000\u0000\u0000\u0000",
+    "text": null
+  },
+  {
+    "name": "docx: bytes after the archive",
+    "extension": "docx",
+    "source": "PK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000yc\u0002;>\u0000\u0000\u0000[\u0000\u0000\u0000\u0011\u0000\u0000\u0000word/document.xml³)·JÉO.ÍMÍ+±³)·JÊO©\u0004Ñ\u0005 ¢\bDØ¥\u0016\u0017§æX)ø$\u0016e\u0017\u0017\u0016ÙèDAd\u0011,\u0000\u0010úHÆ\u0001\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000yc\u0002;>\u0000\u0000\u0000[\u0000\u0000\u0000\u0011\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000word/document.xmlPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u0000?\u0000\u0000\u0000m\u0000\u0000\u0000\u0000\u0000junk",
+    "text": null
+  },
+  {
+    "name": "docx: an archive with nothing in it",
+    "extension": "docx",
+    "parts": {},
+    "text": "[Skipped document part: word/document.xml (missing or invalid XML).]"
+  },
+  {
+    "name": "docx: an encrypted part",
+    "extension": "docx",
+    "source": "PK\u0003\u0004\u0014\u0000\u0001\b\b\u0000\u0000\u0000\u0000\u0000yc\u0002;>\u0000\u0000\u0000[\u0000\u0000\u0000\u0011\u0000\u0000\u0000word/document.xml³)·JÉO.ÍMÍ+±³)·JÊO©\u0004Ñ\u0005 ¢\bDØ¥\u0016\u0017§æX)ø$\u0016e\u0017\u0017\u0016ÙèDAd\u0011,\u0000\u0010úHÆ\u0001\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0001\b\b\u0000\u0000\u0000\u0000\u0000yc\u0002;>\u0000\u0000\u0000[\u0000\u0000\u0000\u0011\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000word/document.xmlPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u0000?\u0000\u0000\u0000m\u0000\u0000\u0000\u0000\u0000",
+    "text": null
+  },
+  {
+    "name": "docx: an encrypted picture",
+    "extension": "docx",
+    "source": "PK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000yc\u0002;>\u0000\u0000\u0000[\u0000\u0000\u0000\u0011\u0000\u0000\u0000word/document.xml³)·JÉO.ÍMÍ+±³)·JÊO©\u0004Ñ\u0005 ¢\bDØ¥\u0016\u0017§æX)ø$\u0016e\u0017\u0017\u0016ÙèDAd\u0011,\u0000\u0010úHÆ\u0001\u0000PK\u0003\u0004\u0014\u0000\u0001\b\b\u0000\u0000\u0000\u0000\u0000\u0016Ü\u0003\u0000\u0000\u0000\u0001\u0000\u0000\u0000\u0005\u0000\u0000\u0000a.png«\u0000\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000yc\u0002;>\u0000\u0000\u0000[\u0000\u0000\u0000\u0011\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000word/document.xmlPK\u0001\u0002\u0014\u0000\u0014\u0000\u0001\b\b\u0000\u0000\u0000\u0000\u0000\u0016Ü\u0003\u0000\u0000\u0000\u0001\u0000\u0000\u0000\u0005\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000m\u0000\u0000\u0000a.pngPK\u0005\u0006\u0000\u0000\u0000\u0000\u0002\u0000\u0002\u0000r\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "text": null
+  },
+  {
+    "name": "docx: strong encryption",
+    "extension": "docx",
+    "source": "PK\u0003\u0004\u0014\u0000A\b\b\u0000\u0000\u0000\u0000\u0000yc\u0002;>\u0000\u0000\u0000[\u0000\u0000\u0000\u0011\u0000\u0000\u0000word/document.xml³)·JÉO.ÍMÍ+±³)·JÊO©\u0004Ñ\u0005 ¢\bDØ¥\u0016\u0017§æX)ø$\u0016e\u0017\u0017\u0016ÙèDAd\u0011,\u0000\u0010úHÆ\u0001\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000A\b\b\u0000\u0000\u0000\u0000\u0000yc\u0002;>\u0000\u0000\u0000[\u0000\u0000\u0000\u0011\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000word/document.xmlPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u0000?\u0000\u0000\u0000m\u0000\u0000\u0000\u0000\u0000",
+    "text": null
+  },
+  {
+    "name": "docx: dots that climb nowhere",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": "<w:document><w:body><w:p><w:r><w:t>Vessel: Larkspur</w:t></w:r></w:p></w:body></w:document>",
+      "a..b/...png": "x"
+    },
+    "text": "Vessel: Larkspur"
+  },
+  {
+    "name": "docx: an unknown compression of a part",
+    "extension": "docx",
+    "source": "PK\u0003\u0004\u0014\u0000\u0000\b\f\u0000\u0000\u0000\u0000\u0000yc\u0002;>\u0000\u0000\u0000[\u0000\u0000\u0000\u0011\u0000\u0000\u0000word/document.xml³)·JÉO.ÍMÍ+±³)·JÊO©\u0004Ñ\u0005 ¢\bDØ¥\u0016\u0017§æX)ø$\u0016e\u0017\u0017\u0016ÙèDAd\u0011,\u0000\u0010úHÆ\u0001\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\f\u0000\u0000\u0000\u0000\u0000yc\u0002;>\u0000\u0000\u0000[\u0000\u0000\u0000\u0011\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000word/document.xmlPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u0000?\u0000\u0000\u0000m\u0000\u0000\u0000\u0000\u0000",
+    "text": null
+  },
+  {
+    "name": "docx: an unknown compression of a picture",
+    "extension": "docx",
+    "source": "PK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000yc\u0002;>\u0000\u0000\u0000[\u0000\u0000\u0000\u0011\u0000\u0000\u0000word/document.xml³)·JÉO.ÍMÍ+±³)·JÊO©\u0004Ñ\u0005 ¢\bDØ¥\u0016\u0017§æX)ø$\u0016e\u0017\u0017\u0016ÙèDAd\u0011,\u0000\u0010úHÆ\u0001\u0000PK\u0003\u0004\u0014\u0000\u0000\b\f\u0000\u0000\u0000\u0000\u0000\u0016Ü\u0003\u0000\u0000\u0000\u0001\u0000\u0000\u0000\u0005\u0000\u0000\u0000a.png«\u0000\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000yc\u0002;>\u0000\u0000\u0000[\u0000\u0000\u0000\u0011\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000word/document.xmlPK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\f\u0000\u0000\u0000\u0000\u0000\u0016Ü\u0003\u0000\u0000\u0000\u0001\u0000\u0000\u0000\u0005\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000m\u0000\u0000\u0000a.pngPK\u0005\u0006\u0000\u0000\u0000\u0000\u0002\u0000\u0002\u0000r\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "text": "Vessel: Larkspur"
+  },
+  {
+    "name": "docx: more bytes declared than are there",
+    "extension": "docx",
+    "source": "PK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000yc\u0002;>\u0000\u0000\u0000\\\u0000\u0000\u0000\u0011\u0000\u0000\u0000word/document.xml³)·JÉO.ÍMÍ+±³)·JÊO©\u0004Ñ\u0005 ¢\bDØ¥\u0016\u0017§æX)ø$\u0016e\u0017\u0017\u0016ÙèDAd\u0011,\u0000\u0010úHÆ\u0001\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000yc\u0002;>\u0000\u0000\u0000\\\u0000\u0000\u0000\u0011\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000word/document.xmlPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u0000?\u0000\u0000\u0000m\u0000\u0000\u0000\u0000\u0000",
+    "text": null
+  },
+  {
+    "name": "docx: fewer bytes declared than are there",
+    "extension": "docx",
+    "source": "PK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000yc\u0002;>\u0000\u0000\u0000Z\u0000\u0000\u0000\u0011\u0000\u0000\u0000word/document.xml³)·JÉO.ÍMÍ+±³)·JÊO©\u0004Ñ\u0005 ¢\bDØ¥\u0016\u0017§æX)ø$\u0016e\u0017\u0017\u0016ÙèDAd\u0011,\u0000\u0010úHÆ\u0001\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000yc\u0002;>\u0000\u0000\u0000Z\u0000\u0000\u0000\u0011\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000word/document.xmlPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u0000?\u0000\u0000\u0000m\u0000\u0000\u0000\u0000\u0000",
+    "text": null
+  },
+  {
+    "name": "docx: a stored picture of another size",
+    "extension": "docx",
+    "source": "PK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000yc\u0002;>\u0000\u0000\u0000[\u0000\u0000\u0000\u0011\u0000\u0000\u0000word/document.xml³)·JÉO.ÍMÍ+±³)·JÊO©\u0004Ñ\u0005 ¢\bDØ¥\u0016\u0017§æX)ø$\u0016e\u0017\u0017\u0016ÙèDAd\u0011,\u0000\u0010úHÆ\u0001\u0000PK\u0003\u0004\u0014\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000\u0000\u0016Ü\u0001\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0005\u0000\u0000\u0000a.pngxPK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000yc\u0002;>\u0000\u0000\u0000[\u0000\u0000\u0000\u0011\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000word/document.xmlPK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000\u0000\u0016Ü\u0001\u0000\u0000\u0000\u0002\u0000\u0000\u0000\u0005\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000m\u0000\u0000\u0000a.pngPK\u0005\u0006\u0000\u0000\u0000\u0000\u0002\u0000\u0002\u0000r\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "text": null
+  },
+  {
+    "name": "docx: a wrong checksum",
+    "extension": "docx",
+    "source": "PK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000\u0001\u0000\u0000\u0000>\u0000\u0000\u0000[\u0000\u0000\u0000\u0011\u0000\u0000\u0000word/document.xml³)·JÉO.ÍMÍ+±³)·JÊO©\u0004Ñ\u0005 ¢\bDØ¥\u0016\u0017§æX)ø$\u0016e\u0017\u0017\u0016ÙèDAd\u0011,\u0000\u0010úHÆ\u0001\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000\u0001\u0000\u0000\u0000>\u0000\u0000\u0000[\u0000\u0000\u0000\u0011\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000word/document.xmlPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u0000?\u0000\u0000\u0000m\u0000\u0000\u0000\u0000\u0000",
+    "text": "Vessel: Larkspur"
+  },
+  {
+    "name": "docx: damaged compressed data",
+    "extension": "docx",
+    "source": "PK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000yc\u0002;\u0004\u0000\u0000\u0000[\u0000\u0000\u0000\u0011\u0000\u0000\u0000word/document.xml\u0007ÿÿÿPK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000yc\u0002;\u0004\u0000\u0000\u0000[\u0000\u0000\u0000\u0011\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000word/document.xmlPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u0000?\u0000\u0000\u00003\u0000\u0000\u0000\u0000\u0000",
+    "text": null
+  },
+  {
+    "name": "docx: a part that unpacks too far",
+    "extension": "docx",
+    "source": "PK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000#ÊÇ2¥\u0000\u0000\u0000ë\u0001\u0000\u0011\u0000\u0000\u0000word/document.xmlíÆ±\r \u0000DÑì\ta\u0018R1\u0006no`\n÷\u0017{Èu»÷r´\u0014{Xk~Ç#×HK\u000f\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000ð[qé¡¥Ñkö]k~çÉu»÷r´ô\u0001PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000#ÊÇ2¥\u0000\u0000\u0000ë\u0001\u0000\u0011\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000word/document.xmlPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u0000?\u0000\u0000\u0000Ô\u0000\u0000\u0000\u0000\u0000",
+    "text": "\n\n[Extracted text truncated at document extraction limits.]"
+  },
+  {
+    "name": "docx: a small part that packs well",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": [
+        "<w:document><w:body><w:p><w:r><w:t>",
+        ["x", 900],
+        "</w:t></w:r></w:p></w:body></w:document>"
+      ]
+    },
+    "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+    "name": "docx: a part declared larger than all may be",
+    "extension": "docx",
+    "source": "PK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000yc\u0002;>\u0000\u0000\u0000\u0001\u0000\u0000\u0002\u0011\u0000\u0000\u0000word/document.xml³)·JÉO.ÍMÍ+±³)·JÊO©\u0004Ñ\u0005 ¢\bDØ¥\u0016\u0017§æX)ø$\u0016e\u0017\u0017\u0016ÙèDAd\u0011,\u0000\u0010úHÆ\u0001\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000yc\u0002;>\u0000\u0000\u0000\u0001\u0000\u0000\u0002\u0011\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000word/document.xmlPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u0000?\u0000\u0000\u0000m\u0000\u0000\u0000\u0000\u0000",
+    "text": "\n\n[Extracted text truncated at document extraction limits.]"
+  },
+  {
+    "name": "docx: a huge picture is not unpacked",
+    "extension": "docx",
+    "source": "PK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000yc\u0002;>\u0000\u0000\u0000[\u0000\u0000\u0000\u0011\u0000\u0000\u0000word/document.xml³)·JÉO.ÍMÍ+±³)·JÊO©\u0004Ñ\u0005 ¢\bDØ¥\u0016\u0017§æX)ø$\u0016e\u0017\u0017\u0016ÙèDAd\u0011,\u0000\u0010úHÆ\u0001\u0000PK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000\u0016Ü\u0003\u0000\u0000\u0000\u0000\u0000\u0002\u0005\u0000\u0000\u0000a.png«\u0000\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000yc\u0002;>\u0000\u0000\u0000[\u0000\u0000\u0000\u0011\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000word/document.xmlPK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000\u0016Ü\u0003\u0000\u0000\u0000\u0000\u0000\u0002\u0005\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000m\u0000\u0000\u0000a.pngPK\u0005\u0006\u0000\u0000\u0000\u0000\u0002\u0000\u0002\u0000r\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "text": "Vessel: Larkspur"
+  },
+  {
+    "name": "docx: a part twice",
+    "extension": "docx",
+    "source": "PK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000õ>\u0015\u0000\u0000\u0000\u0013\u0000\u0000\u0000\u0011\u0000\u0000\u0000word/document.xml³I´³)°KË,*.±Ñ/°³ÑO´\u0003\u0000PK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000°º{¿\u0016\u0000\u0000\u0000\u0014\u0000\u0000\u0000\u0011\u0000\u0000\u0000word/document.xml³I´³)°+NMÎÏK±Ñ/°³ÑO´\u0003\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000õ>\u0015\u0000\u0000\u0000\u0013\u0000\u0000\u0000\u0011\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000word/document.xmlPK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000°º{¿\u0016\u0000\u0000\u0000\u0014\u0000\u0000\u0000\u0011\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000D\u0000\u0000\u0000word/document.xmlPK\u0005\u0006\u0000\u0000\u0000\u0000\u0002\u0000\u0002\u0000~\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "text": "second"
+  },
+  {
+    "name": "docx: a part named in other capitals",
+    "extension": "docx",
+    "parts": {
+      "WORD/Document.XML": "<w:document><w:body><w:p><w:r><w:t>Vessel: Larkspur</w:t></w:r></w:p></w:body></w:document>"
+    },
+    "text": "Vessel: Larkspur"
+  },
+  {
+    "name": "docx: the exact name wins",
+    "extension": "docx",
+    "parts": {
+      "WORD/DOCUMENT.XML": "<w:document><w:body><w:p><w:r><w:t>capitals</w:t></w:r></w:p></w:body></w:document>",
+      "word/document.xml": "<w:document><w:body><w:p><w:r><w:t>exact</w:t></w:r></w:p></w:body></w:document>"
+    },
+    "text": "exact"
+  },
+  {
+    "name": "docx: a byte order mark",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": "﻿<w:document><w:body><w:p><w:r><w:t>Vessel: Larkspur</w:t></w:r></w:p></w:body></w:document>"
+    },
+    "text": "Vessel: Larkspur"
+  },
+  {
+    "name": "docx: UTF-16, little end first, with a mark",
+    "extension": "docx",
+    "source": "PK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000¬\u0017}W\u0000\u0000\u0000¸\u0000\u0000\u0000\u0011\u0000\u0000\u0000word/document.xmluÎ;\n0\u0010áÿ(ÞÀ>\u0004O`m¯&A¼¼K\u001a»oÙë´ì\u0018\u001cÌge£á½\u000f\u0004\u001cæ¨\u0012ÕÓîð$\u0012\u0019CEK0d\u0004K­ÝÏR8\u0016.7ëïnPK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000¬\u0017}W\u0000\u0000\u0000¸\u0000\u0000\u0000\u0011\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000word/document.xmlPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u0000?\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "text": "Vessel: Larkspur"
+  },
+  {
+    "name": "docx: UTF-16, little end first",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": "<\u0000w\u0000:\u0000d\u0000o\u0000c\u0000u\u0000m\u0000e\u0000n\u0000t\u0000>\u0000<\u0000w\u0000:\u0000b\u0000o\u0000d\u0000y\u0000>\u0000<\u0000w\u0000:\u0000p\u0000>\u0000<\u0000w\u0000:\u0000r\u0000>\u0000<\u0000w\u0000:\u0000t\u0000>\u0000V\u0000e\u0000s\u0000s\u0000e\u0000l\u0000:\u0000 \u0000L\u0000a\u0000r\u0000k\u0000s\u0000p\u0000u\u0000r\u0000<\u0000/\u0000w\u0000:\u0000t\u0000>\u0000<\u0000/\u0000w\u0000:\u0000r\u0000>\u0000<\u0000/\u0000w\u0000:\u0000p\u0000>\u0000<\u0000/\u0000w\u0000:\u0000b\u0000o\u0000d\u0000y\u0000>\u0000<\u0000/\u0000w\u0000:\u0000d\u0000o\u0000c\u0000u\u0000m\u0000e\u0000n\u0000t\u0000>\u0000"
+    },
+    "text": "Vessel: Larkspur"
+  },
+  {
+    "name": "docx: UTF-16, big end first, with a mark",
+    "extension": "docx",
+    "source": "PK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000^¸ñW\u0000\u0000\u0000¸\u0000\u0000\u0000\u0011\u0000\u0000\u0000word/document.xmlmÎ;\n0\u0010áÿ(ÞÀ>\u0004O`m¯&A¼¼ K\n»oÙóÂ²cp\u0004F2\u000bæ½\u000f\u0004\u001cæ¨\u0012ÕÓîð$\u0012\u0019CEK0d\u0004K­ÝÏR8\u0016.7ëÿïnPK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000^¸ñW\u0000\u0000\u0000¸\u0000\u0000\u0000\u0011\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000word/document.xmlPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u0000?\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000",
+    "text": "Vessel: Larkspur"
+  },
+  {
+    "name": "docx: UTF-16, big end first",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": "\u0000<\u0000w\u0000:\u0000d\u0000o\u0000c\u0000u\u0000m\u0000e\u0000n\u0000t\u0000>\u0000<\u0000w\u0000:\u0000b\u0000o\u0000d\u0000y\u0000>\u0000<\u0000w\u0000:\u0000p\u0000>\u0000<\u0000w\u0000:\u0000r\u0000>\u0000<\u0000w\u0000:\u0000t\u0000>\u0000V\u0000e\u0000s\u0000s\u0000e\u0000l\u0000:\u0000 \u0000L\u0000a\u0000r\u0000k\u0000s\u0000p\u0000u\u0000r\u0000<\u0000/\u0000w\u0000:\u0000t\u0000>\u0000<\u0000/\u0000w\u0000:\u0000r\u0000>\u0000<\u0000/\u0000w\u0000:\u0000p\u0000>\u0000<\u0000/\u0000w\u0000:\u0000b\u0000o\u0000d\u0000y\u0000>\u0000<\u0000/\u0000w\u0000:\u0000d\u0000o\u0000c\u0000u\u0000m\u0000e\u0000n\u0000t\u0000>"
+    },
+    "text": "Vessel: Larkspur"
+  },
+  {
+    "name": "docx: UTF-16 with half a byte pair and a lone surrogate",
+    "extension": "docx",
+    "source": "PK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000âÊª\u001b\u001f\u0000\u0000\u0000%\u0000\u0000\u0000\u0011\u0000\u0000\u0000word/document.xmlûÿÏ!ÁÁ¡Á¡áF%\r>\u0007¢Ar\n\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000âÊª\u001b\u001f\u0000\u0000\u0000%\u0000\u0000\u0000\u0011\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000word/document.xmlPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u0000?\u0000\u0000\u0000N\u0000\u0000\u0000\u0000\u0000",
+    "text": "[Skipped document part: word/document.xml (missing or invalid XML).]"
+  },
+  {
+    "name": "docx: UTF-16 with a lone surrogate",
+    "extension": "docx",
+    "source": "PK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000Sé\u0005¤\u001e\u0000\u0000\u0000$\u0000\u0000\u0000\u0011\u0000\u0000\u0000word/document.xmlûÿÏ!ÁÁ¡Á¡áF%\r>\u0007¢Ar\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000Sé\u0005¤\u001e\u0000\u0000\u0000$\u0000\u0000\u0000\u0011\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000word/document.xmlPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u0000?\u0000\u0000\u0000M\u0000\u0000\u0000\u0000\u0000",
+    "text": "x�y"
+  },
+  {
+    "name": "docx: bytes that are no UTF-8",
+    "extension": "docx",
+    "source": "PK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000Ñ2£Ò\u0017\u0000\u0000\u0000\u0015\u0000\u0000\u0000\u0011\u0000\u0000\u0000word/document.xml³I´³)°Kü8éí\u0006\u001bý\u0002;\u001býD;\u0000PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000Ñ2£Ò\u0017\u0000\u0000\u0000\u0015\u0000\u0000\u0000\u0011\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000word/document.xmlPK\u0005\u0006\u0000\u0000\u0000\u0000\u0001\u0000\u0001\u0000?\u0000\u0000\u0000F\u0000\u0000\u0000\u0000\u0000",
+    "text": "a��b���"
+  },
+  {
+    "name": "docx: two byte order marks",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": "﻿﻿<w:document><w:body><w:p><w:r><w:t>Vessel: Larkspur</w:t></w:r></w:p></w:body></w:document>"
+    },
+    "text": "Vessel: Larkspur"
+  },
+  {
+    "name": "docx: three byte order marks",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": "﻿﻿﻿<w:document><w:body><w:p><w:r><w:t>Vessel: Larkspur</w:t></w:r></w:p></w:body></w:document>"
+    },
+    "text": "[Skipped document part: word/document.xml (missing or invalid XML).]"
+  },
+  {
+    "name": "docx: only a byte order mark",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": "﻿"
+    },
+    "text": "[Skipped document part: word/document.xml (missing or invalid XML).]"
+  },
+  {
+    "name": "docx: a main part of another name",
+    "extension": "docx",
+    "parts": {
+      "_rels/.rels": "<Relationships><Relationship Id=\"a\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document2.xml\"/></Relationships>",
+      "word/document2.xml": "<w:document><w:body><w:p><w:r><w:t>two</w:t></w:r></w:p></w:body></w:document>"
+    },
+    "text": "two"
+  },
+  {
+    "name": "docx: a rooted main part",
+    "extension": "docx",
+    "parts": {
+      "_rels/.rels": "<Relationships><Relationship Id=\"a\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"/word/./x/../document2.xml\"/></Relationships>",
+      "word/document2.xml": "<w:document><w:body><w:p><w:r><w:t>two</w:t></w:r></w:p></w:body></w:document>"
+    },
+    "text": "two"
+  },
+  {
+    "name": "docx: an external main part",
+    "extension": "docx",
+    "parts": {
+      "_rels/.rels": "<Relationships><Relationship Id=\"a\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document2.xml\" TargetMode=\"External\"/></Relationships>",
+      "word/document2.xml": "<w:document><w:body><w:p><w:r><w:t>two</w:t></w:r></w:p></w:body></w:document>",
+      "word/document.xml": "<w:document><w:body><w:p><w:r><w:t>Vessel: Larkspur</w:t></w:r></w:p></w:body></w:document>"
+    },
+    "text": "Vessel: Larkspur"
+  },
+  {
+    "name": "docx: no relationship for the main part",
+    "extension": "docx",
+    "parts": {
+      "_rels/.rels": "<Relationships><Relationship Id=\"a\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/other\" Target=\"word/document2.xml\"/></Relationships>",
+      "word/document2.xml": "<w:document><w:body><w:p><w:r><w:t>two</w:t></w:r></w:p></w:body></w:document>",
+      "word/document.xml": "<w:document><w:body><w:p><w:r><w:t>Vessel: Larkspur</w:t></w:r></w:p></w:body></w:document>"
+    },
+    "text": "Vessel: Larkspur"
+  },
+  {
+    "name": "docx: a main part that is not there",
+    "extension": "docx",
+    "parts": {
+      "_rels/.rels": "<Relationships><Relationship Id=\"a\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/none.xml\"/></Relationships>",
+      "word/document2.xml": "<w:document><w:body><w:p><w:r><w:t>two</w:t></w:r></w:p></w:body></w:document>",
+      "word/document.xml": "<w:document><w:body><w:p><w:r><w:t>Vessel: Larkspur</w:t></w:r></w:p></w:body></w:document>"
+    },
+    "text": "Vessel: Larkspur"
+  },
+  {
+    "name": "docx: a main part without a target",
+    "extension": "docx",
+    "parts": {
+      "_rels/.rels": "<r><Relationship Type=\"a/officeDocument\"/></r>",
+      "word/document2.xml": "<w:document><w:body><w:p><w:r><w:t>two</w:t></w:r></w:p></w:body></w:document>",
+      "word/document.xml": "<w:document><w:body><w:p><w:r><w:t>Vessel: Larkspur</w:t></w:r></w:p></w:body></w:document>"
+    },
+    "text": "Vessel: Larkspur"
+  },
+  {
+    "name": "docx: relationships that cannot be read",
+    "extension": "docx",
+    "parts": {
+      "_rels/.rels": "<r>",
+      "word/document2.xml": "<w:document><w:body><w:p><w:r><w:t>two</w:t></w:r></w:p></w:body></w:document>",
+      "word/document.xml": "<w:document><w:body><w:p><w:r><w:t>Vessel: Larkspur</w:t></w:r></w:p></w:body></w:document>"
+    },
+    "text": "Vessel: Larkspur\n\n[Skipped document part: _rels/.rels (missing or invalid XML).]"
+  },
+  {
+    "name": "docx: no main part",
+    "extension": "docx",
+    "parts": {
+      "other.xml": "<w:document><w:body><w:p><w:r><w:t>Vessel: Larkspur</w:t></w:r></w:p></w:body></w:document>"
+    },
+    "text": "[Skipped document part: word/document.xml (missing or invalid XML).]"
+  },
+  {
+    "name": "docx: headings",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": "<w:document><w:body><w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>Heading1</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"heading3\"/></w:pPr><w:r><w:t>heading3</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"HEADING6\"/></w:pPr><w:r><w:t>HEADING6</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading7\"/></w:pPr><w:r><w:t>Heading7</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Title\"/></w:pPr><w:r><w:t>Title</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Heading12\"/></w:pPr><w:r><w:t>Heading12</w:t></w:r></w:p><w:p><w:x><w:pStyle w:val=\"Heading2\"/></w:x><w:r><w:t>deeper</w:t></w:r></w:p><w:p><w:pPrChange><w:pStyle w:val=\"Heading2\"/></w:pPrChange><w:r><w:t>former style</w:t></w:r></w:p><w:p><w:txbxContent><w:p><w:x><w:pStyle w:val=\"Heading2\"/></w:x><w:r><w:t>boxed</w:t></w:r></w:p></w:txbxContent><w:r><w:t>around</w:t></w:r></w:p></w:body></w:document>"
+    },
+    "text": "# Heading1\n### heading3\n###### HEADING6\nHeading7\nTitle\nHeading12\n## deeper\nformer style\n## boxed\naround"
+  },
+  {
+    "name": "docx: marks",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": "<w:document><w:body><w:p><w:r><w:t>a</w:t></w:r><w:r><w:tab/><w:t>b</w:t><w:ptab/><w:t>c</w:t><w:br/><w:t>d</w:t><w:cr/><w:t>e</w:t><w:noBreakHyphen/><w:t>f</w:t><w:cell/></w:r><w:r><w:t>g</w:t></w:r></w:p><w:br/><w:p><w:r><w:t>h</w:t></w:r></w:p></w:body></w:document>"
+    },
+    "text": "a\tb\tc\nd\ne‑f\tg\n\nh"
+  },
+  {
+    "name": "docx: only a hyphen",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": "<w:document><w:body><w:p><w:r><w:noBreakHyphen/></w:r></w:p></w:body></w:document>"
+    },
+    "text": "‑"
+  },
+  {
+    "name": "docx: only tabs",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": "<w:document><w:body><w:p><w:r><w:tab/></w:r></w:p></w:body></w:document>"
+    },
+    "text": null
+  },
+  {
+    "name": "docx: no text",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": "<w:document><w:body><w:p></w:p></w:body></w:document>"
+    },
+    "text": null
+  },
+  {
+    "name": "docx: parts that do not show",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": "<w:document><w:body><w:p><w:del><w:r><w:t>deleted</w:t></w:r></w:del><w:r><w:rPr><w:vanish/></w:rPr><w:t>gone</w:t></w:r><w:r><w:rPr><w:vanish w:val=\"true\"/></w:rPr><w:t>gone</w:t></w:r><w:r><w:rPr><w:vanish w:val=\"1\"/></w:rPr><w:t>gone</w:t></w:r><w:r><w:rPr><w:vanish w:val=\"on\"/></w:rPr><w:t>gone</w:t></w:r><w:r><w:rPr><w:vanish w:val=\"0\"/></w:rPr><w:t>shown</w:t></w:r><w:r><w:rPr><w:vanish w:val=\"false\"/></w:rPr><w:t> too</w:t></w:r><w:r><w:vanish/><w:t> and this</w:t></w:r><w:r><w:delText>x</w:delText><w:instrText>x</w:instrText><w:delInstrText>x</w:delInstrText></w:r><w:moveFrom><w:r><w:t>moved away</w:t></w:r></w:moveFrom><w:fldData>AAAA</w:fldData><w:positionH>1</w:positionH><w:positionV>1</w:positionV><w:sizeRelH>1</w:sizeRelH><w:sizeRelV>1</w:sizeRelV><w:rPh><w:t>x</w:t></w:rPh><head>x</head><script>x</script><style>x</style><binary-data>x</binary-data><w:pPr><w:t>x</w:t></w:pPr></w:p></w:body></w:document>"
+    },
+    "text": "shown too and this"
+  },
+  {
+    "name": "docx: compatibility fallbacks",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": "<w:document><w:body><w:p><mc:AlternateContent><mc:Choice><w:r><w:t>choice</w:t></w:r></mc:Choice><mc:Fallback><w:r><w:t>repeated</w:t></w:r></mc:Fallback></mc:AlternateContent><w:r><w:t>|</w:t></w:r></w:p><w:p><mc:AlternateContent><mc:Choice><w:r><w:drawing/></w:r></mc:Choice><mc:Fallback><w:r><w:t>caption</w:t></w:r></mc:Fallback></mc:AlternateContent><w:r><w:t>|</w:t></w:r></w:p><w:p><mc:AlternateContent><mc:Choice><w:r><w:ptab/></w:r></mc:Choice><mc:Fallback><w:r><w:t>instead of the tab</w:t></w:r></mc:Fallback></mc:AlternateContent><w:r><w:t>|</w:t></w:r></w:p><w:p><mc:AlternateContent><mc:Choice><w:r><w:ptab/></w:r></mc:Choice><mc:Fallback><w:r><w:tab/></w:r></mc:Fallback></mc:AlternateContent><w:r><w:t>|</w:t></w:r></w:p><w:p><mc:AlternateContent><mc:Choice><w:r><w:ptab/></w:r></mc:Choice><mc:Fallback><w:r><w:drawing/></w:r></mc:Fallback></mc:AlternateContent><w:r><w:t>|</w:t></w:r></w:p><w:p><mc:AlternateContent><mc:Choice><w:r><w:ptab/></w:r></mc:Choice><mc:Fallback><w:pPr><w:tab/></w:pPr></mc:Fallback></mc:AlternateContent><w:r><w:t>|</w:t></w:r></w:p><w:p><mc:AlternateContent><mc:Choice><w:r><w:tab/></w:r></mc:Choice><mc:Fallback><w:r><w:tab/></w:r></mc:Fallback></mc:AlternateContent><w:r><w:t>|</w:t></w:r></w:p><w:p><mc:AlternateContent><mc:Choice><w:r><w:noBreakHyphen/></w:r></mc:Choice><mc:Fallback><w:r><w:t>after a hyphen</w:t></w:r></mc:Fallback></mc:AlternateContent><w:r><w:t>|</w:t></w:r></w:p><w:p><mc:AlternateContent><mc:Choice><x><mc:Choice><w:t>deep</w:t></mc:Choice></x></mc:Choice><mc:Fallback><w:r><w:t>kept</w:t></w:r></mc:Fallback></mc:AlternateContent><w:r><w:t>|</w:t></w:r></w:p></w:body></w:document>"
+    },
+    "text": "choice|\ncaption|\ninstead of the tab|\n\t|\n\t|\n\t|\n\t\t|\n‑|\ndeep|"
+  },
+  {
+    "name": "docx: tables",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": "<w:document><w:body><w:tbl><w:tr><w:tc><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc><w:tc><w:p></w:p></w:tc><w:tc><w:p><w:r><w:t>c</w:t></w:r></w:p></w:tc><w:tc><w:p></w:p></w:tc></w:tr><w:tr><w:tc><w:p></w:p></w:tc><w:tc></w:tc></w:tr><w:tr><w:sdt><w:sdtContent><w:tc><w:p><w:r><w:t>wrapped</w:t></w:r></w:p></w:tc></w:sdtContent></w:sdt></w:tr><w:tr><w:tc><w:p><w:r><w:t>two</w:t></w:r></w:p><w:p><w:r><w:t>lines  and\n\tspaces </w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Hel</w:t></w:r><w:r><w:t>lo </w:t></w:r><w:r><w:t>there</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:tbl><w:tr><w:tc><w:p><w:r><w:t>inner</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>cells</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:r><w:t>after</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:tab/></w:r></w:p></w:tc><w:tc><w:p><w:r><w:noBreakHyphen/></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p>  <w:r>\n <w:t>pretty</w:t> </w:r>\n </w:p></w:tc><w:tc>\n  </w:tc></w:tr></w:tbl><w:p><w:r><w:t>end</w:t></w:r></w:p></w:body></w:document>"
+    },
+    "text": "a\t\tc\nwrapped\ntwo lines and spaces\tHello there\ninner cells after\n\t‑\npretty\nend"
+  },
+  {
+    "name": "docx: elements of HTML",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": "<w:document><w:body><div>a</div><section>b</section><li>c</li><ul>d</ul><h1>h1</h1><h2>h2</h2><h6>h6</h6><h7>h7</h7><table><tr><td>x</td><th>y</th></tr></table></w:body></w:document>"
+    },
+    "text": "a\nb\nc\nd# h1\n## h2\n###### h6\nh7x\ty"
+  },
+  {
+    "name": "docx: blank lines",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": "<w:document><w:body><w:p><w:r><w:t>a</w:t></w:r></w:p><w:p></w:p><w:p></w:p><w:p></w:p><w:p><w:r><w:t> \t </w:t></w:r></w:p><w:p><w:r><w:t>b</w:t></w:r></w:p></w:body></w:document>"
+    },
+    "text": "a\n\nb"
+  },
+  {
+    "name": "docx: zero width and odd spaces",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": "<w:document><w:body><w:p><w:r><w:t> ﻿a b　</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t> x 　yz</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"
+    },
+    "text": "a b　\nx yz"
+  },
+  {
+    "name": "odt: OpenDocument headings",
+    "extension": "odt",
+    "parts": {
+      "content.xml": "<office:document-content><office:body><text:h>none</text:h><text:h text:outline-level=\"3\">level 3</text:h><text:h text:outline-level=\"9\">level 9</text:h><text:h text:outline-level=\"0\">level 0</text:h><text:h text:outline-level=\"x\">level x</text:h><text:h text:outline-level=\"2.5\">level 2.5</text:h><text:h text:outline-level=\"-0.5\">level -0.5</text:h><text:h text:outline-level=\" 0x2 \">level  0x2 </text:h><text:h text:outline-level=\"Infinity\">level Infinity</text:h><text:h text:outline-level=\"1e1\">level 1e1</text:h><text:h text:outline-level=\"\">level </text:h></office:body></office:document-content>"
+    },
+    "text": "# none\n### level 3\n###### level 9\n# level 0\n# level x\n## level 2.5\n level -0.5\n## level 0x2\n###### level Infinity\n###### level 1e1\n# level"
+  },
+  {
+    "name": "odt: a heading below zero",
+    "extension": "odt",
+    "parts": {
+      "content.xml": "<office:document-content><office:body><text:h text:outline-level=\"-2\">x</text:h></office:body></office:document-content>"
+    },
+    "text": null
+  },
+  {
+    "name": "odt: OpenDocument white space",
+    "extension": "odt",
+    "parts": {
+      "content.xml": "<office:document-content><office:body><text:p>  a \t\r\n  b  </text:p><text:p>  <text:span>  c </text:span>  <text:span> d  </text:span>  </text:p><text:p>e <text:s/> f <text:s text:c=\"3\"/> </text:p><text:p> g <text:tab/> h <text:line-break/> i </text:p><text:p>j <text:p> inner </text:p> k </text:p><text:p>l <text:span> </text:span></text:p><text:p>m <text:span>n <note><text:p> o </text:p></note> </text:span> </text:p><text:p>q <office:annotation>gone</office:annotation> </text:p><text:h text:outline-level=\"1\">  r  s  </text:h></office:body></office:document-content>"
+    },
+    "text": "a b\nc d\ne   f    \ng \t h \n i\nj inner k\nl\nm n o\nq\n# r s"
+  },
+  {
+    "name": "odt: a space count of zero",
+    "extension": "odt",
+    "parts": {
+      "content.xml": "<office:document-content><office:body><text:p>a<text:s text:c=\"0\"/>b</text:p></office:body></office:document-content>"
+    },
+    "text": "[Skipped document part: content.xml (missing or invalid XML).]"
+  },
+  {
+    "name": "odt: a space count that is no number",
+    "extension": "odt",
+    "parts": {
+      "content.xml": "<office:document-content><office:body><text:p>a<text:s text:c=\"x\"/>b</text:p></office:body></office:document-content>"
+    },
+    "text": "[Skipped document part: content.xml (missing or invalid XML).]"
+  },
+  {
+    "name": "odt: more spaces than fit",
+    "extension": "odt",
+    "parts": {
+      "content.xml": "<office:document-content><office:body><text:p>a<text:s text:c=\"2000000\"/>b</text:p></office:body></office:document-content>"
+    },
+    "text": "a\n\n[Extracted text truncated at document extraction limits.]"
+  },
+  {
+    "name": "odt: a space count beyond all numbers",
+    "extension": "odt",
+    "parts": {
+      "content.xml": "<office:document-content><office:body><text:p>a<text:s text:c=\"999999999999999999999999\"/>b</text:p></office:body></office:document-content>"
+    },
+    "text": "a\n\n[Extracted text truncated at document extraction limits.]"
+  },
+  {
+    "name": "odt: what OpenDocument hides",
+    "extension": "odt",
+    "parts": {
+      "content.xml": "<office:document-content><office:body><text:p>a<office:annotation><text:p>comment</text:p></office:annotation>b</text:p><semantics><annotation>formula</annotation></semantics><text:tracked-changes><text:p>x</text:p></text:tracked-changes><text:table-of-content-source><text:p>x</text:p></text:table-of-content-source><text:illustration-index-source><text:p>x</text:p></text:illustration-index-source><text:table-index-source><text:p>x</text:p></text:table-index-source><text:object-index-source><text:p>x</text:p></text:object-index-source><text:user-index-source><text:p>x</text:p></text:user-index-source><text:alphabetical-index-source><text:p>x</text:p></text:alphabetical-index-source><text:bibliography-source><text:p>x</text:p></text:bibliography-source><text:p><text:del>kept</text:del><text:r><text:rPr><text:vanish/></text:rPr> too</text:r></text:p></office:body></office:document-content>"
+    },
+    "text": "ab\nformulakept too"
+  },
+  {
+    "name": "ods: OpenDocument values",
+    "extension": "ods",
+    "parts": {
+      "content.xml": "<office:document-content><office:body><table:table table:name=\"Sheet\"><table:table-row ><table:table-cell office:value-type=\"void\" office:value=\"1\"></table:table-cell><table:table-cell office:value-type=\"string\" office:string-value=\"s\"></table:table-cell><table:table-cell office:value-type=\"boolean\" office:boolean-value=\"true\"></table:table-cell><table:table-cell office:value-type=\"date\" office:date-value=\"2026-01-02\"></table:table-cell><table:table-cell office:value-type=\"time\" office:time-value=\"PT1H\"></table:table-cell><table:table-cell office:value-type=\"currency\" office:value=\"5\" office:currency=\"EUR\"></table:table-cell><table:table-cell office:value-type=\"currency\" office:value=\"6\"></table:table-cell><table:table-cell office:value-type=\"currency\" office:value=\" \" office:currency=\"EUR\"></table:table-cell><table:table-cell office:value-type=\"percentage\" office:value=\"0.5\"></table:table-cell><table:table-cell office:value-type=\"percentage\" office:currency=\"EUR\"></table:table-cell><table:table-cell office:value-type=\"float\" office:value=\"7\"></table:table-cell><table:table-cell value-type=\"string\" string-value=\"bare\"></table:table-cell><table:table-cell office:value=\"8\"></table:table-cell><table:table-cell office:value-type=\"float\" office:value=\"9\"><text:p>shown</text:p></table:table-cell><table:table-cell office:value-type=\"float\" office:value=\"10\"><text:p> </text:p></table:table-cell><table:table-cell office:value-type=\"float\" office:value=\"11 \n 12\"></table:table-cell><table:table-cell ><text:p>end</text:p></table:table-cell><table:table-cell office:value-type=\"void\" ></table:table-cell><table:table-cell ></table:table-cell></table:table-row></table:table></office:body></office:document-content>"
+    },
+    "text": "## Sheet: Sheet\n\ts\ttrue\t2026-01-02\tPT1H\t5 EUR\t6\t\t0.5 [ODF value-type=percentage]\t\t7\tbare\t8\tshown\t10\t11 12\tend"
+  },
+  {
+    "name": "ods: OpenDocument sheets",
+    "extension": "ods",
+    "parts": {
+      "content.xml": "<office:document-content><office:body><table:table table:name=\"First\"><table:table-row ><table:table-cell ><text:p>a</text:p></table:table-cell><table:covered-table-cell><text:p>hidden</text:p></table:covered-table-cell><table:table-cell ><text:p>c</text:p></table:table-cell></table:table-row><table:table-row table:number-rows-repeated=\"2\"><table:table-cell ><text:p>twice</text:p></table:table-cell><table:table-cell table:number-columns-repeated=\"3\"><text:p>x</text:p></table:table-cell><table:table-cell table:number-columns-repeated=\"999999\"></table:table-cell></table:table-row><table:table-row table:number-rows-repeated=\"1048576\"><table:table-cell table:number-columns-repeated=\"16384\"></table:table-cell></table:table-row><table:table-row ><table:covered-table-cell><text:p>x</text:p></table:covered-table-cell></table:table-row><table:table-row ><table:table-cell ><text:p>a</text:p><text:p>b</text:p></table:table-cell><table:table-cell ><table:table table:name=\"Sheet\"><table:table-row ><table:table-cell ><text:p>nested</text:p></table:table-cell><table:table-cell ><text:p>cells</text:p></table:table-cell></table:table-row></table:table></table:table-cell></table:table-row><table:table-row ><table:table-cell ><text:s text:c=\"5\"/></table:table-cell><table:table-cell ><text:p><text:s text:c=\"999999999\"/></text:p></table:table-cell><table:table-cell ><text:p>after spaces</text:p></table:table-cell></table:table-row></table:table><table:table><table:table-row ><table:table-cell ><text:p>unnamed</text:p></table:table-cell></table:table-row></table:table><table:table table:name=\"Empty\"></table:table></office:body></office:document-content>"
+    },
+    "text": "## Sheet: First\na\t\tc\ntwice\tx\tx\tx\ntwice\tx\tx\tx\na b\tnested cells\n\n[Extracted text truncated at document extraction limits.]"
+  },
+  {
+    "name": "ods: no sheets",
+    "extension": "ods",
+    "parts": {
+      "content.xml": "<office:document-content><office:body></office:body></office:document-content>"
+    },
+    "text": null
+  },
+  {
+    "name": "ods: a row repeated zero times",
+    "extension": "ods",
+    "parts": {
+      "content.xml": "<office:document-content><office:body><table:table table:name=\"Sheet\"><table:table-row table:number-rows-repeated=\"0\"><table:table-cell ><text:p>x</text:p></table:table-cell></table:table-row></table:table></office:body></office:document-content>"
+    },
+    "text": null
+  },
+  {
+    "name": "ods: a column repeated no number of times",
+    "extension": "ods",
+    "parts": {
+      "content.xml": "<office:document-content><office:body><table:table table:name=\"Sheet\"><table:table-row ><table:table-cell table:number-columns-repeated=\"-1\"><text:p>x</text:p></table:table-cell></table:table-row></table:table></office:body></office:document-content>"
+    },
+    "text": null
+  },
+  {
+    "name": "ods: a zero repeat of an empty row",
+    "extension": "ods",
+    "parts": {
+      "content.xml": "<office:document-content><office:body><table:table table:name=\"Sheet\"><table:table-row table:number-rows-repeated=\"0\"><table:table-cell ></table:table-cell></table:table-row><table:table-row ><table:table-cell ><text:p>x</text:p></table:table-cell></table:table-row></table:table></office:body></office:document-content>"
+    },
+    "text": "## Sheet: Sheet\nx"
+  },
+  {
+    "name": "ods: as many columns as are read",
+    "extension": "ods",
+    "parts": {
+      "content.xml": "<office:document-content><office:body><table:table table:name=\"Sheet\"><table:table-row ><table:table-cell table:number-columns-repeated=\"512\"><text:p>x</text:p></table:table-cell></table:table-row></table:table></office:body></office:document-content>"
+    },
+    "text": "## Sheet: Sheet\nx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx"
+  },
+  {
+    "name": "ods: more columns than are read",
+    "extension": "ods",
+    "parts": {
+      "content.xml": "<office:document-content><office:body><table:table table:name=\"Sheet\"><table:table-row ><table:table-cell table:number-columns-repeated=\"513\"><text:p>x</text:p></table:table-cell></table:table-row></table:table></office:body></office:document-content>"
+    },
+    "text": "## Sheet: Sheet\nx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\n\n[Extracted text truncated at document extraction limits.]"
+  },
+  {
+    "name": "ods: more rows than are read",
+    "extension": "ods",
+    "parts": {
+      "content.xml": "<office:document-content><office:body><table:table table:name=\"Sheet\"><table:table-row table:number-rows-repeated=\"10001\"><table:table-cell ><text:p>x</text:p></table:table-cell></table:table-row></table:table></office:body></office:document-content>"
+    },
+    "text": {
+      "length": 20074,
+      "sha256": "c155ed037a4af23930ebdcec11fdd0efecb3f842eb42925639d14919f7e2c032",
+      "start": "## Sheet: Sheet\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\n",
+      "end": "x\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\n\n[Extracted text truncated at document extraction limits.]"
+    }
+  },
+  {
+    "name": "ods: repeats beyond all numbers",
+    "extension": "ods",
+    "parts": {
+      "content.xml": "<office:document-content><office:body><table:table table:name=\"Sheet\"><table:table-row table:number-rows-repeated=\"999999999999999999999999\"><table:table-cell table:number-columns-repeated=\"999999999999999999999999\"><text:p>x</text:p></table:table-cell></table:table-row></table:table></office:body></office:document-content>"
+    },
+    "text": "## Sheet: Sheet\nx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\tx\n\n[Extracted text truncated at document extraction limits.]"
+  },
+  {
+    "name": "odp: OpenDocument slides",
+    "extension": "odp",
+    "parts": {
+      "content.xml": "<office:document-content><office:body><draw:page><text:p>first</text:p><presentation:notes><draw:page-thumbnail><text:p>thumbnail</text:p></draw:page-thumbnail><text:p>said</text:p></presentation:notes></draw:page><draw:page><draw:page-thumbnail><text:p>kept</text:p></draw:page-thumbnail><presentation:notes><draw:page-thumbnail/></presentation:notes></draw:page><draw:page><presentation:notes><text:p>one</text:p></presentation:notes><presentation:notes><text:p>two</text:p></presentation:notes></draw:page><draw:page></draw:page></office:body></office:document-content>"
+    },
+    "text": "## Slide 1\nfirst\n\nNotes:\nsaid\n\n## Slide 2\nkept\n\n## Slide 3\ntwo\n\nNotes:\none\n\n## Slide 4"
+  },
+  {
+    "name": "odp: no slides",
+    "extension": "odp",
+    "parts": {
+      "content.xml": "<office:document-content><office:body></office:body></office:document-content>"
+    },
+    "text": null
+  },
+  {
+    "name": "odt: no content part",
+    "extension": "odt",
+    "parts": {
+      "other.xml": "<a/>"
+    },
+    "text": "[Skipped document part: content.xml (missing or invalid XML).]"
+  },
+  {
+    "name": "odp: a broken content part",
+    "extension": "odp",
+    "parts": {
+      "content.xml": "<a>"
+    },
+    "text": "[Skipped document part: content.xml (missing or invalid XML).]"
+  },
+  {
+    "name": "xlsx: shared strings",
+    "extension": "xlsx",
+    "parts": {
+      "xl/workbook.xml": "<workbook xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Data\" r:id=\"s1\"/></sheets></workbook>",
+      "xl/_rels/workbook.xml.rels": "<Relationships><Relationship Id=\"s1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+      "xl/worksheets/sheet1.xml": "<worksheet><sheetData><row><c r=\"A1\" t=\"s\"><v>0</v></c><c r=\"B1\" t=\"s\"><v> 1 </v></c><c r=\"C1\" t=\"s\"><v>2.0</v></c><c r=\"D1\" t=\"s\"><v>9</v></c><c r=\"E1\" t=\"s\"><v>abc</v></c><c r=\"F1\" t=\"s\"><v>-0</v></c><c r=\"G1\" t=\"s\"><v>0x1</v></c><c r=\"H1\" t=\"s\"><v>3</v></c><c r=\"I1\" t=\"s\"><v></v></c><c r=\"J1\" t=\"s\"></c><c r=\"K1\" t=\"s\"><v>1.5</v></c><c r=\"L1\" t=\"s\"><v><!---->0</v></c><c r=\"M1\" t=\"s\"><v><![CDATA[]]>0</v></c></row></sheetData></worksheet>",
+      "xl/sharedStrings.xml": "<sst><si><t>plain</t></si><si><r><t>rich</t></r><r><t> text</t></r><r><t>joined</t></r><rPh><t>phonetic</t></rPh></si><si><t>a_x000D_b_x0041__x005F_x0041__x005f_x0042__x005F_x_x12_ _x00e9__xD83D__xDE00_ lone _xD800_ zero_x0000_ _x005F_</t></si><si></si><si><r><t>_xD83D_</t></r><r><t>_xDE00_</t></r></si></sst>"
+    },
+    "text": "## Sheet: Data\nplain\trich textjoined\ta bA_x0041__x0042__x_x12_ é😀 lone � zero _\t\t\tplain\trich textjoined\t\t\t\t\tplain"
+  },
+  {
+    "name": "xlsx: cells of each kind",
+    "extension": "xlsx",
+    "parts": {
+      "xl/workbook.xml": "<workbook xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Data\" r:id=\"s1\"/></sheets></workbook>",
+      "xl/_rels/workbook.xml.rels": "<Relationships><Relationship Id=\"s1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+      "xl/worksheets/sheet1.xml": "<worksheet><sheetData><row><c r=\"A1\" t=\"inlineStr\"><is><t>inline</t></is></c><c r=\"B1\" t=\"b\"><v>1</v></c><c r=\"C1\" t=\"b\"><v> 0 </v></c><c r=\"D1\" t=\"b\"><v>2</v></c><c r=\"E1\" t=\"str\"><f>A1</f><v>made</v></c><c r=\"F1\" t=\"e\"><v>#REF!</v></c><c r=\"G1\" ><f>SUM(A1:A2)</f></c><c r=\"H1\" ><f>one</f><f>two</f><v></v></c><c r=\"I1\" t=\"n\"><v>5</v></c><c r=\"J1\" ><v>  spaced \n out  </v></c></row><row><c r=\"A2\" s=\"1\"></c><c r=\"C2\" ><v> </v></c><c r=\"D2\" t=\"inlineStr\"><is><t> </t></is></c></row><row></row><row><c ><v>no</v></c><c ><v>references</v></c><c r=\"E4\" ><v>after a gap</v></c><c ><v>next</v></c><c r=\"B4\" ><v>back</v></c><c r=\"b4\" ><v>small letters</v></c></row><row><x/></row></sheetData></worksheet>"
+    },
+    "text": "## Sheet: Data\ninline\ttrue\tfalse\t2\tmade\t#REF!\tSUM(A1:A2)\tonetwo\t5\tspaced out\nno\tback\tsmall letters\t\tafter a gap\tnext"
+  },
+  {
+    "name": "xlsx: number formats",
+    "extension": "xlsx",
+    "parts": {
+      "xl/workbook.xml": "<workbook xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Data\" r:id=\"s1\"/></sheets></workbook>",
+      "xl/_rels/workbook.xml.rels": "<Relationships><Relationship Id=\"s1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+      "xl/worksheets/sheet1.xml": "<worksheet><sheetData><row><c s=\"0\"><v>45</v></c><c s=\"1\"><v>45</v></c><c s=\"2\"><v>45</v></c><c s=\"3\"><v>45</v></c><c s=\"4\"><v>45</v></c><c s=\"5\"><v>45</v></c><c s=\"6\"><v>45</v></c><c ><v>46</v></c></row><row><c s=\"1\" t=\"n\"><v>1</v></c><c s=\"1\" t=\"str\"><v>text</v></c><c s=\"1\" t=\"b\"><v>7</v></c><c s=\"1\"><f>NOW()</f></c><c s=\"1\" t=\"b\"><v>1</v></c><c s=\"x\"><v>2</v></c><c s=\"1.0\"><v>3</v></c></row></sheetData></worksheet>",
+      "xl/styles.xml": "<styleSheet><numFmts><numFmt numFmtId=\"164\" formatCode=\"0.0&quot; kg&quot;\"/><numFmt numFmtId=\"165\" formatCode=\"\"/></numFmts><cellStyleXfs><xf numFmtId=\"9\"/></cellStyleXfs><cellXfs><xf numFmtId=\"0\"/><xf numFmtId=\"14\"/><xf numFmtId=\"164\"/><xf numFmtId=\"165\"/><xf/><xf numFmtId=\"\"/></cellXfs></styleSheet>"
+    },
+    "text": "## Sheet: Data\n45\t45 [Excel numFmtId=14; date system 1900]\t45 [Excel numFmtId=164; format=0.0\" kg\"; date system 1900]\t45 [Excel numFmtId=165; date system 1900]\t45\t45\t45\t46\n1 [Excel numFmtId=14; date system 1900]\ttext\t7\tNOW()\ttrue\t2\t3 [Excel numFmtId=14; date system 1900]"
+  },
+  {
+    "name": "xlsx: formats without a first style",
+    "extension": "xlsx",
+    "parts": {
+      "xl/workbook.xml": "<workbook xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Data\" r:id=\"s1\"/></sheets></workbook>",
+      "xl/_rels/workbook.xml.rels": "<Relationships><Relationship Id=\"s1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+      "xl/worksheets/sheet1.xml": "<worksheet><sheetData><row><c r=\"A1\" ><v>1</v></c></row></sheetData></worksheet>",
+      "xl/styles.xml": "<styleSheet><cellXfs><xf numFmtId=\"3\"/></cellXfs></styleSheet>"
+    },
+    "text": "## Sheet: Data\n1 [Excel numFmtId=3; date system 1900]"
+  },
+  {
+    "name": "xlsx: date system 1",
+    "extension": "xlsx",
+    "parts": {
+      "xl/workbook.xml": "<workbook xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><workbookPr date1904=\"1\"/><sheets><sheet name=\"Data\" r:id=\"s1\"/></sheets></workbook>",
+      "xl/_rels/workbook.xml.rels": "<Relationships><Relationship Id=\"s1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+      "xl/worksheets/sheet1.xml": "<worksheet><sheetData><row><c r=\"A1\" s=\"1\"><v>1</v></c></row></sheetData></worksheet>",
+      "xl/styles.xml": "<styleSheet><numFmts><numFmt numFmtId=\"164\" formatCode=\"0.0&quot; kg&quot;\"/><numFmt numFmtId=\"165\" formatCode=\"\"/></numFmts><cellStyleXfs><xf numFmtId=\"9\"/></cellStyleXfs><cellXfs><xf numFmtId=\"0\"/><xf numFmtId=\"14\"/><xf numFmtId=\"164\"/><xf numFmtId=\"165\"/><xf/><xf numFmtId=\"\"/></cellXfs></styleSheet>"
+    },
+    "text": "## Sheet: Data\n1 [Excel numFmtId=14; date system 1904]"
+  },
+  {
+    "name": "xlsx: date system true",
+    "extension": "xlsx",
+    "parts": {
+      "xl/workbook.xml": "<workbook xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><workbookPr date1904=\"true\"/><sheets><sheet name=\"Data\" r:id=\"s1\"/></sheets></workbook>",
+      "xl/_rels/workbook.xml.rels": "<Relationships><Relationship Id=\"s1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+      "xl/worksheets/sheet1.xml": "<worksheet><sheetData><row><c r=\"A1\" s=\"1\"><v>1</v></c></row></sheetData></worksheet>",
+      "xl/styles.xml": "<styleSheet><numFmts><numFmt numFmtId=\"164\" formatCode=\"0.0&quot; kg&quot;\"/><numFmt numFmtId=\"165\" formatCode=\"\"/></numFmts><cellStyleXfs><xf numFmtId=\"9\"/></cellStyleXfs><cellXfs><xf numFmtId=\"0\"/><xf numFmtId=\"14\"/><xf numFmtId=\"164\"/><xf numFmtId=\"165\"/><xf/><xf numFmtId=\"\"/></cellXfs></styleSheet>"
+    },
+    "text": "## Sheet: Data\n1 [Excel numFmtId=14; date system 1904]"
+  },
+  {
+    "name": "xlsx: date system 0",
+    "extension": "xlsx",
+    "parts": {
+      "xl/workbook.xml": "<workbook xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><workbookPr date1904=\"0\"/><sheets><sheet name=\"Data\" r:id=\"s1\"/></sheets></workbook>",
+      "xl/_rels/workbook.xml.rels": "<Relationships><Relationship Id=\"s1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+      "xl/worksheets/sheet1.xml": "<worksheet><sheetData><row><c r=\"A1\" s=\"1\"><v>1</v></c></row></sheetData></worksheet>",
+      "xl/styles.xml": "<styleSheet><numFmts><numFmt numFmtId=\"164\" formatCode=\"0.0&quot; kg&quot;\"/><numFmt numFmtId=\"165\" formatCode=\"\"/></numFmts><cellStyleXfs><xf numFmtId=\"9\"/></cellStyleXfs><cellXfs><xf numFmtId=\"0\"/><xf numFmtId=\"14\"/><xf numFmtId=\"164\"/><xf numFmtId=\"165\"/><xf/><xf numFmtId=\"\"/></cellXfs></styleSheet>"
+    },
+    "text": "## Sheet: Data\n1 [Excel numFmtId=14; date system 1900]"
+  },
+  {
+    "name": "xlsx: date system TRUE",
+    "extension": "xlsx",
+    "parts": {
+      "xl/workbook.xml": "<workbook xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><workbookPr date1904=\"TRUE\"/><sheets><sheet name=\"Data\" r:id=\"s1\"/></sheets></workbook>",
+      "xl/_rels/workbook.xml.rels": "<Relationships><Relationship Id=\"s1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+      "xl/worksheets/sheet1.xml": "<worksheet><sheetData><row><c r=\"A1\" s=\"1\"><v>1</v></c></row></sheetData></worksheet>",
+      "xl/styles.xml": "<styleSheet><numFmts><numFmt numFmtId=\"164\" formatCode=\"0.0&quot; kg&quot;\"/><numFmt numFmtId=\"165\" formatCode=\"\"/></numFmts><cellStyleXfs><xf numFmtId=\"9\"/></cellStyleXfs><cellXfs><xf numFmtId=\"0\"/><xf numFmtId=\"14\"/><xf numFmtId=\"164\"/><xf numFmtId=\"165\"/><xf/><xf numFmtId=\"\"/></cellXfs></styleSheet>"
+    },
+    "text": "## Sheet: Data\n1 [Excel numFmtId=14; date system 1900]"
+  },
+  {
+    "name": "xlsx: parts named by their relationships",
+    "extension": "xlsx",
+    "parts": {
+      "_rels/.rels": "<Relationships><Relationship Id=\"a\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"book/main.xml\"/></Relationships>",
+      "book/main.xml": "<workbook xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Data\" r:id=\"s1\"/></sheets></workbook>",
+      "book/_rels/main.xml.rels": "<Relationships><Relationship Id=\"s1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"/elsewhere/one.xml\"/><Relationship Id=\"a\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"../look.xml\"/><Relationship Id=\"b\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings\" Target=\"text/strings.xml\"/><Relationship Id=\"c\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"other.xml\"/></Relationships>",
+      "elsewhere/one.xml": "<worksheet><sheetData><row><c r=\"A1\" t=\"s\"><v>0</v></c><c r=\"B1\" s=\"1\"><v>2</v></c></row></sheetData></worksheet>",
+      "look.xml": "<s><cellXfs><xf/><xf numFmtId=\"22\"/></cellXfs></s>",
+      "book/text/strings.xml": "<sst><si><t>found</t></si></sst>"
+    },
+    "text": "## Sheet: Data\nfound\t2 [Excel numFmtId=22; date system 1900]"
+  },
+  {
+    "name": "xlsx: relationships that are not followed",
+    "extension": "xlsx",
+    "parts": {
+      "xl/workbook.xml": "<workbook xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"External\" r:id=\"e\"/><sheet name=\"Unknown\" r:id=\"none\"/><sheet r:id=\"s1\"/><sheet name=\"Gone\" r:id=\"g\"/><sheet name=\"By id\" id=\"s1\"/><sheet name=\"Without any\"/><sheet name=\"Twice\" r:id=\"d\"/><sheet name=\"No target\" r:id=\"n\"/></sheets></workbook>",
+      "xl/_rels/workbook.xml.rels": "<r><Relationship Id=\"s1\" Target=\"worksheets/sheet1.xml\"/><Relationship Id=\"e\" Target=\"worksheets/sheet1.xml\" TargetMode=\"External\"/><Relationship Id=\"g\" Target=\"worksheets/gone.xml\"/><Relationship Id=\"d\" Target=\"worksheets/gone.xml\"/><Relationship Id=\"d\" Target=\"worksheets/sheet1.xml\"/><Relationship Id=\"n\"/></r>",
+      "xl/worksheets/sheet1.xml": "<worksheet><sheetData><row><c r=\"A1\" ><v>x</v></c></row></sheetData></worksheet>"
+    },
+    "text": "## Sheet: External\n\n## Sheet: Unknown\n\n## Sheet: undefined\nx\n\n## Sheet: Gone\n\n## Sheet: By id\nx\n\n## Sheet: Without any\n\n## Sheet: Twice\nx\n\n## Sheet: No target\n\n[Skipped document part: sheet relationship External (missing or invalid XML).]\n\n[Skipped document part: sheet relationship Unknown (missing or invalid XML).]\n\n[Skipped document part: xl/worksheets/gone.xml (missing or invalid XML).]\n\n[Skipped document part: sheet relationship Without any (missing or invalid XML).]\n\n[Skipped document part: sheet relationship No target (missing or invalid XML).]"
+  },
+  {
+    "name": "xlsx: a relationship without an id",
+    "extension": "xlsx",
+    "parts": {
+      "xl/workbook.xml": "<workbook xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Nameless\"/></sheets></workbook>",
+      "xl/_rels/workbook.xml.rels": "<r><Relationship Target=\"worksheets/sheet1.xml\"/></r>",
+      "xl/worksheets/sheet1.xml": "<worksheet><sheetData><row><c r=\"A1\" ><v>x</v></c></row></sheetData></worksheet>"
+    },
+    "text": "## Sheet: Nameless\nx"
+  },
+  {
+    "name": "xlsx: no workbook relationships",
+    "extension": "xlsx",
+    "parts": {
+      "xl/workbook.xml": "<workbook xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Data\" r:id=\"s1\"/></sheets></workbook>",
+      "xl/worksheets/sheet1.xml": "<worksheet><sheetData><row><c r=\"A1\" ><v>x</v></c></row></sheetData></worksheet>"
+    },
+    "text": "## Sheet: Data\n\n[Skipped document part: xl/_rels/workbook.xml.rels (missing or invalid XML).]\n\n[Skipped document part: sheet relationship Data (missing or invalid XML).]"
+  },
+  {
+    "name": "xlsx: no workbook",
+    "extension": "xlsx",
+    "parts": {
+      "xl/worksheets/sheet1.xml": "<worksheet><sheetData></sheetData></worksheet>"
+    },
+    "text": "[Skipped document part: xl/workbook.xml (missing or invalid XML).]\n\n[Skipped document part: xl/_rels/workbook.xml.rels (missing or invalid XML).]"
+  },
+  {
+    "name": "xlsx: a workbook without sheets",
+    "extension": "xlsx",
+    "parts": {
+      "xl/workbook.xml": "<workbook xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets></sheets></workbook>",
+      "xl/_rels/workbook.xml.rels": "<Relationships><Relationship Id=\"s1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+      "xl/worksheets/sheet1.xml": "<worksheet><sheetData></sheetData></worksheet>"
+    },
+    "text": null
+  },
+  {
+    "name": "xlsx: the last column that is read",
+    "extension": "xlsx",
+    "parts": {
+      "xl/workbook.xml": "<workbook xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Data\" r:id=\"s1\"/></sheets></workbook>",
+      "xl/_rels/workbook.xml.rels": "<Relationships><Relationship Id=\"s1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+      "xl/worksheets/sheet1.xml": "<worksheet><sheetData><row><c r=\"SR1\" ><v>last</v></c></row></sheetData></worksheet>"
+    },
+    "text": "## Sheet: Data\n\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\tlast"
+  },
+  {
+    "name": "xlsx: a column past the last one",
+    "extension": "xlsx",
+    "parts": {
+      "xl/workbook.xml": "<workbook xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Data\" r:id=\"s1\"/></sheets></workbook>",
+      "xl/_rels/workbook.xml.rels": "<Relationships><Relationship Id=\"s1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+      "xl/worksheets/sheet1.xml": "<worksheet><sheetData><row><c r=\"A1\" ><v>first</v></c><c r=\"SS1\" ><v>x</v></c></row><row><c r=\"A2\" ><v>never</v></c></row></sheetData></worksheet>"
+    },
+    "text": "## Sheet: Data\nfirst\n\n[Extracted text truncated at document extraction limits.]"
+  },
+  {
+    "name": "xlsx: only a column past the last one",
+    "extension": "xlsx",
+    "parts": {
+      "xl/workbook.xml": "<workbook xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Data\" r:id=\"s1\"/></sheets></workbook>",
+      "xl/_rels/workbook.xml.rels": "<Relationships><Relationship Id=\"s1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+      "xl/worksheets/sheet1.xml": "<worksheet><sheetData><row><c r=\"A1\" ><v>first</v></c></row><row><c r=\"ZZZZZZZZZZZZZZZZZZZZ2\" ><v>x</v></c></row><row><c r=\"A3\" ><v>never</v></c></row></sheetData></worksheet>"
+    },
+    "text": "## Sheet: Data\nfirst\n\n[Extracted text truncated at document extraction limits.]"
+  },
+  {
+    "name": "xlsx: an empty cell past the last column",
+    "extension": "xlsx",
+    "parts": {
+      "xl/workbook.xml": "<workbook xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Data\" r:id=\"s1\"/></sheets></workbook>",
+      "xl/_rels/workbook.xml.rels": "<Relationships><Relationship Id=\"s1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+      "xl/worksheets/sheet1.xml": "<worksheet><sheetData><row><c r=\"A1\" ><v>first</v></c><c r=\"SS1\" ></c></row></sheetData></worksheet>"
+    },
+    "text": "## Sheet: Data\nfirst"
+  },
+  {
+    "name": "pptx: slides in the order of the list",
+    "extension": "pptx",
+    "parts": {
+      "ppt/presentation.xml": "<p:presentation xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><p:sldIdLst><p:sldId id=\"256\" r:id=\"b\"/><p:other r:id=\"a\"/><p:sldId id=\"256\" r:id=\"a\"/><p:sldId id=\"256\" r:id=\"a\"/></p:sldIdLst></p:presentation>",
+      "ppt/_rels/presentation.xml.rels": "<Relationships><Relationship Id=\"a\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slides/slide1.xml\"/><Relationship Id=\"b\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"/ppt/slides/slide2.xml\"/></Relationships>",
+      "ppt/slides/slide1.xml": "<p:sld><p:cSld><p:sp><p:txBody><a:p><a:r><a:t>one</a:t></a:r></a:p></p:txBody></p:sp></p:cSld></p:sld>",
+      "ppt/slides/slide2.xml": "<p:sld><p:cSld><p:sp><p:txBody><a:p><a:r><a:t>two</a:t></a:r></a:p></p:txBody></p:sp></p:cSld></p:sld>"
+    },
+    "text": "## Slide 1\ntwo\n\n## Slide 2\none\n\n## Slide 3\none"
+  },
+  {
+    "name": "pptx: a prefix bound on the presentation",
+    "extension": "pptx",
+    "parts": {
+      "ppt/presentation.xml": "<p:presentation xmlns:rel=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:o=\"x\"><p:sldIdLst><p:sldId id=\"256\" rel:id=\"b\"/></p:sldIdLst></p:presentation>",
+      "ppt/_rels/presentation.xml.rels": "<Relationships><Relationship Id=\"a\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slides/slide1.xml\"/><Relationship Id=\"b\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"/ppt/slides/slide2.xml\"/></Relationships>",
+      "ppt/slides/slide1.xml": "<p:sld><p:cSld><p:sp><p:txBody><a:p><a:r><a:t>one</a:t></a:r></a:p></p:txBody></p:sp></p:cSld></p:sld>",
+      "ppt/slides/slide2.xml": "<p:sld><p:cSld><p:sp><p:txBody><a:p><a:r><a:t>two</a:t></a:r></a:p></p:txBody></p:sp></p:cSld></p:sld>"
+    },
+    "text": "## Slide 1\ntwo"
+  },
+  {
+    "name": "pptx: a strict prefix bound on the list",
+    "extension": "pptx",
+    "parts": {
+      "ppt/presentation.xml": "<p:presentation><p:sldIdLst xmlns:s=\"http://purl.oclc.org/ooxml/officeDocument/relationships\"><p:sldId id=\"256\" o:id=\"b\" s:id=\"a\"/></p:sldIdLst></p:presentation>",
+      "ppt/_rels/presentation.xml.rels": "<Relationships><Relationship Id=\"a\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slides/slide1.xml\"/><Relationship Id=\"b\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"/ppt/slides/slide2.xml\"/></Relationships>",
+      "ppt/slides/slide1.xml": "<p:sld><p:cSld><p:sp><p:txBody><a:p><a:r><a:t>one</a:t></a:r></a:p></p:txBody></p:sp></p:cSld></p:sld>",
+      "ppt/slides/slide2.xml": "<p:sld><p:cSld><p:sp><p:txBody><a:p><a:r><a:t>two</a:t></a:r></a:p></p:txBody></p:sp></p:cSld></p:sld>"
+    },
+    "text": "## Slide 1\none"
+  },
+  {
+    "name": "pptx: a prefix bound on the slide",
+    "extension": "pptx",
+    "parts": {
+      "ppt/presentation.xml": "<p:presentation ><p:sldIdLst><p:sldId xmlns:s=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" s:id=\"b\" r:id=\"a\"/></p:sldIdLst></p:presentation>",
+      "ppt/_rels/presentation.xml.rels": "<Relationships><Relationship Id=\"a\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slides/slide1.xml\"/><Relationship Id=\"b\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"/ppt/slides/slide2.xml\"/></Relationships>",
+      "ppt/slides/slide1.xml": "<p:sld><p:cSld><p:sp><p:txBody><a:p><a:r><a:t>one</a:t></a:r></a:p></p:txBody></p:sp></p:cSld></p:sld>",
+      "ppt/slides/slide2.xml": "<p:sld><p:cSld><p:sp><p:txBody><a:p><a:r><a:t>two</a:t></a:r></a:p></p:txBody></p:sp></p:cSld></p:sld>"
+    },
+    "text": "## Slide 1\ntwo"
+  },
+  {
+    "name": "pptx: a prefix bound to something else",
+    "extension": "pptx",
+    "parts": {
+      "ppt/presentation.xml": "<p:presentation xmlns:o=\"x\"><p:sldIdLst><p:sldId o:id=\"a\" r:id=\"b\"/></p:sldIdLst></p:presentation>",
+      "ppt/_rels/presentation.xml.rels": "<Relationships><Relationship Id=\"a\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slides/slide1.xml\"/><Relationship Id=\"b\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"/ppt/slides/slide2.xml\"/></Relationships>",
+      "ppt/slides/slide1.xml": "<p:sld><p:cSld><p:sp><p:txBody><a:p><a:r><a:t>one</a:t></a:r></a:p></p:txBody></p:sp></p:cSld></p:sld>",
+      "ppt/slides/slide2.xml": "<p:sld><p:cSld><p:sp><p:txBody><a:p><a:r><a:t>two</a:t></a:r></a:p></p:txBody></p:sp></p:cSld></p:sld>"
+    },
+    "text": "## Slide 1\ntwo"
+  },
+  {
+    "name": "pptx: an id without a prefix",
+    "extension": "pptx",
+    "parts": {
+      "ppt/presentation.xml": "<p:presentation ><p:sldIdLst><p:sldId id=\"b\"/></p:sldIdLst></p:presentation>",
+      "ppt/_rels/presentation.xml.rels": "<Relationships><Relationship Id=\"a\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slides/slide1.xml\"/><Relationship Id=\"b\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"/ppt/slides/slide2.xml\"/></Relationships>",
+      "ppt/slides/slide1.xml": "<p:sld><p:cSld><p:sp><p:txBody><a:p><a:r><a:t>one</a:t></a:r></a:p></p:txBody></p:sp></p:cSld></p:sld>",
+      "ppt/slides/slide2.xml": "<p:sld><p:cSld><p:sp><p:txBody><a:p><a:r><a:t>two</a:t></a:r></a:p></p:txBody></p:sp></p:cSld></p:sld>"
+    },
+    "text": "## Slide 1\ntwo"
+  },
+  {
+    "name": "pptx: slides without relationships",
+    "extension": "pptx",
+    "parts": {
+      "ppt/presentation.xml": "<p:presentation xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><p:sldIdLst><p:sldId id=\"256\" r:id=\"none\"/><p:sldId/><p:sldId id=\"256\" r:id=\"e\"/><p:sldId id=\"256\" r:id=\"m\"/><p:sldId id=\"256\" r:id=\"g\"/></p:sldIdLst></p:presentation>",
+      "ppt/_rels/presentation.xml.rels": "<Relationships><Relationship Id=\"e\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slides/slide1.xml\" TargetMode=\"External\"/><Relationship Id=\"m\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"\"/><Relationship Id=\"g\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slides/gone.xml\"/></Relationships>",
+      "ppt/slides/slide1.xml": "<p:sld><p:cSld><p:sp><p:txBody><a:p><a:r><a:t>one</a:t></a:r></a:p></p:txBody></p:sp></p:cSld></p:sld>",
+      "ppt/slides/slide2.xml": "<p:sld><p:cSld><p:sp><p:txBody><a:p><a:r><a:t>two</a:t></a:r></a:p></p:txBody></p:sp></p:cSld></p:sld>"
+    },
+    "text": "## Slide 1\n\n## Slide 2\n\n## Slide 3\n\n## Slide 4\n\n## Slide 5\n\n[Skipped document part: slide relationship 1 (missing or invalid XML).]\n\n[Skipped document part: slide relationship 2 (missing or invalid XML).]\n\n[Skipped document part: slide relationship 3 (missing or invalid XML).]\n\n[Skipped document part: slide relationship 4 (missing or invalid XML).]\n\n[Skipped document part: ppt/slides/gone.xml (missing or invalid XML).]"
+  },
+  {
+    "name": "pptx: no list of slides",
+    "extension": "pptx",
+    "parts": {
+      "ppt/presentation.xml": "<p:presentation/>",
+      "ppt/_rels/presentation.xml.rels": "<Relationships><Relationship Id=\"a\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slides/slide1.xml\"/><Relationship Id=\"b\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"/ppt/slides/slide2.xml\"/></Relationships>",
+      "ppt/slides/slide1.xml": "<p:sld><p:cSld><p:sp><p:txBody><a:p><a:r><a:t>one</a:t></a:r></a:p></p:txBody></p:sp></p:cSld></p:sld>",
+      "ppt/slides/slide2.xml": "<p:sld><p:cSld><p:sp><p:txBody><a:p><a:r><a:t>two</a:t></a:r></a:p></p:txBody></p:sp></p:cSld></p:sld>"
+    },
+    "text": null
+  },
+  {
+    "name": "pptx: an empty presentation part",
+    "extension": "pptx",
+    "parts": {
+      "ppt/presentation.xml": "",
+      "ppt/_rels/presentation.xml.rels": "<Relationships><Relationship Id=\"a\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slides/slide1.xml\"/><Relationship Id=\"b\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"/ppt/slides/slide2.xml\"/></Relationships>",
+      "ppt/slides/slide1.xml": "<p:sld><p:cSld><p:sp><p:txBody><a:p><a:r><a:t>one</a:t></a:r></a:p></p:txBody></p:sp></p:cSld></p:sld>",
+      "ppt/slides/slide2.xml": "<p:sld><p:cSld><p:sp><p:txBody><a:p><a:r><a:t>two</a:t></a:r></a:p></p:txBody></p:sp></p:cSld></p:sld>"
+    },
+    "text": "[Skipped document part: ppt/presentation.xml (missing or invalid XML).]"
+  },
+  {
+    "name": "pptx: notes of a slide",
+    "extension": "pptx",
+    "parts": {
+      "ppt/presentation.xml": "<p:presentation xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><p:sldIdLst><p:sldId id=\"256\" r:id=\"a\"/><p:sldId id=\"256\" r:id=\"b\"/></p:sldIdLst></p:presentation>",
+      "ppt/_rels/presentation.xml.rels": "<Relationships><Relationship Id=\"a\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slides/slide1.xml\"/><Relationship Id=\"b\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"/ppt/slides/slide2.xml\"/></Relationships>",
+      "ppt/slides/slide1.xml": "<p:sld><p:cSld><p:sp><p:txBody><a:p><a:r><a:t>one</a:t></a:r></a:p></p:txBody></p:sp></p:cSld></p:sld>",
+      "ppt/slides/slide2.xml": "<p:sld><p:cSld><p:sp><p:txBody><a:p><a:r><a:t>two</a:t></a:r></a:p></p:txBody></p:sp></p:cSld></p:sld>",
+      "ppt/slides/_rels/slide1.xml.rels": "<Relationships><Relationship Id=\"n\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide\" Target=\"../notesSlides/notes1.xml\"/><Relationship Id=\"o\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide\" Target=\"/ppt/notesSlides/notes2.xml\"/><Relationship Id=\"p\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide\" Target=\"../notesSlides/notes1.xml\" TargetMode=\"External\"/><Relationship Id=\"q\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide\" Target=\"\"/><Relationship Id=\"r\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"../notesSlides/notes1.xml\"/><Relationship Id=\"s\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide\" Target=\"../notesSlides/gone.xml\"/></Relationships>",
+      "ppt/notesSlides/notes1.xml": "<p:notes><p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type=\"sldImg\"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:t>image</a:t></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:nvPr><p:ph type=\"sldNum\"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:t>7</a:t></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:nvPr><p:ph type=\"dt\"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:t>today</a:t></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:nvPr><p:ph type=\"hdr\"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:t>header</a:t></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:nvPr><p:ph type=\"ftr\"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:t>footer</a:t></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:nvPr><p:ph type=\"body\"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:t>said</a:t></a:p></p:txBody></p:sp><p:grpSp><p:sp><p:nvSpPr><p:nvPr><p:ph type=\"ftr\"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:t>grouped footer</a:t></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:nvPr><p:ph type=\"body\"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:t>grouped</a:t></a:p></p:txBody></p:sp></p:grpSp><p:sp><p:txBody><a:p><a:t>no holder</a:t></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>",
+      "ppt/notesSlides/notes2.xml": "<p:notes><p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type=\"sldNum\"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:t>8</a:t></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:nvPr><p:ph type=\"body\"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:t> </a:t></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>"
+    },
+    "text": "## Slide 1\none\nNotes:\nsaid\ngrouped\nno holder\n\n## Slide 2\ntwo\n\n[Skipped document part: ppt/notesSlides/gone.xml (missing or invalid XML).]"
+  },
+  {
+    "name": "pptx: broken relationships of a slide",
+    "extension": "pptx",
+    "parts": {
+      "ppt/presentation.xml": "<p:presentation xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><p:sldIdLst><p:sldId id=\"256\" r:id=\"a\"/></p:sldIdLst></p:presentation>",
+      "ppt/_rels/presentation.xml.rels": "<Relationships><Relationship Id=\"a\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slides/slide1.xml\"/><Relationship Id=\"b\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"/ppt/slides/slide2.xml\"/></Relationships>",
+      "ppt/slides/slide1.xml": "<p:sld><p:cSld><p:sp><p:txBody><a:p><a:r><a:t>one</a:t></a:r></a:p></p:txBody></p:sp></p:cSld></p:sld>",
+      "ppt/slides/slide2.xml": "<p:sld><p:cSld><p:sp><p:txBody><a:p><a:r><a:t>two</a:t></a:r></a:p></p:txBody></p:sp></p:cSld></p:sld>",
+      "ppt/slides/_rels/slide1.xml.rels": "<r>"
+    },
+    "text": "## Slide 1\none\n\n[Skipped document part: ppt/slides/_rels/slide1.xml.rels (missing or invalid XML).]"
+  },
+  {
+    "name": "pptx: no presentation relationships",
+    "extension": "pptx",
+    "parts": {
+      "ppt/presentation.xml": "<p:presentation xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><p:sldIdLst><p:sldId id=\"256\" r:id=\"a\"/></p:sldIdLst></p:presentation>"
+    },
+    "text": "## Slide 1\n\n[Skipped document part: ppt/_rels/presentation.xml.rels (missing or invalid XML).]\n\n[Skipped document part: slide relationship 1 (missing or invalid XML).]"
+  },
+  {
+    "name": "docx: 128 elements in each other",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": [["<a>", 128], "deep", ["</a>", 128]]
+    },
+    "text": "deep"
+  },
+  {
+    "name": "docx: 129 elements in each other",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": [["<a>", 129], "deep", ["</a>", 129]]
+    },
+    "text": "\n\n[Extracted text truncated at document extraction limits.]"
+  },
+  {
+    "name": "docx: 100000 elements in each other",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": [["<a>", 100000], "deep", ["</a>", 100000]]
+    },
+    "text": "\n\n[Extracted text truncated at document extraction limits.]"
+  },
+  {
+    "name": "docx: tables as deep as is read",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": [
+        "<a><a",
+        ["><tbl><tr><tc", 41],
+        "><p>deep</p",
+        ["></tc></tr></tbl", 41],
+        "></a></a>"
+      ]
+    },
+    "text": "deep"
+  },
+  {
+    "name": "docx: a fault after too much depth",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": [["<a>", 129], "<"]
+    },
+    "text": "\n\n[Extracted text truncated at document extraction limits.]"
+  },
+  {
+    "name": "docx: a fault before too much depth",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": ["<a x=\"1\" x=\"2\"", ["><a", 129], ">"]
+    },
+    "text": "[Skipped document part: word/document.xml (missing or invalid XML).]"
+  },
+  {
+    "name": "docx: 200000 elements",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": ["<a><p>x</p", ["><b/", 199998], "></a>"]
+    },
+    "text": "x"
+  },
+  {
+    "name": "docx: 200001 elements",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": ["<a><p>x</p", ["><b/", 199999], "></a>"]
+    },
+    "text": "\n\n[Extracted text truncated at document extraction limits.]"
+  },
+  {
+    "name": "pptx: a slide too deep after one that is read",
+    "extension": "pptx",
+    "parts": {
+      "ppt/presentation.xml": "<p:presentation xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><p:sldIdLst><p:sldId id=\"256\" r:id=\"a\"/><p:sldId id=\"256\" r:id=\"b\"/></p:sldIdLst></p:presentation>",
+      "ppt/_rels/presentation.xml.rels": "<Relationships><Relationship Id=\"a\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slides/slide1.xml\"/><Relationship Id=\"b\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"/ppt/slides/slide2.xml\"/></Relationships>",
+      "ppt/slides/slide1.xml": "<p:sld><p:cSld><p:sp><p:txBody><a:p><a:r><a:t>one</a:t></a:r></a:p></p:txBody></p:sp></p:cSld></p:sld>",
+      "ppt/slides/slide2.xml": [["<a>", 129], "deep", ["</a>", 129]]
+    },
+    "text": "## Slide 1\none\n\n## Slide 2\n\n[Extracted text truncated at document extraction limits.]"
+  },
+  {
+    "name": "docx: more text than fits",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": ["<a><p>", ["x", 1000100], "</p></a>"]
+    },
+    "text": {
+      "length": 1000059,
+      "sha256": "f1374f434bd3849af996f87fd2550401ec3e366eee2b32b309fd9091770ec10f",
+      "start": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "end": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\n[Extracted text truncated at document extraction limits.]"
+    }
+  },
+  {
+    "name": "docx: a surrogate pair across the end",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": ["<a><p>a", ["😀", 500000], "</p></a>"]
+    },
+    "text": {
+      "length": 1000058,
+      "sha256": "6b2c053f0022ab22eeacfee4fefde387d5750cd8e4efac3365f2fd3d61191d9c",
+      "start": "a😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+      "end": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\n\n[Extracted text truncated at document extraction limits.]"
+    }
+  },
+  {
+    "name": "docx: white space up to the end",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": ["<a><p>", [" ", 1000100], "</p></a>"]
+    },
+    "text": "\n\n[Extracted text truncated at document extraction limits.]"
+  },
+  {
+    "name": "docx: a cell with more text than fits",
+    "extension": "docx",
+    "parts": {
+      "word/document.xml": ["<a><tbl><tr><tc><p>", ["x ", 500100], "</p></tc></tr></tbl></a>"]
+    },
+    "text": {
+      "length": 1000058,
+      "sha256": "6e805b67d6b82c2f5ab6b5c8377c0d3e6356b708c05022a6c89d29090f24d1c4",
+      "start": "x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x ",
+      "end": "x x x x x x x x x x x x x x x x x x x x x\n\n[Extracted text truncated at document extraction limits.]"
+    }
+  },
+  {
+    "name": "xlsx: more rows of a workbook than are read",
+    "extension": "xlsx",
+    "parts": {
+      "xl/workbook.xml": "<workbook xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Data\" r:id=\"s1\"/></sheets></workbook>",
+      "xl/_rels/workbook.xml.rels": "<Relationships><Relationship Id=\"s1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+      "xl/worksheets/sheet1.xml": [
+        "<worksheet><sheetData",
+        ["><row><c ><v>1</v></c></row", 10001],
+        "></sheetData></worksheet>"
+      ]
+    },
+    "text": {
+      "length": 20073,
+      "sha256": "bc110a7d1c65988a8b4fe04000261c183fdaefa3a622e2f7727e1e21b75c84ab",
+      "start": "## Sheet: Data\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1",
+      "end": "1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n1\n\n[Extracted text truncated at document extraction limits.]"
+    }
+  },
+  {
+    "name": "epub: chapters in the order of the spine",
+    "extension": "epub",
+    "parts": {
+      "META-INF/container.xml": "<container><rootfiles><rootfile full-path=\"OEBPS/content.opf\"/></rootfiles></container>",
+      "OEBPS/content.opf": "<package><manifest><item id=\"a\" href=\"a.xhtml\"/><item id=\"b\" href=\"b.html\"/></manifest><spine><itemref idref=\"b\"/><itemref idref=\"a\"/><itemref idref=\"b\"/></spine></package>",
+      "OEBPS/a.xhtml": "<?xml version=\"1.0\"?>\n<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"x.dtd\">\n<html><head><title>hidden</title></head><body><p>one</p></body></html>",
+      "OEBPS/b.html": "<?xml version=\"1.0\"?>\n<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"x.dtd\">\n<html><head><title>hidden</title></head><body><p>two</p></body></html>"
+    },
+    "text": "## Chapter 1\n\ntwo\n\n## Chapter 2\n\none\n\n## Chapter 3\n\ntwo"
+  },
+  {
+    "name": "epub: XHTML elements",
+    "extension": "epub",
+    "parts": {
+      "META-INF/container.xml": "<container><rootfiles><rootfile full-path=\"OEBPS/content.opf\"/></rootfiles></container>",
+      "OEBPS/content.opf": "<package><manifest><item id=\"a\" href=\"a.xhtml\"/></manifest><spine><itemref idref=\"a\"/></spine></package>",
+      "OEBPS/a.xhtml": "<?xml version=\"1.0\"?>\n<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"x.dtd\">\n<html><head><title>hidden</title></head><body><h1>h1</h1><h2>h2</h2><h3>h3</h3><h4>h4</h4><h5>h5</h5><h6>h6</h6><div>a<br/>b</div><section>c</section><ul><li>d</li><li>e</li></ul><script>x</script><style>y</style><table>\n <tr><th>f</th><td>g</td></tr>\n</table><p>h <b>i</b>\n <i> j </i></p></body></html>"
+    },
+    "text": "## Chapter 1\n\n# h1\n## h2\n### h3\n#### h4\n##### h5\n###### h6\na\nb\nc\nd\ne\nf\tg\nh i\n  j"
+  },
+  {
+    "name": "epub: an entity HTML does not have",
+    "extension": "epub",
+    "parts": {
+      "META-INF/container.xml": "<container><rootfiles><rootfile full-path=\"OEBPS/content.opf\"/></rootfiles></container>",
+      "OEBPS/content.opf": "<package><manifest><item id=\"a\" href=\"a.xhtml\"/></manifest><spine><itemref idref=\"a\"/></spine></package>",
+      "OEBPS/a.xhtml": "<?xml version=\"1.0\"?>\n<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"x.dtd\">\n<html><head><title>hidden</title></head><body><p>&unknown;</p></body></html>"
+    },
+    "text": "## Chapter 1\n\n[Skipped document part: OEBPS/a.xhtml (missing or invalid XML).]"
+  },
+  {
+    "name": "epub: XHTML that is not well formed",
+    "extension": "epub",
+    "parts": {
+      "META-INF/container.xml": "<container><rootfiles><rootfile full-path=\"OEBPS/content.opf\"/></rootfiles></container>",
+      "OEBPS/content.opf": "<package><manifest><item id=\"a\" href=\"a.xhtml\"/><item id=\"b\" href=\"b.xhtml\"/></manifest><spine><itemref idref=\"a\"/><itemref idref=\"b\"/></spine></package>",
+      "OEBPS/a.xhtml": "<?xml version=\"1.0\"?>\n<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"x.dtd\">\n<html><head><title>hidden</title></head><body><p>x<br></p></body></html>",
+      "OEBPS/b.xhtml": "<?xml version=\"1.0\"?>\n<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"x.dtd\">\n<html><head><title>hidden</title></head><body><p>y</p></body></html>"
+    },
+    "text": "## Chapter 1\n\n## Chapter 2\n\ny\n\n[Skipped document part: OEBPS/a.xhtml (missing or invalid XML).]"
+  },
+  {
+    "name": "epub: items that are missing",
+    "extension": "epub",
+    "parts": {
+      "META-INF/container.xml": "<container><rootfiles><rootfile full-path=\"OEBPS/content.opf\"/></rootfiles></container>",
+      "OEBPS/content.opf": "<package><manifest><item id=\"a\" href=\"a.xhtml\"/><item id=\"n\"/><item id=\"e\" href=\"\"/><item id=\"g\" href=\"gone.xhtml\"/><item id=\"h\" href=\"#top\"/><item href=\"a.xhtml\"/></manifest><spine><itemref idref=\"none\"/><itemref idref=\"n\"/><itemref idref=\"e\"/><itemref idref=\"g\"/><itemref idref=\"h\"/><itemref/><itemref idref=\"a\"/></spine></package>",
+      "OEBPS/a.xhtml": "<?xml version=\"1.0\"?>\n<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"x.dtd\">\n<html><head><title>hidden</title></head><body><p>one</p></body></html>"
+    },
+    "text": "## Chapter 1\n\n## Chapter 2\n\n## Chapter 3\n\n## Chapter 4\n\n## Chapter 5\n\n## Chapter 6\n\none\n\n## Chapter 7\n\none\n\n[Skipped document part: chapter 1 (missing or invalid XML).]\n\n[Skipped document part: chapter 2 (missing or invalid XML).]\n\n[Skipped document part: chapter 3 (missing or invalid XML).]\n\n[Skipped document part: OEBPS/gone.xhtml (missing or invalid XML).]\n\n[Skipped document part: OEBPS (missing or invalid XML).]"
+  },
+  {
+    "name": "epub: an item twice",
+    "extension": "epub",
+    "parts": {
+      "META-INF/container.xml": "<container><rootfiles><rootfile full-path=\"OEBPS/content.opf\"/></rootfiles></container>",
+      "OEBPS/content.opf": "<package><manifest><item id=\"a\" href=\"gone.xhtml\"/><item id=\"a\" href=\"a.xhtml\"/></manifest><spine><itemref idref=\"a\"/></spine></package>",
+      "OEBPS/a.xhtml": "<?xml version=\"1.0\"?>\n<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"x.dtd\">\n<html><head><title>hidden</title></head><body><p>one</p></body></html>"
+    },
+    "text": "## Chapter 1\n\none"
+  },
+  {
+    "name": "epub: addresses with fragments and escapes",
+    "extension": "epub",
+    "source": "PK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000Çì¤é>\u0000\u0000\u0000W\u0000\u0000\u0000\u0016\u0000\u0000\u0000META-INF/container.xml³IÎÏ+IÌÌK-²³)ÊÏ/IËÌI-F0\u0015ÒJsrt\u000b\u0012K2lü]\u0002õAêSóJôò\u000bÒôílô4é#Ì\u0002\u0000PK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000¤w\u0010dÎ\u0000\u0000\u0000\u0002\u0000\u0000\u0011\u0000\u0000\u0000OEBPS/content.opfmK\u000e0\u0010@¯B0³¥\u00156FkM<ÁØNiA\f&\u001aOo\u0014bfûÞëgæ-ª\u001aKZå\r^¡Þ¯rç©.b#Û)bLîÖ7YÅOqþ+Ö÷b>\tT\bnÎ[Heß¢\"Øe°Y\u000e+&µ\u000e5<\u001e¦Q\u001bÃh\u0013ô\\J2$\u0011ýöx\u0012@f\u0007\u001bºOÅ5n\u001c\u0019ÒñÕxIÒ\u0012\u0016r¢ëQ+\th^N|¾oÝº#\u00139=\u0014vøag)i\u0011Ã\fÃJY9U\f«ßÓ~f\u0014áç=\u0001PK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000êOÒ?\u0000\u0000\u0000\u0000\u0000\u0000\r\u0000\u0000\u0000OEBPS/a.xhtml%A\nÂ0\u0010\u0000ï}Åºw»\u0016¯ë\u0016L\n\nU{¨¨G%\u0004Ò´hú{Ñ\u001cgáz\u001e\u0002¼íóåÇ¸Áª\\a-\u0005/ôIõ·®\u0001\u0000ÝyÛî\u0015àè²VDº×pÝõ\u0016ª²\"j\b8&\u0019°³w#|\nV7ÆF¦LL¹=Fó\u0011di\u0012¦,èÿ\u0001PK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000nXò\u0016\u0000\u0000\u0000\u0000\u0000\u0000\u0018\u0000\u0000\u0000OEBPS/with spaceÃ©.xhtml%Ë\nÂ0\u0010E÷ý1{3\u0006·ã\u0014l\n\nU»¨ËÖ\t´ÐG°AêßvyÏá\\Jç¾·Mí8ìÑ\u001brB+{ÉÜ£Ì¡}\u0007åu_\u001c3PkÄÛ6C´ÎÂýàN\u0005\u0018m\u0010ó³\u00025k¢8¡_ÁÔøJb\u001b;ÏM+â\u0007Âe\u0011.®\u001eåÃ\u0014x\nÕÓ\u000ba`Âáÿâ\u000bPK\u0003\u0004\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000d\u000f\u001du\u0000\u0000\u0000\u0000\u0000\u0000\u000e\u0000\u0000\u0000OEBPS/a#.xhtml%Ë\nÂ0\u0010E÷ý1{3\u0006·ã\u0014l\n\nU»¨ËJ\u0002\t¤\u000flú÷¢YÞs8Ê¥ðv¯9ÃN(¹\u0011%\u0017´ÒÊ<Ú\u001a|ê#´×}s¬@¬\u0011oÛ\nQ\u001b\r÷95 ¤B¬Ï\u0002Ä\"m²\u000bú\u0015LÞu)\u0014\u001dû`­\u001b\bó\"Ìî9Ú\u000fÓÄ¾=áÄàÿà\u000bPK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000Çì¤é>\u0000\u0000\u0000W\u0000\u0000\u0000\u0016\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000META-INF/container.xmlPK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000¤w\u0010dÎ\u0000\u0000\u0000\u0002\u0000\u0000\u0011\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000r\u0000\u0000\u0000OEBPS/content.opfPK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000êOÒ?\u0000\u0000\u0000\u0000\u0000\u0000\r\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000o\u0001\u0000\u0000OEBPS/a.xhtmlPK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000nXò\u0016\u0000\u0000\u0000\u0000\u0000\u0000\u0018\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u001b\u0002\u0000\u0000OEBPS/with spaceÃ©.xhtmlPK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\b\b\u0000\u0000\u0000\u0000\u0000d\u000f\u001du\u0000\u0000\u0000\u0000\u0000\u0000\u000e\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000Ö\u0002\u0000\u0000OEBPS/a#.xhtmlPK\u0005\u0006\u0000\u0000\u0000\u0000\u0005\u0000\u0005\u0000@\u0001\u0000\u0000\u0003\u0000\u0000\u0000\u0000",
+    "text": "## Chapter 1\n\none\n\n## Chapter 2\n\none\n\n## Chapter 3\n\nspaced\n\n## Chapter 4\n\n## Chapter 5\n\n## Chapter 6\n\n## Chapter 7\n\none\n\n## Chapter 8\n\n## Chapter 9\n\nhash\n\n## Chapter 10\n\n## Chapter 11\n\n[Skipped document part: chapter 4 (missing or invalid XML).]\n\n[Skipped document part: chapter 5 (missing or invalid XML).]\n\n[Skipped document part: chapter 6 (missing or invalid XML).]\n\n[Skipped document part: OEBPS/OEBPS/a.xhtml (missing or invalid XML).]\n\n[Skipped document part: chapter 10 (missing or invalid XML).]\n\n[Skipped document part: chapter 11 (missing or invalid XML).]"
+  },
+  {
+    "name": "epub: a package at the root",
+    "extension": "epub",
+    "parts": {
+      "META-INF/container.xml": "<container><rootfiles><rootfile full-path=\"content.opf\"/></rootfiles></container>",
+      "content.opf": "<package><manifest><item id=\"a\" href=\"OEBPS/a.xhtml\"/><item id=\"u\" href=\"../OEBPS/a.xhtml\"/></manifest><spine><itemref idref=\"a\"/><itemref idref=\"u\"/></spine></package>",
+      "OEBPS/a.xhtml": "<?xml version=\"1.0\"?>\n<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"x.dtd\">\n<html><head><title>hidden</title></head><body><p>one</p></body></html>"
+    },
+    "text": "## Chapter 1\n\none\n\n## Chapter 2\n\n[Skipped document part: ../OEBPS/a.xhtml (missing or invalid XML).]"
+  },
+  {
+    "name": "epub: chapters named in other capitals",
+    "extension": "epub",
+    "parts": {
+      "META-INF/container.xml": "<container><rootfiles><rootfile full-path=\"OEBPS/content.opf\"/></rootfiles></container>",
+      "OEBPS/content.opf": "<package><manifest><item id=\"a\" href=\"A.XHTML\"/></manifest><spine><itemref idref=\"a\"/></spine></package>",
+      "OEBPS/a.xhtml": "<?xml version=\"1.0\"?>\n<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"x.dtd\">\n<html><head><title>hidden</title></head><body><p>one</p></body></html>"
+    },
+    "text": "## Chapter 1\n\none"
+  },
+  {
+    "name": "epub: a package path with escapes",
+    "extension": "epub",
+    "parts": {
+      "META-INF/container.xml": "<container><rootfiles><rootfile full-path=\"my%20book.opf\"/></rootfiles></container>",
+      "my book.opf": "<package><manifest><item id=\"a\" href=\"a.xhtml\"/></manifest><spine><itemref idref=\"a\"/></spine></package>",
+      "a.xhtml": "<?xml version=\"1.0\"?>\n<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"x.dtd\">\n<html><head><title>hidden</title></head><body><p>decoded</p></body></html>"
+    },
+    "text": "## Chapter 1\n\ndecoded"
+  },
+  {
+    "name": "epub: a package path that stays escaped",
+    "extension": "epub",
+    "parts": {
+      "META-INF/container.xml": "<container><rootfiles><rootfile full-path=\"my%20book.opf\"/></rootfiles></container>",
+      "my%20book.opf": "<package><manifest><item id=\"a\" href=\"a.xhtml\"/></manifest><spine><itemref idref=\"a\"/></spine></package>",
+      "a.xhtml": "<?xml version=\"1.0\"?>\n<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"x.dtd\">\n<html><head><title>hidden</title></head><body><p>literal</p></body></html>"
+    },
+    "text": "## Chapter 1\n\nliteral"
+  },
+  {
+    "name": "epub: a package path in other capitals and escapes",
+    "extension": "epub",
+    "parts": {
+      "META-INF/container.xml": "<container><rootfiles><rootfile full-path=\"My%20Book.opf\"/></rootfiles></container>",
+      "my book.opf": "<package><manifest><item id=\"a\" href=\"a.xhtml\"/></manifest><spine><itemref idref=\"a\"/></spine></package>"
+    },
+    "text": "[Skipped document part: My%20Book.opf (missing or invalid XML).]"
+  },
+  {
+    "name": "epub: a package path that cannot be decoded",
+    "extension": "epub",
+    "parts": {
+      "META-INF/container.xml": "<container><rootfiles><rootfile full-path=\"100%.opf\"/></rootfiles></container>",
+      "100%.opf": "<package><manifest><item id=\"a\" href=\"a.xhtml\"/></manifest><spine><itemref idref=\"a\"/></spine></package>",
+      "a.xhtml": "<?xml version=\"1.0\"?>\n<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"x.dtd\">\n<html><head><title>hidden</title></head><body><p>percent</p></body></html>"
+    },
+    "text": "## Chapter 1\n\npercent"
+  },
+  {
+    "name": "epub: a broken container",
+    "extension": "epub",
+    "parts": {
+      "META-INF/container.xml": "<container>"
+    },
+    "text": "[Skipped document part: META-INF/container.xml (missing or invalid XML).]"
+  },
+  {
+    "name": "epub: a container without a package",
+    "extension": "epub",
+    "parts": {
+      "META-INF/container.xml": "<container/>"
+    },
+    "text": "[Skipped document part: EPUB package (missing or invalid XML).]"
+  },
+  {
+    "name": "epub: a container with an empty path",
+    "extension": "epub",
+    "parts": {
+      "META-INF/container.xml": "<container><rootfiles><rootfile full-path=\"\"/></rootfiles></container>"
+    },
+    "text": "[Skipped document part: EPUB package (missing or invalid XML).]"
+  },
+  {
+    "name": "epub: a package that is not there",
+    "extension": "epub",
+    "parts": {
+      "META-INF/container.xml": "<container><rootfiles><rootfile full-path=\"gone.opf\"/></rootfiles></container>"
+    },
+    "text": "[Skipped document part: gone.opf (missing or invalid XML).]"
+  },
+  {
+    "name": "epub: a broken package",
+    "extension": "epub",
+    "parts": {
+      "META-INF/container.xml": "<container><rootfiles><rootfile full-path=\"a.opf\"/></rootfiles></container>",
+      "a.opf": "<package>"
+    },
+    "text": "[Skipped document part: a.opf (missing or invalid XML).]"
+  },
+  {
+    "name": "epub: an empty spine",
+    "extension": "epub",
+    "parts": {
+      "META-INF/container.xml": "<container><rootfiles><rootfile full-path=\"OEBPS/content.opf\"/></rootfiles></container>",
+      "OEBPS/content.opf": "<package><manifest><item id=\"a\" href=\"a.xhtml\"/></manifest><spine></spine></package>",
+      "OEBPS/a.xhtml": "<?xml version=\"1.0\"?>\n<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"x.dtd\">\n<html><head><title>hidden</title></head><body><p>one</p></body></html>"
+    },
+    "text": null
+  },
+  {
+    "name": "epub: chapters without text",
+    "extension": "epub",
+    "parts": {
+      "META-INF/container.xml": "<container><rootfiles><rootfile full-path=\"OEBPS/content.opf\"/></rootfiles></container>",
+      "OEBPS/content.opf": "<package><manifest><item id=\"a\" href=\"a.xhtml\"/></manifest><spine><itemref idref=\"a\"/></spine></package>",
+      "OEBPS/a.xhtml": "<?xml version=\"1.0\"?>\n<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"x.dtd\">\n<html><head><title>hidden</title></head><body></body></html>"
+    },
+    "text": "## Chapter 1"
   }
 ]

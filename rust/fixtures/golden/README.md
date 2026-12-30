@@ -660,32 +660,20 @@ node scripts/rust-agent-device-launcher-golden.ts
 
 ## `document_text`
 
-`node.json` holds the text that the real worker of `DocumentText.ts` extracts from made-up notebooks,
-null where it rejects one. Notebooks that reach a limit are recorded by their length, start and end.
-`provider::document_text::notebook::tests` in ortresd repeats them. Record it again from
-`apps/server` with:
+`node.json` holds the text that the worker of the Node server extracted from made-up notebooks, null
+where it rejected one. Notebooks that reach a limit are recorded by their length, start and end.
+`provider::document_text::notebook::tests` in ortresd repeats them.
 
-```sh
-node scripts/rust-document-text-golden.ts ../../rust/fixtures/golden/document_text/node.json
-```
+`files.json` holds documents of the other formats beside the texts of that worker: the cases of
+`userInputAttachments.test.ts`, more for what the XML and the RTF reader accept, and more for what is
+read of a ZIP archive and of each format. The `mix` cases are random. `[content, count]` within a
+list repeats a content, and the characters of a `source` stand for the bytes of the file. A long text
+is recorded by its length, its hash, its start and its end. `provider::document_text::office::tests`
+repeats them.
 
-`files.json` holds documents of the other formats beside their texts: the cases of
-`userInputAttachments.test.ts`, and more for what the XML and the RTF reader accept. The `mix` cases
-are random. `[content, count]` within a list repeats a content. A long text is recorded by its
-length, its hash, its start and its end. `provider::document_text::office::tests` repeats them. Add
-a case without a `text`, then record all of them again from `apps/server` with:
-
-```sh
-node scripts/rust-document-files-golden.ts ../../rust/fixtures/golden/document_text/files.json
-vp fmt ../../rust/fixtures/golden/document_text/files.json
-```
-
-`rust-document-text-tables.ts` writes the code pages and the XHTML entities that ortresd reads RTF
-and EPUB with:
-
-```sh
-node scripts/rust-document-text-tables.ts ../../rust/crates/ortresd/src/provider/document_text
-```
+The Node server is gone. Commit 0995c777f has its worker, the scripts that recorded these two files,
+and `rust-document-text-tables.ts`, which wrote the code pages and the XHTML entities that ortresd
+reads RTF and EPUB with. A new expected text comes only from that worker.
 
 ## `pull_request_hosts`
 
