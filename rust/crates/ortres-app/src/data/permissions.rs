@@ -168,10 +168,12 @@ pub fn required_scopes(method: &str, input: &Value) -> Vec<&'static str> {
         return vec![SOURCE_CONTROL_WRITE, ORCHESTRATION_READ];
     }
     if method == "peerLinks.pairLink"
-        && let Some(access) = input
-            .get("access")
-            .and_then(Value::as_str)
-            .or_else(|| input.get("access").and_then(|v| v.get("_tag")).and_then(Value::as_str))
+        && let Some(access) = input.get("access").and_then(Value::as_str).or_else(|| {
+            input
+                .get("access")
+                .and_then(|v| v.get("_tag"))
+                .and_then(Value::as_str)
+        })
     {
         let mut scopes = vec![ACCESS_WRITE];
         scopes.extend_from_slice(mcp_client_scopes(access));
@@ -300,7 +302,10 @@ mod tests {
 
     #[test]
     fn checks_a_grant_against_every_required_scope() {
-        let held = vec![ORCHESTRATION_READ.to_owned(), ORCHESTRATION_OPERATE.to_owned()];
+        let held = vec![
+            ORCHESTRATION_READ.to_owned(),
+            ORCHESTRATION_OPERATE.to_owned(),
+        ];
         assert!(has_required_scopes(
             "orchestration.stopWorkflow",
             &json!({}),

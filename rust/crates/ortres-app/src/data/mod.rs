@@ -193,7 +193,9 @@ impl EnvironmentTransport for ConnectedEnvironment {
     }
 
     fn server_config(&self) -> Option<Arc<Value>> {
-        self.connection.session().and_then(|session| session.server_config())
+        self.connection
+            .session()
+            .and_then(|session| session.server_config())
     }
 
     fn shell(&self) -> Option<Arc<ShellState>> {
@@ -232,7 +234,10 @@ pub struct Data {
 }
 
 impl Data {
-    pub fn new(runtime: &tokio::runtime::Handle, on_change: impl Fn() + Send + Sync + 'static) -> Self {
+    pub fn new(
+        runtime: &tokio::runtime::Handle,
+        on_change: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
         Self {
             runtime: runtime.clone(),
             on_change: Arc::new(on_change),
@@ -266,10 +271,8 @@ impl Data {
         )
         .map_err(|error| DataError::Connect(error.to_string()))?;
         let store = ClientStore::new(&self.runtime, &connection, Arc::clone(&self.on_change));
-        let transport: Arc<dyn EnvironmentTransport> = Arc::new(ConnectedEnvironment {
-            connection,
-            store,
-        });
+        let transport: Arc<dyn EnvironmentTransport> =
+            Arc::new(ConnectedEnvironment { connection, store });
         Ok(self.add_transport(environment_id, transport, None))
     }
 
@@ -367,9 +370,7 @@ impl Data {
     /// Server configuration, currently held by the session's `subscribeServerConfig` stream.
     pub fn server_config(&self, environment_id: Option<&str>) -> Result<Arc<Value>, DataError> {
         let environment = self.environment(environment_id)?;
-        environment
-            .server_config()
-            .ok_or(DataError::NotConnected)
+        environment.server_config().ok_or(DataError::NotConnected)
     }
 
     /// The projects and threads of an environment. A disconnected one keeps the last snapshot
@@ -463,7 +464,10 @@ fn map_rpc_error(method: &str, error: RpcError) -> DataError {
     if authorization {
         DataError::Authorization {
             method: method.to_owned(),
-            reason: error.message().unwrap_or("The environment refused access.").to_owned(),
+            reason: error
+                .message()
+                .unwrap_or("The environment refused access.")
+                .to_owned(),
         }
     } else {
         DataError::Rpc {
@@ -620,7 +624,10 @@ mod tests {
             }))));
         data.add_transport("env", offline_env, None);
         let status = data.status(Some("env")).unwrap();
-        assert!(matches!(status.connection, ConnectionStatus::Offline { .. }));
+        assert!(matches!(
+            status.connection,
+            ConnectionStatus::Offline { .. }
+        ));
         assert_eq!(status.shell, ShellStatus::Cached);
         assert_eq!(status.permission, PermissionStatus::Unknown);
         assert!(data.is_offline(Some("env")).unwrap());
@@ -652,11 +659,11 @@ mod tests {
             data.server_config(Some("env")),
             Err(DataError::NotConnected)
         ));
-        assert!(matches!(
-            data.environment(None).map(|_| ()),
-            Ok(())
-        ));
+        assert!(matches!(data.environment(None).map(|_| ()), Ok(())));
         data.remove("env");
-        assert!(matches!(data.environment(None), Err(DataError::NoActiveEnvironment)));
+        assert!(matches!(
+            data.environment(None),
+            Err(DataError::NoActiveEnvironment)
+        ));
     }
 }
