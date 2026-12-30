@@ -8,6 +8,10 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ignoreMacosTypeOfServiceEinval } from "./outboundHttp.ts";
 
 async function run(worker: string | undefined): Promise<void> {
+  // The desktop app may run this with its Electron as Node. Do not pass that on: an Electron app
+  // that an agent or a definition starts would otherwise run as Node too.
+  delete process.env.ELECTRON_RUN_AS_NODE;
+  delete process.env.ORTRES_FALLBACK_NODE_PATH;
   ignoreMacosTypeOfServiceEinval();
   if (worker === "cursor") {
     const { runCursorSdkWorker } = await import("@ortres/provider-cursor/server/worker");
