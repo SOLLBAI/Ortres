@@ -1,12 +1,13 @@
 //! The routes that carry a live picture, input or a raw connection, for a server without Node:
-//! `PreviewTunnel.ts`, `ServerBrowserStream.ts` and `DeviceHubProxy.ts` of `apps/server/src`.
-//! `access.rs` decides for all three who may use them.
+//! `PreviewTunnel.ts`, `ServerBrowserStream.ts`, `DeviceHubProxy.ts` and `speech/stream.ts` of
+//! `apps/server/src`. `access.rs` decides for the first three who may use them.
 
-mod access;
+pub(super) mod access;
 mod device_hub;
 mod preview_stream;
 mod still_frame;
 mod tunnel;
+mod voice;
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, OnceLock};
@@ -40,6 +41,7 @@ pub enum Live {
     Tunnel,
     PreviewStream,
     DeviceHub,
+    Voice,
 }
 
 /// What comes after the head of a request.
@@ -71,7 +73,11 @@ impl Live {
             let is_upload = *method == Method::POST && path == preview_stream::UPLOAD;
             return (is_read || is_upload).then_some(Self::PreviewStream);
         }
-        (is_read && path == TUNNEL).then_some(Self::Tunnel)
+        match path {
+            TUNNEL if is_read => Some(Self::Tunnel),
+            voice::PATH if is_read => Some(Self::Voice),
+            _ => None,
+        }
     }
 
     /// `peer` is the connection's address.
@@ -99,6 +105,7 @@ impl Live {
                 preview_stream::answer(doors, &request, rest).await
             }
             (Ok(request), Self::DeviceHub) => device_hub::answer(doors, &request, rest).await,
+            (Ok(request), Self::Voice) => voice::answer(doors, &request, rest).await,
         };
         let mut response = answer.unwrap_or_else(|refusal| *refusal);
         if response.status() != StatusCode::SWITCHING_PROTOCOLS {

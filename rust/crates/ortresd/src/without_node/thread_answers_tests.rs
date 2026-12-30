@@ -2,14 +2,17 @@
 
 use std::collections::HashMap;
 
+use ortres_provider::provider_core::server_provider_auth_flow::ProviderSetupError;
+use ortres_provider::provider_cursor::server_driver::CursorSessions;
 use pretty_assertions::assert_eq;
 use tokio::sync::watch;
 
 use super::*;
-use crate::provider::built_in_drivers::tests::{antigravity, no_name, registry};
+use crate::provider::built_in_drivers::tests::{antigravity, no_name, no_name_with, registry};
 use crate::provider::drivers::antigravity_driver::driver_tests::{Fixture, soon};
 use crate::provider::provider_instance_registry::AnyProviderDriver;
 use crate::provider_sign_in::antigravity::LaunchPayload;
+use crate::without_node::js_helper::{self, JsHelper};
 use crate::without_node::node_scripts::tests::install_script;
 use crate::without_node::node_scripts::{refusal, saying_what_needs_node};
 use crate::without_node::session_instances::tests::providers;
@@ -35,7 +38,15 @@ impl Asked {
         let fixture = Fixture::new();
         let driver = driver(&fixture);
         let (services, scope) = registry(driver, entry).await;
-        let (_, registered) = watch::channel(Some(Arc::new(providers(services.registry))));
+        Self::over(fixture, providers(services.registry), scope)
+    }
+
+    fn over(
+        fixture: Fixture,
+        providers: Providers,
+        scope: crate::provider::provider_instance_registry::Scope,
+    ) -> Self {
+        let (_, registered) = watch::channel(Some(Arc::new(providers)));
         let settings: ReadSettings = Arc::new(|| std::future::ready(None).boxed());
         Self {
             answer: answer_here(registered, settings),
@@ -76,26 +87,79 @@ async fn answers_about_an_instance_as_node_does() {
     );
 }
 
+/// An instance `lab` of a provider without a sign-in, on a computer with this Node.
+async fn on_computer(js_helper: Arc<JsHelper>) -> Asked {
+    let fixture = Fixture::new();
+    let entry = json!({ "driver": "noname", "enabled": true });
+    let (services, scope) = registry(no_name(&fixture).0, entry).await;
+    let providers = Providers {
+        js_helper,
+        ..providers(services.registry)
+    };
+    Asked::over(fixture, providers, scope)
+}
+
 #[tokio::test]
-async fn refuses_in_words_what_needs_node() {
+async fn an_sdk_runs_in_the_node_of_the_user_or_says_which_it_needs() {
+    let ask = async |asked: &Asked, worker: &str| {
+        let request = json!({ "worker": worker });
+        asked.ask("orchestrationSdkWorker", request).await
+    };
+    let without = on_computer(js_helper::tests::without_node()).await;
+    for sdk in [Sdk::Cursor, Sdk::Muse] {
+        let refused = json!({ "refused": js_helper::tests::refusal(sdk) });
+        let name = if sdk == Sdk::Muse { "muse" } else { "cursor" };
+        assert_eq!(ask(&without, name).await, Ok(refused));
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let answer = json!(["v24.0.0", "/node"]).to_string();
+    let (helper, _) = js_helper::tests::with_node(folder.path(), Ok(&answer));
+    let with = on_computer(helper).await;
+    let started = ask(&with, "muse").await.unwrap();
+    assert_eq!(started["command"], "/node");
+    assert_eq!(started["args"][1], "muse");
+    assert_eq!(
+        ask(&with, "another").await,
+        Err(defect("Unknown SDK worker"))
+    );
+}
+
+#[tokio::test]
+async fn a_cursor_session_gets_the_key_of_its_instance() {
+    let signed_out = |instance_id: String| ProviderSetupError {
+        instance_id,
+        operation: "credentials".to_owned(),
+        detail: "Sign in with Cursor.".to_owned(),
+        cause: None,
+    };
+    for (key, expected) in [
+        (Ok("scenario-key"), json!({ "apiKey": "scenario-key" })),
+        (Err(()), json!({ "refused": "Sign in with Cursor." })),
+    ] {
+        let sessions = CursorSessions {
+            catalog: Arc::new(|| Value::Null),
+            api_key: Arc::new(move || {
+                let key = key.map(str::to_owned);
+                std::future::ready(key.map_err(|()| signed_out("lab".to_owned()))).boxed()
+            }),
+        };
+        let asked = Asked::with(|fixture| no_name_with(fixture, sessions), "noname").await;
+        let lab = json!({ "instanceId": "lab" });
+        assert_eq!(asked.ask("orchestrationCursorKey", lab).await, Ok(expected));
+    }
+}
+
+#[tokio::test]
+async fn an_instance_answers_only_for_its_own_provider() {
     let asked = Asked::new().await;
-    let refused = |detail: &str| Ok(json!({ "refused": detail }));
-    let ask = |tag: &'static str, payload: Value| asked.ask(tag, payload);
-    let worker = json!({ "worker": "muse" });
-    assert_eq!(
-        ask("orchestrationSdkWorker", worker).await,
-        refused(NO_MUSE)
-    );
-    let worker = json!({ "worker": "cursor" });
-    assert_eq!(
-        ask("orchestrationSdkWorker", worker).await,
-        refused(NO_CURSOR)
-    );
     let lab = json!({ "instanceId": "lab" });
-    assert_eq!(ask("orchestrationCursorKey", lab).await, refused(NO_CURSOR));
+    assert_eq!(
+        asked.ask("orchestrationCursorKey", lab).await,
+        Err(defect("Not a Cursor instance"))
+    );
     let launch = json!({ "instanceId": "lab", "op": "launch" });
     assert_eq!(
-        ask("orchestrationAntigravity", launch).await,
+        asked.ask("orchestrationAntigravity", launch).await,
         Err(defect("Not an Antigravity instance"))
     );
 }
@@ -109,7 +173,8 @@ async fn a_thread_is_refused_where_its_program_lacks_node() {
     let config = json!({ "binaryPath": program });
     let driver = |fixture: &Fixture| {
         let drivers = vec![antigravity(fixture)];
-        saying_what_needs_node(drivers, environment, "/home/someone").remove(0)
+        let helper = js_helper::tests::without_node();
+        saying_what_needs_node(drivers, environment, "/home/someone", &helper).remove(0)
     };
     let entry = json!({ "driver": "antigravity", "enabled": false, "config": config });
     let asked = Asked::of(driver, entry).await;

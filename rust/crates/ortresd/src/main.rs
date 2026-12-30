@@ -368,6 +368,7 @@ mod payload_signer;
 #[path = "preview/pdf_document_navigation.rs"]
 mod pdf_document_navigation;
 mod peer_links;
+mod plugins;
 mod pr_linked_threads;
 #[path = "preview/preview_agent_activity.rs"]
 mod preview_agent_activity;
@@ -656,8 +657,13 @@ mod socket;
 mod socket_e2ee;
 mod stored_thread_search;
 mod speech {
+    pub mod cloud_speech;
+    pub mod custom_words;
+    pub mod filler_words;
     #[path = "platform.rs"]
     pub mod platform;
+    pub mod post_processing;
+    pub mod request;
 }
 #[path = "vcs/checkout_cloner.rs"]
 mod checkout_cloner;
@@ -963,6 +969,7 @@ async fn close_agents() {
             project::project_clone_host::PROJECT_CLONES.close(),
             review_guides::REVIEW_GUIDES.close(),
             terminal_rpc::TERMINALS.shutdown(),
+            plugins::close(),
             async {
                 if let Some(engines) = engines {
                     engines.close().await;

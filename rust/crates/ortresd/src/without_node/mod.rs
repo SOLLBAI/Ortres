@@ -11,6 +11,7 @@ mod acp_registry_catalog;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod client_surface_tests;
+mod cursor_login;
 pub mod database_repair;
 mod desktop;
 pub(crate) mod facts;
@@ -18,6 +19,7 @@ pub mod feeds;
 pub(crate) mod first_start;
 mod identity_seed;
 pub mod inference_access;
+mod js_helper;
 mod keybindings;
 mod leases;
 pub(crate) mod legacy_home;
@@ -43,7 +45,6 @@ mod session_instances;
 pub(crate) mod settings;
 mod sign_in;
 mod startup_progress;
-mod switched_off_drivers;
 mod tailscale_serve;
 mod thread_answers;
 mod thread_credentials;
@@ -136,6 +137,7 @@ use crate::server_update_settings::Update;
 use crate::service_launcher::trial_server;
 use crate::sidecar::{Listen, TlsFiles};
 use crate::source_control::source_control_definitions::source_control_definitions;
+use crate::speech::cloud_speech::{self, CloudSpeech};
 use crate::subscribe_server_config::{KEYBINDINGS_CHANGES, SETTINGS_CHANGES};
 use crate::terminal_without_node::{self, Devices};
 use crate::texts_without_node::{self, GetWriter, Writer};
@@ -194,6 +196,7 @@ async fn run(given: &Given, held: &mut Option<ServerOwnership>) -> anyhow::Resul
     crate::auth::cli_channel::close();
     crate::auth::owner::begin_stop();
     crate::orchestrator_runtime::run::begin_stop();
+    crate::plugins::begin_stop();
     let limit = shutdown::within(CLOSE_WAIT, AFTER_THREADS);
     let tailscale = tokio::spawn(tokio::time::timeout(limit, async move {
         tailscale.stop().await;
@@ -222,6 +225,7 @@ async fn run(given: &Given, held: &mut Option<ServerOwnership>) -> anyhow::Resul
     }
     stop.exit_when_asked_again(async {
         crate::terminal_rpc::TERMINALS.stop_now().await;
+        crate::plugins::stop_now().await;
         server_log::flush(Duration::from_millis(250));
     });
     // Giving the tunnel back asks the relay, which there is no time for; cloudflared ends later.
@@ -276,6 +280,7 @@ async fn serve_home(
         .map_err(|error| anyhow::anyhow!("the resource monitor did not start: {error:?}"))?;
     terminal_without_node::start_terminals(prepared.vcs.node(), &options.base_dir)
         .map_err(anyhow::Error::msg)?;
+    crate::plugins::own(&options.base_dir).context("the plugins cannot be served")?;
     let address = serve(&listen, options.static_dir.clone(), &mut prepared).await?;
     trial_server::confirm(
         &options.base_dir.to_string_lossy(),
@@ -622,6 +627,20 @@ async fn own_settings(
         update_settings: Arc::clone(&update_settings),
     });
     let about_forge = about_forge.map_err(anyhow::Error::msg)?;
+    let writer = writer_of(registered, Arc::clone(&read_settings));
+    crate::http_without_node::voice::open(crate::http_without_node::voice::Voice {
+        cloud: CloudSpeech::new(cloud_speech::Inputs {
+            settings: Arc::clone(&read_settings),
+            update_settings: Arc::clone(&update_settings),
+            secrets: Arc::new(|| {
+                let secrets = crate::secrets::secret_host::SECRETS.get()?;
+                Some(secrets.resolver())
+            }),
+            http: crate::fetch_client::direct_client(),
+        }),
+        settings: Arc::clone(&read_settings),
+        writer: Arc::clone(&writer),
+    });
     let devices = Devices::new(
         Arc::clone(&read_settings),
         update_settings,
@@ -650,7 +669,7 @@ async fn own_settings(
     let vcs = Arc::clone(&prepared.vcs);
     let about_texts = texts_without_node::answer_here(texts_without_node::Inputs {
         settings: Arc::clone(&read_settings),
-        writer: writer_of(registered, Arc::clone(&read_settings)),
+        writer,
         threads: Arc::new(texts_without_node::StoredThreads(Arc::clone(
             &prepared.tables,
         ))),

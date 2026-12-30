@@ -713,6 +713,14 @@ pub fn tagged_failure(status: StatusCode, tag: &str, code: &str, reason: &str) -
     failure(status, tag, code, &[("reason", reason)]).into_response()
 }
 
+/// `EnvironmentInternalError`. `detail` is what the user may read of the failure.
+pub fn internal_failure(reason: &str, detail: Option<&str>) -> Response<Body> {
+    let mut fields = vec![("reason", reason)];
+    fields.extend(detail.map(|detail| ("detail", detail)));
+    let (tag, code) = ("EnvironmentInternalError", "internal_error");
+    failure(StatusCode::INTERNAL_SERVER_ERROR, tag, code, &fields).into_response()
+}
+
 /// The auth routes, over the one [`EnvironmentAuth`] that writes.
 pub struct AuthRoutes {
     auth: EnvironmentAuth,

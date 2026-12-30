@@ -47,7 +47,7 @@ fn credential_error(operation: &str, cause: SecretStoreError) -> ProviderCredent
 }
 
 /// `ProviderCredentialStore.make` with the store's errors as `ProviderCredentialError`.
-fn credentials(
+pub(crate) fn credentials(
     secrets: &Arc<ServerSecretStore>,
     namespace: &str,
     binding_id: &str,

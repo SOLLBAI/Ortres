@@ -17,7 +17,7 @@ use ortres_provider::provider_muse::server_adapter::tools_with_native_rows::{
     MuseAdapterServices, MuseProviderHost, make_muse_adapter_v2,
 };
 use ortres_provider::provider_muse::server_adapter::{
-    MuseAdapterV2Options, MuseCommandOptions, MuseHost, MuseNativeEventLogFn,
+    CreateMuseHostFn, MuseAdapterV2Options, MuseCommandOptions, MuseHost, MuseNativeEventLogFn,
     MuseNotificationHandler, MuseProcessExit, MuseProtocolErrorHandler, MuseRpcError,
     MuseRpcFuture, MuseServerRequestHandler, MuseSettings as MuseAdapterSettings,
     OnMuseProcessExit,
@@ -32,7 +32,7 @@ use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
 use tokio::sync::{mpsc, oneshot, watch};
 use uuid::Uuid;
 
-use super::node_cursor::{SdkWorker, sdk_worker};
+use super::node_cursor::{ResolveSdkWorker, sdk_worker};
 use super::node_drivers::NodeDriversInput;
 use crate::acp_registry_host::open_code_host;
 use crate::provider::codex_adapter_v2::node_host::ORCHESTRATION_CODEX;
@@ -56,11 +56,9 @@ pub async fn close_all() {
 
 static ALL: Mutex<Vec<Weak<MuseWorkers>>> = Mutex::new(Vec::new());
 
-type ResolveLaunch = Box<dyn Fn() -> BoxFuture<'static, Result<SdkWorker, String>> + Send + Sync>;
-
 /// Leases one worker to every open host.
 pub struct MuseWorkers {
-    resolve_launch: ResolveLaunch,
+    resolve_launch: ResolveSdkWorker,
     agent_scope: Arc<dyn AgentScopeShape>,
     watch: Option<AcpProcessWatch>,
     environment: HashMap<String, String>,
@@ -78,7 +76,7 @@ pub fn make_workers(input: &NodeDriversInput) -> Arc<MuseWorkers> {
     let node = Arc::clone(&input.node);
     let process = &input.process;
     MuseWorkers::new(
-        Box::new(move || {
+        Arc::new(move || {
             let node = Arc::clone(&node);
             async move { sdk_worker(&node, "muse").await }.boxed()
         }),
@@ -89,8 +87,8 @@ pub fn make_workers(input: &NodeDriversInput) -> Arc<MuseWorkers> {
 }
 
 impl MuseWorkers {
-    fn new(
-        resolve_launch: ResolveLaunch,
+    pub fn new(
+        resolve_launch: ResolveSdkWorker,
         agent_scope: Arc<dyn AgentScopeShape>,
         watch: Option<AcpProcessWatch>,
         mut environment: HashMap<String, String>,
@@ -495,6 +493,14 @@ struct NodeMuseHost {
     command_ids: CommandIds,
 }
 
+/// `createMuseSdkHostEffect` over these workers.
+pub fn host_maker(workers: &Arc<MuseWorkers>) -> CreateMuseHostFn {
+    let workers = Arc::clone(workers);
+    Arc::new(move |options, on_process_exit| {
+        open_host(Arc::clone(&workers), options, on_process_exit).boxed()
+    })
+}
+
 /// `createMuseSdkHostEffect`, in the worker.
 async fn open_host(
     workers: Arc<MuseWorkers>,
@@ -699,12 +705,7 @@ pub fn make_muse(
                 ready(models).boxed()
             })
         }),
-        create_host: {
-            let workers = Arc::clone(workers);
-            Arc::new(move |options, on_process_exit| {
-                open_host(Arc::clone(&workers), options, on_process_exit).boxed()
-            })
-        },
+        create_host: host_maker(workers),
         request_timeout_ms: None,
         native_event_logger: acp.native_events.clone().map(|write| {
             Arc::new(move |event, thread_id| {

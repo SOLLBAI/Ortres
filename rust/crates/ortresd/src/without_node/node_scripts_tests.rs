@@ -12,6 +12,7 @@ use super::*;
 use crate::provider::built_in_drivers::tests::no_name;
 use crate::provider::drivers::antigravity_driver::driver_tests::{Fixture, soon};
 use crate::test_program::write_program;
+use crate::without_node::js_helper;
 
 /// A program as npm installs it, which would need Node.
 pub(in crate::without_node) fn install_script(folder: &Path) -> String {
@@ -35,7 +36,8 @@ async fn instance(path: &Path, config: Value) -> ProviderInstance {
     let (driver, is_up) = no_name(&fixture);
     is_up.store(false, Ordering::SeqCst);
     let environment = HashMap::from([("PATH".to_owned(), "/nowhere".to_owned())]);
-    let mut drivers = saying_what_needs_node(vec![driver], environment, "/home/someone");
+    let helper = js_helper::tests::without_node();
+    let mut drivers = saying_what_needs_node(vec![driver], environment, "/home/someone", &helper);
     let path = json!({ "name": "PATH", "value": path.to_string_lossy(), "sensitive": false });
     let input = ProviderDriverCreateInput {
         instance_id: "lab".to_owned(),

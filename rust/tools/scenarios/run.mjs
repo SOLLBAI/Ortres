@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -62,6 +63,7 @@ import { gaps, judge, WITHOUT_NODE_STATES } from "./without-node-states.mjs";
 import { workflowDefinitionsFlow } from "./workflow-definitions-flow.mjs";
 import { workflowFlow } from "./workflow-flow.mjs";
 
+const JS_HELPER_FLOWS = new Set(["cursor-turns", "muse-turns"]);
 const codexFlows = new Set([codexFlow, codexLimitFlow]);
 const flows = [
   ...smokeFlows,
@@ -297,6 +299,20 @@ function runsOn(flow, backendName, { rustAuth, rustOrchestrator, backend }) {
   return backendName !== THREADS_BACKEND || flow.threads === true || codexFlows.has(flow);
 }
 
+/** Outside the repository, where a program of Node would count as its server. */
+function buildJsHelper() {
+  const outDir = NodeFS.realpathSync.native(
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ortres-scenarios-js-helper-")),
+  );
+  process.on("exit", () => NodeFS.rmSync(outDir, { recursive: true, force: true }));
+  NodeChildProcess.execFileSync(
+    process.execPath,
+    [NodePath.join(repoRoot, "apps/server/scripts/build-js-helper.ts"), "--out", outDir],
+    { cwd: repoRoot, stdio: ["ignore", "ignore", "inherit"], windowsHide: true },
+  );
+  return NodePath.join(outDir, "ortres-js-helper.mjs");
+}
+
 async function runBackend(backendName, options, flowList) {
   const ortresdPath = options.ortresd ?? defaultOrtresdPath();
   if (backendName !== "node" && !NodeFS.existsSync(ortresdPath)) {
@@ -305,6 +321,8 @@ async function runBackend(backendName, options, flowList) {
     );
   }
   const withoutNode = backendName === WITHOUT_NODE;
+  const needsJsHelper = withoutNode && flowList.some(({ name }) => JS_HELPER_FLOWS.has(name));
+  const jsHelper = needsJsHelper ? buildJsHelper() : undefined;
   const nodeSeen = new Set();
   let nodeRan = false;
   const takeNodeSeen = () => {
@@ -332,6 +350,7 @@ async function runBackend(backendName, options, flowList) {
       startupTimeoutMs: options.startupTimeoutMs,
       nodeSeen,
       refused,
+      jsHelper,
       ...extra,
       backend: isOrtresd ? (withoutNode ? WITHOUT_NODE : "ortresd") : asked,
     });

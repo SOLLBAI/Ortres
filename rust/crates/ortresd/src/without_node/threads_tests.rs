@@ -2,12 +2,13 @@
 
 use std::time::Duration;
 
+use ortres_provider::provider_cursor::server_driver::CursorSessions;
 use pretty_assertions::assert_eq;
 use tokio::sync::mpsc;
 
 use super::*;
 use crate::acp_registry_routes::ConnectPayload;
-use crate::provider::built_in_drivers::tests::{no_name, registry};
+use crate::provider::built_in_drivers::tests::{no_name, no_name_with, registry};
 use crate::provider::drivers::antigravity_driver::driver_tests::Fixture;
 use crate::provider::provider_instance_registry_mutator::ProviderInstanceConfigMap;
 use crate::without_node::session_instances::tests::providers;
@@ -36,10 +37,29 @@ async fn an_instance_goes_to_the_threads_as_node_sends_it() {
     assert_eq!(sent["continuationKey"], "noname:instance:lab");
     assert_eq!(sent["credentialBinding"], Value::Null);
     assert_eq!(sent["snapshot"]["instanceId"], "lab");
+    assert_eq!(sent["cursorCatalog"], Value::Null);
 
     let known = KnownInstances::default();
     let whole = json!({ "revision": 1, "instances": [sent], "providers": [] });
     assert_eq!(known.receive(whole), Some(()));
+}
+
+#[tokio::test]
+async fn a_cursor_instance_goes_with_its_catalog() {
+    let fixture = Fixture::new();
+    let catalog = json!({ "models": [{ "slug": "auto" }], "sdkModels": [{ "id": "auto" }] });
+    let known = catalog.clone();
+    let sessions = CursorSessions {
+        catalog: Arc::new(move || known.clone()),
+        api_key: Arc::new(|| std::future::ready(Ok("scenario-key".to_owned())).boxed()),
+    };
+    let driver = no_name_with(&fixture, sessions);
+    let (services, _scope) = registry(driver, entry("Lab")).await;
+    let providers = providers(services.registry);
+    let sent = wire_instance(providers.session_instance("lab").unwrap()).await;
+    assert_eq!(sent["cursorCatalog"], catalog);
+    // Never the key: only a session that starts asks for it.
+    assert!(!sent.to_string().contains("scenario-key"));
 }
 
 #[tokio::test]

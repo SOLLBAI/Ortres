@@ -245,6 +245,8 @@ pub struct ServerEnvironmentConfig {
     pub desktop_host_control_fd: Option<i32>,
     /// Whether browser tabs can run in this server.
     pub server_browser: bool,
+    /// Whether this server can write recordings down by itself.
+    pub speech_engine: bool,
 }
 
 /// The `HostProcess` facts the descriptor reads.
@@ -458,11 +460,10 @@ pub async fn make(services: ServerEnvironmentServices<'_>) -> ServerEnvironment 
         ("npmReleaseLookup", yes()),
         (
             "voiceTranscription",
-            Some(Value::Bool(is_speech_platform_supported(
-                platform,
-                &host.architecture,
-                linux_libc,
-            ))),
+            Some(Value::Bool(
+                config.speech_engine
+                    && is_speech_platform_supported(platform, &host.architecture, linux_libc),
+            )),
         ),
         ("cloudVoiceTranscription", yes()),
         (

@@ -31,6 +31,8 @@ pub fn server_facts(options: &Options) -> Value {
         "desktopAppUpdate": false,
         // That browser runs in Node. A desktop app then uses its own.
         "serverBrowser": false,
+        // So does the engine for speech. The cloud providers are offered beside it.
+        "speechEngine": false,
         "version": app_version(),
         "architecture": host_process::architecture(),
         "process": {
