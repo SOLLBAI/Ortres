@@ -28,10 +28,10 @@ jobs:
         with:
           workspaces: rust/spikes/gpui-spike
           cache-on-failure: true
-      - run: cargo build --release
+      - run: cargo build --release --no-default-features --features fast
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: gpui-spike
+          name: gpui-spike-fast
           path: |
             rust/spikes/gpui-spike/target/release/gpui-spike.exe
             rust/spikes/gpui-spike/Cargo.lock

@@ -4,7 +4,13 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-gpui-kit = { version = "=1.2.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+gpui-kit = { version = "=1.2.0", default-features = false, features = ["component", "assets"] }
+
+[features]
+default = ["official"]
+official = ["gpui-kit/gpui-pre"]
+# The other engine that the same component library runs on.
+fast = ["gpui-kit/gpui-fast"]
 
 # Not a member of the rust/ workspace; this spike is not merged.
 [workspace]
