@@ -1399,7 +1399,7 @@ async fn make_state(
     let device_test_host = Arc::new(device_test_host::DeviceTestHost::new(std::path::Path::new(
         &listen.state_dir,
     )));
-    let assets = assets::asset_host::served_here()
+    let assets = (vcs.node().answers_here() || assets::asset_host::served_here())
         .then(|| {
             let dirs = assets::asset_host::AssetDirs {
                 home: listen.home_dir.clone(),

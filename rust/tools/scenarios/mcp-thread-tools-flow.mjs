@@ -88,7 +88,7 @@ export const mcpThreadToolsFlow = {
                 config: {
                   source: "local",
                   commandPath: process.execPath,
-                  commandArgs: [NodePath.join(repoRoot, "apps/server/scripts/dev-replay-agent.ts")],
+                  commandArgs: [NodePath.join(repoRoot, "scripts/dev-replay-agent.ts")],
                 },
               },
             },

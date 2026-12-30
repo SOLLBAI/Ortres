@@ -57,7 +57,7 @@ jobs:
           run-install: false
 
       - name: Install bundle dependencies
-        run: vp install --filter=ortres... --filter=@ortres/web... --filter=@ortres/desktop... --filter=@ortres/scripts...
+        run: vp install --filter=@ortres/web... --filter=@ortres/desktop... --filter=@ortres/scripts...
 
       # The publish workflow derives the same version from this run's number,
       # so the version baked into the bundle matches the packaged app.
@@ -102,7 +102,7 @@ jobs:
         with:
           name: js-bundle
           path: |
-            apps/server/dist
+            apps/web/dist
             apps/desktop/dist-electron
           if-no-files-found: error
           retention-days: 1

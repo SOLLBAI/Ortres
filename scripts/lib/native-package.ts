@@ -193,7 +193,7 @@ export function stagePackage(input: {
   readonly folder: string;
   readonly inputs: NativeInputs;
   readonly package: NativePackage;
-  /** ortresd's own, which `t3` compares with what the binary says (packages/shared/src/ortresdAttach.ts). */
+  /** ortresd's own, which `t3` compares with what the binary says. */
   readonly ortresdVersion: string;
 }): void {
   const { folder } = input;

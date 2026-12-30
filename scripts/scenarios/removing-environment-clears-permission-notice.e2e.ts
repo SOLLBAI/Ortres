@@ -13,7 +13,7 @@ test(
   WEB,
   async ({ t3, app, screen }) => {
     await t3.project("demo");
-    const server = startSecondServer(app.baseUrl ?? "");
+    const server = startSecondServer();
     try {
       const { host } = await server.ready;
       const { cli } = makeState(SECOND_HOME);

@@ -9,7 +9,7 @@ import {
   listLibrarySkills,
   removeLibrarySkill,
   syncSkillsToDirectory,
-} from "../apps/server/src/agentAssets/SkillLibrary.ts";
+} from "./lib/skill-library.ts";
 
 const USAGE = `Usage: node scripts/skills.ts <command> [options]
 

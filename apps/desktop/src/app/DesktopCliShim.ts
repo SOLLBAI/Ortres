@@ -4,6 +4,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Random from "effect/Random";
 
+import * as DesktopOrtresd from "../backend/DesktopOrtresd.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import { makeComponentLogger } from "./DesktopObservability.ts";
 
@@ -11,8 +12,6 @@ import { makeComponentLogger } from "./DesktopObservability.ts";
 const { logInfo, logWarning } = makeComponentLogger("desktop-cli-shim");
 
 export const MARKER = "Written by Ortres: runs the desktop app's bundled t3 CLI.";
-
-const SERVER_ENTRY = "apps/server/dist/bin.mjs";
 
 const shellWord = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 /** cmd.exe expands `%` even inside quotes; Windows paths cannot contain `"`. */
@@ -22,9 +21,8 @@ const cmdWord = (value: string) => `"${cmdText(value)}"`;
 const MOVED = "Ortres has moved or been removed. Open the app once to update this command.";
 
 export type CliShimTarget =
-  | { readonly kind: "appimage"; readonly appImage: string; readonly executableName: string }
-  | { readonly kind: "direct"; readonly executable: string; readonly entry: string }
-  | { readonly kind: "windows"; readonly executable: string; readonly entry: string };
+  | { readonly kind: "appimage"; readonly appImage: string }
+  | { readonly kind: "direct" | "windows"; readonly executable: string };
 
 /** Embed this install's home and executable path so `sudo`, which clears the environment, uses the same install. */
 export const renderCliShim = (input: {
@@ -34,7 +32,7 @@ export const renderCliShim = (input: {
 }) => {
   const { target } = input;
   if (target.kind === "windows") {
-    const utf8 = [target.executable, target.entry, input.shimPath, input.t3Home].some((value) =>
+    const utf8 = [target.executable, input.shimPath, input.t3Home].some((value) =>
       [...value].some((character) => character.codePointAt(0)! > 0x7f),
     );
     const restore = utf8 ? ["chcp %t3_codepage% >nul"] : [];
@@ -52,16 +50,22 @@ export const renderCliShim = (input: {
         : []),
       `set "ORTRES_CLI_PATH=${cmdText(input.shimPath)}"`,
       `if not defined ORTRES_HOME if not defined T3CODE_HOME set "ORTRES_HOME=${cmdText(input.t3Home)}"`,
-      'set "ELECTRON_RUN_AS_NODE=1"',
-      // Electron's Windows executable starts without stdin; this tells the CLI to reopen the console.
-      'set "ORTRES_DESKTOP_CLI_LAUNCHER=1"',
       // A goto, not a parenthesized block: "Program Files (x86)" would close the block early.
       `if exist ${cmdWord(target.executable)} goto run`,
       ...restore,
       `echo ${MOVED} 1>&2`,
       "exit /b 127",
       ":run",
-      `${cmdWord(target.executable)} ${cmdWord(target.entry)} %*`,
+      // After `--without-node` ortresd needs a command; an option or a folder means `start`.
+      'set "t3_command="',
+      'set "t3_first=%~1"',
+      'if not defined t3_first set "t3_command=start" & goto start',
+      'if "%t3_first:~0,1%"=="-" set "t3_command=start"',
+      'if "%t3_first:~0,1%"=="." set "t3_command=start"',
+      'if "%t3_first:~0,1%"=="\\" set "t3_command=start"',
+      'if "%t3_first:~1,1%"==":" set "t3_command=start"',
+      ":start",
+      `${cmdWord(target.executable)} --without-node %t3_command% %*`,
       'set "t3_exit=%ERRORLEVEL%"',
       ...restore,
       "exit /b %t3_exit%",
@@ -74,18 +78,17 @@ export const renderCliShim = (input: {
     `export ORTRES_CLI_PATH=${shellWord(input.shimPath)}`,
     `home=${shellWord(input.t3Home)}`,
     'export ORTRES_HOME="${ORTRES_HOME:-${T3CODE_HOME:-$home}}"',
-    "export ELECTRON_RUN_AS_NODE=1",
     `app=${shellWord(target.kind === "appimage" ? target.appImage : target.executable)}`,
     'if [ ! -x "$app" ]; then',
     `  echo "${MOVED}" >&2`,
     "  exit 127",
     "fi",
+    // After `--without-node` ortresd needs a command; an option or a folder means `start`.
+    'case "${1-}" in ""|-*|.|..|"~"|*/*) set -- start "$@" ;; esac',
   ];
   if (target.kind === "direct") {
-    return [...header, `exec "$app" ${shellWord(target.entry)} "$@"`, ""].join("\n");
+    return [...header, 'exec "$app" --without-node "$@"', ""].join("\n");
   }
-  const run = (root: string) =>
-    `"${root}/${target.executableName}" "${root}/resources/app.asar/${SERVER_ENTRY}" "$@"`;
   return [
     ...header,
     // Extract-and-run would make the runtime start the app instead of mounting it.
@@ -113,13 +116,13 @@ export const renderCliShim = (input: {
     '  (cd "$work" && "$app" --appimage-extract >/dev/null) || { echo "Could not open $app." >&2; exit 1; }',
     '  mount="$work/squashfs-root"',
     "fi",
-    // The runtime sets this when it launches the app; the CLI skips its path-keyed compile cache on it.
+    // The runtime sets this when it launches the app.
     'export APPIMAGE="$app"',
     // The shell must outlive the CLI to unmount, so it forwards TERM and HUP; the terminal sends
     // Ctrl-C to the CLI directly. A background child would read /dev/null, so pass stdin on fd 9.
     // With stdin closed, `exec 9<&0` would end the shell; `command` makes it a normal error.
     "{ command exec 9<&0; } 2>/dev/null || exec 9</dev/null",
-    `${run("$mount")} <&9 9<&- &`,
+    '"$mount/resources/ortresd/ortresd" --without-node "$@" <&9 9<&- &',
     "cli=$!",
     "exec 9<&-",
     `trap 'kill -TERM "$cli" 2>/dev/null' TERM`,
@@ -159,16 +162,12 @@ export const install = Effect.gen(function* () {
   const path = environment.path;
   const windows = environment.platform === "win32";
   const shimPath = launcherPath(environment);
-  const entry = path.join(environment.serverRoot, SERVER_ENTRY);
+  const executable = DesktopOrtresd.packagedBinaryPath(environment);
   const target: CliShimTarget = windows
-    ? { kind: "windows", executable: process.execPath, entry }
+    ? { kind: "windows", executable }
     : Option.match(environment.appImagePath, {
-        onSome: (appImage) => ({
-          kind: "appimage" as const,
-          appImage,
-          executableName: path.basename(process.execPath),
-        }),
-        onNone: () => ({ kind: "direct" as const, executable: process.execPath, entry }),
+        onSome: (appImage) => ({ kind: "appimage" as const, appImage }),
+        onNone: () => ({ kind: "direct" as const, executable }),
       });
   const content = renderCliShim({ target, shimPath, t3Home: environment.baseDir });
 

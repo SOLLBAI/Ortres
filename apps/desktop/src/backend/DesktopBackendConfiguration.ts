@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Hashing a large file in parts has no Effect equivalent.
+import * as NodeCrypto from "node:crypto";
 import * as NodeOS from "node:os";
 
 import { currentDesktopBootstrapToken } from "@ortres/shared/desktopBootstrapToken";
@@ -18,9 +20,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
-
-import serverPackageJson from "../../../server/package.json" with { type: "json" };
 
 import * as DesktopBackendManager from "./DesktopBackendManager.ts";
 import * as DesktopOrtresd from "./DesktopOrtresd.ts";
@@ -31,7 +32,6 @@ import * as DesktopServerExposure from "./DesktopServerExposure.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
-import * as DesktopWslServerTree from "../wsl/DesktopWslServerTree.ts";
 
 export class DesktopBackendConfiguration extends Context.Service<
   DesktopBackendConfiguration,
@@ -62,6 +62,8 @@ const DESKTOP_BACKEND_ENV_NAMES = [
   "ORTRES_DESKTOP_HTTPS_ENDPOINTS",
   "ORTRES_TAILSCALE_SERVE",
   "ORTRES_TAILSCALE_SERVE_PORT",
+  // Of the renderer. ortresd refuses to start with it.
+  "VITE_DEV_SERVER_URL",
 ] as const;
 
 // Windows forwards these variables into WSL only through WSLENV.
@@ -72,11 +74,6 @@ const WSL_FORWARDED_ENV_NAMES = [
 ] as const;
 
 const WSL_SERVER_SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
-
-const nodeBinDirOf = (nodePath: string): string => {
-  const lastSlash = nodePath.lastIndexOf("/");
-  return lastSlash > 0 ? nodePath.slice(0, lastSlash) : "/usr/bin";
-};
 
 const backendChildEnvPatch = (): Record<string, string | undefined> =>
   Object.fromEntries(DESKTOP_BACKEND_ENV_NAMES.map((name) => [name, undefined]));
@@ -179,26 +176,14 @@ const readOrCreateHostScope = Effect.gen(function* () {
   return scope;
 });
 
-type WslPreflightRuntime =
-  | {
-      readonly kind: "executable";
-      readonly entryPath: string;
-    }
-  | {
-      readonly kind: "node-script";
-      // Launch the exact Node path probed with node-pty, even if later PATH lookup would resolve another version.
-      readonly nodePath: string;
-      readonly linuxEntryPath: string;
-    };
-
 interface WslPreflightSuccess {
   readonly _tag: "Ready";
   readonly runningDistro: string;
-  readonly windowsEntryPath: string;
-  readonly runtime: WslPreflightRuntime;
+  readonly entryPath: string;
+  readonly staticDir: Option.Option<string>;
   readonly resolvedPath: string;
-  readonly t3Home: string | null;
-  readonly runtimeId?: string;
+  readonly t3Home: string;
+  readonly runtimeId: string;
 }
 
 interface WslPreflightFailure {
@@ -209,35 +194,28 @@ interface WslPreflightFailure {
 }
 
 const WSL_TRANSIENT_PREFLIGHT_RETRY_LIMIT = 12;
-const WSL_RUNTIME_ARCHIVE_NAME = "wsl-runtime.tar.gz";
-const WSL_RUNTIME_ARCHIVE_HASH_NAME = `${WSL_RUNTIME_ARCHIVE_NAME}.sha256`;
-const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/i;
 
-const parseWslRuntimeArchiveHash = (value: string): string | null => {
-  const trimmed = value.trim();
-  return SHA256_HEX_PATTERN.test(trimmed) ? trimmed.toLowerCase() : null;
-};
-
-type FailedNodePtyResult = Extract<
-  DesktopWslEnvironment.EnsureWslNodePtyResult,
-  { readonly ok: false }
->;
+const hashFile = Effect.fn("desktop.backendConfiguration.hashFile")(function* (path: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const hash = NodeCrypto.createHash("sha256");
+  yield* fileSystem
+    .stream(path)
+    .pipe(Stream.runForEach((chunk) => Effect.sync(() => hash.update(chunk))));
+  return hash.digest("hex");
+});
 
 const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(function* (input: {
   readonly distro: string | null;
-  readonly runtimeArchive: DesktopWslEnvironment.WslRuntimeArchive | null;
-  readonly allowBuild: boolean;
+  readonly binary: DesktopOrtresd.OrtresdBinary;
 }): Effect.fn.Return<
   WslPreflightSuccess | WslPreflightFailure,
   never,
   | DesktopEnvironment.DesktopEnvironment
   | DesktopWslEnvironment.DesktopWslEnvironment
-  | DesktopWslServerTree.DesktopWslServerTree
   | FileSystem.FileSystem
 > {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const wslEnv = yield* DesktopWslEnvironment.DesktopWslEnvironment;
-  const wslServerTree = yield* DesktopWslServerTree.DesktopWslServerTree;
   const fileSystem = yield* FileSystem.FileSystem;
 
   const wslAvailable = yield* wslEnv.isAvailable;
@@ -279,118 +257,52 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
     } as const;
   }
 
-  const nodePtyOptions = {
-    allowBuild: input.allowBuild,
-    nodeEngineRange: serverPackageJson.engines.node,
-  };
-  const failedNodePty = (result: FailedNodePtyResult) =>
-    ({
-      _tag: "Failed",
-      reason: `WSL node-pty unavailable: ${result.reason}`,
-      fatal: result.fatal,
-      ...(result.retryLimit === undefined ? {} : { retryLimit: result.retryLimit }),
-    }) as const;
-
-  const resolveMountedAppRoot = Effect.gen(function* () {
-    const serverTree = yield* wslServerTree.ensure;
-    if (!serverTree.ok) {
-      return { ok: false, reason: serverTree.reason, fatal: serverTree.fatal } as const;
-    }
-    const windowsEntryPath = environment.path.join(serverTree.root, "apps/server/dist/bin.mjs");
-    const entryExists = yield* fileSystem
-      .exists(windowsEntryPath)
-      .pipe(Effect.orElseSucceed(() => false));
-    if (!entryExists) {
-      return {
-        ok: false,
-        reason: `missing server entry at ${windowsEntryPath}`,
-        fatal: true,
-      } as const;
-    }
-    const mountedAppRoot = yield* wslEnv.windowsToWslPath(runningDistro, serverTree.root);
-    return Option.isNone(mountedAppRoot)
-      ? ({
-          ok: false,
-          reason: `wslpath conversion failed for ${serverTree.root}`,
-          fatal: false,
-        } as const)
-      : ({ ok: true, windowsEntryPath, linuxAppRoot: mountedAppRoot.value } as const);
-  });
-
-  let stagedFailure: { readonly reason: string } | undefined;
-  const failedStaged = (failure: { readonly reason: string }) =>
-    ({
-      _tag: "Failed",
-      reason: `WSL runtime unavailable: ${failure.reason}`,
-      fatal: true,
-    }) as const;
-
-  if (input.runtimeArchive !== null) {
-    // Staged runtimes bundle Node and node-pty; provider PATH discovery must not require them.
-    // Probe first: the runtime cache lives under the login shell's ORTRES_HOME.
-    const stagedProbe = yield* wslEnv.probeRuntime(runningDistro);
-    if (stagedProbe.ok) {
-      const runtime = yield* wslEnv.prepareRuntime(
-        runningDistro,
-        input.runtimeArchive,
-        stagedProbe.t3Home,
-      );
-      if (runtime.ok) {
-        yield* wslServerTree.cleanupLegacy;
-        return {
-          _tag: "Ready",
-          runningDistro,
-          windowsEntryPath: environment.backendEntryPath,
-          runtime: { kind: "executable", entryPath: `${runtime.linuxAppRoot}/t3` },
-          resolvedPath: stagedProbe.resolvedPath,
-          t3Home: stagedProbe.t3Home,
-          runtimeId: input.runtimeArchive.runtimeId,
-        } as const;
-      }
-      stagedFailure = { reason: runtime.reason };
-      yield* Effect.logWarning(
-        "Could not stage the WSL runtime; launching from the mounted server tree instead.",
-        { reason: runtime.reason },
-      );
-    } else {
-      yield* Effect.logWarning(
-        "The staged WSL runtime probe failed; retrying from the mounted server tree.",
-        { reason: stagedProbe.reason },
-      );
-      stagedFailure = { reason: stagedProbe.reason };
-    }
+  const binaryExists = yield* fileSystem
+    .exists(input.binary.path)
+    .pipe(Effect.orElseSucceed(() => false));
+  if (!binaryExists) {
+    return { _tag: "Failed", reason: input.binary.missingReason, fatal: true } as const;
   }
 
-  const mounted = yield* resolveMountedAppRoot;
-  if (!mounted.ok) {
-    return stagedFailure && mounted.fatal
-      ? failedStaged(stagedFailure)
-      : ({ _tag: "Failed", reason: mounted.reason, fatal: mounted.fatal } as const);
+  // Probe first: the runtime cache lives under the home of the login shell.
+  const probe = yield* wslEnv.probeRuntime(runningDistro);
+  if (!probe.ok) {
+    return { _tag: "Failed", reason: probe.reason, fatal: false } as const;
   }
+  const t3Home =
+    probe.t3Home ?? (environment.isDevelopment ? `${probe.defaultHome}/dev` : probe.defaultHome);
 
-  const nodePtyResult = yield* wslEnv.ensureNodePty(
+  const sha256 = yield* hashFile(input.binary.path).pipe(Effect.option);
+  if (Option.isNone(sha256)) {
+    return {
+      _tag: "Failed",
+      reason: `Could not read the WSL server at ${input.binary.path}`,
+      fatal: false,
+    } as const;
+  }
+  const runtimeId = `sha256-${sha256.value}`;
+  const runtime = yield* wslEnv.prepareRuntime(
     runningDistro,
-    mounted.linuxAppRoot,
-    nodePtyOptions,
+    { windowsPath: input.binary.path, runtimeId, sha256: sha256.value },
+    t3Home,
   );
-  if (!nodePtyResult.ok) {
-    // Only substitute a staged failure for a fatal mounted failure; transient /mnt failures must remain retryable.
-    return stagedFailure && nodePtyResult.fatal
-      ? failedStaged(stagedFailure)
-      : failedNodePty(nodePtyResult);
+  if (!runtime.ok) {
+    return {
+      _tag: "Failed",
+      reason: `WSL runtime unavailable: ${runtime.reason}`,
+      fatal: true,
+    } as const;
   }
 
   return {
     _tag: "Ready",
     runningDistro,
-    windowsEntryPath: mounted.windowsEntryPath,
-    runtime: {
-      kind: "node-script",
-      nodePath: nodePtyResult.nodePath,
-      linuxEntryPath: `${mounted.linuxAppRoot}/apps/server/dist/bin.mjs`,
-    },
-    resolvedPath: nodePtyResult.resolvedPath,
-    t3Home: nodePtyResult.t3Home,
+    entryPath: `${runtime.linuxAppRoot}/t3`,
+    // Only browsers need these files, so a distro without drive mounts still gets a server.
+    staticDir: yield* wslEnv.windowsToWslPath(runningDistro, environment.clientAssetsDir),
+    resolvedPath: probe.resolvedPath,
+    t3Home,
+    runtimeId,
   } as const;
 });
 
@@ -414,7 +326,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       readonly cliPath: Option.Option<string>;
       readonly shellEnvironmentPrepared: boolean;
       readonly desktopAppUpdate: boolean;
-      readonly ortresd: Option.Option<DesktopOrtresd.OrtresdLaunch>;
+      readonly ortresd: DesktopOrtresd.OrtresdBinary;
     },
   ): Effect.fn.Return<
     DesktopBackendManager.DesktopBackendStartConfig,
@@ -447,60 +359,16 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       }),
     };
 
-    const alone = Option.filter(input.ortresd, (ortresd) => ortresd.withoutNode !== undefined);
-    if (Option.isSome(alone)) {
-      const { binaryPath, withoutNode } = alone.value;
-      return {
-        executablePath: binaryPath,
-        args: [
-          "--without-node",
-          "--bootstrap-fd",
-          "3",
-          ...(withoutNode === undefined ? [] : ["--static-dir", withoutNode.webAppPath]),
-        ],
-        entryPath: binaryPath,
-        cwd: environment.backendCwd,
-        env: {
-          ...backendChildEnvPatch(),
-          ORTRES_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
-          ORTRES_CLI_PATH: Option.getOrUndefined(input.cliPath),
-          [DESKTOP_HOST_SCOPE_ENV]: input.hostScope,
-        },
-        extendEnv: true,
-        bootstrap,
-        bootstrapDelivery: "fd3",
-        httpBaseUrl: backendExposure.httpBaseUrl,
-        captureOutput: true,
-        preflightFailure: Option.none(),
-      } satisfies DesktopBackendManager.DesktopBackendStartConfig;
-    }
-
     return {
-      executablePath: process.execPath,
-      // Packaged builds have a separate cache; --require prevents cache settings leaking to provider subprocesses.
-      args: [
-        ...(environment.isPackaged ? ["--require", environment.compileCachePath] : []),
-        environment.backendEntryPath,
-        "--bootstrap-fd",
-        "3",
-      ],
-      entryPath: environment.backendEntryPath,
+      executablePath: input.ortresd.path,
+      args: ["--without-node", "--bootstrap-fd", "3", "--static-dir", environment.clientAssetsDir],
+      entryPath: input.ortresd.path,
+      missingEntryReason: input.ortresd.missingReason,
       cwd: environment.backendCwd,
       env: {
         ...backendChildEnvPatch(),
-        ELECTRON_RUN_AS_NODE: "1",
         ORTRES_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
         ORTRES_CLI_PATH: Option.getOrUndefined(input.cliPath),
-        // The server falls back to node:sqlite workers when this file is missing.
-        ...(environment.isPackaged
-          ? {
-              ORTRES_SQLITE_WORKER: environment.path.join(
-                environment.resourcesPath,
-                "sqlite-worker",
-                "ortres_sqlite_worker.node",
-              ),
-            }
-          : {}),
         [DESKTOP_HOST_SCOPE_ENV]: input.hostScope,
       },
       extendEnv: true,
@@ -509,11 +377,6 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       httpBaseUrl: backendExposure.httpBaseUrl,
       captureOutput: true,
       preflightFailure: Option.none(),
-      // Absent unless opted in, so the default launch is exactly as before.
-      ...Option.match(input.ortresd, {
-        onNone: () => ({}),
-        onSome: (ortresd) => ({ ortresd }),
-      }),
     } satisfies DesktopBackendManager.DesktopBackendStartConfig;
   },
 );
@@ -534,12 +397,10 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
   never,
   | DesktopEnvironment.DesktopEnvironment
   | DesktopWslEnvironment.DesktopWslEnvironment
-  | DesktopWslServerTree.DesktopWslServerTree
   | FileSystem.FileSystem
 > {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
-  const fileSystem = yield* FileSystem.FileSystem;
   const env = yield* HostProcess.Environment;
 
   // wslhost loopback forwarding is unreliable on some Windows hosts; advertise the WSL IP instead.
@@ -559,40 +420,8 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
     tailscaleServePort: 443,
   };
 
-  const archivePath = environment.path.join(environment.resourcesPath, WSL_RUNTIME_ARCHIVE_NAME);
-  const archiveHashPath = environment.path.join(
-    environment.resourcesPath,
-    WSL_RUNTIME_ARCHIVE_HASH_NAME,
-  );
-
-  const hasArchive = environment.isPackaged
-    ? yield* fileSystem.exists(archivePath).pipe(Effect.orElseSucceed(() => false))
-    : false;
-  const archiveHash = hasArchive
-    ? yield* fileSystem.readFileString(archiveHashPath).pipe(
-        Effect.map(parseWslRuntimeArchiveHash),
-        Effect.orElseSucceed(() => null),
-      )
-    : null;
-  if (hasArchive && archiveHash === null) {
-    yield* Effect.logWarning(
-      "Ignoring the WSL runtime archive because its SHA-256 identity is missing or invalid; launching from the mounted server tree instead.",
-      { hashPath: archiveHashPath },
-    );
-  }
-
-  const preflight = yield* runWslPreflight({
-    distro: input.distro,
-    runtimeArchive:
-      archiveHash === null
-        ? null
-        : {
-            windowsPath: archivePath,
-            runtimeId: `sha256-${archiveHash}`,
-            sha256: archiveHash,
-          },
-    allowBuild: !environment.isPackaged,
-  });
+  const binary = yield* DesktopOrtresd.resolveLinuxBinary();
+  const preflight = yield* runWslPreflight({ distro: input.distro, binary });
 
   // Pin the preflight distro so a default change cannot race backend startup.
   const runningDistro = preflight._tag === "Ready" ? preflight.runningDistro : null;
@@ -628,8 +457,8 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
 
   const baseConfig = {
     executablePath: "wsl.exe",
-    entryPath:
-      preflight._tag === "Ready" ? preflight.windowsEntryPath : environment.backendEntryPath,
+    entryPath: binary.path,
+    missingEntryReason: binary.missingReason,
     cwd: environment.backendCwd,
     env: {
       ...parentEnvWithoutT3Home,
@@ -648,18 +477,12 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
     ...(runningDistro !== null ? { runningDistro } : {}),
   };
 
-  // Explicit --dev-url keeps WSL state in dev/ rather than userdata/.
-  const devUrlArgs = Option.match(environment.devServerUrl, {
-    onNone: () => [] as ReadonlyArray<string>,
-    onSome: (url) => ["--dev-url", url.href],
-  });
-
   if (preflight._tag === "Failed") {
     const retryLimit =
       preflight.retryLimit ?? (preflight.fatal ? undefined : WSL_TRANSIENT_PREFLIGHT_RETRY_LIMIT);
     return {
       ...baseConfig,
-      args: [...distroArgs, "--", "node", "--version"],
+      args: [...distroArgs, "--", "true"],
       preflightFailure: Option.some({
         reason: preflight.reason,
         fatal: preflight.fatal,
@@ -667,17 +490,6 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
       }),
     } satisfies DesktopBackendManager.DesktopBackendStartConfig;
   }
-
-  // wsl.exe --exec omits the login-shell PATH needed to find provider CLIs and npm.
-  const runtime = preflight.runtime;
-  const launchPath =
-    runtime.kind === "executable"
-      ? `${WSL_SERVER_SYSTEM_PATH}:${preflight.resolvedPath}`
-      : `${nodeBinDirOf(runtime.nodePath)}:${WSL_SERVER_SYSTEM_PATH}:${preflight.resolvedPath}`;
-  const command =
-    runtime.kind === "executable"
-      ? [runtime.entryPath]
-      : [runtime.nodePath, runtime.linuxEntryPath];
 
   return {
     ...baseConfig,
@@ -688,19 +500,22 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
       "~",
       "--exec",
       "env",
-      `PATH=${launchPath}`,
-      ...(preflight.t3Home === null
-        ? []
-        : [`ORTRES_HOME=${preflight.t3Home}`, `T3CODE_HOME=${preflight.t3Home}`]),
-      ...command,
+      // wsl.exe --exec omits the login-shell PATH needed to find provider CLIs and npm.
+      `PATH=${WSL_SERVER_SYSTEM_PATH}:${preflight.resolvedPath}`,
+      `ORTRES_HOME=${preflight.t3Home}`,
+      `T3CODE_HOME=${preflight.t3Home}`,
+      preflight.entryPath,
+      "--without-node",
       "--bootstrap-fd",
       "0",
-      ...devUrlArgs,
+      ...Option.match(preflight.staticDir, {
+        onNone: () => [],
+        onSome: (staticDir) => ["--static-dir", staticDir],
+      }),
     ],
     preflightFailure: Option.none(),
-    ...(preflight.runtimeId === undefined
-      ? {}
-      : { wslRuntimeId: preflight.runtimeId, wslT3Home: preflight.t3Home }),
+    wslRuntimeId: preflight.runtimeId,
+    wslT3Home: preflight.t3Home,
   } satisfies DesktopBackendManager.DesktopBackendStartConfig;
 });
 
@@ -711,15 +526,12 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
   const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
-  const wslServerTree = yield* DesktopWslServerTree.DesktopWslServerTree;
   const settings = yield* DesktopAppSettings.DesktopAppSettings;
   const desktopState = yield* DesktopState.DesktopState;
   const mac = yield* Mac.Mac;
   const random = yield* SecureRandom.SecureRandom;
   // Random generation yields; serialize it so concurrent backends cannot capture distinct bootstrap secrets.
   const secretRef = yield* SynchronizedRef.make(Option.none<string>());
-  // Set when ortresd failed this session, even if its marker file could not be written.
-  const ortresdSessionFallback = yield* Ref.make(false);
   const hostScope = yield* Effect.cached(
     readOrCreateHostScope.pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -782,7 +594,6 @@ export const make = Effect.gen(function* () {
     }).pipe(
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
       Effect.provideService(DesktopWslEnvironment.DesktopWslEnvironment, wslEnvironment),
-      Effect.provideService(DesktopWslServerTree.DesktopWslServerTree, wslServerTree),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
     );
   });
@@ -798,12 +609,7 @@ export const make = Effect.gen(function* () {
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
     );
     const shellEnvironmentPrepared = yield* shellEnvironment.installIntoProcess;
-    const ortresd = yield* DesktopOrtresd.resolveLaunch({
-      backend: "local",
-      sessionFallback: ortresdSessionFallback,
-      setting: (yield* settings.get).experimentalOrtresd,
-    }).pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
+    const ortresd = yield* DesktopOrtresd.resolveBinary().pipe(
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
     );
     return yield* resolvePrimaryStartConfig({
@@ -864,7 +670,6 @@ export const make = Effect.gen(function* () {
         return yield* resolveWslStartConfig({ ...shared, ...input, readiness }).pipe(
           Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
           Effect.provideService(DesktopWslEnvironment.DesktopWslEnvironment, wslEnvironment),
-          Effect.provideService(DesktopWslServerTree.DesktopWslServerTree, wslServerTree),
           Effect.provideService(FileSystem.FileSystem, fileSystem),
         );
       },

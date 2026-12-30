@@ -3,8 +3,8 @@
 # box to iterate against. Once the suite is green here, fold it into ci.yml.
 #
 #   gh workflow run windows-tests.yml --ref <branch> -f package=packages/shared
-#   gh workflow run windows-tests.yml --ref <branch> -f package=apps/server \
-#     -f files="src/process/externalLauncher.test.ts src/cli/theme.test.ts"
+#   gh workflow run windows-tests.yml --ref <branch> -f package=packages/shared \
+#     -f files="src/shell.test.ts"
 #   gh run watch && gh run view --log-failed
 name: Windows Tests
 
@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       package:
-        description: "Workspace directory to test, e.g. apps/server or packages/shared. Empty runs every package except apps/server."
+        description: "Workspace directory to test, e.g. apps/desktop or packages/shared. Empty runs every package."
         type: string
         default: ""
       files:
@@ -25,7 +25,7 @@ permissions:
 
 jobs:
   test:
-    name: Test (${{ inputs.package || 'all non-server' }})
+    name: Test (${{ inputs.package || 'all' }})
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -72,7 +72,7 @@ jobs:
           $package = '${{ inputs.package }}'
           $files = '${{ inputs.files }}'
           if ($package -eq '') {
-            vp run --parallel --concurrency-limit 4 --filter '!t3' --filter '!@ortres/monorepo' test
+            vp run --parallel --concurrency-limit 4 --filter '!@ortres/monorepo' test
           } elseif ($files -eq '') {
             vp run --filter "./$package" test
           } else {

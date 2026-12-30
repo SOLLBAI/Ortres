@@ -13,6 +13,7 @@ import * as NodeURL from "node:url";
 
 import { authClient, bearer, comparable } from "./auth-requests.mjs";
 import { sleep } from "./harness.mjs";
+import { nodeRoot } from "./node-reference.mjs";
 
 const CREDENTIAL = "scenario-environment-credential";
 const HOLD = { publishAgentActivity: false, holdWebhooksWhileOffline: true };
@@ -35,7 +36,7 @@ async function until(what, read) {
 
 /** A certificate for `localhost`, made by the server's own code. */
 async function certificate(repoRoot, folder) {
-  const server = NodePath.join(repoRoot, "apps/server");
+  const server = NodePath.join(nodeRoot, "apps/server");
   const { resolve } = NodeModule.createRequire(NodePath.join(server, "package.json"));
   const load = (file) => import(NodeURL.pathToFileURL(file).href);
   const [Effect, NodeServices, pki] = await Promise.all([

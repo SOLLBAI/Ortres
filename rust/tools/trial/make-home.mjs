@@ -78,7 +78,7 @@ function leaveWorkUndone(home, threadId) {
 export async function makeHome({ repoRoot, folder, head }) {
   const starts = NodePath.join(folder, "agent-starts.txt");
   const note = NodePath.join(folder, "note-start.mjs");
-  const replay = NodePath.join(repoRoot, "apps/server/scripts/dev-replay-agent.ts");
+  const replay = NodePath.join(repoRoot, "scripts/dev-replay-agent.ts");
   NodeFS.mkdirSync(folder, { recursive: true });
   NodeFS.writeFileSync(note, noteTo(starts));
   const settings = {

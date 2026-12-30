@@ -6,10 +6,9 @@ import sys
 import zipfile
 from pathlib import Path
 
-ROOTS = ("server/dist", "desktop/dist-electron")
+ROOTS = ("web/dist", "desktop/dist-electron")
 REQUIRED_FILES = {
-    "server/dist/bin.mjs",
-    "server/dist/client/index.html",
+    "web/dist/index.html",
     "desktop/dist-electron/main.cjs",
 }
 # Bound trusted-runner extraction even when a PR replaces the uploader.
