@@ -41,20 +41,6 @@ export function splitSocketFrame(
   return Arr.append(parts, frame.slice(start));
 }
 
-/** Server side: sends string frames longer than one part as consecutive parts. */
-export function splitLargeSocketFrames(socket: Socket.Socket): Socket.Socket {
-  const split = (chunk: string | Uint8Array): Arr.NonEmptyReadonlyArray<string | Uint8Array> =>
-    typeof chunk === "string" ? splitSocketFrame(chunk) : [chunk];
-  return Socket.make({
-    reader: socket.reader,
-    writer: Effect.map(socket.writer, (writer) => ({
-      write: (chunk) =>
-        typeof chunk === "string" ? writer.writeAll(splitSocketFrame(chunk)) : writer.write(chunk),
-      writeAll: (chunks) => writer.writeAll(Arr.flatMap(chunks, split)),
-    })),
-  });
-}
-
 /** Client side: joins parts back into whole frames. */
 export function joinSocketFrameParts(socket: Socket.Socket): Socket.Socket {
   return Socket.make({

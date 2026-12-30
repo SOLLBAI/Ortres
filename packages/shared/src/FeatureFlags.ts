@@ -53,9 +53,3 @@ export const layer = Layer.effect(
   FeatureFlags,
   Effect.flatMap(HostProcess.Environment, (env) => resolve(env[VARIABLE])),
 );
-
-export const layerTest = (values: Partial<FeatureFlagValues> = {}) =>
-  Layer.effect(
-    FeatureFlags,
-    Effect.map(resolve(undefined), (defaults) => ({ ...defaults, ...values })),
-  );

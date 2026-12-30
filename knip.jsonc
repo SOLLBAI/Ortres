@@ -76,8 +76,10 @@
       "ignore": ["npm-launcher/**", ".knip-test-*/**"],
     },
     "apps/server": {
-      // The JavaScript helper of ortresd.
-      "entry": ["src/jsHelper.ts!", "scripts/build-js-helper.ts"],
+      // The JavaScript helper of ortresd, and the agent that Rust tests start.
+      "entry": ["src/jsHelper.ts!", "scripts/build-js-helper.ts", "scripts/acp-mock-agent.ts"],
+      // build-js-helper.ts copies them beside the helper; no file imports them.
+      "ignoreDependencies": ["@cursor/sdk", "zod"],
     },
     "apps/desktop": {
       // Electron loads these bundles by filename rather than importing them.

@@ -20,31 +20,8 @@ export const KernelRelease = Context.Reference<string>("@ortres/shared/HostProce
   defaultValue: () => NodeOS.release(),
 });
 
-export const LinuxLibc = Context.Reference<"gnu" | "musl">("@ortres/shared/HostProcess/LinuxLibc", {
-  defaultValue: () => {
-    try {
-      const report = process.report?.getReport() as
-        | { header?: { glibcVersionRuntime?: unknown } }
-        | undefined;
-      return typeof report?.header?.glibcVersionRuntime === "string" ? "gnu" : "musl";
-    } catch {
-      return "musl";
-    }
-  },
-});
-
 export const Hostname = Context.Reference<string>("@ortres/shared/HostProcess/Hostname", {
   defaultValue: () => NodeOS.hostname(),
-});
-
-export const Username = Context.Reference<string | null>("@ortres/shared/HostProcess/Username", {
-  defaultValue: () => {
-    try {
-      return NodeOS.userInfo().username.trim() || null;
-    } catch {
-      return null;
-    }
-  },
 });
 
 export const HomeDirectory = Context.Reference<string>("@ortres/shared/HostProcess/HomeDirectory", {
@@ -78,11 +55,6 @@ export const Arguments = Context.Reference<ReadonlyArray<string>>(
     defaultValue: () => process.argv,
   },
 );
-
-/** Original shell command spelling; argv[0] and execPath instead identify the resolved binary. */
-export const InvokedAs = Context.Reference<string>("@ortres/shared/HostProcess/InvokedAs", {
-  defaultValue: () => process.argv0,
-});
 
 export const IsExecutable = Context.Reference<boolean>("@ortres/shared/HostProcess/IsExecutable", {
   defaultValue: () => NodeSea.isSea(),
@@ -122,5 +94,3 @@ export const Addresses = Context.Reference<Effect.Effect<ReadonlySet<string>>>(
 export const UserId = Context.Reference<number | undefined>("@ortres/shared/HostProcess/UserId", {
   defaultValue: () => process.getuid?.(),
 });
-
-export const isWindows = Effect.map(Platform, (platform) => platform === "win32");

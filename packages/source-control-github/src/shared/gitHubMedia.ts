@@ -8,12 +8,6 @@ import type { SourceControlMediaUrl } from "@ortres/source-control-core/shared/d
 const WEB_HOSTS = new Set(["github.com", "www.github.com"]);
 const RAW_HOST = "raw.githubusercontent.com";
 const LFS_HOST = "media.githubusercontent.com";
-export const GITHUB_CREDENTIALED_MEDIA_HOSTS: ReadonlySet<string> = new Set([
-  ...WEB_HOSTS,
-  RAW_HOST,
-  LFS_HOST,
-]);
-
 const ATTACHMENT_PATH_PATTERN = /^\/user-attachments\/assets\/[\w-]+$/u;
 const LEGACY_ATTACHMENT_PATH_PATTERN = /^\/[^/]+\/[^/]+\/assets\/\d+\/[\w-]+$/u;
 /** `blob` and `raw` both address file bytes; `raw` is the one the token is honoured on. */
@@ -44,14 +38,6 @@ function media(
 function rawFile(fetchUrl: string): SourceControlMediaUrl {
   const ref = new URL(fetchUrl).pathname.split("/")[3] ?? "";
   return media(fetchUrl, COMMIT_SHA_PATTERN.test(ref) ? { immutable: true } : {});
-}
-
-/** Where GitHub serves a Git LFS object; a raw read of an LFS-tracked file returns its pointer. */
-export function gitHubLfsMediaUrl(rawUrl: string): string | null {
-  const url = URL.parse(rawUrl);
-  return url?.protocol === "https:" && url.hostname.toLowerCase() === RAW_HOST
-    ? `https://${LFS_HOST}/media${url.pathname}${url.search}`
-    : null;
 }
 
 export function gitHubMediaUrl(url: URL): SourceControlMediaUrl | null {

@@ -15,8 +15,3 @@ export class ProviderEventLoggers extends Context.Service<
     readonly canonical: EventNdjsonLogger | undefined;
   }
 >()("@ortres/provider-core/server/ProviderEventLoggers") {}
-
-export const NoOpProviderEventLoggers: ProviderEventLoggers["Service"] = {
-  native: undefined,
-  canonical: undefined,
-};

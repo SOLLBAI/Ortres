@@ -40,7 +40,7 @@ function numberFormatter(locale: string, currency: boolean): Intl.NumberFormat {
   return formatter;
 }
 
-export function formatMalformedUsageWarning(count: number): string {
+function formatMalformedUsageWarning(count: number): string {
   return `${count} malformed or inconsistent usage record(s) were skipped; usage may be incomplete.`;
 }
 
