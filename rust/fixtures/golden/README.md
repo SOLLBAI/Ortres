@@ -669,6 +669,24 @@ null where it rejects one. Notebooks that reach a limit are recorded by their le
 node scripts/rust-document-text-golden.ts ../../rust/fixtures/golden/document_text/node.json
 ```
 
+`files.json` holds documents of the other formats beside their texts: the cases of
+`userInputAttachments.test.ts`, and more for what the XML and the RTF reader accept. The `mix` cases
+are random. `[content, count]` within a list repeats a content. A long text is recorded by its
+length, its hash, its start and its end. `provider::document_text::office::tests` repeats them. Add
+a case without a `text`, then record all of them again from `apps/server` with:
+
+```sh
+node scripts/rust-document-files-golden.ts ../../rust/fixtures/golden/document_text/files.json
+vp fmt ../../rust/fixtures/golden/document_text/files.json
+```
+
+`rust-document-text-tables.ts` writes the code pages and the XHTML entities that ortresd reads RTF
+and EPUB with:
+
+```sh
+node scripts/rust-document-text-tables.ts ../../rust/crates/ortresd/src/provider/document_text
+```
+
 ## `pull_request_hosts`
 
 `pull_request_hosts/<kind>.json` holds what a forge's real pull request provider answers over a
