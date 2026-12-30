@@ -71,6 +71,8 @@ pub fn node_environment() -> Option<HostEnvironment> {
 
 fn as_node_reads(list: ortres_shared::ortres_env::EnvList) -> HostEnvironment {
     let mut list = repaired_environment().merged(list);
+    // For this server's own helper, which reads it from the process.
+    list.retain(|(name, _)| name != "ORTRES_FALLBACK_NODE_PATH");
     ortres_shared::ortres_env::apply_ortres_env_aliases(&mut list, &mut |_| {});
     list.into_iter()
         .filter_map(|(name, value)| Some((name, value?)))
@@ -1020,6 +1022,24 @@ mod tests {
         );
         assert_eq!(decode(Some(&json!("text")), fields), Ok(None));
         assert!(decode(None, fields).unwrap().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_desktop_runtime_is_not_passed_on_to_what_providers_start() {
+        let list = vec![
+            (
+                "ORTRES_FALLBACK_NODE_PATH".into(),
+                Some("/app/Ortres".into()),
+            ),
+            ("PATH".into(), Some("/bin".into())),
+        ];
+        let read = as_node_reads(list);
+        assert!(read.iter().any(|(name, _)| name == "PATH"));
+        assert!(
+            !read
+                .iter()
+                .any(|(name, _)| name.ends_with("FALLBACK_NODE_PATH"))
+        );
     }
 
     #[test]
