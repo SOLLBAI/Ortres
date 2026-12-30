@@ -255,10 +255,13 @@ async fn walk(home: &Path) {
         &Arc::default(),
     )
     .await;
-    let (settings, _credentials, _devices, _desktop) = owned.unwrap();
+    let (settings, credentials, _devices, _desktop) = owned.unwrap();
     let node = Arc::clone(prepared.vcs.node());
     crate::terminal_without_node::start_terminals(&node, &options.base_dir).unwrap();
     let address = serve(&listen, None, &mut prepared).await.unwrap();
+    // An open session waits for its credential.
+    let state_dir = Path::new(&listen.state_dir);
+    credentials.open(state_dir, address).unwrap();
     let origin = format!("http://127.0.0.1:{}", address.port());
     let parts = crate::server_get_config::parts().await.unwrap();
     parts.set_interfaces(facts::network_interfaces());
