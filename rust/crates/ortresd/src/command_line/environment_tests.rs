@@ -77,6 +77,9 @@ async fn answer_peer(State(peer): State<Peer>, uri: Uri, body: String) -> (Statu
     (status, answer.to_string())
 }
 
+/// Refuses, and is never given to a test that asks for any port, as a freed one can be.
+const NOTHING_AT: &str = "http://127.0.0.1:2";
+
 struct Address {
     name: String,
     origin: String,
@@ -99,6 +102,14 @@ impl Fleet {
     async fn start(golden: &Value) -> Self {
         let mut addresses = Vec::new();
         for (name, descriptor) in golden["machines"].as_object().unwrap() {
+            if descriptor == "nothing" {
+                addresses.push(Address {
+                    name: name.clone(),
+                    origin: NOTHING_AT.to_owned(),
+                    server: None,
+                });
+                continue;
+            }
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let port = listener.local_addr().unwrap().port();
             let peer = Peer {
@@ -106,13 +117,12 @@ impl Fleet {
                 code: golden["code"].as_str().unwrap().to_owned(),
             };
             let router = Router::new().fallback(answer_peer).with_state(peer);
-            let is_there = descriptor != "nothing";
             addresses.push(Address {
                 name: name.clone(),
                 origin: format!("http://127.0.0.1:{port}"),
-                server: is_there.then(|| {
-                    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() })
-                }),
+                server: Some(tokio::spawn(async move {
+                    axum::serve(listener, router).await.unwrap()
+                })),
             });
         }
         Self(addresses)
