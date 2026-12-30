@@ -11,6 +11,9 @@ use axum::body::{Body, BodyDataStream};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, Method, Response, StatusCode, Uri};
 use futures::{FutureExt as _, StreamExt as _};
+use ortres_orchestration::command_output_hub::CommandOutputHub;
+use ortres_orchestration::orchestrator::OrchestratorV2;
+use ortres_orchestration::provider_session_manager::ProviderSessionClock;
 use ortres_provider::provider_failure::encode_uri_component;
 use ortres_provider::tool_output::is_provider_send_turn_supported_image_mime_type;
 use ortres_shared::js_text::js_trim;
@@ -88,12 +91,25 @@ const SHARING: &str = "guestSharingEnabled";
 
 impl Sources {
     fn service(&self, threads: &RunningThreads) -> GuestShareService {
+        let stores = &threads.runtime.stores;
+        GuestShareService::new(self.inputs(
+            Arc::clone(&threads.runtime.orchestrator),
+            stores.command_output.as_ref().clone(),
+            Arc::clone(&stores.clock),
+        ))
+    }
+
+    fn inputs(
+        &self,
+        orchestrator: Arc<OrchestratorV2>,
+        command_outputs: CommandOutputHub,
+        clock: Arc<dyn ProviderSessionClock>,
+    ) -> GuestShareInputs {
         let settings = Arc::clone(&self.settings);
         let secrets = Arc::clone(&self.secrets);
-        let stores = &threads.runtime.stores;
-        GuestShareService::new(GuestShareInputs {
-            orchestrator: Arc::clone(&threads.runtime.orchestrator),
-            command_outputs: stores.command_output.as_ref().clone(),
+        GuestShareInputs {
+            orchestrator,
+            command_outputs,
             get_providers: Arc::clone(&self.providers),
             get_settings: Arc::new(move || {
                 let settings = settings();
@@ -111,9 +127,9 @@ impl Sources {
             signer: guest_share_signer(move |name, bytes| {
                 secrets.get_or_create_random(name, bytes)
             }),
-            clock: Arc::clone(&stores.clock),
+            clock,
             attachments_dir: self.attachments_dir.clone(),
-        })
+        }
     }
 }
 

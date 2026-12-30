@@ -432,3 +432,52 @@ async fn reads_what_is_left_of_a_body_it_refused() {
     };
     tokio::time::timeout(LIMIT, all).await.unwrap();
 }
+
+/// The service as a server without Node makes it; only the tunnel is not there.
+#[tokio::test]
+async fn keeps_the_text_of_a_guests_document_beside_it() {
+    let mut world = World::new().await;
+    let secrets = tempfile::tempdir().unwrap();
+    let sources = Sources {
+        settings: Arc::new(|| {
+            let settings = Arc::new(json!({ SHARING: true }));
+            futures::future::ready(Some(settings)).boxed()
+        }),
+        providers: Arc::new(|| futures::future::ready(Vec::new()).boxed()),
+        secrets: Arc::new(ServerSecretStore::open(secrets.path()).unwrap()),
+        attachments_dir: world.attachments_dir.clone(),
+    };
+    let mut inputs = sources.inputs(
+        Arc::clone(&world.orchestrator),
+        world.command_outputs.clone(),
+        Arc::clone(&world.clock) as _,
+    );
+    inputs.connect_hostname = Arc::new(|| {
+        let host = crate::guest_share_service::tests::world::HOST;
+        futures::future::ready(Some(host.to_owned())).boxed()
+    });
+    world.guests = GuestShareService::new(inputs);
+    let guest = world.share_and_join(THREAD).await;
+
+    let mut document = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    document.start_file("word/document.xml", options).unwrap();
+    let body = b"<document><p><r><t>Vessel: Larkspur</t></r></p></document>";
+    std::io::Write::write_all(&mut document, body).unwrap();
+    let document = document.finish().unwrap().into_inner();
+    let kind = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    let upload = world.upload("survey.docx", kind, &document);
+    let fields = GuestSubmitRequest {
+        share_id: guest.share_id,
+        text: "See the survey".to_owned(),
+    };
+    let submitted = world.guests.submit(&guest.session, fields, vec![upload]);
+    submitted.await.unwrap();
+
+    let [document, text] = &world.stored()[..] else {
+        panic!("{:?}", world.stored());
+    };
+    assert_eq!(*text, format!("{document}.txt"));
+    let text = std::path::Path::new(&world.attachments_dir).join(text);
+    assert_eq!(std::fs::read_to_string(text).unwrap(), "Vessel: Larkspur");
+}
