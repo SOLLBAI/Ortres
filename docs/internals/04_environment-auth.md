@@ -28,7 +28,8 @@ model.
 - **WebSocket tickets and per-RPC authorization.** Bearer and DPoP clients mint short-lived tickets
   over authenticated HTTP so long-lived tokens never appear in socket URLs. DPoP RPC tickets stay
   proof-key bound at upgrade. A successful handshake grants no extra authority: every RPC declares
-  and checks its required scope in [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).
+  and checks its required scope in [`rpc_scopes.rs`](../../rust/crates/ortresd/src/rpc_scopes.rs) and
+  [`rpc_call_scopes.rs`](../../rust/crates/ortresd/src/rpc_call_scopes.rs).
 - **Secret references need `providers:manage`.** A request that names a secret for the server to
   read needs `providers:manage` on top of its method's scope, whether the reference is saved in
   settings or used once, as in a secret request answered with a reference. Typed values need only
@@ -43,46 +44,32 @@ model.
 
 ## Non-standard principals
 
-- **Guest links are not sessions.** [GuestShareService](../../apps/server/src/guest/GuestShareService.ts)
+- **Guest links are not sessions.** [The guest share service](../../rust/crates/ortresd/src/guest/guest_share_service/mod.rs)
   issues HMAC tokens bound to one share in the thread projection—never `SessionStore` rows—so no
   RPC, WebSocket, or MCP route can accept one. Closing, replacing, or archiving the share revokes
   every token. Guest routes also require Ortres Connect to still serve the link's hostname (never rely
   on the request `Host` header alone).
 - **MCP clients (`mcp-client`) are a separate audience.** Outside agents authenticate on `/mcp` via
-  PKCE OAuth ([McpOAuth](../../apps/server/src/auth/McpOAuth.ts)), with stateless client
+  PKCE OAuth ([McpOAuth](../../rust/crates/ortresd/src/auth/environment_auth/http_routes/mcp_oauth.rs)), with stateless client
   registration so unauthenticated callers cannot grow server state. Users grant read-only access or
   a runtime-mode ceiling rather than raw scopes. Every non-`/mcp` HTTP and WebSocket route rejects
   `mcp-client` sessions (except the read-only thread relay and client-pairing routes restricted to
   [peer links](./05_remote.md#peer-links)). Every MCP tool must statically declare its access level in
-  [`McpToolAccess.ts`](../../apps/server/src/mcp/McpToolAccess.ts), and thread-only tools must still
+  [`mcp_tool_access.rs`](../../rust/crates/ortresd/src/mcp/mcp_tool_access.rs), and thread-only tools must still
   refuse outside callers in handlers—hiding from tool listings is only discovery. A workflow run
   picks its own modes, so only a caller at the broadest mode a thread may run in here (full access,
   or an administrator's ceiling below it) can start or change runs, change what workflows store, or
   read webhook paths. Narrower callers can still read runs.
-- **While ortresd runs the threads, it answers part of `/mcp`, and the owner of a credential checks
-  it.** An agent's thread credential lives in Node, so ortresd asks Node whose the request is. A
-  client's belongs to whichever process owns sign-in: when that is ortresd, it checks and refuses
-  the client itself, and Node asks it about the requests ortresd hands over. A tool that moves to
-  ortresd must bring its access rule along.
-- **One process owns sign-in for a whole run.** That process alone writes the auth tables, the
-  signing key, and the DPoP replay markers. When it is ortresd, Node keeps no copy of a session or a
-  key: it asks for every check and change, never asks twice, and refuses the client when no usable
-  answer comes. Each live Node socket waits on ortresd for its session to end, so losing that
-  connection closes them all; a revocation could no longer reach them.
-  Ortres Connect moves with it, since the relay's credentials and the tunnel's name decide who may
-  sign in: Node then writes no link, runs no tunnel, and treats an unanswered question about the
-  tunnel as no tunnel.
-- **Node decides whether a socket must be encrypted, also when ortresd encrypts it.** While ortresd
-  owns sign-in it ends the end-to-end encryption of `/ws` itself, to answer the calls on it. Node
-  still checks the transport policy and encryption mode at every upgrade, and leaves the encryption
-  out only when ortresd says it does it. ortresd must drop that header from a client's own request.
+- **`/ws` transport policy.** `ortresd` checks the remote transport policy
+  ([`transport_security.rs`](../../rust/crates/ortresd/src/auth/transport_security.rs)) and encryption mode at every upgrade,
+  and ends the end-to-end encryption of `/ws` itself.
 - **A project's worktree layout commands run only as a person approved them.** The commands come
   from the project folder's `t3.json` and run as the server's OS user, so each runs only after a
   client session holding `terminal:operate` approved its exact text for that project.
-  [`TaskFolders`](../../apps/server/src/workspace/TaskFolders.ts) is the only place they run and
-  checks the approval, managed policy, and who asked at every run. Recording an approval is a
-  client RPC only: `t3code/no-layout-command-approval-writes` keeps the write side out of every
-  other module, MCP tools included. For an agent's own worktree request, a thread below Full access
+  [`task_folders`](../../rust/crates/ortresd/src/workspace/task_folders) is the only place they run and checks the approval,
+  managed policy, and who asked at every run. Recording an approval is a client RPC only: nothing
+  an agent can call, MCP tools included, may use
+  [`layout_command_approval_writes.rs`](../../rust/crates/ortresd/src/workspace/layout_command_approval_writes.rs). For an agent's own worktree request, a thread below Full access
   gets neither these commands nor the project's setup script, approved or not. The asking thread's
   modes are read when each is about to run, a thread recorded above the administrator's
   `maxRuntimeMode` is not in Full access, and neither is an asking thread that can no longer be
@@ -100,9 +87,9 @@ model.
 Projects are organizational boundaries, not filesystem sandboxes. `filesystem:read` permits reading
 any file the server's OS user can read (for example, artifacts an agent writes in a temp directory);
 relative paths and writes remain constrained by
-[`WorkspaceFileSystem.ts`](../../apps/server/src/workspace/WorkspaceFileSystem.ts).
+[`workspace_paths.rs`](../../rust/crates/ortresd/src/workspace/workspace_paths.rs).
 
 Signed asset URLs are bearer credentials for a single canonical file, rechecked by device/inode
-identity on serve ([`AssetAccess.ts`](../../apps/server/src/assets/AssetAccess.ts)). They never
+identity on serve ([`asset_access`](../../rust/crates/ortresd/src/assets/asset_access/mod.rs)). They never
 grant access to sibling files, and because `filesystem:read` is checked only at mint time, an issued
 URL remains valid until it expires even if the session or grant is revoked.

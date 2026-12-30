@@ -241,8 +241,7 @@ patchedDependencies:
   # Observe the owned host exit independently of descendants retaining its stdio.
   "@muse-code/sdk@1.4.6": patches/@muse-code__sdk@1.4.6.patch
   app-builder-lib@26.16.1: patches/app-builder-lib@26.16.1.patch
-  # The spawner takes an injected spawn function (and uses it for taskkill) so Windows launches
-  # can run on worker threads: apps/server/src/process/SpawnWorker.ts.
+  # The spawner takes an injected spawn function (and uses it for taskkill).
   "@effect/platform-node-shared@4.1.5": patches/@effect__platform-node-shared@4.1.5.patch
   # Electron net requests never emit "socket", so upstream's idle timeout never fires and a
   # stalled update download hangs forever.

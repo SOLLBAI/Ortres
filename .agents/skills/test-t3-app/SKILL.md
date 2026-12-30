@@ -12,6 +12,9 @@ automation system. For native mobile testing, use
 
 ## Start the app
 
+No task builds the server, `ortresd`; see the
+[development runbook](../../../docs/operations/00_development.md#first-checkout).
+
 Reuse this task's healthy dev server. Otherwise run `vp run dev` from the
 repository root and retain its terminal session. Use the worktree's ignored
 `.t3` state and read the actual ports and pairing URL from the dev-runner output.
@@ -30,7 +33,7 @@ through the real adapter and orchestration. Its models are scenarios:
 Press `Ctrl+Alt+Shift+R` for a picker (GNOME takes that key for screen
 recording), call `window.t3dev.replay("showcase")`
 with `preview_evaluate`, or run
-`node apps/server/src/bin.ts thread start --base-dir .t3 --provider devReplay --model showcase <project> "go"`.
+`"${ORTRES_ORTRESD_PATH:-rust/target/debug/ortresd}" --without-node thread start --base-dir .t3 --provider devReplay --model showcase <project> "go"`.
 When the test needs real provider behavior, use that provider's cheapest
 model, such as Haiku for Claude or Luna for Codex.
 
@@ -44,7 +47,8 @@ Stop verification and explain the blocker only if the tools are absent or
 
 Navigate to the complete startup pairing URL once with
 `preview_navigate`, then use `preview_snapshot` and T3's interaction tools.
-If the token was consumed or expired, run `node apps/server/src/bin.ts pair`
+If the token was consumed or expired, run
+`"${ORTRES_ORTRESD_PATH:-rust/target/debug/ortresd}" --without-node pair --base-dir .t3`
 for a fresh one. Keep using the same tab.
 
 ## Verify and retain
