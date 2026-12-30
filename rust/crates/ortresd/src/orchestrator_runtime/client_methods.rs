@@ -14,7 +14,7 @@ use ortres_orchestration::provider_session_manager::ProviderSessionManagerV2Shap
 use ortres_orchestration::runtime_layer::{
     ClientCommandError, ProjectIdentity, ShellProjects, ShellSubscription, ThreadSubscription,
     dispatch_for_client, is_client_command, is_client_launch, is_preparation_retry,
-    launch_for_client, launches_with_sign_out_prompt, retry_for_client,
+    launch_for_client, launches_with_sign_out_prompt, refused_agent_profile, retry_for_client,
     sends_provider_sign_out_prompt,
 };
 use ortres_protocol::server::{ChunkStream, UnaryResult};
@@ -143,10 +143,66 @@ async fn answer(
             retried.map_err(refused)
         }
         DISPATCH_COMMAND => {
+            if payload["type"] == "thread.metadata.update"
+                && let Some(profile_id) = payload.get("agentProfileId").and_then(Value::as_str)
+            {
+                let profiles = &threads.tools.agent_profiles;
+                match profiles.require_launchable(profile_id).await {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(error)) => {
+                        return Err(refused(refused_agent_profile(&payload, &error.to_string())));
+                    }
+                    Err(error) => {
+                        let cause = json!({
+                            "name": "AgentProfileError",
+                            "message": error.to_string(),
+                        });
+                        return Err(Failure::Fail(json!({
+                            "_tag": "OrchestrationV2DispatchCommandError",
+                            "commandId": payload["commandId"],
+                            "commandType": payload["type"],
+                            "message": error.to_string(),
+                            "cause": cause,
+                        })));
+                    }
+                }
+            }
             let dispatched = dispatch_for_client(intake, payload, manages_providers).await;
             dispatched.map_err(refused)
         }
         LAUNCH_THREAD => {
+            if let Some(profile_id) = payload.get("agentProfileId").and_then(Value::as_str) {
+                let profiles = &threads.tools.agent_profiles;
+                match profiles.require_launchable(profile_id).await {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(error)) => {
+                        let message = error.to_string();
+                        return Err(Failure::Fail(json!({
+                            "_tag": "OrchestrationV2ThreadLaunchError",
+                            "commandId": payload["commandId"],
+                            "projectId": payload["projectId"],
+                            "message": message,
+                            "cause": {
+                                "name": "AgentProfileNotLaunchableError",
+                                "message": message,
+                            },
+                        })));
+                    }
+                    Err(error) => {
+                        let message = error.to_string();
+                        return Err(Failure::Fail(json!({
+                            "_tag": "OrchestrationV2ThreadLaunchError",
+                            "commandId": payload["commandId"],
+                            "projectId": payload["projectId"],
+                            "message": message,
+                            "cause": {
+                                "name": "AgentProfileError",
+                                "message": message,
+                            },
+                        })));
+                    }
+                }
+            }
             let launched = launch_for_client(intake, launches, payload).await;
             launched.map_err(refused)
         }

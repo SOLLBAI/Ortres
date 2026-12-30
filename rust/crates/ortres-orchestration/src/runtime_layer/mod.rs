@@ -96,7 +96,7 @@ mod tests;
 
 pub use client_commands::{
     ClientCommandError, dispatch_for_client, is_client_command, is_client_launch,
-    is_preparation_retry, launches_with_sign_out_prompt, retry_for_client,
+    is_preparation_retry, launches_with_sign_out_prompt, refused_agent_profile, retry_for_client,
     sends_provider_sign_out_prompt,
 };
 pub use client_launch::launch_for_client;
