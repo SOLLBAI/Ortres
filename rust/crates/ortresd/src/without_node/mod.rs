@@ -137,6 +137,7 @@ use crate::server_update_settings::Update;
 use crate::service_launcher::trial_server;
 use crate::sidecar::{Listen, TlsFiles};
 use crate::source_control::source_control_definitions::source_control_definitions;
+use crate::speech::cloud_speech::{self, CloudSpeech};
 use crate::subscribe_server_config::{KEYBINDINGS_CHANGES, SETTINGS_CHANGES};
 use crate::terminal_without_node::{self, Devices};
 use crate::texts_without_node::{self, GetWriter, Writer};
@@ -626,6 +627,20 @@ async fn own_settings(
         update_settings: Arc::clone(&update_settings),
     });
     let about_forge = about_forge.map_err(anyhow::Error::msg)?;
+    let writer = writer_of(registered, Arc::clone(&read_settings));
+    crate::http_without_node::voice::open(crate::http_without_node::voice::Voice {
+        cloud: CloudSpeech::new(cloud_speech::Inputs {
+            settings: Arc::clone(&read_settings),
+            update_settings: Arc::clone(&update_settings),
+            secrets: Arc::new(|| {
+                let secrets = crate::secrets::secret_host::SECRETS.get()?;
+                Some(secrets.resolver())
+            }),
+            http: crate::fetch_client::direct_client(),
+        }),
+        settings: Arc::clone(&read_settings),
+        writer: Arc::clone(&writer),
+    });
     let devices = Devices::new(
         Arc::clone(&read_settings),
         update_settings,
@@ -654,7 +669,7 @@ async fn own_settings(
     let vcs = Arc::clone(&prepared.vcs);
     let about_texts = texts_without_node::answer_here(texts_without_node::Inputs {
         settings: Arc::clone(&read_settings),
-        writer: writer_of(registered, Arc::clone(&read_settings)),
+        writer,
         threads: Arc::new(texts_without_node::StoredThreads(Arc::clone(
             &prepared.tables,
         ))),

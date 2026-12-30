@@ -657,8 +657,13 @@ mod socket;
 mod socket_e2ee;
 mod stored_thread_search;
 mod speech {
+    pub mod cloud_speech;
+    pub mod custom_words;
+    pub mod filler_words;
     #[path = "platform.rs"]
     pub mod platform;
+    pub mod post_processing;
+    pub mod request;
 }
 #[path = "vcs/checkout_cloner.rs"]
 mod checkout_cloner;

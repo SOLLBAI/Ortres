@@ -23,9 +23,8 @@ use crate::socket::direct::{client_router, is_answered};
 /// Methods that no handler takes. One that gets an answer must leave this list.
 const UNANSWERED_METHODS: &[(&str, &str)] = &[];
 
-const NO_SPEECH: &str = "speech runs in Node's native addon, and its cloud keys are kept with it";
 /// Routes that `without_node/web_app.rs` refuses. A `*` stands for the rest of a path.
-const UNANSWERED_ROUTES: &[(&str, &str)] = &[("/api/voice/*", NO_SPEECH), ("/ws/voice", NO_SPEECH)];
+const UNANSWERED_ROUTES: &[(&str, &str)] = &[];
 
 /// Every `HttpRouter` route, by the file of `apps/server/src` that adds it. The routes of
 /// `HttpApi` are read from the contract.
@@ -329,7 +328,7 @@ async fn ask_everything() {
         let method = reqwest::Method::from_bytes(method.as_bytes()).unwrap();
         let answer = client.request(method, url(&path)).send().await.unwrap();
         let is_refused = answer.text().await.unwrap() == "This server runs without this route.";
-        // Only `/api`, `/oauth` and the like are refused; `/ws/voice` is one of them.
+        // Only `/api`, `/oauth` and the like are refused.
         assert_eq!(is_refused, is_unanswered(&path), "{path}");
     }
     let descriptor = client.get(url("/.well-known/t3/environment")).send();

@@ -9,6 +9,7 @@ mod plugins;
 mod projects;
 mod threads;
 mod uploads;
+pub mod voice;
 
 use std::net::IpAddr;
 use std::sync::LazyLock;
@@ -24,10 +25,11 @@ use serde_json::Value;
 use guest::GuestRoute;
 use live::{Live, Rest};
 pub use opening::prove_launch_with;
+use voice::VoiceRoute;
 
 use crate::assets::asset_response::{AssetBody, AssetResponse};
 use crate::assets::asset_route::{request_header, send};
-use crate::auth::environment_auth::http_routes::{Caller, tagged_failure};
+use crate::auth::environment_auth::http_routes::{Caller, internal_failure, tagged_failure};
 use crate::auth::node_request::node_request;
 use crate::auth::owner::{self, Answering};
 use crate::proxy::{AppState, status};
@@ -61,6 +63,7 @@ pub enum Kind {
     PullRequestDiff,
     Upload,
     Plugins,
+    Voice(VoiceRoute),
 }
 
 /// A request that this module answers.
@@ -78,6 +81,9 @@ impl Route {
         }
         if let Some(guest) = GuestRoute::of(method, path) {
             return Some(Self::Guest(guest));
+        }
+        if let Some(voice) = VoiceRoute::of(method, path) {
+            return Some(Self::Plain(Kind::Voice(voice)));
         }
         let kind = if plugins::serves(method, path) {
             Kind::Plugins
@@ -157,6 +163,10 @@ impl Kind {
                 let host = crate::plugins::host();
                 plugins::answer(&owner::sign_in(), host, &request, body).await
             }
+            Self::Voice(route) => {
+                let voice = voice::opened();
+                route.answer(voice, &owner::sign_in(), &request, body).await
+            }
         }
     }
 }
@@ -216,7 +226,11 @@ impl Request {
 
     /// `EnvironmentAuthenticatedAuth`, which comes before the rest of the request is read.
     async fn admit(&self) -> Result<Caller, Refusal> {
-        let Answering::Ortresd(routes) = owner::sign_in() else {
+        self.admit_by(&owner::sign_in()).await
+    }
+
+    async fn admit_by(&self, sign_in: &Answering) -> Result<Caller, Refusal> {
+        let Answering::Ortresd(routes) = sign_in else {
             return Err(Box::new(status(StatusCode::SERVICE_UNAVAILABLE)));
         };
         let headers = self.parts.headers.clone();
@@ -273,12 +287,7 @@ fn invalid(reason: &str) -> Refusal {
 /// `failEnvironmentInternal`.
 fn internal(reason: &str, error: &str) -> Refusal {
     tracing::error!(reason, error, "an environment request failed");
-    Box::new(tagged_failure(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "EnvironmentInternalError",
-        "internal_error",
-        reason,
-    ))
+    Box::new(internal_failure(reason, None))
 }
 
 fn json_answer(status: u16, body: Vec<u8>) -> AssetResponse {
@@ -344,6 +353,10 @@ mod tests {
         assert_eq!(of(Method::POST, "/api/m3-plugins"), None);
         assert_eq!(of(Method::OPTIONS, "/api/m3-plugins/install"), None);
         assert_eq!(of(Method::GET, "/api/m3-pluginsx"), None);
+        assert_eq!(
+            of(Method::HEAD, "/api/voice/status"),
+            Some(Kind::Voice(VoiceRoute::Status))
+        );
     }
 
     #[test]

@@ -77,8 +77,9 @@ fn environment_inputs(
         db_path: inputs.db_path.clone(),
         desktop_app_update,
         desktop_host_control_fd: desktop_app_update.then_some(0),
-        // Node does not say it, and always has one.
+        // Node does not say these, and always has both.
         server_browser: facts["serverBrowser"].as_bool().unwrap_or(true),
+        speech_engine: facts["speechEngine"].as_bool().unwrap_or(true),
     };
     let linux_libc = match host_process::linux_libc() {
         LinuxLibc::Musl => "musl",
