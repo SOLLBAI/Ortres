@@ -39,12 +39,12 @@ const run = (shim: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv =
   });
 
 const REPORTER =
-  '#!/bin/sh\necho "node=$ELECTRON_RUN_AS_NODE cli=$ORTRES_CLI_PATH home=$ORTRES_HOME appimage=$APPIMAGE"\nprintf "%s\\n" "$@"\nexit 3\n';
+  '#!/bin/sh\necho "cli=$ORTRES_CLI_PATH home=$ORTRES_HOME appimage=$APPIMAGE"\nprintf "%s\\n" "$@"\nexit 3\n';
 
 const fakeAppImage = (canMount = true, app = REPORTER) => {
   const root = tempRoot();
   const image = NodePath.join(root, "image");
-  writeExecutable(NodePath.join(image, "t3code"), app);
+  writeExecutable(NodePath.join(image, "resources/ortresd/ortresd"), app);
   const appImage = NodePath.join(root, "Ortres.AppImage");
   writeExecutable(
     appImage,
@@ -62,7 +62,7 @@ const fakeAppImage = (canMount = true, app = REPORTER) => {
       "",
     ].join("\n"),
   );
-  const shim = writeShim(root, { kind: "appimage", appImage, executableName: "t3code" });
+  const shim = writeShim(root, { kind: "appimage", appImage });
   return { root, image, appImage, shim };
 };
 
@@ -153,12 +153,9 @@ describe("renderCliShim", () => {
     const { shim } = fakeAppImage(false);
     const result = run(shim, ["--version"], { APPIMAGE_EXTRACT_AND_RUN: "1" });
     expect(result.status).toBe(3);
-    expect(result.stdout).toMatch(
-      /squashfs-root\/resources\/app\.asar\/apps\/server\/dist\/bin\.mjs/,
-    );
+    expect(result.stdout).toContain("--without-node\nstart\n--version\n");
   });
 
-  // The server skips its compile cache only under APPIMAGE; each mount path is new.
   it("tells the CLI it runs from the mounted AppImage", () => {
     const { appImage, shim } = fakeAppImage();
     const result = run(shim, ["--version"]);
@@ -174,7 +171,6 @@ describe("renderCliShim", () => {
     const shim = writeShim(root, {
       kind: "direct",
       executable: NodePath.join(root, "app"),
-      entry: "/bin.mjs",
     });
     expect(run(shim, []).stdout).toContain(`home=${root}/home`);
     expect(run(shim, [], { ORTRES_HOME: "/elsewhere" }).stdout).toContain("home=/elsewhere");
@@ -184,15 +180,15 @@ describe("renderCliShim", () => {
 
   it("runs an installed app's server directly", () => {
     const root = tempRoot();
-    const executable = NodePath.join(root, "opt", "Ortres", "t3code");
+    const executable = NodePath.join(root, "opt", "T3's", "ortresd");
     writeExecutable(executable, REPORTER);
     const shim = writeShim(root, {
       kind: "direct",
       executable,
-      entry: "/opt/T3's/app.asar/bin.mjs",
     });
+    expect(run(shim, ["./app"]).stdout).toContain("--without-node\nstart\n./app\n");
     expect(run(shim, ["browser", "setup"]).stdout.split("\n").slice(1)).toEqual([
-      "/opt/T3's/app.asar/bin.mjs",
+      "--without-node",
       "browser",
       "setup",
       "",
@@ -200,9 +196,9 @@ describe("renderCliShim", () => {
   });
 
   it("writes a Windows launcher that keeps cmd from reinterpreting paths", () => {
-    const executable = "C:\\Apps\\R&whoami&X 100%\\!CHANNEL!\\Ortres.exe";
+    const executable = "C:\\Apps\\R&whoami&X 100%\\!CHANNEL!\\ortresd.exe";
     const script = renderCliShim({
-      target: { kind: "windows", executable, entry: "C:\\Apps\\server.asar\\bin.mjs" },
+      target: { kind: "windows", executable },
       shimPath: "C:\\Users\\JosÃƒÂ©\\.t3\\bin\\t3.cmd",
       t3Home: "C:\\Users\\JosÃƒÂ©\\.t3",
     });
@@ -210,7 +206,7 @@ describe("renderCliShim", () => {
     expect(lines).toContain("setlocal EnableExtensions DisableDelayedExpansion");
     expect(lines).toContain("chcp 65001 >nul");
     expect(lines).toContain(
-      'if exist "C:\\Apps\\R&whoami&X 100%%\\!CHANNEL!\\Ortres.exe" goto run',
+      'if exist "C:\\Apps\\R&whoami&X 100%%\\!CHANNEL!\\ortresd.exe" goto run',
     );
     const bare = lines.filter(
       (line) => line.includes("whoami") && !/"[^"]*whoami[^"]*"/.test(line),

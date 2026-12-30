@@ -16,21 +16,14 @@ export function resolveDesktopBaseDir(input: {
   readonly t3Home: Option.Option<string>;
   /** Used when no home is configured: the legacy folder, after a move that had to be left alone. */
   readonly legacyHome?: Option.Option<string>;
-}): string {
-  return Option.getOrElse(normalizeConfiguredBaseDir(input.t3Home), () =>
-    Option.getOrElse(normalizeConfiguredBaseDir(input.legacyHome ?? Option.none()), () =>
-      input.joinPath(input.homeDirectory, ".ortres"),
-    ),
-  );
-}
-
-export function resolveDesktopStateDir(input: {
-  readonly baseDir: string;
   readonly isDevelopment: boolean;
-  readonly joinPath: JoinPath;
-  readonly t3Home: Option.Option<string>;
 }): string {
-  const useDevSubdir =
-    input.isDevelopment && Option.isNone(normalizeConfiguredBaseDir(input.t3Home));
-  return input.joinPath(input.baseDir, useDevSubdir ? "dev" : "userdata");
+  return Option.getOrElse(normalizeConfiguredBaseDir(input.t3Home), () => {
+    const home = Option.getOrElse(
+      normalizeConfiguredBaseDir(input.legacyHome ?? Option.none()),
+      () => input.joinPath(input.homeDirectory, ".ortres"),
+    );
+    // ortresd always keeps its state in `<home>/userdata`, which here is the installed app's.
+    return input.isDevelopment ? input.joinPath(home, "dev") : home;
+  });
 }
