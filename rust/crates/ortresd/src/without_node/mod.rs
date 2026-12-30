@@ -119,6 +119,7 @@ use crate::auth_server_secret_store::{ServerSecretStore, chmod};
 use crate::database_storage_host::{Activation, DATABASE_STORAGE};
 use crate::device_test_host::DeviceTestHost;
 use crate::marketplace::catalog::product_template_instructions::MARKETPLACE_CATALOG;
+use crate::milestones::orchestration_milestones;
 use crate::no_copy_on_write::mark_no_copy_on_write;
 use crate::orchestrator_runtime::takeover_rpc::Alone;
 use crate::owned_tables::OwnedTables;
@@ -350,15 +351,23 @@ async fn serve_home(
             let running = threads::start(home, prepared.vcs.node(), &started, alone);
             let following = running.await.context("the threads did not start")?;
             let threads = crate::orchestrator_runtime::run::running();
+            let threads = threads.map_err(anyhow::Error::msg)?;
+            let telling_milestones = match prepared.tables.reader().await {
+                Some(sql) => Some(orchestration_milestones::follow(&threads, sql)),
+                None => {
+                    tracing::warn!("orchestration milestone stream failed: no database");
+                    None
+                }
+            };
             let looking = thread_pull_requests::follow(
-                threads.map_err(anyhow::Error::msg)?,
+                threads,
                 Arc::clone(&prepared.vcs),
                 prepared.background.should_run_opportunistic_work(),
             );
             // Its runs start threads, and nobody asks for a workflow before the sign-in.
             work_start::start_workflows(&options, &prepared, &settings).await?;
             maintain_database(&options, &prepared.tables, restart).await?;
-            Some((linked, following, looking))
+            Some((linked, following, looking, telling_milestones))
         } else {
             None
         };

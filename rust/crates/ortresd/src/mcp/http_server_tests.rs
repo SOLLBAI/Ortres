@@ -17,6 +17,8 @@ use tempfile::TempDir;
 use tokio::sync::Notify;
 
 use super::*;
+#[path = "stateless_tests.rs"]
+mod stateless_revision;
 use crate::mcp_tools::catalog_tools;
 use crate::node_calls::NodeCalls;
 
@@ -323,6 +325,14 @@ fn opened(mut recorded: Answered, id: &str) -> Answered {
     recorded
 }
 
+/// A script on this machine: neither a thread's agent nor a signed-in client.
+fn host(workflows: bool) -> Value {
+    let mut host = agent();
+    host.as_object_mut().unwrap().remove("thread");
+    host["workflows"] = json!(workflows);
+    host
+}
+
 /// Whom Node names.
 fn caller(authorization: Option<&str>) -> Value {
     match authorization {
@@ -334,6 +344,8 @@ fn caller(authorization: Option<&str>) -> Value {
         }
         Some("Bearer full-access") => outside("full-access"),
         Some("Bearer read-only") => outside("read-only"),
+        Some("Bearer host") => host(false),
+        Some("Bearer host-workflows") => host(true),
         _ => Value::Null,
     }
 }
