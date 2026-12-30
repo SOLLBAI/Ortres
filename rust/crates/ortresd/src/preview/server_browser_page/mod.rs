@@ -22,11 +22,11 @@ use crate::preview::session_control::BrowserControlInterrupted;
 pub mod page_answer;
 pub mod shrink_png;
 
-const MAX_EVALUATION_BYTES: usize = 64_000;
-const MAX_VISIBLE_TEXT_LENGTH: usize = 20_000;
-const MAX_SCREENSHOT_WIDTH: u32 = 1280;
-const SCREENSHOT_TIMEOUT_MS: u64 = 3_000;
-const WAIT_POLL_MS: u64 = 100;
+pub(crate) const MAX_EVALUATION_BYTES: usize = 64_000;
+pub(crate) const MAX_VISIBLE_TEXT_LENGTH: usize = 20_000;
+pub(crate) const MAX_SCREENSHOT_WIDTH: u32 = 1280;
+pub(crate) const SCREENSHOT_TIMEOUT_MS: u64 = 3_000;
+pub(crate) const WAIT_POLL_MS: u64 = 100;
 pub const DIAGNOSTIC_BUFFER_LIMIT: usize = 200;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -38,7 +38,7 @@ pub struct ServerBrowserOperationError {
 }
 
 impl ServerBrowserOperationError {
-    fn new(tag: &str, message: &str) -> Self {
+    pub(crate) fn new(tag: &str, message: &str) -> Self {
         Self {
             tag: tag.to_string(),
             message: message.to_string(),
@@ -47,7 +47,7 @@ impl ServerBrowserOperationError {
         }
     }
 
-    fn with_detail(tag: &str, message: &str, detail: Option<Value>) -> Self {
+    pub(crate) fn with_detail(tag: &str, message: &str, detail: Option<Value>) -> Self {
         Self {
             tag: tag.to_string(),
             message: message.to_string(),
@@ -191,8 +191,8 @@ pub fn with_actionability_reason(message: &str, cause: &Error) -> String {
     }
 }
 
-const DEFAULT_TIMEOUT_MS: u64 = 15_000;
-const TARGET_COUNT_MS: u64 = 250;
+pub(crate) const DEFAULT_TIMEOUT_MS: u64 = 15_000;
+pub(crate) const TARGET_COUNT_MS: u64 = 250;
 const MAX_TARGET_CHARS: usize = 200;
 
 #[derive(Debug, Clone)]
@@ -280,6 +280,29 @@ pub fn refs_for(page: &dyn Page) -> PageRefState {
     })
 }
 
+/// Revokes the page's refs and answers with the generation of those to come.
+pub(crate) fn begin_refs(page: &dyn Page) -> String {
+    refs_for(page);
+    invalidate_refs(page);
+    refs_for(page).generation
+}
+
+/// Gives out the refs of a snapshot, unless the page has changed since `begin_refs`.
+pub(crate) fn store_refs(page_id: usize, generation: &str, refs: HashMap<String, String>) -> bool {
+    let mut states = lock_page_refs();
+    let state = states.get_mut(&page_id);
+    let Some(state) = state.filter(|state| state.generation == generation) else {
+        return false;
+    };
+    state.refs.extend(refs);
+    true
+}
+
+/// For a page that has closed.
+pub(crate) fn forget_refs(page_id: usize) {
+    lock_page_refs().remove(&page_id);
+}
+
 static SELECTOR_ESCAPES: LazyLock<Option<Regex>> = LazyLock::new(|| {
     Regex::new(r#"\\.|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`"#).ok()
 });
@@ -293,6 +316,16 @@ pub fn target_locator<'a>(
     locator: Option<&str>,
     selector: Option<&str>,
 ) -> Result<Option<Box<dyn Locator + 'a>>, ServerBrowserOperationError> {
+    let selector = target_selector(page.page_id(), locator, selector)?;
+    Ok(selector.map(|selector| page.locator(&selector)))
+}
+
+/// The selector `target_locator` gives Playwright.
+pub(crate) fn target_selector(
+    page_id: usize,
+    locator: Option<&str>,
+    selector: Option<&str>,
+) -> Result<Option<String>, ServerBrowserOperationError> {
     let Some(selector) = locator.or(selector) else {
         return Ok(None);
     };
@@ -313,7 +346,7 @@ pub fn target_locator<'a>(
         let native_ref = captured.and_then(|reference| {
             let states = lock_page_refs();
             states
-                .get(&page.page_id())
+                .get(&page_id)
                 .and_then(|state| state.refs.get(&reference))
                 .cloned()
         });
@@ -324,9 +357,9 @@ pub fn target_locator<'a>(
                 Some(json!({ "staleRef": true })),
             ));
         };
-        return Ok(Some(page.locator(&format!("aria-ref={native_ref}"))));
+        return Ok(Some(format!("aria-ref={native_ref}")));
     }
-    Ok(Some(page.locator(selector)))
+    Ok(Some(selector.to_owned()))
 }
 
 pub type PointerReporter =
@@ -345,7 +378,10 @@ fn is_detached(message: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('\n'))
 }
 
-pub async fn scroll_into_view(locator: &dyn Locator, timeout_ms: u64) -> Result<(), Error> {
+pub async fn scroll_into_view(
+    locator: &(impl Locator + ?Sized),
+    timeout_ms: u64,
+) -> Result<(), Error> {
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
     loop {
         let remaining = deadline
@@ -364,8 +400,8 @@ pub async fn scroll_into_view(locator: &dyn Locator, timeout_ms: u64) -> Result<
 }
 
 pub async fn target_point(
-    page: &dyn Page,
-    locator: Option<&dyn Locator>,
+    page: &(impl Page + ?Sized),
+    locator: Option<&(impl Locator + ?Sized)>,
     x: Option<f64>,
     y: Option<f64>,
     timeout: impl Fn() -> u64,
@@ -383,7 +419,7 @@ pub async fn target_point(
 }
 
 #[rustfmt::skip]
-const SNAPSHOT_SCRIPT: &str = r#"(() => {
+pub(crate) const SNAPSHOT_SCRIPT: &str = r#"(() => {
   return {
     url: location.href,
     title: document.title,
@@ -392,7 +428,7 @@ const SNAPSHOT_SCRIPT: &str = r#"(() => {
   };
 })()"#;
 
-const MASKED_VALUE: &str = "••••••••";
+pub(crate) const MASKED_VALUE: &str = "••••••••";
 
 static DATA_ESCAPE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?i)\\(x[\da-f]{2}|u[\da-f]{4}|.)").ok());
@@ -516,11 +552,11 @@ pub fn without_tree_data_payloads(tree: &str) -> String {
         .join("\n")
 }
 
-const SNAPSHOT_TIMEOUT_MS: u64 = 10_000;
-const FRAME_ANSWER_MS: u64 = 1_000;
+pub(crate) const SNAPSHOT_TIMEOUT_MS: u64 = 10_000;
+pub(crate) const FRAME_ANSWER_MS: u64 = 1_000;
 
 #[rustfmt::skip]
-const DOTTED_SCRIPT: &str = r#"(() => {
+pub(crate) const DOTTED_SCRIPT: &str = r#"(() => {
   const values = [];
   const visit = (root) => {
     for (const element of root.querySelectorAll("*")) {
@@ -531,7 +567,7 @@ const DOTTED_SCRIPT: &str = r#"(() => {
       if (element.type !== "password" && (dots === "none" || dots === "")) continue;
       // Raw as page text shows it, and normalized as the tree does.
       for (const value of field ? [element.value, element.defaultValue] : [element.textContent ?? ""])
-        values.push(value, value.replace(/[\\u200b\\u00ad]/g, "").trim().replace(/\\s+/g, " "));
+        values.push(value, value.replace(/[\u200b\u00ad]/g, "").trim().replace(/\s+/g, " "));
     }
   };
   visit(document);

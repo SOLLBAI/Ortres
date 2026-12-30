@@ -409,8 +409,11 @@ mod project {
 mod project_shells;
 mod preview {
     pub mod desktop_browser_channel;
+    #[path = "devtools_browser/mod.rs"]
+    pub mod devtools_browser;
     #[path = "manager/mod.rs"]
     pub mod manager;
+    pub mod own_server_browser;
     pub mod port_scanner;
     #[path = "preview_browser/mod.rs"]
     pub mod preview_browser;
@@ -969,6 +972,7 @@ async fn close_agents() {
             project::project_clone_host::PROJECT_CLONES.close(),
             review_guides::REVIEW_GUIDES.close(),
             terminal_rpc::TERMINALS.shutdown(),
+            preview::own_server_browser::close(),
             plugins::close(),
             async {
                 if let Some(engines) = engines {
@@ -1156,16 +1160,25 @@ async fn attach_to_node() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `HtmlRender.layer`.
-fn html_render(listen: &sidecar::Listen, without_node: bool) -> html_render::HtmlRender {
-    let state_dir = std::path::PathBuf::from(&listen.state_dir);
-    let browser = preview::preview_browser::make_preview_browser(
+/// `PreviewBrowser.layer`: its installs are shared, so that none is made twice.
+fn preview_browser(listen: &sidecar::Listen) -> preview::preview_browser::PreviewBrowser {
+    let state_dir = std::path::Path::new(&listen.state_dir);
+    preview::preview_browser::make_preview_browser(
         preview::preview_browser::PreviewBrowserOptions {
-            base_dir: state_dir.parent().unwrap_or(&state_dir).to_owned(),
+            base_dir: state_dir.parent().unwrap_or(state_dir).to_owned(),
             release: None,
             wait: None,
         },
-    );
+    )
+}
+
+/// `HtmlRender.layer`.
+fn html_render(
+    listen: &sidecar::Listen,
+    browser: preview::preview_browser::PreviewBrowser,
+    without_node: bool,
+) -> html_render::HtmlRender {
+    let state_dir = std::path::PathBuf::from(&listen.state_dir);
     let base_dir = state_dir.parent().unwrap_or(&state_dir);
     let own_browser = without_node.then(|| {
         let base_dir = base_dir.to_string_lossy().into_owned();
@@ -1402,6 +1415,12 @@ async fn make_state(
             refuses_updates: listen.no_self_update && !listen.managed_policy,
         },
     ));
+    let without_node = vcs.node().answers_here();
+    let browser = preview_browser(listen);
+    if without_node {
+        let state_dir = std::path::Path::new(&listen.state_dir);
+        preview::own_server_browser::start(state_dir, browser.clone()).await;
+    }
     let mcp_host = mcp::tool_handler::McpHost::new(vcs.node(), listen.state_dir.clone());
     let mcp = mcp::http_server::McpEndpoint::new(mcp_host.with_services(
         mcp::tool_handler::McpServices {
@@ -1410,7 +1429,7 @@ async fn make_state(
             source_control: source_control.clone(),
             secrets_dir: Some(listen.secrets_dir.clone().into()),
             pull_requests: pull_requests.clone(),
-            html: Some(Arc::new(html_render(listen, vcs.node().answers_here()))),
+            html: Some(Arc::new(html_render(listen, browser, without_node))),
         },
     ));
     Ok(Arc::new(AppState {

@@ -17,7 +17,7 @@ const ALL_SCOPES: [&str; 2] = ["preview:operate", "orchestration:read"];
 fn client(manager: &PreviewManager, scopes: &[&str]) -> Session {
     let scopes = Arc::new(scopes.iter().map(|scope| (*scope).to_owned()).collect());
     let manager = manager.clone();
-    let router = client_routes_with(Router::new(), &scopes, false, move || Ok(manager.clone()));
+    let router = client_routes_with(Router::new(), &scopes, move || Ok(manager.clone()));
     Session::new(Arc::new(router), Vec::new())
 }
 
@@ -260,24 +260,6 @@ async fn takes_an_id_without_the_spaces_around_it() {
         let listed = succeed(&mut session, "preview.list", list).await;
         assert_eq!(listed["sessions"][0]["tabId"], opened["tabId"], "{id:?}");
     }
-}
-
-#[tokio::test]
-async fn without_node_only_the_servers_own_tabs_are_refused() {
-    let manager = manager::make();
-    let scopes = Arc::new(ALL_SCOPES.map(str::to_owned).to_vec());
-    let held = manager.clone();
-    let router = client_routes_with(Router::new(), &scopes, true, move || Ok(held.clone()));
-    let mut session = Session::new(Arc::new(router), Vec::new());
-    let open = json!({ "threadId": "t", "runtime": "server" });
-    let refused = ask(&mut session, "preview.open", &open).await;
-    assert_eq!(refused["cause"][0]["_tag"], "Die", "{refused}");
-    assert_eq!(refused["cause"][0]["defect"], NEEDS_NODE, "{refused}");
-    let list = json!({ "threadId": "t" });
-    let listed = succeed(&mut session, "preview.list", list).await;
-    assert_eq!(listed["sessions"], json!([]));
-    let of_desktop = json!({ "threadId": "t", "url": "https://example.com/" });
-    succeed(&mut session, "preview.open", of_desktop).await;
 }
 
 #[tokio::test]
