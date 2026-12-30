@@ -190,7 +190,7 @@ fn decode(data: &[u8]) -> String {
             return String::from_utf8_lossy(data).into_owned();
         }
     };
-    let units = data.chunks_exact(2).map(|pair| unit([pair[0], pair[1]]));
+    let units = data.as_chunks().0.iter().map(|pair| unit(*pair));
     let units = units.enumerate();
     let units = units.filter_map(|(at, unit)| (at > 0 || unit != 0xfeff).then_some(unit));
     let mut text: String = char::decode_utf16(units)

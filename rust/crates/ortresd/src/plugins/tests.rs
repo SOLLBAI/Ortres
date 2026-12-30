@@ -384,13 +384,13 @@ async fn follows_no_link_out_of_the_folder_of_a_plugin() {
     }
     let asset = host.asset("dashboard", "linked/secret.txt").await;
     assert_eq!(asset, None);
-    files::link_file(&outside.join("secret.txt"), &folder.join("leak.txt")).unwrap();
+    files::link_file(outside.join("secret.txt"), folder.join("leak.txt")).unwrap();
     assert_eq!(host.asset("dashboard", "leak.txt").await, None);
     // One that stays inside is followed.
-    files::link_file(&folder.join("index.html"), &folder.join("again.html")).unwrap();
+    files::link_file(folder.join("index.html"), folder.join("again.html")).unwrap();
     assert!(host.asset("dashboard", "again.html").await.is_some());
     let made = plugins.join("linked-manifest").join("plugin.json");
-    files::link_file(&outside.join("plugin.json"), &made).unwrap();
+    files::link_file(outside.join("plugin.json"), &made).unwrap();
     assert_eq!(host.list().await.plugins.len(), 1);
 }
 

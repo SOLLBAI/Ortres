@@ -147,8 +147,8 @@ pub fn decode_speech_pcm(pcm: &[u8]) -> Option<Vec<f32>> {
     if pcm.is_empty() || pcm.len() > MAX_SPEECH_BYTES || !pcm.len().is_multiple_of(4) {
         return None;
     }
-    let samples = pcm.chunks_exact(4).map(|bytes| {
-        let sample = f32::from_le_bytes(bytes.try_into().ok()?);
+    let samples = pcm.as_chunks().0.iter().map(|bytes| {
+        let sample = f32::from_le_bytes(*bytes);
         (-1.0..=1.0).contains(&sample).then_some(sample)
     });
     samples.collect()
