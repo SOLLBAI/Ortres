@@ -18,6 +18,7 @@ use ortres_shared::database_migration_log::{
     DATABASE_MIGRATION_PROGRESS_MESSAGE, DATABASE_MIGRATIONS_FINISHED_MESSAGE,
     DATABASE_MIGRATIONS_STARTED_MESSAGE,
 };
+use ortres_shared::startup_progress::parse_startup_progress;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -94,6 +95,8 @@ enum Said {
     /// ortresd alone runs, and this version of it signs nobody in.
     NobodySignsIn,
     Migrating(bool),
+    /// The server is still copying or checking its data before it is ready.
+    Progress(String),
 }
 
 /// ortresd's attach line (rust/crates/ortresd/src/attach.rs).
@@ -678,9 +681,10 @@ impl Keeper {
         let proof = Proof::new(address, &self.start.secrets.readiness)
             .map_err(|error| Ended::start_failed(error.to_string()))?;
         let has_front = servers.front.is_some();
-        let (mut front_ready, mut serving, mut migrating) = (!has_front, false, false);
+        let (mut front_ready, mut serving) = (!has_front, false);
         let mut deadline = Instant::now() + READY_TIMEOUT;
         let mut front_deadline = None;
+        let mut last_progress: Option<String> = None;
         loop {
             match self.listen(STARTING_POLL) {
                 Some(Said::Listening) if !front_ready => {
@@ -694,7 +698,6 @@ impl Keeper {
                 }
                 Some(Said::Serving) => {
                     serving = true;
-                    migrating = false;
                     deadline = Instant::now() + READY_TIMEOUT;
                 }
                 Some(Said::NobodySignsIn) => {
@@ -703,9 +706,17 @@ impl Keeper {
                             .to_owned(),
                     ));
                 }
-                Some(Said::Migrating(now)) => {
-                    migrating = now;
+                Some(Said::Migrating(_)) => {
                     deadline = Instant::now() + READY_TIMEOUT;
+                }
+                Some(Said::Progress(message)) => {
+                    deadline = Instant::now() + READY_TIMEOUT;
+                    if last_progress.as_deref() != Some(message.as_str()) {
+                        tell(&Event::Progress {
+                            message: message.clone(),
+                        });
+                        last_progress = Some(message);
+                    }
                 }
                 _ => {}
             }
@@ -731,7 +742,7 @@ impl Keeper {
             if ready {
                 return Ok(());
             }
-            if !migrating && Instant::now() >= deadline {
+            if Instant::now() >= deadline {
                 return Err(Ended::start_failed("The server did not answer in time"));
             }
         }
@@ -787,6 +798,9 @@ fn server_ended(servers: &mut Servers, was_ready: bool) -> Option<Ended> {
 }
 
 fn understand(line: &str) -> Option<Said> {
+    if let Some(progress) = parse_startup_progress(line) {
+        return Some(Said::Progress(progress.message));
+    }
     if let Some(attached) = line.strip_prefix("ORTRESD_ATTACH ") {
         return serde_json::from_str(attached).ok().map(Said::Attached);
     }
@@ -849,6 +863,18 @@ mod tests {
         assert!(matches!(
             understand("INFO Running database migrations"),
             Some(Said::Migrating(true))
+        ));
+        let progress = ortres_shared::startup_progress::StartupProgress {
+            pid: 7,
+            phase: ortres_shared::startup_progress::STARTUP_PHASE_COPYING.to_owned(),
+            message: ortres_shared::startup_progress::STARTUP_COPYING_MESSAGE.to_owned(),
+            sequence: 1,
+            updated_at: 1,
+        };
+        let line = ortres_shared::startup_progress::startup_progress_line(&progress);
+        assert!(matches!(
+            understand(&line),
+            Some(Said::Progress(message)) if message == ortres_shared::startup_progress::STARTUP_COPYING_MESSAGE
         ));
         assert!(understand("ORTRESD_READY {}").is_none());
         assert!(understand("hello").is_none());

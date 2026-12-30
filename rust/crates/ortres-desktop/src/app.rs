@@ -163,6 +163,8 @@ pub struct App {
     plan: Option<(Plan, TraySender)>,
     /// Why the app's own server does not run.
     local_failure: Option<String>,
+    /// What the app's own server says it is still doing before it is ready.
+    local_progress: Option<String>,
     /// The token of the app's own server.
     session: Option<String>,
     updates: Option<Arc<Updates>>,
@@ -197,6 +199,7 @@ impl App {
             local_server: None,
             plan: None,
             local_failure: None,
+            local_progress: None,
             session: None,
             updates: None,
             repaint: Repaint::default(),
@@ -309,8 +312,17 @@ impl App {
         }
         match self.local_server.as_ref().map(LocalServer::status) {
             None | Some(Status::Starting) => {}
-            Some(Status::Failed(reason)) => self.local_failure = Some(reason),
+            Some(Status::Progress(message)) => {
+                if self.local_progress.as_deref() != Some(message.as_str()) {
+                    self.local_progress = Some(message);
+                }
+            }
+            Some(Status::Failed(reason)) => {
+                self.local_progress = None;
+                self.local_failure = Some(reason);
+            }
             Some(Status::Ready { address, token }) => {
+                self.local_progress = None;
                 self.local_failure = None;
                 self.use_session(address, token);
             }
@@ -486,6 +498,9 @@ impl App {
         }
         if let Some(reason) = &self.local_failure {
             return format!("{}\n{reason}", self.i18n.t("Ortres could not start"));
+        }
+        if let Some(progress) = &self.local_progress {
+            return self.i18n.t(progress);
         }
         match self
             .server

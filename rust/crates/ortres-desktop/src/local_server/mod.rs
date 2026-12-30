@@ -96,6 +96,8 @@ pub struct Plan {
 #[derive(Clone, PartialEq, Eq)]
 pub enum Status {
     Starting,
+    /// The server is still copying or checking its data before it is ready.
+    Progress(String),
     /// It runs and this app has a session there.
     Ready {
         address: String,
@@ -259,6 +261,7 @@ fn follow(events: ChildStdout, secrets: &Secrets, shared: &Shared) {
     for line in BufReader::new(events).lines() {
         let Ok(line) = line else { break };
         match serde_json::from_str(&line) {
+            Ok(Event::Progress { message }) => shared.set(Status::Progress(message)),
             Ok(Event::Ready { address }) => {
                 // A server that came back at its address still knows the session.
                 let known = matches!(&*lock(&shared.status),
