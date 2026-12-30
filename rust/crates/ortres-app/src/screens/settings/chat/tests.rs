@@ -89,7 +89,7 @@ fn snooze_resolution_matches_the_recorded_day() {
     let sunday = resolve_snooze_preset(SnoozePresetSetting::At { day: SnoozePresetDay::Sunday, time_minutes: 9 * 60 }, n).unwrap();
     assert_eq!(sunday.label, "Sunday");
     assert_eq!(sunday.when_label, "Sun 09:00");
-    let next_tuesday = resolve_snooze_preset(SnoozePresetSetting::At { day: SnoozePresetDay::Tuesday, time_minutes: 9 * 60 }, Now { weekday: 2, ..n }).unwrap();
+    let next_tuesday = resolve_snooze_preset(SnoozePresetSetting::At { day: SnoozePresetDay::Tuesday, time_minutes: 9 * 60 }, Now { year: 2024, month: 1, day: 2, weekday: 2, minute_of_day: 10 * 60 }).unwrap();
     assert_eq!(next_tuesday.label, "Next Tuesday");
     assert_eq!(next_tuesday.snoozed_until_key, "2024-01-09T09:00:00");
 }
@@ -241,8 +241,8 @@ fn pages_have_the_web_section_rows_order_and_controls() {
 #[test]
 fn loading_failed_denied_disconnected_empty_and_no_permission_states() {
     let loading = ScreenState::loading(Page::Chat, now());
-    let view = view(&loading, &Theme::dark(), 700.0, 0);
-    assert!(view.loading && !view.denied && !view.empty && view.rows.is_empty());
+    let loading_view = view(&loading, &Theme::dark(), 700.0, 0);
+    assert!(loading_view.loading && !loading_view.denied && !loading_view.empty && loading_view.rows.is_empty());
     let mut failed = ready(Page::Chat);
     failed.load = LoadState::Failed("settings unreadable".into());
     assert_eq!(view(&failed, &Theme::dark(), 700.0, 0).failed.as_deref(), Some("settings unreadable"));

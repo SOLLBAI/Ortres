@@ -479,7 +479,11 @@ impl ScreenState {
     pub fn failed_message(&self) -> Option<&str> { if let LoadState::Failed(message) = &self.load { Some(message) } else { None } }
     pub fn disconnected_message(&self) -> Option<&str> { if let Connection::Disconnected(message) = &self.connection { Some(message) } else { None } }
     pub fn denied_visible(&self) -> bool { matches!(self.connection, Connection::Denied) }
-    pub fn empty_visible(&self) -> bool { self.environment_id.is_none() }
+    pub fn empty_visible(&self) -> bool { self.environment_id.is_none() && !self.loading_visible() }
+    pub fn no_permission_visible(&self) -> bool {
+        self.environment_id.is_some()
+            && matches!(self.connection, Connection::Denied | Connection::Connected { can_manage: false })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -649,7 +653,7 @@ pub fn view(state: &ScreenState, theme: &Theme, viewport_height: f32, scroll_row
             flat += 1;
         }
     }
-    ScreenView { page: state.page, layout, rows, total_rows, loading: state.loading_visible(), failed: state.failed_message().map(str::to_owned), disconnected: state.disconnected_message().map(str::to_owned), denied: state.denied_visible(), empty: state.empty_visible(), no_permission: state.environment_id.is_some() && !state.can_manage() && !matches!(state.connection, Connection::Disconnected(_) | Connection::Denied), toast: state.toast.clone() }
+    ScreenView { page: state.page, layout, rows, total_rows, loading: state.loading_visible(), failed: state.failed_message().map(str::to_owned), disconnected: state.disconnected_message().map(str::to_owned), denied: state.denied_visible(), empty: state.empty_visible(), no_permission: state.no_permission_visible(), toast: state.toast.clone() }
 }
 
 pub fn apply_mutation(state: &ScreenState, mutation: Mutation) -> Option<Mutation> {
