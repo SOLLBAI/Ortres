@@ -278,9 +278,7 @@ pub struct StorageCleanup {
 
 impl Drop for StorageCleanup {
     fn drop(&mut self) {
-        for task in locked(&self.tasks).drain(..) {
-            task.abort();
-        }
+        self.stop();
     }
 }
 
@@ -406,6 +404,13 @@ impl StorageCleanup {
     /// The listener of `subscribeMetadata`.
     pub fn note_terminal_event(&self, event: &Value) {
         self.cleanup.note_terminal_event(event);
+    }
+
+    /// Ends what [`Self::start`] started. A sweep already asked for still runs.
+    pub fn stop(&self) {
+        for task in locked(&self.tasks).drain(..) {
+            task.abort();
+        }
     }
 
     #[cfg(test)]

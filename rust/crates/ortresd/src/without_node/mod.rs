@@ -44,6 +44,7 @@ mod server_answers;
 pub mod server_log;
 mod session_instances;
 pub(crate) mod settings;
+mod shell_environment;
 mod sign_in;
 mod speech_engine;
 mod startup_progress;
@@ -103,14 +104,16 @@ use ortres_store::database_storage::{BoxFuture, ServerRestart};
 use ortres_store::migrations::LATEST_MIGRATION_ID;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
-use tokio::sync::{Notify, watch};
+use tokio::sync::{Notify, oneshot, watch};
 
 use self::acp_registry_catalog::{AgentRuntimes, Catalog};
 use self::keybindings::Keybindings;
 use self::launcher_watch::Launcher;
 use self::options::{DEFAULT_PORT, Given, Options};
 use self::provider_answers::{Providers, Registered};
+use self::provider_services::DesktopShell;
 use self::settings::SettingsService;
+use self::shell_environment::ShellEnvironment;
 use self::tailscale_serve::TailscaleServe;
 use self::thread_credentials::ThreadCredentials;
 use self::thread_texts::ThreadTexts;
@@ -121,11 +124,14 @@ use crate::auth_server_secret_store::{ServerSecretStore, chmod};
 use crate::database_storage_host::{Activation, DATABASE_STORAGE};
 use crate::device_test_host::DeviceTestHost;
 use crate::marketplace::catalog::product_template_instructions::MARKETPLACE_CATALOG;
+use crate::milestones::orchestration_milestones;
 use crate::no_copy_on_write::mark_no_copy_on_write;
+use crate::orchestrator_runtime::card_methods::sweep_secret_requests;
 use crate::orchestrator_runtime::takeover_rpc::Alone;
 use crate::owned_tables::OwnedTables;
 use crate::policy::managed_policy::{self, ManagedPolicy};
 use crate::process::node_child_process_spawner::NodeChildProcessSpawner;
+use crate::provider::project_settings_override_sweep::start_sweep as sweep_project_overrides;
 use crate::provider::provider_instance_registry::Scope;
 use crate::resource_monitor::desktop_host_channel::record_desktop_host_sample_health::DesktopHostChannel;
 use crate::resource_monitor::resource_monitor::bridge::{RESOURCES, own_binary, own_sampler};
@@ -284,7 +290,7 @@ async fn serve_home(
         restart,
     )
     .await?;
-    let (settings, credentials, devices, (desktop, _watches)) = owned;
+    let (settings, credentials, devices, (desktop, shell, _watches)) = owned;
     let resource_monitor = resource_monitor(&options);
     own_agent_environment(resource_monitor.resolve().ok());
     let monitor = RESOURCES.run_alone(own_sampler(resource_monitor), Arc::clone(&desktop) as _);
@@ -294,12 +300,14 @@ async fn serve_home(
         .map_err(anyhow::Error::msg)?;
     crate::plugins::own(&options.base_dir).context("the plugins cannot be served")?;
     let address = serve(&listen, options.static_dir.clone(), &mut prepared).await?;
-    trial_server::confirm(
+    let _pruning = self_update_answers::prune_on_start(&options);
+    let update_outcome = trial_server::confirm(
         &options.base_dir.to_string_lossy(),
         &facts::app_version().unwrap_or_default(),
     )
     .await
     .context("the service launcher did not switch to this version")?;
+    let _sweeping = sweep_project_overrides(&settings, &prepared.tables);
     credentials.open(Path::new(&listen.state_dir), address)?;
     if let Err(error) = desktop.announce_server_ready().await {
         tracing::warn!(cause = %error.message(), "the desktop app was not told that the server is ready");
@@ -328,7 +336,7 @@ async fn serve_home(
         let started = start_providers(
             &options,
             &prepared,
-            settings.clone(),
+            (settings.clone(), (shell, desktop.path_changes())),
             shared,
             agents_of_registry,
             port,
@@ -337,6 +345,13 @@ async fn serve_home(
         let started = started.await.context("the providers did not start")?;
         registered.send_replace(Some(Arc::clone(&started)));
         let started_at = crate::owned_tables::now_millis();
+        // Nothing is swept before the clients are told that the server is ready.
+        let (activate, activated) = oneshot::channel::<()>();
+        let activated = async {
+            if activated.await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        };
         // Before anybody can sign in, and only where somebody can.
         let _following = if crate::auth::owner::opens_alone() {
             let home = threads::Home {
@@ -359,16 +374,27 @@ async fn serve_home(
                 .context("the inference gateway did not start")?;
             let running = threads::start(home, prepared.vcs.node(), &started, alone);
             let following = running.await.context("the threads did not start")?;
+            sweep_secret_requests(Path::new(&listen.secrets_dir));
             let threads = crate::orchestrator_runtime::run::running();
+            let threads = threads.map_err(anyhow::Error::msg)?;
+            let telling_milestones = match prepared.tables.reader().await {
+                Some(sql) => Some(orchestration_milestones::follow(&threads, sql)),
+                None => {
+                    tracing::warn!("orchestration milestone stream failed: no database");
+                    None
+                }
+            };
             let looking = thread_pull_requests::follow(
-                threads.map_err(anyhow::Error::msg)?,
+                threads,
                 Arc::clone(&prepared.vcs),
                 prepared.background.should_run_opportunistic_work(),
             );
-            // Its runs start threads, and nobody asks for a workflow before the sign-in.
-            work_start::start_workflows(&options, &prepared, &settings).await?;
+            // Workflow runs start threads, and nobody asks for one before the sign-in.
+            let cleaning =
+                work_start::start_over_threads(&options, &prepared, &settings, activated.boxed());
+            let cleaning = cleaning.await?;
             maintain_database(&options, &prepared.tables, restart).await?;
-            Some((linked, following, looking))
+            Some((linked, following, looking, telling_milestones, cleaning))
         } else {
             None
         };
@@ -403,7 +429,9 @@ async fn serve_home(
                     work_keep_awake::start(&threads, &settings, &prepared.tables),
                 )
             });
-        work_welcome::tell(&options, &settings, &prepared.lifecycle).await?;
+        work_welcome::tell(&options, &settings, &prepared.lifecycle, update_outcome).await?;
+        // Nobody waits for it where no threads run.
+        let _ = activate.send(());
         if let Some(link) = pairing_link.filter(|_| options.opens_browser) {
             work_welcome::open_browser(&link).await;
         }
@@ -469,7 +497,7 @@ fn resource_monitor(options: &Options) -> ResourceMonitorBinary {
 async fn start_providers(
     options: &Options,
     prepared: &crate::Prepared,
-    settings: SettingsService,
+    (settings, shell): (SettingsService, DesktopShell),
     (mcp_sessions, continuation_requests, credentials): SharedWithThreads,
     (acp_registry, acp_coordinator): AgentsOfRegistry,
     port: u16,
@@ -509,6 +537,7 @@ async fn start_providers(
         },
         environment,
         home: host_process::home_directory(),
+        shell,
     };
     let started = provider_services::start(inputs, agents).await?;
     provider_sign_in::answer_alone(started.auth.clone());
@@ -566,7 +595,7 @@ async fn own_settings(
     SettingsService,
     Arc<ThreadCredentials>,
     Arc<Devices>,
-    (Arc<DesktopHostChannel>, [AbortOnDrop; 3]),
+    (Arc<DesktopHostChannel>, ShellEnvironment, [AbortOnDrop; 3]),
 )> {
     let state_dir = options.base_dir.join("userdata");
     let settings = SettingsService::open(&state_dir, state_dir.join("statev2.sqlite"))?;
@@ -574,7 +603,8 @@ async fn own_settings(
     let (watch, keybindings_watch) = (settings.start().await?, keybindings.start().await?);
     settings::clients::own(&settings);
     let policy = Arc::clone(&prepared.background);
-    let (desktop, following) = desktop::start(options, &settings, policy).await?;
+    let shell = ShellEnvironment::default();
+    let (desktop, following) = desktop::start(options, &settings, policy, &shell).await?;
     let watches = [watch, keybindings_watch, following];
     let told_updates = Arc::clone(&desktop);
     let about_settings = settings::answers::answer_here(settings.clone());
@@ -745,7 +775,7 @@ async fn own_settings(
                 .or_else(|| about_server(tag, payload))
                 .or_else(|| about_updates(tag, payload))
         }));
-    Ok((settings, credentials, devices, (desktop, watches)))
+    Ok((settings, credentials, devices, (desktop, shell, watches)))
 }
 
 /// Opens the public listener, with the web app where `proxy.rs` expects Node. Returns its address.
@@ -1043,6 +1073,7 @@ mod tests {
             tailscale_serve_port: None,
             bootstraps_project: false,
             opens_browser: false,
+            is_headless: false,
             log_level: LevelFilter::WARN,
             is_supervised: false,
             desktop_bootstrap: None,

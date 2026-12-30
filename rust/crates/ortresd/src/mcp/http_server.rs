@@ -32,6 +32,7 @@ use super::messages::{
     PROTOCOL_VERSION, VERSION_HEADER, admit, header, judge, read,
 };
 use super::sessions::{Session, Sessions, Stopped};
+use super::stateless::{self, McpEvents};
 use super::tool_handler::{McpHost, ToolCall, ToolHandler, ToolOutcome};
 use super::tool_listing::{self, AdvertisedTool};
 use super::toolkits::preview::input as preview_input;
@@ -54,7 +55,7 @@ const SESSION_HEADER: &str = "mcp-session-id";
 /// The client's name for the session of a request that Node gets, whose own the client never sees.
 const CLIENT_SESSION_HEADER: &str = "x-ortresd-mcp-session";
 /// Node's `requestTimeout`.
-const BODY_TIMEOUT: Duration = Duration::from_secs(300);
+pub(super) const BODY_TIMEOUT: Duration = Duration::from_secs(300);
 /// The request that opens a session is kept with it. Node opens one that says more.
 const MAX_INITIALIZE_BYTES: usize = 16 * 1024;
 const LIST_CHANGED: &str =
@@ -65,7 +66,7 @@ const MAX_NAMED_ARGUMENTS: usize = 5;
 const MAX_ARGUMENT_NAME_UNITS: usize = 64;
 
 /// The version Node states, which is that of its package.
-static SERVER_VERSION: LazyLock<String> = LazyLock::new(|| {
+pub(super) static SERVER_VERSION: LazyLock<String> = LazyLock::new(|| {
     let package = include_str!("../../../../../apps/server/package.json");
     let package: Value = serde_json::from_str(package).unwrap_or_default();
     let version = package.get("version").and_then(Value::as_str);
@@ -81,9 +82,10 @@ static DEFECT_RESULT: LazyLock<Value> = LazyLock::new(|| {
 pub struct McpEndpoint {
     host: Arc<McpHost>,
     sessions: Sessions,
+    pub(super) events: McpEvents,
 }
 
-enum Said {
+pub(super) enum Said {
     /// As JSON.
     Result(String),
     Error {
@@ -226,21 +228,21 @@ fn unknown_arguments(tool: &AdvertisedTool, arguments: &[String]) -> Option<Stri
     ))
 }
 
-fn set(headers: &mut HeaderMap, name: &'static str, value: &str) {
+pub(super) fn set(headers: &mut HeaderMap, name: &'static str, value: &str) {
     if let Ok(value) = HeaderValue::from_str(value) {
         headers.insert(name, value);
     }
 }
 
 /// Every answer to a linked client says when its link ends.
-fn linked(mut response: Response<Body>, expires_at: Option<i64>) -> Response<Body> {
+pub(super) fn linked(mut response: Response<Body>, expires_at: Option<i64>) -> Response<Body> {
     if let Some(expires) = expires_at.and_then(|at| crate::iso::format(at as f64)) {
         set(response.headers_mut(), LINK_EXPIRES_AT_HEADER, &expires);
     }
     response
 }
 
-fn link_expires_at(scope: &McpInvocationScope) -> Option<i64> {
+pub(super) fn link_expires_at(scope: &McpInvocationScope) -> Option<i64> {
     scope.client.as_ref()?.link_expires_at
 }
 
@@ -317,7 +319,7 @@ async fn refuse_alone(parts: Parts, body: Body) -> Response<Body> {
     response
 }
 
-fn accept_refuses(accept: &str) -> bool {
+pub(super) fn accept_refuses(accept: &str) -> bool {
     let mut json = false;
     let mut events = false;
     for range in accept.split(',') {
@@ -370,6 +372,7 @@ impl McpEndpoint {
         Self {
             host: Arc::new(host),
             sessions: Sessions::default(),
+            events: McpEvents::default(),
         }
     }
 
@@ -419,6 +422,18 @@ impl McpEndpoint {
             let mut response = refuse(StatusCode::METHOD_NOT_ALLOWED, &scope);
             set(response.headers_mut(), "allow", "POST, DELETE");
             return response;
+        }
+        // Before the session, whose header this revision ignores.
+        let mut body = body;
+        if is_alone
+            && parts.method == Method::POST
+            && let Some(scope) = self.scope(caller, &parts).await
+            && stateless::takes(&parts.headers, &scope)
+        {
+            match self.stateless(sign_in, scope, parts, body).await {
+                Ok(response) => return response,
+                Err(of_a_session) => (parts, body) = *of_a_session,
+            }
         }
         let session = header(&parts.headers, SESSION_HEADER).and_then(|id| self.sessions.find(id));
         if session.is_none() && parts.headers.contains_key(SESSION_HEADER) {
@@ -680,7 +695,11 @@ impl McpEndpoint {
         })
     }
 
-    async fn list(&self, scope: &McpInvocationScope, headers: &HeaderMap) -> Option<String> {
+    pub(super) async fn list(
+        &self,
+        scope: &McpInvocationScope,
+        headers: &HeaderMap,
+    ) -> Option<String> {
         let deferring = scope
             .thread
             .as_ref()
@@ -702,7 +721,7 @@ impl McpEndpoint {
         Some(format!(r#"{{"tools":[{}]}}"#, entries.join(",")))
     }
 
-    async fn call(
+    pub(super) async fn call(
         &self,
         scope: &Arc<McpInvocationScope>,
         name: &str,

@@ -1,9 +1,9 @@
 //! The Node of the user's own, for what is JavaScript: two SDKs, the engine for speech and the code
 //! of the workflows. It runs `ortres-js-helper.mjs` (apps/server/src/jsHelper.ts) while a session, a
 //! text or a status check of Cursor or Muse needs it, while a speech model is loaded and while a
-//! workflow's code runs.
+//! workflow's code runs. Where their Node cannot, the desktop app's own runtime does.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
@@ -24,6 +24,10 @@ const MINIMUM: (u32, u32) = (22, 13);
 const MINIMUM_FOR_WORKFLOWS: (u32, u32) = (22, 18);
 /// The program behind a shim too. No spaces or quotes: a shim on Windows runs in a shell.
 const WHICH_NODE: &str = "JSON.stringify([process.version,process.execPath])";
+/// Set by the desktop app: its Electron, which is a Node when `AS_NODE` is set.
+const FALLBACK_NODE: &str = "ORTRES_FALLBACK_NODE_PATH";
+/// Without it Electron opens a window instead.
+const AS_NODE: (&str, &str) = ("ELECTRON_RUN_AS_NODE", "1");
 /// Less than the threads wait for the answer.
 const TIMEOUT_MS: u64 = 8_000;
 
@@ -83,6 +87,29 @@ fn modified(path: &str) -> Option<SystemTime> {
     std::fs::metadata(path).ok()?.modified().ok()
 }
 
+/// What a `node` said when it was asked for its version.
+enum Asked {
+    Missing,
+    Broken,
+    Told { version: String, path: String },
+}
+
+/// `slot` for as long as its file is the same.
+fn kept(slot: &Mutex<Option<FoundNode>>) -> Option<FoundNode> {
+    let found = slot.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    found.filter(|found| modified(&found.path) == Some(found.modified))
+}
+
+fn keep(slot: &Mutex<Option<FoundNode>>, path: &str, version: &str) {
+    if let Some(modified) = modified(path) {
+        *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(FoundNode {
+            path: path.to_owned(),
+            version: version.to_owned(),
+            modified,
+        });
+    }
+}
+
 fn is_new_enough(version: &str, minimum: (u32, u32)) -> bool {
     let mut parts = version.trim_start_matches('v').split('.');
     let mut part = || parts.next().and_then(|part| part.parse().ok());
@@ -104,6 +131,9 @@ pub struct JsHelper {
     environment: Arc<Mutex<HashMap<String, String>>>,
     commands: ProbeCommands,
     found: Mutex<Option<FoundNode>>,
+    /// The runtime of the desktop app that started this server.
+    fallback: Option<String>,
+    fallback_found: Mutex<Option<FoundNode>>,
 }
 
 impl JsHelper {
@@ -111,7 +141,11 @@ impl JsHelper {
     pub fn new(environment: Arc<Mutex<HashMap<String, String>>>, commands: ProbeCommands) -> Self {
         let named = std::env::var_os("ORTRES_JS_HELPER_PATH").filter(|path| !path.is_empty());
         let file = named.map_or_else(installed_helper, PathBuf::from);
-        Self::with_file(file, environment, commands)
+        let fallback = std::env::var(FALLBACK_NODE).ok();
+        Self {
+            fallback: fallback.filter(|path| !path.is_empty()),
+            ..Self::with_file(file, environment, commands)
+        }
     }
 
     fn with_file(
@@ -124,6 +158,8 @@ impl JsHelper {
             environment,
             commands,
             found: Mutex::default(),
+            fallback: None,
+            fallback_found: Mutex::default(),
         }
     }
 
@@ -135,7 +171,14 @@ impl JsHelper {
 
     /// How to start the host of `sdk`, or in words why this computer cannot.
     pub async fn worker(&self, sdk: Sdk) -> Result<SdkWorker, String> {
-        let node = self.node(sdk).await?;
+        let (command, env) = match self.node(sdk).await {
+            Ok(node) => (node, BTreeMap::new()),
+            Err(refusal) => {
+                let own = self.fallback_node(sdk).await.ok_or(refusal)?;
+                let env = BTreeMap::from([(AS_NODE.0.to_owned(), AS_NODE.1.to_owned())]);
+                (own, env)
+            }
+        };
         if !self.file.is_file() {
             return Err(format!(
                 "This installation of Ortres lacks {FILE}, which runs {}. Install Ortres again.",
@@ -143,11 +186,12 @@ impl JsHelper {
             ));
         }
         Ok(SdkWorker {
-            command: node,
+            command,
             args: vec![
                 self.file.to_string_lossy().into_owned(),
                 sdk.argument().to_owned(),
             ],
+            env,
         })
     }
 
@@ -167,6 +211,7 @@ impl JsHelper {
         })
     }
 
+    /// The `node` on PATH, or in words why it will not do.
     async fn node(&self, sdk: Sdk) -> Result<String, String> {
         let label = sdk.label();
         let (major, minor) = sdk.minimum();
@@ -175,31 +220,58 @@ impl JsHelper {
                 "{label} needs Node.js {major}.{minor} or newer, and node on PATH is {version}. Update Node.js, then retry."
             )
         };
-        let found = self
-            .found
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        if let Some(found) = found
-            && modified(&found.path) == Some(found.modified)
-        {
+        if let Some(found) = kept(&self.found) {
             return if is_new_enough(&found.version, sdk.minimum()) {
                 Ok(found.path)
             } else {
                 Err(too_old(&found.version))
             };
         }
-        let environment = self.environment();
+        match self.ask("node", &self.environment()).await {
+            Asked::Missing => Err(format!(
+                "{label} runs in Node.js, and node is not on PATH. Install Node.js {major}.{minor} or newer, then retry."
+            )),
+            Asked::Broken => Err(format!(
+                "{label} runs in Node.js, and the node on PATH does not start. Install Node.js {major}.{minor} or newer, then retry."
+            )),
+            Asked::Told { version, path } => {
+                keep(&self.found, &path, &version);
+                if !is_new_enough(&version, sdk.minimum()) {
+                    return Err(too_old(&version));
+                }
+                Ok(path)
+            }
+        }
+    }
+
+    /// The desktop app's runtime, if there is one and it will do.
+    async fn fallback_node(&self, sdk: Sdk) -> Option<String> {
+        let named = self.fallback.as_deref()?;
+        let found = if let Some(found) = kept(&self.fallback_found) {
+            found.version
+        } else {
+            modified(named)?;
+            let mut environment = self.environment();
+            environment.insert(AS_NODE.0.to_owned(), AS_NODE.1.to_owned());
+            let Asked::Told { version, .. } = self.ask(named, &environment).await else {
+                return None;
+            };
+            // By the name it was given: that is what starts it.
+            keep(&self.fallback_found, named, &version);
+            version
+        };
+        is_new_enough(&found, sdk.minimum()).then(|| named.to_owned())
+    }
+
+    async fn ask(&self, node: &str, environment: &HashMap<String, String>) -> Asked {
         let answer = self
             .commands
-            .run("node", &["-p", WHICH_NODE], &environment, None, TIMEOUT_MS)
+            .run(node, &["-p", WHICH_NODE], environment, None, TIMEOUT_MS)
             .await;
         if let Some(Err(error)) = &answer
             && is_command_missing_error(error)
         {
-            return Err(format!(
-                "{label} runs in Node.js, and node is not on PATH. Install Node.js {major}.{minor} or newer, then retry."
-            ));
+            return Asked::Missing;
         }
         let answer = answer.and_then(Result::ok);
         let told = answer.and_then(|answer| {
@@ -210,22 +282,10 @@ impl JsHelper {
                 .rfind(|line| !line.trim().is_empty())?;
             serde_json::from_str::<(String, String)>(last).ok()
         });
-        let Some((version, path)) = told else {
-            return Err(format!(
-                "{label} runs in Node.js, and the node on PATH does not start. Install Node.js {major}.{minor} or newer, then retry."
-            ));
-        };
-        if let Some(modified) = modified(&path) {
-            *self.found.lock().unwrap_or_else(PoisonError::into_inner) = Some(FoundNode {
-                path: path.clone(),
-                version: version.clone(),
-                modified,
-            });
+        match told {
+            Some((version, path)) => Asked::Told { version, path },
+            None => Asked::Broken,
         }
-        if !is_new_enough(&version, sdk.minimum()) {
-            return Err(too_old(&version));
-        }
-        Ok(path)
     }
 }
 

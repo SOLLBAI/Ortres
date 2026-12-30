@@ -58,6 +58,7 @@ mod mcp {
     pub mod advertised_json_schema;
     pub mod caller;
     pub mod delegated_task_modes;
+    pub mod event_webhooks;
     pub mod http_server;
     pub mod link_origin;
     pub mod linked_call;
@@ -70,6 +71,7 @@ mod mcp {
     pub mod orchestrator_mcp_service;
     pub mod preview_automation_broker;
     pub mod sessions;
+    pub mod stateless;
     pub mod teammate_send;
     pub mod thread_access;
     pub mod thread_metadata_mcp_service;
@@ -658,6 +660,7 @@ mod shutdown;
 mod sidecar;
 mod socket;
 mod socket_e2ee;
+mod startup_access;
 mod stored_thread_search;
 mod speech {
     pub mod cloud_speech;

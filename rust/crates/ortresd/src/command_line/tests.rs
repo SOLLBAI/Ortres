@@ -517,6 +517,7 @@ fn hands_a_server_its_options_without_a_second_word() {
     let desktop = host_with(&[("ORTRES_MODE", "desktop")]);
     assert!(given_by(&["start"], &desktop).is_empty());
     let opens_nothing = [
+        "--headless=true",
         "--auto-bootstrap-project-from-cwd=false",
         "--no-browser=true",
     ];

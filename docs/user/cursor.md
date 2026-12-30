@@ -5,8 +5,8 @@ TypeScript package. It does not use Cursor's ACP transport for V2 execution.
 
 ## Prerequisites
 
-- Node.js 22.13 or newer on the computer that runs the agent. The repository's supported Node version
-  satisfies this requirement.
+- The desktop app brings what Cursor needs to run; a server installed without it needs Node.js
+  22.13 or newer on its `PATH`.
 - Sign in with Cursor in **Settings > Providers > Cursor**, or provide a Cursor API key in
   `CURSOR_API_KEY`.
 - A paid Cursor plan on the account used for browser sign-in or `CURSOR_API_KEY`.

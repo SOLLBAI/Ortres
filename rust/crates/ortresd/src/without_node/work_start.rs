@@ -1,11 +1,13 @@
 //! Starts what Node asks for once it is up: the scheduled tasks with their webhooks, the linked
-//! environments and, over the threads, the workflows. Nobody else has their tables here.
+//! environments and, over the threads, the workflows and the storage cleanup. Nobody else has their
+//! tables here.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, anyhow};
 use futures::FutureExt as _;
+use futures::future::BoxFuture;
 use ortres_protocol::Failure;
 use serde_json::json;
 
@@ -21,6 +23,7 @@ use crate::project::agent_session_routes;
 use crate::scheduled_tasks::host::SCHEDULED_TASKS;
 use crate::scheduled_tasks::scheduled_task_service::ScheduledTaskError;
 use crate::scheduled_tasks::webhook_route::WebhookRoute;
+use crate::storage_cleanup::live as storage_cleanup;
 use crate::workflows::host::{Activation, WORKFLOWS};
 use crate::workflows::workflow_runtime::definitions_override;
 use crate::workflows::workflows::{WorkflowError, WorkflowsService as _};
@@ -58,12 +61,14 @@ pub async fn start(
     started("the linked environments", links)
 }
 
-/// Once the threads run, which its runs start.
-pub async fn start_workflows(
+/// Once the threads run, which workflow runs start and a sweep reads. Nothing is swept before
+/// `activated`, and no sweep is asked for once what this returns is dropped.
+pub async fn start_over_threads(
     options: &Options,
     prepared: &crate::Prepared,
     settings: &SettingsService,
-) -> anyhow::Result<()> {
+    activated: BoxFuture<'static, ()>,
+) -> anyhow::Result<Option<storage_cleanup::Started>> {
     let activation = Activation {
         target: workflows_dir(&options.base_dir),
         enabled: are_workflows_on(settings).await,
@@ -71,7 +76,14 @@ pub async fn start_workflows(
     };
     let node = Arc::clone(prepared.vcs.node());
     let workflows = WORKFLOWS.activate(&prepared.tables, node, activation);
-    started("the workflows", workflows.await)
+    started("the workflows", workflows.await)?;
+
+    let changed = super::told(settings.changes());
+    let cleaning = storage_cleanup::start(&prepared.vcs, &prepared.tables, activated, changed);
+    let cleaning = cleaning.await.inspect_err(|error| {
+        tracing::warn!(%error, "storage cleanup did not start");
+    });
+    Ok(cleaning.ok())
 }
 
 /// The webhooks. It answers from the first request on: with 503 until the tasks can run.

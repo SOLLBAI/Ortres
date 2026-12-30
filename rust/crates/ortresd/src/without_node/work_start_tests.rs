@@ -27,6 +27,7 @@ use super::*;
 use crate::acp_registry_host::tests::test_process_host;
 use crate::acp_registry_management::tests::node_program;
 use crate::node_calls::NodeCallError;
+use crate::orchestrator_runtime::card_methods::sweep_secret_requests;
 use crate::orchestrator_runtime::run::RunningThreads;
 use crate::orchestrator_runtime::takeover_rpc::Alone;
 use crate::project::project_service::ProjectCreateInput;
@@ -35,6 +36,7 @@ use crate::provider::drivers::antigravity_driver::driver_tests::{Fixture, soon};
 use crate::provider::provider_instance_registry::Scope;
 use crate::server_settings_codec::patch::decode_server_patch;
 use crate::server_update_settings::Update;
+use crate::storage_cleanup::{Kind, Report, Trigger};
 use crate::watch_directory_replacements::AbortOnDrop;
 use crate::without_node::session_instances::tests::providers;
 
@@ -125,6 +127,30 @@ async fn set_workflows(settings: &SettingsService, on: bool) {
         instance_mutation: None,
     };
     settings.update(update).await.unwrap();
+}
+
+async fn sweeps_on_its_own_and_on_a_changed_policy(
+    reports: &mut watch::Receiver<Option<Report>>,
+    settings: &SettingsService,
+) {
+    let has_logs = |report: &Report| report.entries.iter().any(|entry| entry.kind == Kind::Logs);
+    println!("waits for the first sweep");
+    let first = soon(reports.wait_for(Option::is_some)).await;
+    let first = first.unwrap().clone().unwrap();
+    assert_eq!(first.trigger, Trigger::Automatic);
+    assert!(!has_logs(&first));
+
+    let patch = json!({ "storageCleanup": { "logsAfterDays": 30 } });
+    let update = Update {
+        patch: decode_server_patch(&patch).unwrap(),
+        instance_mutation: None,
+    };
+    settings.update(update).await.unwrap();
+    println!("waits for the sweep of the changed policy");
+    soon(reports.changed()).await.unwrap();
+    let second = reports.borrow_and_update().clone().unwrap();
+    assert_eq!(second.trigger, Trigger::Automatic);
+    assert!(has_logs(&second));
 }
 
 async fn closes_the_sessions_of_an_instance<Asked>(
@@ -234,6 +260,7 @@ async fn walk(home: &Path) {
         tailscale_serve_port: None,
         bootstraps_project: false,
         opens_browser: false,
+        is_headless: false,
         log_level: tracing::level_filters::LevelFilter::OFF,
         is_supervised: false,
         desktop_bootstrap: None,
@@ -333,9 +360,13 @@ async fn walk(home: &Path) {
         .await
         .unwrap();
     let threads = run::running().unwrap();
-    start_workflows(&options, &prepared, &settings)
-        .await
-        .unwrap();
+    let mut reports = storage_cleanup::reports();
+    let activated = std::future::ready(()).boxed();
+    let cleaning = start_over_threads(&options, &prepared, &settings, activated).await;
+    let _cleaning = cleaning
+        .unwrap()
+        .expect("the storage cleanup did not start");
+    sweeps_on_its_own_and_on_a_changed_policy(&mut reports, &settings).await;
     assert!(!are_on().await);
     let _following = AbortOnDrop(tokio::spawn(follow(settings.clone())));
     set_workflows(&settings, true).await;
@@ -384,9 +415,17 @@ async fn walk(home: &Path) {
     let scratch = folders.ensure_scratch_project().await.unwrap();
     assert_eq!(folder(&scratch.project_id).await.unwrap()["scratch"], true);
 
+    // What an earlier run left goes at the start, not only at the first answer.
+    let expired = "fedcba9876543210fedcba9876543210";
+    let old = json!({ "projectId": "plain", "value": "made-up", "savedAt": 0 });
+    let secrets = ServerSecretStore::open(&listen.secrets_dir).unwrap();
+    let left = format!("secret-request-{expired}");
+    secrets.set(&left, old.to_string().as_bytes()).unwrap();
+    sweep_secret_requests(Path::new(&listen.secrets_dir));
+    assert!(secrets.get(&left).unwrap().is_none());
+
     let id = "0123456789abcdef0123456789abcdef";
     let stored = json!({ "projectId": "plain", "value": "made-up", "savedAt": now_millis() });
-    let secrets = ServerSecretStore::open(&listen.secrets_dir).unwrap();
     let name = format!("secret-request-{id}");
     secrets.set(&name, stored.to_string().as_bytes()).unwrap();
     let consume = |project: &str| {

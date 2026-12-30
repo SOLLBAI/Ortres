@@ -101,6 +101,9 @@ pub struct Options {
     pub log_level: LevelFilter,
     /// The launcher of the background service started it, and starts it again after it ended.
     pub is_supervised: bool,
+    /// `startupPresentation === "headless"`, of `t3 serve` and so of the service: prints how other
+    /// devices reach this server.
+    pub is_headless: bool,
     /// Only from a bootstrap envelope.
     pub desktop_bootstrap: Option<DesktopBootstrap>,
 }
@@ -135,12 +138,15 @@ enum Takes {
 
 /// Not a variable, which every program that the server runs would inherit.
 pub const SUPERVISED: &str = "supervised";
+/// What `t3 serve` adds.
+pub const HEADLESS: &str = "headless";
 
-const FLAGS: [(&str, Takes); 19] = [
+const FLAGS: [(&str, Takes); 20] = [
     ("auto-bootstrap-project-from-cwd", Takes::Boolean),
     ("base-dir", Takes::Text),
     ("bootstrap-fd", Takes::Text),
     ("dev-url", Takes::Text),
+    (HEADLESS, Takes::Boolean),
     ("host", Takes::Text),
     ("lan", Takes::Boolean),
     ("log-level", Takes::Text),
@@ -396,6 +402,9 @@ impl Given {
             boolean,
         )?;
         let no_browser = self.read("no-browser", "ORTRES_NO_BROWSER", boolean)?;
+        let is_supervised = self.flag(SUPERVISED).and_then(boolean) == Some(true);
+        // The launcher of the service runs what `t3 serve` runs.
+        let is_headless = is_supervised || self.flag(HEADLESS).and_then(boolean) == Some(true);
         Ok(Options {
             mode,
             base_dir: folder(base_dir),
@@ -410,7 +419,8 @@ impl Given {
             bootstraps_project: bootstraps_project.unwrap_or(false),
             opens_browser: no_browser == Some(false),
             log_level,
-            is_supervised: self.flag(SUPERVISED).and_then(boolean) == Some(true),
+            is_supervised,
+            is_headless,
             desktop_bootstrap: envelope.bootstrap,
         })
     }

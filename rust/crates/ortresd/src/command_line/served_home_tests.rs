@@ -115,6 +115,7 @@ fn tells_the_server_its_home_once() {
     let expected = [
         "--without-node",
         "--base-dir=/home/user/.ortres",
+        "--headless=true",
         "--auto-bootstrap-project-from-cwd=false",
         "--no-browser=true",
         "--",
