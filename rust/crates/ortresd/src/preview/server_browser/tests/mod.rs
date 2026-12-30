@@ -7,6 +7,7 @@ mod fakes;
 mod file_pickers;
 mod navigation;
 mod profiles;
+mod real_browser;
 mod recording;
 mod tab_budget;
 mod viewers;

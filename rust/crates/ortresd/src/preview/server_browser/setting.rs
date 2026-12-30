@@ -50,6 +50,10 @@ pub(super) struct Screencast {
     max_height: f64,
 }
 
+const PAGE_SWAPPING: &str = "Not attached to an active page";
+const SCREENCAST_START_RETRIES: usize = 40;
+const SCREENCAST_START_RETRY_MS: f64 = 50.0;
+
 impl Screencast {
     fn start(&self, scale: f64) -> BoxFuture<'static, ()> {
         *lock(&self.scale) = scale;
@@ -59,9 +63,11 @@ impl Screencast {
         let (tab, session) = (self.tab.clone(), Arc::clone(&self.session));
         let (scale, quality) = (Arc::clone(&self.scale), self.quality);
         let (max_width, max_height) = (self.max_width, self.max_height);
+        let clock = Arc::clone(&inner.clock);
+        let stopped = move || tab.upgrade().is_none_or(|tab| tab.state().capturing > 0);
         self.params
             .then(&inner, async move {
-                if tab.upgrade().is_none_or(|tab| tab.state().capturing > 0) {
+                if stopped() {
                     return;
                 }
                 let _ = session.send("Page.stopScreencast", json!({})).await;
@@ -77,7 +83,17 @@ impl Screencast {
                     "maxWidth": js_number(js_round(max_width * scale).max(1.0)),
                     "maxHeight": js_number(js_round(max_height * scale).max(1.0)),
                 });
-                let _ = session.send("Page.startScreencast", params).await;
+                // Chrome refuses while a navigation swaps the page, and would then never send a frame.
+                for _ in 0..SCREENCAST_START_RETRIES {
+                    let started = session.send("Page.startScreencast", params.clone()).await;
+                    if !started.is_err_and(|error| error.contains(PAGE_SWAPPING)) {
+                        return;
+                    }
+                    clock.sleep(SCREENCAST_START_RETRY_MS).await;
+                    if stopped() {
+                        return;
+                    }
+                }
             })
             .boxed()
     }

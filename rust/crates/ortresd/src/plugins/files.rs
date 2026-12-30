@@ -207,6 +207,25 @@ fn copy_entry(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// `rename`, which fails instead of replacing what is at `to`.
+pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        use rustix::io::Errno;
+        match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+            // A file system that cannot do it in one step.
+            Err(Errno::INVAL | Errno::NOTSUP | Errno::NOSYS) => {}
+            done => return done.map_err(io::Error::from),
+        }
+    }
+    match fs::symlink_metadata(to) {
+        Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => fs::rename(from, to),
+        Err(error) => Err(error),
+    }
+}
+
 /// `fs.rm` with `recursive` and `force`. Of a link only the link goes.
 pub fn remove(path: &Path) -> io::Result<()> {
     let metadata = match fs::symlink_metadata(path) {
