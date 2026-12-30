@@ -9,6 +9,9 @@ import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 import * as NodeURL from "node:url";
 
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Effect from "effect/Effect";
+
 import { Device, type Pool, poolError, run } from "./mobile-e2e/device.ts";
 import { runJourney, type StepResult } from "./mobile-e2e/journey.ts";
 import { POSES, type Pose } from "./mobile-e2e/poses.ts";
@@ -26,6 +29,7 @@ import {
   stopProcess,
   waitForPort,
 } from "./mobile-showcase.ts";
+import { resolveOrtresd, t3Arguments } from "./lib/ortresd.ts";
 import { SHOWCASE_ENVIRONMENTS } from "./mobile-showcase-environment.ts";
 
 const REPO_ROOT = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "..");
@@ -69,10 +73,12 @@ async function issuePairUrl(
   environment: { readonly baseDir: string; readonly port: number },
   host: string,
 ) {
+  const ortresd = await Effect.runPromise(
+    resolveOrtresd(REPO_ROOT).pipe(Effect.provide(NodeServices.layer)),
+  );
   const { stdout } = await run(
-    NodeProcess.execPath,
-    [
-      "apps/server/src/bin.ts",
+    ortresd,
+    t3Arguments([
       "auth",
       "pairing",
       "create",
@@ -83,7 +89,7 @@ async function issuePairUrl(
       "--ttl",
       "15m",
       "--json",
-    ],
+    ]),
     { cwd: REPO_ROOT },
   );
   const { pairUrl } = JSON.parse(

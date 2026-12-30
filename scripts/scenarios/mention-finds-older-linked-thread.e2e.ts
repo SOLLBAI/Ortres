@@ -57,7 +57,7 @@ test(
   async ({ t3, app, screen }) => {
     const project = await t3.project("primary");
     const current = await t3.thread({ project, title: "Current work", messages: ["first"] });
-    const server = startSecondServer(app.baseUrl ?? "");
+    const server = startSecondServer();
     try {
       const { host, token } = await server.ready;
       await runPromise(linkEnvironments(app.baseUrl ?? "", host));

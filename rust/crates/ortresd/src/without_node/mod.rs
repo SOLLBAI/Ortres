@@ -1028,6 +1028,7 @@ mod tests {
             private_network_only: false,
             port: Some(0),
             static_dir,
+            dev_server: None,
             mtls: None,
             tailscale_serve_port: None,
             bootstraps_project: false,

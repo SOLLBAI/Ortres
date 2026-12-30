@@ -32,7 +32,7 @@ class StagePreviewBundleTests(unittest.TestCase):
         staging.stage_bundle(self.archive, self.destination)
 
     def test_preserves_valid_bundle_layout_and_bytes(self):
-        self.bundle([("server/", b""), ("server/dist/", b""),
+        self.bundle([("web/", b""), ("web/dist/", b""),
                      ("desktop/dist-electron/chunks/helper.cjs", b"chunk")])
         self.stage()
         for name in staging.REQUIRED_FILES:
@@ -43,14 +43,14 @@ class StagePreviewBundleTests(unittest.TestCase):
         for name in [
             "desktop/node_modules/electron-builder/cli.js",
             "desktop/package.json",
-            "server/dist/../../desktop/package.json",
+            "web/dist/../../desktop/package.json",
             "../package.json",
-            "/server/dist/absolute",
-            "server/dist/./alias",
-            "server/dist//alias",
-            "server/dist/back\\slash",
-            "server/dist/file:stream",
-            "server/dist/BIN.MJS",
+            "/web/dist/absolute",
+            "web/dist/./alias",
+            "web/dist//alias",
+            "web/dist/back\\slash",
+            "web/dist/file:stream",
+            "web/dist/INDEX.HTML",
         ]:
             with self.subTest(name=name):
                 self.bundle([(name, b"untrusted")])
@@ -61,7 +61,7 @@ class StagePreviewBundleTests(unittest.TestCase):
     def test_rejects_links_and_special_files(self):
         for mode in [stat.S_IFLNK, stat.S_IFIFO, stat.S_IFCHR]:
             with self.subTest(mode=mode):
-                entry = zipfile.ZipInfo("server/dist/link")
+                entry = zipfile.ZipInfo("web/dist/link")
                 entry.create_system = 3
                 entry.external_attr = (mode | 0o777) << 16
                 self.bundle([(entry, b"../../../desktop/node_modules")])

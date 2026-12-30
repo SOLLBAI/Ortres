@@ -371,6 +371,77 @@ async fn a_server_without_node_signs_its_first_administrator_in() {
     assert_eq!(who(&owner), "ortresd");
 }
 
+const DEV_TOKEN: &str = "reusable-dev-auth-token-that-is-long-enough";
+
+/// The server's sign-in where `mode` runs with `dev_url` and the reusable token.
+async fn alone_with_dev_token(home: &Home, mode: &str, dev_url: Value) -> Arc<AuthRoutes> {
+    let mut server = home.server();
+    server["mode"] = json!(mode);
+    server["devUrl"] = dev_url;
+    server["devAuthToken"] = json!(DEV_TOKEN);
+    server["devAllowedOrigins"] = json!(["https://allowed.example"]);
+    let database = home.folder.path().join("statev2.sqlite");
+    let owner = AuthOwner::new(false, Some(open));
+    let routes = owner.own_alone(&database, home.head, server).await;
+    routes.unwrap().unwrap()
+}
+
+#[tokio::test]
+async fn a_development_server_takes_the_reusable_token_from_its_own_origins() {
+    let home = home();
+    let dev_url = json!("http://127.0.0.1:5173/");
+    let routes = alone_with_dev_token(&home, "web", dev_url).await;
+    let auth = routes.auth();
+    let session = auth.create_browser_session(DEV_TOKEN, json!({}), None);
+    let cookie = session.await.unwrap().cookie_name.unwrap();
+    assert!(
+        auth.create_browser_session("another", json!({}), None)
+            .await
+            .is_err()
+    );
+    for (origin, is_trusted) in [
+        ("http://127.0.0.1:5173", true),
+        ("https://allowed.example", true),
+        ("http://127.0.0.1:5174", false),
+        ("https://other.example", false),
+    ] {
+        let request = json!({
+            "method": "GET",
+            "url": "/",
+            "headers": {
+                "host": "127.0.0.1:3773",
+                "origin": origin,
+                "cookie": format!("{cookie}={DEV_TOKEN}"),
+            },
+        });
+        let answer = auth.authenticate_http_request(&request).await;
+        assert_eq!(answer.is_ok(), is_trusted, "{origin}");
+    }
+}
+
+#[tokio::test]
+async fn no_other_server_takes_the_reusable_token() {
+    for (mode, dev_url) in [
+        ("web", Value::Null),
+        ("desktop", json!("http://127.0.0.1:5173/")),
+    ] {
+        let home = home();
+        let routes = alone_with_dev_token(&home, mode, dev_url).await;
+        let auth = routes.auth();
+        let session = auth.create_browser_session(DEV_TOKEN, json!({}), None);
+        assert!(session.await.is_err(), "{mode}");
+        let bearer = json!({
+            "method": "GET",
+            "url": "/",
+            "headers": { "authorization": format!("Bearer {DEV_TOKEN}") },
+        });
+        assert!(
+            auth.authenticate_http_request(&bearer).await.is_err(),
+            "{mode}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_server_without_node_opens_nothing_without_an_opener() {
     let home = home();

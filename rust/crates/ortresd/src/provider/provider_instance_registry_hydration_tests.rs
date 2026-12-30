@@ -459,7 +459,7 @@ async fn does_not_scan_while_every_saved_path_exists() {
 fn dev_replay(dev_url: Option<&str>) -> DevReplayHost {
     let script = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../apps/server/scripts/dev-replay-agent.ts"
+        "/../../../scripts/dev-replay-agent.ts"
     );
     DevReplayHost {
         dev_url: dev_url.map(str::to_owned),

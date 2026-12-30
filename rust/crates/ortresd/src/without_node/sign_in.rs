@@ -27,7 +27,7 @@ fn version(listen: &Listen) -> &str {
 }
 
 /// What Node says of its server in `internal.auth.begin`. Never log it: it can hold the secrets of
-/// the desktop app.
+/// the desktop app, and the token of a development server.
 fn server(options: &Options, listen: &Listen, port: u16) -> anyhow::Result<Value> {
     let state_dir = Path::new(&listen.state_dir);
     let identity = make_identity(state_dir, &state_dir.join("environment-id"))
@@ -35,6 +35,8 @@ fn server(options: &Options, listen: &Listen, port: u16) -> anyhow::Result<Value
     let hosted = HostedApps::of_server(version(listen));
     let desktop = options.desktop_bootstrap.as_ref();
     let secret = desktop.and_then(|desktop| desktop.secret.as_ref());
+    let dev = options.dev_server.as_ref();
+    let dev_token = dev.and_then(|dev| dev.auth_token.as_ref());
     Ok(json!({
         "environmentId": identity.get_environment_id(),
         "mode": options.mode.name(),
@@ -49,6 +51,9 @@ fn server(options: &Options, listen: &Listen, port: u16) -> anyhow::Result<Value
         "agentApprovalAppUrl": hosted.agent_approval,
         "desktopBootstrapToken": desktop.map(|desktop| desktop.token.value()),
         "desktopBootstrapSecret": secret.map(|secret| secret.value()),
+        "devUrl": dev.map(|dev| &dev.url),
+        "devAuthToken": dev_token.map(|token| token.value()),
+        "devAllowedOrigins": dev.map(|dev| &dev.allowed_origins),
     }))
 }
 
@@ -58,11 +63,11 @@ fn runtime_state(options: &Options, listen: &Listen, port: u16) -> PersistedServ
         config: &RuntimeStateConfig {
             host: options.host.clone(),
             private_network_only: options.private_network_only,
+            dev_url: options.dev_server.as_ref().map(|dev| dev.url.clone()),
             mtls_enabled: Some(options.mtls.is_some()),
             tls_cert_path: files.cert_path,
             tls_key_path: files.key_path,
             tls_ca_path: files.ca_path,
-            ..RuntimeStateConfig::default()
         },
         port,
         server_version: version(listen).to_owned(),
@@ -103,7 +108,11 @@ pub async fn start(
     if options.mode == Mode::Desktop {
         return Ok(SignIn::Open { pairing_link: None });
     }
-    let origin = options.local_origin(port);
+    // Browsers open the dev server, which hands on what this one answers.
+    let origin = match &options.dev_server {
+        Some(dev) => dev.url.clone(),
+        None => options.local_origin(port),
+    };
     let link = routes.auth().issue_startup_pairing_url(&origin).await;
     let link = link.map_err(|error| anyhow!("{error}"))?;
     // The link is a credential, so it goes to stdout only and never to a log.
@@ -127,7 +136,7 @@ mod tests {
 
     use pretty_assertions::assert_eq;
 
-    use super::super::options::DesktopBootstrap;
+    use super::super::options::{DesktopBootstrap, DevServer};
     use super::*;
     use crate::forge::source_control_github::server_git_hub_credentials::Redacted;
     use crate::sidecar::TlsFiles;
@@ -143,6 +152,7 @@ mod tests {
             private_network_only,
             port: Some(3773),
             static_dir: None,
+            dev_server: None,
             mtls: None,
             tailscale_serve_port: None,
             bootstraps_project: false,
@@ -227,6 +237,28 @@ mod tests {
         assert_eq!(said["mode"], "web");
         assert_eq!(said["desktopBootstrapToken"], Value::Null);
         assert_eq!(said["desktopBootstrapSecret"], Value::Null);
+        for name in ["devUrl", "devAuthToken", "devAllowedOrigins"] {
+            assert_eq!(said[name], Value::Null);
+        }
+    }
+
+    #[test]
+    fn hands_what_a_development_server_was_given_on() {
+        let home = tempfile::tempdir().unwrap();
+        let listen = listen(home.path());
+        let mut options = options(None, false);
+        options.dev_server = Some(DevServer {
+            url: "http://127.0.0.1:5173/".to_owned(),
+            auth_token: Some(Redacted::make("sesame".to_owned())),
+            allowed_origins: vec!["https://host.example".to_owned()],
+        });
+        let said = server(&options, &listen, 3774).unwrap();
+        assert_eq!(said["devUrl"], "http://127.0.0.1:5173/");
+        assert_eq!(said["devAuthToken"], "sesame");
+        assert_eq!(said["devAllowedOrigins"], json!(["https://host.example"]));
+        let state = runtime_state(&options, &listen, 3774);
+        assert_eq!(state.dev_url.as_deref(), Some("http://127.0.0.1:5173/"));
+        assert!(!serde_json::to_string(&state).unwrap().contains("sesame"));
     }
 
     #[test]

@@ -20,9 +20,15 @@ import * as Schema from "effect/Schema";
 import { Argument, Command, Flag } from "effect/cli";
 import { ChildProcess } from "effect/process";
 
-import { defaultDevMemoryLimitBytes, enforceDevMemoryLimit } from "./lib/dev-memory-limit.ts";
+import {
+  defaultDevMemoryLimitBytes,
+  type DevRunnerMemoryLimitError,
+  enforceDevMemoryLimit,
+} from "./lib/dev-memory-limit.ts";
 import { type DevShareError, shareDevServer, unshareDevServer } from "./lib/dev-share.ts";
+import { ORTRESD_PATH_VARIABLE, resolveOrtresd, t3Arguments } from "./lib/ortresd.ts";
 import { loadRepoEnv } from "./lib/public-config.ts";
+import { seedReplayProvider } from "./lib/replay-provider.ts";
 
 Object.assign(process.env, loadRepoEnv());
 
@@ -73,29 +79,27 @@ export const DEFAULT_T3_HOME = Effect.map(Effect.service(Path.Path), (path) =>
   path.join(NodeOS.homedir(), ".ortres"),
 );
 
+/**
+ * The `--base-dir` of a dev ortresd, which always opens `<base-dir>/userdata`. Without a home of
+ * its own that is `~/.ortres/dev`, as in DesktopStatePaths.ts, and never the live install.
+ */
+export const resolveServerHome = Effect.fn("dev-runner.resolveServerHome")(function* (
+  env: NodeJS.ProcessEnv,
+) {
+  return env.ORTRES_HOME ?? (yield* Path.Path).join(yield* DEFAULT_T3_HOME, "dev");
+});
+
+// What Vite+ runs. The dev runner itself starts ortresd for `dev` and `dev:server`.
 const MODE_ARGS = {
-  dev: [
-    "run",
-    "--filter=@ortres/contracts",
-    "--filter=@ortres/web",
-    "--filter=ortres",
-    "--parallel",
-    "dev",
-  ],
-  "dev:server": ["run", "--filter=ortres", "dev"],
+  dev: ["run", "--filter=@ortres/contracts", "--filter=@ortres/web", "--parallel", "dev"],
+  "dev:server": undefined,
   "dev:web": ["run", "--filter=@ortres/web", "dev"],
   "dev:desktop": ["run", "--filter=@ortres/desktop", "--filter=@ortres/web", "dev"],
-} as const satisfies Record<string, ReadonlyArray<string>>;
+} as const satisfies Record<string, ReadonlyArray<string> | undefined>;
 
 // `--built`: the web package rebuilds into apps/web/dist and the backend serves
 // it, so no Vite dev server runs.
-const BUILT_DEV_ARGS = [
-  "run",
-  "--filter=@ortres/web",
-  "--filter=ortres",
-  "--parallel",
-  "dev:built",
-] as const;
+const BUILT_DEV_ARGS = ["run", "--filter=@ortres/web", "dev:built"] as const;
 
 type DevMode = keyof typeof MODE_ARGS;
 // Only backend ports honor --host/ORTRES_HOST; web ports stay loopback.
@@ -156,7 +160,7 @@ export class DevRunnerProcessError extends Schema.TaggedError<DevRunnerProcessEr
   {
     operation: Schema.Literals(["spawn", "wait-for-exit"]),
     mode: Schema.Literals(["dev", "dev:server", "dev:web", "dev:desktop"]),
-    executable: Schema.Literal("vp"),
+    executable: Schema.Literals(["vp", "ortresd"]),
     argumentCount: Schema.Number,
     shell: Schema.Boolean,
     cause: Schema.Defect(),
@@ -171,7 +175,7 @@ export class DevRunnerProcessExitError extends Schema.TaggedError<DevRunnerProce
   "DevRunnerProcessExitError",
   {
     mode: Schema.Literals(["dev", "dev:server", "dev:web", "dev:desktop"]),
-    executable: Schema.Literal("vp"),
+    executable: Schema.Literals(["vp", "ortresd"]),
     argumentCount: Schema.Number,
     shell: Schema.Boolean,
     exitCode: Schema.Number,
@@ -332,12 +336,14 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
   };
 
   const path = yield* Path.Path;
-  // The server stores an explicit home's state in userdata, which for ~/.ortres (or the
-  // legacy ~/.t3 on an unmigrated machine) is the live install. Left implicit, dev state
-  // goes to <home>/dev.
+  // The server stores a home's state in userdata, which for ~/.ortres (or the legacy ~/.t3 on an
+  // unmigrated machine) is the live install. Left out here, resolveServerHome picks <home>/dev.
   const homeDirectory = yield* HostProcess.HomeDirectory;
+  const ignoresCase = (yield* HostProcess.Platform) !== "linux";
+  const comparable = (folder: string) =>
+    ignoresCase ? path.resolve(folder).toLowerCase() : path.resolve(folder);
   const isLiveHome = LIVE_HOME_FOLDERS.some(
-    (folder) => path.resolve(resolvedBaseDir) === path.resolve(path.join(homeDirectory, folder)),
+    (folder) => comparable(resolvedBaseDir) === comparable(path.join(homeDirectory, folder)),
   );
   if (configuredBaseDir !== undefined && !isLiveHome) {
     output.ORTRES_HOME = resolvedBaseDir;
@@ -674,7 +680,7 @@ const prepareFirstStart = Effect.fn("dev-runner.prepareFirstStart")(function* (i
             `[dev-runner] seeding ${input.worktreeHome} from ${sourceFile} (read-only). --no-seed or ORTRES_DEV_SEED=0 skips this.`,
           );
           yield* runRepoScript(
-            "apps/server/scripts/migrate-dev-db.ts",
+            "scripts/migrate-dev-db.ts",
             ["--base-dir", input.worktreeHome, "--source", sourceFile],
             input.env,
           );
@@ -769,6 +775,7 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
     return yield* new DevRunnerBuiltNeedsShareError({ mode: input.mode });
   }
 
+  const path = yield* Path.Path;
   const worktreePath = yield* resolveGitWorktreePath(yield* HostProcess.WorkingDirectory);
 
   const { offset, source } = yield* resolveOffset({
@@ -913,6 +920,11 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
     }
   }
 
+  const repoRoot = path.dirname(import.meta.dirname);
+  const ortresd = input.mode === "dev:web" ? undefined : yield* resolveOrtresd(repoRoot);
+  if (ortresd !== undefined) env[ORTRESD_PATH_VARIABLE] = ortresd;
+  const serverHome = yield* resolveServerHome(env);
+
   // After sharing, so the warm step sees the same bundled-dev env as Vite.
   yield* prepareFirstStart({
     mode: input.mode,
@@ -920,60 +932,89 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
     worktreeHome: baseDir === worktreeHome ? worktreeHome : undefined,
     env,
   });
+  if (ortresd !== undefined && input.mode !== "dev:desktop") {
+    yield* seedReplayProvider(serverHome);
+  }
 
-  const args = [...(built ? BUILT_DEV_ARGS : MODE_ARGS[input.mode]), ...input.runArgs];
-  const spawnCommand = yield* resolveSpawnCommand("vp", args, { env });
-  const processContext = {
-    mode: input.mode,
-    executable: "vp" as const,
-    argumentCount: args.length,
-    shell: spawnCommand.shell,
-  } as const;
-  const child = yield* ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-    stdin: "inherit",
-    stdout: "inherit",
-    stderr: "inherit",
-    env,
-    extendEnv: false,
-    shell: spawnCommand.shell,
-    // Its own process group: teardown signals the whole group, because vp
-    // does not pass SIGTERM on to Vite and the server. Windows tears down with
-    // taskkill /T instead, and a detached shell there leaves vp to open a
-    // visible console of its own.
-    detached: (yield* HostProcess.Platform) !== "win32",
-    forceKillAfter: "1500 millis",
-  }).pipe(
-    Effect.mapError(
-      (cause) =>
-        new DevRunnerProcessError({
-          ...processContext,
-          operation: "spawn",
-          cause,
-        }),
-    ),
-  );
+  const isWindows = (yield* HostProcess.Platform) === "win32";
+  const startProcess = Effect.fn("dev-runner.startProcess")(function* (
+    executable: "vp" | "ortresd",
+    spawnCommand: {
+      readonly command: string;
+      readonly args: ReadonlyArray<string>;
+      readonly shell: boolean;
+    },
+    argumentCount: number,
+  ) {
+    const processContext = {
+      mode: input.mode,
+      executable,
+      argumentCount,
+      shell: spawnCommand.shell,
+    } as const;
+    const child = yield* ChildProcess.make(spawnCommand.command, [...spawnCommand.args], {
+      stdin: executable === "vp" ? "inherit" : "ignore",
+      stdout: "inherit",
+      stderr: "inherit",
+      env,
+      extendEnv: false,
+      shell: spawnCommand.shell,
+      // Its own process group: teardown signals the whole group, because vp
+      // does not pass SIGTERM on to Vite. Windows tears down with
+      // taskkill /T instead, and a detached shell there leaves vp to open a
+      // visible console of its own.
+      detached: !isWindows,
+      forceKillAfter: "1500 millis",
+    }).pipe(
+      Effect.mapError(
+        (cause) => new DevRunnerProcessError({ ...processContext, operation: "spawn", cause }),
+      ),
+    );
+    return child.exitCode.pipe(
+      Effect.mapError(
+        (cause) =>
+          new DevRunnerProcessError({ ...processContext, operation: "wait-for-exit", cause }),
+      ),
+      Effect.flatMap((exitCode) =>
+        exitCode === 0
+          ? Effect.void
+          : Effect.fail(new DevRunnerProcessExitError({ ...processContext, exitCode })),
+      ),
+    );
+  });
+
+  const running: Array<
+    Effect.Effect<
+      void,
+      DevRunnerProcessError | DevRunnerProcessExitError | DevRunnerMemoryLimitError
+    >
+  > = [];
+  if (ortresd !== undefined && input.mode !== "dev:desktop") {
+    const args = [
+      ...t3Arguments([]),
+      `--base-dir=${serverHome}`,
+      ...(built ? [`--static-dir=${path.join(repoRoot, "apps/web/dist")}`] : []),
+      ...(input.mode === "dev:server" ? input.runArgs : []),
+    ];
+    // With the web server's URL it prints that one's pairing URL, and takes ORTRES_DEV_AUTH_TOKEN.
+    running.push(
+      yield* startProcess("ortresd", { command: ortresd, args, shell: false }, args.length),
+    );
+  }
+  const viteArgs = built ? BUILT_DEV_ARGS : MODE_ARGS[input.mode];
+  if (viteArgs !== undefined) {
+    const args = [...viteArgs, ...input.runArgs];
+    running.push(
+      yield* startProcess("vp", yield* resolveSpawnCommand("vp", args, { env }), args.length),
+    );
+  }
 
   const memoryLimitBytes =
     input.memoryLimitGb === undefined
       ? defaultDevMemoryLimitBytes()
       : input.memoryLimitGb * 1024 ** 3;
-  const exitCode = yield* child.exitCode.pipe(
-    Effect.mapError(
-      (cause) =>
-        new DevRunnerProcessError({
-          ...processContext,
-          operation: "wait-for-exit",
-          cause,
-        }),
-    ),
-    Effect.raceFirst(enforceDevMemoryLimit(memoryLimitBytes)),
-  );
-  if (exitCode !== 0) {
-    return yield* new DevRunnerProcessExitError({
-      ...processContext,
-      exitCode,
-    });
-  }
+  // Either process ending ends the other with this scope.
+  yield* Effect.raceAllFirst([...running, enforceDevMemoryLimit(memoryLimitBytes)]);
 });
 
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));

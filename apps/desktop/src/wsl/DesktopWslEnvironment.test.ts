@@ -34,7 +34,7 @@ import {
 // runs it, so find one that has the tools it needs: bash directly on Linux, and
 // the WSL distro on a Windows dev box, where Git Bash ships no flock. Anywhere
 // else the executed suite skips and the generated-text assertions stand alone.
-const REQUIRED_SHELL_TOOLS = ["flock", "sha256sum", "tar", "mktemp"] as const;
+const REQUIRED_SHELL_TOOLS = ["flock", "sha256sum", "mktemp"] as const;
 
 const posixShellRunner = (() => {
   const candidates = [
@@ -96,9 +96,10 @@ describe("WSL runtime cache", () => {
   it.each([
     [
       "install",
-      (id: string) => buildWslRuntimeInstallScript("/runtime.tar.gz", id, "b".repeat(64), null),
+      (id: string) =>
+        buildWslRuntimeInstallScript("/ortresd", id, "b".repeat(64), "/home/test/.ortres"),
     ],
-    ["prune", (id: string) => buildWslRuntimePruneScript(id, null)],
+    ["prune", (id: string) => buildWslRuntimePruneScript(id, "/home/test/.ortres")],
   ] as const)("sanitizes cache ids in the %s script", (_, buildScript) => {
     const runtimeId = "1.2.3/x64; touch /tmp/nope";
     const script = buildScript(runtimeId);
@@ -120,25 +121,21 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
       [
         "set -eu",
         "work=$(mktemp -d)",
-        'stage="$work/stage/t3-0.0.0-linux-x64"',
-        'mkdir -p "$stage/node_modules/node-pty/build/Release" "$work/home"',
-        `printf '%s' ${sh(serverEntry)} > "$stage/t3"`,
-        'chmod +x "$stage/t3"',
-        `printf '%s' 'pty-native-payload' > "$stage/node_modules/node-pty/build/Release/pty.node"`,
-        `tar -czf "$work/wsl-runtime.tar.gz" -C "$work/stage" t3-0.0.0-linux-x64`,
+        'mkdir -p "$work/home"',
+        `printf '%s' ${sh(serverEntry)} > "$work/ortresd"`,
         `printf 'work:%s\\n' "$work"`,
-        `printf 'archiveSha:%s\\n' "$(sha256sum "$work/wsl-runtime.tar.gz" | cut -d ' ' -f 1)"`,
+        `printf 'binarySha:%s\\n' "$(sha256sum "$work/ortresd" | cut -d ' ' -f 1)"`,
       ].join("\n"),
     );
     expect(result.status, result.stderr).toBe(0);
 
     const work = readField(result.stdout, "work");
     fixtures.push(work);
-    const archivePath = `${work}/wsl-runtime.tar.gz`;
-    const archiveSha = readField(result.stdout, "archiveSha");
-    const runtimeId = `sha256-${archiveSha}`;
+    const binaryPath = `${work}/ortresd`;
+    const binarySha = readField(result.stdout, "binarySha");
+    const runtimeId = `sha256-${binarySha}`;
     // WSL does not inherit HOME; embed the fixture's override in the script.
-    const installScript = (archive = archivePath, sha = archiveSha, t3Home: string | null = null) =>
+    const installScript = (archive = binaryPath, sha = binarySha, t3Home = `${work}/home/.t3`) =>
       [
         `HOME=${sh(`${work}/home`)}`,
         "export HOME",
@@ -146,14 +143,14 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
       ].join("\n");
     return {
       work,
-      archivePath,
-      archiveSha,
+      binaryPath,
+      binarySha,
       runtimeId,
       runtimeParent: `${work}/home/.t3/wsl-runtime`,
       runtimeRoot: `${work}/home/.t3/wsl-runtime/${runtimeId}`,
       serverEntry: `${work}/home/.t3/wsl-runtime/${runtimeId}/t3`,
       installScript,
-      install: (archive?: string, sha?: string, t3Home?: string | null) =>
+      install: (archive?: string, sha?: string, t3Home?: string) =>
         runShell(installScript(archive, sha, t3Home)),
     };
   };
@@ -233,10 +230,10 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     expect(parseResolvedPath(probe.stdout)).toBe("/fixture/bin:/usr/bin:/bin");
   });
 
-  it("reuses a warm cache without touching the archive", () => {
+  it("reuses a warm cache without touching the binary", () => {
     const fixture = createFixture();
     expect(fixture.install().status).toBe(0);
-    expect(runShell(`set -eu\nrm ${sh(fixture.archivePath)}`).status).toBe(0);
+    expect(runShell(`set -eu\nrm ${sh(fixture.binaryPath)}`).status).toBe(0);
 
     const warm = fixture.install();
 
@@ -295,7 +292,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     const fixture = createFixture();
     expect(fixture.install().status).toBe(0);
     expect(runShell(`set -eu\n: > ${sh(fixture.serverEntry)}`).status).toBe(0);
-    expect(runShell(`set -eu\nrm ${sh(fixture.archivePath)}`).status).toBe(0);
+    expect(runShell(`set -eu\nrm ${sh(fixture.binaryPath)}`).status).toBe(0);
 
     const broken = fixture.install();
 
@@ -303,17 +300,17 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     expect(parseWslRuntimeRoot(broken.stdout)).toBeNull();
   });
 
-  it("extracts once when two installs race for the same cache", () => {
+  it("copies once when two installs race for the same cache", () => {
     const fixture = createFixture();
     const raced = runShell(
       [
         "set -eu",
         `work=${sh(fixture.work)}`,
         'mkdir -p "$work/bin"',
-        "real_tar=$(command -v tar)",
-        `printf '#!/bin/sh\\nprintf x >> "%s/tar-calls"\\nsleep 1\\nexec %s "$@"\\n' "$work" "$real_tar" > "$work/bin/tar"`,
-        'chmod +x "$work/bin/tar"',
-        ': > "$work/tar-calls"',
+        "real_cp=$(command -v cp)",
+        `printf '#!/bin/sh\\nprintf x >> "%s/cp-calls"\\nsleep 1\\nexec %s "$@"\\n' "$work" "$real_cp" > "$work/bin/cp"`,
+        'chmod +x "$work/bin/cp"',
+        ': > "$work/cp-calls"',
         'PATH="$work/bin:$PATH"',
         "export PATH",
         `cat > "$work/install.sh" <<'ORTRES_INSTALL_SCRIPT'`,
@@ -328,7 +325,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
         "if wait $second; then second_status=0; else second_status=$?; fi",
         `printf 'firstStatus:%s\\n' "$first_status"`,
         `printf 'secondStatus:%s\\n' "$second_status"`,
-        `printf 'extractions:%s\\n' "$(wc -c < "$work/tar-calls" | tr -d ' ')"`,
+        `printf 'copies:%s\\n' "$(wc -c < "$work/cp-calls" | tr -d ' ')"`,
         `printf 'firstRoot:%s\\n' "$(sed -n 's/^runtimeRoot://p' "$work/first.out")"`,
         `printf 'secondRoot:%s\\n' "$(sed -n 's/^runtimeRoot://p' "$work/second.out")"`,
       ].join("\n"),
@@ -337,30 +334,18 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     expect(raced.status, raced.stderr).toBe(0);
     expect(readField(raced.stdout, "firstStatus")).toBe("0");
     expect(readField(raced.stdout, "secondStatus")).toBe("0");
-    expect(readField(raced.stdout, "extractions")).toBe("1");
+    expect(readField(raced.stdout, "copies")).toBe("1");
     expect(readField(raced.stdout, "firstRoot")).toBe(fixture.runtimeRoot);
     expect(readField(raced.stdout, "secondRoot")).toBe(fixture.runtimeRoot);
   });
 
-  it("leaves no half-built cache when extraction fails", () => {
-    const fixture = createFixture();
-    const truncated = runShell(
-      [
-        "set -eu",
-        `work=${sh(fixture.work)}`,
-        'size=$(wc -c < "$work/wsl-runtime.tar.gz")',
-        'head -c $((size / 2)) "$work/wsl-runtime.tar.gz" > "$work/truncated.tar.gz"',
-        `printf 'sha:%s\\n' "$(sha256sum "$work/truncated.tar.gz" | cut -d ' ' -f 1)"`,
-      ].join("\n"),
-    );
-    expect(truncated.status, truncated.stderr).toBe(0);
+  it("leaves no half-built cache when the binary does not run", () => {
+    const fixture = createFixture("#!/bin/sh\nexit 42\n");
 
-    const failed = fixture.install(
-      `${fixture.work}/truncated.tar.gz`,
-      readField(truncated.stdout, "sha"),
-    );
+    const failed = fixture.install();
 
     expect(failed.status).not.toBe(0);
+    expect(failed.stderr).toContain("does not run in this distro");
     expect(parseWslRuntimeRoot(failed.stdout)).toBeNull();
     const leftovers = runShell(
       `set -eu\nfind ${sh(fixture.runtimeParent)} -mindepth 1 -maxdepth 1 -type d`,
@@ -368,10 +353,26 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     expect(leftovers.stdout.trim()).toBe("");
   });
 
-  it("refuses an archive whose bytes do not match the digest recorded for it", () => {
+  it("finds the default home, also one from before the rename", () => {
+    const { work } = createFixture();
+    const home = `${work}/home`;
+    const probe = () =>
+      readField(
+        runShell(`export HOME=${sh(home)}\nbash() { return 127; }\n${buildWslRuntimeProbeScript()}`)
+          .stdout,
+        "defaultHome",
+      );
+    expect(probe()).toBe(`${home}/.ortres`);
+    runShell(`mkdir -p ${sh(`${home}/.t3/userdata`)}`);
+    expect(probe()).toBe(`${home}/.t3`);
+    runShell(`mkdir -p ${sh(`${home}/.ortres`)}`);
+    expect(probe()).toBe(`${home}/.ortres`);
+  });
+
+  it("refuses a binary whose bytes do not match the digest recorded for it", () => {
     const fixture = createFixture();
 
-    const refused = fixture.install(fixture.archivePath, "e".repeat(64));
+    const refused = fixture.install(fixture.binaryPath, "e".repeat(64));
 
     expect(refused.status).not.toBe(0);
     expect(refused.stderr).toContain("does not match its recorded SHA-256");
@@ -400,7 +401,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
         `sh ${sh(`${fixture.work}/select.sh`)}`,
         `HOME=${sh(`${fixture.work}/home`)}`,
         "export HOME",
-        buildWslRuntimePruneScript("sha256-current", null),
+        buildWslRuntimePruneScript("sha256-current", `${fixture.work}/home/.t3`),
         `test -d ${sh(fixture.runtimeRoot)}`,
       ].join("\n"),
     );
@@ -473,22 +474,22 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
         Layer.provide(NodeServices.layer),
       );
 
-    it.live("installs the runtime when wslpath cannot translate the archive's Windows path", () => {
+    it.live("installs the runtime when wslpath cannot translate the binary's Windows path", () => {
       const fixture = createFixture();
       return Effect.gen(function* () {
         const wsl = yield* DesktopWslEnvironment;
-        // The archive's Windows path; with no drives mounted, wslpath cannot map it into the distro.
-        const translated = yield* wsl.windowsToWslPath("Ubuntu", fixture.archivePath);
+        // The binary's Windows path; with no drives mounted, wslpath cannot map it into the distro.
+        const translated = yield* wsl.windowsToWslPath("Ubuntu", fixture.binaryPath);
         expect(translated._tag).toBe("None");
 
         const prepared = yield* wsl.prepareRuntime(
           "Ubuntu",
           {
-            windowsPath: fixture.archivePath,
+            windowsPath: fixture.binaryPath,
             runtimeId: fixture.runtimeId,
-            sha256: fixture.archiveSha,
+            sha256: fixture.binarySha,
           },
-          null,
+          `${fixture.work}/home/.t3`,
         );
 
         expect(prepared).toEqual({ ok: true, linuxAppRoot: fixture.runtimeRoot });
@@ -500,10 +501,11 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
   });
 
   it("prunes old and markerless caches without touching retained, active, locked, or unrelated roots", () => {
+    const { work } = createFixture();
     const result = runShell(
       [
         "set -eu",
-        "work=$(mktemp -d)",
+        `work=${sh(work)}`,
         'home="$work/home"',
         'runtime_parent="$home/.t3/wsl-runtime"',
         'mkdir -p "$runtime_parent"',
@@ -522,7 +524,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
         holdInstallLock('"$runtime_parent/.sha256-locked.install.lock"'),
         `HOME="$home"`,
         "export HOME",
-        buildWslRuntimePruneScript("sha256-current", null),
+        buildWslRuntimePruneScript("sha256-current", `${work}/home/.t3`),
         'test -d "$runtime_parent/sha256-current"',
         'test -d "$runtime_parent/sha256-previous"',
         'test -d "$runtime_parent/sha256-active"',

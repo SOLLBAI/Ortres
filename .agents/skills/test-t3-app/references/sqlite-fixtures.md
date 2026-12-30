@@ -10,33 +10,27 @@ The server copies the V1 `state.sqlite` into `statev2.sqlite` only when `statev2
 
 Start the target runtime once before seeding so all migrations have run. Use an isolated base directory. Stop the server before writes to avoid racing application state or an active projection.
 
-## Use the helper
+## Use `sqlite3`
 
 List tables:
 
 ```bash
-node apps/server/scripts/t3-sqlite-state.ts query \
-  --base-dir <base-dir> \
-  --sql "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name"
+sqlite3 -readonly <base-dir>/userdata/statev2.sqlite ".tables"
 ```
 
 Inspect current columns before writing a fixture:
 
 ```bash
-node apps/server/scripts/t3-sqlite-state.ts query \
-  --base-dir <base-dir> \
-  --sql "PRAGMA table_info(orchestration_v2_projection_threads)"
+sqlite3 -readonly <base-dir>/userdata/statev2.sqlite "PRAGMA table_info(orchestration_v2_projection_threads)"
 ```
 
-Apply a SQL fixture from a file:
+Back up the database, then apply a SQL fixture from a file that wraps its statements in `BEGIN;`
+and `COMMIT;`:
 
 ```bash
-node apps/server/scripts/t3-sqlite-state.ts exec \
-  --base-dir <base-dir> \
-  --file /tmp/t3-seed.sql
+sqlite3 <base-dir>/userdata/statev2.sqlite ".backup '<base-dir>/userdata/statev2.before-seed.sqlite'"
+sqlite3 -bail <base-dir>/userdata/statev2.sqlite < /tmp/t3-seed.sql
 ```
-
-Use one statement per invocation for both `query` and `exec`; the helper wraps writes in a transaction and prints the backup path after a successful mutation. Use a single insert with multiple value rows when a fixture needs several records.
 
 ## Seed projection data carefully
 
@@ -46,4 +40,4 @@ Most V2 rows carry a `payload_json` that must decode against the schemas in `pac
 
 Direct projection writes are appropriate for ephemeral visual states, edge-case counts, long titles, long timelines, and similar UI fixtures. They do not create a coherent event history. Leave the event log (`orchestration_events`) unchanged, and do not use direct projection writes to claim backend business behavior works.
 
-Use the app's commands or APIs for behavior tests. Use `node apps/server/src/bin.ts auth ...` for auth state rather than editing `auth_pairing_links` or `auth_sessions`.
+Use the app's commands or APIs for behavior tests. Use `"${ORTRES_ORTRESD_PATH:-rust/target/debug/ortresd}" --without-node auth ...` for auth state rather than editing `auth_pairing_links` or `auth_sessions`.

@@ -10,12 +10,12 @@ import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import * as OrtresdWorkflowBodies from "../ortresd/OrtresdWorkflowBodies.ts";
-import { wireInput } from "../ortresd/wireInput.ts";
-import { noteReference } from "../workflows/runReferences.ts";
-import { AgentTurn, WorkflowAgentError, WorkflowAgents } from "../workflows/WorkflowAgents.ts";
-import { WorkflowForge, WorkflowForgeError } from "../workflows/WorkflowForge.ts";
-import type { ReferenceInput } from "../workflows/WorkflowStore.ts";
+import * as OrtresdWorkflowBodies from "./workflows/OrtresdWorkflowBodies.ts";
+import { wireInput } from "./workflows/wireInput.ts";
+import { noteReference } from "./workflows/runReferences.ts";
+import { AgentTurn, WorkflowAgentError, WorkflowAgents } from "./workflows/WorkflowAgents.ts";
+import { WorkflowForge, WorkflowForgeError } from "./workflows/WorkflowForge.ts";
+import type { ReferenceInput } from "./workflows/WorkflowStore.ts";
 
 type Answer = { readonly value: unknown } | { readonly error: string };
 type FromOrtresd =

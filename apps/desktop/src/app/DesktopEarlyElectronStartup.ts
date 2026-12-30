@@ -9,11 +9,7 @@ import {
   type LinuxPasswordStoreSwitch,
   type LinuxPasswordStorePreference,
 } from "../linuxSecretStorage.ts";
-import {
-  resolveDesktopBaseDir,
-  resolveDesktopStateDir,
-  type JoinPath,
-} from "./DesktopStatePaths.ts";
+import { resolveDesktopBaseDir, type JoinPath } from "./DesktopStatePaths.ts";
 
 interface EarlyDesktopSettingsInput {
   readonly env: NodeJS.ProcessEnv;
@@ -53,20 +49,14 @@ function resolveEarlyDesktopSettingsPath(input: {
   readonly homeDirectory: string;
   readonly joinPath: JoinPath;
 }): string {
-  const t3Home = Option.fromUndefinedOr(input.env.ORTRES_HOME);
   const baseDir = resolveDesktopBaseDir({
     homeDirectory: input.homeDirectory,
     joinPath: input.joinPath,
-    t3Home,
+    t3Home: Option.fromUndefinedOr(input.env.ORTRES_HOME),
     legacyHome: Option.fromUndefinedOr(input.env.ORTRES_LEGACY_HOME),
-  });
-  const stateDir = resolveDesktopStateDir({
-    baseDir,
     isDevelopment: isDevelopmentEnvironment(input.env),
-    joinPath: input.joinPath,
-    t3Home,
   });
-  return input.joinPath(stateDir, "desktop-settings.json");
+  return input.joinPath(baseDir, "userdata", "desktop-settings.json");
 }
 
 export function resolveEarlyLinuxPasswordStorePreference(

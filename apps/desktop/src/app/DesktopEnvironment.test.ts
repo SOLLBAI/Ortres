@@ -38,7 +38,7 @@ const makeEnvironment = (
 ) => DesktopEnvironment.DesktopEnvironment.pipe(Effect.provide(layerEnvironment(overrides, env)));
 
 describe("DesktopEnvironment", () => {
-  it.effect("uses the packaged Windows server sidecar as the backend root", () =>
+  it.effect("serves the web app that is packaged beside ortresd", () =>
     Effect.gen(function* () {
       const environment = yield* makeEnvironment({
         platform: "win32",
@@ -48,15 +48,7 @@ describe("DesktopEnvironment", () => {
       });
 
       assert.equal(environment.appRoot, "/install/resources/app.asar");
-      assert.equal(environment.serverRoot, "/install/resources/server.asar");
-      assert.equal(
-        environment.backendEntryPath,
-        "/install/resources/server.asar/apps/server/dist/bin.mjs",
-      );
-      assert.equal(
-        environment.clientAssetsDir,
-        "/install/resources/server.asar/apps/server/dist/client",
-      );
+      assert.equal(environment.clientAssetsDir, "/install/resources/ortresd/web");
     }),
   );
 
@@ -68,7 +60,9 @@ describe("DesktopEnvironment", () => {
       );
       const production = yield* makeEnvironment();
 
-      assert.equal(development.stateDir, "/Users/alice/.ortres/dev");
+      // The server keeps its state in userdata of the home it is given.
+      assert.equal(development.baseDir, "/Users/alice/.ortres/dev");
+      assert.equal(development.stateDir, "/Users/alice/.ortres/dev/userdata");
       assert.equal(production.stateDir, "/Users/alice/.ortres/userdata");
     }),
   );

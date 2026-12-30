@@ -240,11 +240,7 @@ fn decode_model_manifest(json: &str) -> Result<ModelManifestData, String> {
 
 /// `BUNDLED_MODEL_MANIFEST`. The file is compiled in, so only a bad edit to it can be an error.
 pub static BUNDLED_MODEL_MANIFEST: LazyLock<Result<ModelManifestData, String>> =
-    LazyLock::new(|| {
-        decode_model_manifest(include_str!(
-            "../../../../../apps/server/src/provider/model-manifest.json"
-        ))
-    });
+    LazyLock::new(|| decode_model_manifest(include_str!("model-manifest.json")));
 
 /// `providerCompatibility`: a manifest with no policy for this driver and release falls back to
 /// the bundled one.

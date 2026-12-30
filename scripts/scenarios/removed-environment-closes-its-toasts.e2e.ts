@@ -16,7 +16,7 @@ test(
     });
     const primary = makeState(T3_HOME);
     const second = makeState(SECOND_HOME);
-    const server = startSecondServer(app.baseUrl ?? "");
+    const server = startSecondServer();
     try {
       const { host, token } = await server.ready;
       const project = await second.state.project("remote-demo");
