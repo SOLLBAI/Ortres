@@ -1,6 +1,9 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# The GPUI app resolves in its own workspace: gpui-kit's optional GPUI Web layer pins
+# unicode-properties =0.1.3, which conflicts with egui's ^0.1.5 in the server workspace.
+exclude = ["crates/ortres-app"]
 
 [workspace.dependencies]
 # Time zones for usage day buckets (#1129). The tz database is bundled on every
