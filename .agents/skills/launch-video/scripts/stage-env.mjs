@@ -134,6 +134,9 @@ export async function startEnvironment(
     PATH: process.env.PATH,
     HOME: process.env.HOME,
     TMPDIR: process.env.TMPDIR ?? "/tmp",
+    ...(process.env.ORTRES_ORTRESD_PATH
+      ? { ORTRES_ORTRESD_PATH: process.env.ORTRES_ORTRESD_PATH }
+      : {}),
     ...identityEnv(home),
     ...(NodeFS.existsSync(NodePath.join(home, "claude-script.json"))
       ? {
@@ -212,8 +215,8 @@ export async function startEnvironment(
 /** Runs the server CLI against `home`. */
 export function cli(home, args) {
   return NodeChildProcess.execFileSync(
-    process.execPath,
-    ["apps/server/src/bin.ts", ...args, "--base-dir", home],
+    process.env.ORTRES_ORTRESD_PATH ?? NodePath.join(REPO, "rust/target/debug/ortresd"),
+    ["--without-node", ...args, "--base-dir", home],
     {
       cwd: REPO,
       // The CLI names this environment itself (a link introduces it by label).

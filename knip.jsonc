@@ -10,7 +10,6 @@
   "ignoreIssues": {
     "apps/desktop/src/app/DesktopUninstall.ts": ["exports"],
     "packages/shared/src/socketE2ee.ts": ["exports"],
-    "packages/source-control-github/src/server/GitHubAppSignIn.ts": ["exports"],
     // Ours: `composerLabel` is used in its own file only. That file's browser test fails on main, so the push hook refuses a change to it.
     "apps/web/src/components/agentsWorkspace/ModelPicker.tsx": ["exports"],
     // Ours, and changed by an open pull request: `openTakeover` and `providerAccessBlocked` are used
@@ -50,8 +49,6 @@
         // These fixture scripts are injected into a browser page by path.
         "fixtures/*/*.js",
         "knip-schemas.ts",
-        // fleet-metrics.ts starts the fake agent by path.
-        "perf/*.mjs",
         "linux-after-pack.ts",
         "mobile-behavior/run.ts",
         "mobile-native-client.ts",
@@ -93,7 +90,6 @@
         "src/snapShot/SnapShotAccessibilityWorker.ts!",
         "src/boot.ts!",
         "src/compileCache.ts!",
-        "src/serverCompileCache.ts!",
         "src/main.ts!",
         "src/preload.ts!",
         "src/preview-pick-preload.ts!",
@@ -183,29 +179,9 @@
     },
     "packages/effect-acp": {
       "includeEntryExports": true,
-      // The Rust ACP decode table and its parity cases are written by running these scripts.
-      "entry": [
-        "test/fixtures/*.ts",
-        "scripts/export-rust-acp-decode.ts",
-        "scripts/rust-acp-decode-parity.ts",
-      ],
+      "entry": ["test/fixtures/*.ts"],
       // Generated upstream protocol definitions are retained as a complete set.
       "ignoreIssues": { "src/_generated/**": ["exports", "types"] },
-    },
-    "packages/effect-codex-app-server": {
-      "includeEntryExports": true,
-      "entry": ["test/fixtures/*.ts"],
-      "ignoreIssues": { "src/_generated/**": ["exports", "types"] },
-    },
-    "packages/issue-tracker-linear": {
-      // graphqlgen reads its config; the generated operations export every selection's class.
-      "entry": ["graphql.config.ts"],
-      "ignoreIssues": { "**/*.graphql.ts": ["exports", "types", "namespaceMembers"] },
-    },
-    "packages/source-control-github": {
-      // graphqlgen reads its config; the generated operations export every selection's class.
-      "entry": ["graphql.config.ts", "scripts/measure-pr-preview.ts"],
-      "ignoreIssues": { "**/*.graphql.ts": ["exports", "types", "namespaceMembers"] },
     },
   },
 }
