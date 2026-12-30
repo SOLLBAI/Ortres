@@ -16,31 +16,16 @@ import {
   type DeviceServiceState,
   type DeviceSession,
   type DeviceSummary,
-  EnvironmentId,
   LOCAL_DEVICE_HOST_ID,
   LOCAL_DEVICE_HOST_LABEL,
-  ProviderInstanceId,
-  ThreadId,
 } from "@ortres/contracts";
-import * as HostProcess from "@ortres/shared/HostProcess";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as References from "effect/References";
 import * as Schema from "effect/Schema";
-// oxlint-disable-next-line t3code/no-raw-mcp-registration -- the eval calls the device tools McpHttpServer registered and registers none.
-import { McpSchema, McpServer } from "effect/ai";
 
-import * as ServerConfig from "../../apps/server/src/config.ts";
-import * as DeviceService from "../../apps/server/src/device/DeviceService.ts";
-import * as McpHttpServer from "../../apps/server/src/mcp/McpHttpServer.ts";
-import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
-import { liveThreadsLayer } from "../../apps/server/src/mcp/McpToolAccess.testkit.ts";
-import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
-import * as ProjectService from "../../apps/server/src/project/ProjectService.ts";
-import { ServerSettingsService } from "../../apps/server/src/serverSettings.ts";
 import { shellInvocations } from "./device-grading.ts";
+import { askT3, liveThreadShell } from "./t3-source.ts";
+import { DEVICE_TOOL_NAMES } from "./t3-tools.ts";
 
 export interface DeviceWorld {
   readonly devices: ReadonlyArray<DeviceSummary>;
@@ -114,7 +99,7 @@ export interface DeviceTools {
   ) => ReadonlyArray<string>;
 }
 
-export const isDeviceTool = (name: string) => Object.hasOwn(DeviceToolkit.tools, name);
+export const isDeviceTool = (name: string) => DEVICE_TOOL_NAMES.has(name);
 
 const HELP = NodeFS.readFileSync(
   NodePath.join(import.meta.dirname, "agent-device-help.txt"),
@@ -527,18 +512,11 @@ export const agentDeviceSessionError = (
 };
 
 const decodeDeviceError = Schema.decodeUnknownOption(DeviceError);
+const encodeDeviceError = Schema.encodeSync(Schema.toCodecJson(DeviceError));
 /** A device tool mock that is a T3 device error, such as `{"_tag": "DeviceOperationError", ...}`. */
 export const deviceFailure = (mock: unknown) => Option.getOrUndefined(decodeDeviceError(mock));
 
-const Injected = Context.Reference<DeviceError | undefined>(
-  "@ortres/evals/mcp-tool-use/devices/Injected",
-  { defaultValue: () => undefined },
-);
-const failing = <A, R>(effect: Effect.Effect<A, DeviceError, R>) =>
-  Effect.flatMap(Injected, (failure) => (failure === undefined ? effect : Effect.fail(failure)));
-
 // The hosts' own output, which T3 passes on. Launcher scripts embed these paths, never shown.
-const NODE = "/usr/bin/node";
 const HUB = "http://127.0.0.1:47613";
 const PLATFORM_NAMES = { ios: "iOS Simulators", android: "Android Emulators" } as const;
 /** A complete PNG holding only the header T3 reads; replay has no screens to send. */
@@ -561,7 +539,10 @@ const sha24 = (value: string) =>
 const agentDeviceSession = (threadId: string, hostId: string, deviceId: string) =>
   `t3-${sha24(JSON.stringify([threadId, hostId, deviceId]))}`;
 
-/** ortresd's device service over the world's devices, as far as the device tools use it. */
+/**
+ * The world's devices behind the device service ortresd's tools ask, as far as they use it: its
+ * `internal.devices.*` methods, with the payloads and errors in their encoded form.
+ */
 const makeWorldDevices = Effect.fn("evaluateMcpToolUse.makeWorldDevices")(function* (
   world: DeviceWorld,
   stateDir: string,
@@ -614,6 +595,7 @@ const makeWorldDevices = Effect.fn("evaluateMcpToolUse.makeWorldDevices")(functi
       }),
     );
     return {
+      hubBasePath: "/api/device-hub",
       hosts,
       hostStatus: hostStatuses[LOCAL_DEVICE_HOST_ID]?.status ?? "idle",
       hostStatuses,
@@ -625,13 +607,13 @@ const makeWorldDevices = Effect.fn("evaluateMcpToolUse.makeWorldDevices")(functi
       sessions,
       onboardingCompleted: true,
       agentAccessEnabled,
-      hubBasePath: DeviceService.DEVICE_HUB_ROUTE_PREFIX,
       revision: 0,
     };
   };
 
+  type Place = { readonly hostId?: DeviceHostId | undefined; readonly deviceId: string };
   const locate = Effect.fnUntraced(function* <Match extends { readonly hostId: DeviceHostId }>(
-    { hostId, deviceId }: { readonly hostId?: DeviceHostId | undefined; readonly deviceId: string },
+    { hostId, deviceId }: Place,
     matches: ReadonlyArray<Match>,
   ) {
     const named = (id: DeviceHostId) => ({ id, label: labels.get(id) });
@@ -639,117 +621,150 @@ const makeWorldDevices = Effect.fn("evaluateMcpToolUse.makeWorldDevices")(functi
     const ids = [...new Set(onHost.map((match) => match.hostId))];
     const elsewhere = [...new Set(matches.map((match) => match.hostId))].map(named);
     if (ids.length > 1)
-      return yield* new DeviceService.DeviceHostAmbiguousError({
+      return yield* Effect.fail({
+        _tag: "DeviceHostAmbiguousError",
         deviceId,
         hosts: ids.map(named),
       });
     if (ids.length === 0 && hostId !== undefined && elsewhere.length > 0)
-      return yield* new DeviceService.DeviceOnOtherHostError({
+      return yield* Effect.fail({
+        _tag: "DeviceOnOtherHostError",
         deviceId,
         host: named(hostId),
         hosts: elsewhere,
       });
-    return Option.fromUndefinedOr(onHost.at(-1));
+    return onHost.at(-1) ?? null;
   });
 
   const find = (hostId: DeviceHostId = LOCAL_DEVICE_HOST_ID, deviceId: string) =>
     Effect.suspend(() => {
       const device = world.devices.find(({ id, hostId: on }) => id === deviceId && on === hostId);
       return device === undefined
-        ? Effect.fail(new DeviceNotFoundError({ hostId, deviceId }))
+        ? Effect.fail(encodeDeviceError(new DeviceNotFoundError({ hostId, deviceId })))
         : Effect.succeed(device);
     });
 
-  return Layer.mock(DeviceService.DeviceService)({
-    state: Effect.sync(current),
-    list: failing(
-      Effect.sync(() => {
-        listed = true;
-        return current();
-      }),
-    ),
-    agentReadinessIfSupported: (hostId = LOCAL_DEVICE_HOST_ID) =>
-      Effect.succeed(
-        agentAccessEnabled && started.some((host) => host.id === hostId)
-          ? { hostId, hub: { origin: HUB } }
-          : null,
+  type Named = Place & { readonly threadId: string };
+  const open = Effect.fnUntraced(function* ({ threadId, hostId, deviceId }: Named) {
+    const device = yield* find(hostId, deviceId);
+    booted.set(device, true);
+    const session = {
+      threadId,
+      hostId: device.hostId,
+      deviceId: device.id,
+      platform: device.platform,
+      openedAt: "2026-01-01T00:00:00.000Z",
+    } as DeviceSession;
+    sessions = [
+      ...sessions.filter(
+        (open) =>
+          open.threadId !== threadId ||
+          open.hostId !== session.hostId ||
+          open.deviceId !== session.deviceId,
       ),
-    open: Effect.fnUntraced(function* ({ threadId, hostId, deviceId }) {
-      const device = yield* find(hostId, deviceId);
-      booted.set(device, true);
-      const session = {
-        threadId,
-        hostId: device.hostId,
-        deviceId: device.id,
-        platform: device.platform,
-        openedAt: "2026-01-01T00:00:00.000Z",
-      };
-      sessions = [
-        ...sessions.filter(
-          (open) =>
-            open.threadId !== threadId ||
-            open.hostId !== session.hostId ||
-            open.deviceId !== session.deviceId,
-        ),
-        session,
-      ];
-      return session;
-    }, failing),
-    close: Effect.fnUntraced(function* ({ threadId, hostId, deviceId, shutdown }) {
-      const closing = sessions.filter(
-        (session) =>
-          session.threadId === threadId &&
-          (hostId === undefined || session.hostId === hostId) &&
-          (deviceId === undefined || session.deviceId === deviceId),
-      );
-      sessions = sessions.filter((session) => !closing.includes(session));
-      if (!shutdown) return;
-      for (const session of closing)
-        booted.set(yield* find(session.hostId, session.deviceId), false);
-    }, failing),
-    screenshot: Effect.fnUntraced(function* ({ hostId, deviceId }) {
-      const device = yield* find(hostId, deviceId);
-      return {
-        device: { ...device, booted: booted.get(device) ?? device.booted },
-        png: world.deviceInvalidCapture
-          ? capture(0, 0)
-          : device.platform === "ios"
-            ? capture(1206, 2622)
-            : capture(1080, 2400),
-      };
-    }, failing),
-    locateDevice: (input) =>
-      Effect.suspend(() =>
-        locate(
-          input,
-          current().devices.filter((device) => device.id === input.deviceId),
-        ),
-      ),
-    locateSession: (input) =>
-      Effect.suspend(() =>
-        locate(
-          input,
-          sessions.filter(
-            (session) => session.threadId === input.threadId && session.deviceId === input.deviceId,
-          ),
-        ),
-      ),
-    sessionsForThread: (threadId) =>
-      Effect.sync(() => sessions.filter((session) => session.threadId === threadId)),
-    agentTarget: ({ threadId, hostId, deviceId }) => {
-      const session = agentDeviceSession(threadId, hostId, deviceId);
-      const configPath = `${stateDir}/device/hosts/${sha24(hostId)}.json`;
-      return Effect.succeed({
-        agentDeviceId: deviceId,
-        session,
-        args: ["--config", configPath, "--session", session],
-      });
-    },
-    agentLauncher: ({ threadId, hostId, deviceId }) => {
-      const session = agentDeviceSession(threadId, hostId, deviceId);
-      return Effect.succeedSome(`${stateDir}/device/targets/${session}/agent-device`);
-    },
+      session,
+    ];
+    return session;
   });
+  const close = Effect.fnUntraced(function* ({
+    threadId,
+    hostId,
+    deviceId,
+    shutdown,
+  }: Partial<Named> & { readonly threadId: string; readonly shutdown?: boolean }) {
+    const closing = sessions.filter(
+      (session) =>
+        session.threadId === threadId &&
+        (hostId === undefined || session.hostId === hostId) &&
+        (deviceId === undefined || session.deviceId === deviceId),
+    );
+    sessions = sessions.filter((session) => !closing.includes(session));
+    if (!shutdown) return null;
+    for (const session of closing) booted.set(yield* find(session.hostId, session.deviceId), false);
+    return null;
+  });
+  const screenshot = Effect.fnUntraced(function* ({ hostId, deviceId }: Place) {
+    const device = yield* find(hostId, deviceId);
+    const png = world.deviceInvalidCapture
+      ? capture(0, 0)
+      : device.platform === "ios"
+        ? capture(1206, 2622)
+        : capture(1080, 2400);
+    return {
+      device: { ...device, booted: booted.get(device) ?? device.booted },
+      png: Buffer.from(png).toString("base64url"),
+    };
+  });
+
+  /** `failure` is the error the device service raises in the call it was injected into. */
+  return (failure: DeviceError | undefined) => {
+    const failing = <A, E>(effect: Effect.Effect<A, E>) =>
+      failure === undefined ? effect : Effect.fail(encodeDeviceError(failure));
+    return (method: string, payload: unknown): Effect.Effect<unknown, unknown> => {
+      const input = payload as Named & { readonly input: Named };
+      switch (method) {
+        case "devices.state":
+          return Effect.sync(current);
+        case "devices.list":
+          return failing(
+            Effect.sync(() => {
+              listed = true;
+              return current();
+            }),
+          );
+        case "devices.agentReadinessIfSupported": {
+          const hostId = input.hostId ?? LOCAL_DEVICE_HOST_ID;
+          return Effect.succeed(
+            agentAccessEnabled && started.some((host) => host.id === hostId)
+              ? { hostId, hub: { origin: HUB } }
+              : null,
+          );
+        }
+        case "devices.open":
+          return failing(open(input.input));
+        case "devices.close":
+          return failing(close(input));
+        case "devices.screenshot":
+          return failing(screenshot(input));
+        case "devices.locateDevice":
+          return Effect.suspend(() =>
+            locate(
+              input,
+              current().devices.filter((device) => device.id === input.deviceId),
+            ),
+          );
+        case "devices.locateSession":
+          return Effect.suspend(() =>
+            locate(
+              input,
+              sessions.filter(
+                (session) =>
+                  session.threadId === input.threadId && session.deviceId === input.deviceId,
+              ),
+            ),
+          );
+        case "devices.agentTarget": {
+          const session = agentDeviceSession(input.threadId, input.hostId!, input.deviceId);
+          const configPath = `${stateDir}/device/hosts/${sha24(input.hostId!)}.json`;
+          return Effect.succeed({
+            agentDeviceId: input.deviceId,
+            session,
+            args: ["--config", configPath, "--session", session],
+          });
+        }
+        case "devices.agentLauncher": {
+          const session = agentDeviceSession(input.threadId, input.hostId!, input.deviceId);
+          return Effect.succeed(`${stateDir}/device/targets/${session}/agent-device`);
+        }
+        case "devices.workspaceRoot":
+          return Effect.succeed(null);
+        case "threadShell":
+          return Effect.succeed(liveThreadShell(input.threadId, "codex"));
+        default:
+          return Effect.die(new Error(`A device tool asked for ${method}.`));
+      }
+    };
+  };
 });
 
 /** T3's device tools for one sample. `cwd` names the home that T3's state lives under. */
@@ -773,50 +788,7 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
     const session = agentDeviceSession(threadId, device.hostId, deviceId);
     owners.push({ deviceId, threadId, session });
   }
-  const config = ServerConfig.layerTest(environment.cwd, `${home}/.t3`);
   const devices = yield* makeWorldDevices(world, `${home}/.t3/userdata`);
-  const context = yield* Layer.build(
-    McpHttpServer.layerDeviceToolkit.pipe(
-      Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-      Layer.provideMerge(devices),
-      Layer.provideMerge(
-        Layer.mergeAll(
-          liveThreadsLayer,
-          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
-          ServerSettingsService.layerTest({
-            enableDeviceSupport: true,
-            enableAgentDeviceAccess: world.deviceAgentAccess !== false,
-            deviceOnboardingCompleted: true,
-          }),
-        ),
-      ),
-      Layer.provideMerge(config),
-    ),
-  );
-  type Entry = Parameters<McpServer.McpServer["Service"]["addTool"]>[0];
-  // The registry keeps each tool's handler; its public type lists only definitions.
-  const tools = Context.get(context, McpServer.McpServer).tools as ReadonlyArray<Entry>;
-  // The testkit's live thread runs on the `codex` instance; the caller must match it.
-  const scope: McpInvocationContext.McpThreadInvocationScope = {
-    environmentId: EnvironmentId.make("00000000-0000-4000-8000-0000000000e0"),
-    requestNamespace: "mcp-tool-use-eval",
-    thread: {
-      threadId: ThreadId.make("mcp-tool-use-eval"),
-      providerSessionId: "mcp-tool-use-eval",
-      providerInstanceId: ProviderInstanceId.make("codex"),
-    },
-    client: undefined,
-    // A thread holds `device` when agent device access was on as its session started.
-    capabilities: new Set<McpInvocationContext.McpCapability>(
-      world.deviceAgentAccess === false ? [] : ["device"],
-    ),
-    issuedAt: 0,
-  };
-  const request = McpSchema.McpRequestContext.of({
-    clientId: 0,
-    protocolVersion: "2025-06-18",
-    clientCapabilities: {},
-  });
   const launchers: Array<string> = [];
   const targets: Array<LauncherTarget> = [];
   const call = Effect.fn("evaluateMcpToolUse.deviceCall")(function* (
@@ -824,36 +796,22 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
     input: unknown,
     failure?: DeviceError,
   ) {
-    const entry = tools.find((tool) => tool.tool.name === name);
-    if (entry === undefined) return yield* Effect.die(new Error(`T3 has no device tool ${name}.`));
-    const result = yield* entry.handle(input).pipe(
-      Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
-      Effect.provideService(McpSchema.McpRequestContext, request),
-      Effect.provideService(HostProcess.ExecutablePath, NODE),
-      Effect.provideService(HostProcess.Platform, environment.platform as NodeJS.Platform),
-      Effect.provideService(Injected, failure),
-      // T3 logs each failed screenshot; the result already says so.
-      Effect.provideService(References.MinimumLogLevel, "Error"),
-      // An MCP client shows a protocol error, such as bad parameters, as the tool's error.
-      Effect.catch((error) =>
-        Effect.succeed(
-          new McpSchema.CallToolResult({
-            isError: true,
-            content: [{ type: "text", text: error.message }],
-          }),
-        ),
-      ),
+    const { text, isError, structuredContent } = yield* askT3<{
+      readonly text: string;
+      readonly isError: boolean;
+      readonly structuredContent?: unknown;
+    }>(
+      "mcpTool",
+      {
+        tool: name,
+        input,
+        // A thread holds `device` when agent device access was on as its session started.
+        ...(world.deviceAgentAccess === false ? { capabilities: [] } : {}),
+      },
+      devices(failure),
     );
-    if (!("content" in result)) return yield* Effect.die(new Error(`${name} asked for input.`));
-    const text = result.content
-      .flatMap((part) => (part.type === "text" ? [part.text] : []))
-      .join("\n");
-    // McpServer turns a defect into this text; here a defect is a bug in the eval's world.
-    if (text === "Tool execution failed due to an internal server error.") {
-      return yield* Effect.die(new Error(`${name} hit a defect in T3 or the eval's world.`));
-    }
-    const opened = result.structuredContent;
-    if (name === "device_open" && !result.isError && isOpened(opened)) {
+    const opened = structuredContent;
+    if (name === "device_open" && !isError && isOpened(opened)) {
       const { command, targetArgs = [], session: bound } = opened.agentDevice;
       launchers.push(command);
       // Both refs return the session in the target flags; a bound launcher also names it.
@@ -870,7 +828,7 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
           iosSimulator: device.platform === "ios" && !device.physical,
         });
     }
-    return { text, isError: result.isError === true };
+    return { text, isError };
   });
   const sessions = (history: ReadonlyArray<ShellCall>) =>
     agentDeviceSessions(targets, world.agentDeviceSessions, history, owners);

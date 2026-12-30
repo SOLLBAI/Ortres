@@ -7,13 +7,10 @@ import {
 } from "@ortres/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Random from "effect/Random";
 import * as Schema from "effect/Schema";
-import * as ServerConfig from "../../apps/server/src/config.ts";
-import { makeCodexTextGeneration } from "../../apps/server/src/textGeneration/CodexTextGeneration.ts";
-import { buildTranscriptionPostProcessingPrompt } from "../../apps/server/src/textGeneration/TranscriptionPostProcessing.ts";
+import { openOrtresd } from "../shared/ortresd.ts";
 import { cases } from "./cases.ts";
 
 const { values } = NodeUtil.parseArgs({
@@ -45,12 +42,15 @@ const Results = Schema.fromJsonString(
 const decodeSettings = Schema.decodeEffect(CodexSettings);
 const decodeResults = Schema.decodeEffect(Results);
 const encodeRows = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const decodePrompt = Schema.decodeUnknownEffect(Schema.String);
+const decodeGenerated = Schema.decodeUnknownEffect(Schema.Struct({ transcription: Schema.String }));
 await Effect.runPromise(
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-voice-eval-" });
-    const service = yield* makeCodexTextGeneration(yield* decodeSettings({}));
+    const ortresd = yield* openOrtresd();
+    const settings = yield* decodeSettings({});
     const baseline = values.baseline
       ? yield* fs.readFileString(values.baseline).pipe(Effect.flatMap(decodeResults))
       : [];
@@ -59,24 +59,29 @@ await Effect.runPromise(
     const key = [];
     for (const fixture of fixtures) {
       const start = fixture.before.length;
-      const prompt = buildTranscriptionPostProcessingPrompt(
-        DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
-        fixture.transcript,
-        {
-          text: fixture.before + fixture.selection + fixture.after,
-          selection: { start, end: start + fixture.selection.length },
-        },
-        fixture.cue,
-      );
+      const prompt = yield* ortresd
+        .ask("buildTranscriptionPostProcessingPrompt", {
+          instructions: DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
+          transcript: fixture.transcript,
+          draft: {
+            text: fixture.before + fixture.selection + fixture.after,
+            selection: { start, end: start + fixture.selection.length },
+          },
+          correctionCue: fixture.cue,
+        })
+        .pipe(Effect.flatMap(decodePrompt));
       for (let sample = 1; sample <= samples; sample++) {
         const previous = baseline.find((row) => row.id === fixture.id && row.sample === sample);
         if (values.baseline && !previous)
           throw new Error(`Missing baseline for ${fixture.id} sample ${sample}.`);
-        const { transcription } = yield* service.generateTranscriptionPostProcessing({
-          cwd,
-          prompt,
-          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model },
-        });
+        const { transcription } = yield* ortresd
+          .ask("generateTranscriptionPostProcessing", {
+            settings,
+            cwd,
+            prompt,
+            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model },
+          })
+          .pipe(Effect.flatMap(decodeGenerated));
         results.push({ id: fixture.id, sample, text: transcription });
         const first = !previous || (yield* Random.nextBoolean);
         review.push({
@@ -96,12 +101,5 @@ await Effect.runPromise(
     ] as const) {
       yield* fs.writeFileString(path.join(out, name + ".json"), yield* encodeRows(rows));
     }
-  }).pipe(
-    Effect.provide(
-      ServerConfig.layerTest(process.cwd(), { prefix: "t3-voice-eval-state-" }).pipe(
-        Layer.provideMerge(NodeServices.layer),
-      ),
-    ),
-    Effect.scoped,
-  ),
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

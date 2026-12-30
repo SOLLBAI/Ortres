@@ -1,8 +1,12 @@
-import { assert, it } from "@effect/vitest";
-import { T3_CODE_ORCHESTRATION_INSTRUCTIONS } from "@ortres/provider-core/server/orchestrationInstructions";
+import { afterAll, assert, beforeAll, it } from "@effect/vitest";
 
 import { chatMessages, fromChatCompletion, piParameters, piSystemPrompt } from "./pi.ts";
 import { normalizeToolName } from "./run.ts";
+import { t3Text, testT3 } from "./t3-source.ts";
+
+const t3 = testT3([]);
+beforeAll(t3.open);
+afterAll(t3.close);
 
 it("replays a transcript in Pi's chat shape, with Claude-shaped prior file calls converted", () => {
   const messages = chatMessages([
@@ -89,26 +93,29 @@ it("reads a chat completion as the runner's response", () => {
   );
 });
 
-it("puts this checkout's T3 section into Pi's prompt and grades Pi's tools by their usual names", () => {
-  const system = piSystemPrompt({
-    messages: [
-      {
-        role: "developer",
-        content:
-          "Pi.\n\n<cwd>\n/tmp/x\n</cwd>\n\n<t3_code_orchestration>\nold\n</t3_code_orchestration>",
-      },
-    ],
-    tools: [],
-  });
-  assert.equal(
-    system,
-    `Pi.\n\n<cwd>\n/home/user/app\n</cwd>\n\n<t3_code_orchestration>\n${T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim()}\n</t3_code_orchestration>`,
-  );
-  assert.deepStrictEqual(piParameters({}), { type: "object", properties: {} });
-  assert.deepStrictEqual(
-    ["bash", "read", "edit", "write", "tool_search", "mcp__t3-code__delegate_task"].map(
-      normalizeToolName,
-    ),
-    ["Bash", "Read", "Edit", "Write", "ToolSearch", "delegate_task"],
-  );
-});
+it.skipIf(!t3.available)(
+  "puts this checkout's T3 section into Pi's prompt and grades Pi's tools by their usual names",
+  () => {
+    const system = piSystemPrompt({
+      messages: [
+        {
+          role: "developer",
+          content:
+            "Pi.\n\n<cwd>\n/tmp/x\n</cwd>\n\n<t3_code_orchestration>\nold\n</t3_code_orchestration>",
+        },
+      ],
+      tools: [],
+    });
+    assert.equal(
+      system,
+      `Pi.\n\n<cwd>\n/home/user/app\n</cwd>\n\n<t3_code_orchestration>\n${t3Text().orchestrationInstructions.trim()}\n</t3_code_orchestration>`,
+    );
+    assert.deepStrictEqual(piParameters({}), { type: "object", properties: {} });
+    assert.deepStrictEqual(
+      ["bash", "read", "edit", "write", "tool_search", "mcp__t3-code__delegate_task"].map(
+        normalizeToolName,
+      ),
+      ["Bash", "Read", "Edit", "Write", "ToolSearch", "delegate_task"],
+    );
+  },
+);

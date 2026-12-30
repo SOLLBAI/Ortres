@@ -134,9 +134,9 @@ fn failure_message(error: &AttemptError) -> String {
 
 /// The message and attachments that a title is written from.
 #[derive(Default)]
-struct TitleContext {
-    message: String,
-    attachments: Vec<Value>,
+pub struct TitleContext {
+    pub message: String,
+    pub attachments: Vec<Value>,
 }
 
 fn attachments_of(message: &Value) -> &[Value] {
@@ -144,7 +144,7 @@ fn attachments_of(message: &Value) -> &[Value] {
 }
 
 /// `formatThreadTitleContext` over stored messages.
-fn title_context(messages: &[&Value]) -> TitleContext {
+pub fn title_context(messages: &[&Value]) -> TitleContext {
     let text = |value: &Value, key: &str| value[key].as_str().unwrap_or_default().to_owned();
     let formatted: Vec<_> = messages
         .iter()

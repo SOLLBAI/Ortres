@@ -2,12 +2,18 @@
 
 Checks that a model can write a working workflow definitions file from the
 [`ortres-workflows` skill](../../.agents/skills/ortres-workflows/SKILL.md) alone. Run it when the skill, the author
-API, or the way the server loads a definitions file changes.
+API, or the way the server loads or runs a definitions file changes.
 
 The model gets the skill's body and one task, and replies with a file. The grader loads that file
-with the server's loader, registers it in the real engine on a throwaway database, and drives it
-with a stand-in for agents: it starts runs, delivers webhooks, answers questions, restarts the
-engine, and checks how each run ends. Nothing is judged by reading the code.
+with the server's loader and runs its code with the helper an ortresd starts for it
+(`apps/server/src/jsHelper`). What ortresd does around that helper (runs, waits, signals, hooks) is
+played in memory by `ortresd.ts`, and stand-ins answer for agents: the grader starts runs, delivers
+webhooks, answers questions, restarts, and checks how each run ends. Nothing is judged by reading
+the code.
+
+A change to the engine in `rust/crates/ortresd/src/workflows` does not reach the grader by itself:
+`ortresd.ts` names the Rust each of its rules follows. It does not play `signalAll`, cancelling,
+listing runs, schedules or the forge; a file that needs one of them has its run paused with the reason.
 
 ## Run
 

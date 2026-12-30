@@ -32,7 +32,7 @@ fn slice(text: &[u16], from: usize, to: usize) -> String {
 
 /// `buildTranscriptionPostProcessingPrompt`: the instructions, the transcript, and the draft
 /// around the place where it goes.
-fn prompt(instructions: &str, transcript: &str, draft: &Draft, correction_cue: &str) -> String {
+pub fn prompt(instructions: &str, transcript: &str, draft: &Draft, correction_cue: &str) -> String {
     let cue = js_trim(correction_cue);
     let cue_instructions = if cue.is_empty() {
         String::new()

@@ -51,6 +51,16 @@ pub(super) fn claude_mcp_elicitation_acceptance(request: &Value) -> Option<Value
         .then(|| json!({ "action": "accept", "content": content }))
 }
 
+/// What the `SubagentStart` hook answers.
+pub fn subagent_start_output() -> Value {
+    json!({
+        "hookSpecificOutput": {
+            "hookEventName": "SubagentStart",
+            "additionalContext": t3_code_device_tool_instructions_with_tool_search(),
+        },
+    })
+}
+
 impl SessionInner {
     /// Answers a callback, or leaves it to the card it opened.
     pub(super) async fn answer_callback(
@@ -114,12 +124,7 @@ impl SessionInner {
 
     async fn run_hook(&self, live: &LiveQuery, request: &Value) -> Result<Value, String> {
         match request["input"]["hook_event_name"].as_str() {
-            Some("SubagentStart") => Ok(json!({
-                "hookSpecificOutput": {
-                    "hookEventName": "SubagentStart",
-                    "additionalContext": t3_code_device_tool_instructions_with_tool_search(),
-                },
-            })),
+            Some("SubagentStart") => Ok(subagent_start_output()),
             // Claude Code defers its goal check only for its own background tasks, so a goal
             // re-prompts in a loop while our work that will wake this thread is still running.
             Some("Stop") => {

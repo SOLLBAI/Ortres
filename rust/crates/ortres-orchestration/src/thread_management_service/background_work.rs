@@ -6,6 +6,7 @@ use std::time::Duration;
 use ortres_provider::provider_core::server_provider_adapter::{
     ProviderAdapterV2AwaitBackgroundTasksInput, ProviderAdapterV2StopTaskInput,
 };
+use ortres_store::thread_records::records::ThreadRecords;
 use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
 use serde_json::Value;
 
@@ -170,11 +171,8 @@ impl<O: ThreadManagementOrchestrator> ThreadManagement<O> {
             )
             .await
             .map_err(|cause| error(BackgroundWaitReason::Unavailable, Some(cause.into())))?;
-        let active = text(&records.thread, "activeProviderThreadId");
-        let provider_thread = find(&records.provider_threads, active)
-            .filter(|thread| text(thread, "appThreadId") == Some(input.thread_id.as_str()))
-            .filter(|_| records.thread["deletedAt"].is_null());
-        let Some((provider_thread, provider_session_id)) = provider_thread.and_then(with_session)
+        let Some((provider_thread, provider_session_id)) =
+            awaiting_provider_thread(&records, &input.thread_id)
         else {
             return Err(unavailable());
         };
@@ -197,14 +195,38 @@ impl<O: ThreadManagementOrchestrator> ThreadManagement<O> {
             None => return Err(failed(PROVIDER_ANSWER_TIMEOUT.into())),
             Some(marked) => marked.map_err(|cause| failed(cause.into()))?.matched,
         };
-        if input.awaited && matched.is_empty() {
-            return Err(error(BackgroundWaitReason::Unmatched, None));
-        }
-        let found: HashSet<&String> = matched.iter().collect();
-        let missed = input.task_ids.iter().filter(|id| !found.contains(id));
-        let unmatched = missed.cloned().collect();
-        Ok(AwaitedBackgroundTasks { matched, unmatched })
+        awaited_background_tasks(input, matched)
     }
+}
+
+/// The active provider thread of a live thread, with its session: who is asked to mark tasks.
+pub fn awaiting_provider_thread<'a>(
+    records: &'a ThreadRecords,
+    thread_id: &str,
+) -> Option<(&'a Value, &'a str)> {
+    let active = text(&records.thread, "activeProviderThreadId");
+    find(&records.provider_threads, active)
+        .filter(|thread| text(thread, "appThreadId") == Some(thread_id))
+        .filter(|_| records.thread["deletedAt"].is_null())
+        .and_then(with_session)
+}
+
+/// What `awaitBackgroundTasks` answers for the tasks the provider `matched`.
+pub fn awaited_background_tasks(
+    input: &AwaitBackgroundTasksInput,
+    matched: Vec<String>,
+) -> Result<AwaitedBackgroundTasks, ThreadManagementBackgroundWaitError> {
+    if input.awaited && matched.is_empty() {
+        return Err(ThreadManagementBackgroundWaitError {
+            thread_id: input.thread_id.clone(),
+            reason: BackgroundWaitReason::Unmatched,
+            cause: None,
+        });
+    }
+    let found: HashSet<&String> = matched.iter().collect();
+    let missed = input.task_ids.iter().filter(|id| !found.contains(id));
+    let unmatched = missed.cloned().collect();
+    Ok(AwaitedBackgroundTasks { matched, unmatched })
 }
 
 /// A provider thread with the id of its session, when it has one.

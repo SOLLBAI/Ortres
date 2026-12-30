@@ -46,7 +46,7 @@ use crate::source_control::thread_pull_requests::{
     ThreadPullRequestKeySource, ThreadPullRequests, visible_thread_pull_requests,
 };
 
-const CHILD_PULL_REQUEST_REPORT_NEXT: &str =
+pub const CHILD_PULL_REQUEST_REPORT_NEXT: &str =
     "End your reply with: PR <full URL>, head <SHA>, checks and reviews <state>.";
 const CHECKS_ALREADY_PASSED_WATCH_NEXT: &str = "Checks already pass on this head, so no wake will come for them. Act on that now; the watch still wakes you on later changes.";
 const THREAD_REQUIRED: &str =

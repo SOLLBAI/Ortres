@@ -1,4 +1,4 @@
-//! Feature flags, ported from `packages/shared/src/FeatureFlags.ts`.
+//! Feature flags.
 
 use std::collections::HashMap;
 
