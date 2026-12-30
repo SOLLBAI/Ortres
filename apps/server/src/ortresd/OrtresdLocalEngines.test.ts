@@ -127,8 +127,11 @@ it.effect("runs no engine in a server ortresd did not start, and says why", () =
       "Local engines need Ortres's Rust server, which is not running here.",
     );
   }).pipe(
-    Effect.provide(OrtresdLocalEngines.layerManager),
-    Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
+    Effect.provide(
+      OrtresdLocalEngines.layerManager.pipe(
+        Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
+      ),
+    ),
   ),
 );
 

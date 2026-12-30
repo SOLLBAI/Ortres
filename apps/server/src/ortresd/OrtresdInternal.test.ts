@@ -147,8 +147,11 @@ it.live("uses ortresd for cleanup and removes files locally when it defers or fa
     yield* cleanup.cleanupAttachments([failingAttachment]);
     assert.isFalse(yield* fs.exists(failingFile));
   }).pipe(
-    Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "ortres-native-cleanup-" })),
-    Effect.provide(NodeServices.layer),
+    Effect.provide(
+      ServerConfig.layerTest(process.cwd(), { prefix: "ortres-native-cleanup-" }).pipe(
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    ),
     Effect.scoped,
   ),
 );

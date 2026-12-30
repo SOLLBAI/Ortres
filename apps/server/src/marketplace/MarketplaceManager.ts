@@ -14,7 +14,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { isDeepStrictEqual } from "node:util";
+import * as NodeUtil from "node:util";
 import {
   AGENT_PROFILE_DESCRIPTION_MAX_LENGTH,
   AGENT_PROFILE_INSTRUCTIONS_MAX_LENGTH,
@@ -294,17 +294,21 @@ function makeSnapshot(
   };
 }
 
+const encodeItems = Schema.encodeOption(Schema.Array(MarketplaceItem));
+
 /**
  * What ortresd needs to answer `marketplace.list` itself: the library it reads, and the catalog
  * as the RPC encodes it, or null when encoding would change a value so ortresd always defers.
  */
 export function sidecarMarketplace(options: ManagerOptions) {
   const items = MARKETPLACE_CATALOG.map((item) => ({ ...item, installation: null }));
-  const encoded = Schema.encodeOption(Schema.Array(MarketplaceItem))(items);
+  const encoded = encodeItems(items);
   return {
     libraryDir: libraryDirectoryOf(options),
     catalog:
-      Option.isSome(encoded) && isDeepStrictEqual(encoded.value, items) ? encoded.value : null,
+      Option.isSome(encoded) && NodeUtil.isDeepStrictEqual(encoded.value, items)
+        ? encoded.value
+        : null,
   };
 }
 
@@ -1170,11 +1174,13 @@ const make = (options: ManagerOptions = {}) =>
             });
           }
           const token = credentials.token;
-          const checked = yield* runIntegrationTest(item, token);
-          yield* saveSecret(item.id, credentials);
-          health = "connected";
-          healthMessage = checked.message;
-          accountLabel = checked.accountLabel;
+          if (token !== undefined) {
+            const checked = yield* runIntegrationTest(item, token);
+            yield* saveSecret(item.id, credentials);
+            health = "connected";
+            healthMessage = checked.message;
+            accountLabel = checked.accountLabel;
+          }
         }
 
         if (item.category === "mcp") {

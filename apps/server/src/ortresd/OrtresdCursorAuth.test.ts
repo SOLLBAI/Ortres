@@ -107,8 +107,13 @@ const setup = Effect.fnUntraced(function* (options: Setup = {}) {
       },
     })
     .pipe(
-      Effect.provide(SecureRandom.layerWebCrypto),
-      Effect.provide(Layer.mock(ServerSecretStore.ServerSecretStore, { directory: "/secrets" })),
+      Effect.provide(
+        SecureRandom.layerWebCrypto.pipe(
+          Layer.provideMerge(
+            Layer.mock(ServerSecretStore.ServerSecretStore, { directory: "/secrets" }),
+          ),
+        ),
+      ),
     );
   return {
     auth,

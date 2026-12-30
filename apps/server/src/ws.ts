@@ -2226,6 +2226,13 @@ export const layerWsRpc = (
                         message: cause.message,
                         cause,
                       }),
+                    AgentProfileError: (cause) =>
+                      new OrchestrationV2ThreadLaunchError({
+                        commandId: input.commandId,
+                        projectId: input.projectId,
+                        message: cause.message,
+                        cause,
+                      }),
                     AgentProfileNotLaunchableError: (cause) =>
                       new OrchestrationV2ThreadLaunchError({
                         commandId: input.commandId,
