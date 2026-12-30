@@ -11,6 +11,7 @@ use ortres_orchestration::provider_adapter_registry;
 use ortres_orchestration::provider_session_manager::RuntimeClock;
 use ortres_orchestration::runtime_layer::{OrchestrationRuntime, RuntimeStores, layer};
 use ortres_orchestration::sql_client::SqlClient;
+use ortres_provider::provider_acp_registry::server_driver::CHECKING_AGENT;
 use ortres_provider::provider_adapter_error::ProviderAdapterV2Error;
 use ortres_provider::provider_adapter_input::ProviderAdapterV2OpenSessionInput;
 use ortres_provider::provider_core::server_provider_adapter::{
@@ -506,6 +507,18 @@ async fn a_target_that_cannot_run_is_refused_with_the_reason() {
     assert_eq!(
         failed(resolved(&world, &[down], json!({})).await).1,
         "Provider codex cannot run a child task: Provider executable is not installed. Provider is not authenticated."
+    );
+}
+
+#[test]
+fn a_model_is_not_refused_while_its_agent_is_still_asked_for_its_models() {
+    let mut provider = codex_provider();
+    assert!(require_advertised_model(&provider, "x/gpt-9").is_err());
+
+    provider["message"] = json!(CHECKING_AGENT);
+    assert_eq!(
+        require_advertised_model(&provider, "x/gpt-9").ok(),
+        Some(())
     );
 }
 

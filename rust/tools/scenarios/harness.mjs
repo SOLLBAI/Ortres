@@ -925,3 +925,18 @@ export function deepEqual(a, b) {
   }
   return false;
 }
+
+/** Until the agent answered, its list holds only "Default", and flows would show who is faster. */
+export async function replayModels(client) {
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    const { providers } = unwrapExit(
+      await client.request("server.getConfig", {}),
+      "server.getConfig",
+    );
+    const replay = providers.find((one) => one.instanceId === "devReplay");
+    if (replay?.models.some(({ slug }) => slug === "multi-turn")) return;
+    if (Date.now() > deadline) throw new Error("The replay agent never listed its models");
+    await sleep(50);
+  }
+}

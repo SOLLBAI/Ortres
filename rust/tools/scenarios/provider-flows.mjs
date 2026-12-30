@@ -255,16 +255,7 @@ function turnsFlow({
         };
         const decide = (message, decision) => () => thread.decide(`answer-${message}`, decision);
 
-        const deadline = Date.now() + 30_000;
-        while (waitsForVersion) {
-          const config = unwrapExit(
-            await flow.client.request("server.getConfig", {}),
-            "server.getConfig",
-          );
-          if (config.providers.find((one) => one.instanceId === instanceId)?.version) break;
-          if (Date.now() > deadline) throw new Error("The agent's version never arrived");
-          await sleep(50);
-        }
+        if (waitsForVersion) await versionOf(flow.client, instanceId);
         await turn("hello", "Say hello", "completed");
         await turn(
           "run",
@@ -416,6 +407,16 @@ async function serveModel(heard) {
   };
 }
 
+async function versionOf(client, instanceId) {
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    const config = unwrapExit(await client.request("server.getConfig", {}), "server.getConfig");
+    if (config.providers.find((one) => one.instanceId === instanceId)?.version) return;
+    if (Date.now() > deadline) throw new Error("The agent's version never arrived");
+    await sleep(50);
+  }
+}
+
 /**
  * A model server is linked to an instance that has a thread open, and unlinked again. Each change
  * ends the agent's server: a thread that is `lostByChange` starts no turn after it, a new one does.
@@ -460,6 +461,7 @@ function modelServerFlow(name, version, tracked, lostByChange) {
               await sleep(200);
             }
           };
+          await versionOf(flow.client, instanceId);
           let thread = await flow.thread("a", own);
           let turns = 0;
           const followed = () => fake.log().filter(({ follows }) => follows).length;
