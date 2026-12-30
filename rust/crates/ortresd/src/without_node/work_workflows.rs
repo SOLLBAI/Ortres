@@ -1,6 +1,6 @@
 //! The code of the workflows, which is TypeScript. It runs in `ortres-js-helper.mjs workflows`
-//! (apps/server/src/jsHelper/workflows.ts) with the user's own Node, from the first job until none
-//! was left for a minute. The runs are this process's; what the code starts or reads of threads,
+//! (apps/server/src/jsHelper/workflows.ts) with the Node that `JsHelper` finds, from the first job until
+//! none was left for a minute. The runs are this process's; what the code starts or reads of threads,
 //! issues and pull requests is done here.
 
 use std::collections::{HashMap, HashSet};
@@ -341,8 +341,7 @@ impl WorkflowCode {
         let helper = helper.ok_or("The server is stopping.")?;
         let worker = helper.worker(Sdk::Workflows).await?;
         let mut environment = helper.environment();
-        // The Node of a desktop app is Electron.
-        environment.insert("ELECTRON_RUN_AS_NODE".to_owned(), "1".to_owned());
+        environment.extend(worker.env);
         let child = spawn_child(&ChildCommand {
             command: worker.command,
             args: worker.args,

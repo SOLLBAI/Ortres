@@ -1,7 +1,7 @@
 //! Cursor for the threads ortresd runs. Its SDK is JavaScript, so one Node process hosts it for
 //! all sessions (`CursorAgentSdkWorker.ts`), and Node keeps the sign-in and the model catalog.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
@@ -44,6 +44,9 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 pub struct SdkWorker {
     pub command: String,
     pub args: Vec<String>,
+    /// What that Node needs on top of the environment of the process it starts.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
 }
 
 pub type ResolveSdkWorker =
@@ -117,7 +120,11 @@ pub fn runner_over(
                 Ok(CursorSdkWorkerLaunch {
                     command: worker.command,
                     args: worker.args,
-                    env: None,
+                    env: Some(
+                        (worker.env.into_iter())
+                            .map(|(name, value)| (name, Some(value)))
+                            .collect(),
+                    ),
                     register_process,
                 })
             }

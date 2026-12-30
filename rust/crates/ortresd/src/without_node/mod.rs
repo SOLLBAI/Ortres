@@ -21,6 +21,7 @@ mod identity_seed;
 pub mod inference_access;
 mod js_helper;
 mod keybindings;
+mod launcher_watch;
 mod leases;
 pub(crate) mod legacy_home;
 mod linked_thread_changes;
@@ -102,10 +103,11 @@ use ortres_store::database_storage::{BoxFuture, ServerRestart};
 use ortres_store::migrations::LATEST_MIGRATION_ID;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
-use tokio::sync::{Notify, watch};
+use tokio::sync::{Notify, oneshot, watch};
 
 use self::acp_registry_catalog::{AgentRuntimes, Catalog};
 use self::keybindings::Keybindings;
+use self::launcher_watch::Launcher;
 use self::options::{DEFAULT_PORT, Given, Options};
 use self::provider_answers::{Providers, Registered};
 use self::settings::SettingsService;
@@ -157,12 +159,13 @@ const AFTER_PROVIDERS: Duration = Duration::from_millis(750);
 
 /// `argv` starts with [`ARGUMENT`]. Returns the exit code.
 pub fn main(argv: Vec<String>) -> i32 {
+    let launcher = Launcher::of_this_process();
     // Held until nothing of this server writes any more.
     let mut held = None;
     let given = Given::parse(argv.into_iter().skip(1), host_process::environment());
     let result = given.and_then(|given| {
         let runtime = crate::runtime()?;
-        let serving = crate::close_agents_after(run(&given, &mut held));
+        let serving = crate::close_agents_after(run(&given, launcher, &mut held));
         shutdown::run_to_end(runtime, serving, shutdown::RUNTIME_GRACE)
     });
     if let Err(error) = &result {
@@ -184,15 +187,19 @@ fn exit_code(result: anyhow::Result<()>) -> i32 {
         .unwrap_or(1)
 }
 
-async fn run(given: &Given, held: &mut Option<ServerOwnership>) -> anyhow::Result<()> {
+async fn run(
+    given: &Given,
+    launcher: Launcher,
+    held: &mut Option<ServerOwnership>,
+) -> anyhow::Result<()> {
     let mut stop = shutdown::StopRequests::new()?;
     let agents = Scope::default();
     let tailscale = Arc::new(TailscaleServe::new());
     let restart = Arc::new(Notify::new());
     let ended = tokio::select! {
-        ended = Box::pin(serve_home(given, held, &agents, &tailscale, &restart)) => ended,
+        ended = Box::pin(serve_home(given, launcher, held, &agents, &tailscale, &restart)) => ended,
         () = stop.next() => Ok(()),
-        // Whatever started the server does so again once it is gone.
+        // Whatever started the server does so again once it is gone, or is gone itself.
         () = restart.notified() => Ok(()),
     };
     crate::auth::cli_channel::close();
@@ -241,12 +248,15 @@ async fn run(given: &Given, held: &mut Option<ServerOwnership>) -> anyhow::Resul
 /// Serves until a listener fails.
 async fn serve_home(
     given: &Given,
+    launcher: Launcher,
     held: &mut Option<ServerOwnership>,
     agents: &Scope,
     tailscale: &TailscaleServe,
     restart: &Arc<Notify>,
 ) -> anyhow::Result<()> {
     let options = options::read(given).await?;
+    let _launcher = (options.is_of_desktop_app())
+        .then(|| launcher_watch::stop_with(launcher, Arc::clone(restart)));
     let mut startup_progress = None;
     let listen = prepare_home(&options, held, &mut startup_progress).await?;
     server_log::start(Path::new(&listen.state_dir), options.log_level);
@@ -328,6 +338,13 @@ async fn serve_home(
         let started = started.await.context("the providers did not start")?;
         registered.send_replace(Some(Arc::clone(&started)));
         let started_at = crate::owned_tables::now_millis();
+        // Nothing is swept before the clients are told that the server is ready.
+        let (activate, activated) = oneshot::channel::<()>();
+        let activated = async {
+            if activated.await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        };
         // Before anybody can sign in, and only where somebody can.
         let _following = if crate::auth::owner::opens_alone() {
             let home = threads::Home {
@@ -364,10 +381,12 @@ async fn serve_home(
                 Arc::clone(&prepared.vcs),
                 prepared.background.should_run_opportunistic_work(),
             );
-            // Its runs start threads, and nobody asks for a workflow before the sign-in.
-            work_start::start_workflows(&options, &prepared, &settings).await?;
+            // Workflow runs start threads, and nobody asks for one before the sign-in.
+            let cleaning =
+                work_start::start_over_threads(&options, &prepared, &settings, activated.boxed());
+            let cleaning = cleaning.await?;
             maintain_database(&options, &prepared.tables, restart).await?;
-            Some((linked, following, looking, telling_milestones))
+            Some((linked, following, looking, telling_milestones, cleaning))
         } else {
             None
         };
@@ -403,6 +422,8 @@ async fn serve_home(
                 )
             });
         work_welcome::tell(&options, &settings, &prepared.lifecycle).await?;
+        // Nobody waits for it where no threads run.
+        let _ = activate.send(());
         if let Some(link) = pairing_link.filter(|_| options.opens_browser) {
             work_welcome::open_browser(&link).await;
         }
