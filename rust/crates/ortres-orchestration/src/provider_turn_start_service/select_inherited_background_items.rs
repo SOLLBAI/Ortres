@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use ortres_provider::provider_acp_registry::server_driver::is_acp_registry_check_running;
 use ortres_provider::provider_adapter_input::{
     ProviderAdapterV2InterruptInput, ProviderAdapterV2RuntimePolicy,
 };
@@ -91,7 +92,10 @@ pub(super) fn check_model(selection: &ModelSelection, providers: &[Value]) -> Mo
     let provider = (providers.iter())
         .find(|provider| text(provider, "instanceId") == Some(&selection.instance_id));
     let Some(provider) = provider.filter(|provider| {
-        text(provider, "status") == Some("ready") && !list(provider, "models").is_empty()
+        text(provider, "status") == Some("ready")
+            && !list(provider, "models").is_empty()
+            // Until the agent answered, "Default" stands in for the models it will offer.
+            && !is_acp_registry_check_running(provider, false)
     }) else {
         return run();
     };

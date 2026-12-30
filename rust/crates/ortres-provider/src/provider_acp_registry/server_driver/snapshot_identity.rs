@@ -359,7 +359,7 @@ fn unknown_auth() -> Map<String, Value> {
 }
 
 const CHECKING_READINESS: &str = "Checking ACP Registry agent readiness...";
-pub(crate) const CHECKING_AGENT: &str =
+pub const CHECKING_AGENT: &str =
     "Checking ACP authentication, models, and commands in the background...";
 
 /// Whether the agent was not asked yet, so that what the snapshot leaves out says nothing. A live
