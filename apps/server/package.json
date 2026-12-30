@@ -27,6 +27,7 @@
   "devDependencies": {
     "@effect/vitest": "catalog:",
     "@handy-computer/models": "0.2.3",
+    "@ortres/shared": "workspace:*",
     "@types/node": "catalog:",
     "effect-acp": "workspace:*",
     "vite-plus": "catalog:"
