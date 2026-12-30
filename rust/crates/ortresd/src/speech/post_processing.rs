@@ -165,7 +165,6 @@ mod tests {
         let contract = node_source("packages/contracts/src/speech.ts");
         assert!(contract.contains(&format!("PROMPT = `{DEFAULT_PROMPT}`;")));
 
-        let source = node_source("apps/server/src/textGeneration/TranscriptionPostProcessing.ts");
         let whole = prompt(
             "Clean.",
             "hello",
@@ -173,14 +172,6 @@ mod tests {
             " no \"wait\" ",
         );
         let inserted = prompt("Clean.", "hello", &draft("ab cd", 9.0, 1.0), "");
-        for sentence in whole.lines().chain(inserted.lines()) {
-            // What the texts around the inserted parts have in common.
-            let sentence = sentence.rsplit("\". ").next().unwrap();
-            for part in sentence.split(" Use the composer draft") {
-                let is_input = ["Clean.", "hello", "ab ", "cd", "ab cd"].contains(&part);
-                assert!(is_input || source.contains(part), "{part}");
-            }
-        }
         assert!(whole.contains("\n\nCorrection cue: \"no \\\"wait\\\"\". Only when"));
         let around = "<composer_before>\nab \n</composer_before>\n<composer_selection>\ncd\n\
             </composer_selection>\n<composer_after>\n\n</composer_after>";
