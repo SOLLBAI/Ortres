@@ -5,6 +5,7 @@
 pub mod guest;
 pub mod live;
 mod opening;
+mod plugins;
 mod projects;
 mod threads;
 mod uploads;
@@ -59,6 +60,7 @@ pub enum Kind {
     MutateProject,
     PullRequestDiff,
     Upload,
+    Plugins,
 }
 
 /// A request that this module answers.
@@ -77,7 +79,9 @@ impl Route {
         if let Some(guest) = GuestRoute::of(method, path) {
             return Some(Self::Guest(guest));
         }
-        let kind = if *method == Method::POST {
+        let kind = if plugins::serves(method, path) {
+            Kind::Plugins
+        } else if *method == Method::POST {
             match path {
                 "/api/projects/mutate" => Kind::MutateProject,
                 "/api/pull-requests/diff" => Kind::PullRequestDiff,
@@ -149,6 +153,10 @@ impl Kind {
                 projects::pull_request_diff(state.pull_requests.as_deref(), &request, body).await
             }
             Self::Upload => uploads::store(state.assets.as_deref(), &request, body).await,
+            Self::Plugins => {
+                let host = crate::plugins::host();
+                plugins::answer(&owner::sign_in(), host, &request, body).await
+            }
         }
     }
 }
@@ -326,6 +334,16 @@ mod tests {
             of(Method::POST, "/api/attachments/upload/a.b"),
             Some(Kind::Upload)
         );
+        for (method, path) in [
+            (Method::GET, "/api/m3-plugins"),
+            (Method::POST, "/api/m3-plugins/install"),
+            (Method::PUT, "/api/m3-plugins/sidecar/a/b"),
+        ] {
+            assert_eq!(of(method, path), Some(Kind::Plugins), "{path}");
+        }
+        assert_eq!(of(Method::POST, "/api/m3-plugins"), None);
+        assert_eq!(of(Method::OPTIONS, "/api/m3-plugins/install"), None);
+        assert_eq!(of(Method::GET, "/api/m3-pluginsx"), None);
     }
 
     #[test]

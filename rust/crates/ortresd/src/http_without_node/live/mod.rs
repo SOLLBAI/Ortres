@@ -2,7 +2,7 @@
 //! `PreviewTunnel.ts`, `ServerBrowserStream.ts` and `DeviceHubProxy.ts` of `apps/server/src`.
 //! `access.rs` decides for all three who may use them.
 
-mod access;
+pub(super) mod access;
 mod device_hub;
 mod preview_stream;
 mod still_frame;

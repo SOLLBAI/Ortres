@@ -195,6 +195,7 @@ async fn run(given: &Given, held: &mut Option<ServerOwnership>) -> anyhow::Resul
     crate::auth::cli_channel::close();
     crate::auth::owner::begin_stop();
     crate::orchestrator_runtime::run::begin_stop();
+    crate::plugins::begin_stop();
     let limit = shutdown::within(CLOSE_WAIT, AFTER_THREADS);
     let tailscale = tokio::spawn(tokio::time::timeout(limit, async move {
         tailscale.stop().await;
@@ -223,6 +224,7 @@ async fn run(given: &Given, held: &mut Option<ServerOwnership>) -> anyhow::Resul
     }
     stop.exit_when_asked_again(async {
         crate::terminal_rpc::TERMINALS.stop_now().await;
+        crate::plugins::stop_now().await;
         server_log::flush(Duration::from_millis(250));
     });
     // Giving the tunnel back asks the relay, which there is no time for; cloudflared ends later.
@@ -277,6 +279,7 @@ async fn serve_home(
         .map_err(|error| anyhow::anyhow!("the resource monitor did not start: {error:?}"))?;
     terminal_without_node::start_terminals(prepared.vcs.node(), &options.base_dir)
         .map_err(anyhow::Error::msg)?;
+    crate::plugins::own(&options.base_dir).context("the plugins cannot be served")?;
     let address = serve(&listen, options.static_dir.clone(), &mut prepared).await?;
     trial_server::confirm(
         &options.base_dir.to_string_lossy(),

@@ -25,14 +25,7 @@ const UNANSWERED_METHODS: &[(&str, &str)] = &[];
 
 const NO_SPEECH: &str = "speech runs in Node's native addon, and its cloud keys are kept with it";
 /// Routes that `without_node/web_app.rs` refuses. A `*` stands for the rest of a path.
-const UNANSWERED_ROUTES: &[(&str, &str)] = &[
-    ("/api/voice/*", NO_SPEECH),
-    ("/ws/voice", NO_SPEECH),
-    (
-        "/api/m3-plugins*",
-        "the plugin host runs plugins written for Node",
-    ),
-];
+const UNANSWERED_ROUTES: &[(&str, &str)] = &[("/api/voice/*", NO_SPEECH), ("/ws/voice", NO_SPEECH)];
 
 /// Every `HttpRouter` route, by the file of `apps/server/src` that adds it. The routes of
 /// `HttpApi` are read from the contract.
