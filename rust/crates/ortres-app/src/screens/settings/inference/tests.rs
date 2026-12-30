@@ -1,0 +1,435 @@
+use std::collections::BTreeSet;
+use std::future::Future as _;
+use std::sync::{Arc, Mutex};
+use std::task::{Context as TaskContext, Poll};
+
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AppContext as _, Task, TestAppContext};
+use serde_json::{Map, Value, json};
+
+use super::*;
+
+fn ready<T: 'static>(task: Task<T>) -> T {
+    let mut task = std::pin::pin!(task);
+    match task
+        .as_mut()
+        .poll(&mut TaskContext::from_waker(std::task::Waker::noop()))
+    {
+        Poll::Ready(output) => output,
+        Poll::Pending => panic!("the task has not finished; run the executor first"),
+    }
+}
+
+fn server(id: &str) -> InferenceServer {
+    InferenceServer {
+        id: id.to_owned(),
+        display_name: Some(format!("Server {id}")),
+        base_url: format!("http://localhost:11434/{id}"),
+        enabled: true,
+        max_concurrency: None,
+        fallback_server_id: None,
+        thinking_levels: Vec::new(),
+    }
+}
+
+#[test]
+fn recorded_fixture_is_safe_and_ready() {
+    let raw = include_str!("fixture.json");
+    assert!(!raw.contains("/Users/"));
+    assert!(!raw.contains("C:\\"));
+    assert!(!raw.contains("sk-"));
+    assert!(!raw.contains("apiKey"));
+    let model = InferenceModel::recorded();
+    assert_eq!(model.page_state(), ScreenState::Ready);
+    assert_eq!(model.environment_label, "This machine");
+    assert_eq!(model.servers.len(), 1);
+    assert_eq!(model.servers[0].id, "local-engine");
+    assert_eq!(model.servers[0].base_url, "http://localhost:11434/v1");
+    assert_eq!(model.engines.len(), 2);
+    assert_eq!(model.engines[0].kind, "ollama");
+    assert!(model.engines[0].running);
+    assert_eq!(model.snapshots[0].status, "ready");
+    assert_eq!(
+        model.hardware.as_ref().map(|hardware| hardware.cpu_cores),
+        Some(8)
+    );
+    assert!(
+        model
+            .agent_choices(&DiscoveredServer {
+                base_url: "http://localhost:11434/v1".into(),
+                engine: Some("ollama".into()),
+                status: "ready".into(),
+                registered_server_id: None,
+                api_protocols: Some(vec!["chat-completions".into()]),
+                models: Vec::new(),
+            })
+            .iter()
+            .any(|choice| choice.recommended)
+    );
+}
+
+#[test]
+fn loading_empty_failed_disconnected_and_no_permission_states() {
+    let loading = InferenceModel::from_fixture(&json!({ "loading": true }));
+    assert_eq!(loading.page_state(), ScreenState::Loading);
+    let disconnected = InferenceModel::from_fixture(&json!({
+        "environment": { "connected": false }
+    }));
+    assert_eq!(disconnected.page_state(), ScreenState::Disconnected);
+    let lacks = InferenceModel::from_fixture(&json!({
+        "environment": { "connected": true, "lacksInference": true }
+    }));
+    assert_eq!(lacks.page_state(), ScreenState::LacksInference);
+    let empty = InferenceModel::from_fixture(&json!({
+        "inferenceServers": {},
+        "notice": "Failed to refresh inference servers."
+    }));
+    assert_eq!(empty.page_state(), ScreenState::Empty);
+    assert_eq!(
+        empty.notice.as_deref(),
+        Some("Failed to refresh inference servers.")
+    );
+    let read_only = InferenceModel::from_fixture(&json!({
+        "canWrite": false,
+        "inferenceServers": {}
+    }));
+    assert!(read_only.read_only());
+    let project = InferenceModel::from_fixture(&json!({ "projectScoped": true }));
+    assert!(project.read_only());
+}
+
+#[test]
+fn base_url_and_server_id_follow_the_web_rules() {
+    assert_eq!(
+        normalize_inference_server_base_url("localhost:11434"),
+        Err(copy::ERROR_FULL_URL.to_owned())
+    );
+    assert_eq!(
+        normalize_inference_server_base_url(""),
+        Err(copy::ERROR_ENTER_URL.to_owned())
+    );
+    assert_eq!(
+        normalize_inference_server_base_url("ftp://localhost"),
+        Err(copy::ERROR_HTTP_URL.to_owned())
+    );
+    assert_eq!(
+        normalize_inference_server_base_url("http://user:pass@localhost"),
+        Err(copy::ERROR_CREDENTIALS.to_owned())
+    );
+    assert_eq!(
+        normalize_inference_server_base_url("http://localhost?key=1"),
+        Err(copy::ERROR_QUERY.to_owned())
+    );
+    assert_eq!(
+        normalize_inference_server_base_url("http://localhost#x"),
+        Err(copy::ERROR_FRAGMENT.to_owned())
+    );
+    assert_eq!(
+        normalize_inference_server_base_url(" http://localhost:11434/ "),
+        Ok("http://localhost:11434/v1".to_owned())
+    );
+    assert_eq!(
+        normalize_inference_server_base_url("https://example.test/api/"),
+        Ok("https://example.test/api".to_owned())
+    );
+    assert_eq!(
+        inference_server_id_from_name("My Local Server!").as_deref(),
+        Some("my-local-server")
+    );
+    assert_eq!(
+        inference_server_id_from_name("123").as_deref(),
+        Some("server-123")
+    );
+    assert_eq!(inference_server_id_from_name("!!!"), None);
+}
+
+#[test]
+fn drafts_validate_and_removal_clears_the_fallback() {
+    let ids: BTreeSet<&str> = ["local-engine", "other"].into_iter().collect();
+    let invalid = inference_server_from_draft(
+        &InferenceServerDraft {
+            name: "Local Engine".into(),
+            base_url: "http://localhost:11434/v1".into(),
+            max_concurrency: "0".into(),
+            fallback_server_id: "local-engine".into(),
+            ..InferenceServerDraft::default()
+        },
+        &ids,
+        None,
+    )
+    .unwrap_err();
+    assert!(invalid.base_url.is_none());
+    assert!(invalid.max_concurrency.is_some());
+    assert!(invalid.fallback_server_id.is_some());
+
+    let (id, config) = inference_server_from_draft(
+        &InferenceServerDraft {
+            name: "New Server".into(),
+            base_url: "http://localhost:11434".into(),
+            max_concurrency: "4".into(),
+            fallback_server_id: "local-engine".into(),
+            thinking_levels: vec!["high".into(), "low".into()],
+            ..InferenceServerDraft::default()
+        },
+        &ids,
+        None,
+    )
+    .unwrap();
+    assert_eq!(id, "new-server");
+    assert_eq!(config["baseUrl"], "http://localhost:11434/v1");
+    assert_eq!(config["maxConcurrency"], 4);
+    assert_eq!(config["thinkingLevels"], json!(["low", "high"]));
+    assert_eq!(
+        ordered_thinking_levels(&["max".into(), "minimal".into()]),
+        ["minimal", "max"]
+    );
+
+    let servers = vec![
+        InferenceServer {
+            fallback_server_id: Some("local-engine".into()),
+            ..server("other")
+        },
+        server("local-engine"),
+    ];
+    let patch = inference_server_removal_patch(&servers, "local-engine");
+    assert!(patch["local-engine"].is_null());
+    assert!(patch["other"].get("fallbackServerId").is_none());
+}
+
+#[test]
+fn one_mutation_path_updates_servers_and_respects_read_only() {
+    let mut model = InferenceModel::recorded();
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&sent);
+    let on_mutation: OnMutation = Arc::new(move |changes| {
+        let mut map = Map::new();
+        for (key, value) in changes {
+            map.insert((*key).to_owned(), value.clone());
+        }
+        sink.lock().unwrap().push(Value::Object(map));
+    });
+    model.set_server_enabled("local-engine", false, &on_mutation);
+    assert!(!model.servers[0].enabled);
+    model.remove_server("local-engine", &on_mutation);
+    assert!(model.servers.is_empty());
+    assert_eq!(sent.lock().unwrap().len(), 2);
+    assert_eq!(
+        sent.lock().unwrap()[1],
+        json!({ "inferenceServers": { "local-engine": null } })
+    );
+
+    let mut read_only = InferenceModel::from_fixture(&json!({ "canWrite": false }));
+    read_only.set_server_enabled("local-engine", false, &on_mutation);
+    assert_eq!(sent.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn long_lists_only_build_the_visible_rows() {
+    assert_eq!(visible_range(0.0, 200.0, 50.0, 100), 0..4);
+    assert_eq!(visible_range(100.0, 100.0, 50.0, 100), 2..4);
+    assert_eq!(visible_range(0.0, 100.0, 50.0, 0), 0..0);
+    assert_eq!(visible_range(5000.0, 100.0, 50.0, 10), 10..10);
+    assert_eq!(visible_range(0.0, 0.0, 50.0, 10), 0..0);
+}
+
+#[test]
+fn local_model_agent_choices_recommend_installed_agent() {
+    let server = DiscoveredServer {
+        base_url: "http://localhost:11434/v1".into(),
+        engine: Some("ollama".into()),
+        status: "ready".into(),
+        registered_server_id: None,
+        api_protocols: Some(vec!["chat-completions".into(), "responses".into()]),
+        models: Vec::new(),
+    };
+    let choices = local_model_agent_choices(
+        &server,
+        &[
+            ProviderInfo {
+                driver: "pi".into(),
+                installed: false,
+                enabled: true,
+            },
+            ProviderInfo {
+                driver: "opencode".into(),
+                installed: true,
+                enabled: true,
+            },
+        ],
+        "This machine",
+    );
+    let pi = &choices[0];
+    assert!(pi.unavailable_reason.is_some());
+    let opencode = &choices[2];
+    assert!(opencode.recommended);
+    assert!(choices[3].experimental);
+    let missing_api = local_model_agent_choices(
+        &DiscoveredServer {
+            api_protocols: Some(vec![]),
+            ..server
+        },
+        &[],
+        "This machine",
+    );
+    assert!(
+        missing_api
+            .iter()
+            .all(|choice| choice.unavailable_reason.is_some())
+    );
+}
+
+#[test]
+fn every_source_string_exists_in_the_web_app() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let mut sources = String::new();
+    for file in [
+        "apps/web/src/components/settings/InferenceSettings.tsx",
+        "apps/web/src/components/settings/LocalEnginesSection.tsx",
+        "apps/web/src/components/settings/InferenceServerDialog.tsx",
+        "apps/web/src/components/settings/FindInferenceServerDialog.tsx",
+        "apps/web/src/components/settings/UseLocalModelDialog.tsx",
+        "apps/web/src/components/settings/InferenceSettings.logic.ts",
+        "apps/web/src/components/settings/localModelSetup.logic.ts",
+        "apps/web/src/components/settings/ProviderSettingsPanel.logic.ts",
+    ] {
+        sources.push_str(&std::fs::read_to_string(root.join(file)).unwrap_or_default());
+    }
+    let sources = sources
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+        .split_whitespace()
+        .collect::<String>();
+    for text in [
+        copy::EMPTY_STATE,
+        copy::NO_MODEL_SERVERS,
+        copy::NO_ENVIRONMENT,
+        copy::NO_ENVIRONMENT_DESCRIPTION,
+        copy::WITHOUT_INFERENCE,
+        copy::PROJECT_SCOPED,
+        copy::FIND_LOCAL_MODELS,
+        copy::FIND_SERVERS,
+        copy::ADD_SERVER,
+        copy::REFRESH,
+        copy::CHECKING,
+        copy::CHECK_AGAIN,
+        copy::FIND_SERVER,
+        copy::CHANGE_ADDRESS,
+        copy::ADD_HERE,
+        copy::DISABLED,
+        copy::NOT_CHECKED,
+        copy::NO_MODELS_REPORTED,
+        copy::LOCAL_MODEL_ENGINES,
+        copy::SCANNING,
+        copy::SCANNING_ENGINES,
+        copy::NO_ENGINE_DATA,
+        copy::ENGINE_SCAN_HINT,
+        copy::RUNNING,
+        copy::INSTALLED,
+        copy::NOT_INSTALLED,
+        copy::GATEWAY_LINKED,
+        copy::RESTART_ENGINE,
+        copy::STOP_ENGINE,
+        copy::START_ENGINE,
+        copy::RESTART,
+        copy::STOP,
+        copy::START,
+        copy::OPTIONS,
+        copy::UPDATE,
+        copy::LOGS,
+        copy::REFRESH_LOGS,
+        copy::CLOSE,
+        copy::ENGINE_LOGS_DESCRIPTION,
+        copy::NO_LOG_LINES,
+        copy::ENGINE_OPTIONS_DESCRIPTION,
+        copy::HOST,
+        copy::PORT,
+        copy::DEFAULT_MODEL,
+        copy::CONTEXT_LENGTH,
+        copy::GPU_LAYERS,
+        copy::KV_CACHE,
+        copy::AUTO,
+        copy::PARALLEL_SLOTS,
+        copy::EXTRA_CLI_ARGUMENTS,
+        copy::FLASH_ATTENTION,
+        copy::FLASH_ATTENTION_DESCRIPTION,
+        copy::AUTO_REGISTER,
+        copy::AUTO_REGISTER_DESCRIPTION,
+        copy::CANCEL,
+        copy::SAVE,
+        copy::SAVE_RESTART,
+        copy::SAVE_START,
+        copy::MODELS,
+        copy::PULL,
+        copy::PULLING,
+        copy::LOADED,
+        copy::USE_LOCAL_MODEL,
+        copy::SEARCH_AGAIN,
+        copy::OR_ENTER_ADDRESS,
+        copy::CHECK,
+        copy::AGENT,
+        copy::RECOMMENDED,
+        copy::EXPERIMENTAL,
+        copy::USE_THIS_MODEL,
+        copy::TRY_AGAIN,
+        copy::DONE,
+        copy::REQUEST_FAILED,
+        copy::DEFAULT_MODEL_NOT_SAVED,
+        copy::NOTHING_SAVED,
+        copy::SAVING,
+        copy::ADD_INFERENCE_SERVER,
+        copy::BASE_URL,
+        copy::NAME_OPTIONAL,
+        copy::NAME_DEFAULT,
+        copy::API_KEY_OPTIONAL,
+        copy::API_KEY,
+        copy::MAX_CONCURRENCY,
+        copy::SERVER_DEFAULT,
+        copy::THINKING_LEVELS,
+        copy::FALLBACK_SERVER,
+        copy::NONE,
+        copy::SAVE_CHANGES,
+        copy::EDIT_NAME,
+        copy::ERROR_ENTER_URL,
+        copy::ERROR_FULL_URL,
+        copy::ERROR_HTTP_URL,
+        copy::ERROR_CREDENTIALS,
+        copy::ERROR_QUERY,
+        copy::ERROR_FRAGMENT,
+        copy::ERROR_NAME_DIGIT,
+        copy::ERROR_NAME_EXISTS,
+        copy::ERROR_CONCURRENCY,
+        copy::ERROR_FALLBACK,
+        copy::SAME_MODEL,
+        copy::NO_MODELS_FOUND,
+    ] {
+        assert!(
+            sources.contains(&text.split_whitespace().collect::<String>()),
+            "copy is not from the web app: {text}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn renders_the_recorded_screen_in_light_and_dark(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    for theme in [Theme::light(), Theme::dark()] {
+        let opening = cx.update(|cx| {
+            open_screen(
+                cx,
+                theme,
+                InferenceModel::recorded(),
+                Arc::new(|_| {}),
+                Arc::new(|_, _| {}),
+            )
+        });
+        cx.run_until_parked();
+        let (window, _) = ready(opening).expect("the settings window opens");
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.remove_window();
+        })
+        .expect("the settings screen draws");
+        cx.run_until_parked();
+    }
+    assert!(cx.update(|cx| cx.windows().is_empty()));
+}
