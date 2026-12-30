@@ -293,17 +293,16 @@ export const make = Effect.fn("OrtresdWorkflowBodies.make")(function* (ortresd: 
   const scope = yield* Scope.Scope;
 
   /** For what may be heard twice. A lost connection to ortresd is asked over the next one. */
-  const patiently = <A, E>(ask: Effect.Effect<A, E>): Effect.Effect<A> =>
-    Effect.gen(function* () {
-      while (true) {
-        const exit = yield* Effect.exit(ask);
-        if (Exit.isSuccess(exit)) return exit.value;
-        if (Cause.hasInterruptsOnly(exit.cause)) return yield* Effect.interrupt;
-        const lost = Option.exists(Cause.findErrorOption(exit.cause), isUnanswered);
-        if (!lost) return yield* Effect.die(Cause.squash(exit.cause));
-        yield* Effect.sleep(ASK_AGAIN);
-      }
-    });
+  const patiently = Effect.fnUntraced(function* <A, E>(ask: Effect.Effect<A, E>) {
+    while (true) {
+      const exit = yield* Effect.exit(ask);
+      if (Exit.isSuccess(exit)) return exit.value;
+      if (Cause.hasInterruptsOnly(exit.cause)) return yield* Effect.interrupt;
+      const lost = Option.exists(Cause.findErrorOption(exit.cause), isUnanswered);
+      if (!lost) return yield* Effect.die(Cause.squash(exit.cause));
+      yield* Effect.sleep(ASK_AGAIN);
+    }
+  });
 
   const answered = Effect.fnUntraced(function* (answer: unknown) {
     const fields = answer as Fields;
@@ -340,8 +339,10 @@ export const make = Effect.fn("OrtresdWorkflowBodies.make")(function* (ortresd: 
       patiently(ortresd["internal.workflows.journal"]({ pass, method, args: wireInput(args) })),
     ) as Effect.Effect<{ readonly value?: unknown; readonly suspended?: true }>;
 
-  const encodeFor = (registered: Registered, input: unknown) =>
-    Schema.encodeUnknownEffect(Schema.toCodecJson(registered.definition.payload))(input);
+  const encodeFor = ({ definition }: Registered, input: unknown) => {
+    const codec = Schema.toCodecJson(definition.payload);
+    return Schema.encodeUnknownEffect(codec)(input);
+  };
 
   const link = EngineLink.of({
     current: {
@@ -540,9 +541,8 @@ export const make = Effect.fn("OrtresdWorkflowBodies.make")(function* (ortresd: 
       readonly outcome: "cancelled";
       readonly reason: string | null;
     };
-    const ended = Schema.decodeUnknownEffect(Schema.toCodecJson(definition.payload))(
-      payload.input,
-    ).pipe(
+    const codec = Schema.toCodecJson(definition.payload);
+    const ended = Schema.decodeUnknownEffect(codec)(payload.input).pipe(
       Effect.flatMap(
         (input) =>
           definition.onEnd?.(input as never, { ...end, reason: end.reason ?? undefined }) ??
