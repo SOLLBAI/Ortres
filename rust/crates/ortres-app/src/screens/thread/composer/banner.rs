@@ -212,7 +212,7 @@ mod tests {
 
     #[test]
     fn the_box_is_as_dark_as_the_web_draws_it() {
-        for (style, expected) in [(DarkStyle::Black, 0x0e), (DarkStyle::Gray, 0x16)] {
+        for (style, expected) in [(DarkStyle::Oled, 0x0e), (DarkStyle::Gray, 0x16)] {
             let theme = Theme::resolve(
                 Appearance::Dark,
                 style,
