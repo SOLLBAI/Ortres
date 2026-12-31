@@ -137,6 +137,11 @@ impl MarkdownTextarea {
         }
     }
 
+    #[cfg(test)]
+    pub fn is_disabled(&self) -> bool {
+        self.disabled
+    }
+
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| state.focus(window, cx));
     }

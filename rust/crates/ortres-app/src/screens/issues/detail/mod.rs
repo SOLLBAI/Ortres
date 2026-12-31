@@ -463,6 +463,9 @@ impl IssueScreen {
             return;
         }
         self.posting = true;
+        // What is typed now would be emptied with what was sent.
+        self.composer
+            .update(cx, |text, cx| text.set_disabled(true, cx));
         let handle = window.window_handle();
         self.write(
             "issues.comment",
@@ -471,6 +474,8 @@ impl IssueScreen {
             cx,
             move |this, posted, cx| {
                 this.posting = false;
+                this.composer
+                    .update(cx, |text, cx| text.set_disabled(false, cx));
                 if !posted {
                     return;
                 }
