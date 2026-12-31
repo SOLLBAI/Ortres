@@ -835,7 +835,8 @@ fn without_folders_the_last_threads_are_recent_and_the_shelves_fold() {
 #[test]
 fn a_thread_that_stops_stays_working_for_a_moment() {
     let at = |status: &str| {
-        let run = json!({ "latestRunId": "r", "status": status });
+        let updated = "2026-12-22T12:00:00.000Z";
+        let run = json!({ "latestRunId": "r", "status": status, "updatedAt": updated });
         snapshot(Vec::new(), vec![thread("t", "p", run)])
     };
     let mut inbox = super::flat::Inbox::default();
