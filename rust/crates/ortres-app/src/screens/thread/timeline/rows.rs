@@ -176,6 +176,17 @@ pub enum Edit {
     Change(usize),
 }
 
+/// What a click on `row` opens or closes.
+fn opens(row: &TimelineRow) -> Option<&str> {
+    match &row.kind {
+        RowKind::Fold { fold, .. } => Some(&fold.key),
+        RowKind::Group(group) => Some(&group.key),
+        RowKind::Agents(group) => Some(&group.key),
+        RowKind::Step(step) => Some(&step.key),
+        _ => None,
+    }
+}
+
 /// The edits that turn the rows named `old` into `new`, both from `start` on. A row of `new`
 /// also says whether it still looks as it did.
 fn edits(start: usize, old: &[RowKey], new: &[(&RowKey, bool)]) -> Vec<Edit> {
@@ -294,6 +305,8 @@ pub struct Rows {
     ends: Vec<usize>,
     /// The folds the reader opened.
     expanded: HashSet<String>,
+    /// Those of them that the reader opened by hand and still sees.
+    opened: HashSet<String>,
     /// The requests that wait, without those `held` while the user types.
     approvals: Vec<PendingApproval>,
     held: HashSet<String>,
@@ -307,10 +320,27 @@ impl Rows {
     }
 
     pub fn toggle(&mut self, fold: &str) {
-        if !self.expanded.remove(fold) {
+        if self.expanded.remove(fold) {
+            self.opened.remove(fold);
+        } else {
             self.expanded.insert(fold.to_owned());
+            self.opened.insert(fold.to_owned());
         }
         self.stale = true;
+    }
+
+    /// Whether `row` is a fold, a group or a step that the reader opened.
+    pub fn is_opened(&self, row: &TimelineRow) -> bool {
+        opens(row).is_some_and(|key| self.opened.contains(key))
+    }
+
+    /// Forgets what was opened and no row shows any more.
+    fn forget_unseen(&mut self) {
+        if self.opened.is_empty() {
+            return;
+        }
+        let shown: HashSet<&str> = self.items.iter().filter_map(opens).collect();
+        self.opened.retain(|key| shown.contains(key.as_str()));
     }
 
     /// Leaves these requests as plain steps for now. Returns whether that changed.
@@ -330,6 +360,7 @@ impl Rows {
         {
             if run != next_run {
                 self.expanded.remove(run);
+                self.opened.remove(run);
             } else if status == "running" && next_status == "interrupted" {
                 self.expanded.insert(run.clone());
             }
@@ -530,6 +561,7 @@ impl Rows {
             .extend(working_before(self.working, next.len(), projection));
         self.push_live(projection, i18n);
         self.push_approvals(projection);
+        self.forget_unseen();
         let end = kept_rows + same.len();
         same.extend(self.items[end..].iter().map(|built| {
             let mut held = old_end.iter();

@@ -288,6 +288,7 @@ impl FindBar {
         });
         if !self.is_open {
             self.is_open = true;
+            self.tell_open(cx);
             self.search_soon(Duration::ZERO, cx);
         }
         cx.notify();
@@ -300,7 +301,16 @@ impl FindBar {
         self.at = None;
         self.status = Status::Idle;
         self.show(None, cx);
+        self.tell_open(cx);
         cx.notify();
+    }
+
+    /// The timeline keeps the loaded rows while the search is open.
+    fn tell_open(&self, cx: &mut Context<Self>) {
+        let is_open = self.is_open;
+        if let Some(context) = &self.context {
+            context.update(cx, |_, cx| cx.emit(ThreadEvent::Finding(is_open)));
+        }
     }
 
     fn show(&self, found: Option<FindMatch>, cx: &mut Context<Self>) {

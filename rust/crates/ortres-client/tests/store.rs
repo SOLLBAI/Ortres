@@ -371,7 +371,7 @@ async fn opens_a_bounded_thread_follows_the_recording_and_pages_back() {
     let rows = &state.projection.as_ref().unwrap().visible_turn_items;
     assert_eq!(shown(rows)[..3], ["start", "older", "held"]);
     assert_eq!(rows.len(), before + 2);
-    assert!(state.history.has_more && state.history.expanded && !state.history.loading);
+    assert!(state.history.has_more && !state.history.loading);
     let failed = within(thread.load_earlier(HistoryRequest::Earlier)).await;
     let message =
         "The environment failed to answer this request (orchestration_thread_history_failed)."

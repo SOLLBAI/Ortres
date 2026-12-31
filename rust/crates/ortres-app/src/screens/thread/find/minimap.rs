@@ -121,6 +121,11 @@ impl Minimap {
         }
     }
 
+    /// The tick under the pointer or the keyboard.
+    pub fn hovered(&self) -> Option<usize> {
+        self.hovered
+    }
+
     /// The tick of the turn at the top of the window.
     fn current(&self, top: usize) -> usize {
         let passed = self.ticks.iter().take_while(|tick| tick.row <= top);

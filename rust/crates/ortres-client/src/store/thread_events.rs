@@ -3,7 +3,7 @@
 use super::row::{Row, upsert};
 use super::thread_bodies::{latest_body, restore_subagent, restore_turn_item};
 use super::thread_projection::{RowVisibility, Rows, ThreadProjection, VisibleRow};
-use super::thread_window::{Window, active_visible, is_visible, should_drop_missing, trim};
+use super::thread_window::{Window, active_visible, is_visible, should_drop_missing};
 use crate::locale_compare::locale_compare;
 use serde_json::Value;
 use std::sync::Arc;
@@ -13,17 +13,6 @@ pub(super) enum Applied {
     Changed(ThreadProjection),
     /// This client cannot apply the event, so it needs a fresh snapshot.
     NeedsSnapshot,
-}
-
-/// `applyOrchestrationV2ProjectionEvent`. An unknown event changes nothing.
-pub(super) fn apply(projection: &ThreadProjection, event: &mut Value, window: Window) -> Applied {
-    match reduce(projection, event, window) {
-        Applied::Changed(mut next) if window.trim => {
-            trim(&mut next);
-            Applied::Changed(next)
-        }
-        other => other,
-    }
 }
 
 fn find<'a>(rows: &'a Rows, id: &str) -> Option<&'a Row> {
@@ -46,7 +35,8 @@ fn keep_field(row: Row, held: Option<&Row>, key: &str) -> Row {
     }
 }
 
-fn reduce(projection: &ThreadProjection, event: &mut Value, window: Window) -> Applied {
+/// `applyOrchestrationV2ProjectionEvent`, without the trim. An unknown event changes nothing.
+pub(super) fn apply(projection: &ThreadProjection, event: &mut Value, window: Window) -> Applied {
     let text = |key: &str| event.get(key).and_then(Value::as_str).unwrap_or_default();
     if text("threadId") != projection.thread.id() {
         return Applied::Unchanged;

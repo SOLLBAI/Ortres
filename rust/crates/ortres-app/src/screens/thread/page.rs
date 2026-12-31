@@ -147,6 +147,8 @@ pub enum ThreadEvent {
     Find,
     /// For the timeline: show this match of the search, or none any more.
     Match(Option<FindMatch>),
+    /// For the timeline: the search in the thread opened or closed.
+    Finding(bool),
 }
 
 /// What a thread that was not sent yet starts with. The address says it first

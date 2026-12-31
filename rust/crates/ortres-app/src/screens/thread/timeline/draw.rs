@@ -106,6 +106,11 @@ impl Render for TimelineView {
             self.theme = Rc::new(Theme::installed(cx).clone());
         }
         self.texts.next_frame();
+        // After this draw, when the list knows whether it still follows the end.
+        cx.defer_in(window, |this, window, cx| {
+            this.follow_hold(cx);
+            this.keep_focus(window, cx);
+        });
         let window = window.viewport_size().width;
         self.is_narrow = window < px(640.);
         let width = self.list.viewport_bounds().size.width;

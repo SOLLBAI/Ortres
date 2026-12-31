@@ -1,14 +1,19 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use core::prelude::v1::test;
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::*;
 use ortres_client::connection::ConnectionStatus;
-use ortres_client::store::{ThreadState, ThreadStatus};
+use ortres_client::store::{HistoryReach, ThreadState, ThreadStatus};
 use ortres_client::timeline::ToolCallVisibility;
 use serde_json::{Value, json};
 
+use super::holding::Reader;
 use super::recorded::{NOW, conversation, open_everything, thread};
 use super::rows::{Author, Edit, NotHeld, RowKind, Rows};
 use super::status::{Instead, instead, syncing, unreachable};
@@ -191,20 +196,31 @@ fn open_sized(
     room: gpui_kit::Size<gpui_kit::Pixels>,
     cx: &mut TestAppContext,
 ) -> (Entity<TimelineView>, AnyWindowHandle) {
-    let (view, opening) = cx.update(|cx| {
+    let view = cx.update(|cx| {
         gpui_kit::init(cx);
         crate::theme::apply_to_gpui_kit(&Theme::dark(), cx);
+        cx.new(|cx| TimelineView::recorded(state, NOW, cx))
+    });
+    let timeline = view.clone();
+    let window = open_window(room, move |_, _| timeline.into(), cx);
+    (view, window)
+}
+
+fn open_window(
+    room: gpui_kit::Size<gpui_kit::Pixels>,
+    content: impl FnOnce(&mut Window, &mut App) -> AnyView + 'static,
+    cx: &mut TestAppContext,
+) -> AnyWindowHandle {
+    let opening = cx.update(|cx| {
         let bounds = Bounds::new(point(px(0.), px(0.)), room);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             ..WindowOptions::default()
         };
-        let view = cx.new(|cx| TimelineView::recorded(state, NOW, cx));
-        let timeline = view.clone();
-        let opening = cx.open_window(options, |window, cx| {
-            cx.new(|cx| component::Root::new(timeline, window, cx))
-        });
-        (view, opening)
+        cx.open_window(options, |window, cx| {
+            let content = content(window, cx);
+            cx.new(|cx| component::Root::new(content, window, cx))
+        })
     });
     cx.run_until_parked();
     let mut opening = std::pin::pin!(opening);
@@ -212,7 +228,7 @@ fn open_sized(
     let std::task::Poll::Ready(window) = opening.as_mut().poll(&mut waker) else {
         panic!("the window has not opened");
     };
-    (view, window.expect("window opens").into())
+    window.expect("window opens").into()
 }
 
 fn draw(window: AnyWindowHandle, cx: &mut TestAppContext) {
@@ -319,4 +335,314 @@ fn a_match_brings_its_message_into_view(cx: &mut TestAppContext) {
         assert!(view.visible_rows().contains(&at));
         assert_eq!(view.texts.marked(&view.rows.items[at].key), view.mark);
     });
+}
+
+#[test]
+fn a_reader_needs_all_rows_or_those_from_one_item_on() {
+    assert_eq!(Reader::default().reach(), None);
+    let open = Reader {
+        open_from: Some("i1".into()),
+        ..Reader::default()
+    };
+    assert_eq!(open.clone().reach(), Some(HistoryReach::From("i1".into())));
+    let uses: [fn(&mut Reader); 7] = [
+        |reader| reader.away = true,
+        |reader| reader.at_start = true,
+        |reader| reader.loading = true,
+        |reader| reader.revealing = true,
+        |reader| reader.finding = true,
+        |reader| reader.rewinding = true,
+        |reader| reader.at_minimap = true,
+    ];
+    for used in uses {
+        let mut reader = open.clone();
+        used(&mut reader);
+        assert_eq!(
+            reader.clone().reach(),
+            Some(HistoryReach::All),
+            "{reader:?}"
+        );
+    }
+}
+
+fn reader(view: &Entity<TimelineView>, cx: &mut TestAppContext) -> Reader {
+    view.read_with(cx, |view, cx| view.reader(cx))
+}
+
+#[gpui_kit::test]
+fn the_view_sees_what_the_reader_does(cx: &mut TestAppContext) {
+    let (view, window) = open(messages(0..300), cx);
+    draw(window, cx);
+    assert_eq!(reader(&view, cx), Reader::default());
+
+    view.update(cx, |view, cx| view.scroll_to_row(100, cx));
+    draw(window, cx);
+    assert!(reader(&view, cx).away);
+    view.update(cx, |view, cx| view.scroll_to_end(cx));
+    draw(window, cx);
+    assert_eq!(reader(&view, cx), Reader::default());
+
+    let selected = view.update(cx, |view, cx| {
+        let row = view.rows.items.last().unwrap().clone();
+        view.texts.state(&row.key, row.text(), cx)
+    });
+    selected.update(cx, |state, cx| state.select_all(cx));
+    cx.run_until_parked();
+    let last = view.read_with(cx, |view, _| {
+        view.rows.items.last().unwrap().item.id().to_owned()
+    });
+    assert_eq!(reader(&view, cx).open_from.as_deref(), Some(last.as_str()));
+    selected.update(cx, |state, cx| state.clear_selection(cx));
+    assert_eq!(reader(&view, cx).open_from, None);
+
+    let found = crate::screens::thread::find::FindMatch {
+        entry: "i299".into(),
+        query: "wrap".into(),
+        occurrence: 0,
+    };
+    view.update(cx, |view, cx| view.show_match(Some(found), cx));
+    assert!(reader(&view, cx).finding);
+    view.update(cx, |view, cx| view.show_match(None, cx));
+    assert!(!reader(&view, cx).finding);
+}
+
+#[gpui_kit::test]
+fn a_fold_the_reader_opened_counts_until_it_is_closed_or_gone(cx: &mut TestAppContext) {
+    let (view, _) = open(conversation(), cx);
+    let fold = view.read_with(cx, |view, _| {
+        view.rows.items.iter().find_map(|row| match &row.kind {
+            RowKind::Fold { fold, .. } => Some(fold.key.to_string()),
+            _ => None,
+        })
+    });
+    let fold = fold.expect("a fold");
+    view.update(cx, |view, cx| view.toggle(&fold, cx));
+    assert!(reader(&view, cx).open_from.is_some());
+    view.update(cx, |view, cx| view.toggle(&fold, cx));
+    assert_eq!(reader(&view, cx).open_from, None);
+
+    view.update(cx, |view, cx| view.toggle(&fold, cx));
+    show(&view, messages(0..3), cx);
+    assert_eq!(reader(&view, cx).open_from, None);
+}
+
+#[gpui_kit::test]
+fn rows_that_leave_at_the_end_do_not_move_the_reader(cx: &mut TestAppContext) {
+    let (view, window) = open(messages(0..150), cx);
+    view.update(cx, |view, cx| view.scroll_to_row(0, cx));
+    draw(window, cx);
+    view.update(cx, |view, cx| view.scroll_to_end(cx));
+    draw(window, cx);
+    let gone = view.read_with(cx, |view, _| view.rows.items[0].key.clone());
+    assert!(view.read_with(cx, |view, _| view.texts.holds(&gone)));
+    view.update(cx, |view, _| {
+        view.open_messages.insert(Arc::clone(&gone.item));
+    });
+
+    show(&view, messages(100..150), cx);
+    draw(window, cx);
+    view.read_with(cx, |view, _| {
+        assert!(view.list.is_following_tail());
+        assert_eq!(view.visible_rows().end, view.rows.items.len());
+        assert!(!view.texts.holds(&gone));
+        assert!(view.open_messages.is_empty());
+    });
+}
+
+#[gpui_kit::test]
+fn a_turn_that_streams_at_the_end_drops_front_rows_without_a_step(cx: &mut TestAppContext) {
+    let (view, window) = open(messages(0..150), cx);
+    draw(window, cx);
+    let end = |view: &TimelineView| {
+        let last = view.list.bounds_for_item(view.rows.items.len() - 1 + LEAD);
+        (view.list.viewport_bounds().bottom() - last.expect("the last row").bottom()).abs()
+    };
+    let before = view.read_with(cx, |view, _| end(view));
+    for from in 1..4 {
+        show(&view, messages(from * 20..150 + from), cx);
+        // Also before the list is laid out again, which the button reads.
+        view.read_with(cx, |view, _| assert!(!view.is_away_from_end()));
+        draw(window, cx);
+        view.read_with(cx, |view, _| {
+            assert!(view.list.is_following_tail());
+            assert!(!view.is_away_from_end());
+            assert_eq!(end(view), before);
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn the_keys_work_after_the_focused_row_left_the_screen(cx: &mut TestAppContext) {
+    let (view, window) = open(messages(0..300), cx);
+    draw(window, cx);
+    let (text, words) = view.update(cx, |view, cx| {
+        let row = view.rows.items.last().unwrap().clone();
+        (view.texts.state(&row.key, row.text(), cx), row)
+    });
+    // A drag over its first words focuses the row's text and selects them.
+    let bounds = text.read_with(cx, |text, _| text.bounds());
+    let from = bounds.origin + point(px(1.), px(8.));
+    let to = from + point(px(200.), px(0.));
+    let mut at = VisualTestContext::from_window(window, cx);
+    at.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    at.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+    at.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    draw(window, cx);
+    let copy = if cfg!(target_os = "macos") {
+        "cmd-c"
+    } else {
+        "ctrl-c"
+    };
+    let copied = |cx: &mut TestAppContext| {
+        cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
+        cx.simulate_keystrokes(window, copy);
+        cx.read_from_clipboard().and_then(|item| item.text())
+    };
+    let selected = copied(cx);
+    let start = &words.text()[..4];
+    assert!(
+        selected
+            .as_deref()
+            .is_some_and(|text| text.starts_with(start))
+    );
+
+    cx.simulate_keystrokes(window, "home");
+    draw(window, cx);
+    draw(window, cx);
+    view.read_with(cx, |view, _| assert!(!view.list.is_following_tail()));
+
+    cx.simulate_keystrokes(window, "end");
+    draw(window, cx);
+    view.read_with(cx, |view, _| assert!(view.list.is_following_tail()));
+}
+
+/// A plain click into the last row's text, which focuses it and selects nothing.
+fn click_last_row(view: &Entity<TimelineView>, window: AnyWindowHandle, cx: &mut TestAppContext) {
+    let bounds = view.update(cx, |view, cx| {
+        let row = view.rows.items.last().unwrap().clone();
+        view.texts.state(&row.key, row.text(), cx).read(cx).bounds()
+    });
+    let at = bounds.origin + point(px(5.), px(8.));
+    VisualTestContext::from_window(window, cx).simulate_click(at, Modifiers::default());
+    draw(window, cx);
+}
+
+/// Lets go of the text that a click focused, so that nothing owns its focus handle.
+fn drop_the_row_texts(
+    view: &Entity<TimelineView>,
+    window: AnyWindowHandle,
+    cx: &mut TestAppContext,
+) {
+    view.update(cx, |view, cx| {
+        view.list.scroll_to(ListOffset {
+            item_ix: view.rows.items.len() / 2,
+            offset_in_item: px(0.),
+        });
+        view.texts.retain(&HashSet::new());
+        cx.notify();
+    });
+    cx.run_until_parked();
+    draw(window, cx);
+}
+
+fn press(window: AnyWindowHandle, key: &str, cx: &mut TestAppContext) {
+    cx.simulate_keystrokes(window, key);
+    for _ in 0..3 {
+        draw(window, cx);
+    }
+}
+
+fn top(view: &Entity<TimelineView>, cx: &mut TestAppContext) -> (usize, gpui_kit::Pixels) {
+    view.read_with(cx, |view, _| {
+        let at = view.list.logical_scroll_top();
+        (at.item_ix, at.offset_in_item)
+    })
+}
+
+#[gpui_kit::test]
+fn the_keys_load_page_after_page_after_a_click(cx: &mut TestAppContext) {
+    let paged = |from: usize| {
+        let mut state = messages(from..600);
+        state.history.has_more = from > 0;
+        state
+    };
+    let (view, window) = open(paged(300), cx);
+    draw(window, cx);
+    click_last_row(&view, window, cx);
+    drop_the_row_texts(&view, window, cx);
+
+    for (older, oldest) in [(150, "i300"), (0, "i150")] {
+        press(window, "home", cx);
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.list.logical_scroll_top().item_ix, 0);
+            assert!(view.rows.items[0].is_entry(oldest));
+        });
+        // The page that this asked for arrives.
+        show(&view, paged(older), cx);
+        draw(window, cx);
+    }
+    press(window, "home", cx);
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.list.logical_scroll_top().item_ix, 0);
+        assert!(view.rows.items[0].is_entry("i0"));
+    });
+
+    press(window, "end", cx);
+    for _ in 0..4 {
+        let before = top(&view, cx);
+        press(window, "pageup", cx);
+        assert!(top(&view, cx) < before);
+    }
+    press(window, "end", cx);
+    view.read_with(cx, |view, _| assert!(view.list.is_following_tail()));
+}
+
+/// The timeline with a message box below it.
+struct Beside {
+    timeline: Entity<TimelineView>,
+    message: Entity<InputState>,
+}
+
+impl Render for Beside {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(div().h(px(600.)).child(self.timeline.clone()))
+            .child(Input::new(&self.message))
+    }
+}
+
+#[gpui_kit::test]
+fn the_message_box_keeps_the_keyboard_when_rows_leave(cx: &mut TestAppContext) {
+    let (view, _) = open(messages(0..300), cx);
+    let message = Rc::new(RefCell::new(None));
+    let window = open_window(
+        size(px(900.), px(700.)),
+        {
+            let (timeline, message) = (view.clone(), message.clone());
+            move |window, cx| {
+                let input = cx.new(|cx| InputState::new(window, cx));
+                *message.borrow_mut() = Some(input.clone());
+                cx.new(|_| Beside {
+                    timeline,
+                    message: input,
+                })
+                .into()
+            }
+        },
+        cx,
+    );
+    let message = message.borrow_mut().take().unwrap();
+    draw(window, cx);
+    click_last_row(&view, window, cx);
+    cx.update_window(window, |_, window, cx| {
+        message.update(cx, |message, cx| message.focus(window, cx));
+    })
+    .unwrap();
+    draw(window, cx);
+    drop_the_row_texts(&view, window, cx);
+    cx.simulate_input(window, "hello");
+    message.read_with(cx, |message, _| assert_eq!(message.value(), "hello"));
 }

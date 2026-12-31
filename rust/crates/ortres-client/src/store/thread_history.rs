@@ -42,14 +42,18 @@ impl HistoryPage {
     /// Whether the page reaches the start of a turn. Steers join a running one; every other
     /// user message and every notification opens one.
     pub fn starts_turn(&self) -> bool {
-        self.items.iter().any(|row| match row.item.str("type") {
-            Some("notification") => true,
-            Some("user_message") => !matches!(
-                row.item.str("inputIntent"),
-                Some("steer" | "promoted_queued_to_steer")
-            ),
-            _ => false,
-        })
+        self.items.iter().any(|row| opens_turn(&row.item))
+    }
+}
+
+pub(super) fn opens_turn(item: &Row) -> bool {
+    match item.str("type") {
+        Some("notification") => true,
+        Some("user_message") => !matches!(
+            item.str("inputIntent"),
+            Some("steer" | "promoted_queued_to_steer")
+        ),
+        _ => false,
     }
 }
 
