@@ -8,7 +8,6 @@ pub mod code_block;
 pub mod images;
 pub mod links;
 pub mod syntax;
-pub mod syntax;
 
 use std::sync::Arc;
 
