@@ -7,6 +7,7 @@
 pub mod alert;
 pub mod badge;
 pub mod button;
+pub mod choice;
 pub mod closing_positioner;
 pub mod combobox;
 pub mod dialog;
@@ -29,6 +30,7 @@ pub use button::{
     Button, ButtonSize, ButtonVariant, IconButton, InlineButton, InlineButtonTone,
     InlineTouchTarget,
 };
+pub use choice::Choice;
 pub use closing_positioner::{ClosingPositioner, PopupAlign, PopupPlacement, PopupSide};
 pub use combobox::{
     Combobox, ComboboxClear, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList,

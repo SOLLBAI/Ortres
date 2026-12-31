@@ -61,12 +61,13 @@ pub fn wireframe(panes: &[Colors], theme: &Theme) -> Div {
                         .bottom_0()
                         .w(relative(if two { 2. } else { 1. }))
                         .left(relative(if at == 0 { 0. } else { -1. }))
-                        .child(pane(colors)),
+                        .child(pane(colors, theme.sizes.radius_lg - px(1.))),
                 )
         }))
 }
 
-fn pane(colors: &Colors) -> Div {
+/// `overflow_hidden` cuts along a rectangle, so the corners are rounded here.
+fn pane(colors: &Colors, radius: Pixels) -> Div {
     let line = paint(colors, "messageAction").grayscale().opacity(0.25);
     let block = |left: f32, top: f32, width: f32, height: f32| {
         div()
@@ -82,10 +83,12 @@ fn pane(colors: &Colors) -> Div {
     div()
         .relative()
         .size_full()
+        .rounded(radius)
         .bg(paint(colors, "canvas"))
         .child(
             block(0., 0., 0.22, 1.)
                 .rounded_none()
+                .rounded_l(radius)
                 .bg(paint(colors, "sidebar"))
                 .border_r_1()
                 .border_color(line),

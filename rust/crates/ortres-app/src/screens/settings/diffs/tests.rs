@@ -230,6 +230,7 @@ fn source_copy_exists_in_the_web_diffs_files() {
 fn renders_diffs_and_worktrees_light_and_dark(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     for theme in [Theme::light(), Theme::dark()] {
+        cx.update(|cx| crate::theme::apply_to_gpui_kit(&theme, cx));
         let opening =
             cx.update(|cx| open_screen(cx, theme, DiffsModel::recorded(), Arc::new(|_| {})));
         cx.run_until_parked();

@@ -243,7 +243,7 @@ fn queued_command(action: &QueuedAction, command_id: &str, thread_id: &str, run_
 }
 
 /// A version 4 UUID, as `crypto.randomUUID()` makes.
-fn uuid_v4() -> Result<String, CommandError> {
+pub fn uuid_v4() -> Result<String, CommandError> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(|_| CommandError::Random)?;
     bytes[6] = bytes[6] & 0x0f | 0x40;
