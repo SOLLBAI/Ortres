@@ -53,7 +53,7 @@ pub(super) fn page(
     filter: CommentFilter,
     shown: usize,
     oldest_first: bool,
-) -> (Vec<&'a Conversation>, usize) {
+) -> (Vec<&Conversation>, usize) {
     let passing: Vec<_> = conversations
         .iter()
         .filter(|it| it.passes(filter))
