@@ -89,6 +89,12 @@ impl Place {
         project.is_some_and(|project| project.get("isScratch") == Some(&Value::Bool(true)))
     }
 
+    pub fn tracks_folders(&self) -> bool {
+        let project = self.project.as_ref();
+        let folders = project.and_then(|project| project.get("trackedFolders")?.as_array());
+        folders.is_some_and(|folders| !folders.is_empty())
+    }
+
     /// `deriveCanInterruptRunningThread`
     pub fn is_running(&self) -> bool {
         let runtime = self.thread.as_ref().and_then(|row| row.get("runtime"));

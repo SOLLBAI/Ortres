@@ -21,6 +21,8 @@ use crate::live::commands::{detach_sessions, dispatch, holds, notify_failure};
 use crate::live::{self, Live};
 use crate::screens::thread::page::{NewThread, ThreadContext};
 use crate::screens::thread::panel::details::row;
+use crate::screens::worktrees::repositories::{self, Repositories};
+use crate::screens::worktrees::strings as words;
 use crate::shell::sidebar::picker::{Item, Picker, PickerEvent};
 use crate::theme::Theme;
 use crate::ui::{Switch, SwitchSize, Tooltip};
@@ -30,7 +32,7 @@ const CREATE: &str = "--create";
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub(super) struct Ref {
+pub struct Ref {
     pub name: String,
     pub is_remote: bool,
     pub remote_name: Option<String>,
@@ -41,19 +43,19 @@ pub(super) struct Ref {
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub(super) struct RefPage {
+pub struct RefPage {
     pub refs: Vec<Ref>,
     pub next_cursor: Option<Value>,
     pub total_count: u64,
 }
 
 /// `sanitizeNewRefName`
-pub(super) fn new_ref_name(text: &str) -> String {
+pub fn new_ref_name(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join("-")
 }
 
 /// `BranchPickerRefItem`'s badge.
-pub(super) fn badge(item: &Ref, project_root: Option<&str>) -> Option<&'static str> {
+pub fn badge(item: &Ref, project_root: Option<&str>) -> Option<&'static str> {
     let elsewhere = item.worktree_path.is_some() && item.worktree_path.as_deref() != project_root;
     if item.current {
         Some(strings::BADGE_CURRENT)
@@ -107,6 +109,8 @@ pub struct BranchBar {
     busy: bool,
     looking_for_base: bool,
     recorded: bool,
+    /// For a project that tracks repositories, before its thread is sent.
+    repositories: Option<Entity<Repositories>>,
     _checkout: Option<Subscription>,
     _context: Subscription,
 }
@@ -125,6 +129,7 @@ impl BranchBar {
             busy: false,
             looking_for_base: false,
             recorded: false,
+            repositories: None,
             _checkout: None,
             _context: changed,
         };
@@ -153,7 +158,11 @@ impl BranchBar {
         let place = Place::read(self.context.read(cx), cx);
         if place != self.place {
             let moved = place.cwd() != self.place.cwd();
+            let other_project = self.repositories_of(&place) != self.repositories_of(&self.place);
             self.place = place;
+            if other_project {
+                self.follow_repositories(cx);
+            }
             if moved {
                 self.picked = None;
                 self.checkout = self.place.cwd().map(|cwd| Checkout::of(cwd, cx));
@@ -165,6 +174,41 @@ impl BranchBar {
             cx.notify();
         }
         self.settle_new_thread(cx);
+    }
+
+    /// The project whose repositories the user can choose from (`offersRepositoryChoice`).
+    fn repositories_of<'a>(&self, place: &'a Place) -> Option<&'a str> {
+        let project = place.project.as_ref()?;
+        let offers = self.shows == Shows::Bar && place.thread.is_none();
+        (offers && place.tracks_folders()).then(|| project.id())
+    }
+
+    fn follow_repositories(&mut self, cx: &mut Context<Self>) {
+        let project = self.repositories_of(&self.place).map(str::to_owned);
+        let root = self.place.project_root().unwrap_or_default().to_owned();
+        let had_one = self.repositories.is_some();
+        self.repositories = project.map(|id| {
+            let context = self.context.clone();
+            let view = cx.new(|cx| Repositories::new(context, id, root, cx));
+            // Whether there is a worktree to choose depends on what it finds.
+            cx.observe(&view, |_, _, cx| cx.notify()).detach();
+            view
+        });
+        if had_one {
+            self.change_new_thread(cx, |next| next.repositories = None);
+        }
+    }
+
+    fn has_repositories(&self, cx: &App) -> bool {
+        let view = self.repositories.as_ref();
+        view.is_some_and(|view| view.read(cx).has_choices())
+    }
+
+    /// A plain folder, which has no branch of its own; not one that is still being read.
+    fn is_plain(&self, cx: &App) -> bool {
+        let local = self.checkout.as_ref();
+        let local = local.and_then(|checkout| checkout.read(cx).local());
+        local.is_some_and(|local| !local.is_repo)
     }
 
     fn on_status(&mut self, cx: &mut Context<Self>) {
@@ -200,7 +244,11 @@ impl BranchBar {
             next.new_worktree = Some(worktree && next.worktree_path.is_none());
             next.start_from_origin = origin;
         }
-        if next.new_worktree != Some(true) {
+        if next.new_worktree == Some(true) && self.is_plain(cx) {
+            // Each repository without this branch, or with `HEAD`, starts from its default one.
+            let base = repositories::base_branch(project.id(), cx);
+            next.branch = Some(if base.is_empty() { "HEAD".into() } else { base });
+        } else if next.new_worktree != Some(true) {
             next.branch = self.status_branch(cx).or(next.branch);
         } else if next.branch.is_none() {
             self.look_for_base(cx);
@@ -729,14 +777,7 @@ impl BranchBar {
     fn branch_label(&self, cx: &App) -> String {
         match self.branch(cx) {
             None => strings::SELECT_REF.to_owned(),
-            Some(branch) if self.picks_base() => {
-                let text = if self.place.start_from_origin {
-                    strings::FROM_REMOTE
-                } else {
-                    strings::FROM
-                };
-                text.replace("{branch}", &branch)
-            }
+            Some(branch) if self.picks_base() => base_label(&branch, self.place.start_from_origin),
             Some(branch) => branch,
         }
     }
@@ -861,12 +902,22 @@ enum Choice {
     Previous(String, Option<String>),
 }
 
+/// `resolveBranchTriggerLabel` for the branch that a new worktree starts from.
+pub fn base_label(branch: &str, from_remote: bool) -> String {
+    let text = if from_remote {
+        strings::FROM_REMOTE
+    } else {
+        strings::FROM
+    };
+    text.replace("{branch}", branch)
+}
+
 fn is_repo(checkout: Option<&Entity<Checkout>>, cx: &App) -> bool {
     let local = checkout.and_then(|checkout| checkout.read(cx).local());
     local.is_some_and(|local| local.is_repo)
 }
 
-pub(super) fn read_page(answer: Value) -> Option<RefPage> {
+pub fn read_page(answer: Value) -> Option<RefPage> {
     serde_json::from_value(answer).ok()
 }
 
@@ -874,9 +925,24 @@ impl Render for BranchBar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::installed(cx).clone();
         // Without a repository there is neither a branch nor a worktree to choose.
-        let shown = !self.place.is_scratch() && is_repo(self.checkout.as_ref(), cx);
+        let is_repo = is_repo(self.checkout.as_ref(), cx);
+        let shown = !self.place.is_scratch() && (is_repo || self.has_repositories(cx));
         let workspace = shown && self.shows != Shows::BranchRow;
-        let branch = shown && self.shows != Shows::WorkspaceRow;
+        let branch = shown && is_repo && self.shows != Shows::WorkspaceRow;
+        let repositories = self.repositories.clone();
+        let repositories = repositories.filter(|_| shown && self.place.new_worktree);
+        if let Some(repositories) = &repositories {
+            repositories.update(cx, |view, cx| view.names_base(!is_repo, cx));
+        }
+        let base = self.place.project.as_ref().filter(|_| !is_repo);
+        let base = base.map(|project| repositories::base_branch(project.id(), cx));
+        let base = base.filter(|_| repositories.is_some()).map(|base| {
+            if base.is_empty() {
+                words::FROM_OWN_DEFAULT.to_owned()
+            } else {
+                words::FROM_BRANCH.replace("{branch}", &base)
+            }
+        });
         h_flex()
             .min_w_0()
             .when(self.shows != Shows::Bar, |bar| bar.w_full())
@@ -885,6 +951,16 @@ impl Render for BranchBar {
             .when(workspace, |bar| {
                 bar.child(self.render_workspace(&theme, cx))
             })
+            .children(repositories)
+            .children(base.map(|base| {
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .px_1()
+                    .text_xs()
+                    .text_color(theme.colors.muted_foreground)
+                    .child(base)
+            }))
             .when(branch, |bar| bar.child(self.render_branch(cx)))
     }
 }

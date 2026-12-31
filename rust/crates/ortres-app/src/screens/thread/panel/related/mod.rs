@@ -95,12 +95,26 @@ fn recorded_threads(recorded: &Value) -> Vec<Row> {
 
 fn recorded_projection(recorded: &Value) -> ortres_client::store::ThreadProjection {
     let own = &recorded["projection"];
+    let rows = |name: &str| std::sync::Arc::new(recorded_rows(&own[name]));
     ortres_client::store::ThreadProjection {
         thread: Row::from(own["thread"].clone()),
-        runs: recorded_rows(&own["runs"]).into(),
-        subagents: recorded_rows(&own["subagents"]).into(),
-        context_transfers: recorded_rows(&own["contextTransfers"]).into(),
-        ..Default::default()
+        runs: rows("runs"),
+        attempts: rows("attempts"),
+        nodes: rows("nodes"),
+        subagents: rows("subagents"),
+        provider_sessions: rows("providerSessions"),
+        provider_threads: rows("providerThreads"),
+        provider_turns: rows("providerTurns"),
+        runtime_requests: rows("runtimeRequests"),
+        messages: rows("messages"),
+        plans: rows("plans"),
+        turn_items: rows("turnItems"),
+        checkpoint_scopes: rows("checkpointScopes"),
+        checkpoints: rows("checkpoints"),
+        context_handoffs: rows("contextHandoffs"),
+        context_transfers: rows("contextTransfers"),
+        visible_turn_items: std::sync::Arc::default(),
+        updated_at: "".into(),
     }
 }
 

@@ -9,7 +9,6 @@ use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _, WindowExt as _};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::checkout::{Checkout, OnBranch, Request};
@@ -427,7 +426,6 @@ impl GitActions {
 fn two_lines(label: String, reason: String) -> PopupMenuItem {
     let name = format!("{label}, {reason}");
     PopupMenuItem::element(move |_, cx| {
-        let theme = Theme::installed(cx);
         v_flex()
             .max_w(px(300.))
             .child(label.clone())

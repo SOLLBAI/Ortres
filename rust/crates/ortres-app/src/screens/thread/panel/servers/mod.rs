@@ -238,7 +238,7 @@ impl ServersView {
                     .tooltip(strings::HINT.replace("{click}", click))
                     .disabled(!holds(cx, PREVIEW_OPERATE))
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                        this.open(&clicked, event.modifiers().secondary(), window, cx);
+                        this.open(&clicked, event.modifiers().secondary(cx), window, cx);
                     })),
             )
             .when(can_stop, |item| {

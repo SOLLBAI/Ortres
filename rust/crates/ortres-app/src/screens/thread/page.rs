@@ -55,6 +55,8 @@ pub struct NewThread {
     /// Whether it gets a worktree of its own; `None` until the server's settings are here.
     pub new_worktree: Option<bool>,
     pub start_from_origin: bool,
+    /// The tracked repositories that the worktree takes; `None` leaves it to the server.
+    pub repositories: Option<Vec<String>>,
 }
 
 /// The thread that every part of the page shows.

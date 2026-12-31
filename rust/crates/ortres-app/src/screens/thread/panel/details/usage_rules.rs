@@ -70,7 +70,9 @@ pub fn upcoming(at_ms: i64, now_ms: i64, twelve_hour: bool) -> String {
         1 => strings::TOMORROW_AT.replace("{time}", &time),
         _ => {
             let date = iso_from_ms(wall);
-            let part = |range| date.get(range).unwrap_or_default().trim_start_matches('0');
+            let part = |range: std::ops::Range<usize>| {
+                date.get(range).unwrap_or_default().trim_start_matches('0')
+            };
             format!("{}/{} {time}", part(5..7), part(8..10))
         }
     }

@@ -2,7 +2,7 @@
 
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
+use gpui_kit::component::button::Button as KitButton;
 use gpui_kit::component::input::{InputState, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, Icon};

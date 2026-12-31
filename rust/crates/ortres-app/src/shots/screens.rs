@@ -71,6 +71,11 @@ pub fn thread_details(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyVi
     on_background(theme, theme.colors.card, Some(320.), view.into(), cx)
 }
 
+pub fn worktrees(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    let view = cx.new(|cx| screens::worktrees::Recorded::new(window, cx));
+    on_background(theme, theme.colors.popover, Some(576.), view.into(), cx)
+}
+
 pub fn script_editor(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
     let view = screens::thread::scripts::recorded_editor(window, cx);
     on_background(theme, theme.colors.popover, Some(512.), view, cx)

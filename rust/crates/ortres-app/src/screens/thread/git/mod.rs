@@ -9,7 +9,7 @@ mod header;
 pub mod place;
 mod publish;
 pub mod rules;
-mod strings;
+pub mod strings;
 #[cfg(test)]
 mod tests;
 

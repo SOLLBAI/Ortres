@@ -34,6 +34,10 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::thread_details,
     },
     ScreenShot {
+        id: "worktrees",
+        build: crate::screens::worktrees,
+    },
+    ScreenShot {
         id: "script-editor",
         build: crate::screens::script_editor,
     },
