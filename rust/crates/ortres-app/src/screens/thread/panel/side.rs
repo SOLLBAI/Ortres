@@ -51,7 +51,7 @@ impl SideChat {
 }
 
 impl Render for SideChat {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
             .id(("side-chat", self.context.entity_id()))
             .size_full()

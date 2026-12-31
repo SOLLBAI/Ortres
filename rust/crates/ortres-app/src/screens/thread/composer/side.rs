@@ -128,9 +128,9 @@ impl Composer {
                             this.sent(Ok(()), window, cx);
                         }
                         let tab = PanelTab::SideChat { thread };
-                        let _ = this
-                            .context
-                            .update(cx, |_, cx| cx.emit(ThreadEvent::OpenPanel(tab)));
+                        if let Some(context) = this.context() {
+                            context.update(cx, |_, cx| cx.emit(ThreadEvent::OpenPanel(tab)));
+                        }
                     }
                     // A message goes back into the box, which says why.
                     Err(error) if had_message => this.sent(Err(error), window, cx),
