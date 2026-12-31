@@ -1,7 +1,7 @@
 //! Server side of the protocol for one connection, matching effect's `RpcServer`
 //! with the options Ortres uses (`disableFatalDefects`, no tracing).
 
-use crate::frame::{FRAME_PART_BYTES, decode_frame, split_frame};
+use crate::frame::{FRAME_PART_BYTES, Frames, decode_frame};
 use crate::message::{DecodeError, Exit, FromClient, FromServer, Request, RequestId, error_defect};
 use futures::future::{AbortHandle, Abortable, BoxFuture};
 use futures::stream::BoxStream;
@@ -353,7 +353,10 @@ pub async fn serve_connection<I, O>(
             } => out.push(FromServer::Pong),
         }
         for message in out {
-            for text in encode_frames(&message, options.split_frames) {
+            let frames = encode_frames(&message, options.split_frames);
+            // The values are not needed while the text goes out.
+            drop(message);
+            for text in frames {
                 if outgoing.send(text).await.is_err() {
                     break 'connection;
                 }
@@ -363,13 +366,8 @@ pub async fn serve_connection<I, O>(
 }
 
 /// The text frames for one message, split into parts when the client asked.
-pub fn encode_frames(message: &FromServer, split: bool) -> Vec<String> {
-    let text = message.encode_text();
-    if split {
-        split_frame(&text, FRAME_PART_BYTES)
-    } else {
-        vec![text]
-    }
+pub fn encode_frames(message: &FromServer, split: bool) -> Frames {
+    Frames::new(message.encode_text(), split.then_some(FRAME_PART_BYTES))
 }
 
 async fn next_ack(acks: &Semaphore) {

@@ -11,7 +11,6 @@
 
 use crate::methods::is_untrimmed;
 use rusqlite::Connection;
-use rusqlite::types::Value as Sql;
 use serde::Deserialize;
 use serde::de::{Deserializer, MapAccess, Visitor};
 use serde_json::value::RawValue;
@@ -50,13 +49,6 @@ pub fn is_valid_input(payload: &Value) -> bool {
     project && per_conversation && window
 }
 
-fn text(value: &Sql) -> Option<&str> {
-    match value {
-        Sql::Text(text) => Some(text),
-        _ => None,
-    }
-}
-
 /// The `TeamWorkspaceResult` for a payload `is_valid_input` accepted, in the
 /// schema's key order. `None` hands the request to Node.
 pub fn answer(connection: &Connection, payload: &Value) -> Option<Value> {
@@ -68,9 +60,9 @@ pub fn answer(connection: &Connection, payload: &Value) -> Option<Value> {
     let Some(row) = rows.next().ok()? else {
         return Some(json!({ "state": null, "updatedAt": null, "revision": null }));
     };
-    let state = row.get::<_, Sql>(0).ok()?;
-    let updated_at = row.get::<_, Sql>(1).ok()?;
-    let (state, updated_at) = (text(&state)?, text(&updated_at)?);
+    // Borrowed from SQLite: a copy would be the whole document a second time.
+    let state = row.get_ref(0).ok()?.as_str().ok()?;
+    let updated_at = row.get_ref(1).ok()?.as_str().ok()?;
     if let Some(window) = payload.get("messagesWindow") {
         let Some(doc) = document(state)? else {
             return Some(json!({

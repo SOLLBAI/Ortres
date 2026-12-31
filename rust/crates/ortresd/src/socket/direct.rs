@@ -441,7 +441,10 @@ async fn converse<S, E>(
             if let Some(id) = methods::deferred_request(&reply) {
                 reply = failed(id.clone(), without_node());
             }
-            for frame in encode_frames(&reply, split_frames) {
+            let frames = encode_frames(&reply, split_frames);
+            // The values are not needed while the text goes out.
+            drop(reply);
+            for frame in frames {
                 if client.send(Message::Text(frame.into())).await.is_err() {
                     return;
                 }
