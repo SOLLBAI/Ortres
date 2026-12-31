@@ -115,15 +115,6 @@ jobs:
       - name: Test the layout of the package
         run: vp test run scripts/native-installer.test.ts
 
-      # TEMPORARY: removed before this branch is offered.
-      - name: Format and lint of the changed scripts
-        continue-on-error: true
-        shell: bash
-        run: |
-          files="scripts/build-native-installer.ts scripts/lib/native-licenses.ts scripts/lib/native-package.ts scripts/lib/native-keeper.ts scripts/native-installer.test.ts scripts/verify-native-installer.ts"
-          vp fmt --check $files || { vp fmt $files && git diff -- $files; }
-          vp lint --report-unused-disable-directives $files
-          vp run --filter @ortres/scripts typecheck
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
