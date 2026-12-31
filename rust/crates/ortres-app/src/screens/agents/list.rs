@@ -569,7 +569,6 @@ impl AgentsPage {
         let button = kit::pressable(SharedString::from(row.key.clone()), theme)
             .track_focus(&focus)
             .aria_label(row.name.clone())
-            .aria_selected(selected)
             .mb(px(2.))
             .w_full()
             .flex()
@@ -722,7 +721,6 @@ impl AgentsPage {
             items = items.child(
                 kit::pressable(SharedString::from(format!("session-{id}")), theme)
                     .aria_label(title.to_owned())
-                    .aria_selected(selected)
                     .flex()
                     .items_center()
                     .gap(px(6.))
