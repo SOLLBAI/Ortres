@@ -26,6 +26,7 @@ fn source<'a>(projects: &'a [Row], threads: &'a [Row], open: Option<&'a str>) ->
         open_thread: open,
         scratch_root: None,
         issues: true,
+        workflows: false,
         can_pin: true,
         now_ms: 1_798_675_200_000,
     }
@@ -61,7 +62,7 @@ fn lists_the_first_actions_and_the_recent_threads() {
                     "action:parallel-worktrees",
                     "action:pull-requests",
                     "action:issues",
-                    "action:settings",
+                    "action:usage",
                     "action:more-actions",
                 ]
             ),
@@ -88,7 +89,10 @@ fn offers_only_what_the_page_and_the_server_allow() {
             "action:new-thread",
             "action:new-thread-in",
             "action:pull-requests",
-            "action:settings",
+            "action:usage",
+            "action:agents",
+            "action:marketplace",
+            "action:more-actions",
         ]
     );
 }
@@ -102,7 +106,15 @@ fn a_leading_angle_bracket_searches_actions_only() {
         "> settings",
         false,
     );
-    assert_eq!(values(&shown), [("Actions", vec!["action:settings"])]);
+    let mut found = values(&shown);
+    found.iter_mut().for_each(|group| group.1.sort_unstable());
+    assert_eq!(
+        found,
+        [(
+            "Actions",
+            vec!["action:project-settings", "action:settings"]
+        )]
+    );
 }
 
 #[test]

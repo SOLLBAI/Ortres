@@ -21,7 +21,9 @@ use super::words::{self, Step};
 use super::{Chat, Typed, strings as s};
 use crate::screens::thread::timeline::clock::now_ms;
 use crate::theme::Theme;
-use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, Spinner, SpinnerSize, SpinnerTone};
+use crate::ui::{
+    Button, ButtonSize, ButtonVariant, IconButton, Spinner, SpinnerSize, SpinnerTone, stop_icon,
+};
 
 /// Faces on the folded line; the rest are a number.
 const SUMMARY_FACES: usize = 5;
@@ -475,7 +477,7 @@ impl Chat {
             .children(pause)
             .child(
                 Button::new(key("stop"))
-                    .icon(IconName::Square)
+                    .icon(stop_icon())
                     .label(if row.stopping { s::FORCE_STOP } else { s::STOP })
                     .aria_label(with(s::STOP_MEMBER, "name", name))
                     .variant(ButtonVariant::Outline)
@@ -520,7 +522,7 @@ impl Chat {
         };
         let only = offers_one.then(|| self.stop_only(stoppable, cx)).flatten();
         let title = format!("{words}?");
-        IconButton::new(id, IconName::Square)
+        IconButton::new(id, stop_icon())
             .label(words)
             .tooltip(s::STOP_ALL)
             .variant(ButtonVariant::Destructive)

@@ -14,6 +14,7 @@ pub struct Choice {
     value: SharedString,
     options: Vec<(SharedString, SharedString)>,
     disabled: bool,
+    tall: bool,
     aria_label: Option<SharedString>,
     on_pick: Option<PickHandler>,
 }
@@ -25,9 +26,16 @@ impl Choice {
             value: value.into(),
             options: Vec::new(),
             disabled: false,
+            tall: false,
             aria_label: None,
             on_pick: None,
         }
+    }
+
+    /// As high as a field and an icon button, to stand in one row with them.
+    pub fn tall(mut self) -> Self {
+        self.tall = true;
+        self
     }
 
     pub fn option(
@@ -84,11 +92,13 @@ impl RenderOnce for Choice {
         let mut trigger = KitButton::new(ElementId::Name(self.id))
             .secondary()
             .outline()
-            .small()
             .label(label)
             .dropdown_caret(true)
             .disabled(self.disabled)
             .min_w(px(160.));
+        if !self.tall {
+            trigger = trigger.small();
+        }
         if let Some(label) = self.aria_label {
             trigger = trigger.accessibility_label(label);
         }

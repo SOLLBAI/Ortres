@@ -342,6 +342,22 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::agents_chat,
     },
     ScreenShot {
+        id: "agents-commands",
+        build: crate::screens::agents_commands,
+    },
+    ScreenShot {
+        id: "agents-project-menu",
+        build: crate::screens::agents_project_menu,
+    },
+    ScreenShot {
+        id: "agents-working",
+        build: crate::screens::agents_working,
+    },
+    ScreenShot {
+        id: "agents-working-open",
+        build: crate::screens::agents_working,
+    },
+    ScreenShot {
         id: "pull-requests.list",
         build: crate::screens::pull_requests_list,
     },
@@ -446,6 +462,16 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
 /// Look a screen up by its id, for the Windows child process and the tests.
 pub fn find(id: &str) -> Option<&'static ScreenShot> {
     SCREENSHOTS.iter().find(|screen| screen.id == id)
+}
+
+/// What is done in the window before its picture, as lines of the GPUI Kit driver.
+pub fn steps(id: &str) -> &'static [&'static str] {
+    match id {
+        "agents-commands" => &["click label:\"Message the team\"", "type /"],
+        "agents-project-menu" => &["click id:chat-project"],
+        "agents-working-open" => &["click id:chat-working-more"],
+        _ => &[],
+    }
 }
 
 #[cfg(test)]
