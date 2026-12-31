@@ -790,7 +790,6 @@ impl DiffView {
 struct Look {
     theme: Theme,
     font: SharedString,
-    column: f32,
     number_width: f32,
 }
 
@@ -877,7 +876,6 @@ impl Render for DiffView {
         let digits = self.document.last_line_number.max(1).ilog10() + 1;
         let look = Rc::new(Look {
             font: code_font(cx),
-            column,
             number_width: digits.max(3) as f32 * column + 8.,
             theme,
         });
