@@ -263,10 +263,7 @@ impl UsageScreen {
             if self.model.metric() != UsageMetric::Limits {
                 self.choose(|model, run| model.select_window(days, run), cx);
             }
-        } else if let Some(metric) = command
-            .strip_prefix("usage.")
-            .and_then(UsageMetric::parse)
-        {
+        } else if let Some(metric) = command.strip_prefix("usage.").and_then(UsageMetric::parse) {
             self.choose(|model, run| model.select_metric(metric, run), cx);
         }
     }
