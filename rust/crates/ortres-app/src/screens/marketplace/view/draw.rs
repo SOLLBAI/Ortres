@@ -1,6 +1,7 @@
 //! What the page and its two dialogs look like.
 
 use super::*;
+use crate::screens::thread::timeline::clock::Clock;
 
 /// The icon the catalog names; brands without one get the catalog's plain box.
 fn item_icon(name: &str) -> Icon {
@@ -885,7 +886,10 @@ impl MarketplaceView {
             let scope = installed_scope_label(installation);
             facts = facts.child(self.note(s::scope_value(&scope), cx));
         }
-        facts = facts.child(self.note(s::updated_date(date(&installation.updated_at)), cx));
+        facts = facts.child(self.note(
+            s::updated_date(&date_time(&installation.updated_at, Clock::new(""))),
+            cx,
+        ));
         if let Some(account) = &installation.account_label {
             facts = facts.child(self.note(s::account_value(account), cx));
         }
@@ -1015,9 +1019,13 @@ impl MarketplaceView {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(s::INSTALLATION),
                             )
-                            .child(
-                                self.note(s::installed_date(date(&installation.installed_at)), cx),
-                            ),
+                            .child(self.note(
+                                s::installed_date(&date_time(
+                                    &installation.installed_at,
+                                    Clock::new(""),
+                                )),
+                                cx,
+                            )),
                     )
                     .child(
                         Badge::new("marketplace-health", status_label(installation))
@@ -1077,7 +1085,7 @@ impl MarketplaceView {
             meta = format!("{meta} · v{version}");
         }
         if let Some(updated) = &item.updated_at {
-            meta = format!("{meta} · {}", date(updated));
+            meta = format!("{meta} · {}", date(updated, Clock::new("")));
         }
         let header = h_flex()
             .items_start()
@@ -1466,7 +1474,37 @@ impl MarketplaceView {
     }
 }
 
-/// The day of an instant, as the server writes it.
-fn date(instant: &str) -> &str {
-    instant.split_once('T').map_or(instant, |(day, _)| day)
+/// `toLocaleString` of an instant: the day and the time on this computer's clock.
+fn date_time(instant: &str, clock: Clock) -> String {
+    ortres_shared::date_parse::date_parse(instant).map_or_else(
+        || instant.to_owned(),
+        // Seen from more than a year later, a time is named with its whole date.
+        |at| clock.day_aware(at, at + 800 * 86_400_000),
+    )
+}
+
+/// `toLocaleDateString`
+fn date(instant: &str, clock: Clock) -> String {
+    let full = date_time(instant, clock);
+    full.split_once(' ')
+        .map_or(full.as_str(), |(day, _)| day)
+        .to_owned()
+}
+
+#[cfg(test)]
+mod date_tests {
+    use core::prelude::v1::test;
+
+    use super::*;
+
+    #[test]
+    fn dates_read_as_the_web_app_writes_them() {
+        let clock = Clock::utc(true);
+        assert_eq!(date("2026-12-20T18:30:00Z", clock), "12/20/2026");
+        assert_eq!(
+            date_time("2026-12-20T18:30:00Z", clock),
+            "12/20/2026 6:30 PM"
+        );
+        assert_eq!(date("soon", clock), "soon");
+    }
 }
