@@ -126,8 +126,7 @@ pub const STARTING_SIGN_IN: &str = "Starting sign-in…";
 pub const CONNECTING: &str = "Connecting…";
 pub const CHECKING_CREDENTIALS: &str = "Checking credentials and loading models…";
 pub const CHECKING_ACCOUNT: &str = "Checking your account…";
-pub const FINISH_IN_TERMINAL: &str =
-    "This sign-in needs a terminal, which this app cannot show yet. Finish it in the web app.";
+pub const FINISH_IN_TERMINAL: &str = "Complete sign-in in the terminal below.";
 pub const ENTER_CREDENTIALS: &str = "Enter your credentials below.";
 pub const FINISH_IN_BROWSER: &str = "Finish signing in in your browser.";
 pub const SIGNED_IN: &str = "Signed in.";
