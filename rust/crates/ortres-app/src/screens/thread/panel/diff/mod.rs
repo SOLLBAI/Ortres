@@ -3,12 +3,13 @@
 //! know nothing about threads, so the review of a pull request can use them too.
 
 pub mod comment;
+pub mod expand;
 pub mod files;
 mod links;
 mod load;
 pub mod patch;
 mod rows;
-mod strings;
+pub mod strings;
 mod tool_call;
 mod turns;
 pub mod view;
@@ -19,6 +20,7 @@ use std::sync::Arc;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::notification::Notification;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -27,6 +29,7 @@ use ortres_client::store::Rows;
 use ortres_shared::changed_file_kind::is_test_changed_file;
 use serde_json::{Value, json};
 
+use self::expand::Wanted;
 use self::files::ChangedFiles;
 use self::links::commit_url;
 use self::load::{Commit, Loaded, Selection, Target, read_commits, read_refs};
@@ -36,7 +39,7 @@ use super::shared::{
     READ_FILES, code_font, failed, failure, folder, is_connected, may, menu_button, message,
     notice, preference, tool_button, toolbar,
 };
-use crate::live::commands::now_ms;
+use crate::live::commands::{notify, now_ms};
 use crate::live::{self, Live};
 use crate::screens::pull_requests::detail::model::relative_time;
 use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent, ToolDiff};
@@ -114,6 +117,7 @@ fn options(hide_tests: bool, cx: &App) -> DiffOptions {
 impl DiffPanel {
     pub fn new(context: Entity<ThreadContext>, _: &mut Window, cx: &mut Context<Self>) -> Self {
         let panel = cx.weak_entity();
+        let reads = panel.clone();
         let opens = context.clone();
         let diff = cx.new(|cx| {
             DiffView::new(options(false, cx), cx)
@@ -127,6 +131,10 @@ impl DiffPanel {
                         this.context
                             .update(cx, |_, cx| cx.emit(ThreadEvent::InsertText(text)));
                     });
+                }))
+                .on_expand(Rc::new(move |wanted, window, cx| {
+                    let handle = window.window_handle();
+                    let _ = reads.update(cx, |this, cx| this.read_file(wanted, handle, cx));
                 }))
                 .on_open_file(Rc::new(move |path, _, cx| {
                     let tab = PanelTab::File {
@@ -300,6 +308,52 @@ impl DiffPanel {
                     Err(error) => this.state = State::Failed(failure(&error)),
                 }
                 cx.notify();
+            },
+        );
+    }
+
+    /// Reads a file of the diff before and after, to show the lines the patch left out.
+    fn read_file(&mut self, wanted: Wanted, window: AnyWindowHandle, cx: &mut Context<Self>) {
+        // Only Git can name both sides; a turn or a tool call has its patch alone.
+        let Some(Target::Git { selection, cwd, .. }) = &self.shown else {
+            self.diff
+                .update(cx, |diff, _| diff.contents_failed(&wanted.key));
+            let failed = strings::NO_CONTENTS.to_owned();
+            notify(window, Notification::error(failed), cx);
+            return;
+        };
+        let kind = match selection {
+            Selection::Commit(_) => "commit",
+            Selection::Uncommitted => "working-tree",
+            _ => "branch-range",
+        };
+        let payload = wanted.payload(json!({
+            "cwd": cwd,
+            "sourceKind": kind,
+            "baseRef": self.loaded.base,
+            "headRef": self.loaded.head,
+        }));
+        live::call(
+            cx,
+            "review.getDiffFileContents",
+            payload,
+            move |this: &mut Self, answer, cx| {
+                let failed = match answer {
+                    Ok(answer) => {
+                        let text = |key: &str| answer[key].as_str().unwrap_or_default().to_owned();
+                        let (old, new) = (text("oldContents"), text("newContents"));
+                        let shown = this
+                            .diff
+                            .update(cx, |diff, cx| diff.give_contents(&wanted.key, old, new, cx));
+                        (!shown).then(|| strings::FILE_CHANGED.to_owned())
+                    }
+                    Err(error) => Some(failure(&error)),
+                };
+                if let Some(failed) = failed {
+                    this.diff
+                        .update(cx, |diff, _| diff.contents_failed(&wanted.key));
+                    notify(window, Notification::error(failed), cx);
+                }
             },
         );
     }

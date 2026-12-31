@@ -1,6 +1,7 @@
 //! One opened file: its text to read and edit, or the view that fits its kind
 //! (`apps/web/src/components/files/FilePreviewPanel.tsx`).
 
+mod comment;
 pub mod document;
 mod lines;
 mod load;
@@ -24,6 +25,7 @@ use gpui_kit::*;
 use ortres_client::store::Rows;
 use serde_json::json;
 
+use self::comment::FileDraft;
 use self::document::DocumentView;
 use self::lines::{Lines, LinesView};
 use self::load::{Content, Kind, Place, attachment, read, show};
@@ -38,6 +40,7 @@ use super::shared::{
 };
 use crate::live::{self, Live};
 use crate::screens::thread::page::ThreadContext;
+use crate::screens::thread::panel::diff::strings as diff_strings;
 use crate::theme::Theme;
 use crate::ui::Failed;
 use crate::ui::markdown::{MarkdownOptions, markdown_view};
@@ -102,6 +105,7 @@ pub struct FileView {
     /// Counts requests, so a late answer cannot replace a newer one.
     request: u64,
     line: Option<u32>,
+    comment: Option<FileDraft>,
     /// Shows the text of a table, or the rendered form of Markdown.
     other_mode: bool,
     /// The text as the server has it.
@@ -156,6 +160,7 @@ impl FileView {
             body: Body::Idle,
             request: 0,
             line,
+            comment: None,
             other_mode: false,
             saved: String::new(),
             saves: Saves::default(),
@@ -598,6 +603,17 @@ impl FileView {
                     )
                 },
             )
+            .when(self.shows_lines(), |bar| {
+                bar.child(
+                    tool_button(
+                        "file-comment",
+                        Icon::new(AssetIcon::MessageSquare),
+                        diff_strings::COMMENT,
+                        self.comment.is_some(),
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| this.write_comment(window, cx))),
+                )
+            })
             .child(
                 tool_button(
                     "file-explorer",
@@ -759,6 +775,7 @@ impl Render for FileView {
             .flex()
             .flex_col()
             .child(self.render_toolbar(&theme, window, cx))
+            .children(self.comment_box(cx))
             .when(read_only, |view| {
                 view.child(notice(strings::READ_ONLY, &theme))
             })

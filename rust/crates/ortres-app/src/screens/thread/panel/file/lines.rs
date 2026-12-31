@@ -59,6 +59,8 @@ pub struct LinesView {
     scroll: UniformListScrollHandle,
     focus: FocusHandle,
     at: Option<usize>,
+    /// The other end of the marked lines.
+    mark: Option<usize>,
     offset: f32,
 }
 
@@ -69,6 +71,7 @@ impl LinesView {
             scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle(),
             at: None,
+            mark: None,
             offset: 0.,
         }
     }
@@ -77,10 +80,25 @@ impl LinesView {
         self.lines.text()
     }
 
+    /// The marked lines, counted from 0.
+    pub fn selected(&self) -> Option<(usize, usize)> {
+        let at = self.at?;
+        let from = self.mark.unwrap_or(at);
+        Some((from.min(at), from.max(at)))
+    }
+
+    /// Marks a line; with `extend` all from the one marked before.
+    fn select(&mut self, index: usize, extend: bool, cx: &mut Context<Self>) {
+        self.mark = if extend { self.mark.or(self.at) } else { None };
+        self.at = Some(index);
+        cx.notify();
+    }
+
     /// Scrolls to a line, counted from 1.
     pub fn reveal(&mut self, line: u32, cx: &mut Context<Self>) {
         let index = (line.max(1) as usize - 1).min(self.lines.count() - 1);
         self.at = Some(index);
+        self.mark = None;
         self.scroll.scroll_to_item(index, ScrollStrategy::Center);
         cx.notify();
     }
@@ -105,6 +123,7 @@ impl LinesView {
                 let Some(at) = step(key, self.at, self.lines.count()) else {
                     return;
                 };
+                self.mark = None;
                 self.at = Some(at);
                 self.scroll.scroll_to_item(at, ScrollStrategy::Center);
                 cx.notify();
@@ -113,17 +132,30 @@ impl LinesView {
         cx.stop_propagation();
     }
 
-    fn row(&self, index: usize, number_width: f32, theme: &Theme) -> AnyElement {
+    fn row(
+        &self,
+        index: usize,
+        number_width: f32,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let line = self.lines.line(index);
         let mut shown: String = line.chars().take(LONGEST_LINE).collect();
         if shown.len() < line.len() {
             shown.push('…');
         }
+        let marked = self
+            .selected()
+            .is_some_and(|(first, last)| (first..=last).contains(&index));
         div()
+            .id(("long-text-line", index))
             .flex()
             .w_full()
             .h(px(LINE_HEIGHT))
-            .bg(if self.at == Some(index) {
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                this.select(index, event.modifiers().shift, cx);
+            }))
+            .bg(if marked {
                 theme.colors.accent
             } else {
                 theme.colors.transparent
@@ -194,9 +226,9 @@ impl Render for LinesView {
                         uniform_list(
                             "long-text-lines",
                             self.lines.count(),
-                            cx.processor(move |this, range: std::ops::Range<usize>, _, _| {
+                            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                                 range
-                                    .map(|index| this.row(index, number_width, &row_theme))
+                                    .map(|index| this.row(index, number_width, &row_theme, cx))
                                     .collect::<Vec<_>>()
                             }),
                         )

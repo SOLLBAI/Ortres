@@ -2,6 +2,7 @@
 //! (`apps/web/src/lib/diffRendering.ts`). Lines stay in the patch's own text: a diff can be
 //! 10 MB, and only what is on screen is ever copied.
 
+use super::expand::STEP;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -59,6 +60,8 @@ pub struct File {
     pub removed: u64,
     /// The width of its longest line in characters.
     pub columns: u32,
+    /// The lines after the last hunk that are not shown, once the contents have told.
+    pub rest: Option<u32>,
     section: usize,
 }
 
@@ -143,6 +146,91 @@ impl Document {
         for index in 0..self.files.len() {
             let lines = without_whitespace_changes(self, &self.files[index]);
             self.files[index].lines = lines;
+        }
+    }
+
+    /// Shows up to [`STEP`] of the lines left out before the hunk at `hunk`, the ones next to
+    /// it, or without one the lines after the last hunk. `contents` is the file after the change.
+    pub fn expand(&mut self, file: usize, hunk: Option<usize>, contents: &str) {
+        let Some(held) = self.files.get_mut(file) else {
+            return;
+        };
+        let Some(section) = self.sections.get_mut(held.section) else {
+            return;
+        };
+        let numbers = |line: &Line| (line.old, line.new);
+        let count = u32::try_from(contents.lines().count()).unwrap_or(u32::MAX);
+        // The numbers of the first line to show, how many, and where they go.
+        let (old, new, shown, at) = match hunk {
+            Some(hunk) => {
+                let left = Self::left_out(held, hunk);
+                let after = held.lines.get(hunk + 1..).unwrap_or_default();
+                // The nearest line below that stands on both sides tells how the two count.
+                let Some((old, new)) = after
+                    .iter()
+                    .find(|line| line.kind == LineKind::Context)
+                    .map(numbers)
+                    .or_else(|| {
+                        let old = after.iter().map(|line| line.old).find(|old| *old > 0);
+                        let new = after.iter().map(|line| line.new).find(|new| *new > 0);
+                        old.zip(new)
+                    })
+                else {
+                    return;
+                };
+                let first_new = after.iter().map(|line| line.new).find(|number| *number > 0);
+                let end = first_new.unwrap_or(new);
+                let shown = left.min(STEP).min(end.saturating_sub(1));
+                let start = end - shown;
+                let Some(old) = (start + old).checked_sub(new) else {
+                    return;
+                };
+                (old, start, shown, hunk + 1)
+            }
+            None => {
+                let last_old = held
+                    .lines
+                    .iter()
+                    .rev()
+                    .map(|line| line.old)
+                    .find(|n| *n > 0);
+                let last_new = held
+                    .lines
+                    .iter()
+                    .rev()
+                    .map(|line| line.new)
+                    .find(|n| *n > 0);
+                let (Some(old), Some(new)) = (last_old, last_new) else {
+                    return;
+                };
+                let left = count.saturating_sub(new);
+                let shown = left.min(STEP);
+                held.rest = Some(left - shown);
+                (old + 1, new + 1, shown, held.lines.len())
+            }
+        };
+        let texts = contents.lines().skip(new.saturating_sub(1) as usize);
+        let mut added = Vec::new();
+        for (index, text) in (0..shown).zip(texts) {
+            // The text goes behind the patch, so that the lines already held keep their places.
+            let start = section.patch.len();
+            section.patch.push_str(text);
+            let (Ok(from), Ok(to)) = (u32::try_from(start), u32::try_from(section.patch.len()))
+            else {
+                break;
+            };
+            held.columns = held.columns.max(columns(text));
+            added.push(Line {
+                start: from,
+                end: to,
+                old: old + index,
+                new: new + index,
+                kind: LineKind::Context,
+            });
+        }
+        held.lines.splice(at..at, added);
+        for line in &held.lines {
+            self.last_line_number = self.last_line_number.max(line.old).max(line.new);
         }
     }
 
