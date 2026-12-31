@@ -8,8 +8,8 @@
 
 pub const TITLEBAR_HEIGHT: f32 = 40.0;
 pub const RAIL_WIDTH: f32 = 56.0;
-/// The web widens its 256px so that the brand and the arrows show whole.
-pub const SIDEBAR_DEFAULT_WIDTH: f32 = 304.0;
+/// The desktop app widens the web's 256px so that the brand and the arrows show whole.
+pub const SIDEBAR_DEFAULT_WIDTH: f32 = 290.0;
 pub const SIDEBAR_MIN_WIDTH: f32 = 208.0;
 pub const MAIN_CONTENT_MIN_WIDTH: f32 = 640.0;
 pub const TITLEBAR_CONTROL_SIZE: f32 = 28.0;

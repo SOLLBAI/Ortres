@@ -1289,13 +1289,12 @@ impl Shell {
                         h_flex()
                             .items_center()
                             .pl(px(13.))
-                            .gap(px(11.))
                             .h(px(if cfg!(target_os = "macos") {
                                 52.
                             } else {
                                 layout::TITLEBAR_HEIGHT
                             }))
-                            .child(toggle)
+                            .child(div().mr(px(9.)).child(toggle))
                             .child(
                                 h_flex()
                                     .id("sidebar-brand")
@@ -1319,7 +1318,7 @@ impl Shell {
                                             .child(wordmark::small_wordmark(cx).flex_none()),
                                     ),
                             )
-                            .child(h_flex().gap_0p5().child(back).child(forward)),
+                            .child(h_flex().child(back).child(forward)),
                     )
                     .child(v_flex().px_2().gap_1().child(new_thread).child(new_project)),
             )

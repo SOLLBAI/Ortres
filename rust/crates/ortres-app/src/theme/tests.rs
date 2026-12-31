@@ -118,7 +118,7 @@ fn typography_and_sizes_follow_web_defaults() {
     assert_eq!(typography.text_5xs, gpui_kit::px(7.0));
 
     let sizes = Sizes::resolve(Appearance::Dark);
-    assert_eq!(sizes.workspace_topbar_height, gpui_kit::px(52.0));
+    assert_eq!(sizes.workspace_topbar_height, gpui_kit::px(40.0));
     assert_eq!(sizes.app_rail_width, gpui_kit::px(56.0));
     assert_eq!(sizes.chat_content_max_width, gpui_kit::px(736.0));
     assert_eq!(sizes.chat_content_wide_max_width, gpui_kit::px(1152.0));
