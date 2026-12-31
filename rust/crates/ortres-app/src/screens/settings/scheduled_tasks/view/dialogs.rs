@@ -11,6 +11,13 @@ fn labelled(label: &'static str, control: impl IntoElement) -> Div {
         .child(control)
 }
 
+fn note(words: &'static str, theme: &Theme) -> Div {
+    div()
+        .text_xs()
+        .text_color(theme.colors.muted_foreground)
+        .child(words)
+}
+
 impl ScheduledTasksScreen {
     fn input(
         &mut self,
@@ -248,6 +255,15 @@ impl ScheduledTasksScreen {
                     });
                 });
             }));
+        let max_age = self.field(
+            "task-max-age",
+            copy::MAX_AGE,
+            draft.max_age.clone(),
+            copy::RUN_EVERY_REQUEST,
+            window,
+            cx,
+        );
+        section = section.child(max_age.child(note(copy::MAX_AGE_HINT, &theme)));
         section = section.child(
             div()
                 .flex()
@@ -266,6 +282,119 @@ impl ScheduledTasksScreen {
         for (index, filter) in draft.filters.iter().enumerate() {
             section = section.child(self.filter(index, filter, removed, window, cx));
         }
+        section.child(self.deliveries_and_signature(draft, window, cx))
+    }
+
+    /// Duplicate requests, coalescing and the signature check of a webhook.
+    fn deliveries_and_signature(
+        &mut self,
+        draft: &Draft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let theme = Theme::installed(cx).clone();
+        let replay = self.field(
+            "task-replay-key",
+            copy::REPLAY_KEY,
+            draft.replay_key.clone(),
+            "{{headers.delivery-id}}",
+            window,
+            cx,
+        );
+        let coalesce = self.field(
+            "task-coalesce-key",
+            copy::COALESCE_KEY,
+            draft.coalesce_key.clone(),
+            "{{body.id}}",
+            window,
+            cx,
+        );
+        let window_field = self.field(
+            "task-coalesce-window",
+            copy::COALESCE_WINDOW,
+            draft.coalesce_window.clone(),
+            "120",
+            window,
+            cx,
+        );
+        let toggle = Switch::new("task-signature")
+            .checked(draft.signature_enabled)
+            .aria_label(copy::REQUIRE_SIGNATURE)
+            .on_change(cx.listener(|this, on: &bool, _: &mut Window, cx| {
+                this.collect(cx);
+                let on = *on;
+                this.change(cx, |draft| draft.signature_enabled = on);
+            }));
+        let mut section = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(replay.child(note(copy::TEMPLATE_OPTIONAL, &theme)))
+            .child(note(copy::REPLAY_ABOUT, &theme))
+            .child(coalesce.child(note(copy::TEMPLATE_OPTIONAL, &theme)))
+            .child(window_field.child(note(copy::WINDOW_HINT, &theme)))
+            .child(note(copy::COALESCE_ABOUT, &theme))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .child(labelled(
+                        copy::REQUIRE_SIGNATURE,
+                        note(copy::SIGNATURE_ABOUT, &theme),
+                    ))
+                    .child(toggle),
+            );
+        if !draft.signature_enabled {
+            return section;
+        }
+        let header = self.field(
+            "task-signature-header",
+            copy::HEADER,
+            draft.signature_header.clone(),
+            "",
+            window,
+            cx,
+        );
+        let prefix = self.field(
+            "task-signature-prefix",
+            copy::PREFIX,
+            draft.signature_prefix.clone(),
+            copy::NONE,
+            window,
+            cx,
+        );
+        let encoding = self.pick(
+            "task-signature-encoding",
+            &draft.signature_encoding,
+            &[("hex", "hex"), ("base64", "base64")],
+            copy::ENCODING,
+            |draft, encoding| draft.signature_encoding = encoding,
+            cx,
+        );
+        let placeholder = if draft.has_secret() {
+            copy::UNCHANGED
+        } else {
+            copy::SHARED_SECRET
+        };
+        let secret = self.form.draft(
+            "task-signature-secret",
+            TextField::secret(placeholder),
+            window,
+            cx,
+            |this: &mut Self, _, cx| this.save(cx),
+        );
+        section = section
+            .child(header)
+            .child(prefix)
+            .child(labelled(copy::ENCODING, encoding))
+            .child(labelled(
+                copy::SECRET,
+                InputField::new("task-signature-secret", secret)
+                    .size(InputSize::Sm)
+                    .aria_label(copy::SECRET),
+            ));
         section
     }
 
