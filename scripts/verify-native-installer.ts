@@ -130,6 +130,8 @@ async function whileOrtresdRuns(versionFolder: string, home: string, check: () =
     child.kill();
     await Promise.race([exited, NodeTimersPromises.setTimeout(20_000, undefined, { ref: false })]);
   }
+  // Its resource monitor ends after it, and what still runs would stop the uninstall that follows.
+  await until("every program to end", STOP_TIMEOUT_MS, () => !runningPrograms(versionFolder).size);
 }
 
 /** When a session of the app last connected, from the server's own database; "" for never. */
