@@ -258,7 +258,7 @@ impl Render for TableView {
                             .size_full()
                             .overflow_x_scroll()
                             .track_scroll(&self.side)
-                            .on_scroll_wheel(cx.listener(|_, _, _, cx| cx.notify()))
+                            .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
                             .child(
                                 div()
                                     .flex()

@@ -26,7 +26,7 @@ use serde_json::json;
 
 use self::document::DocumentView;
 use self::lines::{Lines, LinesView};
-use self::load::{Content, Place, read};
+use self::load::{Content, Kind, Place, read, show};
 use self::media::ImageView;
 use self::save::Saves;
 use self::table::TableView;
@@ -198,6 +198,27 @@ impl FileView {
         }
         self.apply_access(window, cx);
         cx.notify();
+    }
+
+    /// Shows a recorded file, for pictures.
+    pub(super) fn show_recorded(
+        &mut self,
+        bytes: Vec<u8>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.project = "shop".to_owned();
+        self.place = Some(Place {
+            thread_id: "recorded".to_owned(),
+            cwd: "/work/shop".to_owned(),
+            path: self.path.clone(),
+        });
+        let content = match Kind::of(&self.path) {
+            Kind::Image(format) => Content::Image { bytes, format },
+            Kind::Outside(media) => Content::Outside(media, Some(Arc::new(bytes))),
+            kind => show(kind, String::from_utf8_lossy(&bytes).into_owned(), false),
+        };
+        self.show(content, window, cx);
     }
 
     fn can_edit(&self, cx: &App) -> bool {

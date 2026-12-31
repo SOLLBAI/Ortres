@@ -120,6 +120,21 @@ impl FileExplorer {
         this
     }
 
+    /// Shows recorded folders, for pictures.
+    pub(super) fn show_recorded(
+        &mut self,
+        folders: &[(&str, serde_json::Value)],
+        cx: &mut Context<Self>,
+    ) {
+        for (folder, reply) in folders {
+            if let Some((entries, _)) = read_entries(reply) {
+                self.tree.read(folder, entries);
+                self.tree.open.insert((*folder).to_owned());
+            }
+        }
+        self.lay_out(cx);
+    }
+
     fn follow(&mut self, cx: &mut Context<Self>) {
         let folder = folder(self.context.read(cx), cx);
         if folder != self.folder {
@@ -297,7 +312,7 @@ impl FileExplorer {
         self.lay_out(cx);
     }
 
-    fn activate(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(super) fn activate(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(row) = self.rows.get(index).cloned() else {
             return;
         };

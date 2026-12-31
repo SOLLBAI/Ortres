@@ -807,7 +807,7 @@ impl Render for DiffView {
             .track_focus(&self.focus)
             .tab_index(0)
             .on_key_down(cx.listener(Self::on_key))
-            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                 let delta = event.delta.pixel_delta(px(LINE_HEIGHT));
                 this.scroll_sideways(-f32::from(delta.x), cx);
             }))

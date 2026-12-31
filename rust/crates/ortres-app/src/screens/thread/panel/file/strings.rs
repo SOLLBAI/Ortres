@@ -14,7 +14,6 @@ pub const HIDE_EXPLORER: &str = "Hide file explorer";
 pub const CONTENTS: &str = "File contents";
 
 pub const LOADING: &str = "Loading file…";
-pub const EMPTY: &str = "This file is empty.";
 pub const NOT_CONNECTED: &str = "This environment is not connected.";
 pub const NO_PERMISSION: &str = "This connection cannot read host files.";
 pub const NO_PROJECT: &str = "Files are only available when a project is open.";
@@ -23,7 +22,6 @@ pub const READ_ONLY: &str =
 pub const FAILED: &str = "Unable to load file preview.";
 pub const SAVE_FAILED: &str = "Could not save file";
 pub const RETRY: &str = "Try again";
-pub const TOO_LARGE: &str = "The file is too large to preview.";
 
 pub const NOT_A_FILE: &str = "The path is a directory or special file, not a regular file.";
 pub const BINARY: &str = "The file is binary and cannot be displayed as text.";

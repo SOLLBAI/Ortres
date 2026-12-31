@@ -42,7 +42,6 @@ pub struct Loaded {
     pub document: Document,
     /// The branches or commits it compares.
     pub base: Option<String>,
-    pub head: Option<String>,
     pub commit_subject: Option<String>,
 }
 
@@ -130,7 +129,7 @@ impl Target {
             return Some(Loaded::default());
         };
         let text = |key: &str| source.get(key).and_then(Value::as_str).map(str::to_owned);
-        let (base, head) = (text("baseRef"), text("headRef"));
+        let base = text("baseRef");
         let commit_subject = text("commitSubject");
         let truncated = source["truncated"].as_bool().unwrap_or(false);
         let mut document = Document::read(vec![Section {
@@ -141,7 +140,6 @@ impl Target {
         Some(Loaded {
             document,
             base,
-            head,
             commit_subject,
         })
     }
@@ -304,7 +302,6 @@ mod tests {
         let branch = target(Selection::Branch).read(reply.clone()).unwrap();
         assert!(branch.document.files.is_empty());
         assert_eq!(branch.base.as_deref(), Some("main"));
-        assert_eq!(branch.head.as_deref(), Some("topic"));
         let commit = target(Selection::Commit("a".into())).read(reply).unwrap();
         assert!(commit.document.files.is_empty());
         assert!(target(Selection::Branch).read(json!({})).is_none());

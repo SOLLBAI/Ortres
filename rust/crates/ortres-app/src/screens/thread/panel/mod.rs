@@ -7,6 +7,7 @@ pub mod device;
 pub mod diff;
 pub mod file;
 pub mod files;
+pub mod recorded;
 pub mod related;
 pub mod servers;
 pub mod shared;

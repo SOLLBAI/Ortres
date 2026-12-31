@@ -227,3 +227,22 @@ pub fn search(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
     })
     .into()
 }
+
+macro_rules! panel {
+    ($name:ident, $shown:ident) => {
+        pub fn $name(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+            use screens::thread::panel::recorded::{Shown, panel};
+            panel(Shown::$shown, window, cx)
+        }
+    };
+}
+
+panel!(panel_empty, Empty);
+panel!(panel_diff, Diff);
+panel!(panel_diff_split, SplitDiff);
+panel!(panel_files, Files);
+panel!(panel_text, Text);
+panel!(panel_table, Table);
+panel!(panel_notebook, Notebook);
+panel!(panel_picture, Picture);
+panel!(panel_document, Document);

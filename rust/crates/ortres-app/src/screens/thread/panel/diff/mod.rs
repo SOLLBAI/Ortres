@@ -156,6 +156,29 @@ impl DiffPanel {
         this
     }
 
+    /// Shows a recorded patch, for pictures.
+    pub(super) fn show_recorded(
+        &mut self,
+        patch: &str,
+        options: DiffOptions,
+        cx: &mut Context<Self>,
+    ) {
+        let section = patch::Section {
+            folder: String::new(),
+            patch: patch.to_owned(),
+        };
+        self.state = State::Ready;
+        self.show_files = options.split;
+        self.diff
+            .update(cx, |diff, cx| diff.set_options(options, cx));
+        let loaded = Loaded {
+            document: Document::read(vec![section]),
+            base: Some("main".to_owned()),
+            ..Loaded::default()
+        };
+        self.show(loaded, cx);
+    }
+
     pub fn view(&self) -> &Entity<DiffView> {
         &self.diff
     }
