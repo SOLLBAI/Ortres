@@ -14,6 +14,7 @@ pub mod table;
 mod tests;
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -103,6 +104,8 @@ pub struct FileView {
     path: String,
     project: String,
     place: Option<Place>,
+    /// Whose server the file is on: a late write must not reach another one.
+    environment: Option<String>,
     body: Body,
     /// Counts requests, so a late answer cannot replace a newer one.
     request: u64,
@@ -131,8 +134,15 @@ pub struct FileView {
     _subscriptions: [Subscription; 2],
 }
 
-/// Outlives a closed file for as long as its last write takes to start.
-struct LastWrite;
+/// Text that no server has confirmed, of files that are not open. The file takes it back when
+/// it is opened again (`getUnsavedProjectFileQueryData`).
+#[derive(Default)]
+struct Drafts(HashMap<DraftKey, String>);
+
+impl Global for Drafts {}
+
+/// The server, the folder and the path in it.
+type DraftKey = (Option<String>, String, String);
 
 impl FileView {
     pub fn new(
@@ -145,25 +155,13 @@ impl FileView {
         let follow = cx.observe_in(&context, window, |this, _, window, cx| {
             this.follow(window, cx);
         });
-        let closed = cx.on_release(|this, cx| {
-            if let (Some(text), Some(place)) = (this.saves.close(), &this.place) {
-                let payload = write_request(place, &text);
-                cx.new(|cx| {
-                    live::call(
-                        cx,
-                        "projects.writeFile",
-                        payload,
-                        |_: &mut LastWrite, _, _| {},
-                    );
-                    LastWrite
-                });
-            }
-        });
+        let closed = cx.on_release(|this, cx| this.leave(cx));
         let mut this = Self {
             context,
             path,
             project: String::new(),
             place: None,
+            environment: None,
             body: Body::Idle,
             request: 0,
             line,
@@ -219,8 +217,15 @@ impl FileView {
         if let Some(rows) = checkpoints {
             self.checkpoints = rows;
         }
+        let environment = Live::get(cx)
+            .and_then(Live::data)
+            .and_then(|data| data.active_id());
         if place.is_some() && place != self.place && can_read {
+            self.leave(cx);
+            self.saves = Saves::default();
+            self.save = None;
             self.place = place;
+            self.environment = environment;
             self.body = Body::Loading;
             self.load(cx);
         } else if self.place.is_some()
@@ -233,6 +238,43 @@ impl FileView {
         }
         self.apply_access(window, cx);
         cx.notify();
+    }
+
+    fn draft_key(&self) -> Option<DraftKey> {
+        let place = self.place.as_ref()?;
+        let environment = self.environment.clone();
+        Some((environment, place.cwd.clone(), place.path.clone()))
+    }
+
+    /// Writes what the server does not have yet, and keeps it until the server says so.
+    fn leave(&mut self, cx: &mut App) {
+        let Some(key) = self.draft_key() else {
+            return;
+        };
+        let (Some(text), Some(place)) = (self.saves.close(), &self.place) else {
+            return;
+        };
+        let payload = write_request(place, &text);
+        cx.default_global::<Drafts>()
+            .0
+            .insert(key.clone(), text.clone());
+        let environment = key.0.clone();
+        let written = live::request(cx, move |data| async move {
+            let environment = environment.as_deref();
+            data.call(environment, "projects.writeFile", payload).await
+        });
+        cx.spawn(async move |cx| {
+            if written.await.is_err() {
+                return;
+            }
+            cx.update(|cx| {
+                let drafts = &mut cx.default_global::<Drafts>().0;
+                if drafts.get(&key) == Some(&text) {
+                    drafts.remove(&key);
+                }
+            });
+        })
+        .detach();
     }
 
     /// Shows a recorded file, for pictures.
@@ -337,7 +379,13 @@ impl FileView {
                     return;
                 }
                 self.saved.clone_from(&text);
-                Body::Text(self.editor(text, window, cx))
+                let draft = self.draft_key().filter(|_| self.can_edit(cx));
+                let draft = draft.and_then(|key| cx.default_global::<Drafts>().0.remove(&key));
+                let draft = draft.filter(|draft| *draft != self.saved);
+                if let Some(draft) = &draft {
+                    self.saves.edited(draft.clone());
+                }
+                Body::Text(self.editor(draft.unwrap_or(text), window, cx))
             }
             Content::Long(lines) => Body::Long(self.lines(lines, cx)),
             Content::Table { sheet, source } => {
@@ -361,6 +409,8 @@ impl FileView {
         if let Some(line) = self.line.take() {
             self.reveal(line, window, cx);
         }
+        // A draft that was taken back is written at once.
+        self.write(cx);
     }
 
     fn shows(&self, content: &Content, cx: &App) -> bool {
@@ -473,11 +523,16 @@ impl FileView {
         let Some(text) = self.saves.start() else {
             return;
         };
-        live::call(
+        live::call_in(
             cx,
+            self.environment.clone(),
             "projects.writeFile",
             write_request(&place, &text),
             move |this: &mut Self, answer, cx| {
+                // The view moved on to another folder, and `leave` took the text with it.
+                if this.place.as_ref() != Some(&place) {
+                    return;
+                }
                 let written = answer.is_ok();
                 if written {
                     this.saved.clone_from(&text);

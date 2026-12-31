@@ -16,6 +16,9 @@ fn text_file(method: &str, payload: &Value) -> Result<Value, RpcError> {
         }
         "projects.readFile" => Ok(json!({"relativePath": payload["relativePath"],
             "contents": "one\ntwo\n", "byteLength": 8, "truncated": false})),
+        "projects.writeFile" if payload["relativePath"] == "locked.rs" => {
+            Err(RpcError::Fail(json!({"failure": "operation_failed"})))
+        }
         "projects.writeFile" => Ok(json!({"relativePath": payload["relativePath"]})),
         _ => Err(RpcError::Interrupted),
     }
@@ -82,6 +85,30 @@ fn closing_a_file_writes_the_last_edit(cx: &mut TestAppContext) {
         .update(cx, |panel, cx| panel.edit(|tabs| tabs.close(0), cx));
     opened.draw(cx);
     assert_eq!(writes(&opened), [json!("one\nxtwo\n")]);
+}
+
+#[gpui_kit::test]
+fn an_edit_that_could_not_be_written_is_there_when_the_file_is_opened_again(
+    cx: &mut TestAppContext,
+) {
+    let (opened, view) = open_file("locked.rs", None, cx);
+    type_text(&opened, &view, "x", cx);
+    drop(view);
+    opened
+        .panel
+        .update(cx, |panel, cx| panel.edit(|tabs| tabs.close(0), cx));
+    opened.draw(cx);
+    let tab = PanelTab::File {
+        path: "locked.rs".to_owned(),
+        line: None,
+    };
+    opened.show(tab, cx);
+    let view = opened
+        .panel
+        .read_with(cx, |panel, _| panel.open_files[0].1.clone());
+    view.read_with(cx, |view, cx| {
+        assert_eq!(view.text(cx).as_deref(), Some("one\nxtwo\n"));
+    });
 }
 
 #[gpui_kit::test]
