@@ -1,0 +1,107 @@
+//! Pictures in messages. The server signs a short-lived URL for each (`assets.createUrl`).
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui_kit::*;
+use serde_json::{Value, json};
+
+use super::view::TimelineView;
+use crate::data::DataError;
+use crate::live;
+
+const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
+const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
+/// The decoded pictures of messages long out of view are dropped beyond this many.
+const MOST_HELD: usize = 24;
+
+#[derive(Clone)]
+pub enum Picture {
+    Loading,
+    Ready(Arc<Image>),
+    Failed,
+}
+
+/// By attachment, the one used last at the end.
+#[derive(Default)]
+pub struct Images(Vec<(String, Picture)>);
+
+/// The format by the file's first bytes: the name and type sent with it can be wrong.
+fn format(bytes: &[u8]) -> Option<ImageFormat> {
+    let starts = |magic: &[u8]| bytes.starts_with(magic);
+    if starts(b"\x89PNG") {
+        Some(ImageFormat::Png)
+    } else if starts(b"\xff\xd8\xff") {
+        Some(ImageFormat::Jpeg)
+    } else if starts(b"GIF8") {
+        Some(ImageFormat::Gif)
+    } else if starts(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        Some(ImageFormat::Webp)
+    } else if starts(b"BM") {
+        Some(ImageFormat::Bmp)
+    } else {
+        let head = String::from_utf8_lossy(bytes.get(..256).unwrap_or(bytes));
+        head.contains("<svg").then_some(ImageFormat::Svg)
+    }
+}
+
+impl TimelineView {
+    /// The picture of an attachment, which is asked for the first time it shows.
+    pub(super) fn picture(&mut self, id: &str, cx: &mut Context<Self>) -> Picture {
+        let held = &mut self.images.0;
+        if let Some(at) = held.iter().position(|(held, _)| held == id) {
+            let entry = held.remove(at);
+            let picture = entry.1.clone();
+            held.push(entry);
+            return picture;
+        }
+        held.push((id.to_owned(), Picture::Loading));
+        if held.len() > MOST_HELD
+            && let (_, Picture::Ready(image)) = held.remove(0)
+        {
+            image.remove_asset(cx);
+        }
+        let payload = json!({"resource": {"_tag": "attachment", "attachmentId": id}});
+        let id = id.to_owned();
+        live::run(
+            cx,
+            move |data| async move {
+                let reply = data.call(None, "assets.createUrl", payload).await?;
+                let session = data.environment(None)?.session();
+                let session = session.ok_or(DataError::NotConnected)?;
+                let Some(url) = reply.get("relativeUrl").and_then(Value::as_str) else {
+                    return Ok(None);
+                };
+                let file = session.http().asset(url, MAX_FILE_BYTES, FETCH_TIMEOUT);
+                Ok(file.await.ok())
+            },
+            move |this, file, cx| {
+                let image = file.ok().flatten().and_then(|bytes| {
+                    let format = format(&bytes)?;
+                    Some(Arc::new(Image::from_bytes(format, bytes)))
+                });
+                if let Some((_, picture)) = this.images.0.iter_mut().find(|(held, _)| *held == id) {
+                    *picture = image.map_or(Picture::Failed, Picture::Ready);
+                    cx.notify();
+                }
+            },
+        );
+        Picture::Loading
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+
+    use super::*;
+
+    #[test]
+    fn reads_the_format_from_the_file() {
+        assert_eq!(format(b"\x89PNG\r\n"), Some(ImageFormat::Png));
+        assert_eq!(format(b"RIFF\0\0\0\0WEBPVP8 "), Some(ImageFormat::Webp));
+        let svg = b"<?xml version=\"1.0\"?><svg/>";
+        assert_eq!(format(svg), Some(ImageFormat::Svg));
+        assert_eq!(format(b"hello"), None);
+    }
+}

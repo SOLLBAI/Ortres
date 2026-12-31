@@ -1013,12 +1013,9 @@ impl Render for ArchivedScreen {
             .text_size(theme.typography.interface_size)
             .child(
                 div()
-                    .max_w(px(760.0))
-                    .mx_auto()
-                    .p_8()
-                    .flex()
-                    .flex_col()
-                    .gap_6()
+                    .id("archived-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
                     .child(page),
             );
         if !self.model.toasts.is_empty() {

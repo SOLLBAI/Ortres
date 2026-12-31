@@ -1,0 +1,471 @@
+//! The state behind the message box of one thread, and behind the cards and lists around it.
+//!
+//! It outlives the page: a draft and a message on its way stay when the user opens another
+//! thread, and every part of the page, or of several pages, gets the same [`Composer`] from
+//! [`for_context`].
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Instant;
+
+use gpui_kit::component::input::{InputEvent, TextareaState};
+use gpui_kit::*;
+use ortres_client::composer_dispatch::ActiveTurnComposerAction;
+use ortres_client::composer_pull_requests::repository_selector;
+use ortres_client::connection::ConnectionStatus;
+use ortres_client::store::{Row, ShellState, ThreadState};
+use serde_json::Value;
+
+use super::draft::{Draft, Notice};
+use super::history::Recalled;
+use super::menu::Menu;
+use super::model::Picks;
+use super::popup::{Popup, PopupKind};
+use super::strings as copy;
+use super::thread_info::ThreadInfo;
+use crate::data::{ORCHESTRATION_OPERATE, PermissionStatus};
+use crate::live::Live;
+use crate::screens::thread::banners::state::Banners;
+use crate::screens::thread::page::{ThreadContext, ThreadEvent};
+use crate::screens::thread::queue::state::Queue;
+use crate::screens::thread::requests::state::Requests;
+
+/// `(environment id, thread id)`; both are empty for the new thread.
+type Key = (String, String);
+
+/// The composers of every window. One with nothing in it goes once its page is closed.
+#[derive(Default)]
+struct Composers(HashMap<(WindowId, Key), Entity<Composer>>);
+
+impl Global for Composers {}
+
+/// The text the box shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum BoxId {
+    #[default]
+    Thread,
+    /// A queued message that is being rewritten.
+    Queued,
+    Answer {
+        request_id: String,
+        question_id: String,
+    },
+}
+
+/// The composer of the thread that `context` shows, made when there is none yet.
+pub fn for_context(
+    context: &Entity<ThreadContext>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<Composer> {
+    let shown = context.read(cx);
+    let text = |id: Option<&str>| id.unwrap_or_default().to_owned();
+    let key = (text(shown.environment_id()), text(shown.thread_id()));
+    let id = (window.window_handle().window_id(), key.clone());
+    let mut held = std::mem::take(&mut cx.default_global::<Composers>().0);
+    held.retain(|_, composer| !composer.read(cx).is_disposable(cx));
+    let composer = held
+        .remove(&id)
+        .unwrap_or_else(|| cx.new(|cx| Composer::new(key, window, cx)));
+    held.insert(id, composer.clone());
+    cx.set_global(Composers(held));
+    composer.update(cx, |composer, cx| composer.attach(context, window, cx));
+    composer
+}
+
+pub struct Composer {
+    key: Key,
+    window: AnyWindowHandle,
+    context: WeakEntity<ThreadContext>,
+    attached: Vec<Subscription>,
+    pub seen: Option<Arc<ThreadState>>,
+    pub shell: Option<Arc<ShellState>>,
+    pub info: Arc<ThreadInfo>,
+    /// The thread's project, or the one chosen for a new thread.
+    pub project: Option<Row>,
+    pub drafts: HashMap<BoxId, Draft>,
+    pub next_attachment: u64,
+    /// The id a new thread gets, kept when its message has to be sent again.
+    pub new_thread_id: Option<String>,
+    /// The run that is being stopped.
+    pub stopping: Option<String>,
+    pub picks: Picks,
+    pub popup: Option<Popup>,
+    /// The list that a click outside it closed, and when.
+    pub closed_popup: Option<(PopupKind, Instant)>,
+    pub menu: Menu,
+    pub requests: Requests,
+    pub queue: Queue,
+    pub banners: Banners,
+    pub recalled: Option<Recalled>,
+}
+
+impl Composer {
+    fn new(key: Key, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut this = Self {
+            key,
+            window: window.window_handle(),
+            context: WeakEntity::new_invalid(),
+            attached: Vec::new(),
+            seen: None,
+            shell: None,
+            info: Arc::default(),
+            project: None,
+            drafts: HashMap::new(),
+            next_attachment: 0,
+            new_thread_id: None,
+            stopping: None,
+            picks: Picks::default(),
+            popup: None,
+            closed_popup: None,
+            menu: Menu::default(),
+            requests: Requests::default(),
+            queue: Queue::default(),
+            banners: Banners::default(),
+            recalled: None,
+        };
+        this.draft(&BoxId::Thread, window, cx);
+        this
+    }
+
+    /// A composer without a page, for the tests and the pictures.
+    #[cfg(any(test, feature = "shots"))]
+    pub fn recorded(thread_id: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::new((String::new(), thread_id.to_owned()), window, cx)
+    }
+
+    /// Follows the page that shows this thread now.
+    fn attach(
+        &mut self,
+        context: &Entity<ThreadContext>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.context == context.downgrade() {
+            return;
+        }
+        self.context = context.downgrade();
+        self.attached = vec![
+            cx.observe_in(context, window, |this, _, window, cx| {
+                this.follow(window, cx);
+            }),
+            cx.subscribe_in(context, window, |this, _, event, window, cx| {
+                if let ThreadEvent::InsertText(text) = event {
+                    this.insert(text, window, cx);
+                    this.focus(window, cx);
+                }
+            }),
+        ];
+        self.follow(window, cx);
+        self.focus(window, cx);
+    }
+
+    /// Reads the thread and the lists around it again, each only after it changed.
+    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let state = self.context.upgrade().and_then(|context| {
+            let context = context.read(cx);
+            context.timeline().map(|timeline| timeline.state())
+        });
+        let shell = Live::get(cx).and_then(Live::shell);
+        self.read(state, shell, window, cx);
+    }
+
+    pub fn read(
+        &mut self,
+        state: Option<Arc<ThreadState>>,
+        shell: Option<Arc<ShellState>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        fn same<T>(held: Option<&Arc<T>>, next: Option<&Arc<T>>) -> bool {
+            match (held, next) {
+                (Some(held), Some(next)) => Arc::ptr_eq(held, next),
+                (None, None) => true,
+                _ => false,
+            }
+        }
+        let same_thread = same(self.seen.as_ref(), state.as_ref());
+        if !same_thread
+            && let Some(state) = &state
+            && let Some(projection) = &state.projection
+        {
+            self.info = Arc::new(ThreadInfo::read(projection, state.history.has_more));
+            self.banners.read(projection);
+        }
+        if !same_thread || !same(self.shell.as_ref(), shell.as_ref()) {
+            self.seen = state;
+            self.shell = shell;
+            self.project = self.find_project();
+            self.follow_children(cx);
+        }
+        self.read_children();
+        self.settle_picks();
+        if self.stopping.is_some() && self.stopping != self.info.active_run {
+            self.stopping = None;
+        }
+        self.settle_requests(window, cx);
+        self.settle_edit(window, cx);
+        self.follow_banners(cx);
+        cx.notify();
+    }
+
+    fn find_project(&self) -> Option<Row> {
+        let snapshot = self.shell.as_ref()?.snapshot.as_ref()?;
+        let find = |id: &str| {
+            let mut projects = snapshot.projects.iter();
+            projects.find(|project| project.id() == id).cloned()
+        };
+        if self.thread_id().is_some() {
+            return find(&self.info.project_id);
+        }
+        // A new thread starts in the project last worked in, as in the web app.
+        let latest = || {
+            let mut threads: Vec<&Row> = snapshot.threads.iter().collect();
+            threads.sort_by_key(|thread| std::cmp::Reverse(thread.str("updatedAt")));
+            threads
+                .into_iter()
+                .find_map(|thread| find(thread.str("projectId")?))
+        };
+        let chosen = self.project.as_ref();
+        chosen
+            .and_then(|project| find(project.id()))
+            .or_else(latest)
+            .or_else(|| snapshot.projects.first().cloned())
+    }
+
+    pub fn projects(&self) -> &[Row] {
+        let snapshot = self
+            .shell
+            .as_ref()
+            .and_then(|shell| shell.snapshot.as_ref());
+        snapshot.map_or(&[], |snapshot| &snapshot.projects)
+    }
+
+    fn is_disposable(&self, cx: &App) -> bool {
+        self.context.upgrade().is_none()
+            && self.queue.stash.is_empty()
+            && self.queue.editing.is_none()
+            && self.drafts.values().all(|draft| draft.is_disposable(cx))
+    }
+
+    /// `None` for a new thread.
+    pub fn thread_id(&self) -> Option<&str> {
+        Some(&*self.key.1).filter(|id| !id.is_empty())
+    }
+
+    pub fn environment_id(&self) -> &str {
+        &self.key.0
+    }
+
+    pub fn context(&self) -> Option<Entity<ThreadContext>> {
+        self.context.upgrade()
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.thread_id().is_some() && !self.info.is_loaded()
+    }
+
+    /// Where the agent works, for file searches.
+    pub fn cwd(&self) -> Option<String> {
+        let root = || {
+            self.project
+                .as_ref()?
+                .str("workspaceRoot")
+                .map(str::to_owned)
+        };
+        self.info.worktree_path.clone().or_else(root)
+    }
+
+    pub fn repository(&self) -> Option<String> {
+        repository_selector(self.project.as_ref()?.get("repositoryIdentity")?)
+    }
+
+    pub fn config(&self, cx: &App) -> Option<Arc<Value>> {
+        Live::get(cx)?.server_config()
+    }
+
+    pub fn is_connected(&self, cx: &App) -> bool {
+        Live::get(cx).and_then(Live::connection) == Some(ConnectionStatus::Connected)
+    }
+
+    /// Whether this connection may change threads. The server decides in the end.
+    pub fn can_operate(&self, cx: &App) -> bool {
+        let data = Live::get(cx).and_then(Live::data);
+        let environment = data.and_then(|data| data.environment(None).ok());
+        match environment.map(|environment| environment.permission_status()) {
+            Some(PermissionStatus::Granted(scopes)) => {
+                scopes.iter().any(|scope| scope == ORCHESTRATION_OPERATE)
+            }
+            _ => true,
+        }
+    }
+
+    pub fn follow_up(&self, cx: &App) -> ActiveTurnComposerAction {
+        match preference(cx, "followUpBehavior").and_then(Value::as_str) {
+            Some("queue") => ActiveTurnComposerAction::Queue,
+            _ => ActiveTurnComposerAction::Steer,
+        }
+    }
+
+    pub fn active_box(&self) -> BoxId {
+        if let Some(open) = self.open_question() {
+            return open.id;
+        }
+        if self.queue.editing.is_some() {
+            return BoxId::Queued;
+        }
+        BoxId::Thread
+    }
+
+    /// The draft of a box, made when it has none.
+    pub fn draft(&mut self, id: &BoxId, window: &mut Window, cx: &mut Context<Self>) -> &mut Draft {
+        self.drafts.entry(id.clone()).or_insert_with(|| {
+            let input = cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(2, 12)
+                    .placeholder(copy::PLACEHOLDER)
+            });
+            let typed = {
+                let id = id.clone();
+                cx.subscribe_in(&input, window, move |this, _, event, window, cx| {
+                    this.box_changed(&id, event, window, cx);
+                })
+            };
+            Draft {
+                input,
+                attachments: Vec::new(),
+                preparing: Vec::new(),
+                held_send: None,
+                sending: None,
+                contexts: Vec::new(),
+                fresh_session: false,
+                notice: None,
+                _typed: typed,
+            }
+        })
+    }
+
+    pub fn active_draft(&self) -> Option<&Draft> {
+        self.drafts.get(&self.active_box())
+    }
+
+    fn box_changed(
+        &mut self,
+        id: &BoxId,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            InputEvent::Change => {
+                self.requests.typed(now_ms());
+                self.edited(id, window, cx);
+            }
+            InputEvent::Focus | InputEvent::Blur => {
+                self.requests.focus(matches!(event, InputEvent::Focus));
+                self.track_menu(window, cx);
+                cx.notify();
+            }
+            InputEvent::PressEnter { .. } => {}
+        }
+    }
+
+    /// After the text of a box changed by any means.
+    pub fn edited(&mut self, id: &BoxId, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(draft) = self.drafts.get_mut(id) {
+            draft.held_send = None;
+            draft.notice.take_if(|notice| !notice.is_error);
+        }
+        self.answer_edited(id, cx);
+        self.show_chips(id, cx);
+        self.track_menu(window, cx);
+        self.settle_requests(window, cx);
+        cx.notify();
+    }
+
+    /// Writes over the selection of the box on screen.
+    pub fn insert(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.active_box();
+        let draft = self.draft(&id, window, cx);
+        let range = draft.input.read(cx).selected_range();
+        let caret = range.start + text.len();
+        draft.replace(range, text, caret, window, cx);
+        self.edited(&id, window, cx);
+    }
+
+    pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.active_box();
+        let input = self.draft(&id, window, cx).input.clone();
+        input.update(cx, |input, cx| input.focus(window, cx));
+    }
+
+    /// Shows a notice on the box that is on screen.
+    pub fn report(&mut self, notice: Notice, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.active_box();
+        self.draft(&id, window, cx).notice = Some(notice);
+        cx.notify();
+    }
+
+    /// Runs `then` with the composer's window, for answers that come back without one.
+    pub fn in_window(
+        &self,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let (window, this) = (self.window, cx.entity());
+        cx.defer(move |cx| {
+            // The window can be closed by now, and then nobody waits for the answer.
+            let _ = window.update(cx, |_, window, cx| {
+                this.update(cx, |this, cx| then(this, window, cx));
+            });
+        });
+    }
+}
+
+/// A `ClientSettings` value; `None` while the user kept the default.
+pub fn preference<'a>(cx: &'a App, key: &str) -> Option<&'a Value> {
+    Live::get(cx)?.preferences().values().get(key)
+}
+
+pub fn now_ms() -> i64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    since.map_or(0, |since| since.as_millis() as i64)
+}
+
+/// One part of the page, drawn from the composer it shares with the others.
+pub struct Part {
+    composer: Entity<Composer>,
+    draw: Draw,
+    _composer: Subscription,
+}
+
+pub type Draw = fn(&mut Composer, &mut Window, &mut Context<Composer>) -> AnyElement;
+
+impl Part {
+    pub fn view(
+        context: &Entity<ThreadContext>,
+        draw: Draw,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyView {
+        let composer = for_context(context, window, cx);
+        Self::of(composer, draw, cx)
+    }
+
+    pub fn of(composer: Entity<Composer>, draw: Draw, cx: &mut App) -> AnyView {
+        cx.new(|cx| Self {
+            _composer: cx.observe(&composer, |_, _, cx| cx.notify()),
+            composer,
+            draw,
+        })
+        .into()
+    }
+}
+
+impl Render for Part {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let draw = self.draw;
+        self.composer
+            .update(cx, |composer, cx| draw(composer, window, cx))
+    }
+}
