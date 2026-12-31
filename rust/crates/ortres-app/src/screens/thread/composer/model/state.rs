@@ -16,7 +16,7 @@ use super::strings as copy;
 use crate::live;
 use crate::screens::thread::composer::draft::Notice;
 use crate::screens::thread::composer::popup::PopupKind;
-use crate::screens::thread::composer::send::Workspace;
+use crate::screens::thread::composer::send::{Workspace, chosen_workspace};
 use crate::screens::thread::composer::state::{Composer, now_ms};
 
 /// `DEFAULT_RUNTIME_MODE`
@@ -119,6 +119,28 @@ impl Composer {
     }
 
     pub fn new_workspace(&self, project: &Row, cx: &App) -> Workspace {
+        let context = self.context();
+        let bar = context.map(|context| context.read(cx).new_thread().clone());
+        // A choice made for another project says nothing about this one.
+        let bar = bar.filter(|bar| {
+            bar.project_id
+                .as_deref()
+                .is_none_or(|id| id == project.id())
+        });
+        if let Some(bar) = &bar {
+            if let Some(strategy) = chosen_workspace(bar) {
+                return Workspace::Chosen(strategy);
+            }
+            if bar.new_worktree == Some(true)
+                && let Some(cwd) = project.str("workspaceRoot")
+            {
+                return Workspace::Worktree {
+                    cwd: cwd.to_owned(),
+                    from_origin: bar.start_from_origin,
+                    repositories: bar.repositories.clone(),
+                };
+            }
+        }
         let config = self.config(cx);
         let resolved = config
             .as_deref()
@@ -150,6 +172,7 @@ impl Composer {
         Workspace::Worktree {
             cwd: cwd.to_owned(),
             from_origin: from_origin == Some(&Value::Bool(true)),
+            repositories: bar.and_then(|bar| bar.repositories),
         }
     }
 

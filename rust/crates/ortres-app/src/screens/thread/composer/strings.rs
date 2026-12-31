@@ -56,6 +56,9 @@ pub const HERO_PLAIN: &str = "What should we work on?";
 pub const ADD_TO_START: &str = "Add a project to start";
 /// The key cap the web app draws after a suggested prompt.
 pub const SUGGESTION_KEY: &str = "⇥ Tab";
+pub const SUBAGENT_WORK: &str = "Subagent work";
+pub const RUNS_ON_ITS_OWN: &str = "Runs on its own";
+pub const OPEN_PARENT: &str = "Open parent";
 pub const CHOOSE_PROJECT: &str = "Choose a project";
 pub const SEARCH_PROJECTS: &str = "Search projects...";
 pub const NO_MATCHING_PROJECTS: &str = "No matching projects.";

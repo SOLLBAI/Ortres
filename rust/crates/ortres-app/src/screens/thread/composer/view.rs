@@ -56,6 +56,9 @@ struct Primary {
 
 impl Composer {
     pub fn draw_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(bar) = self.draw_subagent_bar(cx) {
+            return bar;
+        }
         let theme = Theme::installed(cx);
         let (colors, sizes) = (theme.colors, theme.sizes);
         let is_light = theme.appearance == Appearance::Light;

@@ -27,7 +27,7 @@ use super::thread_info::ThreadInfo;
 use crate::data::{ORCHESTRATION_OPERATE, PermissionStatus};
 use crate::live::Live;
 use crate::screens::thread::banners::state::Banners;
-use crate::screens::thread::page::{ThreadContext, ThreadEvent};
+use crate::screens::thread::page::{NewThread, ThreadContext, ThreadEvent};
 use crate::screens::thread::queue::state::Queue;
 use crate::screens::thread::requests::state::Requests;
 
@@ -174,6 +174,45 @@ impl Composer {
         });
         let shell = Live::get(cx).and_then(Live::shell);
         self.read(state, shell, window, cx);
+        self.follow_project(cx);
+    }
+
+    /// A new thread is about one project, which the branch bar and the header can change too.
+    fn follow_project(&mut self, cx: &mut Context<Self>) {
+        if self.thread_id().is_some() {
+            return;
+        }
+        let context = self.context.upgrade();
+        let asked = context.and_then(|context| context.read(cx).new_thread().project_id.clone());
+        let Some(asked) = asked else {
+            return;
+        };
+        if self.project.as_ref().map(Row::id) == Some(asked.as_str()) {
+            return;
+        }
+        if let Some(project) = self
+            .projects()
+            .iter()
+            .find(|row| row.id() == asked)
+            .cloned()
+        {
+            self.project = Some(project);
+            self.picks = Default::default();
+            cx.notify();
+        }
+    }
+
+    /// Tells the rest of the page which project was picked here. Its folder and branch start
+    /// over.
+    pub fn tell_project(&self, cx: &mut Context<Self>) {
+        let (Some(context), Some(project)) = (self.context.upgrade(), &self.project) else {
+            return;
+        };
+        let next = NewThread {
+            project_id: Some(project.id().to_owned()),
+            ..NewThread::default()
+        };
+        context.update(cx, |context, cx| context.set_new_thread(next, cx));
     }
 
     pub fn read(

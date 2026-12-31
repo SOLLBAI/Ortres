@@ -185,6 +185,7 @@ impl Composer {
             self.project = Some(project);
             // The new project has its own defaults.
             self.picks = Default::default();
+            self.tell_project(cx);
         }
         self.close_popup(window, cx);
     }

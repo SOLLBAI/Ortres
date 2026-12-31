@@ -14,6 +14,7 @@ pub mod recorded;
 pub mod send;
 pub mod state;
 pub mod strings;
+mod subagent;
 pub mod submit;
 mod suggestion;
 #[cfg(test)]
