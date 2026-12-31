@@ -4,7 +4,10 @@ use std::sync::Arc;
 
 use core::prelude::v1::test;
 use gpui_kit::{AppContext as _, TestAppContext};
-use ortres_client::connection::{DeviceEvent, Orientation};
+use openh264::OpenH264API;
+use openh264::encoder::{Encoder, EncoderConfig};
+use openh264::formats::{RgbSliceU8, YUVBuffer};
+use ortres_client::connection::{AndroidVideo, DeviceEvent, Orientation};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
 
@@ -12,7 +15,8 @@ use super::model::{self, State};
 use super::recorded::state;
 use super::tools::coordinates;
 use super::turn::turn;
-use super::view::{DeviceView, Wire};
+use super::video::Video;
+use super::view::{DeviceView, Source, Wire};
 use crate::theme::{Theme, apply_to_gpui_kit};
 
 /// The sending ends of one stream.
@@ -49,12 +53,16 @@ fn open(cx: &mut TestAppContext) -> (Server, gpui_kit::Entity<DeviceView>) {
     let streams = server.clone();
     view.update(cx, |view, cx| {
         view.recorded = true;
-        view.set_connect(Box::new(move |_, _| {
+        view.set_connect(Box::new(move |_, _, _| {
             let (frames, newest) = watch::channel(Arc::new(Vec::new()));
             let (events, receiver) = mpsc::unbounded_channel();
             streams.opened.set(streams.opened.get() + 1);
             streams.held.borrow_mut().push((frames, events));
-            Some((Box::new(Recorded(streams.clone())), newest, receiver))
+            Some((
+                Box::new(Recorded(streams.clone())),
+                Source::Jpeg(newest),
+                receiver,
+            ))
         }));
         // The panel is built before it holds the tab.
         view.set_panel(false, false, cx);
@@ -239,4 +247,143 @@ fn a_fold_answer_is_read_or_says_why_not() {
         model::Fold::read(500, &json!(null)),
         Err("Fold command failed (500).".to_owned())
     );
+}
+
+/// Encodes pictures whose left half is red and right half blue.
+struct Pattern(Encoder);
+
+impl Pattern {
+    fn new() -> Self {
+        let config = EncoderConfig::new().skip_frames(false);
+        Self(Encoder::with_api_config(OpenH264API::from_source(), config).unwrap())
+    }
+
+    /// The next packet of the stream; the first one and one of a new size are key frames.
+    fn packet(&mut self, width: usize, height: usize) -> Vec<u8> {
+        let mut pixels = Vec::with_capacity(width * height * 3);
+        for at in 0..width * height {
+            let left = at % width < width / 2;
+            pixels.extend_from_slice(if left { &[220, 30, 30] } else { &[30, 30, 220] });
+        }
+        let picture = YUVBuffer::from_rgb8_source(RgbSliceU8::new(&pixels, (width, height)));
+        self.0.encode(&picture).unwrap().to_vec()
+    }
+}
+
+fn sent(data: Vec<u8>) -> AndroidVideo {
+    AndroidVideo::Packet { data, key: None }
+}
+
+#[gpui_kit::test]
+fn decodes_the_pattern_and_follows_its_size(cx: &mut TestAppContext) {
+    let renderer = cx.update(|cx| cx.svg_renderer());
+    let mut pattern = Pattern::new();
+    let mut video = Video::default();
+    let drawn = video.take(vec![sent(pattern.packet(64, 48))], &renderer);
+    let image = drawn.image.unwrap();
+    assert!(!drawn.failed && !drawn.ask_key);
+    let size = image.size(0);
+    assert_eq!((size.width.0, size.height.0), (64, 48));
+    let pixels = image.as_bytes(0).unwrap();
+    // Blue, green, red, in the middle of the left half and of the right one.
+    let at = |x: usize| &pixels[(24 * 64 + x) * 4..][..3];
+    assert!(at(16)[2] > 170 && at(16)[0] < 80, "{:?}", at(16));
+    assert!(at(48)[0] > 170 && at(48)[2] < 80, "{:?}", at(48));
+    // The device folds: another size in the middle of the stream.
+    let drawn = video.take(vec![sent(pattern.packet(48, 64))], &renderer);
+    let size = drawn.image.unwrap().size(0);
+    assert_eq!((size.width.0, size.height.0), (48, 64));
+}
+
+#[gpui_kit::test]
+fn waits_for_a_key_frame_after_a_loss(cx: &mut TestAppContext) {
+    let renderer = cx.update(|cx| cx.svg_renderer());
+    let mut pattern = Pattern::new();
+    let mut video = Video::default();
+    let first = pattern.packet(64, 48);
+    let delta = pattern.packet(64, 48);
+    assert!(
+        video
+            .take(vec![sent(first.clone())], &renderer)
+            .image
+            .is_some()
+    );
+    let drawn = video.take(vec![AndroidVideo::Lost, sent(delta)], &renderer);
+    assert!(drawn.image.is_none() && drawn.ask_key && !drawn.failed);
+    let drawn = video.take(vec![sent(first)], &renderer);
+    assert!(drawn.image.is_some() && !drawn.ask_key);
+}
+
+#[gpui_kit::test]
+fn broken_and_oversized_streams_fail(cx: &mut TestAppContext) {
+    let renderer = cx.update(|cx| cx.svg_renderer());
+    let mut video = Video::default();
+    video.take(vec![sent(Pattern::new().packet(64, 48))], &renderer);
+    let mut broken = vec![0, 0, 0, 1, 0x65];
+    broken.extend([0xff; 64]);
+    assert!(video.take(vec![sent(broken)], &renderer).failed);
+
+    // Parameters that declare 8192 by 8192: 512 macroblocks each way.
+    let side = "0000000001000000000";
+    let bits = format!("1 1 011 010 0 {side} {side} 1 1").replace(' ', "");
+    let mut huge = vec![0, 0, 0, 1, 0x67, 66, 0, 30];
+    for byte in bits.as_bytes().chunks(8) {
+        let value = byte.iter().fold(0, |value, bit| value << 1 | (bit - b'0'));
+        huge.push(value << (8 - byte.len()));
+    }
+    assert!(Video::default().take(vec![sent(huge)], &renderer).failed);
+}
+
+#[test]
+fn names_android_keys_and_cuts_pasted_text() {
+    let key = |name: &str, command| model::android_key(name, command);
+    assert_eq!(key("Escape", false), Some(json!({ "type": "back" })));
+    let enter = json!({ "type": "key", "keycode": 66 });
+    assert_eq!(key("Enter", false), Some(enter));
+    let typed = json!({ "type": "text", "text": "é" });
+    assert_eq!(key("é", false), Some(typed));
+    assert_eq!(key("a", true), None);
+    assert_eq!(key("F1", false), None);
+    let text = "é".repeat(200);
+    let chunks = model::text_chunks(&text);
+    assert_eq!(chunks.len(), 2);
+    assert_eq!((chunks[0].len(), chunks.concat()), (300, text.clone()));
+}
+
+#[gpui_kit::test]
+fn an_android_device_is_shown_and_its_decoder_dropped(cx: &mut TestAppContext) {
+    let (server, view) = open(cx);
+    let held = Rc::new(RefCell::new(Vec::new()));
+    let (packets, events, closed) = (held.clone(), server.clone(), server.closed.clone());
+    view.update(cx, |view, cx| {
+        view.set_panel(true, false, cx);
+        view.set_connect(Box::new(move |_, ios, _| {
+            assert!(!ios);
+            let (sender, receiver) = mpsc::channel(4);
+            let (says, heard) = mpsc::unbounded_channel();
+            packets.borrow_mut().push((sender, says));
+            let wire: Box<dyn Wire> = Box::new(Recorded(events.clone()));
+            Some((wire, Source::H264(receiver), heard))
+        }));
+        let mut value = state(true, true);
+        value["sessions"][0]["deviceId"] = "pixel".into();
+        value["sessions"][0]["platform"] = "android".into();
+        view.set_state(&value, cx);
+        view.set_panel(true, true, cx);
+    });
+    cx.run_until_parked();
+    held.borrow()[0]
+        .0
+        .try_send(sent(Pattern::new().packet(64, 48)))
+        .unwrap();
+    cx.run_until_parked();
+    let size = view.read_with(cx, |view, _| view.frame_size());
+    assert_eq!(size, Some((64., 48.)));
+    let before = closed.get();
+    view.update(cx, |view, cx| view.set_panel(true, false, cx));
+    cx.run_until_parked();
+    assert_eq!(closed.get(), before + 1);
+    assert_eq!(view.read_with(cx, |view, _| view.frame_size()), None);
+    // The decoder's task is gone, and its end of the channel with it.
+    assert!(held.borrow()[0].0.is_closed());
 }

@@ -11,7 +11,8 @@ use gpui_kit::component::{Disableable as _, Icon};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_client::connection::{
-    DeviceEvent, DeviceStream, DeviceStreamTarget, Frames, Orientation, ScreenConfig,
+    AndroidStream, AndroidVideo, DeviceEvent, DeviceStream, DeviceStreamTarget, Frames,
+    Orientation, ScreenConfig,
 };
 use ortres_shared::png::extract_png;
 use serde_json::{Value, json};
@@ -27,6 +28,7 @@ use super::model::{self, Device, State};
 use super::strings;
 use super::tools::Tools;
 use super::turn::decode_held;
+use super::video::{Drawn, Video};
 use crate::data::{DataError, SETTINGS_WRITE};
 use crate::live::{self, Live};
 use crate::theme::Theme;
@@ -39,10 +41,21 @@ const ORIENTATION: u8 = 0x07;
 /// Two presses of Home this close open the app switcher.
 const DOUBLE_PRESS: Duration = Duration::from_millis(400);
 const CONTEXT: &str = "DeviceScreen";
+/// An Android stream that has drawn nothing after this long has failed.
+const FIRST_PICTURE: Duration = Duration::from_secs(15);
+
+/// Marks that the keys of the device's screen are bound.
+struct KeysBound;
+
+impl Global for KeysBound {}
 
 /// The way input goes back to a running stream.
 pub trait Wire {
+    /// A message of serve-sim's input socket.
     fn send(&self, tag: u8, payload: &Value);
+
+    /// A message of serve-emu's socket.
+    fn say(&self, _message: &Value) {}
 }
 
 impl Wire for DeviceStream {
@@ -51,15 +64,37 @@ impl Wire for DeviceStream {
     }
 }
 
-pub type Stream = (Box<dyn Wire>, Frames, mpsc::UnboundedReceiver<DeviceEvent>);
+impl Wire for AndroidStream {
+    fn send(&self, _: u8, _: &Value) {}
 
-/// Opens a stream; `None` without a server.
-pub type Connect = Box<dyn Fn(DeviceStreamTarget, &App) -> Option<Stream>>;
+    fn say(&self, message: &Value) {
+        AndroidStream::send(self, message);
+    }
+}
 
-fn connect_live(target: DeviceStreamTarget, cx: &App) -> Option<Stream> {
+/// Where the picture comes from.
+pub enum Source {
+    /// The newest JPEG of an iOS Simulator.
+    Jpeg(Frames),
+    /// The H.264 packets of an Android device, in order.
+    H264(mpsc::Receiver<AndroidVideo>),
+}
+
+pub type Stream = (Box<dyn Wire>, Source, mpsc::UnboundedReceiver<DeviceEvent>);
+
+/// Opens a stream to an iOS (`true`) or Android device; `None` without a server.
+pub type Connect = Box<dyn Fn(DeviceStreamTarget, bool, &App) -> Option<Stream>>;
+
+fn connect_live(target: DeviceStreamTarget, ios: bool, cx: &App) -> Option<Stream> {
     let (session, runtime) = wire::server(cx)?;
-    let (stream, frames, events) = DeviceStream::start(session.http().clone(), target, &runtime);
-    Some((Box::new(stream), frames, events))
+    let http = session.http().clone();
+    Some(if ios {
+        let (stream, frames, events) = DeviceStream::start(http, target, &runtime);
+        (Box::new(stream), Source::Jpeg(frames), events)
+    } else {
+        let (stream, packets, events) = AndroidStream::start(http, target, &runtime);
+        (Box::new(stream), Source::H264(packets), events)
+    })
 }
 
 struct Running {
@@ -67,6 +102,7 @@ struct Running {
     wire: Box<dyn Wire>,
     _frames: Task<()>,
     _events: Task<()>,
+    _patience: Option<Task<()>>,
 }
 
 /// What the running stream has said.
@@ -79,6 +115,7 @@ pub(super) struct Screen {
     takes_input: bool,
     input_detail: Option<String>,
     failure: Option<String>,
+    android: bool,
 }
 
 impl Screen {
@@ -172,6 +209,13 @@ impl DeviceView {
     pub fn new(thread_id: String, cx: &mut Context<Self>) -> Self {
         cx.on_release(|this, cx| this.screen.picture.clear(cx))
             .detach();
+        if !cx.has_global::<KeysBound>() {
+            cx.set_global(KeysBound);
+            // Tab belongs to the device while its screen has the focus.
+            cx.bind_keys(
+                ["tab", "shift-tab"].map(|keys| KeyBinding::new(keys, NoAction {}, Some(CONTEXT))),
+            );
+        }
         Self {
             thread_id,
             present: false,
@@ -408,27 +452,26 @@ impl DeviceView {
             .as_ref()
             .and_then(|state| state.host(&device.host_id))
             .is_some_and(|host| host.kind == "simlock");
-        if simlock {
-            Some(strings::NO_DECODER)
-        } else {
-            (!device.ios).then_some(strings::NO_ANDROID_DECODER)
-        }
+        simlock.then_some(strings::NO_DECODER)
     }
 
     fn sync_stream(&mut self, cx: &mut Context<Self>) {
         let target = self
             .active()
             .filter(|device| self.undecodable(device).is_none())
-            .map(|device| DeviceStreamTarget {
-                host_id: device.host_id,
-                device_id: device.id,
+            .map(|device| {
+                let target = DeviceStreamTarget {
+                    host_id: device.host_id,
+                    device_id: device.id,
+                };
+                (target, device.ios)
             });
         match (&self.running, target) {
-            (Some(running), Some(target)) if running.target == target => {}
-            (_, Some(target)) => {
+            (Some(running), Some((target, _))) if running.target == target => {}
+            (_, Some((target, ios))) => {
                 if self.screen.failure.is_none() {
                     self.stop(cx);
-                    self.start(target, cx);
+                    self.start(target, ios, cx);
                 }
             }
             (_, None) => self.stop(cx),
@@ -442,21 +485,38 @@ impl DeviceView {
         self.touch = Touch::default();
     }
 
-    fn start(&mut self, target: DeviceStreamTarget, cx: &mut Context<Self>) {
-        let Some((wire, mut frames, mut events)) = (self.connect)(target.clone(), cx) else {
+    fn start(&mut self, target: DeviceStreamTarget, ios: bool, cx: &mut Context<Self>) {
+        let Some((wire, source, mut events)) = (self.connect)(target.clone(), ios, cx) else {
             return;
         };
-        let frames = cx.spawn(async move |this, cx| {
-            // Frames that come while one decodes replace each other.
-            loop {
-                let bytes = frames.borrow_and_update().clone();
-                if !bytes.is_empty() && Self::show(&this, bytes, cx).await.is_none() {
-                    break;
+        self.screen.android = !ios;
+        let frames = match source {
+            Source::Jpeg(mut frames) => cx.spawn(async move |this, cx| {
+                // Frames that come while one decodes replace each other.
+                loop {
+                    let bytes = frames.borrow_and_update().clone();
+                    if !bytes.is_empty() && Self::show(&this, bytes, cx).await.is_none() {
+                        break;
+                    }
+                    if frames.changed().await.is_err() {
+                        break;
+                    }
                 }
-                if frames.changed().await.is_err() {
-                    break;
-                }
+            }),
+            Source::H264(packets) => {
+                cx.spawn(async move |this, cx| Self::play(this, packets, cx).await)
             }
+        };
+        let patience = (!ios).then(|| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(FIRST_PICTURE).await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.screen.picture.image().is_none() {
+                        this.fail(strings::NO_VIDEO.to_owned(), cx);
+                        cx.notify();
+                    }
+                });
+            })
         });
         let events = cx.spawn(async move |this, cx| {
             while let Some(event) = events.recv().await {
@@ -470,7 +530,58 @@ impl DeviceView {
             wire,
             _frames: frames,
             _events: events,
+            _patience: patience,
         });
+    }
+
+    /// Decodes an Android stream off the window's thread. The decoder lives only as long as this.
+    async fn play(
+        this: WeakEntity<Self>,
+        mut packets: mpsc::Receiver<AndroidVideo>,
+        cx: &mut AsyncApp,
+    ) {
+        let mut video = Video::default();
+        while let Some(first) = packets.recv().await {
+            let mut waiting = vec![first];
+            while let Ok(next) = packets.try_recv() {
+                waiting.push(next);
+            }
+            let Ok(renderer) = this.update(cx, |_, cx| cx.svg_renderer()) else {
+                break;
+            };
+            let (back, drawn) = cx
+                .background_executor()
+                .spawn(async move {
+                    let drawn = video.take(waiting, &renderer);
+                    (video, drawn)
+                })
+                .await;
+            video = back;
+            if !matches!(this.update(cx, |this, cx| this.draw(drawn, cx)), Ok(true)) {
+                break;
+            }
+        }
+    }
+
+    /// Whether the stream goes on.
+    fn draw(&mut self, drawn: Drawn, cx: &mut Context<Self>) -> bool {
+        if drawn.failed {
+            self.fail(strings::CANNOT_RECEIVE.to_owned(), cx);
+            cx.notify();
+            return false;
+        }
+        if drawn.ask_key
+            && let Some(running) = &self.running
+        {
+            running
+                .wire
+                .say(&json!({ "type": "reset-video", "ack": false }));
+        }
+        if let Some(image) = drawn.image {
+            self.screen.picture.replace(image, cx);
+            cx.notify();
+        }
+        true
     }
 
     /// Decodes a frame off the window's thread and puts it on screen.
@@ -520,6 +631,7 @@ impl DeviceView {
             }
             DeviceEvent::NoVideo => self.fail(strings::NO_VIDEO.to_owned(), cx),
             DeviceEvent::VideoFailed => self.fail(strings::CANNOT_RECEIVE.to_owned(), cx),
+            DeviceEvent::WebRtcOnly => self.fail(strings::NO_WEBRTC.to_owned(), cx),
         }
         cx.notify();
     }
@@ -592,6 +704,35 @@ impl DeviceView {
         }
     }
 
+    fn say(&self, message: &Value) {
+        if let Some(running) = &self.running
+            && self.screen.takes_input
+        {
+            running.wire.say(message);
+        }
+    }
+
+    /// A touch as the running stream reads it.
+    fn touch_message(&self, kind: &str, (x, y): (f32, f32)) -> Value {
+        if !self.screen.android {
+            return json!({ "type": kind, "x": x, "y": y });
+        }
+        let action = match kind {
+            "begin" => "down",
+            "move" => "move",
+            _ => "up",
+        };
+        json!({ "type": "touch", "action": action, "x": x, "y": y })
+    }
+
+    fn send_touch(&self, message: &Value) {
+        if self.screen.android {
+            self.say(message);
+        } else {
+            self.send(TOUCH, message);
+        }
+    }
+
     /// A position of the window as the simulator counts it, from 0 to 1 across the picture.
     fn touch_at(&self, position: Point<Pixels>, clamp: bool) -> Option<(f32, f32)> {
         let frame = self.screen.picture.size()?;
@@ -617,15 +758,11 @@ impl DeviceView {
         })
     }
 
-    fn touch_message(kind: &str, (x, y): (f32, f32)) -> Value {
-        json!({ "type": kind, "x": x, "y": y })
-    }
-
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         if let Some(at) = self.touch_at(event.position, false) {
             self.touch.down = true;
-            self.send(TOUCH, &Self::touch_message("begin", at));
+            self.send_touch(&self.touch_message("begin", at));
         }
     }
 
@@ -635,7 +772,7 @@ impl DeviceView {
         }
         self.flush();
         if let Some(at) = self.touch_at(event.position, true) {
-            self.send(TOUCH, &Self::touch_message("end", at));
+            self.send_touch(&self.touch_message("end", at));
         }
     }
 
@@ -647,7 +784,7 @@ impl DeviceView {
         let Some(at) = self.touch_at(event.position, true) else {
             return;
         };
-        self.touch.moved = Some(Self::touch_message("move", at));
+        self.touch.moved = Some(self.touch_message("move", at));
         if !self.touch.flushing {
             self.touch.flushing = true;
             cx.on_next_frame(window, |this, _, _| this.flush());
@@ -657,7 +794,7 @@ impl DeviceView {
     fn flush(&mut self) {
         self.touch.flushing = false;
         if let Some(moved) = self.touch.moved.take() {
-            self.send(TOUCH, &moved);
+            self.send_touch(&moved);
         }
     }
 
@@ -671,9 +808,19 @@ impl DeviceView {
         cx: &mut Context<Self>,
     ) {
         let held = &keystroke.modifiers;
+        // As in the web, the platform's chords stay the app's on an Android screen, paste aside.
+        if self.screen.android && held.platform && keystroke.key != "v" {
+            return;
+        }
         cx.stop_propagation();
         if keystroke.key == "escape" && held.shift {
             window.blur(cx);
+            return;
+        }
+        if self.screen.android {
+            if down {
+                self.android_key(keystroke, cx);
+            }
             return;
         }
         let key = DomKey::read(&keystroke.key, keystroke.key_char.as_deref());
@@ -703,11 +850,35 @@ impl DeviceView {
         }
     }
 
+    /// An Android device takes a key when it goes down, and pasted text in pieces.
+    fn android_key(&self, keystroke: &Keystroke, cx: &App) {
+        let held = &keystroke.modifiers;
+        let paste = (keystroke.key == "v" && (held.control || held.platform))
+            || (keystroke.key == "insert" && held.shift);
+        if paste {
+            if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                for chunk in model::text_chunks(&text) {
+                    self.say(&json!({ "type": "text", "text": chunk }));
+                }
+            }
+            return;
+        }
+        let key = DomKey::read(&keystroke.key, keystroke.key_char.as_deref()).key;
+        if let Some(message) = model::android_key(&key, held.control || held.platform) {
+            self.say(&message);
+        }
+    }
+
     fn home(&mut self) {
         let again = self
             .home_pressed
             .is_some_and(|pressed| pressed.elapsed() < DOUBLE_PRESS);
         self.home_pressed = (!again).then(Instant::now);
+        if self.screen.android {
+            let kind = if again { "recents" } else { "home" };
+            self.say(&json!({ "type": kind }));
+            return;
+        }
         let button = if again { "app_switcher" } else { "home" };
         self.send(BUTTON, &json!({ "button": button }));
     }
@@ -792,7 +963,11 @@ impl DeviceView {
         div()
             .id("device-screen")
             .role(Role::Group)
-            .aria_label(strings::IOS_SCREEN)
+            .aria_label(if device.ios {
+                strings::IOS_SCREEN
+            } else {
+                strings::ANDROID_SCREEN
+            })
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             .relative()
@@ -895,7 +1070,9 @@ impl DeviceView {
                                 .disabled(disabled)
                                 .on_click(cx.listener(|this, _, _, _| this.home())),
                         )
-                        .child(
+                    })
+                    .when(shows && device.ios, |rail| {
+                        rail.child(
                             tool_button(
                                 "device-rotate",
                                 AssetIcon::RotateCcw,
@@ -905,6 +1082,35 @@ impl DeviceView {
                             .disabled(disabled)
                             .on_click(cx.listener(|this, _, _, _| this.rotate())),
                         )
+                    })
+                    .when(shows && !device.ios, |rail| {
+                        rail.child(
+                            tool_button(
+                                "device-back-button",
+                                AssetIcon::ChevronLeft,
+                                strings::BUTTON_BACK,
+                                false,
+                            )
+                            .disabled(disabled)
+                            .on_click(cx.listener(|this, _, _, _| {
+                                this.say(&json!({ "type": "back" }));
+                            })),
+                        )
+                        .child(
+                            tool_button(
+                                "device-recents",
+                                AssetIcon::Square,
+                                strings::RECENTS,
+                                false,
+                            )
+                            .disabled(disabled)
+                            .on_click(cx.listener(|this, _, _, _| {
+                                this.say(&json!({ "type": "recents" }));
+                            })),
+                        )
+                        .when(self.runs_commands(device), |rail| {
+                            rail.child(self.render_turns(cx))
+                        })
                     })
                     .when_some(
                         self.extras.fold.as_ref().and_then(|fold| {
@@ -989,6 +1195,25 @@ impl DeviceView {
                     ),
             )
             .into_any_element()
+    }
+
+    /// The turns an Android device can be told to take.
+    fn render_turns(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.entity();
+        menu_button("device-turn")
+            .icon(Icon::new(AssetIcon::RotateCcw))
+            .accessibility_label(strings::ROTATE)
+            .tooltip(strings::ROTATE)
+            .disabled(self.acting)
+            .dropdown_menu(move |mut menu, _, _| {
+                for (value, label) in strings::TURNS {
+                    let view = view.clone();
+                    menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                        view.update(cx, |this, cx| this.act("setOrientation", value, cx));
+                    }));
+                }
+                menu
+            })
     }
 
     fn render_appearance(&self, cx: &mut Context<Self>) -> IconButton {
