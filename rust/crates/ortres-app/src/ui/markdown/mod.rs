@@ -1,0 +1,255 @@
+//! Chat Markdown for `ortres-app`, built on gpui-base's `TextView::markdown` (markdown-rs GFM
+//! tables, task lists, footnotes and streaming). GitHub alerts use `block_surface`; links and
+//! citation chips reuse the shared link helpers; fenced code stays plain until syntax highlighting
+//! is approved.
+
+pub mod chips;
+pub mod code_block;
+pub mod links;
+
+use std::sync::Arc;
+
+use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::base::Theme;
+use gpui_kit::base::markdown_ast::Node as MdastNode;
+use gpui_kit::base::text::{
+    MarkdownExtensions, MarkdownNode, MarkdownParseContext, MarkdownPlugin, TextView,
+};
+use gpui_kit::component::{Icon, IconName};
+use gpui_kit::*;
+
+use ortres_shared::markdown_file_links::is_markdown_file_link_label;
+
+use crate::ui::{Button, ButtonSize, ButtonVariant};
+
+pub use code_block::{
+    code_block_copy_payload, code_block_heading, create_highlight_cache_key,
+    extract_fence_language, extract_fence_title, highlighter_language_of,
+    serialize_code_block_to_markdown, wrap_inline_code,
+};
+pub use links::{
+    FileCopyMenuItem, FileLinkMeta, FilePrimaryActions, MarkdownLinkKind,
+    can_use_file_shell_actions, classify_markdown_link, file_copy_menu_items,
+    has_file_primary_action, resolve_file_link_meta, should_use_browser_primary_action,
+};
+
+pub type MarkdownActionHandler = Arc<dyn Fn(MarkdownLinkKind, &mut Window, &mut App) + Send + Sync>;
+
+/// Everything a chat Markdown view reads from its thread and the actions it triggers.
+#[derive(Clone, Default)]
+pub struct MarkdownOptions {
+    pub cwd: Option<String>,
+    pub base_dir: Option<String>,
+    pub local_hostname: Option<String>,
+    /// Called when a link is chosen. Without it external links open in the system browser.
+    pub on_link_click: Option<MarkdownActionHandler>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ChipData {
+    /// The author's own words, when they say something else than the file's name.
+    written: Option<String>,
+    label: String,
+    href: String,
+    action: MarkdownLinkKind,
+    id: usize,
+}
+
+struct LinkChipPlugin {
+    options: MarkdownOptions,
+}
+
+impl MarkdownPlugin for LinkChipPlugin {
+    fn name(&self) -> &str {
+        "ortres-link"
+    }
+
+    fn parse(&self, node: &MdastNode, cx: &MarkdownParseContext<'_>) -> Option<MarkdownNode> {
+        let MdastNode::Link(link) = node else {
+            return None;
+        };
+        let action = classify_markdown_link(
+            &link.url,
+            self.options.cwd.as_deref(),
+            self.options.base_dir.as_deref(),
+            self.options.local_hostname.as_deref(),
+        );
+        match action {
+            MarkdownLinkKind::File(_)
+            | MarkdownLinkKind::Thread(_)
+            | MarkdownLinkKind::Citation(_) => {}
+            _ => return None,
+        }
+        let written = link
+            .children
+            .iter()
+            .map(ToString::to_string)
+            .collect::<String>();
+        let label = action.label(&written);
+        let href = link.url.clone();
+        let markdown = format!("[{written}]({href})");
+        let written = (matches!(action, MarkdownLinkKind::File(_))
+            && !is_markdown_file_link_label(&written, &href))
+        .then_some(written);
+        let text = match &written {
+            Some(written) => format!("{written} {label}"),
+            None => label.clone(),
+        };
+        let data = ChipData {
+            written,
+            label,
+            href,
+            action,
+            id: cx.offset(),
+        };
+        Some(
+            MarkdownNode::new(self.name(), data)
+                .text(text)
+                .markdown(markdown),
+        )
+    }
+
+    fn render(&self, node: &MarkdownNode, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Some(data) = node.data::<ChipData>() else {
+            return div().child(node.as_text().to_owned()).into_any_element();
+        };
+        let colors = Theme::global(cx).tokens.colors;
+        let on_click = self.options.on_link_click.clone();
+        let action = data.action.clone();
+        let label = data.label.clone();
+        let id = data.id;
+        let href = data.href.clone();
+        let chip = div()
+            .id(gpui_kit::ElementId::Name(
+                format!("ortres-markdown-chip-{id}").into(),
+            ))
+            .px_1()
+            .rounded_md()
+            .bg(colors.secondary)
+            .text_color(colors.secondary_foreground)
+            .on_click(move |_event, window, cx| {
+                if let Some(on_click) = &on_click {
+                    on_click(action.clone(), window, cx);
+                } else if let MarkdownLinkKind::External(href) = &action {
+                    cx.open_url(href);
+                }
+            })
+            .child(label)
+            .tooltip(move |window, cx| crate::ui::Tooltip::new(href.clone()).build(window, cx));
+        div()
+            .flex()
+            .gap_1()
+            .children(data.written.clone())
+            .child(chip)
+            .into_any_element()
+    }
+}
+
+impl LinkChipPlugin {
+    fn with_options(options: MarkdownOptions) -> Self {
+        Self { options }
+    }
+}
+
+/// `GITHUB_ALERT_PRESENTATIONS` from `apps/web/src/components/ChatMarkdown.tsx`.
+const GITHUB_ALERTS: [(&str, &str, AssetIcon); 6] = [
+    ("insight", "Insight", AssetIcon::Star),
+    ("note", "Note", AssetIcon::Info),
+    ("tip", "Tip", AssetIcon::Lightbulb),
+    ("important", "Important", AssetIcon::MessageSquareWarning),
+    ("warning", "Warning", AssetIcon::TriangleAlert),
+    ("caution", "Caution", AssetIcon::OctagonAlert),
+];
+
+/// Markdown extensions shared by chat messages: no raw HTML from the model, GitHub alert
+/// containers, and chips for file, thread and assistant citation links.
+pub fn markdown_extensions(options: MarkdownOptions) -> MarkdownExtensions {
+    let mut extensions = MarkdownExtensions::default().raw_html(false);
+    for (name, title, icon) in GITHUB_ALERTS {
+        extensions = extensions.block_surface(name, move |_window, cx| {
+            let (border, color) =
+                crate::theme::github_alert_colors(crate::theme::Theme::installed(cx), name);
+            div().border_l_2().border_color(border).pl_3().py_1().child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(color)
+                    .child(Icon::new(icon).text_color(color))
+                    .child(title),
+            )
+        });
+    }
+    extensions.plugin(LinkChipPlugin::with_options(options))
+}
+
+/// A chat Markdown view with plain fenced code blocks (Mermaid shows its source).
+pub fn markdown_view(
+    id: impl Into<ElementId>,
+    source: impl Into<SharedString>,
+    options: MarkdownOptions,
+) -> TextView {
+    let link_options = options.clone();
+    TextView::markdown(id, source)
+        .markdown_extensions(markdown_extensions(options))
+        .code_block_actions(|block, _window, cx| {
+            let colors = Theme::global(cx).tokens.colors;
+            let language = block.lang();
+            let meta = block.meta();
+            let heading = code_block_heading(language.as_deref(), meta.as_deref());
+            let copied = code_block_copy_payload(&block.code()).to_owned();
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .text_xs()
+                .text_color(colors.muted_foreground)
+                .child(heading)
+                .child(
+                    Button::new("copy-code")
+                        .icon(IconName::Copy)
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::IconXs)
+                        .tooltip("Copy code")
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                        }),
+                )
+        })
+        .on_link_click(move |url, _event, window, cx| {
+            let action = classify_markdown_link(
+                url.as_ref(),
+                link_options.cwd.as_deref(),
+                link_options.base_dir.as_deref(),
+                link_options.local_hostname.as_deref(),
+            );
+            let external = match &action {
+                MarkdownLinkKind::External(href) => Some(href.clone()),
+                _ => None,
+            };
+            if let Some(on_link_click) = &link_options.on_link_click {
+                on_link_click(action, window, cx);
+            } else if let Some(href) = external {
+                cx.open_url(&href);
+            }
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // `gpui_kit::*` brings its own `test` macro.
+    use core::prelude::v1::test;
+
+    #[test]
+    fn mermaid_fences_keep_their_source_and_language() {
+        let heading = code_block_heading(Some("mermaid"), None);
+        assert_eq!(heading, "mermaid");
+        let source = "graph TD\n  A --> B\n";
+        assert_eq!(
+            serialize_code_block_to_markdown(source, Some("mermaid")),
+            "```mermaid\ngraph TD\n  A --> B\n```\n\n"
+        );
+    }
+}

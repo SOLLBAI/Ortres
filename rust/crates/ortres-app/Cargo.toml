@@ -19,19 +19,24 @@ gpui-kit = { version = "=1.2.0", default-features = false, features = [
   "component",
 ] }
 ortres-client = { path = "../ortres-client" }
-ortres-types = { path = "../ortres-types", features = [
-  "orchestration",
-  "server",
-  "projects",
-  "filesystem",
-  "vcs",
-  "preview",
-  "pull-requests",
-  "peer-links",
-] }
+ortres-paths = { path = "../ortres-paths" }
+ortres-shared = { path = "../ortres-shared" }
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", default-features = false, features = ["rt", "sync", "time"] }
-thiserror = { version = "2.0", optional = true }
+thiserror = "2.0"
+
+[features]
+# Only the `shots` program needs the driver; the app is built without it.
+shots = ["gpui-kit/driver-in-release"]
+
+[[bin]]
+name = "ortres-app"
+path = "src/main.rs"
+
+[[bin]]
+name = "shots"
+path = "src/shots/main.rs"
+required-features = ["shots"]
 
 [dev-dependencies]
 gpui-kit = { version = "=1.2.0", default-features = false, features = [
@@ -41,7 +46,7 @@ gpui-kit = { version = "=1.2.0", default-features = false, features = [
   "component",
   "test-support",
 ] }
-ortres-protocol = { path = "../ortres-protocol" }
+tokio = { version = "1", default-features = false, features = ["macros", "rt", "sync", "time"] }
 
 [lints.rust]
 unsafe_code = "forbid"

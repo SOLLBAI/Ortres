@@ -63,7 +63,8 @@ jobs:
           sudo apt-get install -y build-essential pkg-config \
             libxkbcommon-dev libxkbcommon-x11-dev libx11-dev \
             libxcb1-dev libxcb-xkb-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-            libfontconfig1-dev libwayland-dev libssl-dev
+            libfontconfig1-dev libwayland-dev libssl-dev \
+            mesa-vulkan-drivers
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
@@ -84,15 +85,17 @@ jobs:
 
       - name: Check
         working-directory: rust/crates/ortres-app
-        run: cargo check --locked -p ortres-app --all-targets
+        run: cargo check --locked -p ortres-app --all-targets --features shots --keep-going
 
       - name: Clippy
         working-directory: rust/crates/ortres-app
-        run: cargo clippy --locked -p ortres-app --all-targets -- -D warnings
+        run: cargo clippy --locked -p ortres-app --all-targets --features shots --keep-going -- -D warnings
 
+      # Runs after a Clippy failure too, so one run shows both.
       - name: Test
+        if: ${{ !cancelled() }}
         working-directory: rust/crates/ortres-app
-        run: cargo test --locked -p ortres-app
+        run: cargo test --locked -p ortres-app --features shots --no-fail-fast
 
       - name: Build
         working-directory: rust/crates/ortres-app
@@ -101,3 +104,15 @@ jobs:
           cargo build --locked --release -p ortres-app \
             --config 'profile.release.lto="off"' \
             --config 'profile.release.codegen-units=16'
+
+      # The pictures are for people to look at; nothing is compared with them.
+      - name: Draw the screens
+        working-directory: rust/crates/ortres-app
+        run: cargo run --locked --features shots --bin shots -- --out target/shots
+
+      - name: Upload the pictures
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-shots-${{ matrix.os }}
+          path: rust/crates/ortres-app/target/shots
+          if-no-files-found: error

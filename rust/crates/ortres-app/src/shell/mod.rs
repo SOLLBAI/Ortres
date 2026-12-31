@@ -1,0 +1,953 @@
+//! The native shell: title bar, activity rail, sidebar frame, navigation and the
+//! folder-per-screen registry (F5, #4147).
+//!
+//! Ported from `apps/web/src/components/AppSidebarLayout.tsx`, `AppMenubar.tsx`,
+//! `AppRail.tsx`, `SidebarChrome.tsx` and `mainAppLocation.ts`. `open_app_window`
+//! in `lib.rs` opens the one application window with this shell.
+//!
+//! Colours, radii and type come from `crate::theme::Theme` (F2); controls come
+//! from `crate::ui` (F3). The shell keeps only the frame numbers that the web
+//! layout itself defines (`shell/layout.rs`: 40px title bar, sidebar widths).
+//!
+//! Screen folders match each issue's `Where` path under `src/screens/` (and
+//! `src/shell/` for the sidebar, palette, notifications and updates overlays).
+//! Until a screen is written its folder calls [`render_placeholder`], which
+//! opens the web app at the same route in the external browser using the F4
+//! base URL.
+
+pub mod layout;
+pub mod navigator;
+pub mod notifications;
+pub mod palette;
+pub mod placeholder;
+pub mod rail;
+pub mod registry;
+pub mod route;
+pub mod screen;
+pub mod shortcuts;
+pub mod sidebar;
+pub mod titlebar;
+pub mod updates;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::base::{h_flex, v_flex};
+use gpui_kit::*;
+
+use crate::theme::Theme;
+use crate::ui::{Button, ButtonSize, ButtonVariant, Empty, IconButton};
+
+use navigator::Navigator;
+use rail::RailCapabilities;
+use route::Route;
+use shortcuts::{CommandAction, ModifierState as KeyModifiers};
+use titlebar::{MenuAction, MenuId, MenuRow};
+
+/// The shell application view. It owns navigation, sidebar state, the active
+/// theme and the open title-bar menu; screens render through
+/// [`registry::ScreenSpec::render`] and read the theme with [`Shell::theme`].
+pub struct Shell {
+    navigator: Navigator,
+    sidebar_open: bool,
+    sidebar_width: layout::SidebarWidth,
+    open_menu: Option<MenuId>,
+    zoom: f32,
+    web_base_url: Option<String>,
+    capabilities: RailCapabilities,
+    plugins_count: usize,
+    is_mac: bool,
+    theme: Theme,
+    focus_handle: FocusHandle,
+}
+
+impl Shell {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus_handle = cx.focus_handle();
+        window.focus(&focus_handle, cx);
+        Self {
+            navigator: Navigator::new(Route::parse("/")),
+            sidebar_open: true,
+            sidebar_width: layout::SidebarWidth::default(),
+            open_menu: None,
+            zoom: 1.0,
+            web_base_url: None,
+            capabilities: RailCapabilities::default(),
+            plugins_count: 0,
+            is_mac: cfg!(target_os = "macos"),
+            theme: Theme::light(),
+            focus_handle,
+        }
+    }
+
+    pub fn with_theme(mut self, theme: Theme) -> Self {
+        self.theme = theme;
+        self
+    }
+
+    pub fn with_web_base_url(mut self, base: Option<String>) -> Self {
+        self.web_base_url = base;
+        self
+    }
+
+    pub fn with_capabilities(mut self, capabilities: RailCapabilities) -> Self {
+        self.capabilities = capabilities;
+        self
+    }
+
+    pub fn with_route(mut self, route: Route) -> Self {
+        self.navigator = Navigator::new(route);
+        self
+    }
+
+    pub fn set_web_base_url(&mut self, base: Option<String>, cx: &mut Context<Self>) {
+        self.web_base_url = base;
+        cx.notify();
+    }
+
+    pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
+        crate::theme::apply_to_gpui_kit(&theme, cx);
+        self.theme = theme;
+        cx.notify();
+    }
+
+    pub fn theme(&self) -> &Theme {
+        &self.theme
+    }
+
+    pub fn route(&self) -> &Route {
+        self.navigator.route()
+    }
+
+    pub fn web_base_url(&self) -> Option<&str> {
+        self.web_base_url.as_deref()
+    }
+
+    pub fn navigator(&self) -> &Navigator {
+        &self.navigator
+    }
+
+    pub fn is_sidebar_open(&self) -> bool {
+        self.sidebar_open
+    }
+
+    pub fn sidebar_width(&self) -> f32 {
+        self.sidebar_width.get()
+    }
+
+    pub fn zoom(&self) -> f32 {
+        self.zoom
+    }
+
+    pub fn open_menu(&self) -> Option<MenuId> {
+        self.open_menu
+    }
+
+    pub fn plugins_count(&self) -> usize {
+        self.plugins_count
+    }
+
+    pub fn set_plugins_count(&mut self, count: usize, cx: &mut Context<Self>) {
+        self.plugins_count = count;
+        cx.notify();
+    }
+
+    pub fn navigate_to(&mut self, route: Route, cx: &mut Context<Self>) {
+        let route = self.navigator.navigate(route);
+        self.open_menu = None;
+        self.open_placeholder_if_needed(&route, cx);
+        cx.notify();
+    }
+
+    pub fn navigate_to_screen(&mut self, screen_id: &str, cx: &mut Context<Self>) {
+        let Some(spec) = registry::screen_by_id(screen_id) else {
+            return;
+        };
+        let route = spec.default_route();
+        self.navigate_to(route, cx);
+    }
+
+    pub fn navigate_to_path(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.navigate_to(Route::parse(path), cx);
+    }
+
+    pub fn close_menu(&mut self, cx: &mut Context<Self>) {
+        if self.open_menu.is_some() {
+            self.open_menu = None;
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_menu(&mut self, menu: MenuId, cx: &mut Context<Self>) {
+        self.open_menu = if self.open_menu == Some(menu) {
+            None
+        } else {
+            Some(menu)
+        };
+        cx.notify();
+    }
+
+    pub fn close_modal(&mut self, cx: &mut Context<Self>) {
+        if let Some(route) = self.navigator.close_modal() {
+            self.open_menu = None;
+            self.open_placeholder_if_needed(&route, cx);
+            cx.notify();
+        }
+    }
+
+    pub fn open_web_at_current(&self, cx: &mut App) {
+        if let Some(screen) = registry::screen_for_route(self.route())
+            && !screen.implemented
+        {
+            self.open_current_in_browser(cx);
+        }
+    }
+
+    fn open_current_in_browser(&self, cx: &mut App) {
+        let Some(base) = self.web_base_url.as_deref() else {
+            return;
+        };
+        if !placeholder::has_web_base(Some(base)) {
+            return;
+        }
+        let url = placeholder::web_url(base, self.route());
+        cx.open_url(&url);
+    }
+
+    fn open_placeholder_if_needed(&mut self, route: &Route, cx: &mut App) {
+        let Some(screen) = registry::screen_for_route(route) else {
+            return;
+        };
+        if screen.implemented {
+            return;
+        }
+        let Some(base) = self.web_base_url.as_deref() else {
+            return;
+        };
+        if !placeholder::has_web_base(Some(base)) {
+            return;
+        }
+        cx.open_url(&placeholder::web_url(base, route));
+    }
+
+    fn shortcut_context(&self) -> shortcuts::ShortcutContext {
+        let route = self.route();
+        shortcuts::ShortcutContext {
+            draft_thread_route: route.pathname().starts_with("/draft/"),
+            usage_page_open: route.pathname() == "/usage",
+            is_desktop: true,
+            ..Default::default()
+        }
+    }
+
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.key == "escape" {
+            if self.open_menu.is_some() {
+                self.open_menu = None;
+                cx.notify();
+                return;
+            }
+            if self.route().is_app_modal_page() {
+                self.close_modal(cx);
+                return;
+            }
+        }
+        let modifiers = KeyModifiers {
+            control: event.keystroke.modifiers.control,
+            alt: event.keystroke.modifiers.alt,
+            shift: event.keystroke.modifiers.shift,
+            platform: event.keystroke.modifiers.platform,
+        };
+        if let Some(command) = shortcuts::command_for(
+            &event.keystroke.key,
+            modifiers,
+            self.shortcut_context(),
+            self.is_mac,
+        ) {
+            let action = shortcuts::command_action(command);
+            self.perform_action(action, window, cx);
+        }
+    }
+
+    fn perform_action(
+        &mut self,
+        action: CommandAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            CommandAction::OpenScreen(screen_id) => self.navigate_to_screen(screen_id, cx),
+            CommandAction::OpenOverlay(screen_id) => {
+                if screen_id == "U7" {
+                    self.navigate_to_screen("U7", cx);
+                } else {
+                    // Panels and overlays share the page they belong to; the web
+                    // app opens the same page until that screen is written.
+                    self.open_web_overlay(screen_id, cx);
+                }
+            }
+            CommandAction::ToggleSidebar => {
+                self.sidebar_open = !self.sidebar_open;
+                cx.notify();
+            }
+            CommandAction::NewThread => self.navigate_to_path("/new", cx),
+            CommandAction::Back => {
+                if let Some(route) = self.navigator.back() {
+                    self.open_menu = None;
+                    self.open_placeholder_if_needed(&route, cx);
+                    cx.notify();
+                }
+            }
+            CommandAction::Forward => {
+                if let Some(route) = self.navigator.forward() {
+                    self.open_menu = None;
+                    self.open_placeholder_if_needed(&route, cx);
+                    cx.notify();
+                }
+            }
+            CommandAction::ZoomIn => self.apply_zoom(1.0, window, cx),
+            CommandAction::ZoomOut => self.apply_zoom(-1.0, window, cx),
+            CommandAction::ZoomReset => self.set_zoom(1.0, window, cx),
+            CommandAction::Reload => window.refresh(),
+            CommandAction::CloseWindow => window.remove_window(),
+            CommandAction::Noop => {}
+        }
+    }
+
+    fn open_web_overlay(&mut self, screen_id: &str, cx: &mut Context<Self>) {
+        let Some(screen) = registry::screen_by_id(screen_id) else {
+            return;
+        };
+        if !screen.implemented {
+            self.open_current_in_browser(cx);
+        }
+        cx.notify();
+    }
+
+    fn apply_zoom(&mut self, direction: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let next = titlebar::apply_zoom(self.zoom, direction * titlebar::ZOOM_STEP);
+        self.set_zoom(next, window, cx);
+    }
+
+    fn set_zoom(&mut self, zoom: f32, window: &mut Window, cx: &mut Context<Self>) {
+        self.zoom = zoom;
+        let base = self.theme.typography.interface_size;
+        window.set_rem_size(base * zoom);
+        cx.notify();
+    }
+
+    fn perform_menu_action(
+        &mut self,
+        action: MenuAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            MenuAction::NavigatePath(path) => self.navigate_to_path(path, cx),
+            MenuAction::NavigateScreen(screen_id) => self.navigate_to_screen(screen_id, cx),
+            MenuAction::OpenOverlay(screen_id) => {
+                self.perform_action(CommandAction::OpenOverlay(screen_id), window, cx)
+            }
+            MenuAction::Command(command) => {
+                let action = shortcuts::command_action(command);
+                self.perform_action(action, window, cx)
+            }
+            MenuAction::Edit(_edit) => {
+                // Text controls (F3/chat issues) own their edit actions; the
+                // menu entries and chords are registered here for the title bar.
+            }
+            MenuAction::Reload => window.refresh(),
+            MenuAction::ZoomIn => self.apply_zoom(1.0, window, cx),
+            MenuAction::ZoomOut => self.apply_zoom(-1.0, window, cx),
+            MenuAction::ActualSize => self.set_zoom(1.0, window, cx),
+            MenuAction::CloseWindow => window.remove_window(),
+        }
+    }
+
+    fn render_titlebar(&mut self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let is_mac = self.is_mac;
+        let mut nav = h_flex().items_center().gap_1();
+        nav = nav.child(
+            IconButton::new("toggle-sidebar", IconName::Menu)
+                .label("Toggle Sidebar")
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::IconSm)
+                .tooltip("Toggle Sidebar")
+                .on_click(cx.listener(
+                    |shell: &mut Shell,
+                     _: &ClickEvent,
+                     window: &mut Window,
+                     cx: &mut Context<Shell>| {
+                        shell.perform_action(CommandAction::ToggleSidebar, window, cx)
+                    },
+                )),
+        );
+        nav = nav.child(div().px_1().child("Ortres"));
+
+        for menu in titlebar::MENUS {
+            let active = self.open_menu == Some(menu.id);
+            let menu_id = menu.id;
+            let button = Button::new(format!("menubar-{}", menu.id.label()))
+                .label(menu.id.label())
+                .variant(if active {
+                    ButtonVariant::Secondary
+                } else {
+                    ButtonVariant::Ghost
+                })
+                .size(ButtonSize::Xs)
+                .on_click(cx.listener(
+                    move |shell: &mut Shell,
+                          _: &ClickEvent,
+                          _: &mut Window,
+                          cx: &mut Context<Shell>| {
+                        shell.toggle_menu(menu_id, cx)
+                    },
+                ));
+            let mut wrapper = div().relative().child(button);
+            if active {
+                wrapper = wrapper.child(self.render_menu_popup(menu, theme, cx));
+            }
+            nav = nav.child(wrapper);
+        }
+
+        let search_label = shortcuts::label_for_command("commandPalette.toggle", "mod+k", is_mac);
+        let search = Button::new("titlebar-search")
+            .label(format!("Search  {search_label}"))
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Sm)
+            .tooltip("Command Palette")
+            .on_click(cx.listener(
+                |shell: &mut Shell,
+                 _: &ClickEvent,
+                 window: &mut Window,
+                 cx: &mut Context<Shell>| {
+                    shell.perform_action(CommandAction::OpenOverlay("U5"), window, cx)
+                },
+            ));
+
+        h_flex()
+            .h(px(layout::TITLEBAR_HEIGHT))
+            .w_full()
+            .flex_shrink_0()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .border_b_1()
+            .border_color(theme.colors.title_bar_border)
+            .bg(theme.colors.title_bar)
+            .text_color(theme.colors.foreground)
+            .text_size(theme.typography.interface_size)
+            .child(nav)
+            .child(div().flex_1())
+            .child(search)
+            .child(div().flex_1())
+            .into_any_element()
+    }
+
+    fn render_menu_popup(
+        &mut self,
+        menu: &'static titlebar::MenuSpec,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let has_thread = self.route().has_thread();
+        let is_mac = self.is_mac;
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for (index, row) in menu.rows.iter().enumerate() {
+            match row {
+                MenuRow::Separator => {
+                    rows.push(
+                        div()
+                            .h(px(1.))
+                            .my_1()
+                            .bg(theme.colors.border)
+                            .into_any_element(),
+                    );
+                }
+                MenuRow::Item(item) => {
+                    let disabled = item.requires_thread && !has_thread;
+                    let shortcut = match (item.command, item.chord) {
+                        (Some(command), _) => shortcuts::label_for_command(command, "", is_mac),
+                        (None, Some(chord)) => shortcuts::KeyChord::parse(chord)
+                            .map(|parsed| parsed.display(is_mac))
+                            .unwrap_or_else(|| chord.to_string()),
+                        (None, None) => String::new(),
+                    };
+                    let action = item.action;
+                    let row_id = format!("menu-{}-row-{index}", menu.id.label());
+                    let button = Button::new(row_id)
+                        .label(item.label)
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Sm)
+                        .disabled(disabled)
+                        .on_click(cx.listener(
+                            move |shell: &mut Shell,
+                                  _: &ClickEvent,
+                                  window: &mut Window,
+                                  cx: &mut Context<Shell>| {
+                                shell.open_menu = None;
+                                shell.perform_menu_action(action, window, cx);
+                                cx.notify();
+                            },
+                        ));
+                    rows.push(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .justify_between()
+                            .gap_4()
+                            .child(button)
+                            .child(
+                                div()
+                                    .text_color(theme.colors.muted_foreground)
+                                    .text_size(theme.typography.text_2xs)
+                                    .child(shortcut),
+                            )
+                            .into_any_element(),
+                    );
+                }
+            }
+        }
+        v_flex()
+            .absolute()
+            .top(px(layout::TITLEBAR_CONTROL_SIZE + 2.0))
+            .left(px(0.))
+            .w(px(224.))
+            .p_1()
+            .gap_1()
+            .rounded(theme.sizes.radius_lg)
+            .border_1()
+            .border_color(theme.colors.border)
+            .bg(theme.colors.popover)
+            .text_color(theme.colors.popover_foreground)
+            .children(rows)
+            .into_any_element()
+    }
+
+    fn render_rail(&mut self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let route = self.route().clone();
+        let capabilities = self.capabilities;
+        let mut top: Vec<AnyElement> = Vec::new();
+        for item in rail::visible_items(capabilities, rail::RailSlot::Top) {
+            let active = rail::is_active(item.id, &route);
+            let label = rail::label_for(item, capabilities);
+            let screen = item.screen;
+            let button = IconButton::new(format!("rail-{}", item.id), item.icon)
+                .label(label)
+                .tooltip(label)
+                .variant(if active {
+                    ButtonVariant::Secondary
+                } else {
+                    ButtonVariant::Ghost
+                })
+                .size(ButtonSize::Icon)
+                .on_click(cx.listener(
+                    move |shell: &mut Shell,
+                          _: &ClickEvent,
+                          _: &mut Window,
+                          cx: &mut Context<Shell>| {
+                        if let Some(screen) = screen {
+                            shell.navigate_to_screen(screen, cx);
+                        }
+                    },
+                ));
+            top.push(
+                h_flex()
+                    .w_full()
+                    .justify_center()
+                    .child(button)
+                    .into_any_element(),
+            );
+        }
+
+        let mut bottom: Vec<AnyElement> = Vec::new();
+        for item in rail::visible_items(capabilities, rail::RailSlot::Bottom) {
+            let active = rail::is_active(item.id, &route);
+            let label = rail::label_for(item, capabilities);
+            let screen = item.screen;
+            let button = IconButton::new(format!("rail-{}", item.id), item.icon)
+                .label(label)
+                .tooltip(label)
+                .variant(if active {
+                    ButtonVariant::Secondary
+                } else {
+                    ButtonVariant::Ghost
+                })
+                .size(ButtonSize::Icon)
+                .disabled(screen.is_none())
+                .on_click(cx.listener(
+                    move |shell: &mut Shell,
+                          _: &ClickEvent,
+                          _: &mut Window,
+                          cx: &mut Context<Shell>| {
+                        if let Some(screen) = screen {
+                            shell.navigate_to_screen(screen, cx);
+                        }
+                    },
+                ));
+            bottom.push(
+                h_flex()
+                    .w_full()
+                    .justify_center()
+                    .child(button)
+                    .into_any_element(),
+            );
+        }
+
+        v_flex()
+            .w(theme.sizes.app_rail_width)
+            .h_full()
+            .flex_shrink_0()
+            .items_center()
+            .gap_1()
+            .py_2()
+            .border_r_1()
+            .border_color(theme.colors.sidebar_border)
+            .bg(theme.colors.sidebar)
+            .child(v_flex().w_full().gap_1().children(top))
+            .child(div().flex_1())
+            .child(v_flex().w_full().gap_1().children(bottom))
+            .into_any_element()
+    }
+
+    fn render_sidebar(&mut self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let can_back = self.navigator.can_go_back();
+        let can_forward = self.navigator.can_go_forward();
+        let capabilities = self.capabilities;
+        let pr_label = if capabilities.issues_supported {
+            "Pull requests and issues"
+        } else {
+            "Pull requests"
+        };
+
+        let new_thread = Button::new("sidebar-new-thread")
+            .label("New thread")
+            .variant(ButtonVariant::Secondary)
+            .size(ButtonSize::Sm)
+            .on_click(cx.listener(
+                |shell: &mut Shell, _: &ClickEvent, _: &mut Window, cx: &mut Context<Shell>| {
+                    shell.navigate_to_path("/new", cx)
+                },
+            ));
+        let new_project = Button::new("sidebar-new-project")
+            .label("New project")
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Sm)
+            .on_click(cx.listener(
+                |shell: &mut Shell, _: &ClickEvent, _: &mut Window, cx: &mut Context<Shell>| {
+                    shell.navigate_to_screen("U7", cx)
+                },
+            ));
+        let back = IconButton::new("sidebar-back", IconName::ArrowLeft)
+            .label("Back")
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::IconXs)
+            .tooltip("Back")
+            .disabled(!can_back)
+            .on_click(cx.listener(
+                |shell: &mut Shell,
+                 _: &ClickEvent,
+                 window: &mut Window,
+                 cx: &mut Context<Shell>| {
+                    if shell.navigator.can_go_back() {
+                        shell.perform_action(CommandAction::Back, window, cx);
+                    }
+                },
+            ));
+        let forward = IconButton::new("sidebar-forward", IconName::ArrowRight)
+            .label("Forward")
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::IconXs)
+            .tooltip("Forward")
+            .disabled(!can_forward)
+            .on_click(cx.listener(
+                |shell: &mut Shell,
+                 _: &ClickEvent,
+                 window: &mut Window,
+                 cx: &mut Context<Shell>| {
+                    if shell.navigator.can_go_forward() {
+                        shell.perform_action(CommandAction::Forward, window, cx);
+                    }
+                },
+            ));
+
+        let footer = h_flex()
+            .p_2()
+            .gap_1()
+            .flex_wrap()
+            .border_t_1()
+            .border_color(theme.colors.sidebar_border)
+            .child(
+                Button::new("sidebar-settings")
+                    .label("Settings")
+                    .variant(ButtonVariant::GhostMuted)
+                    .size(ButtonSize::Xs)
+                    .on_click(cx.listener(
+                        |shell: &mut Shell,
+                         _: &ClickEvent,
+                         _: &mut Window,
+                         cx: &mut Context<Shell>| {
+                            shell.navigate_to_screen("F8", cx)
+                        },
+                    )),
+            )
+            .child(
+                Button::new("sidebar-pull-requests")
+                    .label(pr_label)
+                    .variant(ButtonVariant::GhostMuted)
+                    .size(ButtonSize::Xs)
+                    .on_click(cx.listener(
+                        |shell: &mut Shell,
+                         _: &ClickEvent,
+                         _: &mut Window,
+                         cx: &mut Context<Shell>| {
+                            shell.navigate_to_screen("P3", cx)
+                        },
+                    )),
+            )
+            .child(
+                Button::new("sidebar-usage")
+                    .label("Usage")
+                    .variant(ButtonVariant::GhostMuted)
+                    .size(ButtonSize::Xs)
+                    .on_click(cx.listener(
+                        |shell: &mut Shell,
+                         _: &ClickEvent,
+                         _: &mut Window,
+                         cx: &mut Context<Shell>| {
+                            shell.navigate_to_screen("U1", cx)
+                        },
+                    )),
+            );
+
+        v_flex()
+            .w(px(self.sidebar_width.get()))
+            .h_full()
+            .flex_shrink_0()
+            .border_r_1()
+            .border_color(theme.colors.sidebar_border)
+            .bg(theme.colors.sidebar)
+            .text_color(theme.colors.sidebar_foreground)
+            .child(
+                v_flex()
+                    .px_2()
+                    .py_2()
+                    .gap_1()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(div().font_weight(FontWeight::MEDIUM).child("Ortres"))
+                            .child(h_flex().gap_1().child(back).child(forward)),
+                    )
+                    .child(new_thread)
+                    .child(new_project),
+            )
+            .child(div().id("sidebar-threads").flex_1().min_h_0().w_full())
+            .child(footer)
+            .into_any_element()
+    }
+
+    pub fn render_placeholder_view(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let route = self.route().clone();
+        let screen = registry::screen_for_route(&route);
+        let title = screen
+            .map(|screen| screen.title)
+            .unwrap_or("Page not found");
+        let is_modal = route.is_app_modal_page();
+        let mut actions = h_flex().gap_2();
+        actions = actions.child(
+            Button::new("placeholder-open")
+                .label("Open")
+                .variant(ButtonVariant::Default)
+                .size(ButtonSize::Sm)
+                .tooltip("Open in the web app")
+                .on_click(cx.listener(
+                    |shell: &mut Shell, _: &ClickEvent, _: &mut Window, cx: &mut Context<Shell>| {
+                        shell.open_web_at_current(cx)
+                    },
+                )),
+        );
+        if is_modal {
+            actions = actions.child(
+                Button::new("modal-close")
+                    .label("Close")
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Sm)
+                    .on_click(cx.listener(
+                        |shell: &mut Shell,
+                         _: &ClickEvent,
+                         _: &mut Window,
+                         cx: &mut Context<Shell>| { shell.close_modal(cx) },
+                    )),
+            );
+        }
+        if screen.is_none() {
+            actions = actions.child(
+                Button::new("not-found-home")
+                    .label("Go home")
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Sm)
+                    .on_click(cx.listener(
+                        |shell: &mut Shell,
+                         _: &ClickEvent,
+                         _: &mut Window,
+                         cx: &mut Context<Shell>| {
+                            shell.navigate_to_path("/", cx)
+                        },
+                    )),
+            );
+        }
+        let theme = self.theme.clone();
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .items_center()
+            .justify_center()
+            .child(
+                Empty::new("screen-placeholder")
+                    .title(title)
+                    .description(route.href())
+                    .action(actions),
+            )
+            .bg(theme.colors.background)
+            .text_color(theme.colors.foreground)
+            .into_any_element()
+    }
+
+    fn render_not_found(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .items_center()
+            .justify_center()
+            .bg(theme.colors.background)
+            .text_color(theme.colors.foreground)
+            .child(
+                Empty::new("not-found").title("Page not found").action(
+                    Button::new("not-found-home")
+                        .label("Go home")
+                        .variant(ButtonVariant::Default)
+                        .size(ButtonSize::Sm)
+                        .on_click(cx.listener(
+                            |shell: &mut Shell,
+                             _: &ClickEvent,
+                             _: &mut Window,
+                             cx: &mut Context<Shell>| {
+                                shell.navigate_to_path("/", cx)
+                            },
+                        )),
+                ),
+            )
+            .into_any_element()
+    }
+}
+
+impl Focusable for Shell {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = self.theme.clone();
+        let route = self.route().clone();
+        let shell_less = route.is_shell_less();
+        let titlebar = self.render_titlebar(&theme, cx);
+        let content = if shell_less {
+            self.render_placeholder_view(window, cx)
+        } else {
+            let show_rail_sidebar = true;
+            let show_sidebar = self.sidebar_open;
+            let show_thread_sidebar = show_sidebar && route.shows_thread_sidebar();
+            let rail = show_rail_sidebar.then(|| self.render_rail(&theme, cx));
+            let sidebar = show_thread_sidebar.then(|| self.render_sidebar(&theme, cx));
+            let screen = registry::screen_for_route(&route);
+            let main = match screen {
+                Some(spec) => (spec.render)(self, window, cx),
+                None => self.render_not_found(&theme, cx),
+            };
+            let mut body = h_flex().flex_1().min_h_0().w_full();
+            if let Some(rail) = rail {
+                body = body.child(rail);
+            }
+            if let Some(sidebar) = sidebar {
+                body = body.child(sidebar);
+            }
+            body.child(v_flex().flex_1().min_w_0().min_h_0().w_full().child(main))
+                .into_any_element()
+        };
+
+        let root = v_flex()
+            .size_full()
+            .bg(theme.colors.background)
+            .text_color(theme.colors.foreground)
+            .text_size(theme.typography.interface_size)
+            .id("shell-root")
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::on_key_down));
+        if shell_less {
+            root.child(content)
+        } else {
+            root.child(titlebar).child(content)
+        }
+    }
+}
+
+/// Placeholder screen entry point: every unwritten screen folder calls this.
+pub fn render_placeholder(
+    shell: &mut Shell,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    shell.render_placeholder_view(window, cx)
+}
+
+/// Open the single application window with the shell, light or dark like the system.
+/// Applies the shell's `Theme` to GPUI Kit so the `crate::ui` controls in the
+/// title bar, rail and sidebar share the same tokens as the screens.
+pub fn open_shell_window(cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<Shell>)>> {
+    let theme = match cx.window_appearance() {
+        WindowAppearance::Dark | WindowAppearance::VibrantDark => Theme::dark(),
+        WindowAppearance::Light | WindowAppearance::VibrantLight => Theme::light(),
+    };
+    gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+        crate::theme::apply_to_gpui_kit(&theme, cx);
+        let shell_theme = theme.clone();
+        cx.new(move |cx| Shell::new(window, cx).with_theme(shell_theme))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // `gpui_kit::*` brings its own `test` macro.
+    use core::prelude::v1::test;
+
+    #[test]
+    fn shell_layout_keeps_forty_pixel_titlebar_and_rail_width() {
+        assert_eq!(layout::TITLEBAR_HEIGHT, 40.0);
+        assert_eq!(layout::RAIL_WIDTH, 56.0);
+        let theme = Theme::light();
+        assert_eq!(theme.sizes.app_rail_width, px(layout::RAIL_WIDTH));
+        assert_eq!(
+            theme.sizes.titlebar_control_size,
+            px(layout::TITLEBAR_CONTROL_SIZE)
+        );
+    }
+
+    #[test]
+    fn every_planned_route_has_a_registered_folder() {
+        for id in ["C1", "C3", "D8", "P9", "P10", "T8", "U5", "U6", "U8", "U9"] {
+            let spec = registry::screen_by_id(id).unwrap();
+            assert!(!spec.slug.is_empty());
+            assert!(!spec.route.is_empty());
+        }
+    }
+}

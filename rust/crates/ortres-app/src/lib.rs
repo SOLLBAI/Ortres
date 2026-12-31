@@ -1,13 +1,14 @@
 //! The native Ortres app in GPUI (foundation F1, #4143).
 //!
 //! Notes for the foundation issues that build on this crate:
-//! - F2 and F3 add `theme.rs` and `ui/`. Colours, sizes and fonts are named only in `theme.rs`;
-//!   screens use controls from `ui/` and never name a colour or font themselves.
-//! - F4 adds the server connection through `ortres-client` (live calls and `Replay (dev)`).
-//! - F5 adds navigation, rail, title bar and a folder per screen under `screens/`; the window
-//!   opened here is the single application window and lives until the user closes it.
-//! - F6 and F8 add tests and recorded data in temporary folders; never use a real profile or
-//!   account, and keep secrets, names and paths out of recorded material and pictures.
+//! - Colours, sizes and fonts are named only in `theme/`; screens use controls from `ui/` and
+//!   never name a colour or font themselves.
+//! - `data/` is the only way to the server, through `ortres-client`.
+//! - `shell/` has the navigation, rail and title bar. Every screen has its folder under
+//!   `screens/`; the window opened here is the single application window and lives until the
+//!   user closes it.
+//! - The `shots` program draws the screens for their pictures. Never use a real profile or
+//!   account, and keep secrets, names and paths out of recorded data and pictures.
 //! - `ortres-desktop` (egui) stays untouched until Z3 switches over. Nothing here may import it.
 //!
 //! Window lifecycle: `run` initialises GPUI Kit once, then `open_app_window` opens one window.
@@ -16,25 +17,25 @@
 //! and assert that no windows remain. Tests use the `test-support` dev feature and the gpui-kit
 //! test platform (headless), so they run on CI without a desktop session.
 
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+
 extern crate gpui_kit as gpui;
+
+pub mod data;
+pub mod screens;
+pub mod shell;
+pub mod theme;
+pub mod ui;
 
 use gpui_kit::assets::AllAssets;
 use gpui_kit::*;
 
-/// The content of the foundation window. Later issues replace this with the shell and screens
-/// while keeping this crate as the only GPUI entry point.
-pub struct AppRoot;
-
-impl Render for AppRoot {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().child("Ortres")
-    }
-}
+use shell::Shell;
 
 /// Open the one application window. Call after `gpui_kit::init`; the task resolves once the
 /// window exists and is cancelled if dropped.
-pub fn open_app_window(cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<AppRoot>)>> {
-    gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| AppRoot))
+pub fn open_app_window(cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<Shell>)>> {
+    shell::open_shell_window(cx)
 }
 
 /// Run the native application. The assets and `gpui_kit::init` are set up before the window is
