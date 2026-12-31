@@ -2,10 +2,10 @@
 //! `ComposerPrimaryActions.tsx` and `composerCommandKey.ts`.
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
 use gpui_kit::component::input::{
     Enter, Escape, IndentInline, InputToken, MoveDown, MoveUp, OutdentInline, Textarea,
 };
-use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_client::composer_dispatch::{ActiveTurnComposerAction, ComposerDispatchMode};
@@ -14,12 +14,14 @@ use ortres_client::composer_list_continuation::{
 };
 use serde_json::Value;
 
+use super::banner::{self, Banner, NoticeCard, Tone};
+use super::control::{self, Action, control};
 use super::draft::Notice;
 use super::popup::PopupKind;
 use super::state::{BoxId, Composer, preference};
 use super::strings as copy;
 use crate::screens::thread::attachments::ATTACH;
-use crate::theme::Theme;
+use crate::theme::{Appearance, Theme};
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, Spinner, SpinnerSize, Tooltip};
 
 const MODIFIER: &str = if cfg!(target_os = "macos") {
@@ -27,6 +29,10 @@ const MODIFIER: &str = if cfg!(target_os = "macos") {
 } else {
     "Ctrl"
 };
+
+/// The height of the buttons that send and stop; the small one is for a question.
+const LARGE: Pixels = px(32.);
+const SMALL: Pixels = px(28.);
 
 /// Whether Enter sends, for the `sendShortcut` preference.
 pub(super) fn enter_sends(shortcut: Option<&str>, enter: &Enter, text: &str) -> bool {
@@ -52,12 +58,23 @@ impl Composer {
     pub fn draw_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::installed(cx);
         let (colors, sizes) = (theme.colors, theme.sizes);
+        let is_light = theme.appearance == Appearance::Light;
+        let (fill, outline) = (banner::fill(theme), banner::outline(theme));
         let hero = self.thread_id().is_none().then(|| self.draw_hero(cx));
-        let menu = self.draw_menu(cx);
-        let banners = self.draw_banner_stack(cx);
-        let notices = self.draw_notices(cx);
+        let mut banners = self.draw_banner_stack(cx);
+        banners.extend(self.draw_notices(cx));
+        if let Some(open) = self.open_question() {
+            banners.push(self.question(&open, cx));
+        }
+        let badge = self.stash_badge(cx);
+        let dock = banner::dock(banners, badge, cx);
+        let drawer = self.draw_menu(cx).or_else(|| self.draw_stash(cx));
         let attachments = self.draw_attachments(cx);
         let input = self.draw_input(window, cx);
+        let has_focus = self.active_draft().is_some_and(|draft| {
+            let input = draft.input.read(cx);
+            input.focus_handle(cx).is_focused(window)
+        });
         let footer = self.draw_footer(cx);
         let image = self.draw_image(window, cx);
         let surface = div()
@@ -68,23 +85,31 @@ impl Composer {
             .flex_col()
             .rounded(sizes.radius_2xl)
             .border_1()
-            .border_color(colors.border)
-            .bg(colors.card)
-            .shadow_sm()
+            .border_color(if has_focus { colors.ring } else { outline })
+            .bg(fill)
+            .when(is_light, |surface| surface.shadow_sm())
             .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(colors.ring))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.drop_files(paths.paths(), window, cx);
             }))
-            .children(menu)
             .child(
+                // The field has a padding of its own, 10 px wide and 8 px high.
                 div()
-                    .px_4()
-                    .pt_4()
-                    .pb_2()
-                    .children(attachments)
+                    .px(px(6.))
+                    .pt_2()
+                    .children(attachments.map(|strip| div().px(px(10.)).pt_2().child(strip)))
                     .child(input),
             )
             .child(footer);
+        let drawer = drawer.map(|drawer| {
+            div()
+                .absolute()
+                .left(banner::INSET)
+                .right(banner::INSET)
+                .bottom(relative(1.))
+                .mb(-banner::OVERLAP)
+                .child(drawer)
+        });
         div()
             .w_full()
             .px(sizes.workspace_gutter)
@@ -99,9 +124,8 @@ impl Composer {
                     .flex()
                     .flex_col()
                     .children(hero)
-                    .children(banners)
-                    .children(notices)
-                    .child(surface),
+                    .children(dock)
+                    .child(div().relative().children(drawer).child(surface)),
             )
             .children(image)
             .into_any_element()
@@ -282,7 +306,7 @@ impl Composer {
     }
 
     /// What was refused, and that the next message starts a session of its own.
-    fn draw_notices(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn draw_notices(&mut self, cx: &mut Context<Self>) -> Vec<Banner> {
         let mut notices = Vec::new();
         let Some(draft) = self.active_draft() else {
             return notices;
@@ -334,29 +358,29 @@ impl Composer {
         let pickers = if is_answering {
             None
         } else if self.lacks_provider(cx) {
-            let settings = Button::new("composer-provider-settings")
-                .label(copy::OPEN_PROVIDER_SETTINGS)
-                .tooltip(copy::NO_PROVIDER)
-                .size(ButtonSize::Sm)
-                .variant(ButtonVariant::Ghost)
+            let icon = Some(IconName::CircleAlert);
+            let label = copy::OPEN_PROVIDER_SETTINGS.into();
+            let settings = control("composer-provider-settings", icon, label, false, false, cx)
+                .aria_label(copy::OPEN_PROVIDER_SETTINGS)
+                .tooltip(|window, cx| Tooltip::new(copy::NO_PROVIDER).build(window, cx))
                 .on_click(|_, _, cx| crate::shell::navigate(copy::PROVIDER_SETTINGS_PATH, cx));
             Some(settings.into_any_element())
         } else {
             Some(self.draw_pickers(cx))
         };
-        let stash = self.draw_stash(cx);
         let actions = self.draw_actions(cx);
         div()
             .w_full()
             .flex()
             .items_center()
-            .gap_1()
-            .px_2p5()
-            .pb_2p5()
+            .justify_end()
+            .gap_2()
+            .px_2()
+            .pb_2()
+            .when(is_answering, |footer| footer.pt_2())
             .child(attach)
-            .children(pickers)
             .child(div().flex_1())
-            .children(stash)
+            .children(pickers)
             .child(actions)
             .into_any_element()
     }
@@ -389,15 +413,22 @@ impl Composer {
                         this.previous_question(window, cx);
                     }))
             });
-            let next = Button::new("question-next")
-                .label(label)
-                .size(ButtonSize::Sm)
-                .disabled(is_disabled)
-                .on_click(cx.listener(|this, _, window, cx| this.submit(false, window, cx)));
+            let next = control::action("question-next", Action::Send, SMALL, is_disabled, cx)
+                .aria_label(label)
+                .px_4()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .whitespace_nowrap()
+                .child(label)
+                .when(!is_disabled, |next| {
+                    next.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.submit(false, window, cx);
+                    }))
+                });
             return row
                 .children(previous)
                 .child(next)
-                .children(can_stop.then(|| self.stop_button(cx)))
+                .children(can_stop.then(|| self.stop_button(SMALL, cx)))
                 .into_any_element();
         }
         let has_content = self
@@ -405,9 +436,9 @@ impl Composer {
             .is_some_and(|draft| !draft.is_blank(cx) || draft.held_send.is_some());
         let is_editing = self.queue.editing.is_some();
         if can_stop && !has_content && !is_editing {
-            return row.child(self.stop_button(cx)).into_any_element();
+            return row.child(self.stop_button(LARGE, cx)).into_any_element();
         }
-        let stopping = self.stopping.is_some().then(|| self.stop_button(cx));
+        let stopping = self.stopping.is_some().then(|| self.stop_button(LARGE, cx));
         let primary = self.primary(has_content, cx);
         row.child(self.primary_button(primary, cx))
             .children(stopping)
@@ -474,47 +505,38 @@ impl Composer {
     }
 
     fn primary_button(&self, primary: Primary, cx: &mut Context<Self>) -> AnyElement {
-        let colors = Theme::installed(cx).colors;
         let tooltip = primary.tooltip;
-        let button = div()
-            .id("composer-send")
-            .role(Role::Button)
-            .aria_label(primary.label)
-            .flex_none()
-            .size(px(32.))
-            .rounded_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx));
-        let button = if primary.is_disabled {
-            button
-                .bg(colors.foreground.opacity(0.12))
-                .text_color(colors.muted_foreground)
+        // The arrow alone is drawn smaller.
+        let size = if primary.icon == IconName::ArrowUp {
+            px(14.)
         } else {
-            button
-                .tab_index(0)
-                .cursor_pointer()
-                .bg(colors.message_action)
-                .text_color(colors.message_action_foreground)
-                .hover(|button| button.bg(colors.message_action_hover))
-                .focus_visible(|button| button.border_2().border_color(colors.ring))
-                .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                    this.submit(event.modifiers().secondary(cx), window, cx);
-                }))
+            px(16.)
         };
-        button
-            .child(if primary.is_busy {
-                Spinner::new("composer-sending")
-                    .size(SpinnerSize::Sm)
-                    .into_any_element()
-            } else {
-                Icon::new(primary.icon).small().into_any_element()
-            })
-            .into_any_element()
+        control::action(
+            "composer-send",
+            Action::Send,
+            LARGE,
+            primary.is_disabled,
+            cx,
+        )
+        .aria_label(primary.label)
+        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+        .when(!primary.is_disabled, |button| {
+            button.on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
+                this.submit(event.modifiers().secondary(cx), window, cx);
+            }))
+        })
+        .child(if primary.is_busy {
+            Spinner::new("composer-sending")
+                .size(SpinnerSize::Sm)
+                .into_any_element()
+        } else {
+            Icon::new(primary.icon).size(size).into_any_element()
+        })
+        .into_any_element()
     }
 
-    fn stop_button(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn stop_button(&self, size: Pixels, cx: &mut Context<Self>) -> AnyElement {
         let colors = Theme::installed(cx).colors;
         let is_pending = self.stopping.is_some();
         let (label, tooltip) = if is_pending {
@@ -522,31 +544,13 @@ impl Composer {
         } else {
             (copy::STOP, copy::INTERRUPT)
         };
-        div()
-            .id("composer-stop")
-            .role(Role::Button)
+        control::action("composer-stop", Action::Stop, size, is_pending, cx)
             .aria_label(label)
-            .flex_none()
-            .size(px(32.))
-            .rounded_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(colors.destructive.opacity(0.9))
             .tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
-            .map(|button| {
-                if is_pending {
-                    button.opacity(0.64)
-                } else {
-                    button
-                        .tab_index(0)
-                        .cursor_pointer()
-                        .hover(|button| button.bg(colors.destructive))
-                        .focus_visible(|button| button.border_2().border_color(colors.ring))
-                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                            this.stop(window, cx);
-                        }))
-                }
+            .when(!is_pending, |button| {
+                button.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.stop(window, cx);
+                }))
             })
             .child(
                 div()
@@ -565,58 +569,27 @@ fn notice_row(
     dismiss_label: &'static str,
     dismiss: fn(&mut Composer),
     cx: &mut Context<Composer>,
-) -> AnyElement {
-    let theme = Theme::installed(cx);
-    let (colors, sizes) = (theme.colors, theme.sizes);
-    let (border, background, tone) = if notice.is_error {
-        (
-            colors.error.opacity(0.32),
-            colors.error_surface,
-            colors.error_foreground,
-        )
-    } else {
-        (colors.border, colors.card, colors.muted_foreground)
+) -> Banner {
+    let button = IconButton::new(format!("{id}-dismiss"), IconName::X)
+        .label(dismiss_label)
+        .tooltip(dismiss_label)
+        .size(ButtonSize::IconXs)
+        .variant(ButtonVariant::Ghost)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            dismiss(this);
+            cx.notify();
+        }));
+    let card = NoticeCard {
+        id,
+        icon,
+        tone: if notice.is_error {
+            Tone::Error
+        } else {
+            Tone::Neutral
+        },
+        title: notice.title.clone(),
+        description: notice.detail.clone(),
+        actions: vec![button.into_any_element()],
     };
-    div()
-        .id(id)
-        .role(Role::Alert)
-        .aria_label(notice.title.clone())
-        .w_full()
-        .mb_2()
-        .px_2()
-        .py_1()
-        .flex()
-        .items_center()
-        .gap_2()
-        .rounded(sizes.radius_lg)
-        .border_1()
-        .border_color(border)
-        .bg(background)
-        .text_xs()
-        .text_color(colors.foreground)
-        .child(Icon::new(icon).xsmall().text_color(tone))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(notice.title.clone())
-                .children(
-                    notice
-                        .detail
-                        .clone()
-                        .map(|detail| div().text_color(colors.muted_foreground).child(detail)),
-                ),
-        )
-        .child(
-            IconButton::new(format!("{id}-dismiss"), IconName::X)
-                .label(dismiss_label)
-                .tooltip(dismiss_label)
-                .size(ButtonSize::IconXs)
-                .variant(ButtonVariant::GhostMuted)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    dismiss(this);
-                    cx.notify();
-                })),
-        )
-        .into_any_element()
+    card.banner(cx)
 }

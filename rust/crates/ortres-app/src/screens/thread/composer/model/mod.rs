@@ -1,6 +1,7 @@
 //! Screen C8 (Chat: model, effort and permissions). Issue #4158.
 
 pub mod catalog;
+mod column;
 mod options;
 mod state;
 mod strings;

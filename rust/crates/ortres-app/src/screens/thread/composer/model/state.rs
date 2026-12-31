@@ -104,13 +104,18 @@ impl Composer {
     pub fn runtime_mode(&self, cx: &App) -> String {
         let held = self.picks.runtime_mode.clone();
         held.or_else(|| self.info.runtime_mode.clone())
-            .or_else(|| {
-                let config = self.config(cx)?;
-                let resolved = project_settings(&config, self.project.as_ref()?)?;
-                let mode = resolved.settings.get("defaultRuntimeMode")?;
-                Some(mode.as_str()?.to_owned())
-            })
-            .unwrap_or_else(|| DEFAULT_RUNTIME_MODE.to_owned())
+            .unwrap_or_else(|| self.default_runtime_mode(cx))
+    }
+
+    /// The mode that new threads of the project start with.
+    pub(super) fn default_runtime_mode(&self, cx: &App) -> String {
+        let configured = || {
+            let config = self.config(cx)?;
+            let resolved = project_settings(&config, self.project.as_ref()?)?;
+            let mode = resolved.settings.get("defaultRuntimeMode")?;
+            Some(mode.as_str()?.to_owned())
+        };
+        configured().unwrap_or_else(|| DEFAULT_RUNTIME_MODE.to_owned())
     }
 
     pub fn new_workspace(&self, project: &Row, cx: &App) -> Workspace {
@@ -159,6 +164,32 @@ impl Composer {
             .unwrap_or_default()
     }
 
+    /// The option that says how hard the model thinks.
+    pub(super) fn effort(&self, cx: &App) -> Option<Control> {
+        let mut controls = self.controls(cx).into_iter();
+        controls.find(|control| control.is_reasoning && !control.is_speed())
+    }
+
+    /// The place of the current mode in [`Self::offered_modes`].
+    pub(super) fn mode_index(&self, cx: &App) -> usize {
+        let mode = self.runtime_mode(cx);
+        let mut offered = self.offered_modes(cx).into_iter();
+        let index = offered.position(|index| RUNTIME_MODES[index].0 == mode);
+        index.unwrap_or_default()
+    }
+
+    /// Names a mode before it is picked.
+    pub(super) fn preview_mode(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(popup) = &mut self.popup {
+            match &mut popup.nested {
+                Some((PopupKind::Permissions, shown)) => *shown = index,
+                _ if popup.kind == PopupKind::Permissions => popup.highlighted = index,
+                _ => return,
+            }
+            cx.notify();
+        }
+    }
+
     pub fn open_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let has_favorites = self
             .config(cx)
@@ -177,13 +208,30 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.choose_model(&instance_id, &model, window, cx);
+        self.close_popup(window, cx);
+    }
+
+    /// Makes this the model, unless it is already.
+    pub(super) fn choose_model(
+        &mut self,
+        instance_id: &str,
+        model: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_current = self.selection(cx).is_some_and(|held| {
+            text(&held, "instanceId") == Some(instance_id) && text(&held, "model") == Some(model)
+        });
+        if is_current {
+            return;
+        }
         let usage = json!({ "recordModelUsage": {
             "provider": instance_id, "model": model, "lastUsedAt": now_ms(),
         } });
         self.update_settings(usage, cx);
         let selection = json!({ "instanceId": instance_id, "model": model });
         self.pick_selection(selection, window, cx);
-        self.close_popup(window, cx);
     }
 
     pub(super) fn pick_option_value(
@@ -262,7 +310,11 @@ impl Composer {
 
     pub(super) fn pick_mode(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let offered = self.offered_modes(cx);
-        self.close_popup(window, cx);
+        match &mut self.popup {
+            Some(popup) if popup.nested.is_some() => popup.nested = None,
+            _ => self.close_popup(window, cx),
+        }
+        cx.notify();
         let Some(index) = offered.get(index) else {
             return;
         };

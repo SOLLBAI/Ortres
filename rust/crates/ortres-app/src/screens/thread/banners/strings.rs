@@ -41,9 +41,6 @@ pub const RESUME_GOAL: &str = "Resume";
 pub const CLEAR_GOAL: &str = "Clear";
 
 pub const SETUP: &str = "Worktree setup";
-pub const SETUP_RUNNING: &str = "Setting up worktree…";
-pub const SETUP_DONE: &str = "Worktree ready";
-pub const SETUP_SCRIPT_FAILED: &str = "Worktree ready, setup script failed";
 pub const SETUP_FAILED: &str = "Worktree setup failed";
 pub const SETUP_CANCELLED: &str = "Worktree setup cancelled";
 pub const SKIPPED: &str = "skipped";

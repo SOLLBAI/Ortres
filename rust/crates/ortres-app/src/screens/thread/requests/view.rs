@@ -1,7 +1,8 @@
 //! Draws the cards above the box and the buttons of a question.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, Sizable as _};
+use gpui_kit::component::Icon;
+use gpui_kit::component::kbd::Kbd;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_client::thread_requests::{
@@ -12,24 +13,35 @@ use ortres_client::thread_requests::{
 use super::respond::Response;
 use super::state::{NUMBERED, OpenQuestion};
 use super::strings as copy;
+use crate::screens::thread::composer::banner::{Banner, Tone};
+use crate::screens::thread::composer::control::mark;
 use crate::screens::thread::composer::popup::{Choice, Edge, PopupKind, anchored};
 use crate::screens::thread::composer::state::Composer;
 use crate::theme::Theme;
-use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, Tooltip};
+use crate::ui::{ButtonSize, ButtonVariant, IconButton, InlineButton, InlineButtonTone, Tooltip};
 
 /// `max-h-80`
 const CARDS_HEIGHT: Pixels = px(320.);
 const DETAIL_HEIGHT: Pixels = px(160.);
+const QUESTION_HEIGHT: Pixels = px(384.);
 
 /// `APPROVAL_PRESENTATION`
-fn title(kind: &str) -> &'static str {
+fn presentation(kind: &str) -> (IconName, &'static str) {
     match kind {
-        "command" => "Command approval",
-        "file-change" => "File change approval",
-        "file-read" => "File read approval",
-        "mcp-elicitation" => "App access approval",
-        _ => "App permission approval",
+        "command" => (IconName::Terminal, "Command approval"),
+        "file-change" => (IconName::SquarePen, "File change approval"),
+        "file-read" => (IconName::Eye, "File read approval"),
+        "mcp-elicitation" => (IconName::Hammer, "App access approval"),
+        _ => (IconName::Wrench, "App permission approval"),
     }
+}
+
+fn full_access_question(request_id: &str, reason: &str) -> Stateful<Div> {
+    let explanation = full_access_override_explanation(reason);
+    div()
+        .id(SharedString::from(format!("approval-why-{request_id}")))
+        .tooltip(move |window, cx| Tooltip::new(explanation).build(window, cx))
+        .child(FULL_ACCESS_OVERRIDE_QUESTION)
 }
 
 /// `DEFAULT_APPROVAL_OPTIONS`; a provider's own choices come in its own words.
@@ -87,16 +99,17 @@ impl Composer {
             })
             .collect();
         for (thread_id, from, approval, error) in children {
-            cards.push(self.approval(&thread_id, Some(&from), &approval, error, cx));
+            cards.push(self.child_approval(&thread_id, &from, &approval, error, cx));
         }
+        let has_children = !cards.is_empty();
         let own: Vec<PendingApproval> = self.shown_approvals().cloned().collect();
+        let mut rows = Vec::new();
         if let Some(thread_id) = self.thread_id().map(str::to_owned) {
             for approval in own {
-                cards.push(self.approval(&thread_id, None, &approval, None, cx));
+                rows.push(self.own_approval(&thread_id, &approval, cx));
             }
         }
-        let question = self.open_question().map(|open| self.question(&open, cx));
-        if cards.is_empty() && question.is_none() {
+        if cards.is_empty() && rows.is_empty() {
             return Empty.into_any_element();
         }
         // The list of rare answers hangs over the cards, so they scroll only when it is closed.
@@ -115,9 +128,9 @@ impl Composer {
                     .max_w(width)
                     .flex()
                     .flex_col()
-                    .gap_2()
                     .pb_2()
-                    .when(!cards.is_empty(), |column| {
+                    .children(rows)
+                    .when(has_children, |column| {
                         column.child(
                             div()
                                 .id("approvals")
@@ -128,55 +141,132 @@ impl Composer {
                                 .when(!more_is_open, |cards| cards.overflow_y_scroll())
                                 .children(cards),
                         )
-                    })
-                    .children(question),
+                    }),
             )
             .into_any_element()
     }
 
-    /// One request of `thread_id`. `from` is the title of the child thread that asks.
-    fn approval(
+    /// What is asked for, word for word.
+    fn approval_detail(&self, approval: &PendingApproval, words: String, cx: &App) -> AnyElement {
+        let theme = Theme::installed(cx);
+        div()
+            .id(SharedString::from(format!(
+                "approval-detail-{}",
+                approval.request_id
+            )))
+            .min_w_0()
+            .max_h(DETAIL_HEIGHT)
+            .overflow_y_scroll()
+            .font_family(theme.typography.code_font_family.clone())
+            .text_xs()
+            .line_height(px(20.))
+            .text_color(theme.colors.foreground)
+            .child(words)
+            .into_any_element()
+    }
+
+    /// `TimelinePendingApprovalRow`: a request of this thread, as a line of its work.
+    fn own_approval(
         &mut self,
         thread_id: &str,
-        from: Option<&str>,
+        approval: &PendingApproval,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = Theme::installed(cx).colors;
+        let request_id = &approval.request_id;
+        let (icon, title) = presentation(&approval.kind);
+        let words = approval.detail.clone().unwrap_or_else(|| title.to_owned());
+        let muted = |text: String| div().text_color(colors.muted_foreground).child(text);
+        let answers = div().flex().flex_wrap().items_center().gap_x_2().gap_y_1();
+        let answers = if approval.live {
+            answers
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_color(colors.warning)
+                        .child(Icon::new(IconName::Shield).size(px(12.)))
+                        .child(copy::WAITING),
+                )
+                .child(muted("·".to_owned()))
+                .children(self.approval_actions(thread_id, approval, cx))
+        } else {
+            answers.child(div().text_color(colors.warning).child(copy::GONE))
+        };
+        let question = approval.full_access_override.as_ref();
+        let question = question.map(|reason| {
+            full_access_question(request_id, reason)
+                .text_color(colors.muted_foreground)
+                .hover(|question| question.text_color(colors.foreground))
+        });
+        div()
+            .id(SharedString::from(format!("approval-{request_id}")))
+            .role(Role::Group)
+            .aria_label(title)
+            .flex_none()
+            .py_1()
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(14.))
+                    .child(
+                        div()
+                            .flex_none()
+                            .h(px(20.))
+                            .flex()
+                            .items_center()
+                            .child(Icon::new(icon).size(px(16.)).text_color(colors.icon_muted)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(self.approval_detail(approval, words, cx)),
+                    ),
+            )
+            .child(
+                div()
+                    .ml(px(30.))
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .pb_1()
+                    .text_xs()
+                    .children(approval.app_name.clone().map(muted))
+                    .children(approval.reason.clone().map(muted))
+                    .child(answers.children(question)),
+            )
+            .into_any_element()
+    }
+
+    /// `ChildApproval`: a request of the thread `thread_id`, which this one started.
+    fn child_approval(
+        &mut self,
+        thread_id: &str,
+        from: &str,
         approval: &PendingApproval,
         error: Option<SharedString>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = Theme::installed(cx);
         let (colors, sizes) = (theme.colors, theme.sizes);
-        let (small, mono) = (
-            theme.typography.text_2xs,
-            theme.typography.code_font_family.clone(),
-        );
-        let request_id = &approval.request_id;
-        let muted = |text: String| {
-            div()
-                .text_size(small)
-                .text_color(colors.secondary_label)
-                .child(text)
-        };
-        let heading = match from {
-            Some(from) => format!("Approval needed from {from}"),
-            None => title(&approval.kind).to_owned(),
-        };
+        let heading = format!("Approval needed from {from}");
         let detail = approval.detail.clone();
-        let detail = detail.or_else(|| from.map(|_| approval.kind.clone()));
-        let actions = if approval.live {
-            self.approval_actions(thread_id, approval, cx)
-        } else {
-            muted(
-                if from.is_some() {
-                    copy::CHILD_GONE
-                } else {
-                    copy::GONE
-                }
-                .to_owned(),
-            )
-            .into_any_element()
-        };
+        let words = detail.unwrap_or_else(|| approval.kind.clone());
+        let muted = |text: String| div().text_color(colors.muted_foreground).child(text);
+        let explanation = approval.full_access_override.as_ref();
+        let explanation =
+            explanation.map(|reason| muted(full_access_override_explanation(reason).to_owned()));
+        let gone = (!approval.live).then(|| muted(copy::CHILD_GONE.to_owned()));
+        let actions = self.approval_actions(thread_id, approval, cx);
         div()
-            .id(SharedString::from(format!("approval-{request_id}")))
+            .id(SharedString::from(format!(
+                "approval-{}",
+                approval.request_id
+            )))
             .role(Role::Group)
             .aria_label(heading.clone())
             .flex_none()
@@ -184,53 +274,25 @@ impl Composer {
             .flex_col()
             .gap_2()
             .p_3()
-            .bg(colors.card)
+            .rounded(sizes.radius_lg)
             .border_1()
             .border_color(colors.border)
-            .rounded(sizes.radius_xl)
+            .bg(colors.background)
+            .text_xs()
+            .child(div().font_weight(FontWeight::MEDIUM).child(heading))
+            .child(self.approval_detail(approval, words, cx))
+            .children(gone)
+            .children(approval.reason.clone().map(muted))
+            .children(explanation)
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap_2()
-                    .text_sm()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(
-                        Icon::new(IconName::ShieldQuestionMark)
-                            .small()
-                            .text_color(colors.warning),
-                    )
-                    .child(div().flex_1().min_w_0().child(heading)),
+                    .children(actions),
             )
-            .children(detail.map(|detail| {
-                div()
-                    .id(SharedString::from(format!("approval-detail-{request_id}")))
-                    .max_h(DETAIL_HEIGHT)
-                    .overflow_y_scroll()
-                    .px_2()
-                    .py_1()
-                    .rounded(sizes.radius_md)
-                    .bg(colors.code_background)
-                    .text_color(colors.code_foreground)
-                    .font_family(mono)
-                    .text_size(small)
-                    .child(detail)
-            }))
-            .children(approval.app_name.clone().map(muted))
-            .children(approval.reason.clone().map(muted))
-            .child(actions)
-            .children(approval.full_access_override.as_ref().map(|reason| {
-                let explanation = full_access_override_explanation(reason);
-                muted(FULL_ACCESS_OVERRIDE_QUESTION.to_owned())
-                    .id(SharedString::from(format!("approval-why-{request_id}")))
-                    .tooltip(move |window, cx| Tooltip::new(explanation).build(window, cx))
-            }))
-            .children(error.map(|error| {
-                div()
-                    .text_size(small)
-                    .text_color(colors.destructive)
-                    .child(error)
-            }))
+            .children(error.map(|error| div().text_color(colors.destructive).child(error)))
             .into_any_element()
     }
 
@@ -239,77 +301,63 @@ impl Composer {
         thread_id: &str,
         approval: &PendingApproval,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Vec<AnyElement> {
         let request_id = &approval.request_id;
-        let disabled = self.is_deciding(thread_id, request_id) || !self.can_operate(cx);
+        let disabled =
+            !approval.live || self.is_deciding(thread_id, request_id) || !self.can_operate(cx);
         let options = options(approval);
-        let buttons = options.iter().filter(|option| is_primary(option));
-        let buttons = buttons.map(|option| {
-            let is_accept = option.decision == "accept";
+        let mut buttons = Vec::new();
+        for option in options.iter().filter(|option| is_primary(option)) {
             let ids = (thread_id.to_owned(), request_id.clone());
             let decision = option.decision.clone();
-            let button = Button::new(format!("approval-{decision}-{request_id}"))
-                .label(option.label.clone())
-                .size(ButtonSize::Sm)
-                .variant(if is_accept {
-                    ButtonVariant::Default
+            let id = format!("approval-{decision}-{request_id}");
+            let button = InlineButton::new(id.clone(), option.label.clone())
+                .tone(if option.decision == "accept" {
+                    InlineButtonTone::Default
                 } else {
-                    ButtonVariant::Outline
+                    InlineButtonTone::Muted
                 })
                 .disabled(disabled)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     let (thread_id, request_id) = ids.clone();
                     this.decide(thread_id, request_id, decision.clone(), window, cx);
                 }));
-            match &option.warning {
-                Some(warning) => button.tooltip(warning.clone()),
-                None => button,
-            }
-        });
-        let buttons: Vec<Button> = buttons.collect();
-        let has_more = options.iter().any(|option| !is_primary(option));
-        let kind = PopupKind::MoreAnswers(request_id.clone());
-        let more = has_more.then(|| {
+            let warning = option.warning.clone().map(SharedString::from);
+            let button = div()
+                .id(SharedString::from(format!("{id}-tip")))
+                .flex()
+                .items_center()
+                .gap_1()
+                .when_some(warning, |button, warning| {
+                    button
+                        .child(Icon::new(IconName::TriangleAlert).size(px(12.)))
+                        .tooltip(move |window, cx| Tooltip::new(warning.clone()).build(window, cx))
+                })
+                .child(button);
+            buttons.push(button.into_any_element());
+        }
+        if options.iter().any(|option| !is_primary(option)) {
+            let kind = PopupKind::MoreAnswers(request_id.clone());
             let popup = self.popup_is(&kind).then(|| {
                 let rows = options.iter().filter(|option| !is_primary(option));
                 let rows = rows.map(|option| {
                     let row = Choice::new(option.label.clone()).disabled(disabled);
                     match &option.warning {
-                        Some(warning) => row.description(warning.clone()),
+                        Some(warning) => row.tip(warning.clone()),
                         None => row,
                     }
                 });
                 self.choices("approval-more", rows.collect(), Self::answer_rarely, cx)
             });
-            let button = Button::new(format!("approval-more-{request_id}"))
-                .label(copy::MORE)
-                .icon(IconName::ChevronDown)
-                .size(ButtonSize::Sm)
-                .variant(ButtonVariant::Ghost)
-                .tooltip(copy::MORE_OPTIONS)
+            let button = InlineButton::new(format!("approval-more-{request_id}"), copy::MORE)
+                .tone(InlineButtonTone::Muted)
                 .disabled(disabled)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.toggle_popup(kind.clone(), None, window, cx);
                 }));
-            anchored(button, Edge::Right, popup)
-        });
-        let theme = Theme::installed(cx);
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(120.))
-                    .text_size(theme.typography.text_2xs)
-                    .text_color(theme.colors.secondary_label)
-                    .child(copy::WAITING),
-            )
-            .children(more)
-            .children(buttons)
-            .into_any_element()
+            buttons.push(anchored(button, Edge::Right, popup).into_any_element());
+        }
+        buttons
     }
 
     /// Takes a choice from the list of rare answers.
@@ -340,47 +388,31 @@ impl Composer {
         }
     }
 
-    fn question(&mut self, open: &OpenQuestion, cx: &mut Context<Self>) -> AnyElement {
+    /// `ComposerPendingUserInputPanel`: the question that the box answers, on top of it.
+    pub fn question(&mut self, open: &OpenQuestion, cx: &mut Context<Self>) -> Banner {
         let theme = Theme::installed(cx);
-        let (colors, sizes, small) = (theme.colors, theme.sizes, theme.typography.text_2xs);
+        let (colors, small) = (theme.colors, theme.typography.text_2xs);
         let request = open.request();
         let asked = open.question();
         let total = request.questions.len();
         let selected = self.selected(open, cx);
         let count = asked.question.options.len().min(NUMBERED);
         let focus = self.requests_focus(cx);
-        let fold = IconButton::new(
-            "question-fold",
-            if open.folded {
-                IconName::ChevronRight
-            } else {
-                IconName::ChevronDown
-            },
-        )
-        .size(ButtonSize::IconXs)
-        .variant(ButtonVariant::Ghost)
-        .label(if open.folded {
-            copy::UNFOLD
-        } else {
-            copy::FOLD
-        })
-        .on_click(cx.listener(|this, _, _, cx| {
-            let Some(open) = this.open_question() else {
-                return;
-            };
-            if let Some(asked) = this.asked_mut(&open.request().request_id) {
-                asked.folded = (!open.folded).then_some(open.index);
-            }
-            cx.notify();
-        }));
+        let toggle = Icon::new(IconName::ChevronDown)
+            .size(px(14.))
+            .text_color(colors.muted_foreground)
+            .when(open.folded, |icon| {
+                icon.rotate(radians(std::f32::consts::PI))
+            });
         let dismiss = request.dismissible.then(|| {
-            Button::new("question-dismiss")
-                .label(copy::DISMISS)
+            IconButton::new("question-dismiss", IconName::X)
+                .label(copy::DISMISS_TIP)
                 .tooltip(copy::DISMISS_TIP)
-                .size(ButtonSize::Xs)
+                .size(ButtonSize::IconXs)
                 .variant(ButtonVariant::Ghost)
                 .disabled(open.responding)
                 .on_click(cx.listener(|this, _, window, cx| {
+                    cx.stop_propagation();
                     if let Some(open) = this.open_question() {
                         this.respond_to_question(&open, Response::Dismiss, window, cx);
                     }
@@ -391,14 +423,88 @@ impl Composer {
                 .map(|index| self.question_option(open, index, selected[index], cx));
             rows.collect::<Vec<_>>()
         });
-        let muted = |text: String| {
+        let header = div()
+            .id("question-fold")
+            .role(Role::Button)
+            .aria_label(if open.folded {
+                copy::UNFOLD
+            } else {
+                copy::FOLD
+            })
+            .aria_expanded(!open.folded)
+            .tab_index(0)
+            .cursor_pointer()
+            .min_h(px(24.))
+            .px_4()
+            .py(px(6.))
+            .flex()
+            .items_center()
+            .gap_1()
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                let Some(open) = this.open_question() else {
+                    return;
+                };
+                if let Some(asked) = this.asked_mut(&open.request().request_id) {
+                    asked.folded = (!open.folded).then_some(open.index);
+                }
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(colors.muted_foreground)
+                    .when(open.folded, |header| header.max_w(relative(0.5)))
+                    .child(asked.header.clone()),
+            )
+            .when(open.folded, |line| {
+                line.child(div().text_color(colors.muted_foreground).child("·"))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(colors.secondary_label)
+                            .child(asked.text.clone()),
+                    )
+            })
+            .child(
+                div()
+                    .flex_none()
+                    .ml_auto()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .when(total > 1, |actions| {
+                        actions.child(
+                            div()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_size(small)
+                                .text_color(colors.muted_foreground)
+                                .child(format!("{}/{total}", open.index + 1)),
+                        )
+                    })
+                    .child(toggle)
+                    .children(dismiss),
+            );
+        let body = options.map(|options| {
             div()
-                .text_size(small)
-                .text_color(colors.secondary_label)
-                .child(text)
-        };
-        div()
-            .id("question")
+                .id("question-options")
+                .max_h(QUESTION_HEIGHT)
+                .overflow_y_scroll()
+                .pl(px(22.))
+                .pr_4()
+                .pb_1()
+                .child(
+                    div()
+                        .pt(px(2.))
+                        .text_color(colors.foreground.opacity(0.85))
+                        .child(asked.text.clone()),
+                )
+                .child(div().ml(px(-6.)).mt(px(6.)).children(options))
+        });
+        let panel = div()
+            .id("question-panel")
             .role(Role::Group)
             .aria_label(asked.text.clone())
             .track_focus(&focus)
@@ -418,53 +524,9 @@ impl Composer {
                     this.advance_question(window, cx);
                 }
             }))
-            .flex()
-            .flex_col()
-            .gap_2()
-            .p_3()
-            .bg(colors.card)
-            .border_1()
-            .border_color(colors.border)
-            .rounded(sizes.radius_xl)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(fold)
-                    .child(muted(asked.header.clone()))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(small)
-                            .when(open.folded, |line| line.child(asked.text.clone())),
-                    )
-                    .when(total > 1, |line| {
-                        line.child(muted(format!("{}/{total}", open.index + 1)))
-                    })
-                    .children(dismiss),
-            )
-            .children(options.map(|options| {
-                div()
-                    .id("question-options")
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .max_h(CARDS_HEIGHT)
-                    .overflow_y_scroll()
-                    .child(
-                        div()
-                            .flex_none()
-                            .px_1()
-                            .pb_1()
-                            .text_sm()
-                            .child(asked.text.clone()),
-                    )
-                    .children(options)
-            }))
-            .into_any_element()
+            .child(header)
+            .children(body);
+        Banner::new("question", Tone::Neutral, panel)
     }
 
     fn question_option(
@@ -485,7 +547,9 @@ impl Composer {
         let preview = detail.and_then(|detail| detail.preview.clone());
         let is_enabled = open.takes_answers();
         let is_multiple = asked.question.multi_select == Some(true);
-        div()
+        // As high as the label's line, so that both stay on it.
+        let slot = || div().flex_none().h(px(20.)).flex().items_center();
+        let row = div()
             .id(("question-option", index))
             .role(if is_multiple {
                 Role::CheckBox
@@ -494,55 +558,66 @@ impl Composer {
             })
             .aria_label(label.clone())
             .aria_selected(is_selected)
-            .flex_none()
+            .w_full()
             .flex()
             .items_start()
-            .gap_2()
-            .px_2()
+            .gap(px(10.))
             .py(px(6.))
+            .pl(px(6.))
             .rounded(sizes.radius_md)
-            .border_1()
-            .border_color(if is_selected {
-                colors.ring
+            .text_color(if is_selected {
+                colors.foreground
             } else {
-                colors.transparent
+                colors.foreground.opacity(0.7)
             })
-            .when(is_selected, |row| row.bg(colors.accent))
-            .when(!is_enabled, |row| row.opacity(0.6))
+            .when(!is_enabled, |row| row.opacity(0.5))
             .when(is_enabled, |row| {
-                row.cursor_pointer()
-                    .hover(|row| row.bg(colors.accent))
+                row.tab_index(0)
+                    .cursor_pointer()
+                    .when(!is_selected, |row| {
+                        row.hover(|row| row.bg(colors.muted.opacity(0.3)))
+                    })
+                    .focus_visible(|row| row.bg(colors.muted.opacity(0.3)))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.pick_option(index, window, cx);
                     }))
             })
+            .child(slot().child(mark(is_selected, is_multiple, cx)))
             .child(
                 div()
-                    .flex_none()
-                    .w(px(16.))
-                    .text_size(small)
-                    .line_height(px(20.))
-                    .text_color(colors.secondary_label)
-                    .when(index < NUMBERED, |mark| mark.child((index + 1).to_string())),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .text_sm()
-                    .child(label)
-                    .children(description.into_iter().chain(preview).map(|said| {
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .text_sm()
+                            .line_height(px(20.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(label),
+                    )
+                    .children(description.map(|description| {
                         div()
                             .text_size(small)
                             .text_color(colors.secondary_label)
-                            .child(said)
+                            .child(description)
                     })),
             )
-            .when(is_selected, |row| {
-                row.child(Icon::new(IconName::Check).small())
-            })
+            .when(index < NUMBERED, |row| {
+                let key = Kbd::label((index + 1).to_string());
+                row.child(slot().w(px(24.)).justify_center().child(key))
+            });
+        div()
+            .child(row)
+            .children(preview.map(|preview| {
+                div()
+                    .pl_8()
+                    .pr_2()
+                    .pb(px(6.))
+                    .text_color(colors.foreground.opacity(0.7))
+                    .child(preview)
+            }))
             .into_any_element()
     }
 }

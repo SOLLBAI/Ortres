@@ -277,9 +277,20 @@ pub enum Scene {
 }
 
 fn draw_setup(composer: &mut Composer, _: &mut Window, cx: &mut Context<Composer>) -> AnyElement {
+    let sizes = Theme::installed(cx).sizes;
+    let card = composer.setup_card(&setup(), cx);
     div()
-        .px_6()
-        .child(composer.setup_card(&setup(), cx))
+        .w_full()
+        .px(sizes.workspace_gutter)
+        .pb_4()
+        .flex()
+        .justify_center()
+        .child(
+            div()
+                .w_full()
+                .max_w(sizes.chat_content_max_width)
+                .child(card),
+        )
         .into_any_element()
 }
 

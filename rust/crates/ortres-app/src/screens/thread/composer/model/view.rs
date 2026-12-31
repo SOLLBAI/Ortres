@@ -2,7 +2,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{
-    Enter, Escape, IndentInline, Input, MoveDown, MoveUp, OutdentInline,
+    Enter, Escape, IndentInline, Input, MoveDown, MoveLeft, MoveRight, MoveUp, OutdentInline,
 };
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -15,20 +15,22 @@ use ortres_client::provider_skills::text;
 use serde_json::{Value, json};
 
 use super::catalog::{Model, find_model, models, providers};
-use super::options::{Control, summary};
+use super::options::summary;
 use super::state::RUNTIME_MODES;
 use super::strings as copy;
+use crate::screens::thread::composer::control::control;
 use crate::screens::thread::composer::popup::{Choice, Edge, PopupKind, anchored};
 use crate::screens::thread::composer::state::Composer;
-use crate::screens::thread::composer::strings::PROVIDER_SETTINGS_PATH;
 use crate::theme::Theme;
 use crate::ui::{
-    Badge, BadgeSize, BadgeVariant, Button, ButtonSize, ButtonVariant, IconButton, Tooltip,
+    Badge, BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, IconButton, InlineButton, Tooltip,
     TooltipSide,
 };
 
 const ROW_HEIGHT: Pixels = px(32.);
-const LIST_HEIGHT: Pixels = px(288.);
+const LISTS_HEIGHT: Pixels = px(400.);
+const LISTS_WIDTH: Pixels = px(480.);
+pub(super) const COLUMN_WIDTH: Pixels = px(192.);
 
 /// The favourites as (instance id, slug).
 pub fn favorites(config: &Value) -> impl Iterator<Item = (&str, &str)> {
@@ -58,7 +60,6 @@ fn usage(config: &Value) -> Vec<ModelUsageTally> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Line {
     Heading(String),
-    Frequent,
     Model {
         instance_id: String,
         slug: String,
@@ -74,6 +75,23 @@ impl Line {
     fn can_highlight(&self) -> bool {
         matches!(self, Self::Model { .. } | Self::Legacy)
     }
+}
+
+/// The models of the provider `tab` that were used most, best first.
+fn frequent(config: &Value, tab: &str) -> Vec<Model> {
+    let mut found = models(config);
+    found.retain(|model| model.instance_id == tab && model.unavailable.is_none());
+    let slugs = rank_frequently_used_models(&RankFrequentlyUsedModelsInput {
+        usage: &usage(config),
+        provider: tab,
+        available_slugs: &found.iter().map(|model| model.slug.clone()).collect(),
+        limit: None,
+        excluded_slugs: None,
+    });
+    let place = |model: &Model| slugs.iter().position(|slug| model.slug == *slug);
+    found.retain(|model| place(model).is_some());
+    found.sort_by_key(place);
+    found
 }
 
 /// The lines of one tab: `tab` is a provider, or `None` for the favourites.
@@ -101,25 +119,6 @@ pub fn lines(config: &Value, tab: Option<&str>, query: &str, shows_legacy: bool)
         return ranked.into_iter().map(line).collect();
     }
     let mut lines = Vec::new();
-    if let Some(tab) = tab {
-        let available = found.iter().filter(|model| model.unavailable.is_none());
-        let available = available.map(|model| model.slug.clone()).collect();
-        let frequent = rank_frequently_used_models(&RankFrequentlyUsedModelsInput {
-            usage: &usage(config),
-            provider: tab,
-            available_slugs: &available,
-            limit: None,
-            excluded_slugs: None,
-        });
-        if !frequent.is_empty() {
-            lines.push(Line::Frequent);
-            let found = &found;
-            let models = frequent
-                .iter()
-                .filter_map(|slug| found.iter().find(|model| model.slug == *slug));
-            lines.extend(models.map(line));
-        }
-    }
     let mut heading = None;
     for model in found.iter().filter(|model| !model.is_legacy) {
         let sub_provider = model.searchable.sub_provider.as_ref();
@@ -139,148 +138,271 @@ pub fn lines(config: &Value, tab: Option<&str>, query: &str, shows_legacy: bool)
     lines
 }
 
+/// The logo of a provider, as the letters the web app shows for one without a logo.
+fn mark(name: &str, size: Pixels, cx: &App) -> Div {
+    let words = name.split_whitespace();
+    let letters: String = match words.clone().count() {
+        0 | 1 => name.chars().take(2).collect(),
+        _ => words
+            .take(2)
+            .filter_map(|word| word.chars().next())
+            .collect(),
+    };
+    div()
+        .flex_none()
+        .size(size)
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(Theme::installed(cx).typography.text_3xs)
+        .line_height(relative(1.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(letters.to_uppercase())
+}
+
 impl Composer {
-    /// The model, its options, and what the agent may do without asking.
+    /// The model, its effort, and what the agent may do without asking.
     pub fn draw_pickers(&mut self, cx: &mut Context<Self>) -> AnyElement {
         div()
             .flex()
-            .flex_wrap()
-            .items_center()
+            .flex_1()
             .min_w_0()
+            .items_center()
+            .justify_end()
+            .gap(px(2.))
             .child(self.model_button(cx))
             .children(self.effort_button(cx))
-            .child(self.mode_button(cx))
+            .children(self.mode_button(cx))
             .into_any_element()
     }
 
+    /// The name of the model that answers next.
+    pub(super) fn model_name(&self, cx: &App) -> Option<String> {
+        let (config, held) = (self.config(cx), self.selection(cx)?);
+        let (instance_id, slug) = (text(&held, "instanceId")?, text(&held, "model")?);
+        let model = config
+            .as_deref()
+            .and_then(|config| find_model(config, instance_id, slug));
+        let name = model.and_then(|model| text(model, "name"));
+        Some(name.unwrap_or(slug).to_owned())
+    }
+
     fn model_button(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let config = self.config(cx);
-        let selection = self.selection(cx);
-        let label = selection.as_ref().and_then(|held| {
-            let (instance_id, slug) = (text(held, "instanceId")?, text(held, "model")?);
-            let model = config
-                .as_deref()
-                .and_then(|config| find_model(config, instance_id, slug));
-            let name = model.and_then(|model| text(model, "name"));
-            Some(name.unwrap_or(slug).to_owned())
-        });
-        let popup = self
-            .popup_is(&PopupKind::Models)
-            .then(|| self.model_list(cx));
+        let is_open = self.popup_is(&PopupKind::Models);
+        let popup = is_open.then(|| self.model_list(cx));
         let is_loading = self.is_loading();
-        let button = Button::new("composer-model")
-            .label(label.unwrap_or_else(|| {
-                if is_loading || config.is_none() {
-                    "…".to_owned()
-                } else {
-                    copy::NO_MODELS.to_owned()
-                }
+        let is_pending = is_loading || self.config(cx).is_none();
+        let label = match self.model_name(cx) {
+            Some(name) => name,
+            None if is_pending => "…".to_owned(),
+            None => copy::NO_MODELS.to_owned(),
+        };
+        let said = match summary(&self.controls(cx)) {
+            Some(detail) => format!("{label}, {detail}"),
+            None => label.clone(),
+        };
+        let button = control(
+            "composer-model",
+            None,
+            label.into(),
+            is_open,
+            is_loading,
+            cx,
+        )
+        .aria_label(said)
+        .when(!is_loading, |button| {
+            button.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.open_models(window, cx);
             }))
-            .aria_label("Model")
-            .size(ButtonSize::Sm)
-            .variant(ButtonVariant::Ghost)
-            .disabled(is_loading)
-            .on_click(cx.listener(|this, _, window, cx| this.open_models(window, cx)));
-        anchored(button, Edge::Left, popup).into_any_element()
-    }
-
-    /// Every level of every option, with what picking it sets.
-    fn levels(controls: &[Control]) -> Vec<(Choice, String, Value)> {
-        let mut rows = Vec::new();
-        for control in controls {
-            if control.is_switch() {
-                let is_on = control.value == Some(Value::Bool(true));
-                let state = if is_on { copy::ON } else { copy::OFF };
-                let row = Choice::new(control.label.clone())
-                    .description(state)
-                    .checked(is_on);
-                rows.push((row, control.id.clone(), Value::Bool(!is_on)));
-                continue;
-            }
-            for level in &control.levels {
-                let mut notes: Vec<String> = Vec::new();
-                if !control.is_reasoning {
-                    notes.push(control.label.clone());
-                }
-                if level.is_default {
-                    notes.push(copy::DEFAULT.to_owned());
-                }
-                notes.extend(level.description.clone());
-                let is_current = control.value == Some(json!(level.id));
-                let row = Choice::new(level.label.clone()).checked(is_current);
-                let row = if notes.is_empty() {
-                    row
-                } else {
-                    row.description(notes.join(" · "))
-                };
-                rows.push((row, control.id.clone(), json!(level.id)));
-            }
-        }
-        rows
-    }
-
-    fn effort_button(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let controls = self.controls(cx);
-        if controls.is_empty() {
-            return None;
-        }
-        let popup = self.popup_is(&PopupKind::Effort).then(|| {
-            let rows = Self::levels(&controls).into_iter().map(|(row, ..)| row);
-            self.choices("composer-effort-list", rows.collect(), Self::pick_level, cx)
         });
-        let label = summary(&controls).unwrap_or_else(|| copy::EFFORT.to_owned());
-        let button = Button::new("composer-effort")
-            .label(label)
-            .aria_label(copy::EFFORT)
-            .size(ButtonSize::Sm)
-            .variant(ButtonVariant::Ghost)
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.toggle_popup(PopupKind::Effort, None, window, cx);
+        anchored(button, Edge::Right, popup).into_any_element()
+    }
+
+    /// `ThinkingEffortPicker`
+    fn effort_button(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let effort = self.effort(cx).filter(|effort| !effort.is_switch())?;
+        let label = effort.current().unwrap_or_default().to_owned();
+        let current = effort.current_level().unwrap_or_default();
+        let is_open = self.popup_is(&PopupKind::Effort);
+        let popup = is_open.then(|| {
+            let rows = effort.levels.iter().enumerate().map(|(index, level)| {
+                let row = Choice::new(level.label.clone());
+                row.checked(index == current).without_mark()
+            });
+            self.choices(
+                "composer-effort-list",
+                rows.collect(),
+                Self::pick_effort,
+                cx,
+            )
+        });
+        let said = format!("{}: {label}", effort.label);
+        let icon = Some(IconName::Gauge);
+        let button = control("composer-effort", icon, label.into(), is_open, false, cx)
+            .aria_label(said)
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.toggle_popup_at(PopupKind::Effort, current, window, cx);
             }));
         Some(anchored(button, Edge::Left, popup).into_any_element())
     }
 
-    fn pick_level(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let mut rows = Self::levels(&self.controls(cx));
-        if index < rows.len() {
-            let (_, id, value) = rows.swap_remove(index);
-            self.pick_option_value(&id, value, window, cx);
+    fn pick_effort(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(effort) = self.effort(cx)
+            && let Some(level) = effort.levels.get(index)
+        {
+            self.pick_option_value(&effort.id, json!(level.id), window, cx);
         }
         self.close_popup(window, cx);
     }
 
-    fn mode_button(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    /// The mode, while it is not the one new threads start with.
+    fn mode_button(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let mode = self.runtime_mode(cx);
-        let popup = self.popup_is(&PopupKind::Permissions).then(|| {
-            let offered = self.offered_modes(cx);
-            let rows = offered.into_iter().map(|index| {
-                let (id, label, description, icon) = RUNTIME_MODES[index];
-                Choice::new(label)
-                    .description(description)
-                    .icon(icon)
-                    .checked(id == mode)
-            });
-            self.choices("composer-mode-list", rows.collect(), Self::pick_mode, cx)
+        if mode == self.default_runtime_mode(cx) {
+            return None;
+        }
+        let (_, label, description, icon) = RUNTIME_MODES.iter().find(|(id, ..)| *id == mode)?;
+        let is_open = self.popup_is(&PopupKind::Permissions);
+        let popup = is_open.then(|| {
+            let highlighted = self.popup.as_ref().map_or(0, |popup| popup.highlighted);
+            let section = self.permissions(highlighted, cx);
+            self.popup_frame(section, cx)
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    let count = this.offered_modes(cx).len();
+                    let Some(popup) = &mut this.popup else {
+                        return;
+                    };
+                    match event.keystroke.key.as_str() {
+                        "left" | "up" => popup.highlighted = popup.highlighted.saturating_sub(1),
+                        "right" | "down" => {
+                            popup.highlighted = (popup.highlighted + 1).min(count - 1);
+                        }
+                        "enter" | "space" => {
+                            let index = popup.highlighted;
+                            this.pick_mode(index, window, cx);
+                        }
+                        "escape" => this.close_popup(window, cx),
+                        _ => return,
+                    }
+                    cx.stop_propagation();
+                    cx.notify();
+                }))
+                .into_any_element()
         });
-        let shown = RUNTIME_MODES.iter().find(|(id, ..)| *id == mode);
-        let button = Button::new("composer-mode")
-            .aria_label(copy::PERMISSIONS)
-            .size(ButtonSize::Sm)
-            .variant(ButtonVariant::Ghost)
-            .disabled(self.is_loading())
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.toggle_popup(PopupKind::Permissions, None, window, cx);
-            }));
-        let button = match shown {
-            Some((_, label, description, icon)) => {
-                button.label(*label).icon(*icon).tooltip(*description)
-            }
-            None => button.label(mode.clone()),
-        };
-        anchored(button, Edge::Left, popup).into_any_element()
+        let is_loading = self.is_loading();
+        let tip = format!("{}: {label}. {description}", copy::PERMISSIONS);
+        let button = control(
+            "composer-mode",
+            Some(*icon),
+            (*label).into(),
+            is_open,
+            is_loading,
+            cx,
+        )
+        .aria_label(format!("{}: {label}", copy::PERMISSIONS))
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .when(!is_loading, |button| {
+            button.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                let current = this.mode_index(cx);
+                this.toggle_popup_at(PopupKind::Permissions, current, window, cx);
+            }))
+        });
+        Some(anchored(button, Edge::Left, popup).into_any_element())
     }
 
-    fn model_lines(&self, cx: &App) -> Vec<Line> {
+    /// `ComposerPermissionsSection`: the modes as one row, with the shown one named below.
+    pub(super) fn permissions(&self, shown: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+        let theme = Theme::installed(cx);
+        let (colors, sizes) = (theme.colors, theme.sizes);
+        let current = self.mode_index(cx);
+        let offered = self.offered_modes(cx);
+        let last = offered.len().saturating_sub(1);
+        let modes = offered.iter().enumerate().map(|(index, mode)| {
+            let (_, label, _, icon) = RUNTIME_MODES[*mode];
+            div()
+                .id(("composer-mode", index))
+                .role(Role::MenuItemRadio)
+                .aria_label(label)
+                .aria_selected(index == current)
+                .flex_1()
+                .h(px(24.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .when(index == 0, |mode| mode.rounded_l(sizes.radius_md))
+                .when(index == last, |mode| mode.rounded_r(sizes.radius_md))
+                .when(index == current, |mode| {
+                    mode.bg(colors.input.opacity(0.72))
+                        .text_color(colors.foreground)
+                })
+                .when(index == shown && index != current, |mode| {
+                    mode.bg(colors.accent).text_color(colors.foreground)
+                })
+                .on_hover(cx.listener(move |this, is_over: &bool, _, cx| {
+                    this.preview_mode(if *is_over { index } else { current }, cx);
+                }))
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.pick_mode(index, window, cx);
+                }))
+                .child(Icon::new(icon).size(px(14.)))
+        });
+        let modes: Vec<_> = modes.collect();
+        let named = offered.get(shown).map(|mode| RUNTIME_MODES[*mode]);
+        div()
+            .id("composer-permissions")
+            .role(Role::Menu)
+            .aria_label(copy::PERMISSIONS)
+            .w(px(298.))
+            .p_1()
+            .rounded(sizes.radius_lg)
+            .border_1()
+            .border_color(colors.border)
+            .bg(colors.popover)
+            .text_color(colors.muted_foreground)
+            .shadow_lg()
+            .child(
+                div()
+                    .px_2()
+                    .py(px(6.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .text_xs()
+                    .line_height(px(16.))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(copy::PERMISSIONS),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .p(px(2.))
+                            .rounded(sizes.radius_lg)
+                            .bg(colors.input.opacity(0.4))
+                            .children(modes),
+                    )
+                    .children(named.map(|(_, label, description, _)| {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .when(shown == current, |label| {
+                                        label.text_color(colors.foreground)
+                                    })
+                                    .child(label),
+                            )
+                            // Two lines, so that the box keeps its height.
+                            .child(div().min_h(px(32.)).child(description))
+                    })),
+            )
+    }
+
+    pub(super) fn model_lines(&self, cx: &App) -> Vec<Line> {
         let query = self.popup.as_ref().map(|popup| popup.query(cx));
         let config = self.config(cx);
         config.map_or_else(Vec::new, |config| {
@@ -294,12 +416,12 @@ impl Composer {
     }
 
     /// The line the keys act on: the highlighted one, or the first after it that can be picked.
-    fn highlighted_line(&self, lines: &[Line]) -> Option<usize> {
+    pub(super) fn highlighted_line(&self, lines: &[Line]) -> Option<usize> {
         let from = self.popup.as_ref()?.highlighted;
         (from..lines.len()).find(|index| lines[*index].can_highlight())
     }
 
-    fn move_line(&mut self, down: bool, cx: &mut Context<Self>) {
+    pub(super) fn move_line(&mut self, down: bool, cx: &mut Context<Self>) {
         let lines = self.model_lines(cx);
         let Some(shown) = self.highlighted_line(&lines) else {
             return;
@@ -320,7 +442,7 @@ impl Composer {
         }
     }
 
-    fn pick_line(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn pick_line(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         match self.model_lines(cx).get(index) {
             Some(Line::Legacy) => {
                 self.picks.shows_legacy = !self.picks.shows_legacy;
@@ -347,7 +469,7 @@ impl Composer {
     }
 
     /// Goes to the next or previous provider.
-    fn turn_tab(&mut self, forward: bool, cx: &mut Context<Self>) {
+    pub(super) fn turn_tab(&mut self, forward: bool, cx: &mut Context<Self>) {
         let Some(config) = self.config(cx) else {
             return;
         };
@@ -368,10 +490,13 @@ impl Composer {
 
     fn model_list(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = Theme::installed(cx);
-        let (colors, small) = (theme.colors, theme.typography.text_2xs);
+        let (colors, sizes) = (theme.colors, theme.sizes);
+        let line = colors.border.opacity(0.7);
+        let shade = colors.muted.opacity(0.4);
         let config = self.config(cx);
         let lines = self.model_lines(cx);
-        let highlighted = self.highlighted_line(&lines);
+        let is_in_column = (self.popup.as_ref()).is_some_and(|popup| popup.column.is_some());
+        let highlighted = self.highlighted_line(&lines).filter(|_| !is_in_column);
         let count = lines.len();
         let tabs = config.as_deref().map(|config| self.model_tabs(config, cx));
         let empty = if config.is_none() {
@@ -382,6 +507,12 @@ impl Composer {
             copy::NO_MODELS
         };
         let popup = self.popup.as_ref();
+        let is_searching = popup.is_some_and(|popup| !popup.query(cx).trim().is_empty());
+        let frequent = config
+            .as_deref()
+            .zip(self.picks.tab.as_deref())
+            .filter(|_| !is_searching)
+            .and_then(|(config, tab)| self.frequent_models(frequent(config, tab), cx));
         let search = popup.and_then(|popup| popup.search.clone());
         let scroll = popup.map(|popup| popup.scroll.clone()).unwrap_or_default();
         let this = cx.entity().downgrade();
@@ -395,87 +526,195 @@ impl Composer {
         })
         .track_scroll(&scroll)
         .size_full();
-        let settings = Button::new("model-provider-settings")
-            .label(copy::PROVIDER_SETTINGS)
-            .size(ButtonSize::Xs)
-            .variant(ButtonVariant::GhostMuted)
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.close_popup(window, cx);
-                crate::shell::navigate(PROVIDER_SETTINGS_PATH, cx);
-            }));
-        self.popup_surface("composer-model-list", cx)
-            .role(Role::Dialog)
-            .aria_label("Model")
-            .w(px(420.))
+        let list = div()
+            .flex_1()
+            .min_w_0()
             .flex()
-            .gap_1()
-            .capture_action(cx.listener(|this, _: &Escape, window, cx| {
-                cx.stop_propagation();
-                this.close_popup(window, cx);
+            .flex_col()
+            .border_l_1()
+            .border_color(line)
+            .bg(shade)
+            .children(frequent)
+            .children(search.map(|search| {
+                let icon = Icon::new(IconName::Search)
+                    .size(px(16.))
+                    .text_color(colors.muted_foreground.opacity(0.55));
+                let field = Input::new(&search)
+                    .small()
+                    .appearance(false)
+                    .bordered(false)
+                    .prefix(icon);
+                div().flex_none().px_3().pt(px(9.)).child(
+                    div()
+                        .h(px(33.))
+                        .border_b_1()
+                        .border_color(colors.ring)
+                        // The field has a padding of its own.
+                        .child(div().ml(px(-8.)).child(field)),
+                )
             }))
-            .capture_action(cx.listener(|this, _: &Enter, window, cx| {
-                cx.stop_propagation();
-                let lines = this.model_lines(cx);
-                if let Some(index) = this.highlighted_line(&lines) {
-                    this.pick_line(index, window, cx);
-                }
-            }))
-            .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
-                cx.stop_propagation();
-                this.move_line(false, cx);
-            }))
-            .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
-                cx.stop_propagation();
-                this.move_line(true, cx);
-            }))
-            .capture_action(cx.listener(|this, _: &IndentInline, _, cx| {
-                cx.stop_propagation();
-                this.turn_tab(true, cx);
-            }))
-            .capture_action(cx.listener(|this, _: &OutdentInline, _, cx| {
-                cx.stop_propagation();
-                this.turn_tab(false, cx);
-            }))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                match event.keystroke.key.as_str() {
-                    "escape" => this.close_popup(window, cx),
-                    "up" => this.move_line(false, cx),
-                    "down" => this.move_line(true, cx),
-                    "tab" => this.turn_tab(!event.keystroke.modifiers.shift, cx),
-                    _ => return,
-                }
-                window.prevent_default();
-                cx.stop_propagation();
-            }))
-            .children(tabs)
             .child(
                 div()
                     .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .children(search.map(|search| {
-                        Input::new(&search)
-                            .small()
-                            .prefix(Icon::new(IconName::Search).small())
-                    }))
-                    .child(div().h(LIST_HEIGHT).map(|frame| {
+                    .min_h_0()
+                    .px_2()
+                    .pt(px(10.))
+                    .pb(px(6.))
+                    .map(|frame| {
                         if count == 0 {
                             frame
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_size(small)
-                                .text_color(colors.secondary_label)
-                                .child(empty)
+                                .text_center()
+                                .text_sm()
+                                .text_color(colors.muted_foreground)
+                                .child(div().p_2().child(empty))
                         } else {
                             frame.child(rows)
                         }
-                    }))
-                    .child(div().flex().justify_end().child(settings)),
+                    }),
+            );
+        let surface = div()
+            .id("composer-model-list")
+            .rounded(sizes.radius_lg)
+            .border_1()
+            .border_color(colors.border)
+            .bg(colors.popover)
+            .text_color(colors.popover_foreground)
+            .shadow_lg()
+            .overflow_hidden();
+        self.popup_frame(surface, cx)
+            .role(Role::Dialog)
+            .aria_label("Model")
+            .flex()
+            .flex_col()
+            .capture_action(cx.listener(|this, _: &Escape, window, cx| {
+                this.picker_key("escape", window, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &Enter, window, cx| {
+                this.picker_key("enter", window, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {
+                this.picker_key("up", window, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &MoveDown, window, cx| {
+                this.picker_key("down", window, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &MoveLeft, window, cx| {
+                this.picker_key("left", window, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &MoveRight, window, cx| {
+                this.picker_key("right", window, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
+                this.picker_key("tab", window, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &OutdentInline, window, cx| {
+                this.picker_key("shift-tab", window, cx);
+            }))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let keys = &event.keystroke;
+                let is_back = keys.key == "tab" && keys.modifiers.shift;
+                let key = if is_back { "shift-tab" } else { &keys.key };
+                this.picker_key(key, window, cx);
+            }))
+            .child(
+                div()
+                    .h(LISTS_HEIGHT)
+                    .flex()
+                    .child(
+                        div()
+                            .w(LISTS_WIDTH)
+                            .flex()
+                            .overflow_hidden()
+                            .children(tabs)
+                            .child(list),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(COLUMN_WIDTH)
+                            .border_l_1()
+                            .border_color(line)
+                            .bg(shade)
+                            .child(self.effort_column(cx)),
+                    ),
             )
+            .child(self.picker_footer(cx))
             .into_any_element()
+    }
+
+    /// The models used most, above the search.
+    fn frequent_models(&self, models: Vec<Model>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if models.is_empty() {
+            return None;
+        }
+        let theme = Theme::installed(cx);
+        let (colors, sizes) = (theme.colors, theme.sizes);
+        let selection = self.selection(cx);
+        let rows = models.into_iter().enumerate().map(|(index, model)| {
+            let is_selected = selection.as_ref().is_some_and(|held| {
+                text(held, "instanceId") == Some(&model.instance_id)
+                    && text(held, "model") == Some(&model.slug)
+            });
+            let provider = &model.searchable.provider_display_name;
+            div()
+                .id(("model-frequent", index))
+                .role(Role::Button)
+                .aria_label(model.label.clone())
+                .w_full()
+                .px_2()
+                .py(px(6.))
+                .flex()
+                .items_center()
+                .gap_2()
+                .rounded(sizes.radius_md)
+                .cursor_pointer()
+                .hover(|row| row.bg(colors.accent.opacity(0.6)))
+                .text_sm()
+                .child(mark(provider, px(16.), cx))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(model.label.clone()),
+                )
+                .when(is_selected, |row| {
+                    row.child(Icon::new(IconName::Check).size(px(14.)))
+                })
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    let (instance_id, slug) = (model.instance_id.clone(), model.slug.clone());
+                    this.pick_model(instance_id, slug, window, cx);
+                }))
+        });
+        let rows: Vec<_> = rows.collect();
+        let reset = InlineButton::new("model-usage-reset", copy::RESET).on_click(cx.listener(
+            |this, _, _, cx| {
+                this.update_settings(json!({ "resetModelUsage": true }), cx);
+            },
+        ));
+        Some(
+            div()
+                .flex_none()
+                .px_2()
+                .pt_2()
+                .pb(px(6.))
+                .border_b_1()
+                .border_color(colors.border.opacity(0.7))
+                .child(
+                    div()
+                        .px_1()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(colors.muted_foreground)
+                        .child(copy::FREQUENT)
+                        .child(reset),
+                )
+                .child(div().mt_1().children(rows))
+                .into_any_element(),
+        )
     }
 
     /// The favourites and the providers, one below the other.
@@ -490,18 +729,15 @@ impl Composer {
                 .role(Role::Tab)
                 .aria_label(name.clone())
                 .aria_selected(is_shown)
+                .relative()
                 .flex_none()
-                .size(px(32.))
+                .size(px(36.))
                 .flex()
                 .items_center()
                 .justify_center()
                 .rounded(sizes.radius_md)
-                .text_sm()
-                .font_weight(FontWeight::MEDIUM)
                 .cursor_pointer()
-                .when(!is_ready, |tab| tab.opacity(0.5))
-                .when(is_shown, |tab| tab.bg(colors.accent))
-                .hover(|tab| tab.bg(colors.accent))
+                .hover(|tab| tab.bg(colors.foreground.opacity(0.1)))
                 .tooltip(move |window, cx| {
                     let tip = Tooltip::new(name.clone()).side(TooltipSide::Left);
                     tip.build(window, cx)
@@ -509,10 +745,29 @@ impl Composer {
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.open_tab(id.clone(), cx);
                 }))
-                .child(face)
+                .child(div().when(!is_ready, |face| face.opacity(0.5)).child(face))
+                .when(is_shown, |tab| {
+                    tab.child(
+                        div()
+                            .absolute()
+                            .top(px(8.))
+                            .right_0()
+                            .w(px(3.))
+                            .h(px(20.))
+                            .rounded_full()
+                            .bg(colors.primary),
+                    )
+                })
         };
-        let star = Icon::new(IconName::Star).small().into_any_element();
-        let mut tabs = vec![tab(0, None, copy::FAVORITES.to_owned(), star, true)];
+        let star = Icon::new(IconName::StarFill).size(px(20.));
+        let favorites = tab(
+            0,
+            None,
+            copy::FAVORITES.to_owned(),
+            star.into_any_element(),
+            true,
+        );
+        let mut tabs = Vec::new();
         for (index, provider) in providers(config).into_iter().enumerate() {
             let name = if provider.is_ready {
                 provider.name.to_owned()
@@ -520,25 +775,29 @@ impl Composer {
                 let message = provider.message.unwrap_or_default();
                 format!("{}: {}. {message}", provider.name, copy::UNAVAILABLE)
             };
-            let face: String = provider.name.chars().take(2).collect();
             tabs.push(tab(
                 index + 1,
                 Some(provider.instance_id.to_owned()),
                 name,
-                face.into_any_element(),
+                mark(provider.name, px(24.), cx).into_any_element(),
                 provider.is_ready,
             ));
         }
         div()
             .id("model-tabs")
             .role(Role::TabList)
+            .aria_label(copy::PROVIDERS)
             .flex_none()
-            .w(px(40.))
-            .h(LIST_HEIGHT)
+            .w(px(44.))
+            .h_full()
+            .p_1()
             .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap_1()
+            .bg(colors.muted.opacity(0.3))
+            .child(favorites)
+            .child(div().flex_none().h(px(1.)).bg(colors.border.opacity(0.7)))
             .children(tabs)
             .into_any_element()
     }
@@ -551,33 +810,27 @@ impl Composer {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = Theme::installed(cx);
-        let (colors, sizes, small) = (theme.colors, theme.sizes, theme.typography.text_2xs);
+        let (colors, sizes) = (theme.colors, theme.sizes);
+        let group = SharedString::from(format!("model-line-{index}"));
+        let is_highlighted = highlighted == Some(index);
+        let over = colors.foreground.opacity(0.09);
         let row = div()
             .id(("model-line", index))
+            .group(group.clone())
             .h(ROW_HEIGHT)
             .w_full()
             .flex()
             .items_center()
             .gap_2()
             .px_2()
-            .rounded(sizes.radius_sm);
-        let heading = |row: Stateful<Div>, words: String| {
-            row.text_size(small)
-                .text_color(colors.secondary_label)
-                .child(div().flex_1().min_w_0().truncate().child(words))
-        };
+            .rounded(sizes.radius_sm)
+            .text_sm()
+            .when(is_highlighted, |row| row.bg(over));
         let (instance_id, slug, label, provider, is_favorite, unavailable) = match line {
-            Line::Heading(words) => return heading(row, words.clone()).into_any_element(),
-            Line::Frequent => {
-                let reset = Button::new("model-usage-reset")
-                    .label(copy::RESET)
-                    .size(ButtonSize::Xs)
-                    .variant(ButtonVariant::GhostMuted)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.update_settings(json!({ "resetModelUsage": true }), cx);
-                    }));
-                let row = heading(row, copy::FREQUENT.to_owned());
-                return row.child(reset).into_any_element();
+            Line::Heading(words) => {
+                return row
+                    .child(div().min_w_0().truncate().child(words.clone()))
+                    .into_any_element();
             }
             Line::Legacy => {
                 let words = if self.picks.shows_legacy {
@@ -585,12 +838,20 @@ impl Composer {
                 } else {
                     copy::SHOW_MORE
                 };
-                return heading(row, words.to_owned())
+                return row
+                    .role(Role::ListBoxOption)
+                    .aria_label(words)
                     .cursor_pointer()
-                    .when(highlighted == Some(index), |row| row.bg(colors.accent))
+                    .hover(|row| row.bg(over).text_color(colors.foreground))
+                    .text_color(if is_highlighted {
+                        colors.foreground
+                    } else {
+                        colors.muted_foreground
+                    })
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.pick_line(index, window, cx);
                     }))
+                    .child(words)
                     .into_any_element();
             }
             Line::Model {
@@ -621,57 +882,62 @@ impl Composer {
         } else {
             copy::ADD_FAVORITE
         };
-        let star = IconButton::new(
-            format!("model-favorite-{index}"),
-            if is_favorite {
-                IconName::StarFill
-            } else {
-                IconName::Star
-            },
-        )
-        .label(star)
-        .tooltip(star)
-        .size(ButtonSize::IconXs)
-        .variant(ButtonVariant::GhostMuted)
-        .on_click(cx.listener(move |this, _, _, cx| {
-            cx.stop_propagation();
-            this.update_settings(favorite.clone(), cx);
-        }));
+        let icon = if is_favorite {
+            Icon::new(IconName::StarFill).text_color(colors.warning)
+        } else {
+            Icon::new(IconName::Star)
+        };
+        let star = IconButton::new(format!("model-favorite-{index}"), icon)
+            .label(star)
+            .tooltip(star)
+            .size(ButtonSize::IconXs)
+            .variant(ButtonVariant::GhostMuted)
+            .disabled(unavailable.is_some())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.update_settings(favorite.clone(), cx);
+            }));
+        // Under the favorites every star is on, so it shows only where it can be used.
+        let shows_star = is_highlighted || (is_favorite && self.picks.tab.is_some());
         row.role(Role::ListBoxOption)
-            .aria_label(label.clone())
+            .aria_label(format!("{label}, {provider}"))
             .aria_selected(is_selected)
-            .text_sm()
-            .when(highlighted == Some(index), |row| row.bg(colors.accent))
-            .when(unavailable.is_some(), |row| row.opacity(0.6))
+            .when(unavailable.is_some(), |row| row.opacity(0.64))
             .when(unavailable.is_none(), |row| {
                 row.cursor_pointer()
-                    .hover(|row| row.bg(colors.accent))
+                    .hover(|row| row.bg(over))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.pick_line(index, window, cx);
                     }))
             })
-            .child(div().min_w_0().truncate().child(label.clone()))
-            .when(is_selected, |row| {
-                row.child(Icon::new(IconName::Check).small())
-            })
-            .child(div().flex_1())
-            .when(self.picks.tab.is_none(), |row| {
-                row.child(
-                    div()
-                        .flex_none()
-                        .text_size(small)
-                        .text_color(colors.secondary_label)
-                        .child(provider.clone()),
-                )
-            })
-            .when(unavailable.is_some(), |row| {
-                row.child(
-                    Badge::new(format!("model-unavailable-{index}"), copy::UNAVAILABLE)
-                        .variant(BadgeVariant::Outline)
-                        .size(BadgeSize::Sm),
-                )
-            })
-            .child(star)
+            .child(mark(provider, px(16.), cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().min_w_0().truncate().child(label.clone()))
+                    .when(is_selected, |row| {
+                        row.child(Icon::new(IconName::Check).size(px(14.)))
+                    })
+                    .when(unavailable.is_some(), |row| {
+                        row.child(
+                            Badge::new(format!("model-unavailable-{index}"), copy::UNAVAILABLE)
+                                .variant(BadgeVariant::Outline)
+                                .size(BadgeSize::Sm),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .when(!shows_star, |star| {
+                        star.opacity(0.).group_hover(group, |star| star.opacity(1.))
+                    })
+                    .child(star),
+            )
             .into_any_element()
     }
 }

@@ -4,12 +4,10 @@
 
 pub const WAITING: &str = "Waiting for approval";
 pub const MORE: &str = "More";
-pub const MORE_OPTIONS: &str = "More approval options";
 pub const GONE: &str = "Provider process is gone. Interrupt or restart the run to respond.";
 pub const CHILD_GONE: &str =
     "Provider process is gone. Interrupt or restart the child thread to respond.";
 
-pub const DISMISS: &str = "Dismiss";
 pub const DISMISS_TIP: &str = "Dismiss question without answering";
 pub const FOLD: &str = "Hide the question and its options";
 pub const UNFOLD: &str = "Show the question and its options";

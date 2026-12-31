@@ -22,6 +22,7 @@ pub const EDIT_KEPT: &str = "Your unsaved edit was kept in the composer.";
 pub const EDIT_DISCARDED: &str = "Your unsaved edit was discarded.";
 
 pub const STASH: &str = "Stash";
+pub const CLOSE_STASH: &str = "Close stash";
 pub const STASH_EMPTY: &str = "Nothing stashed yet.";
 pub const DELETE_STASHED: &str = "Delete stashed prompt";
 pub const EMPTY_PROMPT: &str = "(empty)";

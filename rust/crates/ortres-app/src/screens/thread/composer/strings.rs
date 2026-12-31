@@ -51,6 +51,7 @@ pub const SUBMIT_ANSWERS: &str = "Submit answers";
 pub const SUBMITTING_ANSWERS: &str = "Submitting...";
 
 pub const HERO: &str = "What should we build in";
+pub const TO_START: &str = "to start";
 pub const HERO_PLAIN: &str = "What should we work on?";
 pub const ADD_TO_START: &str = "Add a project to start";
 pub const CHOOSE_PROJECT: &str = "Choose a project";

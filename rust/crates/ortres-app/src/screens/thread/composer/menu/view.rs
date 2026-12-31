@@ -1,31 +1,30 @@
 //! What the list looks like.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, Sizable as _};
+use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_shared::composer_trigger::ComposerTriggerKind;
 
-use super::{Choice, Item, Menu};
+use super::{Item, Menu};
+use crate::screens::thread::composer::banner::drawer;
 use crate::screens::thread::composer::state::Composer;
 use crate::theme::Theme;
 use crate::ui::{Badge, BadgeSize, BadgeVariant};
 
-const ROW_HEIGHT: Pixels = px(30.);
-const MAX_ROWS: usize = 9;
+const ROW_HEIGHT: Pixels = px(28.);
+/// `max-h-72`, without its padding.
+const MAX_HEIGHT: Pixels = px(272.);
 
 impl Menu {
-    fn icon(&self, item: &Item) -> IconName {
-        let kind = self.trigger.as_ref().map(|trigger| trigger.kind);
-        match kind {
-            Some(ComposerTriggerKind::Path) if !item.is_path => IconName::Bot,
-            Some(ComposerTriggerKind::Path) if item.label.ends_with('/') => IconName::Folder,
-            Some(ComposerTriggerKind::Path) => IconName::FileText,
-            Some(ComposerTriggerKind::PullRequest) => IconName::GitPullRequest,
-            Some(ComposerTriggerKind::Skill) => IconName::Sparkles,
-            _ if item.badge.is_some() => IconName::Sparkles,
-            _ if matches!(item.choice, Choice::Insert(_)) => IconName::Terminal,
-            _ => IconName::Bot,
+    /// Commands and skills have none.
+    fn icon(&self, item: &Item) -> Option<IconName> {
+        match self.trigger.as_ref()?.kind {
+            ComposerTriggerKind::Path if !item.is_path => Some(IconName::MessagesSquare),
+            ComposerTriggerKind::Path if item.label.ends_with('/') => Some(IconName::Folder),
+            ComposerTriggerKind::Path => Some(IconName::FileText),
+            ComposerTriggerKind::PullRequest => Some(IconName::GitPullRequest),
+            _ => None,
         }
     }
 }
@@ -36,22 +35,15 @@ impl Composer {
         if !self.menu.is_open() {
             return None;
         }
-        let theme = Theme::installed(cx);
-        let (colors, text) = (theme.colors, theme.typography.text_2xs);
-        let frame = div()
-            .id("composer-command-menu")
-            .occlude()
-            .w_full()
-            .p_1()
-            .border_b_1()
-            .border_color(colors.border);
+        let muted = Theme::installed(cx).colors.secondary_label;
+        let frame = drawer("composer-command-menu", cx).occlude();
         let count = self.menu.items.len();
         if count == 0 {
             let words = div()
-                .px_3()
-                .py_2()
-                .text_size(text)
-                .text_color(colors.secondary_label)
+                .px_5()
+                .pt(px(9.))
+                .pb_2()
+                .text_color(muted)
                 .child(self.menu.empty_text.clone());
             return Some(frame.child(words).into_any_element());
         }
@@ -65,15 +57,17 @@ impl Composer {
             drawn.unwrap_or_default()
         })
         .track_scroll(&self.menu.scroll)
-        .h(ROW_HEIGHT * count.min(MAX_ROWS) as f32);
-        let list = frame.role(Role::ListBox).child(rows);
+        .h((ROW_HEIGHT * count as f32).min(MAX_HEIGHT));
+        let list = frame
+            .role(Role::ListBox)
+            .child(div().px_1().py(px(3.)).child(rows));
         Some(list.into_any_element())
     }
 
     fn menu_row(&self, index: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
         let item = self.menu.items.get(index)?;
         let theme = Theme::installed(cx);
-        let (colors, sizes, text) = (theme.colors, theme.sizes, theme.typography.text_2xs);
+        let (colors, sizes) = (theme.colors, theme.sizes);
         let is_highlighted = index == self.menu.highlighted;
         let row = div()
             .id(("composer-command", index))
@@ -86,8 +80,7 @@ impl Composer {
             .items_center()
             .gap_2()
             .px_2()
-            .rounded(sizes.radius_md)
-            .text_size(text)
+            .rounded(sizes.radius_lg)
             .cursor_pointer()
             .when(is_highlighted, |row| row.bg(colors.accent))
             .hover(|row| row.bg(colors.accent))
@@ -100,11 +93,11 @@ impl Composer {
                 this.menu.highlighted = index;
                 this.accept_menu(window, cx);
             }))
-            .child(
-                Icon::new(self.menu.icon(item))
-                    .small()
-                    .text_color(colors.secondary_label),
-            )
+            .children(self.menu.icon(item).map(|icon| {
+                Icon::new(icon)
+                    .size(px(16.))
+                    .text_color(colors.muted_foreground)
+            }))
             .child(
                 div()
                     .flex_none()

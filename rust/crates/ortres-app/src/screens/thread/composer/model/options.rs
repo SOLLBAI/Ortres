@@ -33,11 +33,23 @@ impl Control {
         self.levels.is_empty()
     }
 
+    pub fn current_level(&self) -> Option<usize> {
+        let value = self.value.as_ref()?.as_str()?;
+        self.levels.iter().position(|level| level.id == value)
+    }
+
     /// `getProviderOptionCurrentLabel`
     pub fn current(&self) -> Option<&str> {
-        let value = self.value.as_ref()?.as_str()?;
-        let level = self.levels.iter().find(|level| level.id == value)?;
-        Some(&level.label)
+        Some(&self.levels[self.current_level()?].label)
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.value == Some(Value::Bool(true))
+    }
+
+    /// Whether it stands in the footer of the picker instead of the column.
+    pub fn is_speed(&self) -> bool {
+        matches!(&*self.id, "serviceTier" | "fastMode" | "ultracode")
     }
 }
 

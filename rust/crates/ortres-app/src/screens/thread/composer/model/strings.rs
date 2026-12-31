@@ -12,13 +12,17 @@ pub const SHOW_LESS: &str = "Show less";
 pub const UNAVAILABLE: &str = "Unavailable";
 pub const ADD_FAVORITE: &str = "Add to favorites";
 pub const REMOVE_FAVORITE: &str = "Remove from favorites";
-pub const PROVIDER_SETTINGS: &str = "Provider settings";
+pub const PROVIDERS: &str = "Providers";
 pub const NOT_CONNECTED: &str = "Environment disconnected";
 
 pub const EFFORT: &str = "Effort";
 pub const ON: &str = "On";
 pub const OFF: &str = "Off";
 pub const DEFAULT: &str = "Default";
+pub const OPTIONS: &str = "Options";
+pub const NO_EFFORT: &str = "No effort levels";
+pub const STANDARD: &str = "Standard";
+pub const FAST: &str = "Fast";
 
 pub const PERMISSIONS: &str = "Permissions";
 

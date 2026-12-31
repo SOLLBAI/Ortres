@@ -1,7 +1,7 @@
 //! What the banners look like.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, Sizable as _};
+use gpui_kit::component::{Icon, IconName as AlertIcon};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_client::provider_skills::text;
@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use super::state::{ProviderStatus, ThreadError};
 use super::strings as copy;
+use crate::screens::thread::composer::banner::{Banner, NoticeCard, Tone};
 use crate::screens::thread::composer::draft::Notice;
 use crate::screens::thread::composer::state::{Composer, now_ms};
 use crate::screens::thread::page::{PanelTab, ThreadEvent};
@@ -18,16 +19,6 @@ use crate::ui::{
     Alert, AlertSurface, AlertVariant, Button, ButtonSize, ButtonVariant, IconButton, InlineButton,
     InlineButtonTone, Spinner, SpinnerSize,
 };
-
-/// One line above the message box.
-struct Row {
-    id: &'static str,
-    icon: IconName,
-    is_warning: bool,
-    title: String,
-    description: Option<String>,
-    actions: Vec<AnyElement>,
-}
 
 fn elapsed(from: Option<i64>, to: i64) -> Option<String> {
     let since = from.map(|from| (to - from).max(1000))?;
@@ -134,7 +125,10 @@ impl Composer {
         let is_refreshing = self.banners.refreshing;
         let (key, instance_id) = (status.key, status.instance_id);
         let setup = status.has_setup.then(|| {
-            InlineButton::new("provider-setup", copy::OPEN_SETUP)
+            Button::new("provider-setup")
+                .label(copy::OPEN_SETUP)
+                .size(ButtonSize::Xs)
+                .variant(ButtonVariant::Outline)
                 .on_click(|_, _, cx| crate::shell::navigate(copy::SETUP_PATH, cx))
         });
         let refresh = Button::new("provider-refresh")
@@ -143,7 +137,6 @@ impl Composer {
             } else {
                 copy::REFRESH
             })
-            .icon(IconName::RefreshCw)
             .aria_label(format!("Refresh {} provider status", status.name))
             .size(ButtonSize::Xs)
             .variant(ButtonVariant::Outline)
@@ -162,6 +155,7 @@ impl Composer {
             .variant(ButtonVariant::GhostMuted)
             .on_click(cx.listener(move |this, _, _, cx| this.dismiss_banner(key.clone(), cx)));
         Alert::new("provider-status")
+            .icon(AlertIcon::Info)
             .variant(if status.is_warning {
                 AlertVariant::Warning
             } else {
@@ -206,8 +200,18 @@ impl Composer {
         let is_chatgpt = error.is_chatgpt_limit();
         let offers_switch =
             error.is_usage_limit() || error.class.as_deref() == Some("provider_error");
-        let switch = self.switch_button(cx).filter(|_| offers_switch);
-        let request = error.is_workspace_limit().then(|| self.copy_request(cx));
+        let offers_switch = offers_switch && self.banners.can_switch && self.can_operate(cx);
+        let switch = offers_switch.then(|| {
+            Button::new("error-switch-harness")
+                .label(copy::SWITCH_HARNESS)
+                .size(ButtonSize::Sm)
+                .variant(ButtonVariant::Outline)
+                .on_click(cx.listener(|this, _, window, cx| this.open_models(window, cx)))
+        });
+        let request = error.is_workspace_limit().then(|| {
+            let button = self.copy_request(cx).size(ButtonSize::Sm);
+            button.variant(ButtonVariant::Default)
+        });
         let dismiss = IconButton::new("error-dismiss", IconName::X)
             .label(copy::DISMISS_ERROR)
             .size(ButtonSize::IconXs)
@@ -219,6 +223,7 @@ impl Composer {
             error.words()
         };
         Alert::new("thread-error")
+            .icon(AlertIcon::CircleAlert)
             .variant(if error.is_usage_limit() || is_chatgpt {
                 AlertVariant::Warning
             } else {
@@ -240,27 +245,27 @@ impl Composer {
     }
 
     /// The banners that hang on the message box.
-    pub fn draw_banner_stack(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub fn draw_banner_stack(&mut self, cx: &mut Context<Self>) -> Vec<Banner> {
         let mut rows = Vec::new();
         if let Some(row) = self.limit_row(cx) {
             rows.push(row);
         }
         if !self.banners.extensions.is_empty() {
-            rows.push(Row {
+            rows.push(NoticeCard {
                 id: "extension-status",
                 icon: IconName::ChevronRight,
-                is_warning: false,
-                title: format!("Pi · {}", self.banners.extensions.join(" · ")),
+                tone: Tone::Neutral,
+                title: format!("Pi · {}", self.banners.extensions.join(" · ")).into(),
                 description: None,
                 actions: Vec::new(),
             });
         }
         rows.extend(self.goal_row(cx));
         rows.extend(self.stop_row(cx));
-        rows.into_iter().map(|row| banner_row(row, cx)).collect()
+        rows.into_iter().map(|row| row.banner(cx)).collect()
     }
 
-    fn limit_row(&self, cx: &mut Context<Self>) -> Option<Row> {
+    fn limit_row(&self, cx: &mut Context<Self>) -> Option<NoticeCard> {
         let (error, recovery) = self.limit_recovery(cx)?;
         let is_saving = self.banners.changing_recovery;
         let mut actions = Vec::new();
@@ -294,25 +299,25 @@ impl Composer {
         if error.is_workspace_limit() {
             actions.push(self.copy_request(cx).into_any_element());
         }
-        Some(Row {
+        Some(NoticeCard {
             id: "usage-limit",
             icon: IconName::Gauge,
-            is_warning: true,
+            tone: Tone::Warning,
             title: if error.is_chatgpt_limit() {
-                copy::CHATGPT_LIMIT.to_owned()
+                copy::CHATGPT_LIMIT.into()
             } else {
-                copy::LIMIT.to_owned()
+                copy::LIMIT.into()
             },
             description: Some(if error.is_workspace_limit() {
-                copy::WORKSPACE_LIMIT.to_owned()
+                copy::WORKSPACE_LIMIT.into()
             } else {
-                recovery.description
+                recovery.description.into()
             }),
             actions,
         })
     }
 
-    fn goal_row(&self, cx: &mut Context<Self>) -> Option<Row> {
+    fn goal_row(&self, cx: &mut Context<Self>) -> Option<NoticeCard> {
         let goal = self.banners.goal.as_ref()?;
         let status = text(goal, "status");
         let title = goal_title(status, self.info.running);
@@ -332,20 +337,20 @@ impl Composer {
                 this.send_command("/goal clear", window, cx);
             }));
         actions.push(clear.into_any_element());
-        Some(Row {
+        Some(NoticeCard {
             id: "goal",
             icon: IconName::Target,
-            is_warning: false,
+            tone: Tone::Neutral,
             title: match goal_usage(goal) {
-                Some(usage) => format!("{title} · {usage}"),
-                None => title.to_owned(),
+                Some(usage) => format!("{title} · {usage}").into(),
+                None => title.into(),
             },
-            description: text(goal, "objective").map(str::to_owned),
+            description: text(goal, "objective").map(|words| words.to_owned().into()),
             actions,
         })
     }
 
-    fn stop_row(&self, cx: &mut Context<Self>) -> Option<Row> {
+    fn stop_row(&self, cx: &mut Context<Self>) -> Option<NoticeCard> {
         let stop = self.banners.stop.as_ref()?;
         let colors = Theme::installed(cx).colors;
         let mut actions = Vec::new();
@@ -365,22 +370,26 @@ impl Composer {
                 .on_click(cx.listener(|this, _, window, cx| this.force_stop(window, cx)));
             actions.push(force.into_any_element());
         }
-        Some(Row {
+        Some(NoticeCard {
             id: "run-stop",
             icon: if stop.is_unresponsive {
                 IconName::TriangleAlert
             } else {
                 IconName::CircleStop
             },
-            is_warning: stop.is_unresponsive,
-            title: if stop.is_unresponsive {
-                copy::UNRESPONSIVE.to_owned()
+            tone: if stop.is_unresponsive {
+                Tone::Warning
             } else {
-                copy::STOPPING.to_owned()
+                Tone::Neutral
+            },
+            title: if stop.is_unresponsive {
+                copy::UNRESPONSIVE.into()
+            } else {
+                copy::STOPPING.into()
             },
             description: stop
                 .is_unresponsive
-                .then(|| copy::UNRESPONSIVE_DETAIL.to_owned()),
+                .then(|| copy::UNRESPONSIVE_DETAIL.into()),
             actions,
         })
     }
@@ -395,13 +404,11 @@ impl Composer {
         let is_running = text(setup, "phase") == Some("running");
         let stages = setup.get("stages").and_then(Value::as_array);
         let stages: Vec<&Value> = stages.into_iter().flatten().collect();
-        let has_failed = |stage: &&Value| text(stage, "status") == Some("failed");
-        let title = match text(setup, "phase") {
-            Some("running") => copy::SETUP_RUNNING,
-            Some("failed") => copy::SETUP_FAILED,
-            Some("cancelled") => copy::SETUP_CANCELLED,
-            _ if stages.iter().any(has_failed) => copy::SETUP_SCRIPT_FAILED,
-            _ => copy::SETUP_DONE,
+        // While it runs, and once it is done, the stages speak for themselves.
+        let header = match text(setup, "phase") {
+            Some("failed") => Some((copy::SETUP_FAILED, colors.destructive_foreground)),
+            Some("cancelled") => Some((copy::SETUP_CANCELLED, colors.muted_foreground)),
+            _ => None,
         };
         let script = setup.get("setupScript").filter(|script| script.is_object());
         let mut lines: Vec<AnyElement> = Vec::new();
@@ -422,7 +429,10 @@ impl Composer {
                     .size(SpinnerSize::Sm)
                     .into_any_element()
             } else {
-                Icon::new(icon).small().into_any_element()
+                Icon::new(icon)
+                    .size(px(16.))
+                    .text_color(colors.icon_muted)
+                    .into_any_element()
             };
             let percent = stage.get("percent").and_then(Value::as_u64);
             let detail = match percent {
@@ -440,10 +450,15 @@ impl Composer {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .h(px(24.))
+                    .min_h(px(28.))
+                    .px_1()
                     .text_color(tone)
-                    .when(status == "pending", |line| line.opacity(0.4))
-                    .child(icon)
+                    .child(
+                        div()
+                            .flex_none()
+                            .when(status == "pending", |icon| icon.opacity(0.4))
+                            .child(icon),
+                    )
                     .child(
                         div()
                             .min_w_0()
@@ -476,27 +491,51 @@ impl Composer {
                 .collect();
             if matches!(status, "failed" | "running") && !tail.is_empty() {
                 // `OUTPUT_TAIL_LINES`
-                let shown = tail[tail.len().saturating_sub(4)..].join("\n");
+                let shown = &tail[tail.len().saturating_sub(4)..];
+                let has_failed = status == "failed";
                 lines.push(
                     div()
-                        .ml_6()
-                        .px_2()
-                        .py_1()
-                        .rounded(sizes.radius_md)
-                        .bg(colors.secondary)
-                        .font_family(code.clone())
-                        .text_xs()
-                        .text_color(colors.muted_foreground)
+                        .ml_8()
+                        .mb_1()
+                        .px_2p5()
+                        .py(px(6.))
                         .overflow_hidden()
-                        .child(shown)
+                        .rounded(sizes.radius_md)
+                        .border_1()
+                        .border_color(if has_failed {
+                            colors.destructive.opacity(0.2)
+                        } else {
+                            colors.border
+                        })
+                        .bg(if has_failed {
+                            colors.error_surface
+                        } else {
+                            colors.code_background
+                        })
+                        .text_color(if has_failed {
+                            colors.destructive_foreground
+                        } else {
+                            colors.muted_foreground
+                        })
+                        .font_family(code.clone())
+                        .text_size(theme.typography.text_2xs)
+                        .line_height(relative(1.625))
+                        .children(
+                            shown
+                                .iter()
+                                .map(|line| div().truncate().child(line.to_string())),
+                        )
                         .into_any_element(),
                 );
             }
         }
-        let error = text(setup, "error").map(|error| {
+        let error = text(setup, "error").filter(|_| text(setup, "phase") == Some("failed"));
+        let error = error.map(|error| {
             div()
+                .mt_1()
+                .ml_8()
                 .text_xs()
-                .text_color(colors.destructive_foreground)
+                .text_color(colors.muted_foreground)
                 .child(error.to_owned())
         });
         let shows_details = self.banners.shows_details;
@@ -513,7 +552,13 @@ impl Composer {
                     .gap_3()
                     .text_xs()
                     .text_color(colors.muted_foreground)
-                    .child(div().w(px(48.)).flex_none().child(label))
+                    .child(
+                        div()
+                            .w(px(40.))
+                            .flex_none()
+                            .text_color(colors.foreground.opacity(0.8))
+                            .child(label),
+                    )
                     .child(
                         div()
                             .min_w_0()
@@ -536,9 +581,16 @@ impl Composer {
         } else {
             IconName::ChevronRight
         };
+        let has_script_output = stages.iter().any(|stage| {
+            text(stage, "id") == Some("setup-script") && text(stage, "status") != Some("pending")
+        });
         let buttons = div()
+            .mt(px(2.))
+            .ml(px(17.))
             .flex()
-            .gap_1()
+            .flex_wrap()
+            .items_center()
+            .gap(px(2.))
             .child(
                 small("setup-details", toggle, copy::DETAILS).on_click(cx.listener(
                     |this, _, _, cx| {
@@ -547,7 +599,7 @@ impl Composer {
                     },
                 )),
             )
-            .when(script.is_some(), |row| {
+            .when(has_script_output, |row| {
                 let open = small("setup-terminal", IconName::Terminal, copy::OPEN_TERMINAL);
                 row.child(open.on_click(cx.listener(|this, _, _, cx| {
                     if let Some(context) = this.context() {
@@ -565,77 +617,48 @@ impl Composer {
             .id("worktree-setup")
             .role(Role::Group)
             .aria_label(copy::SETUP)
-            .p_3()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .rounded(sizes.radius_lg)
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.card)
             .text_sm()
-            .child(div().flex().justify_between().child(title).children(
-                elapsed(at(setup, "startedAt"), until).map(|duration| {
-                    div()
-                        .text_xs()
-                        .text_color(colors.muted_foreground)
-                        .child(duration)
-                }),
-            ))
+            .children(header.map(|(title, tone)| {
+                let duration = elapsed(at(setup, "startedAt"), until);
+                div()
+                    .mb(px(6.))
+                    .pt_1()
+                    .pb_2()
+                    .border_b_1()
+                    .border_color(colors.border.opacity(0.6))
+                    .child(
+                        div()
+                            .h(px(24.))
+                            .px_1()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_color(tone)
+                            .child(div().min_w_0().truncate().child(title))
+                            .child(
+                                div()
+                                    .ml_auto()
+                                    .flex_none()
+                                    .text_xs()
+                                    .text_color(colors.muted_foreground)
+                                    .children(duration),
+                            ),
+                    )
+            }))
             .children(lines)
             .children(error)
             .child(buttons)
-            .when(shows_details, |card| card.children(details))
+            .when(shows_details, |card| {
+                let details = div()
+                    .mt_1()
+                    .mb(px(6.))
+                    .ml_8()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .children(details);
+                card.child(details)
+            })
             .into_any_element()
     }
-}
-
-fn banner_row(row: Row, cx: &App) -> AnyElement {
-    let theme = Theme::installed(cx);
-    let (colors, sizes) = (theme.colors, theme.sizes);
-    let (border, background, tone) = if row.is_warning {
-        (
-            colors.warning.opacity(0.28),
-            colors.warning_surface,
-            colors.warning_foreground,
-        )
-    } else {
-        (colors.border, colors.card, colors.muted_foreground)
-    };
-    div()
-        .id(row.id)
-        .role(Role::Status)
-        .aria_label(row.title.clone())
-        .w_full()
-        .mb_2()
-        .px_2()
-        .py_1()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap_2()
-        .rounded(sizes.radius_lg)
-        .border_1()
-        .border_color(border)
-        .bg(background)
-        .text_xs()
-        .text_color(colors.foreground)
-        .child(Icon::new(row.icon).xsmall().text_color(tone))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .gap_1p5()
-                .child(div().flex_none().child(row.title))
-                .children(row.description.map(|description| {
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(colors.muted_foreground)
-                        .child(description)
-                })),
-        )
-        .children(row.actions)
-        .into_any_element()
 }

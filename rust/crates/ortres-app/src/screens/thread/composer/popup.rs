@@ -2,14 +2,13 @@
 
 use std::time::{Duration, Instant};
 
-use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::state::Composer;
 use crate::theme::Theme;
+use crate::ui::{MenuItem, MenuPopup, MenuRadioItem, Tooltip, TooltipSide};
 
 /// A click on the button of a list closes it before the button hears of the click.
 const SAME_CLICK: Duration = Duration::from_millis(400);
@@ -20,6 +19,8 @@ pub enum PopupKind {
     MoreAnswers(String),
     Models,
     Effort,
+    /// The choices of the model option with this id.
+    ModelOption(String),
     Permissions,
     Projects,
     Stash,
@@ -30,6 +31,10 @@ pub enum PopupKind {
 pub struct Popup {
     pub kind: PopupKind,
     pub highlighted: usize,
+    /// The row of the effort column the keys act on, instead of the list of models.
+    pub column: Option<usize>,
+    /// A list that hangs on a row of this one, and its highlighted row.
+    pub nested: Option<(PopupKind, usize)>,
     pub focus: FocusHandle,
     pub search: Option<Entity<InputState>>,
     pub scroll: UniformListScrollHandle,
@@ -45,36 +50,38 @@ impl Popup {
 
 /// One line of a list.
 pub struct Choice {
-    pub label: SharedString,
-    pub description: Option<SharedString>,
-    pub icon: Option<IconName>,
-    pub is_checked: bool,
-    pub is_disabled: bool,
+    label: SharedString,
+    tip: Option<SharedString>,
+    /// Whether it is the current one, in a list where one is.
+    is_checked: Option<bool>,
+    has_no_mark: bool,
+    is_disabled: bool,
 }
 
 impl Choice {
     pub fn new(label: impl Into<SharedString>) -> Self {
         Self {
             label: label.into(),
-            description: None,
-            icon: None,
-            is_checked: false,
+            tip: None,
+            is_checked: None,
+            has_no_mark: false,
             is_disabled: false,
         }
     }
 
-    pub fn description(mut self, description: impl Into<SharedString>) -> Self {
-        self.description = Some(description.into());
-        self
-    }
-
-    pub fn icon(mut self, icon: IconName) -> Self {
-        self.icon = Some(icon);
+    pub fn tip(mut self, tip: impl Into<SharedString>) -> Self {
+        self.tip = Some(tip.into());
         self
     }
 
     pub fn checked(mut self, checked: bool) -> Self {
-        self.is_checked = checked;
+        self.is_checked = Some(checked);
+        self
+    }
+
+    /// Shows the current one by its background alone.
+    pub fn without_mark(mut self) -> Self {
+        self.has_no_mark = true;
         self
     }
 
@@ -93,26 +100,35 @@ pub enum Edge {
     Right,
 }
 
-/// `trigger` with the list above it.
+/// `trigger` with the list above it, moved as far as the window needs.
 pub fn anchored(trigger: impl IntoElement, edge: Edge, popup: Option<AnyElement>) -> Div {
     div()
         .relative()
         .flex_none()
         .child(trigger)
         .children(popup.map(|popup| {
-            let place = div().absolute().bottom_full().mb(px(6.));
-            let place = match edge {
-                Edge::Left => place.left_0(),
-                Edge::Right => place.right_0(),
+            let place = div().absolute().top(px(-4.));
+            let (place, corner) = match edge {
+                Edge::Left => (place.left_0(), Anchor::BottomLeft),
+                Edge::Right => (place.right_0(), Anchor::BottomRight),
             };
-            deferred(place.child(popup)).with_priority(1)
+            place.child(floating(corner, popup))
         }))
 }
 
+/// `popup` over the page, with `corner` where it is drawn.
+pub fn floating(corner: Anchor, popup: impl IntoElement) -> Deferred {
+    let place = gpui_kit::anchored()
+        .anchor(corner)
+        .snap_to_window_with_margin(Edges::all(px(8.)))
+        .child(popup);
+    deferred(place).with_priority(1)
+}
+
 /// The number of rows above and below, for the arrow keys. `None` for any other key.
-pub fn step(event: &KeyDownEvent, highlighted: usize, count: usize) -> Option<usize> {
+pub fn step(key: &str, highlighted: usize, count: usize) -> Option<usize> {
     let last = count.checked_sub(1)?;
-    match event.keystroke.key.as_str() {
+    match key {
         "down" => Some(if highlighted >= last {
             0
         } else {
@@ -167,6 +183,8 @@ impl Composer {
         self.popup = Some(Popup {
             kind,
             highlighted: 0,
+            column: None,
+            nested: None,
             focus,
             search,
             scroll: UniformListScrollHandle::new(),
@@ -182,27 +200,63 @@ impl Composer {
         cx.notify();
     }
 
-    /// The box of an open list; a click outside closes it.
-    pub fn popup_surface(&self, id: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
-        let theme = Theme::installed(cx);
-        let (colors, sizes) = (theme.colors, theme.sizes);
-        let font = theme.typography.interface_font_family.clone();
+    /// Opens a list with this row highlighted, or closes it when it is open.
+    pub fn toggle_popup_at(
+        &mut self,
+        kind: PopupKind,
+        highlighted: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.toggle_popup(kind, None, window, cx);
+        if let Some(popup) = &mut self.popup {
+            popup.highlighted = highlighted;
+        }
+    }
+
+    /// Opens or closes a list on a row of the open one.
+    pub fn toggle_nested(&mut self, kind: PopupKind, highlighted: usize, cx: &mut Context<Self>) {
+        let closed = self.closed_popup.take();
+        let just_closed =
+            closed.is_some_and(|(held, at)| held == kind && at.elapsed() < SAME_CLICK);
+        if let Some(popup) = &mut self.popup {
+            let is_open = popup.nested.as_ref().is_some_and(|(held, _)| *held == kind);
+            popup.nested = (!is_open && !just_closed).then_some((kind, highlighted));
+        }
+        cx.notify();
+    }
+
+    /// Makes `surface` an open list: it has the keyboard, and a click outside closes it.
+    pub fn popup_frame(&self, surface: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
         let focus = self.popup.as_ref().map(|popup| popup.focus.clone());
-        div()
-            .id(id)
+        surface
             .occlude()
             .when_some(focus, |surface, focus| surface.track_focus(&focus))
-            .p_1()
-            .bg(colors.popover)
-            .text_color(colors.popover_foreground)
-            .border_1()
-            .border_color(colors.border)
-            .rounded(sizes.radius_lg)
-            .shadow_lg()
-            .font_family(font)
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                // The click may be in the list that hangs on this one.
+                if this
+                    .popup
+                    .as_ref()
+                    .is_some_and(|popup| popup.nested.is_some())
+                {
+                    return;
+                }
                 if let Some(popup) = this.popup.take() {
                     this.closed_popup = Some((popup.kind, Instant::now()));
+                    cx.notify();
+                }
+            }))
+    }
+
+    /// The same for the list that hangs on a row of another.
+    pub fn nested_frame(&self, surface: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
+        surface
+            .occlude()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                if let Some(popup) = &mut this.popup
+                    && let Some((kind, _)) = popup.nested.take()
+                {
+                    this.closed_popup = Some((kind, Instant::now()));
                     cx.notify();
                 }
             }))
@@ -218,14 +272,8 @@ impl Composer {
     ) -> AnyElement {
         let highlighted = self.popup.as_ref().map_or(0, |popup| popup.highlighted);
         let enabled: Vec<bool> = rows.iter().map(|row| !row.is_disabled).collect();
-        let list = rows
-            .into_iter()
-            .enumerate()
-            .map(|(index, row)| self.choice(id, index, row, index == highlighted, pick, cx));
-        let list: Vec<AnyElement> = list.collect();
-        self.popup_surface(id, cx)
-            .min_w(px(224.))
-            .max_w(px(320.))
+        let list = self.choice_rows(id, rows, highlighted, pick, cx);
+        self.popup_frame(div().id(id), cx)
             .role(Role::Menu)
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 cx.stop_propagation();
@@ -235,7 +283,7 @@ impl Composer {
                         pick(this, highlighted, window, cx);
                     }
                     _ => {
-                        if let Some(next) = step(event, highlighted, enabled.len())
+                        if let Some(next) = step(&event.keystroke.key, highlighted, enabled.len())
                             && let Some(popup) = &mut this.popup
                         {
                             popup.highlighted = next;
@@ -244,62 +292,51 @@ impl Composer {
                     }
                 }
             }))
-            .children(list)
+            .child(list)
             .into_any_element()
     }
 
-    fn choice(
+    pub fn choice_rows(
         &self,
         id: &'static str,
-        index: usize,
-        row: Choice,
-        is_highlighted: bool,
+        rows: Vec<Choice>,
+        highlighted: usize,
         pick: Pick,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> MenuPopup {
         let theme = Theme::installed(cx);
-        let (colors, sizes, text) = (theme.colors, theme.sizes, theme.typography.text_2xs);
-        div()
-            .id((id, index))
-            .role(Role::MenuItem)
-            .aria_label(row.label.clone())
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_2()
-            .py_1()
-            .rounded(sizes.radius_sm)
-            .text_sm()
-            .when(is_highlighted, |row| row.bg(colors.accent))
-            .when(row.is_disabled, |row| row.opacity(0.5))
-            .when(!row.is_disabled, |line| {
-                line.cursor_pointer()
-                    .hover(|line| line.bg(colors.accent))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        pick(this, index, window, cx);
-                    }))
-            })
-            .children(
-                row.icon
-                    .map(|icon| Icon::new(icon).small().text_color(colors.icon_muted)),
-            )
-            .child(
+        let (accent, radius) = (theme.colors.accent, theme.sizes.radius_sm);
+        let mut list = MenuPopup::new(format!("{id}-rows"));
+        for (index, row) in rows.into_iter().enumerate() {
+            let name = format!("{id}-{index}");
+            let click = cx.listener(move |this, _: &ClickEvent, window, cx| {
+                pick(this, index, window, cx);
+            });
+            let item = match row.is_checked {
+                Some(is_checked) => MenuRadioItem::new(name, row.label, is_checked)
+                    .hide_indicator(row.has_no_mark)
+                    .disabled(row.is_disabled)
+                    .on_click(click)
+                    .into_any_element(),
+                None => MenuItem::new(name, row.label)
+                    .disabled(row.is_disabled)
+                    .on_click(click)
+                    .into_any_element(),
+            };
+            list = list.child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(row.label)
-                    .children(row.description.map(|description| {
-                        div()
-                            .text_size(text)
-                            .text_color(colors.secondary_label)
-                            .child(description)
-                    })),
-            )
-            .when(row.is_checked, |line| {
-                line.child(Icon::new(IconName::Check).small())
-            })
-            .into_any_element()
+                    .id((id, index))
+                    .rounded(radius)
+                    .when(index == highlighted, |row| row.bg(accent))
+                    .when_some(row.tip, |row, tip| {
+                        row.tooltip(move |window, cx| {
+                            let tip = Tooltip::new(tip.clone()).side(TooltipSide::Right);
+                            tip.build(window, cx)
+                        })
+                    })
+                    .child(item),
+            );
+        }
+        list
     }
 }

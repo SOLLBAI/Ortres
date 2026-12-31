@@ -1,7 +1,7 @@
 //! What the queue and the stash look like.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, Sizable as _};
+use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_client::thread_commands::QueuedAction;
@@ -10,13 +10,16 @@ use ortres_client::thread_workflows::QueuedRun;
 use super::stash::snippet;
 use super::state::plain_words;
 use super::strings as copy;
-use crate::screens::thread::composer::popup::{Edge, PopupKind, anchored, step};
-use crate::screens::thread::composer::state::Composer;
+use crate::screens::settings::archived::relative_label;
+use crate::screens::snooze::iso_from_ms;
+use crate::screens::thread::composer::banner::{drawer, icon};
+use crate::screens::thread::composer::popup::{PopupKind, step};
+use crate::screens::thread::composer::state::{Composer, now_ms};
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, InlineButton, InlineButtonTone};
 
-/// `QUEUE_COLLAPSED_COUNT`
-const COLLAPSED: usize = 3;
+/// `QUEUE_VISIBLE_ROWS`; the last of them says how many more there are.
+const VISIBLE: usize = 3;
 
 impl Composer {
     pub fn draw_queue(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -25,30 +28,44 @@ impl Composer {
         if runs.is_empty() {
             return Empty.into_any_element();
         }
-        let theme = Theme::installed(cx);
-        let (sizes, text) = (theme.sizes, theme.typography.text_2xs);
-        let shown = if self.queue.show_all {
-            runs.len()
+        let theme = Theme::installed(cx).clone();
+        let sizes = theme.sizes;
+        let has_more = runs.len() > VISIBLE;
+        let shown = if has_more && !self.queue.show_all {
+            VISIBLE - 1
         } else {
-            runs.len().min(COLLAPSED)
+            runs.len()
         };
         let rows: Vec<AnyElement> = runs[..shown]
             .iter()
             .enumerate()
             .map(|(index, run)| self.queued(index, runs.len(), run, cx))
             .collect();
-        let more = (runs.len() > COLLAPSED).then(|| {
-            let label = if self.queue.show_all {
+        let more = has_more.then(|| {
+            let is_open = self.queue.show_all;
+            let label = if is_open {
                 copy::SHOW_LESS.to_owned()
             } else {
                 format!("Show all {} queued", runs.len())
             };
-            InlineButton::new("queue-show-all", label)
+            let button = InlineButton::new("queue-show-all", label)
                 .tone(InlineButtonTone::Muted)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.queue.show_all = !this.queue.show_all;
                     cx.notify();
-                }))
+                }));
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .pr_1()
+                .text_color(theme.colors.muted_foreground)
+                .child(button)
+                .child(
+                    Icon::new(IconName::ChevronDown)
+                        .size(px(14.))
+                        .when(is_open, |icon| icon.rotate(radians(std::f32::consts::PI))),
+                )
         });
         let label = match runs.len() {
             1 => "1 queued message".to_owned(),
@@ -74,7 +91,7 @@ impl Composer {
                     .gap_3()
                     .pb_4()
                     .children(rows)
-                    .children(more.map(|more| div().pr_1().text_size(text).child(more))),
+                    .children(more),
             )
             .into_any_element()
     }
@@ -118,13 +135,19 @@ impl Composer {
                     this.send_queued(&run_id, window, cx);
                 }))
         });
-        let actions = div().flex().items_center().gap_1().children(send);
+        let actions = div()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .pr_1()
+            .text_xs()
+            .text_color(colors.muted_foreground)
+            .children(send);
         let actions = if is_editing {
             actions
                 .child(
                     div()
                         .px_1()
-                        .text_size(small)
                         .text_color(colors.foreground)
                         .child(copy::EDITING),
                 )
@@ -183,16 +206,17 @@ impl Composer {
                     .border_1()
                     .border_dashed()
                     .border_color(if is_editing {
-                        colors.ring
+                        colors.primary.opacity(0.6)
                     } else {
-                        colors.border
+                        colors.muted_foreground.opacity(0.4)
                     })
-                    .bg(colors.message_surface.opacity(0.6))
-                    .text_color(colors.message_foreground)
+                    .text_color(if is_editing {
+                        colors.foreground
+                    } else {
+                        colors.muted_foreground
+                    })
                     .text_sm()
-                    .when(!words.is_empty(), |bubble| {
-                        bubble.child(div().line_clamp(3).child(words))
-                    })
+                    .when(!words.is_empty(), |bubble| bubble.child(words))
                     .children(names.into_iter().map(|name| {
                         div()
                             .flex()
@@ -200,7 +224,7 @@ impl Composer {
                             .gap_1()
                             .text_size(small)
                             .text_color(colors.secondary_label)
-                            .child(Icon::new(IconName::Paperclip).xsmall())
+                            .child(Icon::new(IconName::Paperclip).size(px(12.)))
                             .child(div().min_w_0().truncate().child(name))
                     })),
             )
@@ -208,42 +232,59 @@ impl Composer {
             .into_any_element()
     }
 
-    /// The bookmark beside the send button, with the prompts that are set aside.
-    pub fn draw_stash(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// `ComposerStashBadge`: how many prompts are set aside, at the right above the box.
+    pub fn stash_badge(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let count = self.queue.stash.len();
-        let popup = self
-            .popup_is(&PopupKind::Stash)
-            .then(|| self.stash_list(cx));
-        if count == 0 && popup.is_none() {
+        if count == 0 {
             return None;
         }
-        let button = Button::new("composer-stash")
-            .label(count.to_string())
-            .icon(IconName::Bookmark)
+        let colors = Theme::installed(cx).colors;
+        let badge = drawer("composer-stash", cx)
+            .role(Role::Button)
             .aria_label(format!("Stashed prompts: {count}. Open stash."))
-            .tooltip(copy::STASH)
-            .size(ButtonSize::Sm)
-            .variant(ButtonVariant::Ghost)
-            .on_click(cx.listener(|this, _, window, cx| {
+            .tab_index(0)
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_1()
+            .text_color(colors.muted_foreground)
+            .cursor_pointer()
+            .hover(|badge| badge.text_color(colors.foreground))
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.toggle_popup(PopupKind::Stash, None, window, cx);
-            }));
-        Some(anchored(button, Edge::Right, popup).into_any_element())
+            }))
+            .child(icon(Some(IconName::Bookmark), cx))
+            .child(div().line_height(px(24.)).child(copy::STASH))
+            .child(self.stash_count(cx).pr_2());
+        Some(badge.into_any_element())
     }
 
-    fn stash_list(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    /// `ComposerBanner.Count`
+    fn stash_count(&self, cx: &App) -> Div {
+        div()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(Theme::installed(cx).colors.muted_foreground)
+            .child(self.queue.stash.len().to_string())
+    }
+
+    /// `ComposerStashMenu`: the prompts that are set aside, in place of the banners.
+    pub fn draw_stash(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.popup_is(&PopupKind::Stash) {
+            return None;
+        }
         let theme = Theme::installed(cx);
-        let (colors, sizes, small) = (theme.colors, theme.sizes, theme.typography.text_2xs);
+        let (colors, sizes) = (theme.colors, theme.sizes);
         let highlighted = self.popup.as_ref().map_or(0, |popup| popup.highlighted);
         let count = self.queue.stash.len();
+        let now = now_ms();
+        let row = || div().w_full().min_h(px(24.)).flex().items_center().gap_1();
         let rows = self.queue.stash.iter().enumerate().map(|(index, entry)| {
-            div()
+            let files = entry.attachments.len();
+            let when = relative_label(&iso_from_ms(entry.at), now.unsigned_abs());
+            row()
                 .id(("stashed", entry.id as usize))
                 .role(Role::ListItem)
                 .flex_none()
-                .flex()
-                .items_center()
-                .gap_2()
-                .pl_2()
                 .rounded(sizes.radius_sm)
                 .when(index == highlighted, |row| row.bg(colors.accent))
                 .hover(|row| row.bg(colors.accent))
@@ -251,35 +292,63 @@ impl Composer {
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.restore_stashed(index, window, cx);
                 }))
+                .child(icon(Some(IconName::FileText), cx))
                 .child(
-                    Icon::new(IconName::FileText)
-                        .small()
-                        .text_color(colors.icon_muted),
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(colors.foreground.opacity(0.8))
+                        .child(snippet(entry)),
                 )
-                .child(div().flex_1().min_w_0().truncate().child(snippet(entry)))
                 .child(
-                    IconButton::new(format!("stash-delete-{}", entry.id), IconName::X)
-                        .label(copy::DELETE_STASHED)
-                        .tooltip(copy::DELETE_STASHED)
-                        .size(ButtonSize::IconXs)
-                        .variant(ButtonVariant::GhostMuted)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.delete_stashed(index, window, cx);
-                        })),
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_color(colors.muted_foreground)
+                        .when(files > 0, |row| {
+                            row.child(Icon::new(IconName::File).size(px(12.)))
+                                .child(files.to_string())
+                        })
+                        .children(when)
+                        .child(
+                            IconButton::new(format!("stash-delete-{}", entry.id), IconName::X)
+                                .label(copy::DELETE_STASHED)
+                                .size(ButtonSize::IconXs)
+                                .variant(ButtonVariant::Ghost)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.delete_stashed(index, window, cx);
+                                })),
+                        ),
                 )
         });
         let rows: Vec<_> = rows.collect();
         let is_empty = rows.is_empty();
-        self.popup_surface("stash", cx)
+        let modifier = if cfg!(target_os = "macos") {
+            "⌘S"
+        } else {
+            "Ctrl+S"
+        };
+        let header = row()
+            .id("stash-close")
+            .role(Role::Button)
+            .aria_label(copy::CLOSE_STASH)
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.close_popup(window, cx);
+            }))
+            .text_color(colors.muted_foreground)
+            .child(icon(Some(IconName::Bookmark), cx))
+            .child(div().flex_1().min_w_0().child(copy::STASH))
+            .child(self.stash_count(cx))
+            .child(Icon::new(IconName::ChevronDown).size(px(14.)).mx(px(5.)));
+        let list = self
+            .popup_frame(drawer("stash", cx), cx)
             .role(Role::List)
             .aria_label("Stashed prompts")
-            .w(px(360.))
-            .max_h(px(280.))
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .text_sm()
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                 cx.stop_propagation();
                 match event.keystroke.key.as_str() {
@@ -288,8 +357,8 @@ impl Composer {
                     "backspace" if event.keystroke.modifiers.secondary(cx) => {
                         this.delete_stashed(highlighted, window, cx);
                     }
-                    _ => {
-                        if let Some(next) = step(event, highlighted, count)
+                    key => {
+                        if let Some(next) = step(key, highlighted, count)
                             && let Some(popup) = &mut this.popup
                         {
                             popup.highlighted = next;
@@ -298,28 +367,23 @@ impl Composer {
                     }
                 }
             }))
+            .child(header)
             .child(
                 div()
-                    .flex_none()
-                    .px_2()
-                    .py_1()
-                    .text_size(small)
-                    .text_color(colors.muted_foreground)
-                    .child(copy::STASH),
-            )
-            .when(is_empty, |list| {
-                let words = div().px_2().py_1().text_color(colors.muted_foreground);
-                let modifier = if cfg!(target_os = "macos") {
-                    "⌘S"
-                } else {
-                    "Ctrl+S"
-                };
-                list.child(words.child(format!(
-                    "{} Press {modifier} with a prompt in the composer to stash it.",
-                    copy::STASH_EMPTY
-                )))
-            })
-            .children(rows)
-            .into_any_element()
+                    .id("stash-rows")
+                    .max_h(px(280.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .when(is_empty, |list| {
+                        let words = div().flex_1().min_w_0().text_color(colors.muted_foreground);
+                        list.child(row().child(icon(None, cx)).child(words.child(format!(
+                            "{} Press {modifier} with a prompt in the composer to stash it.",
+                            copy::STASH_EMPTY
+                        ))))
+                    })
+                    .children(rows),
+            );
+        Some(list.into_any_element())
     }
 }

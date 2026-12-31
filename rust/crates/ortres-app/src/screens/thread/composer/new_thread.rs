@@ -1,29 +1,27 @@
-//! What stands above the box of a new thread: the question and the project it is about, from
-//! `DraftHeroHeadline.tsx`.
+//! What stands above the box of a new thread: the wordmark and the project the thread is about,
+//! from `DraftHeroHeadline.tsx` and `DraftHeroProjectHeading.tsx`.
 
 use gpui_kit::*;
 
 use super::popup::{Choice, Edge, PopupKind, anchored};
 use super::state::Composer;
 use super::strings as copy;
+use super::wordmark::wordmark;
 use crate::theme::Theme;
-use crate::ui::{Button, ButtonSize, ButtonVariant};
+use crate::ui::{Button, ButtonSize, InlineButton, InlineButtonTone};
 
 impl Composer {
     pub(super) fn draw_hero(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let has_projects = !self.projects().is_empty();
         let is_loaded = (self.shell.as_ref()).is_some_and(|shell| shell.snapshot.is_some());
-        let theme = Theme::installed(cx);
-        let color = theme.colors.foreground;
+        let color = Theme::installed(cx).colors.foreground;
         let row = div()
             .w_full()
             .flex()
             .flex_wrap()
             .items_center()
             .justify_center()
-            .gap_2()
             .pb_6()
-            .text_2xl()
             .text_color(color);
         if !has_projects {
             // Before the list has come, nothing is known to be missing.
@@ -32,7 +30,7 @@ impl Composer {
             } else {
                 copy::HERO_PLAIN
             };
-            let row = row.child(words);
+            let row = row.gap_3().text_3xl().child(words);
             if !is_loaded {
                 return row.into_any_element();
             }
@@ -45,15 +43,16 @@ impl Composer {
         let name = self
             .project
             .as_ref()
-            .and_then(|project| project.str("title"));
-        let name = name.unwrap_or(copy::CHOOSE_PROJECT).to_owned();
+            .and_then(|project| project.str("title").map(str::to_owned));
+        let has_project = name.is_some();
+        let name = name.unwrap_or_else(|| copy::CHOOSE_PROJECT.to_owned());
         let popup = self.popup_is(&PopupKind::Projects).then(|| {
             let chosen = self.project.as_ref().map(|project| project.id().to_owned());
             let rows = self.projects().iter().map(|project| {
                 let choice = Choice::new(project.str("title").unwrap_or_default().to_owned())
                     .checked(chosen.as_deref() == Some(project.id()));
                 match project.str("workspaceRoot") {
-                    Some(root) => choice.description(root.to_owned()),
+                    Some(root) => choice.tip(root.to_owned()),
                     None => choice,
                 }
             });
@@ -64,16 +63,31 @@ impl Composer {
                 cx,
             )
         });
-        let picker = Button::new("new-thread-project")
-            .label(name)
-            .aria_label(copy::CHOOSE_PROJECT)
-            .variant(ButtonVariant::Outline)
+        let picker = InlineButton::new("new-thread-project", name)
+            .tone(InlineButtonTone::Picker)
             .on_click(cx.listener(|this, _, window, cx| {
                 this.toggle_popup(PopupKind::Projects, None, window, cx);
             }));
-        row.child(copy::HERO)
-            .child(anchored(picker, Edge::Left, popup))
-            .child("?")
+        let picker = anchored(picker, Edge::Left, popup);
+        if !has_project {
+            let row = row.gap_2().text_3xl().child(picker);
+            return row.child(copy::TO_START).into_any_element();
+        }
+        row.flex_col()
+            .child(wordmark(cx))
+            .child(
+                div()
+                    .mt_2()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap_1()
+                    .text_sm()
+                    .text_color(color.opacity(0.7))
+                    .child(copy::HERO)
+                    .child(picker)
+                    .child("?"),
+            )
             .into_any_element()
     }
 

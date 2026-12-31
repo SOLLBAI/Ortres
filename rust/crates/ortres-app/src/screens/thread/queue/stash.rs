@@ -7,7 +7,7 @@ use serde_json::Value;
 use super::state::plain_words;
 use super::strings as copy;
 use crate::screens::thread::composer::draft::DraftAttachment;
-use crate::screens::thread::composer::state::{BoxId, Composer};
+use crate::screens::thread::composer::state::{BoxId, Composer, now_ms};
 
 const SNIPPET_MAX_CHARS: usize = 90;
 
@@ -17,6 +17,8 @@ pub struct Stashed {
     pub attachments: Vec<DraftAttachment>,
     contexts: Vec<Value>,
     fresh_session: bool,
+    /// Milliseconds since 1970.
+    pub at: i64,
 }
 
 /// `stashEntrySnippet`
@@ -73,6 +75,7 @@ impl Composer {
             attachments,
             contexts,
             fresh_session,
+            at: now_ms(),
         };
         self.queue.stash.insert(0, entry);
         self.edited(&BoxId::Thread, window, cx);

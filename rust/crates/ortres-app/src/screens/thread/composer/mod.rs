@@ -1,6 +1,8 @@
 //! Screen C2 (Chat: the message box). Issue #4152.
 
+pub mod banner;
 mod chips;
+pub mod control;
 pub mod draft;
 pub mod history;
 pub mod menu;
@@ -17,6 +19,7 @@ pub mod submit;
 mod tests;
 pub mod thread_info;
 mod view;
+mod wordmark;
 
 use gpui_kit::{AnyElement, AnyView, App, Context, Entity, Window};
 

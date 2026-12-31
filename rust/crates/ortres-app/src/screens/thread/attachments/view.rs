@@ -1,7 +1,7 @@
 //! The attachments above the text, and the large view of one image.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, Sizable as _};
+use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -18,44 +18,47 @@ const TILE: Pixels = px(64.);
 impl Composer {
     pub fn draw_attachments(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let draft = self.active_draft().filter(|draft| !draft.has_no_files())?;
-        let theme = Theme::installed(cx);
-        let (colors, sizes, small) = (theme.colors, theme.sizes, theme.typography.text_2xs);
-        let mut tiles: Vec<AnyElement> = Vec::new();
-        for held in &draft.attachments {
-            tiles.push(match &held.preview {
-                Some(_) => self.image_tile(held, cx),
-                None => self.file_tile(held, cx),
-            });
-        }
+        let colors = Theme::installed(cx).colors;
+        let (images, files): (Vec<_>, Vec<_>) =
+            (draft.attachments.iter()).partition(|held| held.preview.is_some());
+        let images: Vec<AnyElement> = images
+            .into_iter()
+            .map(|held| self.image_tile(held, cx))
+            .collect();
+        let mut rows: Vec<AnyElement> = files
+            .into_iter()
+            .map(|held| self.file_row(held, cx))
+            .collect();
         for (id, name) in &draft.preparing {
-            tiles.push(
+            rows.push(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .h(px(32.))
-                    .px_2()
-                    .rounded(sizes.radius_md)
-                    .border_1()
-                    .border_color(colors.border)
-                    .text_size(small)
-                    .text_color(colors.secondary_label)
-                    .child(Spinner::new(format!("preparing-{id}")).size(SpinnerSize::Xs))
-                    .child(format!("{} {name}", copy::PREPARING))
+                    .py_1()
+                    .text_sm()
+                    .child(Spinner::new(format!("preparing-{id}")).size(SpinnerSize::Sm))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(colors.muted_foreground)
+                            .child(format!("{} {name}", copy::PREPARING)),
+                    )
                     .into_any_element(),
             );
         }
         let strip = div()
             .id("composer-attachments")
             .role(Role::List)
-            .flex()
-            .flex_wrap()
-            .items_end()
-            .gap_2()
-            .pb_3()
             .max_h(px(180.))
             .overflow_y_scroll()
-            .children(tiles);
+            .when(!images.is_empty(), |strip| {
+                strip.child(div().mb_3().flex().flex_wrap().gap_2().children(images))
+            })
+            .when(!rows.is_empty(), |strip| {
+                strip.child(div().mb_3().flex().flex_col().gap_1().children(rows))
+            });
         Some(strip.into_any_element())
     }
 
@@ -64,7 +67,7 @@ impl Composer {
         IconButton::new(format!("remove-attachment-{id}"), IconName::X)
             .label(format!("Remove {}", held.name))
             .size(ButtonSize::IconXs)
-            .variant(ButtonVariant::Secondary)
+            .variant(ButtonVariant::MediaClose)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.remove_attachment(id, window, cx);
             }))
@@ -89,7 +92,8 @@ impl Composer {
                     .overflow_hidden()
                     .rounded(sizes.radius_lg)
                     .border_1()
-                    .border_color(colors.border)
+                    .border_color(colors.border.opacity(0.8))
+                    .bg(colors.background)
                     .cursor_pointer()
                     .focus_visible(|tile| tile.border_color(colors.ring))
                     .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
@@ -107,46 +111,42 @@ impl Composer {
                             })
                     })),
             )
-            .child(div().absolute().top(px(2.)).right(px(2.)).child(remove))
+            .child(div().absolute().top_1().right_1().child(remove))
             .into_any_element()
     }
 
-    fn file_tile(&self, held: &DraftAttachment, cx: &mut Context<Self>) -> AnyElement {
-        let theme = Theme::installed(cx);
-        let (colors, sizes, small) = (theme.colors, theme.sizes, theme.typography.text_2xs);
+    fn file_row(&self, held: &DraftAttachment, cx: &mut Context<Self>) -> AnyElement {
+        let colors = Theme::installed(cx).colors;
         let icon = if held.is_image {
             IconName::Image
         } else {
             IconName::FileText
         };
-        let remove = self
-            .remove_button(held, cx)
-            .variant(ButtonVariant::GhostMuted);
+        let remove = self.remove_button(held, cx).variant(ButtonVariant::Ghost);
         div()
             .id(("attachment", held.id as usize))
             .role(Role::ListItem)
             .aria_label(held.name.clone())
+            .w_full()
             .flex()
             .items_center()
             .gap_2()
-            .h(px(32.))
-            .max_w(px(260.))
-            .pl_2()
-            .pr_1()
-            .rounded(sizes.radius_md)
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.secondary)
-            .text_size(small)
-            .child(Icon::new(icon).small().text_color(colors.icon_muted))
-            .child(div().flex_1().min_w_0().truncate().child(held.name.clone()))
+            .py_1()
+            .text_sm()
+            .child(
+                Icon::new(icon)
+                    .size(px(16.))
+                    .text_color(colors.muted_foreground),
+            )
+            .child(div().min_w_0().truncate().child(held.name.clone()))
             .child(
                 div()
                     .flex_none()
+                    .text_xs()
                     .text_color(colors.secondary_label)
                     .child(format_attachment_size(held.size())),
             )
-            .child(remove)
+            .child(div().ml_auto().child(remove))
             .into_any_element()
     }
 
