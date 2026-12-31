@@ -91,18 +91,42 @@ fn lookup<'a>(environment: &'a HostEnvironment, name: &str) -> Option<&'a str> {
         .map(|(_, value)| value.as_str())
 }
 
-/// The usage host id: a trimmed `ORTRES_HOST_ID`, else the trimmed `<baseDir>/usage-host-id`
-/// Node wrote at startup. `None` when Node would fall back to the hostname.
-pub fn host_id(environment: &HostEnvironment, base_dir: &Path) -> Option<String> {
+/// The usage host id: a trimmed `ORTRES_HOST_ID`, else the trimmed `<baseDir>/usage-host-id`,
+/// which the first usage request makes from `hostname`, so that a computer renamed later stays the
+/// same one. The hostname itself when the file can be neither read nor written.
+pub fn host_id(environment: &HostEnvironment, base_dir: &Path, hostname: &str) -> String {
     if let Some(explicit) = lookup(environment, "ORTRES_HOST_ID").map(js_trim)
         && !explicit.is_empty()
     {
-        return Some(explicit.to_string());
+        return explicit.to_string();
     }
-    let raw = std::fs::read(base_dir.join("usage-host-id")).ok()?;
-    let text = String::from_utf8(raw).ok()?;
-    let trimmed = js_trim(&text);
-    (!trimmed.is_empty()).then(|| trimmed.to_string())
+    let path = base_dir.join("usage-host-id");
+    let raw = match std::fs::read(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            write_host_id(base_dir, &path, hostname).and_then(|()| std::fs::read(&path))
+        }
+        raw => raw,
+    };
+    let text = raw
+        .map(|raw| String::from_utf8_lossy(&raw).into_owned())
+        .unwrap_or_default();
+    match js_trim(&text) {
+        "" => hostname.to_string(),
+        id => id.to_string(),
+    }
+}
+
+/// Publishes the complete file without replacing the one another server wrote meanwhile.
+fn write_host_id(base_dir: &Path, path: &Path, hostname: &str) -> std::io::Result<()> {
+    std::fs::create_dir_all(base_dir)?;
+    let draft = base_dir.join(format!("usage-host-id.{}", uuid::Uuid::new_v4()));
+    let linked = std::fs::write(&draft, format!("{hostname}\n"))
+        .and_then(|()| std::fs::hard_link(&draft, path));
+    let _ = std::fs::remove_file(&draft);
+    match linked {
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        linked => linked,
+    }
 }
 
 /// A canonical array index, which `Object.entries` lists before every other key.
@@ -846,7 +870,11 @@ fn prepare(sources: &SummarySources) -> Option<Prepared> {
         return None;
     }
     Some(Prepared {
-        host_id: host_id(&environment, state_dir.parent()?)?,
+        host_id: host_id(
+            &environment,
+            state_dir.parent()?,
+            &ortres_shared::host_process::hostname(),
+        ),
         desktop_host_scope: lookup(&environment, "ORTRES_DESKTOP_HOST_SCOPE").map(str::to_string),
         settings,
         instances,
@@ -1307,13 +1335,23 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_host_id_as_node_does() {
+    fn makes_the_host_id_once_and_keeps_it() {
         let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("new");
+        let file = base.join("usage-host-id");
         let none: HostEnvironment = Vec::new();
-        assert_eq!(host_id(&none, dir.path()), None);
-        std::fs::write(dir.path().join("usage-host-id"), "  box\n").unwrap();
-        assert_eq!(host_id(&none, dir.path()).as_deref(), Some("box"));
+        assert_eq!(host_id(&none, &base, "first"), "first");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "first\n");
+        assert_eq!(std::fs::read_dir(&base).unwrap().count(), 1);
+        assert_eq!(host_id(&none, &base, "renamed"), "first");
+        write_host_id(&base, &file, "other").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "first\n");
+
+        std::fs::write(&file, "  box\n").unwrap();
+        assert_eq!(host_id(&none, &base, "renamed"), "box");
+        std::fs::write(&file, " \n").unwrap();
+        assert_eq!(host_id(&none, &base, "renamed"), "renamed");
         let explicit: HostEnvironment = vec![("ORTRES_HOST_ID".into(), " id ".into())];
-        assert_eq!(host_id(&explicit, dir.path()).as_deref(), Some("id"));
+        assert_eq!(host_id(&explicit, &base, "renamed"), "id");
     }
 }
