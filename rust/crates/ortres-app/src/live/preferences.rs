@@ -37,6 +37,22 @@ pub(super) fn default_path(env: impl Fn(&str) -> Option<String>) -> Option<PathB
     Some(Path::new(&base).join(FOLDER).join(FILE))
 }
 
+/// The choices made in the Electron app of `user_home`, for a first start of this one. That file
+/// is only read.
+pub(super) fn of_electron_app(user_home: &Path) -> Option<Map<String, Value>> {
+    let text = [".ortres", ".t3"].iter().find_map(|home| {
+        std::fs::read_to_string(user_home.join(home).join("userdata").join(FILE)).ok()
+    })?;
+    let mut values = serde_json::from_str::<Map<String, Value>>(&text).ok()?;
+    // The browser storage of that app holds light or dark, but the OLED tile always chose dark.
+    if values.get("darkStyle").is_some_and(|style| style == "oled") {
+        values
+            .entry("ortres:theme-appearance-mode")
+            .or_insert_with(|| "dark".into());
+    }
+    Some(values)
+}
+
 /// The preferences held now. Keys this version does not know are kept.
 #[derive(Debug, Default)]
 pub struct Preferences {
@@ -62,6 +78,14 @@ impl Preferences {
             values: Value::Object(values),
         };
         (preferences, None)
+    }
+
+    /// Takes `values` when nothing was ever chosen here. The first change saves them.
+    pub(super) fn begin_with(&mut self, values: Map<String, Value>) {
+        let own_file = self.path.as_ref().is_some_and(|path| path.exists());
+        if self.path.is_some() && !own_file {
+            self.values = Value::Object(values);
+        }
     }
 
     /// Every stored value; a key that was never changed is missing.
