@@ -39,48 +39,85 @@ fn recorded_fixture_has_maintenance_sections_and_report() {
     assert!(model.enable_provider_update_checks);
     assert_eq!(model.browser_artifacts_after_days, Some(30));
     assert_eq!(model.logs_after_days, Some(14));
+    assert!(model.rules.on_delete);
     let report = model.report.as_ref().unwrap();
     assert_eq!(report.bytes_freed, 1_048_576);
-    assert_eq!(report.counts.removed, 2);
-    assert_eq!(model.cleanup_summary(), "2 removed, 1 kept");
-    assert_eq!(model.database.as_ref().unwrap().restart_minutes, 1);
+    assert_eq!(report.counts_label(), "2 removed, 1 kept");
+    assert_eq!(report.entries[0].name(), "example-old");
     assert_eq!(
-        model.uninstall_plan.as_ref().unwrap().confirmation_phrase,
-        "uninstall ortres"
+        model.delete_now_description(0),
+        "Last run just now. 1.00 MB recovered."
+    );
+    assert_eq!(model.database.as_ref().unwrap().restart_minutes, 1);
+}
+
+#[test]
+fn defaults_are_those_of_the_contract() {
+    let model = StorageModel::default();
+    assert!(!model.enable_agent_history_import);
+    assert!(model.enable_provider_update_checks);
+    assert!(!model.continue_threads_after_server_update);
+    assert!(model.keep_awake_while_agents_work);
+    assert_eq!(model.worktrees_directory, "");
+    assert_eq!(model.rules.keep_when, "uncommitted-changes");
+    assert_eq!(model.browser_artifacts_after_days, None);
+    assert_eq!(model.logs_after_days, None);
+    assert_eq!(
+        model.delete_now_description(0),
+        copy::DELETE_NOW_DESCRIPTION
     );
 }
 
 #[test]
-fn settings_toggles_send_the_expected_patch() {
+fn settings_send_the_patch_that_the_web_sends() {
     let mut model = StorageModel::recorded();
     let (sent, on_mutation) = sink();
-    model.mutate(
-        json!({ "type": "setAgentHistoryImport", "value": true }),
-        &on_mutation,
-    );
-    model.mutate(
-        json!({ "type": "setProviderUpdateChecks", "value": false }),
-        &on_mutation,
-    );
-    model.mutate(
-        json!({ "type": "setContinueThreadsAfterServerUpdate", "value": true }),
-        &on_mutation,
-    );
+    let patches = [
+        json!({ "enableAgentHistoryImport": true }),
+        json!({ "worktreesDirectory": "/srv/worktrees" }),
+        json!({ "storageCleanup": { "worktreeOnMerge": true } }),
+        json!({ "storageCleanup": { "worktreeKeepWhen": "tracked-changes" } }),
+        json!({ "backgroundActivity": { "schemaVersion": 1, "profile": "performance", "overrides": {} } }),
+    ];
+    for patch in &patches {
+        model.update(patch.clone(), &on_mutation);
+    }
     assert!(model.enable_agent_history_import);
-    assert!(!model.enable_provider_update_checks);
-    assert!(model.continue_threads_after_server_update);
+    assert_eq!(model.worktrees_directory, "/srv/worktrees");
+    assert!(model.rules.on_merge);
+    assert_eq!(model.background_profile, "performance");
+    assert_eq!(
+        model.keep_when_description(),
+        copy::TRACKED_CHANGES_DESCRIPTION
+    );
     let sent = sent.lock().unwrap();
+    for (message, patch) in sent.iter().zip(patches) {
+        assert_eq!(
+            message,
+            &json!({ "type": "updateSettings", "patch": patch })
+        );
+    }
+    assert_eq!(sent.len(), 5);
+}
+
+#[test]
+fn an_age_is_saved_within_its_bounds_and_only_when_it_changes() {
+    let mut model = StorageModel::recorded();
+    let (sent, on_mutation) = sink();
+    model.commit_retention("logsAfterDays", "14", &on_mutation);
+    model.commit_retention("logsAfterDays", "soon", &on_mutation);
+    assert!(sent.lock().unwrap().is_empty());
+    model.commit_retention("logsAfterDays", "0", &on_mutation);
+    assert_eq!(model.logs_after_days, Some(1));
+    model.commit_retention("worktreeSettledAfterDays", "0", &on_mutation);
+    assert_eq!(model.rules.settled_after_days, Some(0));
+    model.commit_retention("worktreeAfterDays", "9999", &on_mutation);
+    assert_eq!(model.rules.after_days, Some(3650));
+    model.set_retention("worktreeAfterDays", None, &on_mutation);
+    assert_eq!(model.rules.after_days, None);
     assert_eq!(
-        sent[0],
-        json!({ "type": "updateSettings", "patch": { "enableAgentHistoryImport": true } })
-    );
-    assert_eq!(
-        sent[1],
-        json!({ "type": "updateSettings", "patch": { "enableProviderUpdateChecks": false } })
-    );
-    assert_eq!(
-        sent[2],
-        json!({ "type": "updateSettings", "patch": { "continueThreadsAfterServerUpdate": true } })
+        sent.lock().unwrap().last().unwrap(),
+        &json!({ "type": "updateSettings", "patch": { "storageCleanup": { "worktreeAfterDays": null } } })
     );
 }
 
@@ -102,39 +139,26 @@ fn cleanup_runs_and_records_last_run_or_failure() {
         &on_mutation,
     );
     assert_eq!(model.cleanup_state, CleanupState::Idle);
-    assert_eq!(model.cleanup_summary(), "3 removed, 1 kept, 1 failed");
+    assert_eq!(
+        model.report.as_ref().unwrap().counts_label(),
+        "3 removed, 1 kept, 1 failed"
+    );
     model.mutate(json!({ "type": "cleanupFailed" }), &on_mutation);
     assert_eq!(model.cleanup_state, CleanupState::Failed);
 }
 
 #[test]
-fn database_reclaim_requires_confirmation_and_uninstall_requires_phrase() {
+fn database_reclaim_requires_confirmation() {
     let mut model = StorageModel::recorded();
     let (sent, on_mutation) = sink();
     model.mutate(json!({ "type": "openReclaimConfirm" }), &on_mutation);
     assert!(model.reclaim_confirm_open);
+    assert!(sent.lock().unwrap().is_empty());
     model.mutate(json!({ "type": "confirmReclaim" }), &on_mutation);
-    assert!(!model.reclaim_confirm_open);
+    assert!(!model.reclaim_confirm_open && model.reclaim_requested);
     assert_eq!(
         sent.lock().unwrap().last().unwrap(),
         &json!({ "type": "reclaimDatabaseSpace" })
-    );
-
-    model.mutate(json!({ "type": "openUninstall" }), &on_mutation);
-    assert!(model.uninstall_open);
-    model.mutate(json!({ "type": "confirmUninstall" }), &on_mutation);
-    assert!(!model.uninstall_running);
-    assert_eq!(sent.lock().unwrap().len(), 1);
-    model.mutate(
-        json!({ "type": "setConfirmPhrase", "value": "uninstall ortres" }),
-        &on_mutation,
-    );
-    assert!(model.uninstall_confirmed());
-    model.mutate(json!({ "type": "confirmUninstall" }), &on_mutation);
-    assert!(model.uninstall_running);
-    assert_eq!(
-        sent.lock().unwrap().last().unwrap(),
-        &json!({ "type": "uninstallOrtres" })
     );
 }
 
@@ -153,14 +177,26 @@ fn states_and_read_only_block_mutations() {
         assert_eq!(model.state, state);
         let (sent, on_mutation) = sink();
         model.mutate(json!({ "type": "runCleanup" }), &on_mutation);
+        model.update(json!({ "enableAgentHistoryImport": true }), &on_mutation);
         assert!(sent.lock().unwrap().is_empty());
     }
-    let missing = StorageModel::from_fixture(&json!({ "reportMissing": true }));
-    assert_eq!(missing.cleanup_summary(), copy::CLEANUP_NOT_RUN);
-    let failed = StorageModel::from_fixture(&json!({ "reportFailed": true }));
-    assert_eq!(failed.cleanup_summary(), copy::COULD_NOT_LOAD_LAST_RUN);
-    let loading = StorageModel::from_fixture(&json!({ "reportLoading": true }));
-    assert_eq!(loading.cleanup_summary(), copy::LOADING_LAST_RUN);
+    let rules = json!({ "storageCleanup": { "logsAfterDays": 1 } });
+    for (fixture, line) in [
+        (json!({ "settings": rules }), copy::CLEANUP_NOT_RUN),
+        (
+            json!({ "settings": rules, "reportFailed": true }),
+            copy::COULD_NOT_LOAD_LAST_RUN,
+        ),
+        (
+            json!({ "settings": rules, "reportLoading": true }),
+            copy::LOADING_LAST_RUN,
+        ),
+    ] {
+        assert_eq!(
+            StorageModel::from_fixture(&fixture).delete_now_description(0),
+            line
+        );
+    }
 }
 
 #[test]
@@ -168,15 +204,19 @@ fn source_copy_exists_in_the_web_storage_files() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let mut sources = String::new();
     for file in [
-        "apps/web/src/components/settings/StorageSettings.tsx",
-        "apps/web/src/components/settings/DatabaseStorageNotice.tsx",
-        "apps/web/src/components/settings/UninstallSettingsSection.tsx",
-        "apps/web/src/components/settings/SettingsPanels.tsx",
+        "StorageSettings.tsx",
+        "DatabaseStorageNotice.tsx",
+        "SettingsPanels.tsx",
+        "WorktreesSettings.tsx",
+        "AdvancedSettings.tsx",
+        "BackgroundActivitySettings.tsx",
+        "settingsSearch.ts",
     ] {
-        sources.push_str(&std::fs::read_to_string(root.join(file)).unwrap_or_default());
+        let path = root.join("apps/web/src/components/settings").join(file);
+        sources.push_str(&std::fs::read_to_string(path).unwrap_or_default());
     }
     let squash = |text: &str| text.split_whitespace().collect::<String>();
-    let sources = squash(&sources);
+    let sources = squash(&sources).replace("\\\\", "\\");
     for text in [
         copy::AGENT_HISTORY,
         copy::AGENT_HISTORY_IMPORT,
@@ -195,27 +235,81 @@ fn source_copy_exists_in_the_web_storage_files() {
         copy::LOADING_LAST_RUN,
         copy::COULD_NOT_LOAD_LAST_RUN,
         copy::NOTHING_NEEDED_CLEANUP,
-        copy::CLEANUP_FAILED,
         copy::DATABASE,
         copy::RECLAIM_DATABASE_SPACE,
         copy::DATABASE_HOLD_SPACE,
         copy::COPY_COMMAND,
         copy::RESTART_AND_RECLAIM,
         copy::RESTARTING,
-        copy::DANGER,
-        copy::UNINSTALL,
-        copy::UNINSTALL_CONFIRM,
-        copy::SCANNING_FILES,
-        copy::ITEMS_TO_REMOVE,
-        copy::BACKGROUND_SERVICE,
-        copy::CLI_COMMAND,
         copy::CANCEL,
-        copy::UNINSTALL_COMPLETELY,
-        copy::UNINSTALLING,
-        copy::TYPE_TO_CONFIRM,
-        copy::COULD_NOT_PREPARE_UNINSTALL,
-        copy::COULD_NOT_UNINSTALL,
-        copy::SOMETHING_WRONG,
+        copy::RESET_CONTINUE_THREADS,
+        copy::CONTINUE_THREADS_TITLE,
+        copy::BACKGROUND_ACTIVITY,
+        copy::BACKGROUND_ACTIVITY_PROFILE,
+        copy::RESET_BACKGROUND_ACTIVITY,
+        copy::BALANCED,
+        copy::PERFORMANCE,
+        copy::BATTERY_SAVER,
+        copy::ADVANCED,
+        copy::BALANCED_DESCRIPTION,
+        copy::PERFORMANCE_DESCRIPTION,
+        copy::BATTERY_SAVER_DESCRIPTION,
+        copy::CUSTOM_INTERVALS,
+        copy::KEEP_AWAKE,
+        copy::KEEP_AWAKE_DESCRIPTION,
+        copy::RESET_KEEP_AWAKE,
+        copy::ARTIFACTS_AND_LOGS,
+        copy::OLD_ARTIFACTS,
+        copy::OLD_ARTIFACTS_DESCRIPTION,
+        copy::OLD_LOGS,
+        copy::OLD_LOGS_DESCRIPTION,
+        copy::DAYS,
+        copy::OFF,
+        copy::CREATION,
+        copy::WORKTREE_LOCATION,
+        copy::WORKTREE_LOCATION_DESCRIPTION,
+        copy::DEFAULT,
+        copy::RESET_WORKTREE_LOCATION,
+        copy::ON_DELETE,
+        copy::ON_DELETE_DESCRIPTION,
+        copy::ON_MERGE,
+        copy::ON_MERGE_DESCRIPTION,
+        copy::INACTIVE,
+        copy::INACTIVE_DESCRIPTION,
+        copy::SETTLED,
+        copy::SETTLED_DESCRIPTION,
+        copy::UNCHANGED,
+        copy::UNCHANGED_DESCRIPTION,
+        copy::KEEP_WHEN,
+        copy::ANY_LOCAL_FILES,
+        copy::UNCOMMITTED_CHANGES,
+        copy::TRACKED_CHANGES,
+        copy::ANY_LOCAL_FILES_DESCRIPTION,
+        copy::UNCOMMITTED_CHANGES_DESCRIPTION,
+        copy::TRACKED_CHANGES_DESCRIPTION,
+        copy::REMOVED_KEPT,
+        copy::REMOVED_KEPT_FAILED,
+        copy::LAST_RUN_AT,
+        copy::ROTATED_LOGS,
+        copy::BROWSER_ARTIFACTS,
+        copy::WORKTREES,
+        copy::MACHINE,
+        copy::PROJECT,
+        copy::FOLDER,
+        copy::THREAD,
+        copy::AMOUNT_ON,
+        copy::RECLAIM,
+        copy::DISMISS,
+        copy::RECLAIM_OFFLINE,
+        copy::RECLAIM_FAILED,
+        copy::RUN_COMMAND,
+        copy::DIAGNOSTICS,
+        copy::DIAGNOSTICS_DESCRIPTION,
+        copy::VIEW_DIAGNOSTICS,
+        copy::MORE_RESULTS,
+        // The confirmation is written as markup around its values.
+        "stops, rebuilds its database, and starts again.",
+        "Running agents stop when it",
     ] {
         assert!(
             sources.contains(&squash(text)),
@@ -228,6 +322,7 @@ fn source_copy_exists_in_the_web_storage_files() {
 fn renders_storage_light_and_dark(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     for theme in [Theme::light(), Theme::dark()] {
+        cx.update(|cx| crate::theme::apply_to_gpui_kit(&theme, cx));
         let opening =
             cx.update(|cx| open_screen(cx, theme, StorageModel::recorded(), Arc::new(|_| {})));
         cx.run_until_parked();

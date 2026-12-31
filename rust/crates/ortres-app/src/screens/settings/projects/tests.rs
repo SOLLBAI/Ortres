@@ -171,6 +171,7 @@ fn source_copy_exists_in_the_web_project_files() {
         "apps/web/src/components/settings/ProjectsSettings.tsx",
         "apps/web/src/components/settings/ProjectSettingsPanel.logic.ts",
         "apps/web/src/components/settings/ProjectDefaultsSettings.logic.ts",
+        "apps/web/src/components/BranchToolbar.logic.ts",
     ] {
         sources.push_str(&std::fs::read_to_string(root.join(file)).unwrap_or_default());
     }
@@ -178,75 +179,51 @@ fn source_copy_exists_in_the_web_project_files() {
     let sources = squash(&sources);
     for text in [
         copy::PROJECT,
-        copy::CHECKOUTS,
-        copy::REPOSITORIES,
-        copy::ACTIONS,
         copy::NAME,
+        copy::NAME_DESCRIPTION,
+        copy::PROJECT_NAME,
         copy::PROJECT_ICON,
+        copy::RESET_ICON,
         copy::AUTOMATIC,
         copy::CHOOSE_ICON,
-        copy::CHOOSE_FILE,
         copy::PIN,
         copy::PINNED_DESCRIPTION,
+        copy::PIN_PROJECT,
         copy::ARCHIVE,
-        copy::REMOVE,
-        copy::REMOVE_CHECKOUT,
-        copy::ENVIRONMENT,
-        copy::SHOW_ALL_ENVIRONMENTS,
-        copy::CHOOSE_PROJECT,
-        copy::PROJECT_UNAVAILABLE,
-        copy::ADD_PROJECT,
-        copy::CHECKOUT_UNAVAILABLE,
-        copy::TITLE_EMPTY,
-        copy::RENAME_FAILED,
-        copy::ICON_FAILED,
-        copy::REMOVE_FAILED,
-        copy::SHARED_PERMISSION,
-        copy::CONNECTION_CANNOT_CHANGE,
+        copy::UNARCHIVE,
+        copy::ARCHIVE_DESCRIPTION,
+        copy::ARCHIVED_DESCRIPTION,
+        copy::NEW_THREADS,
         copy::MODEL,
         copy::MODEL_DESCRIPTION,
         copy::WORKSPACE,
         copy::WORKSPACE_DESCRIPTION,
-        copy::FALLBACK_MODEL,
-        copy::FALLBACK_DESCRIPTION,
-        copy::DEFAULT_ENVIRONMENT,
-        copy::DEFAULT_PERMISSIONS,
-        copy::PERMISSIONS_DESCRIPTION,
-        copy::AUTO_PULL,
+        copy::DEFAULT_WORKSPACE,
+        copy::CURRENT_CHECKOUT,
+        copy::NEW_WORKTREE,
+        copy::ACTIONS,
+        copy::ACTIONS_DESCRIPTION,
+        copy::REPOSITORIES,
         copy::ADD_FOLDER,
         copy::TRACK_DESCRIPTION,
         copy::FOLDER_PATH,
         copy::FOLDER_PLACEHOLDER,
-        copy::LOADING_FOLDERS,
-        copy::ADD_FOLDER_FAILED,
-        copy::REMOVE_FOLDER_FAILED,
-        copy::IN_WORKSPACE_FILE,
-        copy::IMPORT_SCRIPTS,
-        copy::IMPORT_FROM_T3_JSON,
-        copy::IMPORT_DESCRIPTION,
-        copy::ADD_ACTION,
-        copy::ACTIONS_DIFFERENT,
-        copy::T3_JSON_INVALID,
-        copy::CHOOSE_PROJECT_ICON,
-        copy::CHOOSE_ICON_DESCRIPTION,
-        copy::ICON_TYPE,
-        copy::ICONS,
-        copy::EMOJI,
-        copy::MONOGRAM,
-        copy::COLOR,
-        copy::SEARCH_LUCIDE,
-        copy::NO_ICONS,
-        copy::LETTERS,
-        copy::LETTERS_DESCRIPTION,
-        copy::PASTE_EMOJI,
-        copy::CUSTOM_EMOJI,
-        copy::EMOJI_PLACEHOLDER,
-        copy::CANCEL,
-        copy::SAVE_ICON,
+        copy::NO_FOLDERS,
         copy::GIT_REPOSITORY,
         copy::FOLDER,
         copy::MISSING,
+        copy::REMOVE,
+        copy::REMOVE_FROM_PROJECT,
+        copy::CHECKOUTS,
+        copy::CHOOSE_PROJECT_ICON,
+        copy::CUSTOM_EMOJI,
+        copy::EMOJI_PLACEHOLDER,
+        copy::SAVE_ICON,
+        copy::CANCEL,
         copy::NO_PROJECT,
+        copy::PROJECT_UNAVAILABLE,
+        copy::ADD_PROJECT,
+        copy::SHARED_PERMISSION,
     ] {
         assert!(
             sources.contains(&squash(text)),
@@ -255,10 +232,30 @@ fn source_copy_exists_in_the_web_project_files() {
     }
 }
 
+#[test]
+fn the_workspace_is_picked_and_a_changed_icon_goes_back_to_automatic() {
+    let mut model = ProjectsModel::recorded();
+    let (sent, on_mutation) = sink();
+    model.mutate(
+        json!({ "type": "setWorkspace", "workspace": "local" }),
+        &on_mutation,
+    );
+    assert_eq!(model.members[0].workspace, "local");
+    model.mutate(
+        json!({ "type": "setIcon", "icon": { "kind": "emoji", "name": "🚀" } }),
+        &on_mutation,
+    );
+    assert_eq!(view::icon_words(&model.members[0]), "🚀");
+    model.mutate(json!({ "type": "resetIcon" }), &on_mutation);
+    assert_eq!(view::icon_words(&model.members[0]), copy::AUTOMATIC);
+    assert_eq!(sent.lock().unwrap().len(), 3);
+}
+
 #[gpui_kit::test]
 fn renders_projects_light_and_dark(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     for theme in [Theme::light(), Theme::dark()] {
+        cx.update(|cx| crate::theme::apply_to_gpui_kit(&theme, cx));
         let model = ProjectsModel::recorded();
         let opening = cx.update(|cx| open_screen(cx, theme, model, Arc::new(|_| {})));
         cx.run_until_parked();

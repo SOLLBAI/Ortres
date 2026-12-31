@@ -4,6 +4,9 @@
 //! `crate::ui` controls land, matching the F8 General screen.
 
 pub mod strings;
+mod view;
+
+pub use view::KeybindingsScreen;
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -39,16 +42,6 @@ pub enum KeybindingSource {
     Default,
     Custom,
     Project,
-}
-
-impl KeybindingSource {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Default => "Default",
-            Self::Custom => copy::CUSTOM,
-            Self::Project => copy::PROJECT,
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -343,13 +336,69 @@ pub fn keybinding_conflict_labels(
     labels.into_iter().collect()
 }
 
+/// `commandLabel` for commands without a name of their own in the web app.
 pub fn command_label(command: &str) -> String {
-    match command {
-        "sidebar.toggle" => copy::SIDEBAR_TOGGLE.to_owned(),
-        "terminal.toggle" => copy::TERMINAL_TOGGLE.to_owned(),
-        "terminal.close" => copy::TERMINAL_CLOSE.to_owned(),
-        other => other.to_owned(),
+    if let Some(name) = command
+        .strip_prefix("script.")
+        .and_then(|rest| rest.strip_suffix(".run"))
+    {
+        return copy::RUN_SCRIPT.replace("{name}", &title_case(name));
     }
+    command
+        .split('.')
+        .map(title_case)
+        .collect::<Vec<_>>()
+        .join(": ")
+}
+
+fn title_case(segment: &str) -> String {
+    let mut words = String::new();
+    let mut previous: Option<char> = None;
+    for ch in segment.chars() {
+        if matches!(ch, '-' | '_' | ' ') {
+            previous = Some(' ');
+            continue;
+        }
+        let starts = previous.is_none_or(|before| {
+            before == ' '
+                || ((before.is_ascii_lowercase() || before.is_ascii_digit())
+                    && ch.is_ascii_uppercase())
+        });
+        if starts {
+            if !words.is_empty() {
+                words.push(' ');
+            }
+            words.extend(ch.to_uppercase());
+        } else {
+            words.push(ch);
+        }
+        previous = Some(ch);
+    }
+    words
+}
+
+/// What a key press records, spelled as `keybindings.json` spells it. A bare Escape records
+/// nothing: it leaves the editor.
+pub fn recorded_input(
+    control: bool,
+    alt: bool,
+    shift: bool,
+    platform: bool,
+    key: &str,
+    mac: bool,
+) -> Option<String> {
+    if key == "escape" && !(control || alt || shift || platform) {
+        return None;
+    }
+    let shortcut = Shortcut {
+        mod_key: if mac { platform } else { control },
+        meta_key: !mac && platform,
+        ctrl_key: mac && control,
+        alt_key: alt,
+        shift_key: shift,
+        key: key.to_ascii_lowercase(),
+    };
+    Some(shortcut_to_keybinding_input(&shortcut))
 }
 
 pub fn group_for_command(command: &str) -> &'static KeybindingGroup {
@@ -482,6 +531,7 @@ pub struct KeybindingsModel {
     pub selected: Option<String>,
     pub editing: Option<String>,
     pub new_row_open: bool,
+    pub command_draft: Option<String>,
     pub key_draft: String,
     pub when_draft: String,
     pub recording: bool,
@@ -556,6 +606,7 @@ impl KeybindingsModel {
             selected: None,
             editing: None,
             new_row_open: false,
+            command_draft: None,
             key_draft: String::new(),
             when_draft: String::new(),
             recording: false,
@@ -618,6 +669,8 @@ impl KeybindingsModel {
     pub fn close_editor(&mut self) {
         self.editing = None;
         self.new_row_open = false;
+        self.command_draft = None;
+        self.notice = None;
         self.key_draft.clear();
         self.when_draft.clear();
         self.recording = false;
@@ -626,6 +679,8 @@ impl KeybindingsModel {
     pub fn start_new(&mut self) {
         self.editing = None;
         self.new_row_open = true;
+        self.command_draft = None;
+        self.notice = None;
         self.key_draft.clear();
         self.when_draft.clear();
         self.recording = true;
@@ -635,6 +690,17 @@ impl KeybindingsModel {
         let parsed = Shortcut::parse(input);
         self.key_draft = shortcut_to_keybinding_input(&parsed);
         self.recording = false;
+    }
+
+    /// Commands a new keybinding can be for, in the order the rows list them.
+    pub fn command_options(&self) -> Vec<String> {
+        let mut commands: Vec<String> = Vec::new();
+        for row in &self.rows {
+            if !commands.contains(&row.command) {
+                commands.push(row.command.clone());
+            }
+        }
+        commands
     }
 
     pub fn editor_conflicts(&self) -> Vec<String> {
@@ -673,12 +739,9 @@ impl KeybindingsModel {
                 when,
             }
         } else {
-            let command = self
-                .rows
-                .iter()
-                .find(|row| row.when == when)
-                .map(|row| row.command.clone())
-                .unwrap_or_else(|| "terminal.toggle".to_owned());
+            let Some(command) = self.command_draft.clone() else {
+                return Err(copy::SAVE_ERROR.to_owned());
+            };
             Binding {
                 command,
                 key: self.key_draft.clone(),
@@ -822,370 +885,6 @@ pub fn visible_range(
     let first = ((scroll_top / row_height).floor().max(0.0) as usize).min(total);
     let visible = (viewport_height / row_height).ceil().max(1.0) as usize;
     first..(first + visible).min(total)
-}
-
-pub struct KeybindingsScreen {
-    theme: Theme,
-    model: KeybindingsModel,
-    on_mutation: OnMutation,
-}
-
-impl KeybindingsScreen {
-    pub fn new(theme: Theme, model: KeybindingsModel, on_mutation: OnMutation) -> Self {
-        Self {
-            theme,
-            model,
-            on_mutation,
-        }
-    }
-
-    pub fn model(&self) -> &KeybindingsModel {
-        &self.model
-    }
-
-    fn button(
-        &self,
-        id: String,
-        label: &'static str,
-        primary: bool,
-        action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = &self.theme;
-        div()
-            .id(SharedString::from(id))
-            .px_3()
-            .py_1()
-            .rounded(theme.sizes.radius_sm)
-            .border_1()
-            .border_color(if primary {
-                theme.colors.primary
-            } else {
-                theme.colors.border
-            })
-            .bg(if primary {
-                theme.colors.primary
-            } else {
-                theme.colors.secondary
-            })
-            .text_color(if primary {
-                theme.colors.primary_foreground
-            } else {
-                theme.colors.secondary_foreground
-            })
-            .text_size(theme.typography.text_2xs)
-            .cursor_pointer()
-            .child(label)
-            .on_click(
-                cx.listener(move |this, _: &ClickEvent, _: &mut Window, cx| {
-                    action(this, cx);
-                }),
-            )
-            .into_any_element()
-    }
-}
-
-impl Render for KeybindingsScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = self.theme.clone();
-        let state = self.model.page_state();
-        let read_only = !self.model.can_write;
-        let mut content: Vec<AnyElement> = Vec::new();
-        match state {
-            ScreenState::Loading => {
-                content.push(
-                    div()
-                        .text_color(theme.colors.muted_foreground)
-                        .child(copy::SEARCH_KEYBINDINGS)
-                        .into_any_element(),
-                );
-            }
-            ScreenState::Disconnected => {
-                content.push(div().child(copy::CONNECT_ENV).into_any_element());
-            }
-            ScreenState::Failed => {
-                content.push(
-                    div()
-                        .child(copy::SAVE_ERROR_TITLE)
-                        .text_color(theme.colors.error)
-                        .into_any_element(),
-                );
-            }
-            ScreenState::NoPermission => {
-                content.push(
-                    div()
-                        .text_color(theme.colors.muted_foreground)
-                        .child(copy::READ_ONLY)
-                        .into_any_element(),
-                );
-            }
-            ScreenState::Empty => {
-                content.push(div().child(copy::NO_MATCHING).into_any_element());
-            }
-            ScreenState::Ready => {
-                let current_query = self.model.query.clone();
-                content.push(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .px_3()
-                                .py_1()
-                                .rounded(theme.sizes.radius_sm)
-                                .border_1()
-                                .border_color(theme.colors.border)
-                                .bg(theme.colors.input)
-                                .text_color(if current_query.is_empty() {
-                                    theme.colors.placeholder
-                                } else {
-                                    theme.colors.foreground
-                                })
-                                .child(if current_query.is_empty() {
-                                    copy::SEARCH_KEYBINDINGS.to_owned()
-                                } else {
-                                    current_query.clone()
-                                }),
-                        )
-                        .children((!read_only).then(|| {
-                            self.button(
-                                "add-keybinding".to_owned(),
-                                copy::ADD_KEYBINDING,
-                                true,
-                                |this, cx| {
-                                    this.model.start_new();
-                                    cx.notify();
-                                },
-                                cx,
-                            )
-                        }))
-                        .into_any_element(),
-                );
-                if let Some(notice) = &self.model.notice {
-                    content.push(
-                        div()
-                            .text_color(theme.colors.error)
-                            .text_size(theme.typography.text_2xs)
-                            .child(notice.clone())
-                            .into_any_element(),
-                    );
-                }
-                let rows = self.model.filtered_rows();
-                let visible = visible_range(0.0, 900.0, 48.0, rows.len());
-                let mut row_elements = Vec::new();
-                for row in &rows[visible] {
-                    let id = row.id.clone();
-                    let mut actions = Vec::new();
-                    if !read_only {
-                        actions.push(self.button(
-                            format!("edit-{id}"),
-                            copy::SAVE,
-                            false,
-                            {
-                                let id = id.clone();
-                                move |this, cx| {
-                                    this.model.edit(&id);
-                                    cx.notify();
-                                }
-                            },
-                            cx,
-                        ));
-                        if row.source == KeybindingSource::Custom && row.default_key.is_some() {
-                            let on_mutation = Arc::clone(&self.on_mutation);
-                            actions.push(self.button(
-                                format!("reset-{id}"),
-                                copy::RESET_TO_DEFAULT,
-                                false,
-                                {
-                                    let id = id.clone();
-                                    move |this, cx| {
-                                        this.model.reset_row(&id, &on_mutation);
-                                        cx.notify();
-                                    }
-                                },
-                                cx,
-                            ));
-                        }
-                        let on_mutation = Arc::clone(&self.on_mutation);
-                        actions.push(self.button(
-                            format!("remove-{id}"),
-                            copy::REMOVE,
-                            false,
-                            move |this, cx| {
-                                this.model.remove_row(&id, &on_mutation);
-                                cx.notify();
-                            },
-                            cx,
-                        ));
-                    }
-                    let conflicts = if row.conflicts.is_empty() {
-                        String::new()
-                    } else {
-                        format!("{} ({})", copy::MATCHING_WINS, row.conflicts.join(", "))
-                    };
-                    let key_label = if row.key.is_empty() {
-                        copy::UNASSIGNED.to_owned()
-                    } else {
-                        row.key.clone()
-                    };
-                    let when_label = if row.when.is_empty() {
-                        copy::ALWAYS.to_owned()
-                    } else {
-                        row.when.clone()
-                    };
-                    row_elements.push(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .py_3()
-                            .border_b_1()
-                            .border_color(theme.colors.border)
-                            .child(
-                                div()
-                                    .flex()
-                                    .justify_between()
-                                    .items_center()
-                                    .gap_4()
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_col()
-                                            .gap_1()
-                                            .child(command_label(&row.command))
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .gap_2()
-                                                    .text_size(theme.typography.text_2xs)
-                                                    .text_color(theme.colors.muted_foreground)
-                                                    .child(key_label)
-                                                    .child(when_label)
-                                                    .child(row.source.label()),
-                                            ),
-                                    )
-                                    .child(div().flex().gap_1().children(actions)),
-                            )
-                            .children((!conflicts.is_empty()).then(|| {
-                                div()
-                                    .text_size(theme.typography.text_2xs)
-                                    .text_color(theme.colors.warning)
-                                    .child(conflicts)
-                            }))
-                            .into_any_element(),
-                    );
-                }
-                content.push(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .rounded(theme.sizes.radius_xl)
-                        .border_1()
-                        .border_color(theme.colors.border)
-                        .bg(theme.colors.card)
-                        .px_4()
-                        .children(row_elements)
-                        .into_any_element(),
-                );
-            }
-        }
-
-        if self.model.editing.is_some() || self.model.new_row_open {
-            let conflicts = self.model.editor_conflicts();
-            let draft = self.model.key_draft.clone();
-            let when = self.model.when_draft.clone();
-            content.push(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .p_4()
-                    .rounded(theme.sizes.radius_xl)
-                    .border_1()
-                    .border_color(theme.colors.border)
-                    .bg(theme.colors.popover)
-                    .child(if self.model.new_row_open {
-                        copy::NEW_KEYBINDING
-                    } else {
-                        copy::EDIT_SHORTCUT
-                    })
-                    .child(
-                        div()
-                            .text_size(theme.typography.text_2xs)
-                            .text_color(theme.colors.muted_foreground)
-                            .child(if draft.is_empty() {
-                                copy::PRESS_SHORTCUT.to_owned()
-                            } else {
-                                draft.clone()
-                            }),
-                    )
-                    .child(
-                        div()
-                            .text_size(theme.typography.text_2xs)
-                            .text_color(theme.colors.muted_foreground)
-                            .child(if when.is_empty() {
-                                copy::ALWAYS.to_owned()
-                            } else {
-                                when.clone()
-                            }),
-                    )
-                    .children((!conflicts.is_empty()).then(|| {
-                        div()
-                            .text_color(theme.colors.warning)
-                            .text_size(theme.typography.text_2xs)
-                            .child(conflicts.join(", "))
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(self.button(
-                                "editor-cancel".to_owned(),
-                                copy::CANCEL,
-                                false,
-                                |this, cx| {
-                                    this.model.close_editor();
-                                    cx.notify();
-                                },
-                                cx,
-                            ))
-                            .child(self.button(
-                                "editor-save".to_owned(),
-                                copy::SAVE,
-                                true,
-                                |this, cx| {
-                                    let on_mutation = Arc::clone(&this.on_mutation);
-                                    if let Err(error) = this.model.save_editor(&on_mutation) {
-                                        this.model.notice = Some(error);
-                                    }
-                                    cx.notify();
-                                },
-                                cx,
-                            )),
-                    )
-                    .into_any_element(),
-            );
-        }
-
-        div()
-            .id("settings-keybindings")
-            .size_full()
-            .bg(theme.colors.background)
-            .text_color(theme.colors.foreground)
-            .text_size(theme.typography.interface_size)
-            .child(
-                div()
-                    .max_w(px(900.0))
-                    .mx_auto()
-                    .p_6()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .child(div().text_size(px(20.0)).child(copy::KEYBINDINGS))
-                    .children(content),
-            )
-    }
 }
 
 /// Opens a window showing the screen with the recorded fixture; returns the window and screen.

@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{Disableable as _, Sizable as _};
+use gpui_kit::component::{Disableable as _, IconName, Sizable as _};
 use gpui_kit::*;
 
 type PickHandler = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
@@ -122,6 +122,65 @@ impl RenderOnce for Choice {
                     menu.item(item)
                 })
         })
+    }
+}
+
+type RunHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// A row's "more actions" button and its menu.
+#[derive(IntoElement)]
+pub struct ActionMenu {
+    id: SharedString,
+    aria_label: SharedString,
+    disabled: bool,
+    items: Vec<(SharedString, RunHandler)>,
+}
+
+impl ActionMenu {
+    pub fn new(id: impl Into<SharedString>, aria_label: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            aria_label: aria_label.into(),
+            disabled: false,
+            items: Vec::new(),
+        }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn item(
+        mut self,
+        label: impl Into<SharedString>,
+        on_click: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.items.push((label.into(), Rc::new(on_click)));
+        self
+    }
+}
+
+impl RenderOnce for ActionMenu {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let items = self.items;
+        KitButton::new(ElementId::Name(self.id))
+            .ghost()
+            .small()
+            .icon(IconName::Ellipsis)
+            .accessibility_label(self.aria_label)
+            .disabled(self.disabled)
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                items
+                    .iter()
+                    .fold(menu.min_w(px(160.)), |menu, (label, on_click)| {
+                        let on_click = on_click.clone();
+                        menu.item(
+                            PopupMenuItem::new(label.clone())
+                                .on_click(move |_, window, cx| on_click(window, cx)),
+                        )
+                    })
+            })
     }
 }
 

@@ -23,7 +23,7 @@
       "when": "terminalFocus"
     },
     {
-      "command": "script.run",
+      "command": "script.test.run",
       "key": "mod+shift+r",
       "when": "true"
     }

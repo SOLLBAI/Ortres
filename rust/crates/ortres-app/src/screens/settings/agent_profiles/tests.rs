@@ -365,6 +365,27 @@ fn every_used_string_exists_in_the_web_sources() {
     }
 }
 
+#[test]
+fn the_status_line_names_the_model_and_hidden_instructions() {
+    let mut profile = AgentProfilesModel::recorded()
+        .environments
+        .iter()
+        .find_map(|environment| match &environment.load {
+            EnvironmentLoad::Loaded { profiles, .. } => profiles.first().cloned(),
+            _ => None,
+        })
+        .unwrap();
+    profile.model_selection = Some("model-a".to_owned());
+    profile.instructions_visible = false;
+    assert_eq!(
+        view::status_words(&profile),
+        "model-a · Instructions hidden"
+    );
+    profile.model_selection = None;
+    profile.instructions_visible = true;
+    assert_eq!(view::status_words(&profile), "");
+}
+
 #[gpui_kit::test]
 fn renders_loading_empty_failed_no_access_and_editor_states_in_light_and_dark(
     cx: &mut TestAppContext,
@@ -410,6 +431,7 @@ fn renders_loading_empty_failed_no_access_and_editor_states_in_light_and_dark(
         ),
     ];
     for theme in [Theme::light(), Theme::dark()] {
+        cx.update(|cx| crate::theme::apply_to_gpui_kit(&theme, cx));
         for (_, model) in &models {
             let opening =
                 cx.update(|cx| open_screen(cx, theme.clone(), model.clone(), Arc::clone(&noop)));

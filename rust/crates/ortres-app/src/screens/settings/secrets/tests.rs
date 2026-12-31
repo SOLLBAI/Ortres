@@ -904,6 +904,7 @@ fn every_used_string_exists_in_the_web_sources() {
     let sources = squash(&sources);
     for text in [
         copy::SECRETS,
+        copy::SECRET_PROVIDERS,
         copy::ADD_PROVIDER,
         copy::NO_SECRET_PROVIDERS,
         copy::NO_SECRET_PROVIDERS_DESCRIPTION,
@@ -960,6 +961,24 @@ fn every_used_string_exists_in_the_web_sources() {
             "copy is not from the web app: {text}"
         );
     }
+}
+
+#[test]
+fn removing_a_provider_lists_what_reads_from_it() {
+    let mut target = RemoveTarget {
+        provider_id: "personal".to_owned(),
+        label: "Personal".to_owned(),
+        uses: Vec::new(),
+    };
+    assert_eq!(
+        view::removal_words(&target),
+        "Nothing reads from Personal. The secrets themselves are untouched."
+    );
+    target.uses.push(SecretProviderUse {
+        id: "use".to_owned(),
+        label: "Voice".to_owned(),
+    });
+    assert!(view::removal_words(&target).ends_with("\nVoice"));
 }
 
 #[gpui_kit::test]
@@ -1039,6 +1058,7 @@ fn renders_every_state_and_dialog_in_light_and_dark(cx: &mut TestAppContext) {
         ("no_environment", SecretsModel::from_fixture(&json!({}))),
     ];
     for theme in [Theme::light(), Theme::dark()] {
+        cx.update(|cx| crate::theme::apply_to_gpui_kit(&theme, cx));
         for (_, model) in &models {
             let opening =
                 cx.update(|cx| open_screen(cx, theme.clone(), model.clone(), Arc::clone(&noop)));

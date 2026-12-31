@@ -22,7 +22,10 @@
         "name": "Example Library",
         "version": "1.0.0",
         "license": "MIT",
-        "bundles": ["server", "desktop"],
+        "bundles": [
+          "server",
+          "desktop"
+        ],
         "sourceUrl": "https://example.test/example-library",
         "noticeText": "Example Library notice text recorded for the About screen."
       },
@@ -31,10 +34,21 @@
         "name": "Example Assets",
         "version": null,
         "license": "CC-BY-4.0",
-        "bundles": ["assets"],
+        "bundles": [
+          "assets"
+        ],
         "sourceUrl": null,
         "noticeText": "Example assets notice text recorded for the About screen."
       }
     ]
+  },
+  "uninstall": {
+    "paths": [
+      "/srv/example/userdata",
+      "/srv/example/cache"
+    ],
+    "cliCommandPath": "/usr/local/bin/t3",
+    "hasBackgroundService": true,
+    "isPackaged": true
   }
 }

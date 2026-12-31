@@ -270,12 +270,10 @@ fn every_source_string_exists_in_the_web_app() {
         copy::SEARCH_KEYBINDINGS,
         copy::COMMAND,
         copy::WHEN,
-        copy::SEARCH,
         copy::UNASSIGNED,
         copy::PRESS_SHORTCUT,
         copy::ALWAYS,
         copy::SAVE,
-        copy::SAVING,
         copy::CANCEL,
         copy::REMOVE,
         copy::RESET_TO_DEFAULT,
@@ -284,32 +282,16 @@ fn every_source_string_exists_in_the_web_app() {
         copy::UNASSIGN,
         copy::CUSTOM,
         copy::PROJECT,
-        copy::NO_RESULTS,
         copy::NO_MATCHING,
         copy::NO_SHORTCUT,
         copy::MATCHING_WINS,
-        copy::OPEN_FILE,
         copy::CONNECT_ENV,
         copy::READ_ONLY,
-        copy::SAVE_ERROR_TITLE,
         copy::SAVE_ERROR,
-        copy::REMOVE_ERROR_TITLE,
-        copy::REMOVE_ERROR,
-        copy::OPEN_ERROR_TITLE,
-        copy::OPEN_ERROR,
         copy::INVALID_WHEN,
-        copy::FIX_EXPRESSION,
-        copy::CONDITION,
-        copy::GROUP,
-        copy::NEGATE_GROUP,
         copy::WHEN_EXPRESSION,
-        copy::CLEAR_ALL_CONDITIONS,
-        copy::REMOVE_CONDITION,
-        copy::REMOVE_GROUP,
         copy::CONFLICTS_WITH,
         copy::CONFLICTS_MORE,
-        copy::UNKNOWN_CONDITION,
-        copy::UNKNOWN_CONDITIONS,
         copy::NAVIGATION,
         copy::THREADS,
         copy::COMPOSER,
@@ -318,9 +300,11 @@ fn every_source_string_exists_in_the_web_app() {
         copy::APPEARANCE,
         copy::PROJECT_SCRIPTS,
         copy::OTHER,
-        copy::SIDEBAR_TOGGLE,
-        copy::TERMINAL_TOGGLE,
-        copy::TERMINAL_CLOSE,
+        copy::CONFLICTS_ONE,
+        copy::ACTIONS_FOR,
+        copy::EDIT_SHORTCUT_FOR,
+        copy::EDIT_WHEN_FOR,
+        copy::RUN_SCRIPT,
     ] {
         assert!(
             sources.contains(&text.split_whitespace().collect::<String>()),
@@ -329,10 +313,41 @@ fn every_source_string_exists_in_the_web_app() {
     }
 }
 
+#[test]
+fn key_presses_are_recorded_as_the_file_spells_them() {
+    assert_eq!(
+        recorded_input(true, false, true, false, "k", false).as_deref(),
+        Some("mod+shift+k")
+    );
+    assert_eq!(
+        recorded_input(true, false, false, true, "k", true).as_deref(),
+        Some("mod+ctrl+k")
+    );
+    assert_eq!(
+        recorded_input(false, false, false, false, "escape", false),
+        None
+    );
+    assert_eq!(command_label("script.test.run"), "Run Script: Test");
+    assert_eq!(command_label("rightPanel.toggle"), "Right Panel: Toggle");
+}
+
+#[test]
+fn a_new_keybinding_needs_a_command() {
+    let mut model = KeybindingsModel::recorded();
+    let on_mutation: OnMutation = Arc::new(|_| {});
+    model.start_new();
+    model.record_shortcut("mod+j");
+    assert!(model.save_editor(&on_mutation).is_err());
+    model.command_draft = Some("sidebar.toggle".to_owned());
+    model.save_editor(&on_mutation).unwrap();
+    assert_eq!(model.rows.len(), 5);
+}
+
 #[gpui_kit::test]
 fn renders_the_recorded_screen_in_light_and_dark(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     for theme in [Theme::light(), Theme::dark()] {
+        cx.update(|cx| crate::theme::apply_to_gpui_kit(&theme, cx));
         let opening =
             cx.update(|cx| open_screen(cx, theme, KeybindingsModel::recorded(), Arc::new(|_| {})));
         cx.run_until_parked();

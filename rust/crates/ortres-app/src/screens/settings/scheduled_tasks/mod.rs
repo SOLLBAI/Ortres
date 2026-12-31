@@ -1,13 +1,15 @@
 //! Settings → Scheduled tasks (S20, #4184): task list, editor with schedule, run now, pause and
 //! history from `ScheduledTasksSettings.tsx` and `scheduledTasksSettings.logic.ts`. Recorded
-//! fixture state, one mutation callback (F4 serverEnvironment/orchestration commands), F2 theme
-//! tokens and private controls per F3 #4145 until F3 lands. Long lists draw only `visible_rows`.
+//! fixture state, one mutation callback (F4 serverEnvironment/orchestration commands). Long
+//! lists draw only `visible_rows`.
 
 pub mod strings;
+mod view;
+
+pub use view::ScheduledTasksScreen;
 
 use std::sync::Arc;
 
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
@@ -16,6 +18,8 @@ use crate::theme::Theme;
 pub use strings as copy;
 
 type OnMutation = Arc<dyn Fn(&Value) + Send + Sync>;
+
+const DEFAULT_TIME: &str = "09:00";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum LoadState {
@@ -78,6 +82,7 @@ pub struct ScheduledTasksModel {
     pub draft_mode: String,
     pub draft_interval_minutes: String,
     pub draft_weekdays: Vec<u8>,
+    pub draft_time_of_day: String,
     pub draft_run_at: String,
     pub visible_rows: usize,
     pub history_open_for: Option<String>,
@@ -99,6 +104,7 @@ impl Default for ScheduledTasksModel {
             draft_mode: "fixed".to_owned(),
             draft_interval_minutes: String::new(),
             draft_weekdays: Vec::new(),
+            draft_time_of_day: DEFAULT_TIME.to_owned(),
             draft_run_at: String::new(),
             visible_rows: 10,
             history_open_for: None,
@@ -220,36 +226,52 @@ impl ScheduledTasksModel {
         &self.tasks[..end]
     }
 
-    pub fn open_new(&mut self, cx: &mut Context<Self>) {
+    pub fn open_new(&mut self) {
+        self.reset_draft();
         self.editor = EditorMode::New;
-        self.draft_title.clear();
-        self.draft_prompt.clear();
-        self.draft_mode = "fixed".to_owned();
-        self.draft_enabled = true;
-        cx.notify();
     }
 
-    pub fn open_edit(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub fn open_edit(&mut self, id: &str) {
         let Some(task) = self.tasks.iter().find(|task| task.id == id).cloned() else {
             return;
         };
+        self.reset_draft();
         self.editor = EditorMode::Existing(id.to_owned());
-        self.draft_title = task.title.clone();
-        self.draft_prompt = task.prompt.clone();
+        self.draft_title = task.title;
+        self.draft_prompt = task.prompt;
         self.draft_enabled = task.enabled;
-        self.draft_mode = match task.schedule {
-            Schedule::Fixed { .. } => "fixed",
-            Schedule::Once { .. } => "once",
-            Schedule::Interval { .. } => "interval",
+        let mode = match task.schedule {
+            Schedule::Fixed {
+                time_of_day,
+                weekdays,
+            } => {
+                self.draft_time_of_day = time_of_day;
+                self.draft_weekdays = weekdays;
+                "fixed"
+            }
+            Schedule::Once { run_at } => {
+                self.draft_run_at = run_at;
+                "once"
+            }
+            Schedule::Interval { every_ms } => {
+                self.draft_interval_minutes = (every_ms as f64 / 60_000.0).to_string();
+                "interval"
+            }
             Schedule::Webhook => "webhook",
-        }
-        .to_owned();
-        cx.notify();
+        };
+        self.draft_mode = mode.to_owned();
     }
 
-    pub fn close_editor(&mut self, cx: &mut Context<Self>) {
-        self.editor = EditorMode::Closed;
-        cx.notify();
+    fn reset_draft(&mut self) {
+        let defaults = Self::default();
+        self.draft_title.clear();
+        self.draft_prompt.clear();
+        self.draft_enabled = defaults.draft_enabled;
+        self.draft_mode = defaults.draft_mode;
+        self.draft_interval_minutes.clear();
+        self.draft_weekdays.clear();
+        self.draft_time_of_day = defaults.draft_time_of_day;
+        self.draft_run_at.clear();
     }
 
     /// The one mutation path: saves the editor, toggles pause, runs now, deletes, or opens history.
@@ -268,6 +290,7 @@ impl ScheduledTasksModel {
                 let Some(schedule) = schedule else {
                     return;
                 };
+                let wire = schedule.to_value();
                 let payload = match &self.editor {
                     EditorMode::Existing(id) => {
                         if let Some(task) = self.tasks.iter_mut().find(|task| &task.id == id) {
@@ -276,7 +299,7 @@ impl ScheduledTasksModel {
                             task.enabled = self.draft_enabled;
                             task.schedule = schedule.clone();
                         }
-                        json!({ "type": "scheduledTaskUpsert", "id": id, "input": { "title": title, "prompt": prompt, "enabled": self.draft_enabled } })
+                        json!({ "type": "scheduledTaskUpsert", "id": id, "input": { "title": title, "prompt": prompt, "enabled": self.draft_enabled, "schedule": wire } })
                     }
                     _ => {
                         let id = format!("task-{}", self.tasks.len() + 1);
@@ -298,7 +321,7 @@ impl ScheduledTasksModel {
                             webhook_url: None,
                             deliveries: 0,
                         });
-                        json!({ "type": "scheduledTaskUpsert", "input": { "title": title, "prompt": prompt, "enabled": self.draft_enabled } })
+                        json!({ "type": "scheduledTaskUpsert", "input": { "title": title, "prompt": prompt, "enabled": self.draft_enabled, "schedule": wire } })
                     }
                 };
                 self.editor = EditorMode::Closed;
@@ -357,17 +380,32 @@ impl ScheduledTasksModel {
             "interval" => self
                 .draft_interval_minutes
                 .trim()
-                .parse::<u64>()
+                .parse::<f64>()
                 .ok()
-                .filter(|minutes| *minutes >= 1)
+                .filter(|minutes| minutes.is_finite() && *minutes >= 1.0)
                 .map(|minutes| Schedule::Interval {
-                    every_ms: minutes * 60_000,
+                    every_ms: (minutes * 60_000.0).round() as u64,
                 }),
             "webhook" => Some(Schedule::Webhook),
             _ => Some(Schedule::Fixed {
-                time_of_day: "09:00".to_owned(),
+                time_of_day: self.draft_time_of_day.clone(),
                 weekdays: self.draft_weekdays.clone(),
             }),
+        }
+    }
+}
+
+impl Schedule {
+    /// The `schedule` object of the upsert.
+    fn to_value(&self) -> Value {
+        match self {
+            Self::Fixed {
+                time_of_day,
+                weekdays,
+            } => json!({ "type": "fixed", "timeOfDay": time_of_day, "weekdays": weekdays }),
+            Self::Once { run_at } => json!({ "type": "once", "runAt": run_at }),
+            Self::Interval { every_ms } => json!({ "type": "interval", "everyMs": every_ms }),
+            Self::Webhook => json!({ "type": "webhook" }),
         }
     }
 }
@@ -439,246 +477,6 @@ pub fn validate_scheduled_tasks_search(
 /// `toDateTimeLocalValue` for UTC dates (YYYY-MM-DDTHH:MM).
 pub fn to_date_time_local_value(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> String {
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}")
-}
-
-pub struct ScheduledTasksScreen {
-    theme: Theme,
-    model: ScheduledTasksModel,
-    on_mutation: OnMutation,
-}
-
-impl ScheduledTasksScreen {
-    pub fn new(theme: Theme, model: ScheduledTasksModel, on_mutation: OnMutation) -> Self {
-        Self {
-            theme,
-            model,
-            on_mutation,
-        }
-    }
-
-    pub fn model(&self) -> &ScheduledTasksModel {
-        &self.model
-    }
-}
-
-impl Render for ScheduledTasksScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = self.theme.clone();
-        let muted = theme.colors.muted_foreground;
-        let enabled = self.model.can_mutate();
-        let button = |id: String, label: &str, action: Value, cx: &mut Context<Self>| {
-            div()
-                .id(SharedString::from(id))
-                .px_2()
-                .py_1()
-                .rounded(theme.sizes.radius_sm)
-                .border_1()
-                .border_color(theme.colors.border)
-                .bg(theme.colors.secondary)
-                .text_color(theme.colors.secondary_foreground)
-                .when(enabled, |el| {
-                    el.cursor_pointer().on_click(cx.listener(
-                        move |this, _: &ClickEvent, _: &mut Window, cx| {
-                            let on_mutation = Arc::clone(&this.on_mutation);
-                            this.model.mutate(action.clone(), &on_mutation);
-                            cx.notify();
-                        },
-                    ))
-                })
-                .child(label.to_owned())
-                .into_any_element()
-        };
-        let content: AnyElement = match self.model.state {
-            LoadState::Loading => div()
-                .text_color(muted)
-                .child(copy::LOADING_TASKS)
-                .into_any_element(),
-            LoadState::Failed => div()
-                .text_color(muted)
-                .child(copy::COULD_NOT_LOAD)
-                .into_any_element(),
-            LoadState::Disconnected => div()
-                .text_color(muted)
-                .child(copy::ENV_DISCONNECTED)
-                .into_any_element(),
-            LoadState::NoPermission => div()
-                .text_color(muted)
-                .child(copy::TASK_UNAVAILABLE)
-                .into_any_element(),
-            LoadState::Ready => {
-                if self.model.tasks.is_empty() {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(div().child(copy::NO_TASKS))
-                        .child(
-                            div()
-                                .text_size(theme.typography.text_2xs)
-                                .text_color(muted)
-                                .child(copy::NO_TASKS_MATCH),
-                        )
-                        .into_any_element()
-                } else {
-                    let rows = self
-                        .model
-                        .visible_tasks()
-                        .iter()
-                        .map(|task| {
-                            let status = if !task.enabled {
-                                copy::PAUSED.to_owned()
-                            } else {
-                                match task.schedule {
-                                    Schedule::Webhook => copy::LISTENING.to_owned(),
-                                    _ => copy::NOT_SCHEDULED_LABEL.to_owned(),
-                                }
-                            };
-                            div()
-                                .flex()
-                                .justify_between()
-                                .items_center()
-                                .gap_4()
-                                .py_3()
-                                .border_b_1()
-                                .border_color(theme.colors.border)
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_1()
-                                        .child(task.title.clone())
-                                        .child(
-                                            div()
-                                                .text_size(theme.typography.text_2xs)
-                                                .text_color(muted)
-                                                .child(format!(
-                                                    "{} · {}",
-                                                    schedule_label(&task.schedule, None),
-                                                    status
-                                                )),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(theme.typography.text_2xs)
-                                                .text_color(muted)
-                                                .child(task.prompt.clone()),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .gap_2()
-                                        .child(button(
-                                            format!("task-edit-{}", task.id),
-                                            copy::EDIT,
-                                            json!({ "type": "openEdit", "id": task.id }),
-                                            cx,
-                                        ))
-                                        .child(button(
-                                            format!("task-run-{}", task.id),
-                                            copy::RUN_NOW,
-                                            json!({ "type": "runNow", "id": task.id }),
-                                            cx,
-                                        ))
-                                        .child(button(
-                                            format!("task-pause-{}", task.id),
-                                            if task.enabled {
-                                                copy::PAUSED
-                                            } else {
-                                                copy::EDIT
-                                            },
-                                            json!({ "type": "togglePause", "id": task.id }),
-                                            cx,
-                                        ))
-                                        .child(button(
-                                            format!("task-delete-{}", task.id),
-                                            copy::DELETE_TASK,
-                                            json!({ "type": "deleteTask", "id": task.id }),
-                                            cx,
-                                        )),
-                                )
-                                .into_any_element()
-                        })
-                        .collect::<Vec<_>>();
-                    div()
-                        .flex()
-                        .flex_col()
-                        .rounded(theme.sizes.radius_xl)
-                        .border_1()
-                        .border_color(theme.colors.border)
-                        .bg(theme.colors.card)
-                        .px_4()
-                        .children(rows)
-                        .into_any_element()
-                }
-            }
-        };
-        div()
-            .id("settings-scheduled-tasks")
-            .size_full()
-            .bg(theme.colors.background)
-            .text_color(theme.colors.foreground)
-            .text_size(theme.typography.interface_size)
-            .child(
-                div()
-                    .max_w(px(900.0))
-                    .mx_auto()
-                    .p_8()
-                    .flex()
-                    .flex_col()
-                    .gap_6()
-                    .child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .items_center()
-                            .child(div().text_size(px(20.0)).child("Scheduled tasks"))
-                            .child(button(
-                                "scheduled-new".to_owned(),
-                                copy::NEW_TASK,
-                                json!({ "type": "openNew" }),
-                                cx,
-                            )),
-                    )
-                    .when(!matches!(self.model.editor, EditorMode::Closed), |el| {
-                        el.child(
-                            div()
-                                .rounded(theme.sizes.radius_xl)
-                                .border_1()
-                                .border_color(theme.colors.border)
-                                .bg(theme.colors.card)
-                                .p_4()
-                                .flex()
-                                .flex_col()
-                                .gap_2()
-                                .child(if self.model.draft_title.is_empty() {
-                                    copy::NEW_TASK.to_owned()
-                                } else {
-                                    self.model.draft_title.clone()
-                                })
-                                .child(self.model.draft_prompt.clone())
-                                .child(
-                                    div()
-                                        .flex()
-                                        .gap_2()
-                                        .child(button(
-                                            "scheduled-cancel".to_owned(),
-                                            "Cancel",
-                                            json!({ "type": "closeEditor" }),
-                                            cx,
-                                        ))
-                                        .child(button(
-                                            "scheduled-save".to_owned(),
-                                            "Save",
-                                            json!({ "type": "saveDraft" }),
-                                            cx,
-                                        )),
-                                ),
-                        )
-                    })
-                    .child(content),
-            )
-    }
 }
 
 pub fn open_screen(
