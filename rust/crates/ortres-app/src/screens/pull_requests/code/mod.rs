@@ -30,8 +30,10 @@ use super::detail::parts::{hinted, icon};
 use crate::data::{Data, DataError};
 use crate::live;
 use crate::screens::thread::panel::diff::comment::Comment;
+use crate::screens::thread::panel::diff::expand::Wanted;
 use crate::screens::thread::panel::diff::files::ChangedFiles;
 use crate::screens::thread::panel::diff::patch::{Document, File, Section};
+use crate::screens::thread::panel::diff::strings as file_copy;
 use crate::screens::thread::panel::diff::view::{DiffOptions, DiffView, Note, note_place};
 use crate::screens::thread::panel::shared::{
     failure, loading, menu_button, message, preference, tool_button,
@@ -169,6 +171,42 @@ impl PullRequestScreen {
         }
     }
 
+    /// Reads a file of the pull request before and after, to show the lines its patch left out.
+    fn read_file(&mut self, wanted: Wanted, cx: &mut Context<Self>) {
+        let Some(reference) = &self.reference else {
+            return;
+        };
+        let mut payload = wanted.payload(reference.payload());
+        if let Some(commit) = &self.code.commit {
+            payload["commit"] = json!(commit);
+        }
+        live::call(
+            cx,
+            "pullRequests.diffFileContents",
+            payload,
+            move |this, answer, cx| {
+                let Some(viewer) = &this.code.viewer else {
+                    return;
+                };
+                let diff = viewer.diff.clone();
+                let failed = match answer {
+                    Ok(answer) => {
+                        let text = |key: &str| answer[key].as_str().unwrap_or_default().to_owned();
+                        let (old, new) = (text("oldContents"), text("newContents"));
+                        let shown = diff
+                            .update(cx, |diff, cx| diff.give_contents(&wanted.key, old, new, cx));
+                        (!shown).then(|| file_copy::FILE_CHANGED.to_owned())
+                    }
+                    Err(error) => Some(failure(&error)),
+                };
+                if let Some(failed) = failed {
+                    diff.update(cx, |diff, _| diff.contents_failed(&wanted.key));
+                    this.toast(ToastType::Error, failed, None, cx);
+                }
+            },
+        );
+    }
+
     fn hides_whitespace(&self, cx: &App) -> bool {
         self.code
             .ignore_whitespace
@@ -297,6 +335,10 @@ impl PullRequestScreen {
                     },
                 ));
             }
+            let reads = screen.clone();
+            view = view.on_expand(Rc::new(move |wanted, _, cx| {
+                let _ = reads.update(cx, |this, cx| this.read_file(wanted, cx));
+            }));
             let notes = screen.clone();
             view = view.note_view(Rc::new(move |key, cx| {
                 notes
