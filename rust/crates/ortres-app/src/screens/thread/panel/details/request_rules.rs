@@ -141,7 +141,7 @@ pub fn ordered(links: &[Value]) -> Vec<Value> {
         _ => chains
             .iter()
             .filter_map(|chain| {
-                let layers = chain.iter().filter(|link| is_open(link));
+                let mut layers = chain.iter().filter(|link| is_open(link));
                 let newest = layers
                     .clone()
                     .map(|link| ms(link["linkedAt"].as_str()))
