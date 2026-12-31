@@ -1,6 +1,7 @@
 //! Screen C14 (Chat: banners). Issue #4164. What concerns the thread stands above the
 //! timeline; what concerns the next message stands above the box, drawn by the composer.
 
+mod activity;
 pub mod state;
 mod strings;
 #[cfg(test)]
