@@ -182,9 +182,19 @@ fn send_task_line(line: &str) -> Option<(&str, &str)> {
     (starts_with_text && !rest.contains(['\r', '\u{2028}', '\u{2029}'])).then_some((name, rest))
 }
 
-/// The tasks in a `team_send` message: one per `@name: what to do` line. The other lines are a
-/// brief every task shares.
-pub fn team_send_tasks(message: &str) -> Vec<SendTask> {
+/// What a `team_send` message hands out: one task per `@name: what to do` line, and the other lines
+/// as a brief every task shares.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SendLines {
+    pub brief: String,
+    pub tasks: Vec<SendTask>,
+    /// The lines for a member the same call gives a board card: that card's message.
+    pub card_lines: Vec<SendTask>,
+}
+
+/// `teamSendLineTasks`: a line for a member the same call gives a board card is that card's
+/// message, not a second task. `cards` are `(card, to)` pairs.
+pub fn team_send_lines(message: &str, cards: &[(u64, &str)]) -> SendLines {
     let mut lines = Vec::new();
     let mut rest: Vec<&str> = Vec::new();
     let mut fence = false;
@@ -211,8 +221,24 @@ pub fn team_send_tasks(message: &str) -> Vec<SendTask> {
     while brief.contains("\n\n\n") {
         brief = brief.replace("\n\n\n", "\n\n");
     }
-    let brief = js_trim(&brief);
-    lines
+    let brief = js_trim(&brief).to_owned();
+    let plain = |name: &str| {
+        let name = js_trim(name);
+        js_trim(name.strip_prefix('@').unwrap_or(name)).to_lowercase()
+    };
+    let on_card = |line: &SendTask| {
+        let to = plain(&line.to);
+        let mut given = cards
+            .iter()
+            .filter(|(_, name)| plain(name) == to)
+            .peekable();
+        if given.peek().is_none() {
+            return false;
+        }
+        let named = card_reference(line.task.split('\n').next().unwrap_or_default());
+        named.is_none_or(|named| given.any(|(card, _)| *card == named))
+    };
+    let (card_lines, tasks) = lines
         .into_iter()
         .map(|(to, line)| {
             let task = if brief.is_empty() {
@@ -222,30 +248,63 @@ pub fn team_send_tasks(message: &str) -> Vec<SendTask> {
             };
             SendTask { to, task }
         })
+        .partition(on_card);
+    SendLines {
+        brief,
+        tasks,
+        card_lines,
+    }
+}
+
+/// The tasks in a `team_send` message.
+pub fn team_send_tasks(message: &str) -> Vec<SendTask> {
+    team_send_lines(message, &[]).tasks
+}
+
+/// The tasks a `team_send`'s lines hand out besides its board cards.
+pub fn team_send_line_tasks(message: &str, cards: &[(u64, &str)]) -> Vec<SendTask> {
+    team_send_lines(message, cards).tasks
+}
+
+/// The `#123` numbers a text names, without those of pull requests.
+fn issue_numbers(text: &str) -> Vec<&str> {
+    text.match_indices('#')
+        .filter_map(|(at, _)| {
+            let after = &text[at + 1..];
+            let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+            let ends = after[digits..].chars().next().is_none_or(|c| !is_word(c));
+            let before = text[..at]
+                .trim_end_matches(is_js_space)
+                .to_ascii_lowercase();
+            let of_pull_request = ["pr", "prs", "pull request", "pull requests"]
+                .into_iter()
+                .filter_map(|word| before.strip_suffix(word))
+                .any(|rest| rest.chars().next_back().is_none_or(|c| !is_word(c)));
+            ((1..=6).contains(&digits) && ends && !of_pull_request).then(|| &after[..digits])
+        })
         .collect()
 }
 
-/// The tasks a `team_send`'s lines hand out: a line for a member the same call gives a board card
-/// is that card's message, not a second task. `cards` are `(card, to)` pairs.
-pub fn team_send_line_tasks(message: &str, cards: &[(u64, &str)]) -> Vec<SendTask> {
-    let plain = |name: &str| {
-        let name = js_trim(name);
-        js_trim(name.strip_prefix('@').unwrap_or(name)).to_lowercase()
+/// `namesOtherWork`: whether a message asks for work other than an existing card's: the first issue
+/// or card it names is not the card's own, nor one in the first line of the card that names an
+/// issue. "Continue" names nothing.
+pub fn names_other_work(message: &str, title: &str, card: Option<u64>) -> bool {
+    let is_card = |number: &str| card.is_some() && number.parse().ok() == card;
+    let Some(wanted) = issue_numbers(message).first().copied() else {
+        return false;
     };
-    let mut tasks = team_send_tasks(message);
-    tasks.retain(|line| {
-        let to = plain(&line.to);
-        let mut given = cards
-            .iter()
-            .filter(|(_, name)| plain(name) == to)
-            .peekable();
-        if given.peek().is_none() {
-            return true;
-        }
-        let named = card_reference(line.task.split('\n').next().unwrap_or_default());
-        !named.is_none_or(|named| given.any(|(card, _)| *card == named))
-    });
-    tasks
+    if is_card(wanted) {
+        return false;
+    }
+    title
+        .split('\n')
+        .map(|line| {
+            let mut numbers = issue_numbers(line);
+            numbers.retain(|number| !is_card(number));
+            numbers
+        })
+        .find(|numbers| !numbers.is_empty())
+        .is_some_and(|own| !own.contains(&wanted))
 }
 
 /// Whether new work is on the card an existing task is on, so a second member is not handed a card
