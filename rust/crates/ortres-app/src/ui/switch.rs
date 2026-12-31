@@ -1,11 +1,11 @@
 use std::rc::Rc;
 
 use gpui_kit::base::{Switch as BaseSwitch, SwitchThumb, SwitchTrack};
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::Tooltip;
-use crate::theme::{Appearance, Theme};
 
 /// Switch size.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -99,17 +99,18 @@ impl Switch {
 
 impl RenderOnce for Switch {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = Theme::installed(cx);
-        let colors = theme.colors;
+        // The kit's theme, which a window has even where the app's own is not installed.
+        let theme = cx.theme();
         let is_on = self.checked && !self.mixed;
         let thumb = self.size.thumb();
         let (width, height) = (2. * thumb + 2., thumb + 4.);
         let travel = width - thumb - 4.;
-        let knob = if theme.appearance == Appearance::Dark && !is_on {
-            colors.muted_foreground
+        let knob = if theme.is_dark() && !is_on {
+            theme.muted_foreground
         } else {
-            colors.background
+            theme.background
         };
+        let fill = if is_on { theme.primary } else { theme.input };
         let shift = if self.mixed {
             travel / 2.
         } else if is_on {
@@ -124,7 +125,7 @@ impl RenderOnce for Switch {
             .h(px(height))
             .p(px(2.))
             .rounded_full()
-            .bg(if is_on { colors.primary } else { colors.input })
+            .bg(fill)
             .child(
                 SwitchThumb::new(is_on)
                     .ml(px(shift))
@@ -134,7 +135,7 @@ impl RenderOnce for Switch {
                     .when(self.mixed, |knob| knob.opacity(0.7)),
             );
         let ring = BoxShadow {
-            color: colors.ring,
+            color: theme.ring,
             offset: point(px(0.), px(0.)),
             blur_radius: px(0.),
             spread_radius: px(2.),

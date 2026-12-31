@@ -425,3 +425,52 @@ fn the_page_draws_with_every_dialog_open(cx: &mut TestAppContext) {
     let calls = server.calls.lock().unwrap();
     assert_eq!(calls.last().unwrap().1, remove("claude_work"));
 }
+
+#[test]
+fn a_detected_program_is_checked_against_the_saved_path() {
+    use super::detected::{Executable, enabled_instance, executable_state};
+    let found = ["C:\\tools\\codex.exe"];
+    assert_eq!(executable_state(None, &found), Executable::Ok);
+    assert_eq!(executable_state(Some("codex"), &found), Executable::Ok);
+    assert_eq!(
+        executable_state(Some("c:/tools/codex.exe"), &found),
+        Executable::Ok
+    );
+    assert_eq!(
+        executable_state(Some("/old/codex"), &found),
+        Executable::Moved
+    );
+    assert_eq!(
+        executable_state(Some("/old/codex"), &[]),
+        Executable::Missing
+    );
+    let saved = json!({ "enabled": false, "config": { "binaryPath": "/mine" } });
+    assert_eq!(
+        enabled_instance(Some(&saved), "codex", Some("/found")),
+        json!({ "driver": "codex", "enabled": true, "config": { "binaryPath": "/mine" } })
+    );
+    assert_eq!(
+        enabled_instance(None, "codex", Some("/found")),
+        json!({ "driver": "codex", "enabled": true, "config": { "binaryPath": "/found" } })
+    );
+}
+
+#[test]
+fn a_text_generator_gets_its_name_address_and_id_like_the_web() {
+    use super::generators::{accepts_base_url, display_name, next_id};
+    assert!(accepts_base_url("http://localhost:11434/v1"));
+    for url in [
+        "ftp://host",
+        "https://",
+        "https://me@host/v1",
+        "https://host/v1?key=1",
+    ] {
+        assert!(!accepts_base_url(url), "{url}");
+    }
+    let known = json!({ "kind": "anthropic", "baseUrl": "https://api.anthropic.com/v1" });
+    assert_eq!(display_name(&known), "Anthropic");
+    let own = json!({ "kind": "openaiCompatible", "baseUrl": "http://localhost:11434/v1" });
+    assert_eq!(display_name(&own), "localhost:11434");
+    let config = json!({ "settings": { "textGenerators": { "openai": {} } } });
+    assert_eq!(next_id(&config, "openai"), "openai-2");
+}
