@@ -14,11 +14,14 @@ pub const PROJECT_ORDER: &str = "Project order";
 pub const PROJECT_ORDER_DESCRIPTION: &str =
     "Order of projects in the sidebar project picker and command palette.";
 pub const WORKING_SECTION: &str = "Working section";
+pub const WORKING_SECTION_DESCRIPTION: &str = "Fold working and monitoring threads into a Working section. They return to the top of the inbox when they need you. The boring sidebar in Labs has no Working section.";
 pub const CONFIRMATIONS: &str = "Confirmations";
 pub const UNPIN_CONFIRMATION: &str = "Unpin confirmation";
 pub const UNPIN_CONFIRMATION_DESCRIPTION: &str =
     "Ask before unpinning a thread from the pinned section.";
 pub const ARCHIVE_CONFIRMATION: &str = "Archive confirmation";
+pub const ARCHIVE_CONFIRMATION_DESCRIPTION: &str =
+    "Require a second click on the inline archive action before a thread is archived.";
 pub const DELETE_CONFIRMATION: &str = "Delete confirmation";
 pub const DELETE_CONFIRMATION_DESCRIPTION: &str =
     "Ask before deleting a thread and its chat history.";
@@ -29,7 +32,10 @@ pub const QUIT_SHORTCUT_BEHAVIOR: &str = "Quit shortcut behavior";
 pub const QUIT_SHORTCUT_BEHAVIOR_DESCRIPTION: &str = "Hold mode also quits on two quick presses.";
 pub const DISPLAY: &str = "Display";
 pub const LANGUAGE: &str = "Language";
+pub const LANGUAGE_DESCRIPTION: &str = "System default follows your browser or OS language.";
 pub const TIME_FORMAT: &str = "Time format";
+pub const TIME_FORMAT_DESCRIPTION: &str =
+    "System default follows your browser or OS clock preference.";
 pub const SYSTEM_DEFAULT: &str = "System default";
 pub const OFF: &str = "Off";
 pub const NOTIFICATIONS_ONLY: &str = "Notifications only";

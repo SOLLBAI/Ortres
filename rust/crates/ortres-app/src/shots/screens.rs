@@ -294,3 +294,76 @@ panel!(panel_table, Table);
 panel!(panel_notebook, Notebook);
 panel!(panel_picture, Picture);
 panel!(panel_document, Document);
+
+struct ThreadShot {
+    theme: Theme,
+    timeline: Entity<screens::thread::timeline::view::TimelineView>,
+    find: Option<Entity<screens::thread::find::FindBar>>,
+}
+
+impl Render for ThreadShot {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .relative()
+            .size_full()
+            .bg(self.theme.colors.background)
+            .child(self.timeline.clone())
+            .children(self.find.clone())
+    }
+}
+
+fn recorded_timeline(
+    cx: &mut App,
+    opened: bool,
+) -> Entity<screens::thread::timeline::view::TimelineView> {
+    use screens::thread::timeline::{recorded, view::TimelineView};
+    cx.new(|cx| {
+        let mut view = TimelineView::recorded(recorded::conversation(), recorded::NOW, cx);
+        if opened {
+            recorded::open_everything(&mut view, cx);
+        }
+        view
+    })
+}
+
+pub fn thread_timeline(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    let (theme, timeline) = (theme.clone(), recorded_timeline(cx, false));
+    let find = None;
+    cx.new(|_| ThreadShot {
+        theme,
+        timeline,
+        find,
+    })
+    .into()
+}
+
+pub fn thread_tools(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    let (theme, timeline) = (theme.clone(), recorded_timeline(cx, true));
+    let find = None;
+    cx.new(|_| ThreadShot {
+        theme,
+        timeline,
+        find,
+    })
+    .into()
+}
+
+pub fn thread_find(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::thread::find::{FindBar, FindMatch};
+    let (theme, timeline) = (theme.clone(), recorded_timeline(cx, false));
+    timeline.update(cx, |view, cx| {
+        let found = FindMatch {
+            entry: "a1".to_owned(),
+            query: "cache".to_owned(),
+            occurrence: 0,
+        };
+        view.show_match(Some(found), cx);
+    });
+    let find = Some(cx.new(|cx| FindBar::recorded(window, cx)));
+    cx.new(|_| ThreadShot {
+        theme,
+        timeline,
+        find,
+    })
+    .into()
+}
