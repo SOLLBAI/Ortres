@@ -172,6 +172,15 @@ impl AcpRuntimeCore {
         let _ = self.events.send(event);
     }
 
+    /// For a runtime whose events nobody reads. The queue has no limit, and each changed option
+    /// queues the agent's whole option list twice, which for hundreds of models adds up fast.
+    pub fn discard_events(&self) {
+        if let Ok(mut queued) = self.queued_events.try_lock() {
+            queued.close();
+            while queued.try_recv().is_ok() {}
+        }
+    }
+
     /// Changes the projected state and queues the events of the change, as one step.
     pub fn project<Events: IntoIterator<Item = AcpParsedSessionEvent>>(
         &self,

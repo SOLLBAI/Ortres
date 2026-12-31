@@ -91,6 +91,7 @@ impl AcpRegistryRuntimes {
         let runtime = SessionRuntime::make(options, &self.host)
             .await
             .map_err(registry_error)?;
+        runtime.state().core.discard_events();
         Ok(Arc::new(RegistryRuntime(runtime)))
     }
 }

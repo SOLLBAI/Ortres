@@ -171,6 +171,18 @@ pub(crate) fn config(session_id: &str, mode_id: &str, model: &str) -> Value {
     )
 }
 
+#[test]
+fn discarded_events_leave_the_projected_state_alone() {
+    let core = core();
+    core.process_session_update(&config(ROOT, "ask", "default"));
+    core.discard_events();
+    core.process_session_update(&config(ROOT, "code", "gpt-5.4"));
+    assert!(core.events.is_closed());
+    assert!(queued(&core).is_empty());
+    assert_eq!(core.mode_state().unwrap().current_mode_id, "code");
+    assert_eq!(core.config_options()[1]["currentValue"], "gpt-5.4");
+}
+
 // AcpJsonRpcConnection.test.ts:182, both setup methods: the state does not know them apart
 #[test]
 fn buffers_root_metadata_while_startup_is_still_pending() {
