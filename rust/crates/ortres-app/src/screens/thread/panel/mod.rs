@@ -30,7 +30,7 @@ use gpui_kit::*;
 use self::file::FileView;
 use self::shared::{is_sheet, menu_button, tool_button};
 use self::tabs::{PREFERENCE, Tabs, same_tab, title};
-use super::page::{PanelTab, ThreadContext, ThreadEvent};
+use super::page::{Layout, PanelTab, ThreadContext, ThreadEvent};
 use crate::live::{self, Live};
 use crate::shell::shortcuts::{self, ModifierState, ShortcutContext};
 use crate::theme::Theme;
@@ -103,8 +103,11 @@ pub struct PanelView {
     /// The tabs closed in this thread, the latest last, so a shortcut can bring one back.
     closed: Vec<PanelTab>,
     save: Option<Task<()>>,
+    /// The presses of the title bar's button that were answered.
+    pressed: u32,
     _events: Subscription,
     _keys: Subscription,
+    _layout: Subscription,
 }
 
 impl PanelView {
@@ -141,6 +144,7 @@ impl PanelView {
                 this.shortcut(&event.keystroke, window, cx);
             }
         });
+        let layout = cx.observe_global_in::<Layout>(window, Self::follow_layout);
         let mut panel = Self {
             context,
             thread,
@@ -153,9 +157,14 @@ impl PanelView {
             chosen: 0,
             closed: Vec::new(),
             save: None,
+            pressed: cx
+                .try_global::<Layout>()
+                .map_or(0, |layout| layout.right_presses),
             _events: events,
             _keys: keys,
+            _layout: layout,
         };
+        panel.publish(cx);
         for (_, view) in &panel.others {
             if let Ok(device) = view.clone().downcast::<device::DeviceView>() {
                 cx.subscribe(&device, |this: &mut Self, _, _: &device::CloseTab, cx| {
@@ -222,6 +231,7 @@ impl PanelView {
                 .any(|tab| matches!(tab, PanelTab::File { path: open, .. } if open == path))
         });
         self.sync_streams(cx);
+        self.publish(cx);
         cx.notify();
         self.save = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_AFTER).await;
@@ -242,6 +252,40 @@ impl PanelView {
             .filter(|tab| !held.iter().any(|it| same_tab(it, tab)));
         self.closed.extend(gone);
         self.changed(cx);
+    }
+
+    /// Tells the title bar and the page whether the panel is open.
+    fn publish(&self, cx: &mut Context<Self>) {
+        let id = self
+            .context
+            .read(cx)
+            .thread_id()
+            .unwrap_or_default()
+            .to_owned();
+        if Layout::panel_open(&id, cx) != self.tabs.open {
+            let open = &mut cx.default_global::<Layout>().open_panels;
+            if self.tabs.open {
+                open.insert(id);
+            } else {
+                open.remove(&id);
+            }
+        }
+    }
+
+    fn follow_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(layout) = cx.try_global::<Layout>() else {
+            return;
+        };
+        let (presses, is_mine) = (
+            layout.right_presses,
+            self.context.read(cx).thread_id() == Some(layout.right_for.as_str()),
+        );
+        if presses != self.pressed {
+            self.pressed = presses;
+            if is_mine {
+                self.toggle(window, cx);
+            }
+        }
     }
 
     fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -754,22 +798,8 @@ impl Render for PanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::installed(cx).clone();
         if !self.tabs.open {
-            return div()
-                .flex_none()
-                .h_full()
-                .p_2()
-                .border_l_1()
-                .border_color(theme.colors.border)
-                .child(
-                    tool_button(
-                        "panel-toggle",
-                        Icon::new(AssetIcon::PanelRight),
-                        shortcuts::hint(strings::TOGGLE, "rightPanel.toggle", cx),
-                        false,
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle(window, cx))),
-                )
-                .into_any_element();
+            // The title bar's button opens it.
+            return Empty.into_any_element();
         }
         let window_width = f32::from(window.viewport_size().width);
         let sheet = is_sheet(window);

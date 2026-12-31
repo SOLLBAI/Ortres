@@ -58,6 +58,8 @@ pub enum RowKind {
         text: Option<Arc<str>>,
     },
     Line(Line),
+    /// A plan the agent proposes, as a card.
+    Plan,
     /// Work the server left out of the page; a click loads it.
     MoreWork {
         count: u64,
@@ -840,6 +842,7 @@ fn build(
                 push(RowKind::Assistant { text: None }, range);
             }
         }
+        Some("proposed_plan") if item.str("markdown").is_some() => push(RowKind::Plan, 0..0),
         _ if entry.is_page() && page(item).is_some() => {
             if let Some(page) = page(item) {
                 push(RowKind::Page(Box::new(page)), 0..0);

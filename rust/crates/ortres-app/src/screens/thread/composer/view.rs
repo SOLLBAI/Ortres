@@ -81,10 +81,6 @@ impl Composer {
         };
         let attachments = self.draw_attachments(cx);
         let input = self.draw_input(window, cx);
-        let has_focus = self.active_draft().is_some_and(|draft| {
-            let input = draft.input.read(cx);
-            input.focus_handle(cx).is_focused(window)
-        });
         let footer = self.draw_footer(cx);
         let image = self.draw_image(window, cx);
         let surface = div()
@@ -95,7 +91,7 @@ impl Composer {
             .flex_col()
             .rounded(sizes.radius_2xl)
             .border_1()
-            .border_color(if has_focus { colors.ring } else { outline })
+            .border_color(outline)
             .bg(fill)
             .when(is_light, |surface| surface.shadow_sm())
             .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(colors.ring))
@@ -107,10 +103,12 @@ impl Composer {
                 div()
                     .px(px(6.))
                     .pt_2()
+                    .min_h(px(71.))
                     .children(attachments.map(|strip| div().px(px(10.)).pt_2().child(strip)))
                     .child(input),
             )
             .child(footer);
+        let strip = self.draw_strip(cx);
         let drawer = drawer.map(|drawer| {
             div()
                 .absolute()
@@ -123,7 +121,13 @@ impl Composer {
         div()
             .w_full()
             .px(sizes.workspace_gutter)
-            .pb_4()
+            .map(|lane| {
+                if strip.is_some() {
+                    lane.pb_2()
+                } else {
+                    lane.pb_4()
+                }
+            })
             .flex()
             .justify_center()
             .on_key_down(cx.listener(Self::key_down))
@@ -135,10 +139,23 @@ impl Composer {
                     .flex_col()
                     .children(hero)
                     .children(dock)
-                    .child(div().relative().children(drawer).child(surface)),
+                    .child(div().relative().children(drawer).child(surface))
+                    .children(strip),
             )
             .children(image)
             .into_any_element()
+    }
+
+    /// The row under the box; a new thread also names its permissions there.
+    fn draw_strip(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let bar = self.strip.clone()?;
+        let is_new = self.thread_id().is_none();
+        let mode = is_new.then(|| self.mode_button(true, cx)).flatten();
+        let row = div().w_full().flex().items_center().gap_1().pt_2().pr_2();
+        let row = row
+            .child(div().flex_1().min_w_0().child(bar))
+            .children(mode);
+        Some(row.into_any_element())
     }
 
     fn placeholder(&self, cx: &App) -> SharedString {
@@ -415,7 +432,7 @@ impl Composer {
             .justify_end()
             .gap_2()
             .px_2()
-            .pb_2()
+            .pb(px(11.))
             .when(is_answering, |footer| footer.pt_2())
             .child(attach)
             .child(div().flex_1())
