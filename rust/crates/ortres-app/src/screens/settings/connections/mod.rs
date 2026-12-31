@@ -38,12 +38,11 @@ use crate::data::{
 use crate::live::{self, Live};
 use crate::theme::Theme;
 use crate::ui::{
-    AlertDialog, Badge, BadgeSize, BadgeVariant, Button, ButtonSize, ButtonVariant, Choice, Dialog,
-    IconButton, SegmentedTab, SegmentedTabs, SettingsPageContainer, SettingsRow, SettingsSection,
-    Switch, SwitchSize,
+    AlertDialog, Button, ButtonSize, ButtonVariant, Choice, Dialog, IconButton, SegmentedTab,
+    SegmentedTabs, SettingsPageContainer, SettingsRow, SettingsSection, Switch, SwitchSize,
 };
 
-use add::{Added, PairingForm};
+pub use add::{Added, PairingForm};
 use diagnosis::{
     Diagnosis, Hop, diagnose, is_unsupported, retrying, route_label, security, waits_for_approval,
 };
@@ -51,7 +50,7 @@ use link::{LinkDialog, Linked};
 use linking::{Back, Machine};
 use map::graph::{self, Outgoing, Phase};
 use map::{FleetMap, listed};
-pub use routes::routes_label;
+use routes::routes_label;
 use rules::{
     Health, KINDS, Link, LinkState, Scopes, detected_kind, link_urls, load_preference,
     machine_kind, mcp_url, offers_links, session_scopes, status,
@@ -1073,7 +1072,7 @@ impl ConnectionsScreen {
                     .children(progress.map(|it| format!("{it} ·")))
                     .child(fold_button(
                         format!("diagnosis-{key}"),
-                        copy::DETAILS,
+                        copy::DETAILS.into(),
                         is_open,
                         theme,
                         cx.listener(move |this, _: &ClickEvent, _, cx| {

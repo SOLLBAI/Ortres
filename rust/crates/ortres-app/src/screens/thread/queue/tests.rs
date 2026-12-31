@@ -81,7 +81,7 @@ fn a_queued_message_of_an_agent_is_folded_behind_its_sender(cx: &mut TestAppCont
     };
     assert_eq!(is_open(cx), Some(false));
     cx.update_window(window.into(), |_, window, cx| {
-        window.find("queued-head-q").click(window, cx);
+        window.click("queued-head-q", cx);
     })
     .unwrap();
     assert_eq!(is_open(cx), Some(true));
