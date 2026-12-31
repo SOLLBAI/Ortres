@@ -811,7 +811,6 @@ impl WorkflowsPage {
             .pb_0p5()
             .child(
                 run::pressable(("workflow-run", index), node.run.title.clone(), theme)
-                    .aria_selected(current)
                     .w_full()
                     .flex()
                     .flex_col()
