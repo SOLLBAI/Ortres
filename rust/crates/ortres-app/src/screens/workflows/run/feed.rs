@@ -72,6 +72,8 @@ pub struct RunFeed {
     shown_tab: Option<PaneTab>,
     /// Below `md` the page shows one of the list and the run.
     pub(crate) has_back: bool,
+    /// Whether the list of runs is out of sight, as `md:hidden` asks.
+    narrow: bool,
     width: Pixels,
     /// Fixed for pictures and tests; else the clock of this computer.
     now: Option<i64>,
@@ -123,6 +125,7 @@ impl RunFeed {
             confirm_cancel: false,
             shown_tab: None,
             has_back: false,
+            narrow: false,
             width: px(0.),
             now: None,
             feed: None,
@@ -563,9 +566,9 @@ impl RunFeed {
             .flex()
             .flex_col()
             .gap_1()
-            .when(self.has_back, |header| {
+            .when(self.has_back && self.narrow, |header| {
                 header.child(
-                    div().child(
+                    div().flex().child(
                         Button::new("workflow-back")
                             .icon(IconName::ArrowLeft)
                             .label(copy::RUNS)
@@ -1508,7 +1511,8 @@ impl RunFeed {
 }
 
 impl Render for RunFeed {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.narrow = window.viewport_size().width < px(768.);
         let wide = self.is_wide() && self.feed.is_some();
         let timeline = list(
             self.list.clone(),

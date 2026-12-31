@@ -667,7 +667,7 @@ impl Definitions {
                     .min_w_0()
                     .text_xs()
                     .text_color(colors.muted_foreground)
-                    .child(strings::EVERY_FILE_IN.replace("{directory}", &files.directory)),
+                    .child(intro_text(&files.directory, theme)),
             )
             .children(new_file);
         let list = if files.files.is_empty() {
@@ -698,6 +698,7 @@ impl Definitions {
                     .flex()
                     .items_center()
                     .gap_3()
+                    .rounded_none()
                     .px_3()
                     .py_2p5()
                     .when(at > 0, |row| row.border_t_1().border_color(colors.border))
@@ -868,4 +869,24 @@ impl Render for Definitions {
             .child(body)
             .children(self.dialogs(cx))
     }
+}
+
+/// The sentence over the files, with the directory set as code.
+fn intro_text(directory: &str, theme: &Theme) -> StyledText {
+    let (before, after) = strings::EVERY_FILE_IN
+        .split_once("{directory}")
+        .unwrap_or((strings::EVERY_FILE_IN, ""));
+    let run = |text: &str, family: &str, color| {
+        let mut run = TextStyle::default().to_run(text.len());
+        run.font = font(family.to_owned());
+        run.color = color;
+        run
+    };
+    let plain = &theme.typography.interface_font_family;
+    let code = &theme.typography.code_font_family;
+    StyledText::new(format!("{before}{directory}{after}")).with_runs(vec![
+        run(before, plain, theme.colors.muted_foreground),
+        run(directory, code, theme.colors.foreground),
+        run(after, plain, theme.colors.muted_foreground),
+    ])
 }

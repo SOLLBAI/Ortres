@@ -878,6 +878,7 @@ impl SearchScreen {
             .gap_x_3()
             .px_4()
             .py_2p5()
+            .rounded_b(theme.sizes.radius_2xl)
             .border_t_1()
             .border_color(colors.foreground.opacity(0.07))
             .bg(colors.foreground.opacity(0.025))
