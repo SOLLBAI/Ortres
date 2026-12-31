@@ -1,4 +1,4 @@
-﻿//! Placeholder for screen P7 (Pull requests: guide).
+//! Placeholder for screen P7 (Pull requests: guide).
 //! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
 
 pub const SCREEN_ID: &str = "P7";

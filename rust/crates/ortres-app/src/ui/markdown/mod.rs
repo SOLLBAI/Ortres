@@ -9,11 +9,11 @@ pub mod links;
 
 use std::sync::Arc;
 
+use gpui_kit::base::Theme;
 use gpui_kit::base::markdown_ast::Node as MdastNode;
 use gpui_kit::base::text::{
     MarkdownExtensions, MarkdownNode, MarkdownParseContext, MarkdownPlugin, TextView,
 };
-use gpui_kit::base::Theme;
 use gpui_kit::*;
 
 pub use code_block::{
@@ -21,9 +21,9 @@ pub use code_block::{
     highlighter_language_of, serialize_code_block_to_markdown, wrap_inline_code,
 };
 pub use links::{
-    FileCopyMenuItem, FileLinkMeta, FilePrimaryActions, MarkdownLinkKind, can_use_file_shell_actions,
-    classify_markdown_link, file_copy_menu_items, has_file_primary_action,
-    resolve_file_link_meta, should_use_browser_primary_action,
+    FileCopyMenuItem, FileLinkMeta, FilePrimaryActions, MarkdownLinkKind,
+    can_use_file_shell_actions, classify_markdown_link, file_copy_menu_items,
+    has_file_primary_action, resolve_file_link_meta, should_use_browser_primary_action,
 };
 
 pub type MarkdownActionHandler = Arc<dyn Fn(MarkdownLinkKind, &mut Window, &mut App) + Send + Sync>;
@@ -154,12 +154,7 @@ pub fn markdown_extensions(options: MarkdownOptions) -> MarkdownExtensions {
                 .border_color(colors.primary)
                 .pl_2()
                 .py_1()
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(colors.primary)
-                        .child(title),
-                )
+                .child(div().text_xs().text_color(colors.primary).child(title))
         });
     }
     extensions.plugin(LinkChipPlugin::with_options(options))

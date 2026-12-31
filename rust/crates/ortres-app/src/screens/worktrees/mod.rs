@@ -1,4 +1,4 @@
-﻿//! Placeholder for screen U10 (Worktrees: several at once and the base branch).
+//! Placeholder for screen U10 (Worktrees: several at once and the base branch).
 //! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
 
 pub const SCREEN_ID: &str = "U10";

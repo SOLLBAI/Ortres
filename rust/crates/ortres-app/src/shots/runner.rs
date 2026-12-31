@@ -18,8 +18,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::assets::AllAssets;
-use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{AnyView, App, Context, IntoElement, Render, Window, div};
+use ortres_app::theme::{Theme, apply_to_gpui_kit};
 use serde_json::Value;
 
 use crate::manifest;
@@ -29,10 +29,10 @@ use crate::registry::{self, ScreenShot};
 pub const THEMES: [&str; 2] = ["light", "dark"];
 pub const SIZES: [(&str, f32, f32); 2] = [("wide", 1280.0, 800.0), ("narrow", 720.0, 800.0)];
 
-fn theme_mode(name: &str) -> Result<ThemeMode, String> {
+fn theme_for(name: &str) -> Result<Theme, String> {
     match name {
-        "light" => Ok(ThemeMode::Light),
-        "dark" => Ok(ThemeMode::Dark),
+        "light" => Ok(Theme::light()),
+        "dark" => Ok(Theme::dark()),
         other => Err(format!("unknown theme {other:?}")),
     }
 }
@@ -96,12 +96,12 @@ fn run_shots(out_dir: &Path) -> Result<(), String> {
     let mut records = Vec::new();
     for shot in registry::SCREENSHOTS {
         for theme_name in THEMES {
-            let mode = theme_mode(theme_name)?;
+            let theme = theme_for(theme_name)?;
             for (size_name, width, height) in SIZES {
                 let file = manifest::screenshot_file_name(shot.id, theme_name, size_name);
                 let path = out_dir.join(&file);
                 let (width_px, height_px) =
-                    capture(shot, mode, theme_name, size_name, width, height, &path)?;
+                    capture(shot, &theme, theme_name, size_name, width, height, &path)?;
                 records.push(manifest::record(
                     shot.id, theme_name, size_name, &file, &path, width_px, height_px,
                 )?);
@@ -143,15 +143,15 @@ fn window_options(width: f32, height: f32) -> gpui_kit::WindowOptions {
 /// leaves it for the GPUI Kit stdin driver set up by the parent (`GPUI_KIT_DRIVER=stdin`).
 fn run_child(id: &str, theme_name: &str, size_name: &str) -> Result<(), String> {
     let screen = *registry::find(id).ok_or_else(|| format!("unknown screen {id:?}"))?;
-    let mode = theme_mode(theme_name)?;
+    let theme = theme_for(theme_name)?;
     let (width, height) = size_for(size_name)?;
     gpui_kit::application()
         .with_assets(AllAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
-            Theme::change(mode, None, cx);
+            apply_to_gpui_kit(&theme, cx);
             gpui_kit::open_window(window_options(width, height), cx, move |window, cx| {
-                let view = (screen.build)(window, cx);
+                let view = (screen.build)(&theme, window, cx);
                 cx.new(|_| ShotWindow { view })
             })
             .detach_and_log_err(cx);
@@ -188,7 +188,7 @@ fn quote_driver_path(path: &Path) -> String {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn capture(
     shot: &ScreenShot,
-    mode: ThemeMode,
+    theme: &Theme,
     _theme_name: &str,
     _size_name: &str,
     width: f32,
@@ -206,11 +206,12 @@ fn capture(
         gpui_kit::platform::current_headless_renderer,
     );
     cx.update(gpui_kit::init);
-    cx.update(|cx| Theme::change(mode, None, cx));
+    cx.update(|cx| apply_to_gpui_kit(theme, cx));
     let screen = *shot;
+    let screen_theme = theme.clone();
     let opening = cx.update(|cx| {
         gpui_kit::open_window(window_options(width, height), cx, move |window, cx| {
-            let view = (screen.build)(window, cx);
+            let view = (screen.build)(&screen_theme, window, cx);
             cx.new(|_| ShotWindow { view })
         })
     });
@@ -246,7 +247,7 @@ fn capture(
 #[cfg(windows)]
 fn capture(
     shot: &ScreenShot,
-    _mode: ThemeMode,
+    _theme: &Theme,
     theme_name: &str,
     size_name: &str,
     _width: f32,
@@ -335,7 +336,7 @@ fn capture(
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn capture(
     shot: &ScreenShot,
-    _mode: ThemeMode,
+    _theme: &Theme,
     _theme_name: &str,
     _size_name: &str,
     _width: f32,
@@ -365,7 +366,7 @@ mod tests {
             parse_cli(
                 [
                     "--child".to_owned(),
-                    "placeholder".to_owned(),
+                    "shell".to_owned(),
                     "dark".to_owned(),
                     "narrow".to_owned(),
                 ]
@@ -373,7 +374,7 @@ mod tests {
             )
             .expect("child"),
             Cli::Child {
-                id: "placeholder".to_owned(),
+                id: "shell".to_owned(),
                 theme: "dark".to_owned(),
                 size: "narrow".to_owned(),
             }
@@ -385,9 +386,9 @@ mod tests {
     #[test]
     fn themes_and_sizes_are_the_four_issue_axes() {
         assert_eq!(THEMES, ["light", "dark"]);
-        assert!(theme_mode("light").is_ok());
-        assert!(theme_mode("dark").is_ok());
-        assert!(theme_mode("blue").is_err());
+        assert!(theme_for("light").is_ok());
+        assert!(theme_for("dark").is_ok());
+        assert!(theme_for("blue").is_err());
         assert_eq!(size_for("wide").expect("wide").1, 800.0);
         assert_eq!(size_for("narrow").expect("narrow").1, 800.0);
         assert!(size_for("tiny").is_err());

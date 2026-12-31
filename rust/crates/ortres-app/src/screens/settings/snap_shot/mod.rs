@@ -1,4 +1,4 @@
-﻿//! Placeholder for screen S23 (SnapShots).
+//! Placeholder for screen S23 (SnapShots).
 //! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
 
 pub const SCREEN_ID: &str = "S23";

@@ -1,4 +1,4 @@
-﻿//! Placeholder for screen U11 (Related threads and automations).
+//! Placeholder for screen U11 (Related threads and automations).
 //! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
 
 pub const SCREEN_ID: &str = "U11";

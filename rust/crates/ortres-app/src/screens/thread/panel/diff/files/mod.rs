@@ -1,4 +1,4 @@
-﻿//! Placeholder for screen D4 (Diffs: list of files and comments).
+//! Placeholder for screen D4 (Diffs: list of files and comments).
 //! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
 
 pub const SCREEN_ID: &str = "D4";

@@ -24,8 +24,7 @@ pub const MAX_CONTRAST: u16 = 200;
 
 pub const DEFAULT_SANS_FONT_STACK: &str =
     "-apple-system, BlinkMacSystemFont, \"Inter Variable\", \"Segoe UI\", system-ui, sans-serif";
-pub const DEFAULT_CODE_FONT_STACK: &str =
-    "ui-monospace, \"SF Mono\", \"SFMono-Regular\", Menlo, Consolas, \"Liberation Mono\", monospace";
+pub const DEFAULT_CODE_FONT_STACK: &str = "ui-monospace, \"SF Mono\", \"SFMono-Regular\", Menlo, Consolas, \"Liberation Mono\", monospace";
 
 /// Every `--app-theme-*` role a theme file may override (the 51 roles of index.css).
 pub const THEME_ID_ROLES: [&str; 51] = [

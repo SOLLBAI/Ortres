@@ -1,4 +1,4 @@
-﻿//! Placeholder for screen S10 (Chat and threads).
+//! Placeholder for screen S10 (Chat and threads).
 //! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
 
 pub const SCREEN_ID: &str = "S10";

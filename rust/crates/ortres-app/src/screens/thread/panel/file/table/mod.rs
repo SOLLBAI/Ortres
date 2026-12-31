@@ -1,4 +1,4 @@
-﻿//! Placeholder for screen D6 (Files: tables and notebooks).
+//! Placeholder for screen D6 (Files: tables and notebooks).
 //! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
 
 pub const SCREEN_ID: &str = "D6";

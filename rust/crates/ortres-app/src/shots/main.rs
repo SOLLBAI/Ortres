@@ -2,8 +2,8 @@
 //! and narrow, and writes `manifest.json`. Enabled by the crate's `shots` feature (the normal
 //! application does not turn on the gpui-kit driver); see `runner.rs` for the per-OS mechanism.
 
+mod foundation;
 mod manifest;
-mod placeholder;
 mod registry;
 mod runner;
 mod sha256;

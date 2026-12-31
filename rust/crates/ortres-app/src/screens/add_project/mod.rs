@@ -1,4 +1,4 @@
-﻿//! Placeholder for screen U7 (Adding a project).
+//! Placeholder for screen U7 (Adding a project).
 //! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
 
 pub const SCREEN_ID: &str = "U7";

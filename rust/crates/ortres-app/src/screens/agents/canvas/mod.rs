@@ -1,4 +1,4 @@
-﻿//! Placeholder for screen A2 (Agents: the canvas).
+//! Placeholder for screen A2 (Agents: the canvas).
 //! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
 
 pub const SCREEN_ID: &str = "A2";

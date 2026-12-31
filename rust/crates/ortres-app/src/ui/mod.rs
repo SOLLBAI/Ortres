@@ -14,6 +14,7 @@ pub mod empty;
 pub mod input;
 pub mod list;
 pub mod loading;
+pub mod markdown;
 pub mod menu;
 pub mod select;
 pub mod settings;

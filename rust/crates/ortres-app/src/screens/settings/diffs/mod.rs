@@ -1,4 +1,4 @@
-﻿//! Placeholder for screen S13 (Diffs & pull requests).
+//! Placeholder for screen S13 (Diffs & pull requests).
 //! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
 
 pub const SCREEN_ID: &str = "S13";

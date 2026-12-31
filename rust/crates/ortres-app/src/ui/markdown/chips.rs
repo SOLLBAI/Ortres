@@ -10,7 +10,9 @@ use ortres_shared::assistant_citations::{
 use ortres_shared::composer_context_references::{
     ContextReference, collect_composer_context_references,
 };
-use ortres_shared::inline_skills::{InlineSkill, format_provider_skill_display_name, match_inline_skills};
+use ortres_shared::inline_skills::{
+    InlineSkill, format_provider_skill_display_name, match_inline_skills,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MarkdownChipKind {
@@ -82,7 +84,8 @@ pub fn model_chips(text: &str) -> Vec<MarkdownChip> {
 
 /// What a message shows when citations and context chips are drawn as labels.
 pub fn message_with_labels(text: &str) -> String {
-    let context = ortres_shared::composer_context_references::composer_context_references_to_labels(text);
+    let context =
+        ortres_shared::composer_context_references::composer_context_references_to_labels(text);
     assistant_citations_to_plain_text(&context)
 }
 
@@ -115,8 +118,14 @@ mod tests {
         assert_eq!(chips.len(), 1);
         assert_eq!(chips[0].kind, MarkdownChipKind::Citation);
         assert_eq!(chips[0].label, "Where this came from");
-        assert_eq!(&text[chips[0].start..chips[0].end], format!("[Where this came from]({href})"));
-        assert_eq!(message_with_labels(&text), "before Where this came from after");
+        assert_eq!(
+            &text[chips[0].start..chips[0].end],
+            format!("[Where this came from]({href})")
+        );
+        assert_eq!(
+            message_with_labels(&text),
+            "before Where this came from after"
+        );
     }
 
     #[test]
@@ -125,6 +134,9 @@ mod tests {
         assert_eq!(chips.len(), 1);
         assert_eq!(chips[0].kind, MarkdownChipKind::Model);
         assert_eq!(chips[0].label, "model:codex/gpt-5.2");
-        assert_eq!(&"use model:codex/gpt-5.2 for this"[chips[0].start..chips[0].end], "model:codex/gpt-5.2");
+        assert_eq!(
+            &"use model:codex/gpt-5.2 for this"[chips[0].start..chips[0].end],
+            "model:codex/gpt-5.2"
+        );
     }
 }

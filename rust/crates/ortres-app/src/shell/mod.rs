@@ -2,9 +2,8 @@
 //! folder-per-screen registry (F5, #4147).
 //!
 //! Ported from `apps/web/src/components/AppSidebarLayout.tsx`, `AppMenubar.tsx`,
-//! `AppRail.tsx`, `SidebarChrome.tsx` and `mainAppLocation.ts`. F1 opens one
-//! application window; call [`open_shell_window`] from `lib.rs` (or construct
-//! [`Shell::new`]) to render this shell instead of the placeholder `AppRoot`.
+//! `AppRail.tsx`, `SidebarChrome.tsx` and `mainAppLocation.ts`. `open_app_window`
+//! in `lib.rs` opens the one application window with this shell.
 //!
 //! Colours, radii and type come from `crate::theme::Theme` (F2); controls come
 //! from `crate::ui` (F3). The shell keeps only the frame numbers that the web
@@ -895,12 +894,14 @@ pub fn render_placeholder(
     shell.render_placeholder_view(window, cx)
 }
 
-/// Open the single application window with the shell. F1 calls this from
-/// `open_app_window` once `mod shell; mod screens;` are declared in `lib.rs`.
+/// Open the single application window with the shell, light or dark like the system.
 /// Applies the shell's `Theme` to GPUI Kit so the `crate::ui` controls in the
 /// title bar, rail and sidebar share the same tokens as the screens.
 pub fn open_shell_window(cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<Shell>)>> {
-    let theme = Theme::light();
+    let theme = match cx.window_appearance() {
+        WindowAppearance::Dark | WindowAppearance::VibrantDark => Theme::dark(),
+        WindowAppearance::Light | WindowAppearance::VibrantLight => Theme::light(),
+    };
     gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
         crate::theme::apply_to_gpui_kit(&theme, cx);
         let shell_theme = theme.clone();

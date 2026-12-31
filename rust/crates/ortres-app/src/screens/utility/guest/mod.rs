@@ -1,4 +1,4 @@
-﻿//! Placeholder for screen UT4 (Guest).
+//! Placeholder for screen UT4 (Guest).
 //! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
 
 pub const SCREEN_ID: &str = "UT4";

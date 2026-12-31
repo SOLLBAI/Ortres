@@ -1,4 +1,4 @@
-﻿//! Placeholder for screen A5 (Agents: rules of a team).
+//! Placeholder for screen A5 (Agents: rules of a team).
 //! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
 
 pub const SCREEN_ID: &str = "A5";

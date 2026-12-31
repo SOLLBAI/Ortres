@@ -1,4 +1,4 @@
-﻿//! Placeholder for screen S6 (Appearance).
+//! Placeholder for screen S6 (Appearance).
 //! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
 
 pub const SCREEN_ID: &str = "S6";

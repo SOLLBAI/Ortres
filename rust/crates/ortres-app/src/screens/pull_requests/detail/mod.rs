@@ -1,4 +1,4 @@
-﻿//! Placeholder for screen P1 (Pull requests: one pull request).
+//! Placeholder for screen P1 (Pull requests: one pull request).
 //! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
 
 pub const SCREEN_ID: &str = "P1";

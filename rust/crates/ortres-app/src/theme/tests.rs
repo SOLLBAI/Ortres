@@ -208,53 +208,125 @@ fn component_tokens_cover_guest_update_terminal_diff_and_composer_groups() {
     assert_eq!(dark.colors.guest, c(0xd946ef));
     assert_eq!(light.colors.guest_foreground, c(0xc026d3));
     assert_eq!(dark.colors.guest_foreground, c(0xf0abfc));
-    assert_eq!(light.colors.guest_surface, mix_srgb(light.colors.guest, 0.14, light.colors.message_surface));
-    assert_eq!(dark.colors.guest_surface, mix_srgb(dark.colors.guest, 0.14, dark.colors.message_surface));
+    assert_eq!(
+        light.colors.guest_surface,
+        mix_srgb(light.colors.guest, 0.14, light.colors.message_surface)
+    );
+    assert_eq!(
+        dark.colors.guest_surface,
+        mix_srgb(dark.colors.guest, 0.14, dark.colors.message_surface)
+    );
     assert_eq!(light.colors.update, light.colors.primary);
     assert_eq!(dark.colors.update_foreground, c(0x60a5fa));
     assert_eq!(light.colors.scrollbar_thumb, c(0xd9d9d9));
     assert_eq!(light.colors.scrollbar_thumb_hover, c(0xbfbfbf));
     assert_eq!(dark.colors.scrollbar_thumb, hsla(0.0, 0.0, 1.0, 0.36));
     assert_eq!(dark.colors.scrollbar_thumb_hover, hsla(0.0, 0.0, 1.0, 0.45));
-    assert_eq!(light.colors.terminal_background, mix_srgb(c(0xffffff), 0.98, c(0x000000)));
-    assert_eq!(light.colors.terminal_frame_background, mix_srgb(c(0xffffff), 0.96, c(0x000000)));
-    assert_eq!(dark.colors.terminal_background, mix_srgb(c(0x0a0a0a), 0.94, c(0x000000)));
+    assert_eq!(
+        light.colors.terminal_background,
+        mix_srgb(c(0xffffff), 0.98, c(0x000000))
+    );
+    assert_eq!(
+        light.colors.terminal_frame_background,
+        mix_srgb(c(0xffffff), 0.96, c(0x000000))
+    );
+    assert_eq!(
+        dark.colors.terminal_background,
+        mix_srgb(c(0x0a0a0a), 0.94, c(0x000000))
+    );
     assert_eq!(dark.colors.terminal_foreground, dark.colors.foreground);
-    assert_eq!(dark.colors.terminal_selection_background, c(0xb4cbff).opacity(0.25));
+    assert_eq!(
+        dark.colors.terminal_selection_background,
+        c(0xb4cbff).opacity(0.25)
+    );
 
     let components = &light.components;
     assert_eq!(components.composer.shadow, hsla(0.0, 0.0, 0.0, 0.05));
     assert_eq!(components.composer.shadow_dark, hsla(0.0, 0.0, 0.0, 0.75));
-    assert_eq!(components.composer.control_highlight, hsla(0.0, 0.0, 1.0, 0.16));
-    assert_eq!(components.composer.control_pressed, hsla(0.0, 0.0, 0.0, 0.08));
+    assert_eq!(
+        components.composer.control_highlight,
+        hsla(0.0, 0.0, 1.0, 0.16)
+    );
+    assert_eq!(
+        components.composer.control_pressed,
+        hsla(0.0, 0.0, 0.0, 0.08)
+    );
     assert_eq!(components.alert_glass.neutral, light.colors.transparent);
     assert_eq!(components.alert_glass.error, light.colors.destructive);
     assert_eq!(components.alert_glass.info, light.colors.info);
     assert_eq!(components.alert_glass.success, light.colors.success);
     assert_eq!(components.alert_glass.warning, light.colors.warning);
-    assert_eq!(components.control_icon_color, light.colors.contrast_toolbar_control_foreground);
-    assert_eq!(components.titlebar_control_icon_color, light.colors.contrast_toolbar_foreground);
+    assert_eq!(
+        components.control_icon_color,
+        light.colors.contrast_toolbar_control_foreground
+    );
+    assert_eq!(
+        components.titlebar_control_icon_color,
+        light.colors.contrast_toolbar_foreground
+    );
     assert_eq!(components.diffs.bg, light.colors.code_background);
     assert_eq!(components.diffs.light_bg, light.colors.code_background);
     assert_eq!(components.diffs.dark_bg, light.colors.code_background);
     assert_eq!(components.diffs.search_panel_bg, light.colors.popover);
-    assert_eq!(components.diffs.search_panel_fg, light.colors.popover_foreground);
+    assert_eq!(
+        components.diffs.search_panel_fg,
+        light.colors.popover_foreground
+    );
     assert_eq!(components.diffs.search_panel_modified, light.colors.primary);
     assert_eq!(components.diffs.search_panel_inset_top, gpui_kit::px(40.0));
     assert_eq!(components.diffs.font_family, light.typography.mono_stack);
-    assert_eq!(components.diffs.header_font_family, light.typography.sans_stack);
-    assert_eq!(components.diffs.header_font_fallback, light.typography.sans_stack);
-    assert_eq!(components.diffs.addition_color_override, light.diff.addition);
-    assert_eq!(components.diffs.deletion_color_override, light.diff.deletion);
-    assert_eq!(components.diffs.trees_status_added_override, light.diff.addition);
-    assert_eq!(components.diffs.trees_status_deleted_override, light.diff.deletion);
-    assert_eq!(components.diffs.trees_status_untracked_override, light.diff.addition);
-    assert_eq!(components.diffs.trees_git_added_color_override, light.diff.addition);
-    assert_eq!(components.diffs.trees_git_deleted_color_override, light.diff.deletion);
-    assert_eq!(components.diffs.trees_git_untracked_color_override, light.diff.addition);
-    assert_eq!(components.search_match.foreground, light.components.search_match.active_foreground);
-    assert_ne!(components.search_match.background, dark.components.search_match.background);
-    assert_ne!(components.search_match.active_background, components.search_match.background);
+    assert_eq!(
+        components.diffs.header_font_family,
+        light.typography.sans_stack
+    );
+    assert_eq!(
+        components.diffs.header_font_fallback,
+        light.typography.sans_stack
+    );
+    assert_eq!(
+        components.diffs.addition_color_override,
+        light.diff.addition
+    );
+    assert_eq!(
+        components.diffs.deletion_color_override,
+        light.diff.deletion
+    );
+    assert_eq!(
+        components.diffs.trees_status_added_override,
+        light.diff.addition
+    );
+    assert_eq!(
+        components.diffs.trees_status_deleted_override,
+        light.diff.deletion
+    );
+    assert_eq!(
+        components.diffs.trees_status_untracked_override,
+        light.diff.addition
+    );
+    assert_eq!(
+        components.diffs.trees_git_added_color_override,
+        light.diff.addition
+    );
+    assert_eq!(
+        components.diffs.trees_git_deleted_color_override,
+        light.diff.deletion
+    );
+    assert_eq!(
+        components.diffs.trees_git_untracked_color_override,
+        light.diff.addition
+    );
+    assert_eq!(
+        components.search_match.foreground,
+        light.components.search_match.active_foreground
+    );
+    assert_ne!(
+        components.search_match.background,
+        dark.components.search_match.background
+    );
+    assert_ne!(
+        components.search_match.active_background,
+        components.search_match.background
+    );
 
     let blue = Theme::resolve(
         Appearance::Dark,
@@ -265,7 +337,10 @@ fn component_tokens_cover_guest_update_terminal_diff_and_composer_groups() {
     );
     assert_eq!(blue.components.diffs.addition_color_override, c(0x60a5fa));
     assert_eq!(blue.components.diffs.deletion_color_override, c(0xfb923c));
-    assert_eq!(blue.components.diffs.trees_git_added_color_override, c(0x60a5fa));
+    assert_eq!(
+        blue.components.diffs.trees_git_added_color_override,
+        c(0x60a5fa)
+    );
 }
 
 #[test]
@@ -276,8 +351,18 @@ fn dark_oled_gray_sidebar_and_titlebar_overrides_match_css() {
     assert_eq!(light.colors.sidebar_row_active, c(0xffffff));
     assert_eq!(light.colors.sidebar_row_selected, c(0xffffff));
     assert_eq!(light.colors.sidebar_control_surface, c(0xf4f4f5));
-    assert_eq!(light.colors.sidebar_secondary_label, light.colors.secondary_label);
-    assert_eq!(light.colors.sidebar_icon_color, mix_srgb(light.colors.contrast_sidebar_muted_foreground, 0.85, light.colors.sidebar));
+    assert_eq!(
+        light.colors.sidebar_secondary_label,
+        light.colors.secondary_label
+    );
+    assert_eq!(
+        light.colors.sidebar_icon_color,
+        mix_srgb(
+            light.colors.contrast_sidebar_muted_foreground,
+            0.85,
+            light.colors.sidebar
+        )
+    );
 
     let dark = Theme::dark();
     assert_eq!(dark.colors.background, c(0x000000));
@@ -322,44 +407,131 @@ fn dark_oled_gray_sidebar_and_titlebar_overrides_match_css() {
 
 #[test]
 fn contrast_formulas_match_the_css_composition_rules() {
-    for (appearance, target) in [(Appearance::Light, c(0x000000)), (Appearance::Dark, c(0xffffff))] {
-        let base = Theme::resolve(appearance, DarkStyle::Oled, Contrast::default(), DiffColorScheme::Default, &FontPreferences::default());
-        assert_eq!(base.colors.contrast_toolbar_foreground, base.colors.toolbar_foreground);
-        assert_eq!(base.colors.contrast_toolbar_border, base.colors.toolbar_border);
-        assert_eq!(base.colors.contrast_toolbar_control_foreground, base.colors.toolbar_control_foreground);
+    for (appearance, target) in [
+        (Appearance::Light, c(0x000000)),
+        (Appearance::Dark, c(0xffffff)),
+    ] {
+        let base = Theme::resolve(
+            appearance,
+            DarkStyle::Oled,
+            Contrast::default(),
+            DiffColorScheme::Default,
+            &FontPreferences::default(),
+        );
+        assert_eq!(
+            base.colors.contrast_toolbar_foreground,
+            base.colors.toolbar_foreground
+        );
+        assert_eq!(
+            base.colors.contrast_toolbar_border,
+            base.colors.toolbar_border
+        );
+        assert_eq!(
+            base.colors.contrast_toolbar_control_foreground,
+            base.colors.toolbar_control_foreground
+        );
         assert_eq!(base.colors.contrast_input, base.colors.input);
         assert_eq!(base.colors.contrast_border, base.colors.border);
         assert_eq!(base.colors.contrast_foreground, base.colors.foreground);
-        assert_eq!(base.colors.contrast_muted_foreground, base.colors.muted_foreground);
+        assert_eq!(
+            base.colors.contrast_muted_foreground,
+            base.colors.muted_foreground
+        );
         assert_eq!(base.colors.contrast_placeholder, base.colors.placeholder);
-        assert_eq!(base.colors.contrast_secondary_label, base.colors.secondary_label);
+        assert_eq!(
+            base.colors.contrast_secondary_label,
+            base.colors.secondary_label
+        );
         assert_eq!(base.colors.contrast_icon_muted, base.colors.icon_muted);
-        assert_eq!(base.colors.contrast_card_foreground, base.colors.card_foreground);
-        assert_eq!(base.colors.contrast_popover_foreground, base.colors.popover_foreground);
-        assert_eq!(base.colors.contrast_accent_foreground, base.colors.accent_foreground);
-        assert_eq!(base.colors.contrast_secondary_foreground, base.colors.secondary_foreground);
-        assert_eq!(base.colors.contrast_message_foreground, base.colors.message_foreground);
-        assert_eq!(base.colors.contrast_sidebar_foreground, base.colors.sidebar_foreground);
-        assert_eq!(base.colors.contrast_sidebar_muted_foreground, base.colors.sidebar_muted_foreground);
-        assert_eq!(base.colors.contrast_sidebar_border, base.colors.sidebar_border);
+        assert_eq!(
+            base.colors.contrast_card_foreground,
+            base.colors.card_foreground
+        );
+        assert_eq!(
+            base.colors.contrast_popover_foreground,
+            base.colors.popover_foreground
+        );
+        assert_eq!(
+            base.colors.contrast_accent_foreground,
+            base.colors.accent_foreground
+        );
+        assert_eq!(
+            base.colors.contrast_secondary_foreground,
+            base.colors.secondary_foreground
+        );
+        assert_eq!(
+            base.colors.contrast_message_foreground,
+            base.colors.message_foreground
+        );
+        assert_eq!(
+            base.colors.contrast_sidebar_foreground,
+            base.colors.sidebar_foreground
+        );
+        assert_eq!(
+            base.colors.contrast_sidebar_muted_foreground,
+            base.colors.sidebar_muted_foreground
+        );
+        assert_eq!(
+            base.colors.contrast_sidebar_border,
+            base.colors.sidebar_border
+        );
 
-        let low = Theme::resolve(appearance, DarkStyle::Oled, Contrast(50), DiffColorScheme::Default, &FontPreferences::default());
+        let low = Theme::resolve(
+            appearance,
+            DarkStyle::Oled,
+            Contrast(50),
+            DiffColorScheme::Default,
+            &FontPreferences::default(),
+        );
         assert_ne!(low.colors.contrast_foreground, base.colors.foreground);
-        assert_ne!(low.colors.contrast_sidebar_foreground, base.colors.sidebar_foreground);
-        assert_eq!(low.colors.contrast_toolbar_border, mix_srgb(base.colors.toolbar_border, 0.5, base.colors.transparent));
+        assert_ne!(
+            low.colors.contrast_sidebar_foreground,
+            base.colors.sidebar_foreground
+        );
+        assert_eq!(
+            low.colors.contrast_toolbar_border,
+            mix_srgb(base.colors.toolbar_border, 0.5, base.colors.transparent)
+        );
 
-        let high = Theme::resolve(appearance, DarkStyle::Oled, Contrast(200), DiffColorScheme::Default, &FontPreferences::default());
-        assert_eq!(high.colors.contrast_foreground, target, "boost 100% mixes fully toward the target");
+        let high = Theme::resolve(
+            appearance,
+            DarkStyle::Oled,
+            Contrast(200),
+            DiffColorScheme::Default,
+            &FontPreferences::default(),
+        );
+        assert_eq!(
+            high.colors.contrast_foreground, target,
+            "boost 100% mixes fully toward the target"
+        );
         assert_eq!(high.colors.contrast_sidebar_foreground, target);
         assert_eq!(high.colors.contrast_toolbar_foreground, target);
         assert_ne!(high.colors.contrast_border, base.colors.border);
-        assert_ne!(high.colors.contrast_sidebar_border, base.colors.sidebar_border);
-        assert_eq!(high.colors.contrast_border, mix_srgb(base.colors.border, 0.75, base.colors.foreground));
+        assert_ne!(
+            high.colors.contrast_sidebar_border,
+            base.colors.sidebar_border
+        );
+        assert_eq!(
+            high.colors.contrast_border,
+            mix_srgb(base.colors.border, 0.75, base.colors.foreground)
+        );
     }
     // Out-of-range contrast clamps in the resolved theme too.
-    let clamped = Theme::resolve(Appearance::Light, DarkStyle::Oled, Contrast(5), DiffColorScheme::Default, &FontPreferences::default());
+    let clamped = Theme::resolve(
+        Appearance::Light,
+        DarkStyle::Oled,
+        Contrast(5),
+        DiffColorScheme::Default,
+        &FontPreferences::default(),
+    );
     assert_eq!(clamped.contrast, Contrast(50));
-    let clamped_high = Theme::resolve(Appearance::Light, DarkStyle::Oled, Contrast(999), DiffColorScheme::Default, &FontPreferences::default());
+    let clamped_high = Theme::resolve(
+        Appearance::Light,
+        DarkStyle::Oled,
+        Contrast(999),
+        DiffColorScheme::Default,
+        &FontPreferences::default(),
+    );
     assert_eq!(clamped_high.contrast, Contrast(200));
 }
 
@@ -385,11 +557,21 @@ fn typography_runtime_preferences_clamp_trim_and_fall_back() {
     assert_eq!(trimmed.code_font_family, "My Mono");
 
     assert_eq!(default.prompt_touch_size, gpui_kit::px(16.0));
-    let large = Typography::resolve(&FontPreferences { prompt_font_size: 20.0, ..FontPreferences::default() });
+    let large = Typography::resolve(&FontPreferences {
+        prompt_font_size: 20.0,
+        ..FontPreferences::default()
+    });
     assert_eq!(large.prompt_touch_size, gpui_kit::px(20.0));
-    let small = Typography::resolve(&FontPreferences { prompt_font_size: 1.0, ..FontPreferences::default() });
+    let small = Typography::resolve(&FontPreferences {
+        prompt_font_size: 1.0,
+        ..FontPreferences::default()
+    });
     assert_eq!(small.prompt_size, gpui_kit::px(12.0));
-    assert_eq!(small.prompt_touch_size, gpui_kit::px(16.0), "touch prompt never drops below 16px");
+    assert_eq!(
+        small.prompt_touch_size,
+        gpui_kit::px(16.0),
+        "touch prompt never drops below 16px"
+    );
     assert_eq!(default.line_height_2xs, 16.0);
     assert_eq!(default.line_height_3xs, 14.0);
     assert_eq!(gpui_kit::px(default.line_height_4xs), default.text_4xs);
@@ -418,7 +600,10 @@ fn theme_id_palette_applies_every_role_and_derived_dependencies() {
         assert_eq!(palette.len(), 1, "{role} must be accepted");
         assert_eq!(palette.get(role), Some(marker));
         let theme = base.clone().with_palette(&palette);
-        assert_ne!(theme.colors, base.colors, "{role} must map to a colour field");
+        assert_ne!(
+            theme.colors, base.colors,
+            "{role} must map to a colour field"
+        );
     }
     assert!(ThemeIdPalette::default().is_empty());
     assert_eq!(ThemeIdPalette::default().get("canvas"), None);
@@ -436,7 +621,11 @@ fn theme_id_palette_applies_every_role_and_derived_dependencies() {
         .set("message-surface", c(0x222222))
         .set("focus", c(0x00ff00));
     let theme = base.clone().with_palette(&palette);
-    assert_eq!(theme.colors.primary, c(0x112233), "toolbar primary follows message-action");
+    assert_eq!(
+        theme.colors.primary,
+        c(0x112233),
+        "toolbar primary follows message-action"
+    );
     assert_eq!(theme.colors.message_action, c(0x112233));
     assert_eq!(theme.colors.primary_foreground, c(0x445566));
     assert_eq!(theme.colors.message_action_foreground, c(0x445566));
@@ -449,18 +638,27 @@ fn theme_id_palette_applies_every_role_and_derived_dependencies() {
     assert_eq!(theme.colors.sidebar, c(0xaabbcc));
     assert_eq!(theme.colors.sidebar_stage_fade, c(0xaabbcc));
     assert_eq!(theme.colors.terminal_background, c(0x123456));
-    assert_eq!(theme.colors.terminal_frame_background, mix_srgb(c(0x123456), 0.96, c(0x000000)));
+    assert_eq!(
+        theme.colors.terminal_frame_background,
+        mix_srgb(c(0x123456), 0.96, c(0x000000))
+    );
     assert_eq!(theme.colors.foreground, c(0xabcdef));
     assert_eq!(theme.colors.card_foreground, c(0xabcdef));
     assert_eq!(theme.colors.popover_foreground, c(0xabcdef));
     assert_eq!(theme.colors.ring, c(0x00ff00));
-    assert_eq!(theme.colors.guest_surface, mix_srgb(theme.colors.guest, 0.14, theme.colors.message_surface));
+    assert_eq!(
+        theme.colors.guest_surface,
+        mix_srgb(theme.colors.guest, 0.14, theme.colors.message_surface)
+    );
     assert_eq!(theme.components.alert_glass.error, c(0x778899));
     assert_eq!(theme.components.alert_glass.warning, c(0xfedcba));
     assert_eq!(theme.components.diffs.search_panel_fg, c(0xabcdef));
     assert_eq!(theme.components.diffs.search_panel_modified, c(0x112233));
     // Contrast aliases follow the overridden base roles.
-    assert_ne!(theme.colors.contrast_foreground, base.colors.contrast_foreground);
+    assert_ne!(
+        theme.colors.contrast_foreground,
+        base.colors.contrast_foreground
+    );
     assert_eq!(theme.colors.sidebar_secondary_label, c(0x8f8f8f));
 }
 
@@ -490,5 +688,8 @@ fn theme_files_do_not_name_component_colours_outside_theme() {
     }
     let mut found = Vec::new();
     walk(&root, &root.join("theme"), &mut found);
-    assert!(found.is_empty(), "raw colour/font syntax outside theme: {found:?}");
+    assert!(
+        found.is_empty(),
+        "raw colour/font syntax outside theme: {found:?}"
+    );
 }

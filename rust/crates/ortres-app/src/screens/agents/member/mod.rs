@@ -1,4 +1,4 @@
-﻿//! Placeholder for screen A8 (Agents: settings of a member).
+//! Placeholder for screen A8 (Agents: settings of a member).
 //! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
 
 pub const SCREEN_ID: &str = "A8";

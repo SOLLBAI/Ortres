@@ -1,4 +1,4 @@
-﻿//! Placeholder for screen F8 (General).
+//! Placeholder for screen F8 (General).
 //! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
 
 pub const SCREEN_ID: &str = "F8";

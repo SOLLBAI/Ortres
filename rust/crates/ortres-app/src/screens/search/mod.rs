@@ -1,4 +1,4 @@
-﻿//! Placeholder for screen D8 (Files: search in files and the file picker).
+//! Placeholder for screen D8 (Files: search in files and the file picker).
 //! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
 
 pub const SCREEN_ID: &str = "D8";

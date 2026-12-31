@@ -1,4 +1,4 @@
-﻿//! Placeholder for screen C1 (Chat: the timeline).
+//! Placeholder for screen C1 (Chat: the timeline).
 //! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
 
 pub const SCREEN_ID: &str = "C1";

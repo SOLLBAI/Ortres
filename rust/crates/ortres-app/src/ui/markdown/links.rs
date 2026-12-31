@@ -74,7 +74,10 @@ pub fn resolve_file_link_meta(
             .or_else(|| resolve_markdown_file_link(&file_url.path, workspace))?;
         (combined, position)
     } else {
-        (href.to_owned(), resolve_markdown_file_link(href, workspace)?)
+        (
+            href.to_owned(),
+            resolve_markdown_file_link(href, workspace)?,
+        )
     };
     let relative = cwd.and_then(|cwd| {
         let split = split_file_path_position(&path.path);
@@ -189,10 +192,14 @@ mod tests {
             Some("src/main.rs:12:4".to_owned())
         );
         assert_eq!(
-            meta.as_ref().and_then(|meta| meta.workspace_relative_path.clone()),
+            meta.as_ref()
+                .and_then(|meta| meta.workspace_relative_path.clone()),
             Some("src/main.rs".to_owned())
         );
-        assert_eq!(resolve_file_link_meta("https://example.test/a.rs", Some("/repo"), None, None), None);
+        assert_eq!(
+            resolve_file_link_meta("https://example.test/a.rs", Some("/repo"), None, None),
+            None
+        );
     }
 
     #[test]
@@ -201,7 +208,8 @@ mod tests {
             classify_markdown_link("t3-thread://v1/thread-1", None, None, None),
             MarkdownLinkKind::Thread(ThreadLink { thread_id, .. }) if thread_id == "thread-1"
         ));
-        let href = "t3-citation://v1?environmentId=env-1&threadId=thread-1&messageId=msg-1&text=Note";
+        let href =
+            "t3-citation://v1?environmentId=env-1&threadId=thread-1&messageId=msg-1&text=Note";
         assert!(matches!(
             classify_markdown_link(href, None, None, None),
             MarkdownLinkKind::Citation(_)
@@ -227,7 +235,11 @@ mod tests {
         assert!(can_use_file_shell_actions(Some("env"), "local-exec", true));
         assert!(!can_use_file_shell_actions(Some("env"), "remote", true));
         assert!(!can_use_file_shell_actions(None, "local-exec", true));
-        assert!(!can_use_file_shell_actions(Some("env"), "local-exec", false));
+        assert!(!can_use_file_shell_actions(
+            Some("env"),
+            "local-exec",
+            false
+        ));
         assert!(has_file_primary_action(FilePrimaryActions {
             can_open_media: true,
             ..Default::default()

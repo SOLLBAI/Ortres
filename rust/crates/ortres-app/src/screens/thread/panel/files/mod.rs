@@ -1,4 +1,4 @@
-﻿//! Placeholder for screen D3 (Files: the tree).
+//! Placeholder for screen D3 (Files: the tree).
 //! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
 
 pub const SCREEN_ID: &str = "D3";

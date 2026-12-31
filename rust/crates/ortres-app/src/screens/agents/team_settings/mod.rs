@@ -1,4 +1,4 @@
-﻿//! Placeholder for screen A9 (Agents: settings of a team and its manager).
+//! Placeholder for screen A9 (Agents: settings of a team and its manager).
 //! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
 
 pub const SCREEN_ID: &str = "A9";

@@ -37,7 +37,10 @@ fn looks_like_file_name(token: &str) -> bool {
     let Some((stem, extension)) = token.rsplit_once('.') else {
         return false;
     };
-    if stem.is_empty() || extension.is_empty() || !extension.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+    if stem.is_empty()
+        || extension.is_empty()
+        || !extension.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    {
         return false;
     }
     let mut chars = stem.chars();
@@ -151,7 +154,8 @@ pub fn wrap_inline_code(code: &str) -> String {
         }
     }
     let fence = "`".repeat(if longest > 0 { longest + 1 } else { 1 });
-    let spaces_both = code.starts_with(' ') && code.ends_with(' ') && code.bytes().any(|b| b != b' ');
+    let spaces_both =
+        code.starts_with(' ') && code.ends_with(' ') && code.bytes().any(|b| b != b' ');
     let pad = if spaces_both || code.starts_with('`') || code.ends_with('`') {
         " "
     } else {
@@ -174,10 +178,22 @@ mod tests {
 
     #[test]
     fn reads_a_fence_title_or_file_name() {
-        assert_eq!(extract_fence_title(Some("title=\"src/main.rs\"")), Some("src/main.rs".to_owned()));
-        assert_eq!(extract_fence_title(Some("file='a.rs'")), Some("a.rs".to_owned()));
-        assert_eq!(extract_fence_title(Some("filename=Makefile")), Some("Makefile".to_owned()));
-        assert_eq!(extract_fence_title(Some("src/main.rs highlight=1")), Some("src/main.rs".to_owned()));
+        assert_eq!(
+            extract_fence_title(Some("title=\"src/main.rs\"")),
+            Some("src/main.rs".to_owned())
+        );
+        assert_eq!(
+            extract_fence_title(Some("file='a.rs'")),
+            Some("a.rs".to_owned())
+        );
+        assert_eq!(
+            extract_fence_title(Some("filename=Makefile")),
+            Some("Makefile".to_owned())
+        );
+        assert_eq!(
+            extract_fence_title(Some("src/main.rs highlight=1")),
+            Some("src/main.rs".to_owned())
+        );
         assert_eq!(extract_fence_title(Some("highlight=1")), None);
         assert_eq!(extract_fence_title(None), None);
     }
@@ -186,7 +202,10 @@ mod tests {
     fn builds_the_highlight_cache_key_and_size() {
         let key = create_highlight_cache_key("let x = 1;\n", "rust", "dark");
         assert_eq!(key, "4:rust:dark:let x = 1;\n");
-        assert_eq!(estimate_highlighted_size(10, key.len()), (key.len() + 10) * 2);
+        assert_eq!(
+            estimate_highlighted_size(10, key.len()),
+            (key.len() + 10) * 2
+        );
     }
 
     #[test]

@@ -2848,6 +2848,7 @@ version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "895a0eee58df7af16d51f8c73ebd4ace12b194c996b303f0274b8df6f5f35f6f"
 dependencies = [
+ "anyhow",
  "gpui",
  "gpui-base",
  "gpui-component",
@@ -2857,6 +2858,12 @@ dependencies = [
  "gpui-pre-macros",
  "gpui_platform",
  "gpui_platform_web",
+ "image",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "serde_json",
+ "smol",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -5198,7 +5205,9 @@ version = "0.1.0"
 dependencies = [
  "gpui-kit",
  "ortres-client",
+ "ortres-paths",
  "ortres-protocol",
+ "ortres-shared",
  "ortres-types",
  "serde_json",
  "thiserror 2.0.27",

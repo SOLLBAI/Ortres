@@ -1,4 +1,4 @@
-﻿//! Placeholder for screen C13 (Chat: find in the thread and the minimap).
+//! Placeholder for screen C13 (Chat: find in the thread and the minimap).
 //! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
 
 pub const SCREEN_ID: &str = "C13";

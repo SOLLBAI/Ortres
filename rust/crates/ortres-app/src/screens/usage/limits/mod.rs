@@ -1,4 +1,4 @@
-﻿//! Placeholder for screen U2 (Usage: limits and prices).
+//! Placeholder for screen U2 (Usage: limits and prices).
 //! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
 
 pub const SCREEN_ID: &str = "U2";
