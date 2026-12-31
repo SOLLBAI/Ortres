@@ -1324,6 +1324,7 @@ impl SearchModel {
 
     fn handle_files_key(&mut self, key: SearchKey, on_action: &OnAction) -> bool {
         match key {
+            SearchKey::ArrowDown | SearchKey::ArrowUp if self.target.is_none() => false,
             SearchKey::ArrowDown => self.files.selection_to(1),
             SearchKey::ArrowUp => self.files.selection_to(-1),
             SearchKey::Enter => self.files_execute_selected(on_action),
