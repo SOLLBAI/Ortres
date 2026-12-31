@@ -116,7 +116,7 @@ fn a_new_thread_starts_with_the_first_message_and_empties_the_box(cx: &mut TestA
 #[gpui_kit::test]
 fn a_message_sent_again_makes_the_same_thread_and_the_next_one_another(cx: &mut TestAppContext) {
     let server = cx.update(|cx| connect(config(), cx).unwrap());
-    let draft = cx.update(|cx| draft_id::current(cx)).unwrap();
+    let draft = cx.update(draft_id::current).unwrap();
     server.refuse_once("orchestration.launchThread");
     let (_composer, cx) = window(None, cx);
     cx.simulate_input("build it");

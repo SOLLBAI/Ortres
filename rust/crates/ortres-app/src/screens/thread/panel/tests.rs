@@ -1,4 +1,5 @@
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use core::prelude::v1::test;
 use gpui_kit::TestAppContext;
@@ -18,6 +19,8 @@ type Reply<T> = std::pin::Pin<Box<dyn Future<Output = Result<T, RpcError>> + Sen
 pub struct Recorded {
     pub calls: Mutex<Vec<(String, Value)>>,
     answer: fn(&str, &Value) -> Result<Value, RpcError>,
+    /// Only the test of a new thread has one: with it, more of the page asks the server.
+    config: Option<Value>,
 }
 
 impl Recorded {
@@ -33,9 +36,7 @@ impl EnvironmentTransport for Recorded {
         ortres_client::connection::ConnectionStatus::Connected
     }
     fn server_config(&self) -> Option<Arc<Value>> {
-        Some(Arc::new(
-            json!({ "environment": { "environmentId": "env" } }),
-        ))
+        self.config.clone().map(Arc::new)
     }
     fn shell(&self) -> Option<Arc<ShellState>> {
         let rows = |value: Value| Arc::new(vec![Row::from(value)]);
@@ -89,6 +90,9 @@ fn open_panel_at(
     let server = Arc::new(Recorded {
         calls: Mutex::new(Vec::new()),
         answer,
+        config: route
+            .starts_with("/new")
+            .then(|| json!({ "environment": { "environmentId": "env" } })),
     });
     let data = Data::new(runtime.handle(), || {});
     data.add_transport(LOCAL_ENVIRONMENT, server.clone(), scopes);
@@ -186,6 +190,9 @@ fn what_a_new_thread_opened_stays_with_the_thread_made_of_it(cx: &mut TestAppCon
     );
     let opened = draft.open_tabs(cx);
     assert_eq!(opened, [PanelTab::Changes, PanelTab::Files]);
+    // The tabs are written a moment after the last change.
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
     // The page of the thread that the first message makes of the draft.
     let sent = cx.add_window(|window, cx| {
         let route = Route::parse(&format!("/env/{id}"));
