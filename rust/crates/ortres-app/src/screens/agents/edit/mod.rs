@@ -56,11 +56,6 @@ pub fn render(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) -
     })
 }
 
-/// Closes a window that lies over the Agents page, back to where it was opened.
-pub fn close_window(cx: &mut App) {
-    crate::shell::close_modal(cx);
-}
-
 /// What the link that opened the window asks for.
 #[derive(Clone, Debug, Default)]
 pub struct Request {
@@ -245,7 +240,10 @@ impl CreateAgent {
     }
 
     fn issues(&self, fields: &Entity<AgentFields>, cx: &App) -> Vec<Issue> {
-        form::issues(fields.read(cx).values(), self.workspace.read(cx).providers())
+        form::issues(
+            fields.read(cx).values(),
+            self.workspace.read(cx).providers(),
+        )
     }
 
     fn point_at(&mut self, issue: Issue, window: &mut Window, cx: &mut Context<Self>) {
@@ -267,9 +265,10 @@ impl CreateAgent {
     /// Goes to a step. On the way forward the first step that misses something stops it.
     fn go(&mut self, target: Step, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(fields) = &self.fields {
-            let missing = self.issues(fields, cx).into_iter().find(|issue| {
-                (self.step.at()..target.at()).contains(&step_of(*issue).at())
-            });
+            let missing = self
+                .issues(fields, cx)
+                .into_iter()
+                .find(|issue| (self.step.at()..target.at()).contains(&step_of(*issue).at()));
             if let Some(issue) = missing {
                 self.point_at(issue, window, cx);
                 return;
@@ -282,7 +281,11 @@ impl CreateAgent {
 
     fn by(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
         let at = self.step.at();
-        let next = if back { at.checked_sub(1) } else { Some(at + 1) };
+        let next = if back {
+            at.checked_sub(1)
+        } else {
+            Some(at + 1)
+        };
         if let Some(step) = next.and_then(|at| Step::ALL.get(at)) {
             self.go(*step, window, cx);
         }
@@ -290,11 +293,18 @@ impl CreateAgent {
 
     fn templates(&self, cx: &App) -> Vec<Value> {
         let workspace = self.workspace.read(cx);
-        let project = workspace.project().map_or("", |project| project.id.as_str());
-        catalog::installed(&workspace.catalog().items(), "agent-template", project, None)
-            .into_iter()
-            .cloned()
-            .collect()
+        let project = workspace
+            .project()
+            .map_or("", |project| project.id.as_str());
+        catalog::installed(
+            &workspace.catalog().items(),
+            "agent-template",
+            project,
+            None,
+        )
+        .into_iter()
+        .cloned()
+        .collect()
     }
 
     fn apply_template(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -305,7 +315,9 @@ impl CreateAgent {
             Some(template) => Some(form::template_fields(template)),
             None => {
                 let workspace = self.workspace.read(cx);
-                let project = workspace.project().map_or("", |project| project.id.as_str());
+                let project = workspace
+                    .project()
+                    .map_or("", |project| project.id.as_str());
                 let items = workspace.catalog().items();
                 let skills = catalog::installed(&items, "skill", project, None);
                 self.templates(cx)
@@ -397,6 +409,7 @@ impl CreateAgent {
         let mut rail = vec![
             frame::rail_header(
                 icon.into_any_element(),
+                None,
                 s::NEW_AGENT,
                 s::NEW_AGENT_HINT,
                 theme,
@@ -410,7 +423,10 @@ impl CreateAgent {
             let (border, words) = if active {
                 (theme.colors.primary, theme.colors.primary_foreground)
             } else if invalid {
-                (theme.colors.destructive.opacity(0.6), theme.colors.destructive)
+                (
+                    theme.colors.destructive.opacity(0.6),
+                    theme.colors.destructive,
+                )
             } else if complete {
                 (theme.colors.primary.opacity(0.4), theme.colors.primary)
             } else {
@@ -465,8 +481,7 @@ impl CreateAgent {
         let focused = fields.read(cx).is_focused("name", window, cx);
         self.name_touched |= self.name_had_focus && !focused;
         self.name_had_focus = focused;
-        let name_error =
-            issues.contains(&Issue::Name) && (self.name_touched || self.tried_next);
+        let name_error = issues.contains(&Issue::Name) && (self.name_touched || self.tried_next);
         let no_words = self.description.read(cx).value().trim().is_empty();
         let describe = boxed(&theme)
             .child(caption(s::DESCRIBE_ROLE).font_weight(FontWeight::SEMIBOLD))
@@ -521,12 +536,20 @@ impl CreateAgent {
                 .child(face)
                 .child(div().flex_1().min_w_0().child(input));
             (
-                field(f::NAME, None, name, &theme)
-                    .when(name_error, |this| this.child(problem(s::NAME_MISSING, &theme))),
+                field(f::NAME, None, name, &theme).when(name_error, |this| {
+                    this.child(problem(s::NAME_MISSING, &theme))
+                }),
                 labelled(
                     f::JOB_TITLE,
                     Some(s::JOB_TITLE_HINT),
-                    fields.line("role", f::JOB_TITLE, f::JOB_TITLE_EXAMPLE, false, window, cx),
+                    fields.line(
+                        "role",
+                        f::JOB_TITLE,
+                        f::JOB_TITLE_EXAMPLE,
+                        false,
+                        window,
+                        cx,
+                    ),
                     cx,
                 ),
                 labelled(
@@ -546,7 +569,9 @@ impl CreateAgent {
                 labelled(
                     f::AGENT_COLOR,
                     None,
-                    fields.colors("agent-color", "{color}", cx).into_any_element(),
+                    fields
+                        .colors("agent-color", "{color}", cx)
+                        .into_any_element(),
                     cx,
                 ),
             )
@@ -615,12 +640,7 @@ impl CreateAgent {
         })
     }
 
-    fn skills(
-        &self,
-        fields: &Entity<AgentFields>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn skills(&self, fields: &Entity<AgentFields>, window: &Window, cx: &mut Context<Self>) -> Div {
         let narrow = frame::is_narrow(window);
         fields.update(cx, |fields, cx| {
             if let Some(state) = fields.catalog_state(s::LOADING_RESOURCES, cx) {
@@ -769,7 +789,7 @@ impl CreateAgent {
                 Button::new("agent-back")
                     .label(s::BACK)
                     .icon(IconName::ArrowLeft)
-                    .variant(ButtonVariant::Ghost)
+                    .variant(ButtonVariant::GhostMuted)
                     .size(ButtonSize::Sm)
                     .disabled(at == 0)
                     .on_click(cx.listener(|this, _, window, cx| this.by(true, window, cx))),
@@ -788,9 +808,9 @@ impl CreateAgent {
             row.child(
                 Button::new("agent-cancel")
                     .label(s::CANCEL)
-                    .variant(ButtonVariant::Ghost)
+                    .variant(ButtonVariant::GhostMuted)
                     .size(ButtonSize::Sm)
-                    .on_click(|_, _, cx| close_window(cx)),
+                    .on_click(|_, _, cx| crate::shell::close_modal(cx)),
             )
             .child(
                 Button::new("agent-create")
@@ -843,7 +863,7 @@ impl Render for CreateAgent {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::installed(cx).clone();
         let close = close_button("agent-close", s::CLOSE)
-            .on_click(|_, _, cx| close_window(cx))
+            .on_click(|_, _, cx| crate::shell::close_modal(cx))
             .into_any_element();
         if let Some(state) = kit::without_workspace(&self.workspace, &theme, cx) {
             let content = div()

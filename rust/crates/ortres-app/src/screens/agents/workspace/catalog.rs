@@ -73,7 +73,9 @@ pub fn installed<'a>(
                 && flag(installation, "enabled")
                 && match text(installation, "scope") {
                     "global" => true,
-                    "project" => texts(installation, "projectIds").iter().any(|id| id == project_id),
+                    "project" => texts(installation, "projectIds")
+                        .iter()
+                        .any(|id| id == project_id),
                     "agent" => agent_id.is_some_and(|agent| {
                         texts(installation, "agentIds").iter().any(|id| id == agent)
                     }),

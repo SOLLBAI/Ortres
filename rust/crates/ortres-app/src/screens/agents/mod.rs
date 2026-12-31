@@ -179,7 +179,7 @@ impl AgentsPage {
         cx: &mut Context<Self>,
     ) -> Self {
         let workspace = cx.new(|_| {
-            let mut workspace = Workspace::recorded(&recorded());
+            let mut workspace = recorded_workspace();
             workspace.show(asked);
             workspace
         });
@@ -762,7 +762,6 @@ impl AgentsPage {
                 }),
             )
     }
-
 }
 
 fn agent_menu(
@@ -910,4 +909,8 @@ impl Render for AgentsPage {
 /// The recorded workspace of the pictures and tests; its agents and work are made up.
 pub fn recorded() -> Value {
     serde_json::from_str(include_str!("fixture.json")).unwrap_or_else(|_| json!({}))
+}
+
+pub fn recorded_workspace() -> Workspace {
+    Workspace::recorded(&recorded())
 }

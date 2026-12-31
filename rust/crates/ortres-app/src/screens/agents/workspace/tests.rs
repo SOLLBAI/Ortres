@@ -65,6 +65,14 @@ fn deleting_a_team_can_be_undone() {
 #[test]
 fn a_manager_stays_in_its_team_and_others_can_leave() {
     let mut doc = doc();
+    // Members stay while the team works.
+    assert!(!edits::can_leave_team(&doc, "ada"));
+    for agent in doc["agents"].as_array_mut().unwrap() {
+        agent["status"] = json!("idle");
+    }
+    for task in doc["tasks"].as_array_mut().unwrap() {
+        task["status"] = json!("completed");
+    }
     assert!(!edits::can_leave_team(&doc, "mia"));
     assert!(edits::can_leave_team(&doc, "ada"));
     edits::remove_from_team(&mut doc, "ada");

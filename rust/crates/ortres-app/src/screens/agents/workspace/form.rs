@@ -403,7 +403,17 @@ fn title_from(description: &str) -> String {
 /// `agentPatchFromDraft`: the fields the form owns, trimmed.
 pub fn patch_from_draft(draft: &Value) -> Value {
     let mut patch = draft.clone();
-    for key in ["name", "role", "specialization", "description", "instructions", "model", "effort", "harness", "worktree"] {
+    for key in [
+        "name",
+        "role",
+        "specialization",
+        "description",
+        "instructions",
+        "model",
+        "effort",
+        "harness",
+        "worktree",
+    ] {
         patch[key] = json!(text(draft, key).trim());
     }
     for (key, fallback) in [("name", "New Agent"), ("harness", "ACP")] {

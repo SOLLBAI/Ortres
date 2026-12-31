@@ -85,6 +85,16 @@ pub fn navigate(path: impl Into<String>, cx: &mut App) {
     });
 }
 
+/// Closes the page that lies over another one and goes back to that one.
+pub fn close_modal(cx: &mut App) {
+    cx.defer(|cx| {
+        let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
+        if let Some(shell) = shell {
+            let _ = shell.update(cx, |shell, cx| shell.close_modal(cx));
+        }
+    });
+}
+
 impl Shell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let this = cx.weak_entity();

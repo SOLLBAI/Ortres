@@ -253,3 +253,59 @@ pub fn agents(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
 pub fn agents_team(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
     agents_page(Some("team-shop"), "chat", false, window, cx)
 }
+
+fn agents_workspace(cx: &mut App) -> Entity<screens::agents::workspace::Workspace> {
+    cx.new(|_| screens::agents::recorded_workspace())
+}
+
+fn agents_new_at(step: screens::agents::edit::Step, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::agents::edit::{CreateAgent, Request};
+    let workspace = agents_workspace(cx);
+    let request = Request {
+        group: Some("team-shop".into()),
+        ..Request::default()
+    };
+    cx.new(|cx| {
+        let mut page = CreateAgent::new(workspace, request, window, cx);
+        page.show(step);
+        page
+    })
+    .into()
+}
+
+pub fn agents_new(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_new_at(screens::agents::edit::Step::Basics, window, cx)
+}
+
+pub fn agents_new_skills(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_new_at(screens::agents::edit::Step::Skills, window, cx)
+}
+
+pub fn agents_new_placement(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_new_at(screens::agents::edit::Step::Placement, window, cx)
+}
+
+fn agents_settings_at(
+    section: screens::agents::team_settings::panel::Section,
+    cx: &mut App,
+) -> AnyView {
+    use screens::agents::team_settings::TeamSettings;
+    let workspace = agents_workspace(cx);
+    cx.new(|cx| {
+        let mut page = TeamSettings::new(workspace, "team-shop".into(), cx);
+        page.pick(section, cx);
+        page
+    })
+    .into()
+}
+
+pub fn agents_team_settings(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    agents_settings_at(
+        screens::agents::team_settings::panel::Section::Decisions,
+        cx,
+    )
+}
+
+pub fn agents_team_pace(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    agents_settings_at(screens::agents::team_settings::panel::Section::Pace, cx)
+}

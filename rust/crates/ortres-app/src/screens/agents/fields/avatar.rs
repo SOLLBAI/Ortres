@@ -309,7 +309,11 @@ mod tests {
         let pixels: Vec<u8> = (0..width * height)
             .flat_map(|at| {
                 let left = at % width < 100;
-                if left { [10, 20, 30, 255] } else { [200, 100, 50, 255] }
+                if left {
+                    [10, 20, 30, 255]
+                } else {
+                    [200, 100, 50, 255]
+                }
             })
             .collect();
         let small = shrink(&pixels, width, height).unwrap_or_default();

@@ -42,10 +42,16 @@ pub fn frame(rail: Vec<AnyElement>, content: Div, window: &Window, theme: &Theme
 
 pub fn rail_header(
     icon: AnyElement,
+    above: Option<&'static str>,
     title: impl Into<SharedString>,
     hint: impl Into<SharedString>,
     theme: &Theme,
 ) -> Div {
+    let small = || {
+        div()
+            .text_size(theme.typography.text_3xs)
+            .text_color(theme.colors.muted_foreground)
+    };
     div()
         .mb_4()
         .flex()
@@ -59,19 +65,15 @@ pub fn rail_header(
         .child(
             div()
                 .min_w_0()
+                .children(above.map(|above| small().child(above)))
                 .child(
                     div()
+                        .truncate()
                         .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(title.into()),
                 )
-                .child(
-                    div()
-                        .mt(px(2.))
-                        .text_size(theme.typography.text_3xs)
-                        .text_color(theme.colors.muted_foreground)
-                        .child(hint.into()),
-                ),
+                .child(small().mt(px(2.)).line_clamp(2).child(hint.into())),
         )
 }
 

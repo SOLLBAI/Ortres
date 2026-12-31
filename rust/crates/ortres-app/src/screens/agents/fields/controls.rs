@@ -65,8 +65,7 @@ impl Line {
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
-        self.state
-            .update(cx, |state, cx| state.focus(window, cx));
+        self.state.update(cx, |state, cx| state.focus(window, cx));
     }
 }
 
@@ -335,7 +334,7 @@ pub fn columns(narrow: bool, children: impl IntoIterator<Item = AnyElement>) -> 
         .children(children)
 }
 
-type Press = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type Press = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// One box of related settings (`SettingsGroup.tsx`). A foldable one opens on its heading.
 pub struct Group {

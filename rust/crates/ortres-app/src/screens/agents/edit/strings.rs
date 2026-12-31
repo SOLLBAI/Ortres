@@ -26,8 +26,7 @@ pub const NO_INTEGRATIONS: &str = "No connected integrations";
 
 pub const TEAM_MEMBER: &str = "Team member";
 pub const STANDALONE: &str = "Standalone agent";
-pub const JOINS_TEAM: &str =
-    "This agent joins {team}. Set a parent to nest it under a teammate.";
+pub const JOINS_TEAM: &str = "This agent joins {team}. Set a parent to nest it under a teammate.";
 pub const NOT_IN_TEAM: &str = "This agent is not part of a team. Set a parent to nest it under another agent, or leave it at the root.";
 pub const SUMMARY: &str = "Summary";
 pub const UNNAMED: &str = "New Agent";

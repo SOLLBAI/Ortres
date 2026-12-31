@@ -147,9 +147,15 @@ impl AgentFields {
     ) -> AnyElement {
         let value = text(&self.values, key).to_owned();
         let line = self.lines.entry(key).or_insert_with(|| {
-            Line::new(&value, placeholder, window, cx, move |this: &mut Self, value, _, cx| {
-                this.change_one(key, json!(value), cx);
-            })
+            Line::new(
+                &value,
+                placeholder,
+                window,
+                cx,
+                move |this: &mut Self, value, _, cx| {
+                    this.change_one(key, json!(value), cx);
+                },
+            )
         });
         line.follow(&value, window, cx);
         line.field(format!("agent-{key}"), label)
@@ -168,9 +174,15 @@ impl AgentFields {
     ) -> AnyElement {
         let value = text(&self.values, key).to_owned();
         let block = self.blocks.entry(key).or_insert_with(|| {
-            Block::new(&value, placeholder, window, cx, move |this: &mut Self, value, _, cx| {
-                this.change_one(key, json!(value), cx);
-            })
+            Block::new(
+                &value,
+                placeholder,
+                window,
+                cx,
+                move |this: &mut Self, value, _, cx| {
+                    this.change_one(key, json!(value), cx);
+                },
+            )
         });
         block.follow(&value, window, cx);
         block
@@ -192,7 +204,9 @@ impl AgentFields {
     }
 
     pub fn avatar(&mut self, unnamed: &str, cx: &mut Context<Self>) -> AnyElement {
-        let name = some_text(&self.values, "name").unwrap_or(unnamed).to_owned();
+        let name = some_text(&self.values, "name")
+            .unwrap_or(unnamed)
+            .to_owned();
         let color = text(&self.values, "color").to_owned();
         let value = some_text(&self.values, "avatar").map(str::to_owned);
         self.avatar.update(cx, |picker, _| {
@@ -251,7 +265,13 @@ impl AgentFields {
             })
         });
         choice
-            .show(options, text(&self.values, "providerInstanceId"), missing, window, cx)
+            .show(
+                options,
+                text(&self.values, "providerInstanceId"),
+                missing,
+                window,
+                cx,
+            )
             .accessibility_label(s::PROVIDER)
             .disabled(disabled)
             .into_any_element()
@@ -272,7 +292,13 @@ impl AgentFields {
                 this.change_one("model", json!(slug), cx);
             })
         });
-        let control = choice.show(options, text(&self.values, "model"), placeholder, window, cx);
+        let control = choice.show(
+            options,
+            text(&self.values, "model"),
+            placeholder,
+            window,
+            cx,
+        );
         as_model_picker(control)
             .accessibility_label(s::MODEL)
             .disabled(disabled || none)
@@ -286,7 +312,10 @@ impl AgentFields {
         let options = list(&descriptor, "options")
             .iter()
             .map(|option| {
-                SelectOption::new(text(option, "id").to_owned(), text(option, "label").to_owned())
+                SelectOption::new(
+                    text(option, "id").to_owned(),
+                    text(option, "label").to_owned(),
+                )
             })
             .collect();
         let choice = self.choices.entry("effort").or_insert_with(|| {
@@ -410,7 +439,9 @@ impl AgentFields {
 
     fn installed<'a>(&self, items: &'a [Value], category: &str, cx: &App) -> Vec<&'a Value> {
         let workspace = self.workspace.read(cx);
-        let project = workspace.project().map_or("", |project| project.id.as_str());
+        let project = workspace
+            .project()
+            .map_or("", |project| project.id.as_str());
         catalog::installed(items, category, project, self.agent_id.as_deref())
     }
 
@@ -504,9 +535,11 @@ impl AgentFields {
             return row
                 .child(label)
                 .child(note(s::UNAVAILABLE, theme))
-                .child(remove_button(key, entry, theme).on_click(cx.listener(
-                    move |this, _, _, cx| this.toggle(key, &id, false, cx),
-                )))
+                .child(
+                    remove_button(key, entry, theme).on_click(
+                        cx.listener(move |this, _, _, cx| this.toggle(key, &id, false, cx)),
+                    ),
+                )
                 .into_any_element();
         }
         row.child(
@@ -574,15 +607,17 @@ impl AgentFields {
                     .cloned()
                     .collect();
                 let shown = server.checked && !server.unavailable;
-                div().child(self.row("mcpServers", server, cx)).when(shown, |this| {
-                    this.child(
-                        div().ml_6().children(
-                            capabilities(available, &held)
-                                .iter()
-                                .map(|tool| self.row("mcpTools", tool, cx)),
-                        ),
-                    )
-                })
+                div()
+                    .child(self.row("mcpServers", server, cx))
+                    .when(shown, |this| {
+                        this.child(
+                            div().ml_6().children(
+                                capabilities(available, &held)
+                                    .iter()
+                                    .map(|tool| self.row("mcpTools", tool, cx)),
+                            ),
+                        )
+                    })
             }))
             .when(!orphans.is_empty(), |this| {
                 this.child(caption(s::UNAVAILABLE_TOOLS))
@@ -627,8 +662,10 @@ impl AgentFields {
         let catalog = self.workspace.read(cx).catalog();
         let gone = |entries: &[Capability]| entries.iter().any(|entry| entry.unavailable);
         let servers = self.servers(cx);
-        let tools: Vec<(String, String)> =
-            servers.iter().flat_map(|(_, tools)| tools.clone()).collect();
+        let tools: Vec<(String, String)> = servers
+            .iter()
+            .flat_map(|(_, tools)| tools.clone())
+            .collect();
         let broken = catalog.error().is_some()
             || !catalog.is_loading()
                 && (gone(&self.rows(Kind::Skills, cx))
@@ -672,15 +709,15 @@ impl AgentFields {
             window,
             cx,
         )];
-        if let Some(state) =
-            self.catalog_state(s::LOADING_SKILLS, cx)
-        {
+        if let Some(state) = self.catalog_state(s::LOADING_SKILLS, cx) {
             lists.push(state);
             return lists;
         }
         let servers = self.servers(cx);
-        let server_tools: Vec<(String, String)> =
-            servers.iter().flat_map(|(_, tools)| tools.clone()).collect();
+        let server_tools: Vec<(String, String)> = servers
+            .iter()
+            .flat_map(|(_, tools)| tools.clone())
+            .collect();
         let server_rows: Vec<Capability> = servers.into_iter().map(|(server, _)| server).collect();
         let mut tool_rows = capabilities(&server_tools, &self.picked("mcpTools"));
         for row in tool_rows.iter_mut().filter(|row| row.unavailable) {
@@ -694,7 +731,12 @@ impl AgentFields {
             ("skills", s::SKILLS, s::NONE_INSTALLED, skills),
             ("mcpServers", s::MCP_SERVERS, s::NONE_INSTALLED, server_rows),
             ("mcpTools", s::MCP_TOOLS, s::NONE_INSTALLED, tool_rows),
-            ("integrations", s::INTEGRATIONS, s::NONE_CONNECTED, integrations),
+            (
+                "integrations",
+                s::INTEGRATIONS,
+                s::NONE_CONNECTED,
+                integrations,
+            ),
         ] {
             lists.push(self.picker(key, title, empty, &rows, window, cx));
         }

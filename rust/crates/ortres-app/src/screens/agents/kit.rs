@@ -6,8 +6,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::strings as s;
-use super::workspace::{Activity, Phase, Workspace};
 use super::workspace::document::Status;
+use super::workspace::{Activity, Phase, Workspace};
 use crate::live::Live;
 use crate::theme::{Theme, mix_srgb};
 use crate::ui::{Button, ButtonSize, ButtonVariant, Spinner, Tooltip};
