@@ -63,6 +63,7 @@ fn integration() -> MarketplaceItem {
     item.name = "Demo Integration".into();
     item.category = Category::Integration;
     item.tags = vec!["demo".into(), "service".into()];
+    item.source_url = Some("https://source.example.test/integration".into());
     item.integration = Some(IntegrationInfo {
         auth_methods: vec!["token".into()],
         capabilities: vec!["connect".into(), "sync".into()],
@@ -634,7 +635,7 @@ fn suggestions_reach_and_dependencies_follow_the_logic_rules() {
     assert!(missing_agent_template_dependencies(&template, &all).is_empty());
     let missing = template_item(true);
     let m = missing_agent_template_dependencies(&missing, &all);
-    assert_eq!(m.len(), 2);
+    assert_eq!(m.len(), 1, "the MCP server is installed");
     assert_eq!(
         m[0].label, "missing/skill",
         "missing catalog ids keep their id as label"
@@ -699,7 +700,7 @@ fn install_dialog_state_and_validation_copy_the_logic() {
     dialog.submitting = false;
     let busy =
         set_install_dialog_busy(Some(dialog.clone()), "other/item", true, Some("err".into()));
-    assert_eq!(busy.as_ref().unwrap().submitting, false);
+    assert!(!busy.as_ref().unwrap().submitting);
     let busy = set_install_dialog_busy(
         Some(dialog.clone()),
         &item.id,
@@ -1170,7 +1171,7 @@ fn install_dialog_and_uninstall_prompt_work_through_one_boundary() {
     assert!(state.can_submit_dialog());
     apply_ui(&mut state, UiAction::SubmitInstall, &mut rec);
     assert_eq!(rec.calls.borrow().len(), 1);
-    assert!(rec.calls.borrow()[0].starts_with("install:Mutation::Install"));
+    assert!(rec.calls.borrow()[0].starts_with("install:Install"));
     assert!(state.install_dialog.as_ref().unwrap().submitting);
     apply_result(
         &mut state,
@@ -1425,10 +1426,7 @@ fn search_tags_sort_suggestions_and_toasts_copy_page_behaviour() {
         Some(s::CLEAR_TAG)
     );
     assert_eq!(v.total_cards, 1);
-    assert_eq!(
-        v.tags.iter().find(|(tag, _)| tag == "service").unwrap().1,
-        true
-    );
+    assert!(v.tags.iter().find(|(tag, _)| tag == "service").unwrap().1);
     apply_ui(&mut state, UiAction::SetSort(Sort::Name), &mut rec);
     apply_ui(&mut state, UiAction::SetTag(None), &mut rec);
     let v = super::view(&state, &Theme::dark(), 900.0, 0);

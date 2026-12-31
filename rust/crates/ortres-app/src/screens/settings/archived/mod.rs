@@ -451,7 +451,7 @@ impl ArchivedModel {
             ArchivedViewState::Loading
         } else if self.disconnected {
             ArchivedViewState::Disconnected
-        } else if let Some(_) = self.error {
+        } else if self.error.is_some() {
             ArchivedViewState::Failed
         } else if !self.can_read {
             ArchivedViewState::NoPermission

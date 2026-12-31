@@ -1,4 +1,4 @@
-//! Settings â†’ Integrations, following `IntegrationsSettings.tsx`, `IssueTrackerSettings.tsx`
+//! Settings → Integrations, following `IntegrationsSettings.tsx`, `IssueTrackerSettings.tsx`
 //! and the issue tracker helpers in `packages/client-runtime/src/state/issueTrackers.ts`.
 //!
 //! The screen reads recorded data from `fixture.json`, routes every mutation through
@@ -288,28 +288,26 @@ impl BrowserSettings {
         if let Some(value) = value
             .get("browserDefaultAppearance")
             .and_then(Value::as_str)
+            && ["system", "light", "dark"].contains(&value)
         {
-            if ["system", "light", "dark"].contains(&value) {
-                settings.appearance = value.to_owned();
-            }
+            settings.appearance = value.to_owned();
         }
         if let Some(value) = value
             .get("browserRecordingFrameRate")
             .and_then(Value::as_u64)
+            && BROWSER_RECORDING_FRAME_RATES.contains(&(value as u32))
         {
-            if BROWSER_RECORDING_FRAME_RATES.contains(&(value as u32)) {
-                settings.recording_frame_rate = value as u32;
-            }
+            settings.recording_frame_rate = value as u32;
         }
-        if let Some(value) = value.get("browserLinkTarget").and_then(Value::as_str) {
-            if ["system", "app"].contains(&value) {
-                settings.link_target = value.to_owned();
-            }
+        if let Some(value) = value.get("browserLinkTarget").and_then(Value::as_str)
+            && ["system", "app"].contains(&value)
+        {
+            settings.link_target = value.to_owned();
         }
-        if let Some(value) = value.get("browserSearchEngine").and_then(Value::as_str) {
-            if BROWSER_SEARCH_ENGINES.contains(&value) {
-                settings.search_engine = value.to_owned();
-            }
+        if let Some(value) = value.get("browserSearchEngine").and_then(Value::as_str)
+            && BROWSER_SEARCH_ENGINES.contains(&value)
+        {
+            settings.search_engine = value.to_owned();
         }
         if let Some(value) = value.get("browserCustomSearchUrl").and_then(Value::as_str) {
             settings.custom_search_url = value.to_owned();
@@ -317,10 +315,9 @@ impl BrowserSettings {
         if let Some(value) = value
             .get("browserSleepAfterMinutes")
             .and_then(Value::as_u64)
+            && BROWSER_SLEEP_OPTIONS.contains(&(value as u32))
         {
-            if BROWSER_SLEEP_OPTIONS.contains(&(value as u32)) {
-                settings.sleep_after_minutes = value as u32;
-            }
+            settings.sleep_after_minutes = value as u32;
         }
         if let Some(viewport) = value.get("browserDefaultViewport") {
             settings.viewport = viewport_from_json(viewport);
@@ -1927,7 +1924,7 @@ impl Render for IntegrationsScreen {
     }
 }
 
-/// Opens a window showing the recorded Settings â†’ Integrations screen.
+/// Opens a window showing the recorded Settings → Integrations screen.
 pub fn open_screen(
     cx: &mut App,
     theme: Theme,

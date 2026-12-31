@@ -1112,12 +1112,13 @@ impl Render for DiagnosticsScreen {
                         .child(message),
                 );
         }
-        let mut sections: Vec<AnyElement> = Vec::new();
-        sections.push(self.resource_monitor_section(&theme, cx));
-        sections.push(self.live_processes_section(&theme, cx));
-        sections.push(self.resource_history_section(&theme, cx));
-        sections.push(self.warm_data_section(&theme, cx));
-        sections.push(self.background_activity_section(&theme, cx));
+        let sections: Vec<AnyElement> = vec![
+            self.resource_monitor_section(&theme, cx),
+            self.live_processes_section(&theme, cx),
+            self.resource_history_section(&theme, cx),
+            self.warm_data_section(&theme, cx),
+            self.background_activity_section(&theme, cx),
+        ];
         div()
             .id("settings-diagnostics")
             .size_full()

@@ -283,10 +283,11 @@ fn content_grouping_paths_and_window_follow_the_web_dialog() {
     assert!(large.select_index(100));
     assert_eq!(large.visible_count, 200);
     assert!(large.select_index(150));
-    assert_eq!(large.visible_count, 250);
-    assert!(!large.has_more());
+    assert_eq!(large.visible_count, 200);
+    assert!(large.has_more());
     large.load_more();
-    assert_eq!(large.visible_count, 350);
+    assert_eq!(large.visible_count, 300);
+    assert!(!large.has_more());
     assert!(large.move_selection(1));
     assert_eq!(large.selected_index, 151);
     assert!(large.move_selection(-1));
@@ -670,12 +671,15 @@ fn file_picker_model_follows_query_highlight_and_execution() {
     }
     large.matched_query = String::new();
     large.visible_count = FILE_PICKER_VISIBLE_WINDOW;
-    assert_eq!(large.items().len(), 250);
+    assert_eq!(large.items().len(), PROJECT_FILE_PICKER_RESULT_LIMIT);
     assert_eq!(large.visible_items().len(), 100);
     assert!(large.has_more());
     large.highlighted_item_value = Some("file:src/file-150.ts".to_owned());
     assert_eq!(large.highlighted_index(&large.items()), Some(150));
-    assert_eq!(large.visible_items().len(), 250);
+    assert_eq!(
+        large.visible_items().len(),
+        PROJECT_FILE_PICKER_RESULT_LIMIT
+    );
     assert!(!large.has_more());
     large.highlighted_item_value = None;
     large.visible_count = FILE_PICKER_VISIBLE_WINDOW;

@@ -339,18 +339,17 @@ impl VoiceModel {
                     .get("index")
                     .and_then(Value::as_u64)
                     .map(|i| i as usize)
+                    && let Some(delta) = action.get("delta").and_then(Value::as_i64)
                 {
-                    if let Some(delta) = action.get("delta").and_then(Value::as_i64) {
-                        let target = index as i64 + delta;
-                        if index < self.microphone_order.len()
-                            && target >= 0
-                            && (target as usize) < self.microphone_order.len()
-                        {
-                            self.microphone_order.swap(index, target as usize);
-                            on_mutation(
-                                &json!({ "type": "updateSettings", "patch": { "speechMicrophoneOrder": self.microphone_order } }),
-                            );
-                        }
+                    let target = index as i64 + delta;
+                    if index < self.microphone_order.len()
+                        && target >= 0
+                        && (target as usize) < self.microphone_order.len()
+                    {
+                        self.microphone_order.swap(index, target as usize);
+                        on_mutation(
+                            &json!({ "type": "updateSettings", "patch": { "speechMicrophoneOrder": self.microphone_order } }),
+                        );
                     }
                 }
             }
@@ -440,7 +439,7 @@ impl VoiceModel {
                 self.destination = "off".to_owned();
                 on_mutation(&json!({ "type": "removeCloudSpeechKey" }));
             }
-            _ => return,
+            _ => (),
         }
     }
 }

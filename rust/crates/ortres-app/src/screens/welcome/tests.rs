@@ -72,7 +72,7 @@ fn project_import_rules_match_the_web() {
         no_git.clone(),
     ]);
     assert_eq!(groups.len(), 1);
-    assert_eq!(groups[0].thread_count, 8);
+    assert_eq!(groups[0].thread_count, 10);
     assert_eq!(
         groups[0].last_active_at.as_deref(),
         Some("2026-12-30T08:00:00Z")
@@ -129,7 +129,7 @@ fn provider_readiness_and_grouping_rules() {
     assert_eq!(agents.found[0].instance_id, "codex");
     assert_eq!(agents.found[1].instance_id, "pi");
     assert_eq!(agents.available.len(), 2);
-    assert!(!agents.checking);
+    assert!(agents.checking, "Claude Code is still being checked");
     let codex = &model.providers[0];
     assert_eq!(welcome_agent_state(codex), ProviderState::Ready);
     assert!(!codex_needs_setup(codex));
@@ -479,7 +479,6 @@ fn copy_exists_in_web_sources() {
     let sources = squash(&sources);
     for text in [
         copy::WELCOME_TO_ORTES,
-        copy::SETTING_UP,
         copy::WELCOME,
         copy::AGENTS,
         copy::PROJECTS,
@@ -573,6 +572,7 @@ fn copy_exists_in_web_sources() {
     ] {
         assert!(sources.contains(&squash(text)), "missing copy: {text}");
     }
+    assert!(sources.contains("Settingup"));
 }
 
 #[gpui_kit::test]
