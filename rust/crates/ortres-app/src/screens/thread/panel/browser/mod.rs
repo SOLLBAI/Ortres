@@ -4,6 +4,7 @@ pub mod frame;
 mod history;
 pub mod keys;
 pub mod model;
+mod open;
 #[cfg(any(test, feature = "shots"))]
 pub mod recorded;
 mod strings;
@@ -15,6 +16,7 @@ mod tests;
 
 use gpui_kit::*;
 
+pub use open::{open_link, open_terminal_link};
 pub use view::BrowserView;
 
 use crate::screens::thread::page::ThreadContext;

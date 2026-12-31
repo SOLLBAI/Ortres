@@ -36,6 +36,7 @@ use crate::screens::thread::find::minimap::Minimap;
 use crate::screens::thread::mcp_view::read::Page;
 use crate::screens::thread::mcp_view::{cards, strings as mcp_strings};
 use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent, ToolDiff};
+use crate::screens::thread::panel::browser::open_link;
 use crate::screens::thread::requests::ApprovalsShown;
 use crate::shell::navigate;
 use crate::theme::Theme;
@@ -686,7 +687,7 @@ impl TimelineView {
                     self.open_thread(Some(&cited.environment_id), &cited.thread_id, cx);
                 }
             }
-            MarkdownLinkKind::External(url) => cx.open_url(&url),
+            MarkdownLinkKind::External(url) => open_link(&url, self.context.as_ref(), cx),
             MarkdownLinkKind::Other(url) => {
                 self.problem = Some(strings::link_failed(&url));
                 cx.notify();

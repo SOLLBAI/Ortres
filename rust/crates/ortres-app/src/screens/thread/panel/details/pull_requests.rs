@@ -22,6 +22,7 @@ use crate::screens::thread::git::checkout::Checkout;
 use crate::screens::thread::git::place::Place;
 use crate::screens::thread::git::rules::Term;
 use crate::screens::thread::page::{ThreadContext, ThreadEvent};
+use crate::screens::thread::panel::browser::open_link;
 use crate::screens::thread::panel::tabs::pull_request_tab;
 use crate::theme::{self, Theme};
 use crate::ui::{
@@ -467,9 +468,9 @@ impl PullRequests {
                     .text_xs()
                     .text_color(theme.colors.muted_foreground)
                     .child(div().mr_1().flex_shrink_0().child(format!("#{number}")))
-                    .children(
-                        checks.map(|(detail, state)| render_checks(index, detail, state, theme)),
-                    )
+                    .children(checks.map(|(detail, state)| {
+                        render_checks(index, detail, state, self.context.clone(), theme)
+                    }))
                     .children(watch)
                     .child(div().flex_1())
                     .children(pending.or(step).map(|step| {
@@ -553,7 +554,7 @@ pub(in crate::screens::thread::panel) fn open_request(
                 context.update(cx, |_, cx| cx.emit(ThreadEvent::OpenPanel(tab)));
             }
         }
-        _ => cx.open_url(link["url"].as_str().unwrap_or_default()),
+        _ => open_link(link["url"].as_str().unwrap_or_default(), Some(context), cx),
     }
 }
 
@@ -635,7 +636,13 @@ fn check_icon(index: usize, status: &str, theme: &Theme) -> AnyElement {
 }
 
 /// `PullRequestChecksPopover`
-fn render_checks(index: usize, detail: &Value, state: Checks, theme: &Theme) -> impl IntoElement {
+fn render_checks(
+    index: usize,
+    detail: &Value,
+    state: Checks,
+    context: Entity<ThreadContext>,
+    theme: &Theme,
+) -> impl IntoElement {
     let summary = rules::describe(detail);
     let sorted = rules::sorted_checks(detail);
     let name = strings::OPEN_CHECKS.replace("{summary}", &summary);
@@ -696,7 +703,10 @@ fn render_checks(index: usize, detail: &Value, state: Checks, theme: &Theme) -> 
                                         format!("check-details-{index}"),
                                         strings::DETAILS,
                                     )
-                                    .on_click(move |_, _, cx| cx.open_url(&url))
+                                    .on_click({
+                                        let context = context.clone();
+                                        move |_, _, cx| open_link(&url, Some(&context), cx)
+                                    })
                                 }))
                         })),
                 )

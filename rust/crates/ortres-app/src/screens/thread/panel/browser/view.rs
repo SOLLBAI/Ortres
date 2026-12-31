@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::input::{InputEvent, InputState, SelectAll};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -26,6 +27,7 @@ use super::frame::{Picture, decode};
 use super::history::{self, Visit};
 use super::keys::DomKey;
 use super::model::{self, LocalServer, Nav, Session, Sessions};
+use super::open::Opened;
 use super::{strings, wire};
 use crate::data::{DataError, PREVIEW_OPERATE};
 use crate::live::{self, Live};
@@ -155,8 +157,53 @@ pub struct BrowserView {
     _subscriptions: Vec<Subscription>,
 }
 
+/// Whether the server draws browser pages itself.
+pub(super) fn server_browser(cx: &App) -> bool {
+    Live::get(cx)
+        .and_then(Live::server_config)
+        .and_then(|config| {
+            config
+                .pointer("/environment/capabilities/serverBrowser")?
+                .as_bool()
+        })
+        .unwrap_or(false)
+}
+
+/// `preview.open` of `url` with the Browser settings' choices.
+pub(super) fn open_payload(thread_id: &str, url: &str, cx: &App) -> Value {
+    let values = Live::get(cx).map(|live| live.preferences().values());
+    let value = |key: &str, default: Value| {
+        values
+            .and_then(|values| values.get(key).cloned())
+            .unwrap_or(default)
+    };
+    json!({
+        "threadId": thread_id,
+        "url": url,
+        "viewport": value("browserDefaultViewport", json!({ "_tag": "fill" })),
+        "profileId": value("browserDefaultProfileId", json!("default")),
+        "runtime": "server",
+        "zoomFactor": value("browserDefaultZoomFactor", json!(1)),
+        "colorScheme": value("browserDefaultAppearance", json!("system")),
+    })
+}
+
+/// Puts a page that was opened from outside the tab into the project's visits.
+pub(super) fn record_visit(thread_id: &str, url: &str, cx: &mut App) {
+    let (Some(project), _) = project(thread_id, cx) else {
+        return;
+    };
+    let stored = Live::get(cx).map(|live| live.preferences().values());
+    let stored = stored.and_then(|values| values.get(history::PREFERENCE));
+    let mut visits = history::read(stored, &project);
+    history::record(&mut visits, url, now_ms());
+    let value = history::write(stored, &project, &visits);
+    // Only the next start would miss it.
+    let _ = live::save_preferences(cx, &[(history::PREFERENCE, value)]);
+}
+
 /// The thread's project and the addresses its scripts name.
-fn project(thread_id: &str, cx: &App) -> (Option<String>, Vec<String>) {
+pub(super) fn project(thread_id: &str, cx: &App) -> (Option<String>, Vec<String>) {
     let found = Live::get(cx).and_then(Live::shell).and_then(|shell| {
         let snapshot = shell.snapshot.as_ref()?;
         let thread = snapshot.threads.iter().find(|row| row.id() == thread_id)?;
@@ -197,6 +244,12 @@ impl BrowserView {
         let height = input_state(window, cx, "");
         let mut subscriptions = vec![
             cx.observe_global::<Live>(|this, cx| this.sync(cx)),
+            // A link of this thread opened a page in this tab.
+            cx.observe_global::<Opened>(|this, cx| {
+                if cx.global::<Opened>().0 == this.thread_id {
+                    this.reveal(cx);
+                }
+            }),
             cx.subscribe_in(
                 &address,
                 window,
@@ -297,15 +350,7 @@ impl BrowserView {
     }
 
     fn has_server_browser(&self, cx: &App) -> bool {
-        self.recorded
-            || Live::get(cx)
-                .and_then(Live::server_config)
-                .and_then(|config| {
-                    config
-                        .pointer("/environment/capabilities/serverBrowser")?
-                        .as_bool()
-                })
-                .unwrap_or(false)
+        self.recorded || server_browser(cx)
     }
 
     fn is_allowed(&self, cx: &App) -> bool {
@@ -383,12 +428,19 @@ impl BrowserView {
         self.sessions.apply(event, &self.thread_id);
         if self.shown {
             self.name_visit(cx);
-        } else if revealed && let Some(context) = &self.context {
+        } else if revealed {
+            self.reveal(cx);
+        }
+        self.sync(cx);
+    }
+
+    /// Asks the panel to bring this tab to the front.
+    fn reveal(&mut self, cx: &mut Context<Self>) {
+        if let Some(context) = &self.context {
             let _ = context.update(cx, |_, cx| {
                 cx.emit(ThreadEvent::OpenPanel(PanelTab::Browser));
             });
         }
-        self.sync(cx);
     }
 
     fn list(&mut self, cx: &mut Context<Self>) {
@@ -664,21 +716,7 @@ impl BrowserView {
             self.send(json!({ "type": "navigate", "url": url }));
             return;
         }
-        let values = Live::get(cx).map(|live| live.preferences().values());
-        let value = |key: &str, default: Value| {
-            values
-                .and_then(|values| values.get(key).cloned())
-                .unwrap_or(default)
-        };
-        let payload = json!({
-            "threadId": self.thread_id,
-            "url": url,
-            "viewport": value("browserDefaultViewport", json!({ "_tag": "fill" })),
-            "profileId": value("browserDefaultProfileId", json!("default")),
-            "runtime": "server",
-            "zoomFactor": value("browserDefaultZoomFactor", json!(1)),
-            "colorScheme": value("browserDefaultAppearance", json!("system")),
-        });
+        let payload = open_payload(&self.thread_id, &url, cx);
         live::call(cx, "preview.open", payload, |this, result, cx| {
             this.changed(strings::OPEN_FAILED, result, cx);
         });
@@ -979,7 +1017,10 @@ impl BrowserView {
         {
             input["text"] = text.into();
         }
-        cx.stop_propagation();
+        // The app's own shortcuts are chords with Command or Control; those still reach it.
+        if !shortcut {
+            cx.stop_propagation();
+        }
         self.send(input);
     }
 
@@ -1485,6 +1526,10 @@ impl BrowserView {
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_scroll(cx.listener(Self::wheel))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                // A field of a box over the page has its keys to itself.
+                if !this.focus.is_focused(window) {
+                    return;
+                }
                 if this.shortcut(&event.keystroke, window, cx) {
                     cx.stop_propagation();
                     return;
@@ -1492,6 +1537,9 @@ impl BrowserView {
                 this.key("down", &event.keystroke, window, cx);
             }))
             .on_key_up(cx.listener(|this, event: &KeyUpEvent, window, cx| {
+                if !this.focus.is_focused(window) {
+                    return;
+                }
                 this.key("up", &event.keystroke, window, cx);
             }));
         for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
@@ -1510,6 +1558,7 @@ impl BrowserView {
             .children(picture)
             .children(self.render_agent_pointer(theme))
             .children(self.render_over(theme, cx))
+            .test_support()
             .into_any_element()
     }
 
@@ -1557,6 +1606,10 @@ impl BrowserView {
                 .absolute()
                 .inset_0()
                 .occlude()
+                // What is done to it is not done to the page under it.
+                .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+                .on_mouse_move(|_, _, cx| cx.stop_propagation())
+                .on_scroll(|_, _, cx| cx.stop_propagation())
                 .flex()
                 .flex_col()
                 .items_center()
@@ -1653,6 +1706,8 @@ impl BrowserView {
                 if dialog.prompts {
                     children.push(
                         div()
+                            .id("browser-prompt-field")
+                            .test_support()
                             .w(px(256.))
                             .child(
                                 InputField::new("browser-prompt", self.prompt.clone())
