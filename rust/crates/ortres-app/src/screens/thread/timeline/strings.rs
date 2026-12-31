@@ -122,3 +122,5 @@ pub fn usage_limit(reset: Option<&str>) -> String {
         None => "Usage limit reached.".to_owned(),
     }
 }
+pub const REWIND_REPOSITORIES: &str = "Rewind chat to before this message. Your prompt and attachments return to the composer. “Revert repositories too” also undoes your own edits in this thread’s repository worktrees. Files in the project folder itself stay as they are.";
+pub const REVERT_REPOSITORIES: &str = "Revert repositories too";

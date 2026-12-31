@@ -1,13 +1,15 @@
-//! Placeholder for screen UT3 (Approve agent).
-//! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
+//! Screen UT3 (`/approve-agent`). The page belongs to the hosted web app: every other build of
+//! the web app sends it to `/`, and so does the shell here (`Shell::navigate_to`).
+
+use gpui_kit::*;
 
 pub const SCREEN_ID: &str = "UT3";
-pub const IMPLEMENTED: bool = false;
+pub const IMPLEMENTED: bool = true;
 
 pub fn render(
-    shell: &mut crate::shell::Shell,
-    window: &mut gpui_kit::Window,
-    cx: &mut gpui_kit::Context<crate::shell::Shell>,
-) -> gpui_kit::AnyElement {
-    crate::shell::render_placeholder(shell, window, cx)
+    _: &mut crate::shell::Shell,
+    _: &mut Window,
+    _: &mut Context<crate::shell::Shell>,
+) -> AnyElement {
+    Empty.into_any_element()
 }

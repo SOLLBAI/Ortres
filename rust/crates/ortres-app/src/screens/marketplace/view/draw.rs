@@ -561,7 +561,33 @@ impl MarketplaceView {
             .gap_5()
             .when(narrow, |page| page.child(self.section_pills(cx)))
             .child(self.heading(narrow, cx))
-            .child(self.catalog(columns, cx));
+            .child(self.catalog(columns, cx))
+            .when(self.state.section == Section::Installed, |page| {
+                let muted = colors.muted_foreground;
+                let library = self.library(cx);
+                page.child(
+                    v_flex()
+                        .gap_4()
+                        .child(
+                            v_flex()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_lg()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(s::LIBRARY_TITLE),
+                                )
+                                .child(
+                                    div()
+                                        .max_w(px(672.))
+                                        .text_sm()
+                                        .text_color(muted)
+                                        .child(s::LIBRARY_HINT),
+                                ),
+                        )
+                        .child(library),
+                )
+            });
         div()
             .id("marketplace-screen")
             .relative()

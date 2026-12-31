@@ -186,3 +186,8 @@ pub const ALREADY_EXITED: &str = "Process already exited";
 pub const NOT_A_CHILD: &str =
     "The process is not a child of the T3 Server. It might already have exited.";
 pub const NOT_SAVED: &str = "Could not save the settings";
+pub const CATEGORY: &str = "Category";
+pub const READ_PER_SECOND: &str = "Read/s";
+pub const WRITE_PER_SECOND: &str = "Write/s";
+pub const READ_TOTAL: &str = "Read Total";
+pub const WRITE_TOTAL: &str = "Write Total";

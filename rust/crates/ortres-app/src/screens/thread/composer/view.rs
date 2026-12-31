@@ -21,6 +21,7 @@ use super::popup::PopupKind;
 use super::state::{BoxId, Composer, preference};
 use super::strings as copy;
 use crate::screens::thread::attachments::ATTACH;
+use crate::shell::shortcuts::{self, ModifierState, ShortcutContext};
 use crate::theme::{Appearance, Theme};
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, Spinner, SpinnerSize, Tooltip};
 
@@ -294,27 +295,39 @@ impl Composer {
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keys = &event.keystroke;
         let held = keys.modifiers;
-        match keys.key.as_str() {
-            "s" if held.secondary(cx) && !held.shift && !held.alt => {
+        let modifiers = ModifierState {
+            control: held.control,
+            alt: held.alt,
+            shift: held.shift,
+            platform: held.platform,
+        };
+        let context = ShortcutContext {
+            composer_focus: true,
+            ..ShortcutContext::default()
+        };
+        let is_mac = cfg!(target_os = "macos");
+        let keymap = shortcuts::keymap(cx);
+        match keymap.command_for(&keys.key, modifiers, context, is_mac) {
+            Some("composer.stash") => {
                 if self.can_stash(cx) {
                     self.stash(window, cx);
                 } else {
                     self.toggle_popup(PopupKind::Stash, None, window, cx);
                 }
             }
-            "enter" if held.secondary(cx) && held.shift => {
+            Some("thread.steerQueuedMessage") => {
                 let first = self.info.queue.runs.first();
                 if let Some(run_id) = first.map(|run| run.run_id.clone()) {
                     self.send_queued(&run_id, window, cx);
                 }
             }
-            "up" if held.alt && !held.secondary(cx) && !held.shift => {
+            Some("thread.editQueuedMessage") => {
                 let last = self.info.queue.runs.last();
                 if let Some(run_id) = last.map(|run| run.run_id.clone()) {
                     self.edit_queued(&run_id, window, cx);
                 }
             }
-            "v" if held.secondary(cx) && held.shift && !held.alt => {
+            None if keys.key == "v" && held.secondary(cx) && held.shift && !held.alt => {
                 let text = cx.read_from_clipboard().and_then(|item| item.text());
                 match text {
                     // Pasted as text however large, instead of as a file.

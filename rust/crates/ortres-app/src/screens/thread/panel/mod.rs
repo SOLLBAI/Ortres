@@ -32,7 +32,7 @@ use self::shared::{is_sheet, menu_button, tool_button};
 use self::tabs::{PREFERENCE, Tabs, same_tab, title};
 use super::page::{PanelTab, ThreadContext, ThreadEvent};
 use crate::live::{self, Live};
-use crate::shell::shortcuts::{ModifierState, ShortcutContext, command_for};
+use crate::shell::shortcuts::{self, ModifierState, ShortcutContext};
 use crate::theme::Theme;
 use crate::ui::{ButtonSize, ButtonVariant, IconButton};
 
@@ -253,7 +253,8 @@ impl PanelView {
             right_panel_open: self.tabs.open,
             ..ShortcutContext::default()
         };
-        let command = command_for(
+        let keymap = shortcuts::keymap(cx);
+        let command = keymap.command_for(
             &keystroke.key,
             modifiers,
             context,
@@ -549,7 +550,7 @@ impl PanelView {
                 tool_button(
                     "panel-toggle",
                     Icon::new(AssetIcon::PanelRight),
-                    strings::TOGGLE,
+                    shortcuts::hint(strings::TOGGLE, "rightPanel.toggle", cx),
                     true,
                 )
                 .on_click(cx.listener(|this, _, window, cx| this.toggle(window, cx))),
@@ -724,7 +725,7 @@ impl Render for PanelView {
                     tool_button(
                         "panel-toggle",
                         Icon::new(AssetIcon::PanelRight),
-                        strings::TOGGLE,
+                        shortcuts::hint(strings::TOGGLE, "rightPanel.toggle", cx),
                         false,
                     )
                     .on_click(cx.listener(|this, _, window, cx| this.toggle(window, cx))),

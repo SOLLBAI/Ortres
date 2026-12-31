@@ -498,3 +498,16 @@ fn background_activity_follows_the_servers_settings() {
         } }))
     );
 }
+
+#[test]
+fn a_changed_pause_switch_makes_the_activity_advanced() {
+    let patch = super::server::background_patch(
+        &json!({}),
+        &[("pauseWhenOnBattery".to_owned(), json!(true))],
+    )
+    .unwrap_or_default();
+    let stored = &patch["backgroundActivity"];
+    assert_eq!(stored["overrides"]["pauseWhenOnBattery"], json!(true));
+    let background = super::server::background(&patch);
+    assert!(background.pause_when_on_battery);
+}
