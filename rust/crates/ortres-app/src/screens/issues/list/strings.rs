@@ -32,6 +32,7 @@ pub const SELECT_ISSUE_FIRST: &str = "Select an issue first";
 pub const SEARCH_ISSUES: &str = "Search issues";
 pub const SORT_ISSUES: &str = "Sort issues";
 pub const SORT: &str = "Sort";
+pub const ANYONE: &str = "Anyone";
 pub const TRACKER: &str = "Tracker";
 pub const REFRESH_ISSUES: &str = "Refresh issues";
 pub const FILTERS: &str = "Filters";
