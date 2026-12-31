@@ -143,7 +143,8 @@ impl TimelineView {
             self.list.clone(),
             cx.processor(|this, ix: usize, window, cx| this.list_item(ix, window, cx)),
         )
-        .size_full();
+        .size_full()
+        .min_h(crate::ui::LEAST_LIST_HEIGHT);
         div()
             .size_full()
             .flex()

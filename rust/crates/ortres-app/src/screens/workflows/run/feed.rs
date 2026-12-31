@@ -1518,7 +1518,8 @@ impl Render for RunFeed {
             self.list.clone(),
             cx.processor(|this, index: usize, window, cx| this.entry(index, window, cx)),
         )
-        .size_full();
+        .size_full()
+        .min_h(crate::ui::LEAST_LIST_HEIGHT);
         let body = if self.is_wide() {
             let column = div().relative().h_full().child(timeline);
             let panel = wide.then(|| {

@@ -79,7 +79,8 @@ impl Chat {
             self.rows.state.clone(),
             cx.processor(|this, index: usize, _, cx| this.row(index, cx)),
         );
-        pane.child(rows.size_full()).child(self.jumps(theme, cx))
+        pane.child(rows.size_full().min_h(crate::ui::LEAST_LIST_HEIGHT))
+            .child(self.jumps(theme, cx))
     }
 
     /// To the first message, and back to the latest with a count of the new ones.
