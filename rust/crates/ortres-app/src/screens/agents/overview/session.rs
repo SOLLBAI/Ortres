@@ -28,6 +28,7 @@ use crate::screens::thread::timeline::clock::Clock;
 use crate::screens::thread::{banners, composer, queue, requests, timeline};
 use crate::shell::route::Route;
 use crate::theme::Theme;
+use crate::ui::stop_icon;
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton};
 
 pub fn member(
@@ -485,7 +486,7 @@ impl MemberSession {
             Button::new("session-stop")
                 .label(if stopping { s::FORCE_STOP } else { s::STOP })
                 .aria_label(with(s::STOP_NAME, "name", name))
-                .icon(IconName::Square)
+                .icon(stop_icon())
                 .variant(ButtonVariant::Destructive)
                 .size(ButtonSize::Xs)
                 .on_click(cx.listener(|this, _, _, cx| {

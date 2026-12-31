@@ -348,6 +348,7 @@ impl RenderOnce for DialogFooter {
                 this.border_t_1()
                     .border_color(theme.border)
                     .bg(theme.muted.opacity(0.72))
+                    .rounded_b(px(13.))
             });
         for child in self.children {
             footer = footer.child(child);
@@ -617,6 +618,7 @@ impl RenderOnce for AlertDialog {
                 .border_t_1()
                 .border_color(theme.border)
                 .bg(theme.muted.opacity(0.72))
+                .rounded_b(px(13.))
                 .child(
                     Button::new(format!("{}-cancel", self.id))
                         .label(self.cancel_label)

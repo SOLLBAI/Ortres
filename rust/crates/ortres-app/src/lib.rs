@@ -36,7 +36,6 @@ pub mod shell;
 pub mod theme;
 pub mod ui;
 
-use gpui_kit::assets::AllAssets;
 use gpui_kit::*;
 
 use shell::Shell;
@@ -51,7 +50,7 @@ pub fn open_app_window(cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<She
 /// opened, as every foundation screen expects. Closing the window returns from this call cleanly.
 pub fn run(options: live::Options) {
     gpui_kit::application()
-        .with_assets(AllAssets)
+        .with_assets(ui::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
             // What the system files the app's notifications under.

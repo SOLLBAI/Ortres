@@ -151,6 +151,8 @@ impl Render for Toasts {
 pub fn notifications(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
     use ortres_app::shell::notifications::{rules::Kind, strings, toast};
 
+    // A toast starts out invisible; a picture is taken before its entry ends.
+    cx.set_reduce_motion(true);
     let shown = [
         (Kind::Completion, false, strings::THREAD_COMPLETED),
         (Kind::Input, false, strings::APPROVAL_NEEDED),
@@ -790,6 +792,75 @@ pub fn agents_lone(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
 
 pub fn agents_tasks(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
     agents_page(Some("team-shop"), "tasks", false, window, cx)
+}
+
+/// The team chat over recorded data that `change` added to.
+fn agents_with(
+    change: impl FnOnce(&mut serde_json::Value),
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    use screens::agents::AgentsPage;
+    use screens::agents::workspace::{Conversation, Workspace};
+    let mut data = screens::agents::recorded();
+    change(&mut data);
+    // A menu fades in; a picture is taken before it ends.
+    cx.set_reduce_motion(true);
+    cx.new(|cx| {
+        let workspace = cx.new(|_| {
+            let mut workspace = Workspace::recorded(&data);
+            workspace.show(Some(Conversation::Team("team-shop".into())));
+            workspace
+        });
+        AgentsPage::new(workspace, window, cx)
+    })
+    .into()
+}
+
+pub fn agents_commands(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_with(|_| {}, window, cx)
+}
+
+pub fn agents_project_menu(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_with(
+        |data| {
+            if let Some(projects) = data["projects"].as_array_mut() {
+                projects.push(serde_json::json!({
+                    "id": "project-site",
+                    "title": "Company website",
+                    "workspaceRoot": "/work/website",
+                }));
+            }
+        },
+        window,
+        cx,
+    )
+}
+
+pub fn agents_working(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_with(
+        |data| {
+            if let Some(requests) = data["workspace"]["groupRequests"].as_array_mut() {
+                for (id, text) in [
+                    ("mia", "Plan the checkout work"),
+                    ("ada", "Draw the payment form"),
+                ] {
+                    requests.push(serde_json::json!({
+                        "id": format!("req-{id}"),
+                        "groupId": "team-shop",
+                        "agentId": id,
+                        "status": "running",
+                        "threadId": format!("thread-{id}"),
+                        "text": text,
+                        "createdAt": "2026-12-30T09:21:00.000Z",
+                        "messageId": "m1",
+                    }));
+                }
+            }
+        },
+        window,
+        cx,
+    )
 }
 
 fn agents_workspace(cx: &mut App) -> Entity<screens::agents::workspace::Workspace> {
