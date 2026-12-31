@@ -34,10 +34,13 @@ use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::*;
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use ortres_client::connection::ConnectionStatus;
+use serde_json::Value;
 
 use crate::live::Live;
+use crate::screens::settings::themes;
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, Empty, IconButton};
 
@@ -65,7 +68,9 @@ pub struct Shell {
     /// The view shown in each place (`main`, `sidebar`, `panel` and so on), with its key.
     views: HashMap<&'static str, (String, AnyView)>,
     connection: Option<ConnectionStatus>,
+    config: Option<Arc<Value>>,
     _live: Subscription,
+    _appearance: Subscription,
 }
 
 /// The shell of the window, for the screens inside it.
@@ -85,6 +90,16 @@ pub fn navigate(path: impl Into<String>, cx: &mut App) {
     });
 }
 
+/// Paints the window with `theme`, after the current update.
+pub fn set_theme(theme: Theme, cx: &mut App) {
+    cx.defer(move |cx| {
+        let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
+        if let Some(shell) = shell {
+            let _ = shell.update(cx, |shell, cx| shell.set_theme(theme, cx));
+        }
+    });
+}
+
 impl Shell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let this = cx.weak_entity();
@@ -97,7 +112,18 @@ impl Shell {
                 shell.connection = connection;
                 cx.notify();
             }
+            // The server may publish the chosen theme.
+            let config = Live::get(cx).and_then(Live::server_config);
+            let same = match (&shell.config, &config) {
+                (Some(old), Some(new)) => old["environmentThemes"] == new["environmentThemes"],
+                (old, new) => old.is_none() && new.is_none(),
+            };
+            shell.config = config;
+            if !same {
+                themes::apply(cx);
+            }
         });
+        let appearance = cx.observe_window_appearance(window, |_, _, cx| themes::apply(cx));
         Self {
             navigator: Navigator::new(Route::parse("/")),
             sidebar_open: true,
@@ -114,7 +140,9 @@ impl Shell {
             focus_handle,
             views: HashMap::new(),
             connection: Live::get(cx).and_then(Live::connection),
+            config: Live::get(cx).and_then(Live::server_config),
             _live: live,
+            _appearance: appearance,
         }
     }
 
@@ -952,6 +980,7 @@ impl Render for Shell {
         };
 
         let root = v_flex()
+            .relative()
             .size_full()
             .bg(theme.colors.background)
             .text_color(theme.colors.foreground)
@@ -959,11 +988,12 @@ impl Render for Shell {
             .id("shell-root")
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down));
-        if shell_less {
+        let root = if shell_less {
             root.child(content)
         } else {
             root.child(titlebar).child(content)
-        }
+        };
+        root.children(themes::overlay(cx))
     }
 }
 
@@ -976,14 +1006,11 @@ pub fn render_placeholder(
     shell.render_placeholder_view(window, cx)
 }
 
-/// Open the single application window with the shell, light or dark like the system.
+/// Open the single application window with the shell in the chosen theme.
 /// Applies the shell's `Theme` to GPUI Kit so the `crate::ui` controls in the
 /// title bar, rail and sidebar share the same tokens as the screens.
 pub fn open_shell_window(cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<Shell>)>> {
-    let theme = match cx.window_appearance() {
-        WindowAppearance::Dark | WindowAppearance::VibrantDark => Theme::dark(),
-        WindowAppearance::Light | WindowAppearance::VibrantLight => Theme::light(),
-    };
+    let theme = themes::Library::read(cx).theme();
     gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
         crate::theme::apply_to_gpui_kit(&theme, cx);
         let shell_theme = theme.clone();

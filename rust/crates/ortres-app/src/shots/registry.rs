@@ -122,6 +122,18 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::settings_storage,
     },
     ScreenShot {
+        id: "settings-themes",
+        build: crate::screens::settings_themes,
+    },
+    ScreenShot {
+        id: "settings-themes-editor",
+        build: crate::screens::settings_themes_editor,
+    },
+    ScreenShot {
+        id: "settings-themes-import",
+        build: crate::screens::settings_themes_import,
+    },
+    ScreenShot {
         id: "settings-voice",
         build: crate::screens::settings_voice,
     },

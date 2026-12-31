@@ -233,3 +233,18 @@ pub fn settings_providers(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyVie
     cx.new(|_| screens::settings::providers::ProvidersScreen::recorded(theme))
         .into()
 }
+
+pub fn settings_themes(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(screens::settings::themes::ThemesScreen::recorded)
+        .into()
+}
+
+pub fn settings_themes_import(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::settings::themes::ThemesScreen;
+    cx.new(|cx| ThemesScreen::recorded(cx).with_import(window, cx))
+        .into()
+}
+
+pub fn settings_themes_editor(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    screens::settings::themes::recorded_editor(window, cx)
+}
