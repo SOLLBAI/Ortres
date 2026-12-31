@@ -58,6 +58,9 @@ pub struct VoiceScreen {
     /// The cleanup model the server holds, so another device's pick is drawn.
     pub(super) cleanup_selection: Value,
     pub(super) catalog: Catalog,
+    /// The connected microphones, as `(id, name)`.
+    pub(super) devices: Vec<(String, String)>,
+    test: Option<Entity<MicrophoneTest>>,
     form: Form,
     inputs: HashMap<&'static str, (Entity<InputState>, Subscription)>,
 }
@@ -73,6 +76,8 @@ impl VoiceScreen {
             alert: None,
             cleanup_selection: Value::Null,
             catalog: Catalog::default(),
+            devices: Vec::new(),
+            test: None,
             form: Form::default(),
             inputs: HashMap::new(),
         }
@@ -291,7 +296,7 @@ impl VoiceScreen {
                             .child((index + 1).to_string()),
                     )
                     .child(div().flex_1().min_w_0().text_sm().child(name.clone()))
-                    .when(self.live.is_none() && in_use == Some(id.as_str()), |row| {
+                    .when(in_use == Some(id.as_str()), |row| {
                         row.child(
                             Badge::new(format!("voice-mic-use-{index}"), copy::IN_USE)
                                 .variant(BadgeVariant::Success),
@@ -320,27 +325,48 @@ impl VoiceScreen {
                         json!({ "type": "moveMicrophone", "index": index, "delta": 1 }),
                         index == last,
                         cx,
-                    )),
+                    ))
+                    .when(id != DEFAULT_MICROPHONE, |row| {
+                        row.child(self.icon_button(
+                            format!("voice-mic-forget-{index}"),
+                            IconName::Close,
+                            copy::FORGET.replace("{name}", &name),
+                            json!({ "type": "forgetMicrophone", "id": id }),
+                            false,
+                            cx,
+                        ))
+                    }),
             );
         }
+        let refresh = IconButton::new("voice-mic-refresh", gpui_kit::assets::IconName::RefreshCw)
+            .label(copy::REFRESH_MICROPHONES)
+            .tooltip(copy::REFRESH_MICROPHONES)
+            .size(ButtonSize::Sm)
+            .variant(ButtonVariant::Outline)
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                if this.live.is_some() {
+                    this.refresh_microphones(cx);
+                }
+            }));
         SettingsRow::new("voice-microphone-row", copy::MICROPHONE)
             .description(copy::MICROPHONE_DESCRIPTION)
+            .control(refresh)
             .child(list)
     }
 
-    fn input_section(&self, cx: &mut Context<Self>) -> SettingsSection {
+    fn input_section(&mut self, cx: &mut Context<Self>) -> SettingsSection {
         let (_, hint) = VoiceModel::shortcut_mode_labels(&self.model.shortcut_mode);
         let modes: Vec<(&str, &str)> = ["auto", "hold", "toggle"]
             .iter()
             .map(|mode| (*mode, VoiceModel::shortcut_mode_labels(mode).0))
             .collect();
+        let test = self
+            .test
+            .get_or_insert_with(|| cx.new(|_| MicrophoneTest::default()));
+        let test = test.clone();
         SettingsSection::new("voice-input", copy::INPUT)
             .child(self.microphones_row(cx))
-            .child(
-                SettingsRow::new("voice-test-row", copy::TEST_MICROPHONE)
-                    .description(copy::TEST_DESCRIPTION)
-                    .status(copy::NOTICE_MICROPHONE),
-            )
+            .child(test)
             .child(
                 SettingsRow::new("voice-shortcut-row", copy::DICTATION_SHORTCUT)
                     .description(format!("{hint}."))
@@ -376,30 +402,99 @@ impl VoiceScreen {
             )
     }
 
-    /// Where speech goes: nowhere, or an environment that can transcribe it.
+    /// Where speech goes: nowhere, an environment's own model, or a provider it forwards to.
     fn destination_choice(&self, cx: &mut Context<Self>) -> SettingsRow {
-        let chosen = Live::get(cx)
-            .and_then(|live| live.preferences().values().get(DESTINATION))
-            .and_then(Value::as_str)
-            .unwrap_or("off")
-            .to_owned();
-        let mut options = vec![("off".to_owned(), copy::OFF.to_owned())];
-        options.extend(catalog::environments(cx));
-        if !options.iter().any(|(id, _)| *id == chosen) {
-            options.push((chosen.clone(), copy::CHOSEN_UNAVAILABLE.to_owned()));
+        let chosen = destination::chosen(cx).unwrap_or(Destination::Off);
+        let mut destinations = vec![(Destination::Off, copy::OFF.to_owned())];
+        for (id, label) in destination::environments_with(cx, "voiceTranscription") {
+            destinations.push((Destination::Environment(id), label));
         }
-        let choice = Choice::new("voice-destination", chosen)
+        for (id, label) in destination::environments_with(cx, "cloudVoiceTranscription") {
+            for provider in Provider::ALL {
+                let words = copy::PROVIDER_VIA
+                    .replace("{provider}", provider.label())
+                    .replace("{environment}", &label);
+                let cloud = Destination::Cloud {
+                    environment: id.clone(),
+                    provider,
+                    model: None,
+                };
+                destinations.push((cloud, words));
+            }
+        }
+        // A grant keeps its model; the list names only the provider and the environment.
+        let is_chosen = |listed: &Destination| match (listed, &chosen) {
+            (
+                Destination::Cloud {
+                    environment,
+                    provider,
+                    ..
+                },
+                Destination::Cloud {
+                    environment: held,
+                    provider: held_provider,
+                    ..
+                },
+            ) => environment == held && provider == held_provider,
+            _ => *listed == chosen,
+        };
+        let at = destinations.iter().position(|(it, _)| is_chosen(it));
+        let at = at.unwrap_or_else(|| {
+            destinations.push((chosen.clone(), copy::CHOSEN_UNAVAILABLE.to_owned()));
+            destinations.len() - 1
+        });
+        let options: Vec<(String, String)> = destinations
+            .iter()
+            .enumerate()
+            .map(|(index, (_, label))| (index.to_string(), label.clone()))
+            .collect();
+        let picked = destinations.clone();
+        let choice = Choice::new("voice-destination", at.to_string())
             .options(options)
-            .width(240.)
+            .width(280.)
             .aria_label(copy::TRANSCRIBE_WITH)
             .on_pick(
-                cx.listener(|this, value: &SharedString, _: &mut Window, cx| {
-                    this.choose_destination(value, cx);
+                cx.listener(move |this, value: &SharedString, window: &mut Window, cx| {
+                    let index = value.parse::<usize>().ok();
+                    let Some((destination, _)) = index.and_then(|index| picked.get(index)) else {
+                        return;
+                    };
+                    match destination {
+                        // A provider is set up first; nothing is chosen until then.
+                        Destination::Cloud {
+                            environment,
+                            provider,
+                            ..
+                        } => cloud::open(environment.clone(), *provider, window, cx),
+                        other => this.choose_destination(other, cx),
+                    }
                 }),
             );
+        let mut control = div().flex().items_center().gap_1p5().child(choice);
+        if let Destination::Cloud {
+            environment,
+            provider,
+            ..
+        } = chosen
+        {
+            let words = if provider == Provider::OpenRouter {
+                copy::MANAGE_OPENROUTER
+            } else {
+                copy::MANAGE_KEY
+            };
+            control = control.child(
+                Button::new("voice-manage-key")
+                    .label(words)
+                    .size(ButtonSize::Sm)
+                    .variant(ButtonVariant::Ghost)
+                    .on_click(move |_, window, cx| {
+                        cloud::open(environment.clone(), provider, window, cx);
+                    }),
+            );
+        }
         SettingsRow::new("voice-destination-row", copy::TRANSCRIBE_WITH)
             .description(copy::TRANSCRIBE_DESCRIPTION)
-            .control(choice)
+            .control(control)
     }
 
     fn language_row(&self, cx: &mut Context<Self>) -> SettingsRow {

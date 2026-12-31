@@ -602,8 +602,8 @@ impl Composer {
             is_disabled: is_busy
                 || refusal.is_some()
                 || self.is_loading()
-                || self.voice.is_busy()
-                || !has_content,
+                // While voice input runs, Send waits for its words.
+                || (!self.voice.takes_send() && (self.voice.is_busy() || !has_content)),
         }
     }
 

@@ -2,7 +2,10 @@
 //! the text that comes back. Follows `ComposerSpeechButton.tsx` and the voice input controller.
 
 pub mod api;
-mod mic;
+pub mod cleanup;
+pub mod destination;
+pub mod mic;
+pub mod order;
 pub mod pcm;
 mod session;
 pub mod setup;
@@ -18,7 +21,7 @@ pub use session::Voice;
 pub const SCREEN_ID: &str = "T4";
 pub const IMPLEMENTED: bool = true;
 
-/// The preference that holds where speech is transcribed: an environment's id, or `off`.
+/// The preference that holds where speech is transcribed; see [`destination::Destination`].
 pub const DESTINATION: &str = "voiceAudioDestination";
 
 pub fn render(

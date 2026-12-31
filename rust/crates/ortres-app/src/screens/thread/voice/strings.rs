@@ -60,3 +60,9 @@ pub const DOWNLOAD_FAILED: &str =
 pub const NOT_SELECTED: &str =
     "The model downloaded, but this environment could not select it. Try again.";
 pub const NOT_READY: &str = "The model is not ready. Try downloading it again.";
+pub const CLEANING_UP: &str = "Cleaning up…";
+pub const SKIP: &str = "Skip";
+pub const CLEANUP_FAILED: &str = "Transcript cleanup failed";
+pub const ORIGINAL_ADDED: &str = "The original transcript was added.";
+pub const CHOOSE_OPENROUTER_MODEL: &str = "Choose an OpenRouter model in Settings → Voice.";
+pub const MISSING_KEY: &str = "Add your {name} API key in Settings → Voice.";
