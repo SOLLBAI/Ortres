@@ -641,6 +641,7 @@ impl Composer {
         } else {
             Icon::new(primary.icon).size(size).into_any_element()
         })
+        .test_support()
         .into_any_element()
     }
 
