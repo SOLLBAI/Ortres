@@ -69,9 +69,10 @@ impl MarketplaceView {
             .size(px(side))
             .flex_shrink_0()
             .justify_center()
-            .rounded(Theme::installed(cx).sizes.radius_md)
+            .rounded(px(if side < 32. { 6. } else { 12. }))
             .border_1()
             .border_color(white().opacity(0.08))
+            .shadow_xs()
             .bg(accent.opacity(0.14))
             .text_color(accent)
             .child(item_icon(&item.icon).size(px(glyph)))
@@ -335,7 +336,7 @@ impl MarketplaceView {
                     this.act(UiAction::SetSort(sort), window, cx);
                 });
             });
-        let mut row = h_flex().flex_wrap().gap_2().child(sort);
+        let mut row = h_flex().flex_wrap().items_center().gap_2().child(sort);
         for tag in all_tags(&self.state.items).into_iter().take(12) {
             let active = self.state.tag.as_ref() == Some(&tag);
             let chosen = (!active).then(|| tag.clone());
@@ -456,7 +457,7 @@ impl MarketplaceView {
                     .min_w_0()
                     .truncate()
                     .text_size(px(11.))
-                    .text_color(colors.muted_foreground)
+                    .text_color(colors.muted_foreground.opacity(0.8))
                     .child(reach),
             )
             .child(
@@ -563,6 +564,7 @@ impl MarketplaceView {
             .w_full()
             .max_w(px(1152.))
             .p_6()
+            .pb_12()
             .gap_5()
             .when(narrow, |page| page.child(self.section_pills(cx)))
             .child(self.heading(narrow, cx))
