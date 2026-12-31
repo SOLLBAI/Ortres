@@ -469,6 +469,45 @@ impl AddProjectDialog {
         true
     }
 
+    /// Tab in a list of folders opens the highlighted one, or completes what is typed.
+    fn tab(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !matches!(
+            self.step,
+            Step::Folder | Step::Browse | Step::Destination(_)
+        ) {
+            return false;
+        }
+        if let Some(at) = self.highlight {
+            self.open_folder(at, window, cx);
+            return true;
+        }
+        // The destination ends with the clone's own folder, which stays.
+        if matches!(self.step, Step::Destination(_)) {
+            return true;
+        }
+        let value = self.value(cx);
+        let Some(directory) = self.listing.as_ref().map(|it| it.directory.clone()) else {
+            return true;
+        };
+        let rows = self.rows(cx);
+        let names: Vec<&str> = rows
+            .iter()
+            .map(|(name, _)| name.as_ref())
+            .filter(|name| *name != "..")
+            .collect();
+        let typed = model::browse_filter(&value, &directory);
+        match model::tab_completion(&names, typed) {
+            Some((name, true)) => {
+                if let Some(at) = rows.iter().position(|(row, _)| row.as_ref() == name) {
+                    self.open_folder(at, window, cx);
+                }
+            }
+            Some((name, false)) => self.set_value(&format!("{directory}{name}"), window, cx),
+            None => {}
+        }
+        true
+    }
+
     fn enter(&mut self, submit: bool, window: &mut Window, cx: &mut Context<Self>) {
         match (&self.step, self.highlight.filter(|_| !submit)) {
             (Step::Folder | Step::Browse | Step::Destination(_), Some(at)) => {

@@ -316,13 +316,27 @@ recorded!(
     Arc::new(|_| {}),
     Arc::new(|_, _| {})
 );
-recorded!(
-    usage,
-    usage,
-    UsageScreen,
-    UsageModel,
-    Arc::new(|_| screens::usage::ActionOutcome::Success)
-);
+fn usage_picture(metric: screens::usage::UsageMetric, theme: &Theme, cx: &mut App) -> AnyView {
+    ortres_app::theme::apply_to_gpui_kit(theme, cx);
+    let theme = theme.clone();
+    let run: screens::usage::OnUsageCommand = Arc::new(|_| screens::usage::ActionOutcome::Success);
+    let mut model = screens::usage::UsageModel::recorded();
+    model.select_metric(metric, &run);
+    cx.new(|_| screens::usage::UsageScreen::new(theme, model, run))
+        .into()
+}
+
+pub fn usage(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    usage_picture(screens::usage::UsageMetric::Cost, theme, cx)
+}
+
+pub fn usage_limits_tab(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    usage_picture(screens::usage::UsageMetric::Limits, theme, cx)
+}
+
+pub fn usage_tokens(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    usage_picture(screens::usage::UsageMetric::Tokens, theme, cx)
+}
 fn welcome_picture(
     picture: screens::welcome::Picture,
     theme: &Theme,

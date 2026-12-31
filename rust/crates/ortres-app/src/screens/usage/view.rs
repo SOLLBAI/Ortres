@@ -11,12 +11,13 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
+use super::limits::{self, LimitsScreen};
 use super::*;
 use crate::live::commands::{holds, now_ms, reason};
 use crate::live::{self, Live};
 use crate::ui::{
-    Button, ButtonSize, ButtonVariant, IconButton, SegmentedTab, SegmentedTabs, Skeleton,
-    SkeletonShape, ToastPosition, ToastStack,
+    ButtonSize, ButtonVariant, IconButton, SegmentedTab, SegmentedTabs, Skeleton, SkeletonShape,
+    ToastPosition, ToastStack,
 };
 
 /// What the page reads from the server.
@@ -39,6 +40,8 @@ pub struct UsageScreen {
     pub(super) scroll_top: f32,
     viewport_height: f32,
     server: Option<(Server, Subscription)>,
+    /// Made when the tab or the price dialog is first shown: it asks the providers for limits.
+    limits: Option<(Entity<LimitsScreen>, Subscription)>,
 }
 
 impl UsageScreen {
@@ -50,6 +53,7 @@ impl UsageScreen {
             scroll_top: 0.0,
             viewport_height: 720.0,
             server: None,
+            limits: None,
         }
     }
 
@@ -214,7 +218,11 @@ impl UsageScreen {
             );
         }
         data.insert("savedPreferences".to_owned(), stored);
-        data.insert("hasLimits".to_owned(), json!(false));
+        let has_limits = config.as_ref().is_some_and(|config| {
+            let label = config["environment"]["label"].as_str().unwrap_or_default();
+            limits::has_limits(&server.environment, label, config)
+        });
+        data.insert("hasLimits".to_owned(), json!(has_limits));
         let mut model = UsageModel::from_fixture(&Value::Object(data));
         model.breakdown.clone_from(&self.model.breakdown);
         model
@@ -312,6 +320,26 @@ impl UsageScreen {
             })
     }
 
+    /// The web app's environment filter, of which the model prices are one entry here.
+    fn environment_menu(&self, label: String, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.weak_entity();
+        KitButton::new("usage-environment")
+            .ghost()
+            .small()
+            .label(label)
+            .dropdown_menu(move |menu, _, _| {
+                let view = view.clone();
+                menu.item(
+                    PopupMenuItem::new(copy::MODEL_PRICES).on_click(move |_, _, cx| {
+                        let _ = view.update(cx, |this, cx| {
+                            let screen = this.limits_screen(cx);
+                            screen.update(cx, LimitsScreen::open_prices);
+                        });
+                    }),
+                )
+            })
+    }
+
     fn header(&self, narrow: bool, cx: &mut Context<Self>) -> Div {
         let limits = self.model.metric() == UsageMetric::Limits;
         let slash = || div().text_color(self.quiet().opacity(0.5)).child("/");
@@ -347,12 +375,30 @@ impl UsageScreen {
                     });
                 }
             });
+        let refreshing = if limits {
+            self.limits
+                .as_ref()
+                .is_some_and(|(screen, _)| screen.read(cx).is_refreshing())
+        } else {
+            self.model.refresh_pending
+        };
         let refresh = IconButton::new("usage-refresh", IconName::RefreshCw)
-            .label(copy::REFRESH_USAGE)
+            .label(if limits {
+                copy::REFRESH_LIMITS
+            } else {
+                copy::REFRESH_USAGE
+            })
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::IconSm)
-            .disabled(self.model.refresh_pending || !self.model.can_read_diagnostics())
-            .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)));
+            .disabled(refreshing || (!limits && !self.model.can_read_diagnostics()))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if limits {
+                    let screen = this.limits_screen(cx);
+                    screen.update(cx, LimitsScreen::refresh_now);
+                } else {
+                    this.refresh(cx);
+                }
+            }));
         let environment = self
             .model
             .environment_statuses
@@ -367,7 +413,7 @@ impl UsageScreen {
                 h_flex()
                     .gap_2()
                     .child(slash())
-                    .child(div().truncate().text_color(self.quiet()).child(label))
+                    .child(self.environment_menu(label, cx))
             }))
             .child(slash())
             .child(self.provider_filter(cx));
@@ -389,7 +435,7 @@ impl UsageScreen {
                     .gap_2()
                     .children(periods)
                     .child(metric)
-                    .when(!limits, |row| row.child(refresh)),
+                    .child(refresh),
             )
     }
 
@@ -980,31 +1026,27 @@ impl UsageScreen {
             .child(table)
     }
 
-    /// Where `usage::limits` (#4229) draws; until then the web app shows the limits.
-    fn limits(&self, cx: &mut Context<Self>) -> Div {
-        let base = Live::get(cx)
-            .and_then(Live::web_base_url)
-            .map(str::to_owned)
-            .filter(|base| crate::shell::placeholder::has_web_base(Some(base)));
-        v_flex().items_center().py_12().children(base.map(|base| {
-            Button::new("usage-limits-web")
-                .label(copy::LIMITS)
-                .variant(ButtonVariant::Outline)
-                .size(ButtonSize::Sm)
-                .on_click(move |_, _, cx| {
-                    let route = crate::shell::route::Route::parse("/usage");
-                    cx.open_url(&crate::shell::placeholder::web_url(&base, &route));
-                })
-        }))
+    /// The tab's own screen, which lives as long as the page.
+    fn limits_screen(&mut self, cx: &mut Context<Self>) -> Entity<LimitsScreen> {
+        let recorded = self.server.is_none();
+        let (screen, _) = self.limits.get_or_insert_with(|| {
+            let screen = cx.new(|cx| {
+                if recorded {
+                    LimitsScreen::recorded(cx).embedded()
+                } else {
+                    LimitsScreen::new(cx).embedded()
+                }
+            });
+            // The header shows its refresh, and the price dialog lies over the page.
+            let watch = cx.observe(&screen, |_, _, cx| cx.notify());
+            (screen, watch)
+        });
+        screen.clone()
     }
 
     fn body(&self, narrow: bool, cx: &mut Context<Self>) -> Div {
-        let limits = self.model.metric() == UsageMetric::Limits;
         let page = v_flex().w_full().max_w(px(1152.)).p_6().gap_6();
         match self.model.view_state() {
-            UsageViewState::NoEnvironments if limits => {
-                page.child(self.message(copy::CONNECT_ENV_LIMITS))
-            }
             UsageViewState::NoEnvironments => page.child(self.message(copy::CONNECT_ENV_USAGE)),
             UsageViewState::NothingSelected => page.child(self.message(copy::SELECT_ENV_USAGE)),
             UsageViewState::Loading => page.child(self.skeleton()),
@@ -1022,7 +1064,6 @@ impl UsageScreen {
                     .collect::<BTreeSet<_>>();
                 page.children(errors.into_iter().map(|error| self.message(error)))
             }
-            UsageViewState::Ready if limits => page.child(self.limits(cx)),
             UsageViewState::Ready => {
                 let messages = self.model.source_messages.iter().map(|message| {
                     div()
@@ -1060,26 +1101,36 @@ impl Render for UsageScreen {
         let size = window.viewport_size();
         self.viewport_height = f32::from(size.height);
         let narrow = size.width < px(900.);
+        let limits = (self.model.metric() == UsageMetric::Limits).then(|| self.limits_screen(cx));
+        let body = match limits {
+            Some(screen) => div().flex_1().min_h_0().child(screen).into_any_element(),
+            None => div()
+                .id("usage-body")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(
+                    h_flex()
+                        .w_full()
+                        .justify_center()
+                        .child(self.body(narrow, cx)),
+                )
+                .into_any_element(),
+        };
+        let prices = self
+            .limits
+            .as_ref()
+            .and_then(|(screen, _)| screen.read(cx).prices_overlay());
         let mut root = v_flex()
             .id("usage-screen")
+            .relative()
             .size_full()
             .bg(self.theme.colors.background)
             .text_color(self.theme.colors.foreground)
             .text_size(self.theme.typography.interface_size)
             .child(self.header(narrow, cx))
-            .child(
-                div()
-                    .id("usage-body")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .justify_center()
-                            .child(self.body(narrow, cx)),
-                    ),
-            );
+            .child(body)
+            .children(prices);
         if !self.model.toasts.is_empty() {
             let mut stack = ToastStack::new("usage-toasts", ToastPosition::BottomRight);
             for toast in &self.model.toasts {

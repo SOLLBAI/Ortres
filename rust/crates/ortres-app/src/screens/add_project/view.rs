@@ -3,7 +3,7 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::Icon;
-use gpui_kit::component::input::{Backspace, MoveDown, MoveUp};
+use gpui_kit::component::input::{Backspace, IndentInline, MoveDown, MoveUp};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -759,6 +759,11 @@ impl Render for AddProjectDialog {
             }))
             .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
                 if this.step_highlight(true, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
+                if this.tab(window, cx) {
                     cx.stop_propagation();
                 }
             }))
