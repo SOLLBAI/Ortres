@@ -225,11 +225,12 @@ impl Live {
 
 /// The server's answer to `request`, asked off the window's thread; for a loader that has no
 /// screen, such as a gpui asset.
-pub fn request<T, F>(
+pub fn request<T, F, R>(
     cx: &App,
-    request: impl FnOnce(Arc<Data>) -> F,
-) -> impl Future<Output = Result<T, DataError>> + Send + 'static
+    request: R,
+) -> impl Future<Output = Result<T, DataError>> + Send + 'static + use<T, F, R>
 where
+    R: FnOnce(Arc<Data>) -> F,
     T: Send + 'static,
     F: Future<Output = Result<T, DataError>> + Send + 'static,
 {

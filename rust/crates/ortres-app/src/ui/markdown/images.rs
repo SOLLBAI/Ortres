@@ -71,7 +71,7 @@ fn format_of(bytes: &[u8]) -> Option<ImageFormat> {
 
 /// Where a picture of a message comes from.
 pub fn source(url: &SharedUri, thread: Option<&str>, workspace: Option<&str>) -> ImageSource {
-    let found = classify_markdown_image_source(Some(url), workspace);
+    let found = classify_markdown_image_source(Some(&url.to_string()), workspace);
     let (Some(thread), MarkdownImageSource::WorkspaceFile { path, .. }) = (thread, found) else {
         // The kit reads data URLs and leaves what it cannot load empty.
         return url.clone().into();
