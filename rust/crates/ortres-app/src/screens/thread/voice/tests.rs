@@ -134,3 +134,24 @@ fn cleanup_sees_what_is_around_the_selection() {
     let long = cleanup::context(&"x".repeat(2_000), "", "");
     assert_eq!(long["selection"]["start"], 1_024);
 }
+
+#[test]
+fn a_held_shortcut_ends_the_recording_and_a_tap_leaves_it_on() {
+    use std::time::Duration;
+    let (tap, held) = (Duration::from_millis(299), Duration::from_millis(300));
+    assert!(!super::owner::ends_on_release("auto", tap));
+    assert!(super::owner::ends_on_release("auto", held));
+    assert!(super::owner::ends_on_release("hold", tap));
+    assert!(!super::owner::ends_on_release("toggle", held));
+}
+
+#[test]
+fn the_project_words_are_the_ones_the_project_has() {
+    let config = json!({ "settings": {
+        "speechProjectCustomWords": ["shared"],
+        "projectSettingsOverrides": { "p": { "speechProjectCustomWords": ["own"] } },
+    } });
+    let words = |project| super::session::project_words(&config, project);
+    assert_eq!(words(Some("p"))["speechProjectCustomWords"], json!(["own"]));
+    assert_eq!(words(Some("q"))["speechProjectCustomWords"], json!(["shared"]));
+}

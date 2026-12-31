@@ -56,8 +56,8 @@ use crate::screens::pull_requests::detail::PullRequestScreen;
 use crate::screens::pull_requests::list::PullRequestList;
 use crate::screens::search::{self, SearchEvent, SearchMode, SearchScreen};
 use crate::screens::settings::themes;
-use crate::screens::thread::draft_id;
 use crate::screens::thread::page::{Layout, ThreadEvent, ThreadPage, thread_of};
+use crate::screens::thread::{draft_id, voice};
 use crate::screens::usage::UsageScreen;
 use crate::theme::{Theme, wordmark};
 use crate::ui::{Button, ButtonSize, ButtonVariant, Empty, IconButton};
@@ -103,6 +103,9 @@ pub struct Shell {
     account: Entity<account::Account>,
     plugins: Entity<plugins::Plugins>,
     _plugins: Subscription,
+    /// The capsule of a recording whose box is off screen, by the box it belongs to.
+    voice_indicator: Option<(EntityId, AnyView)>,
+    _voice: [Subscription; 2],
     /// The settings sidebar, made when Settings first opens.
     settings_nav: Option<Entity<settings_nav::SettingsNav>>,
     /// Holds the keyboard inside the sheet.
@@ -229,6 +232,13 @@ impl Shell {
             }
         });
         let appearance = cx.observe_window_appearance(window, |_, _, cx| themes::apply(cx));
+        let voice_owner = voice::watch(cx, |_, cx| cx.notify());
+        let activation = cx.observe_window_activation(window, |_, window, cx| {
+            if !window.is_window_active() {
+                voice::blurred(cx);
+            }
+        });
+        let _voice = [voice_owner, activation];
         // The title bar's layout buttons show what is open.
         cx.observe_global::<Layout>(|_, cx| cx.notify()).detach();
         let own_server = cx.observe_global::<OwnServer>(|_, cx| cx.notify());
@@ -267,6 +277,8 @@ impl Shell {
             plugins,
             _plugins,
             settings_nav: None,
+            voice_indicator: None,
+            _voice,
             sheet_focus: cx.focus_handle(),
             in_sheet: false,
             under: None,
@@ -543,6 +555,10 @@ impl Shell {
         }
     }
 
+    fn on_key_up(&mut self, event: &KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        voice::key_released(&event.keystroke.key, cx);
+    }
+
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.route().pathname().starts_with("/settings/")
             && self.settings_shortcut(event, window, cx)
@@ -550,6 +566,10 @@ impl Shell {
             return;
         }
         if event.keystroke.key == "escape" {
+            if let Some(owner) = voice::owner(cx).filter(|owner| owner.read(cx).voice.is_busy()) {
+                owner.update(cx, |composer, cx| composer.cancel_voice(cx));
+                return;
+            }
             if self.open_menu.is_some() {
                 self.open_menu = None;
                 cx.notify();
@@ -573,6 +593,14 @@ impl Shell {
             self.shortcut_context(window.has_focused_input(cx)),
             self.is_mac,
         ) {
+            if command == "composer.dictation" {
+                // A held key repeats, and a repeat must not end what the press started.
+                let taken = event.is_held
+                    || voice::pressed(&event.keystroke.key, event.keystroke.modifiers, cx);
+                if taken {
+                    return;
+                }
+            }
             match search::mode_of(command) {
                 Some(mode) => self.toggle_search(mode, window, cx),
                 None if self.run_page_command(command, window, cx) => {}
@@ -1583,7 +1611,12 @@ impl Render for Shell {
             .id("shell-root")
             .relative()
             .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(Self::on_key_down));
+            .on_key_down(cx.listener(Self::on_key_down))
+            // Before the field with the keyboard, which may keep the release to itself.
+            .capture_key_up(cx.listener(Self::on_key_up))
+            .on_modifiers_changed(cx.listener(|_, event: &ModifiersChangedEvent, _, cx| {
+                voice::modifiers_changed(event.modifiers, cx);
+            }));
         if let Some(recovery) = crate::screens::welcome::recovery(&theme, cx) {
             return root.child(self.window_bar(&theme)).child(recovery);
         }
@@ -1600,7 +1633,23 @@ impl Render for Shell {
                 .children(sheet)
                 .children(search)
         };
-        root.children(themes::overlay(cx))
+        // Drawn after the page, which says whether it shows the recording itself.
+        voice::cover(on_sheet, cx);
+        let indicator = voice::owner(cx).map(|owner| {
+            let id = owner.entity_id();
+            match &self.voice_indicator {
+                Some((held, view)) if *held == id => view.clone(),
+                _ => {
+                    let view = voice::indicator(owner, cx);
+                    self.voice_indicator = Some((id, view.clone()));
+                    view
+                }
+            }
+        });
+        if indicator.is_none() {
+            self.voice_indicator = None;
+        }
+        root.children(indicator).children(themes::overlay(cx))
     }
 }
 

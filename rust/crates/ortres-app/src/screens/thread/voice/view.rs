@@ -4,7 +4,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::*;
 
-use super::super::composer::state::Composer;
+use super::super::composer::state::{BoxId, Composer};
 use super::destination;
 use super::session::{Action, Failure, Phase};
 use super::strings as copy;
@@ -135,6 +135,65 @@ impl Composer {
                 .into_any_element(),
             Phase::Failed(failure) => self.voice_failure(failure, dismiss, cx),
         })
+    }
+
+    /// The window's own capsule, with the thread it records into, while the box is not on
+    /// screen. Follows `GlobalVoiceInputIndicator.tsx`.
+    pub(super) fn draw_voice_indicator(
+        &mut self,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let presented = std::mem::take(&mut self.voice.drawn) && !self.voice.covered;
+        let Some(capsule) = (!presented && !self.voice.is_idle())
+            .then(|| self.draw_voice(cx))
+            .flatten()
+        else {
+            return Empty.into_any_element();
+        };
+        let theme = Theme::installed(cx);
+        let title = self.info.title.clone();
+        let label = if title.is_empty() {
+            copy::UNTITLED_THREAD.to_owned()
+        } else {
+            title
+        };
+        // A new thread's box is at home; an answer to a question is only in its own box.
+        let path = match self.thread_id() {
+            Some(thread) => format!("/{}/{thread}", self.environment_id()),
+            None => "/".to_owned(),
+        };
+        let has_route = matches!(self.active_box(), BoxId::Thread);
+        div()
+            .absolute()
+            .top_3()
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .px_4()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .max_w_full()
+                    .p_0p5()
+                    .rounded_full()
+                    .bg(theme.colors.popover)
+                    .shadow_lg()
+                    .occlude()
+                    .child(
+                        Button::new("voice-owner")
+                            .label(label)
+                            .size(ButtonSize::Sm)
+                            .variant(ButtonVariant::Ghost)
+                            .disabled(!has_route)
+                            .on_click(move |_, _, cx| crate::shell::navigate(path.clone(), cx)),
+                    )
+                    .child(capsule),
+            )
+            .into_any_element()
     }
 
     /// The words heard so far, the newest at the end: settled ones plain, the rest muted.

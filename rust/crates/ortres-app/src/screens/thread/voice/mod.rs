@@ -6,6 +6,7 @@ pub mod cleanup;
 pub mod destination;
 pub mod mic;
 pub mod order;
+mod owner;
 pub mod pcm;
 mod session;
 pub mod setup;
@@ -16,6 +17,10 @@ mod view;
 
 use gpui_kit::{AnyElement, Context, Window};
 
+pub use owner::{
+    blurred, cover, indicator, key_released, modifiers_changed, owner, pressed, watch,
+    window_closed,
+};
 pub use session::Voice;
 
 pub const SCREEN_ID: &str = "T4";

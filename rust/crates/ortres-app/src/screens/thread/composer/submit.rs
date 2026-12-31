@@ -100,6 +100,9 @@ impl Composer {
         if !matches!(self.active_box(), BoxId::Thread) {
             return;
         }
+        if self.send_and_new_after_voice(cx) {
+            return;
+        }
         self.then_new = true;
         self.submit(false, window, cx);
         // Nothing left to wait for when the message was refused or kept back.
