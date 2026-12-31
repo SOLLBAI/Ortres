@@ -20,7 +20,6 @@ pub const STACKED: &str = "Stacked";
 pub const SPLIT: &str = "Split";
 pub const CREATION: &str = "Creation";
 pub const BRANCHES: &str = "Branches";
-pub const START_FROM_REMOTE: &str = "Start new worktrees from remote by default";
 pub const START_FROM_REMOTE_DESCRIPTION: &str = "Uses the latest commit of the base branch’s tracked remote branch, even if its name differs. Otherwise uses the same-named branch on origin. Uses your local branch if that remote branch is missing.";
 pub const RESET_START_FROM_REMOTE: &str = "Reset new worktrees start from remote to default";
 pub const BRANCH_NAMING_DESCRIPTION: &str =
@@ -41,22 +40,23 @@ pub const BRANCH_INSTRUCTIONS_DESCRIPTION: &str = "Appended to the naming prompt
 pub const RESET_BRANCH_INSTRUCTIONS: &str = "Reset branch naming instructions to default";
 pub const BRANCH_INSTRUCTIONS_PLACEHOLDER: &str =
     "Use julius/ followed by the issue ID and a short description.";
-pub const WORKTREE_LAYOUT: &str = "Worktree layout";
-pub const COULD_NOT_LOAD_LAYOUT: &str = "Could not load the worktree layout commands";
-pub const RETRY: &str = "Retry";
-pub const CREATE_COMMAND: &str = "Create command";
-pub const REMOVE_COMMAND: &str = "Remove command";
-pub const OFFLINE_APPROVAL: &str = "Offline machines will not get this setting";
-pub const APPROVED: &str = "Approved";
-pub const NEEDS_APPROVAL: &str = "Needs approval";
-pub const OFF: &str = "Off";
-pub const APPROVE: &str = "Approve";
-pub const REVOKE: &str = "Revoke";
-pub const CANNOT_APPROVE: &str =
-    "This connection cannot approve commands. Use a client that can use the terminal.";
-pub const COULD_NOT_APPROVE: &str = "Could not approve the command";
-pub const COULD_NOT_REVOKE: &str = "Could not revoke the approval";
-pub const LOADING: &str = "Loading…";
-pub const ERROR: &str = "An error occurred.";
-pub const DISCONNECTED: &str = "Disconnected";
-pub const NO_PERMISSION: &str = "You don't have permission to change these settings.";
+pub const START_FROM_REMOTE: &str = "Start from remote";
+pub const PROACTIVE_PANELS: &str = "Open pull requests and changes panels proactively";
+pub const PROACTIVE_PANELS_DESCRIPTION: &str = "Open linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines.";
+pub const RESET_PROACTIVE_PANELS: &str = "Reset proactive panels to default";
+pub const LINKS_IN_APP: &str = "Open pull requests in Ortres";
+pub const LINKS_IN_APP_DESCRIPTION: &str = "Clicking a pull request link opens it in Ortres. Turn off to open pull request links like any other link, on your git host.";
+pub const RESET_LINKS_IN_APP: &str = "Reset open pull requests in Ortres to default";
+pub const WORKTREE_LOCATION: &str = "Worktree location";
+pub const WORKTREE_LOCATION_DESCRIPTION: &str = "Folder where new worktrees are created, on any drive, such as D:\\worktrees or ~/worktrees. Existing worktrees stay where they are. Leave empty to use the T3 home folder.";
+pub const RESET_WORKTREE_LOCATION: &str = "Reset worktree location to default";
+pub const DEFAULT: &str = "Default";
+pub const SUBMODULES: &str = "Submodules";
+pub const SUBMODULES_DESCRIPTION: &str =
+    "How new worktrees populate git submodules. Projects and their t3.json can override it.";
+pub const RESET_SUBMODULES: &str = "Reset worktree submodules to default";
+pub const SUBMODULE_MODES: [(&str, &str); 3] = [
+    ("recursive", "Recursive"),
+    ("top-level", "Top level only"),
+    ("none", "Skip"),
+];

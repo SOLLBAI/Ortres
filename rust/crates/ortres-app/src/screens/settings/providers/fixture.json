@@ -1,0 +1,97 @@
+{
+  "environment": { "label": "Studio" },
+  "settings": {
+    "textGenerationModelSelection": { "instanceId": "codex", "model": "gpt-6-luna" },
+    "textGenerationModelSelectionExplicit": true,
+    "idleCompaction": "beforeCacheExpires",
+    "backgroundActivity": {
+      "schemaVersion": 1,
+      "profile": "custom",
+      "baseProfile": "balanced",
+      "overrides": { "providerHealthRefreshInterval": 600000 }
+    },
+    "providerInstances": {
+      "codex": {
+        "driver": "codex",
+        "enabled": true,
+        "accentColor": "#2563eb",
+        "environment": [
+          { "name": "OPENAI_API_KEY", "value": "", "sensitive": true, "valueRedacted": true },
+          { "name": "HTTPS_PROXY", "value": "http://proxy.example:8080", "sensitive": false }
+        ],
+        "config": { "homePath": "~/.codex", "customModels": ["gpt-next"] }
+      },
+      "claude_work": {
+        "driver": "claudeAgent",
+        "enabled": true,
+        "displayName": "Claude Work"
+      },
+      "cursor": { "driver": "cursor", "enabled": false },
+      "future": { "driver": "futureAgent", "displayName": "Future" }
+    },
+    "favorites": [{ "provider": "codex", "model": "gpt-6-luna" }],
+    "providerModelPreferences": {
+      "codex": { "hiddenModels": ["gpt-6-mini"], "modelOrder": ["gpt-6-codex", "gpt-6"] }
+    },
+    "usageLimitSources": {
+      "cliproxy-hub.example": {
+        "kind": "cliproxy",
+        "label": "Team hub",
+        "url": "https://hub.example",
+        "managementKey": "",
+        "enabled": true
+      }
+    }
+  },
+  "providers": [
+    {
+      "instanceId": "codex",
+      "driver": "codex",
+      "enabled": true,
+      "installed": true,
+      "status": "ready",
+      "version": "0.151.0",
+      "auth": { "status": "authenticated", "label": "ChatGPT Plus" },
+      "setup": { "canAuthenticate": true },
+      "versionAdvisory": {
+        "status": "behind_latest",
+        "latestVersion": "0.152.0",
+        "canUpdate": true,
+        "updateCommand": "npm install -g @openai/codex@latest"
+      },
+      "models": [
+        {
+          "slug": "gpt-6",
+          "name": "GPT-6",
+          "capabilities": {
+            "optionDescriptors": [
+              { "id": "reasoningEffort", "type": "select" },
+              { "id": "fastMode", "type": "boolean" }
+            ]
+          }
+        },
+        { "slug": "gpt-6-luna", "name": "GPT-6 Luna", "capabilities": { "optionDescriptors": [] } },
+        { "slug": "gpt-6-codex", "name": "GPT-6 Codex", "capabilities": null },
+        { "slug": "gpt-6-mini", "name": "GPT-6 Mini", "capabilities": null }
+      ]
+    },
+    {
+      "instanceId": "claude_work",
+      "driver": "claudeAgent",
+      "enabled": true,
+      "installed": false,
+      "status": "error",
+      "auth": { "status": "unknown" },
+      "models": []
+    },
+    {
+      "instanceId": "cursor",
+      "driver": "cursor",
+      "enabled": false,
+      "installed": true,
+      "status": "disabled",
+      "auth": { "status": "unknown" },
+      "models": []
+    }
+  ]
+}
