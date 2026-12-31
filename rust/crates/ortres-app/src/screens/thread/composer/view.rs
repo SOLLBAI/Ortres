@@ -56,6 +56,9 @@ struct Primary {
 
 impl Composer {
     pub fn draw_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(bar) = self.draw_subagent_bar(cx) {
+            return bar;
+        }
         let theme = Theme::installed(cx);
         let (colors, sizes) = (theme.colors, theme.sizes);
         let is_light = theme.appearance == Appearance::Light;
@@ -67,8 +70,14 @@ impl Composer {
             banners.push(self.question(&open, cx));
         }
         let badge = self.stash_badge(cx);
-        let dock = banner::dock(banners, badge, cx);
-        let drawer = self.draw_menu(cx).or_else(|| self.draw_stash(cx));
+        let drawer = self.draw_menu(cx);
+        let stash = drawer.is_none().then(|| self.draw_stash(cx)).flatten();
+        // The open stash stands where the cards were and takes its own room, so that it covers
+        // nothing of the queue above.
+        let dock = match stash {
+            Some(stash) => Some(div().mx(banner::INSET).mb(-banner::OVERLAP).child(stash)),
+            None => banner::dock(banners, badge, cx),
+        };
         let attachments = self.draw_attachments(cx);
         let input = self.draw_input(window, cx);
         let has_focus = self.active_draft().is_some_and(|draft| {
@@ -131,17 +140,20 @@ impl Composer {
             .into_any_element()
     }
 
-    fn placeholder(&self, cx: &App) -> &'static str {
-        if let Some(words) = self.request_placeholder() {
+    fn placeholder(&self, cx: &App) -> SharedString {
+        let words = if let Some(words) = self.request_placeholder() {
             words
         } else if self.thread_id().is_none() && self.project.is_none() && self.config(cx).is_some()
         {
             copy::PLACEHOLDER_NO_PROJECT
         } else if self.lacks_provider(cx) {
             copy::PLACEHOLDER_NO_PROVIDER
+        } else if let Some(guess) = self.suggestion_placeholder() {
+            return guess.into();
         } else {
             copy::PLACEHOLDER
-        }
+        };
+        words.into()
     }
 
     /// Whether the server is there and has no provider that can answer.
@@ -188,7 +200,9 @@ impl Composer {
                 cx.stop_propagation();
                 if this.menu.has_items() {
                     this.accept_menu(window, cx);
-                } else if !this.edit_list(list_indent_for_tab, window, cx) {
+                } else if !this.accept_suggestion(window, cx)
+                    && !this.edit_list(list_indent_for_tab, window, cx)
+                {
                     window.focus_next(cx);
                 }
             }))
@@ -235,7 +249,7 @@ impl Composer {
             cx.notify();
         } else if self.queue.editing.is_some() {
             self.cancel_edit(window, cx);
-        } else {
+        } else if !self.dismiss_suggestion(cx) {
             return;
         }
         cx.stop_propagation();
@@ -298,6 +312,14 @@ impl Composer {
                 let last = self.info.queue.runs.last();
                 if let Some(run_id) = last.map(|run| run.run_id.clone()) {
                     self.edit_queued(&run_id, window, cx);
+                }
+            }
+            "v" if held.secondary(cx) && held.shift && !held.alt => {
+                let text = cx.read_from_clipboard().and_then(|item| item.text());
+                match text {
+                    // Pasted as text however large, instead of as a file.
+                    Some(text) if self.is_typing(window, cx) => self.insert(&text, window, cx),
+                    _ => return,
                 }
             }
             _ => return,

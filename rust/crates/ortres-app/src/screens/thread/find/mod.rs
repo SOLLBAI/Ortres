@@ -397,6 +397,7 @@ impl Render for FindBar {
                 div().flex_1().min_w_0().child(
                     InputField::new("find-query", self.input.clone())
                         .size(InputSize::Compact)
+                        .borderless()
                         .aria_label(strings::FIND),
                 ),
             )

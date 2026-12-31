@@ -16,6 +16,7 @@ use super::state::Composer;
 use super::strings as copy;
 use crate::data::{Data, DataError};
 use crate::live;
+use crate::screens::thread::page::NewThread;
 
 pub const DISPATCH: &str = "orchestration.dispatchCommand";
 const LAUNCH: &str = "orchestration.launchThread";
@@ -122,7 +123,44 @@ pub enum Workspace {
     /// The project's own folder.
     Local,
     /// A new worktree from the default branch of `cwd`.
-    Worktree { cwd: String, from_origin: bool },
+    Worktree {
+        cwd: String,
+        from_origin: bool,
+        repositories: Option<Vec<String>>,
+    },
+    /// What the branch bar says, in the server's shape.
+    Chosen(Value),
+}
+
+fn repository_list(paths: &[String]) -> Value {
+    paths.iter().map(|path| json!({ "path": path })).collect()
+}
+
+/// The `workspaceStrategy` of what the branch bar holds, as `startThreadTurn` builds it. `None`
+/// while the bar has not settled, or has no base branch for its new worktree yet.
+pub fn chosen_workspace(new_thread: &NewThread) -> Option<Value> {
+    let with_branch = |mut strategy: Value| {
+        if let Some(branch) = &new_thread.branch {
+            strategy["branch"] = json!(branch);
+        }
+        strategy
+    };
+    if let Some(path) = &new_thread.worktree_path {
+        let strategy = json!({ "type": "existing_worktree", "worktreePath": path });
+        return Some(with_branch(strategy));
+    }
+    if !new_thread.new_worktree? {
+        return Some(with_branch(json!({ "type": "root" })));
+    }
+    let base = new_thread.branch.as_ref()?;
+    let mut strategy = json!({ "type": "worktree", "baseRef": base });
+    if new_thread.start_from_origin {
+        strategy["startFromOrigin"] = json!(true);
+    }
+    if let Some(repositories) = &new_thread.repositories {
+        strategy["repositories"] = repository_list(repositories);
+    }
+    Some(strategy)
 }
 
 /// The first message of a new thread.
@@ -150,8 +188,14 @@ fn base_branch(refs: &Value) -> Option<&str> {
 }
 
 async fn strategy(data: &Data, workspace: Workspace) -> Result<Value, SendError> {
-    let Workspace::Worktree { cwd, from_origin } = workspace else {
-        return Ok(json!({ "type": "root" }));
+    let (cwd, from_origin, repositories) = match workspace {
+        Workspace::Local => return Ok(json!({ "type": "root" })),
+        Workspace::Chosen(strategy) => return Ok(strategy),
+        Workspace::Worktree {
+            cwd,
+            from_origin,
+            repositories,
+        } => (cwd, from_origin, repositories),
     };
     let refs = data
         .call(None, "vcs.listRefs", json!({ "cwd": cwd }))
@@ -163,6 +207,9 @@ async fn strategy(data: &Data, workspace: Workspace) -> Result<Value, SendError>
     let mut strategy = json!({ "type": "worktree", "baseRef": base });
     if from_origin {
         strategy["startFromOrigin"] = json!(true);
+    }
+    if let Some(repositories) = repositories {
+        strategy["repositories"] = repository_list(&repositories);
     }
     Ok(strategy)
 }
@@ -256,6 +303,67 @@ mod tests {
     use core::prelude::v1::test;
 
     use super::*;
+
+    fn bar(new_worktree: Option<bool>, branch: Option<&str>) -> NewThread {
+        NewThread {
+            new_worktree,
+            branch: branch.map(str::to_owned),
+            ..NewThread::default()
+        }
+    }
+
+    #[test]
+    fn a_new_worktree_takes_the_base_origin_and_repositories_of_the_bar() {
+        let plain = bar(Some(true), Some("dev"));
+        assert_eq!(
+            chosen_workspace(&plain),
+            Some(json!({ "type": "worktree", "baseRef": "dev" }))
+        );
+        let chosen = NewThread {
+            start_from_origin: true,
+            repositories: Some(vec!["api".to_owned()]),
+            ..plain
+        };
+        assert_eq!(
+            chosen_workspace(&chosen),
+            Some(json!({
+                "type": "worktree",
+                "baseRef": "dev",
+                "startFromOrigin": true,
+                "repositories": [{ "path": "api" }],
+            }))
+        );
+    }
+
+    #[test]
+    fn a_picked_folder_is_an_existing_worktree() {
+        let chosen = NewThread {
+            worktree_path: Some("/w/a".to_owned()),
+            ..bar(Some(false), Some("a"))
+        };
+        assert_eq!(
+            chosen_workspace(&chosen),
+            Some(json!({ "type": "existing_worktree", "worktreePath": "/w/a", "branch": "a" }))
+        );
+    }
+
+    #[test]
+    fn the_project_folder_is_the_root_with_its_branch() {
+        assert_eq!(
+            chosen_workspace(&bar(Some(false), Some("main"))),
+            Some(json!({ "type": "root", "branch": "main" }))
+        );
+        assert_eq!(
+            chosen_workspace(&bar(Some(false), None)),
+            Some(json!({ "type": "root" }))
+        );
+    }
+
+    #[test]
+    fn an_unsettled_bar_decides_nothing() {
+        assert_eq!(chosen_workspace(&bar(None, Some("main"))), None);
+        assert_eq!(chosen_workspace(&bar(Some(true), None)), None);
+    }
 
     #[test]
     fn a_worktree_starts_from_the_default_branch_or_the_checked_out_one() {

@@ -178,6 +178,14 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::thread_stash,
     },
     ScreenShot {
+        id: "thread-page",
+        build: crate::screens::thread_page,
+    },
+    ScreenShot {
+        id: "thread-projects",
+        build: crate::screens::thread_projects,
+    },
+    ScreenShot {
         id: "thread-banners",
         build: crate::screens::thread_banners,
     },

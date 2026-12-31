@@ -6,6 +6,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use ortres_client::store::{Row, Rows as Table, ThreadProjection, VisibleRow};
+use ortres_client::thread_requests::{PendingApproval, pending_thread_requests};
 use ortres_client::timeline::{
     Activity, Entry, EntryState, Fold, FoldLabel, LiveRow, ToolCallVisibility, entry_states,
     live_row, working_row,
@@ -70,6 +71,8 @@ pub enum RowKind {
     /// Stands for subagents that started together; a click opens it.
     Agents(AgentGroup),
     Agent(Box<Agent>),
+    /// A request that waits for the user, with the buttons that answer it.
+    Approval(Box<PendingApproval>),
     /// How long the agent works on the turn below, from when it started.
     Working(Option<i64>),
     /// What the agent does while no step shows it.
@@ -134,6 +137,7 @@ impl TimelineRow {
                 | RowKind::Agents(_)
                 | RowKind::Agent(_)
                 | RowKind::Live(_)
+                | RowKind::Approval(_)
         )
     }
 
@@ -282,6 +286,9 @@ pub struct Rows {
     ends: Vec<usize>,
     /// The folds the reader opened.
     expanded: HashSet<String>,
+    /// The requests that wait, without those `held` while the user types.
+    approvals: Vec<PendingApproval>,
+    held: HashSet<String>,
     activity: Activity,
     stale: bool,
 }
@@ -296,6 +303,16 @@ impl Rows {
             self.expanded.insert(fold.to_owned());
         }
         self.stale = true;
+    }
+
+    /// Leaves these requests as plain steps for now. Returns whether that changed.
+    pub fn hold(&mut self, held: &HashSet<String>) -> bool {
+        let changed = *held != self.held;
+        if changed {
+            self.held.clone_from(held);
+            self.stale = true;
+        }
+        changed
     }
 
     /// A run the reader stops stays open; the next one closes it.
@@ -366,6 +383,9 @@ impl Rows {
         }
         self.stale = false;
         self.follow_activity(Activity::read(projection));
+        let mut approvals = pending_thread_requests(projection).approvals;
+        approvals.retain(|approval| !self.held.contains(&approval.request_id));
+        let old_approvals = std::mem::replace(&mut self.approvals, approvals);
         let source = Source::of(projection, visibility, workspace);
         let previous = std::mem::replace(&mut self.source, source);
         let next = &projection.visible_turn_items;
@@ -438,6 +458,8 @@ impl Rows {
         let shows_alike = |before: usize, after: usize| {
             old_states[before] == self.states[after]
                 && old_steps[before] == self.steps[after]
+                && (old_approvals == self.approvals
+                    || next[after].item.str("type") != Some("approval_request"))
                 && works_before(old_working, before).map(|(_, since)| since)
                     == works_before(self.working, after).map(|(_, since)| since)
         };
@@ -488,7 +510,7 @@ impl Rows {
                     tool: self.tools[index].as_ref(),
                     step: &self.steps[index],
                 };
-                build(&shown, workspace, i18n, &mut self.items);
+                build(&shown, workspace, i18n, &self.approvals, &mut self.items);
                 same.extend(self.items[start..].iter().map(|built| {
                     let mut held = tail[span.clone()].iter().flatten();
                     held.any(|held| built.looks_like(held))
@@ -499,6 +521,7 @@ impl Rows {
         self.items
             .extend(working_before(self.working, next.len(), projection));
         self.push_live(projection, i18n);
+        self.push_approvals(projection);
         let end = kept_rows + same.len();
         same.extend(self.items[end..].iter().map(|built| {
             let mut held = old_end.iter();
@@ -559,6 +582,24 @@ impl Rows {
             self.toggle(&key);
         }
         Ok(None)
+    }
+
+    /// The requests that no row in view stands for, after all other rows as in the web app.
+    fn push_approvals(&mut self, projection: &ThreadProjection) {
+        let unmatched: Vec<&PendingApproval> = self
+            .approvals
+            .iter()
+            .filter(|approval| {
+                !self.items.iter().any(|row| {
+                    matches!(&row.kind, RowKind::Approval(shown) if shown.request_id == approval.request_id)
+                })
+            })
+            .collect();
+        for approval in unmatched {
+            let key = format!("approval:{}", approval.request_id);
+            let kind = RowKind::Approval(Box::new(approval.clone()));
+            self.items.push(headed(&key, &projection.thread, kind));
+        }
     }
 
     /// The row after the last item's; the next sync drops it with what follows the kept rows.
@@ -707,7 +748,13 @@ impl Shown<'_> {
     }
 }
 
-fn build(shown: &Shown<'_>, workspace: Option<&str>, i18n: &I18n, out: &mut Vec<TimelineRow>) {
+fn build(
+    shown: &Shown<'_>,
+    workspace: Option<&str>,
+    i18n: &I18n,
+    approvals: &[PendingApproval],
+    out: &mut Vec<TimelineRow>,
+) {
     let Shown {
         row,
         entry,
@@ -773,7 +820,15 @@ fn build(shown: &Shown<'_>, workspace: Option<&str>, i18n: &I18n, out: &mut Vec<
             }
         }
         _ => {
-            let kind = if let Some(agent) = &step.agent {
+            let asked = item
+                .str("requestId")
+                .filter(|_| item.str("type") == Some("approval_request"));
+            let asked = approvals
+                .iter()
+                .find(|approval| asked == Some(&*approval.request_id));
+            let kind = if let Some(approval) = asked {
+                RowKind::Approval(Box::new(approval.clone()))
+            } else if let Some(agent) = &step.agent {
                 RowKind::Agent(Box::new(agent.clone()))
             } else if let Some(tool) = tool {
                 RowKind::Step(Box::new(shown.step_row(tool, workspace, i18n)))

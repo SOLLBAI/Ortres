@@ -7,6 +7,8 @@ use gpui_kit::*;
 use super::button::{Button, ButtonSize, ButtonVariant};
 use super::closing_positioner::{ClosingPositioner, PopupAlign, PopupPlacement, PopupSide};
 use super::loading::{Spinner, SpinnerSize, SpinnerTone};
+use super::tooltip::{Tooltip, TooltipSide};
+use crate::theme::Theme;
 
 type MenuClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type OpenChange = Rc<dyn Fn(bool, &mut Window, &mut App)>;
@@ -369,6 +371,8 @@ pub struct MenuItem {
     variant: MenuItemVariant,
     disabled: bool,
     selected: bool,
+    tooltip: Option<SharedString>,
+    warning: bool,
     on_click: Option<MenuClick>,
 }
 
@@ -385,8 +389,21 @@ impl MenuItem {
             variant: MenuItemVariant::Default,
             disabled: false,
             selected: false,
+            tooltip: None,
+            warning: false,
             on_click: None,
         }
+    }
+
+    pub fn tooltip(mut self, tooltip: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(tooltip.into());
+        self
+    }
+
+    /// A warning sign at the end, with `why` under the pointer.
+    pub fn warning(mut self, why: impl Into<SharedString>) -> Self {
+        self.warning = true;
+        self.tooltip(why)
     }
 
     pub fn icon(mut self, icon: IconName) -> Self {
@@ -469,12 +486,30 @@ impl RenderOnce for MenuItem {
             .when(self.selected, |this| this.bg(theme.accent))
             .when(self.disabled, |this| this.opacity(0.64))
             .when(!self.disabled, |this| {
-                this.cursor_pointer().hover(|style| style.bg(theme.accent))
+                let accent = theme.accent;
+                this.tab_index(0)
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(accent))
+                    .focus_visible(move |style| style.bg(accent))
+            })
+            .when_some(self.tooltip, |this, why| {
+                this.tooltip(move |window, cx| {
+                    let tooltip = Tooltip::new(why.clone()).side(TooltipSide::Right);
+                    tooltip.build(window, cx)
+                })
             });
         if let Some(icon) = self.icon {
             row = row.child(Icon::new(icon).text_color(theme.muted_foreground));
         }
         row = row.child(div().min_w_0().flex_1().truncate().child(self.label));
+        if self.warning {
+            let color = Theme::installed(cx).colors.warning;
+            row = row.child(
+                Icon::new(IconName::TriangleAlert)
+                    .size(px(14.))
+                    .text_color(color),
+            );
+        }
         if let Some(detail) = self.detail {
             row = row.child(
                 div()
