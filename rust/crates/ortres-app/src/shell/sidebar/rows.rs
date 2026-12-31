@@ -18,13 +18,13 @@ use super::model::{Section, Status};
 use super::{MINUTE_MS, SidebarView, strings};
 use crate::theme::Theme;
 use crate::ui::{
-    ButtonSize, ButtonVariant, IconButton, InlineButton, InputField, InputSize, Tooltip,
+    BrandIcon, ButtonSize, ButtonVariant, IconButton, InlineButton, InputField, InputSize, Tooltip,
 };
 
 const ROW_HEIGHT: f32 = 36.0;
 /// Lines a title up with the folder's name, past its icon.
-/// Room for the two actions of a thread, which take the place of its status.
-const ACTIONS_WIDTH: f32 = 52.;
+/// The least room of a thread's age.
+const TIME_WIDTH: f32 = 12.;
 const NESTED_INSET: f32 = 36.0;
 /// Shorter than its place in the list, whose rows are all as high as a thread.
 const FOLDER_HEIGHT: f32 = 32.0;
@@ -411,9 +411,13 @@ impl SidebarView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
+                    .text_sm()
                     .when(!receded, |title| title.font_weight(FontWeight::MEDIUM))
                     .when(receded, |title| {
-                        title.text_color(theme.colors.sidebar_muted_foreground)
+                        let full = theme.colors.sidebar_foreground;
+                        title
+                            .text_color(full.opacity(0.75))
+                            .group_hover("sidebar-row", move |title| title.text_color(full))
                     })
                     .child(thread.title.clone()),
             )
@@ -427,36 +431,41 @@ impl SidebarView {
                     cx,
                 ))
             })
+            .children(self.render_provider(thread))
             .child(
-                // The actions lie over the status and are drawn from the start: the engine panics
-                // when a hover changes `display`.
                 h_flex()
-                    .relative()
                     .h_full()
                     .flex_shrink_0()
-                    .gap_1()
-                    .justify_end()
-                    .when(!is_woke, |end| end.min_w(px(ACTIONS_WIDTH)))
-                    .child(self.render_status(thread, label, tone, cx))
                     .child(
+                        // The quick action lies over the status and is drawn from the start: the
+                        // engine panics when a hover changes `display`.
                         h_flex()
-                            .when(!is_woke, |actions| {
-                                actions.absolute().right_0().top_0().bottom_0()
-                            })
-                            .invisible()
-                            .gap_1()
-                            .group_hover("sidebar-row", |actions| actions.visible())
-                            .children(self.quick_action(thread, cx))
+                            .relative()
+                            .h_full()
+                            .justify_end()
+                            .min_w(px(TIME_WIDTH))
+                            .child(self.render_status(thread, label, tone, cx))
                             .child(
-                                KitButton::new("thread-actions")
-                                    .icon(IconName::Ellipsis)
-                                    .ghost()
-                                    .xsmall()
-                                    .tab_stop(false)
-                                    .accessibility_label(strings::THREAD_ACTIONS)
-                                    .tooltip(strings::THREAD_ACTIONS)
-                                    .dropdown_menu(menu.clone()),
+                                h_flex()
+                                    .when(!is_woke, |action| {
+                                        action.absolute().right_0().top_0().bottom_0()
+                                    })
+                                    .invisible()
+                                    .group_hover("sidebar-row", |action| action.visible())
+                                    .children(self.quick_action(thread, cx)),
                             ),
+                    )
+                    .child(
+                        div().opacity(0.6).child(
+                            KitButton::new("thread-actions")
+                                .icon(IconName::Ellipsis)
+                                .ghost()
+                                .xsmall()
+                                .tab_stop(false)
+                                .accessibility_label(strings::THREAD_ACTIONS)
+                                .tooltip(strings::THREAD_ACTIONS)
+                                .dropdown_menu(menu.clone()),
+                        ),
                     ),
             )
             .context_menu(menu)
@@ -496,15 +505,31 @@ impl SidebarView {
             .when(thread.wake_ms.is_some(), |row| {
                 row.child(Icon::new(IconName::AlarmClock).size(px(12.)))
             })
-            .children(thread.provider.clone().map(|provider| {
-                div()
-                    .max_w(px(96.))
-                    .truncate()
-                    .text_color(theme.colors.sidebar_muted_foreground)
-                    .child(provider)
-            }))
             .child(label)
             .into_any_element()
+    }
+
+    /// The provider's mark and name, which stay while the row is pointed at.
+    fn render_provider(&self, thread: &ThreadRow) -> Option<Div> {
+        let name = thread.provider.clone()?;
+        let colors = &self.theme.colors;
+        let mark = thread
+            .driver
+            .as_deref()
+            .and_then(BrandIcon::of)
+            .map(|mark| {
+                let mark = mark.size(px(14.)).color(colors.sidebar_muted_foreground);
+                div().flex_none().opacity(0.6).child(mark)
+            });
+        let row = h_flex()
+            .flex_shrink_0()
+            .gap_1()
+            .text_xs()
+            .text_color(colors.sidebar_secondary_label);
+        Some(
+            row.children(mark)
+                .child(div().max_w(px(96.)).truncate().child(name)),
+        )
     }
 
     fn icon_button(
