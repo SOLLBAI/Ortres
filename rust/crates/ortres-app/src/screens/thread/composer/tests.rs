@@ -10,10 +10,10 @@ use super::view::enter_sends;
 use crate::theme::{Theme, apply_to_gpui_kit};
 
 /// Opens a window that draws `lists` with its message box.
-fn window<'a>(
+fn window(
     lists: Option<Value>,
-    cx: &'a mut TestAppContext,
-) -> (Entity<Composer>, &'a mut VisualTestContext) {
+    cx: &mut TestAppContext,
+) -> (Entity<Composer>, &mut VisualTestContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         apply_to_gpui_kit(&Theme::light(), cx);

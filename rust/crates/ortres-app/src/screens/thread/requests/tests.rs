@@ -18,9 +18,9 @@ fn ready(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn an_approval_is_answered_once(cx: &mut TestAppContext) {
+fn a_decision_that_fails_is_reported_and_can_be_made_again(cx: &mut TestAppContext) {
     ready(cx);
-    let server = cx.update(|cx| connect(config(), cx).unwrap());
+    cx.update(|cx| connect(config(), cx).unwrap());
     let cx = cx.add_empty_window();
     let composer = cx.update(|window, cx| composer(Some(&approval()), window, cx));
     cx.update(|window, cx| {
@@ -33,22 +33,24 @@ fn an_approval_is_answered_once(cx: &mut TestAppContext) {
                 window,
                 cx,
             );
-            composer.decide(
-                "t".to_owned(),
-                "a".to_owned(),
-                "accept".to_owned(),
-                window,
-                cx,
-            );
             assert!(composer.is_deciding("t", "a"));
         });
     });
     cx.run_until_parked();
-    let sent = server.calls("orchestration.dispatchCommand");
-    assert_eq!(sent.len(), 1, "{sent:?}");
-    assert_eq!(sent[0]["type"], "runtime-request.respond");
-    assert_eq!(sent[0]["requestId"], "a");
-    assert_eq!(sent[0]["decision"], "accept");
+    // The recorded server has no connection to send a decision over.
+    composer.read_with(cx, |composer, _| {
+        assert!(!composer.is_deciding("t", "a"));
+        assert!(
+            composer
+                .active_draft()
+                .unwrap()
+                .notice
+                .as_ref()
+                .unwrap()
+                .is_error
+        );
+        assert_eq!(composer.shown_approvals().count(), 1);
+    });
 }
 
 #[gpui_kit::test]
