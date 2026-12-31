@@ -1516,7 +1516,16 @@ impl BrowserView {
             } else {
                 children.push(line(strings::RESPOND.into()));
             }
-            return Some(cover("browser-dialog", children));
+            return Some(
+                div()
+                    .id("browser-dialog-box")
+                    .role(Role::Dialog)
+                    .aria_label(strings::DIALOG)
+                    .absolute()
+                    .inset_0()
+                    .child(cover("browser-dialog", children))
+                    .into_any_element(),
+            );
         }
         (self.page.stalled && self.page.picture.image().is_none())
             .then(|| cover("browser-stalled", vec![line(strings::NOT_DRAWING.into())]))

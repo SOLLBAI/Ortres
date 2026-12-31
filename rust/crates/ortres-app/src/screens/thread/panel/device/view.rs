@@ -98,6 +98,8 @@ pub struct DeviceView {
     pub(super) state: Option<State>,
     state_events: Option<Task<()>>,
     probed: bool,
+    /// Whether `device.list` is on its way.
+    listing: bool,
     connect: Connect,
     running: Option<Running>,
     screen: Screen,
@@ -127,6 +129,7 @@ impl DeviceView {
             state: None,
             state_events: None,
             probed: false,
+            listing: false,
             connect: Box::new(connect_live),
             running: None,
             screen: Screen::default(),
@@ -209,11 +212,14 @@ impl DeviceView {
     }
 
     fn list(&mut self, cx: &mut Context<Self>) {
+        self.listing = true;
+        cx.notify();
         live::call(cx, "device.list", json!({}), |this, result, cx| {
+            this.listing = false;
             if let Err(error) = result {
                 this.error = Some(failure(&error));
-                cx.notify();
             }
+            cx.notify();
         });
     }
 
@@ -1026,9 +1032,18 @@ impl DeviceView {
                 )
                 .child(
                     div().flex().child(
-                        button("device-check", strings::CHECK_AGAIN, ButtonVariant::Outline)
-                            .disabled(!enabled || busy)
-                            .on_click(cx.listener(|this, _, _, cx| this.list(cx))),
+                        button(
+                            "device-check",
+                            if self.listing {
+                                strings::CHECKING
+                            } else {
+                                strings::CHECK_AGAIN
+                            },
+                            ButtonVariant::Outline,
+                        )
+                        .loading(self.listing)
+                        .disabled(!enabled || busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.list(cx))),
                     ),
                 );
         }
@@ -1165,13 +1180,17 @@ impl DeviceView {
                             .text_color(theme.colors.muted_foreground)
                             .child(div().flex_1().min_w_0().child(detail))
                             .child(
-                                tool_button(
-                                    format!("device-retry-{index}"),
-                                    AssetIcon::RefreshCw,
-                                    label,
-                                    false,
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| this.list(cx))),
+                                Button::new(format!("device-retry-{index}"))
+                                    .label(if self.listing {
+                                        strings::RETRYING
+                                    } else {
+                                        strings::RETRY
+                                    })
+                                    .aria_label(label)
+                                    .size(ButtonSize::Sm)
+                                    .variant(ButtonVariant::Ghost)
+                                    .disabled(self.listing)
+                                    .on_click(cx.listener(|this, _, _, cx| this.list(cx))),
                             )
                             .into_any_element(),
                     );

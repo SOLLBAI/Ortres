@@ -14,6 +14,7 @@ pub const STARTING_DEVICE: &str = "Starting device…";
 pub const INSTALLING_SUPPORT: &str = "Installing device support…";
 pub const FINDING: &str = "Finding devices…";
 pub const RETRY: &str = "Retry";
+pub const RETRYING: &str = "Retrying…";
 pub const HUB_FAILED: &str = "The device hub failed to start.";
 pub const NONE_FOUND: &str = "No simulators or emulators were found on this environment.";
 pub const NO_ANDROID: &str = "No Android virtual devices found. Create one in Android Studio's Device Manager, then refresh.";
@@ -63,7 +64,6 @@ pub const ANDROID_HERE: &str = "The Android SDK and Emulator are available.";
 
 pub const IOS_SCREEN: &str = "iOS Simulator screen";
 pub const CONNECTING_VIDEO: &str = "Connecting video…";
-pub const STREAM_FAILED: &str = "Stream failed.";
 pub const NO_VIDEO: &str = "No video received from the device. Reconnect to try again.";
 pub const CANNOT_RECEIVE: &str = "Could not receive the device stream. Reconnect to try again.";
 pub const LEASE_ENDED: &str = "Device lease ended: {reason}";
