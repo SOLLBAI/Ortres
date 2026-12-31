@@ -162,6 +162,9 @@ fn thread_of(route: &Route) -> (Option<String>, Option<String>) {
     }
 }
 
+/// How much taller the headline above the message box makes the space under it.
+const HERO_HEIGHT: f32 = 150.;
+
 pub struct ThreadPage {
     theme: Theme,
     context: Entity<ThreadContext>,
@@ -198,7 +201,8 @@ impl ThreadPage {
 }
 
 impl Render for ThreadPage {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_new = self.context.read(cx).thread_id().is_none();
         let chat = div()
             .flex()
             .flex_col()
@@ -207,18 +211,25 @@ impl Render for ThreadPage {
             .h_full()
             .children(self.git.clone())
             .children(self.banners.clone())
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .relative()
-                    .children(self.timeline.clone())
-                    .children(self.find.clone()),
-            )
+            .when(!is_new, |chat| {
+                chat.child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .relative()
+                        .children(self.timeline.clone())
+                        .children(self.find.clone()),
+                )
+            })
+            // A new thread has no messages: its message box stands in the middle of the page.
+            .when(is_new, |chat| chat.child(div().flex_1().min_h_0()))
             .children(self.requests.clone())
             .children(self.queue.clone())
-            .children(self.composer.clone());
+            .children(self.composer.clone())
+            .when(is_new, |chat| {
+                chat.child(div().flex_1().flex_basis(px(HERO_HEIGHT)).min_h_0())
+            });
         div()
             .flex()
             .size_full()
