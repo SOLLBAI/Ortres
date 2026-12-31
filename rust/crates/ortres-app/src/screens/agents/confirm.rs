@@ -157,6 +157,8 @@ impl Render for Confirm {
                     .border_t_1()
                     .border_color(theme.colors.border)
                     .bg(theme.colors.muted.opacity(0.72))
+                    // The card does not clip its children to its corners.
+                    .rounded_b(theme.sizes.radius_2xl - px(1.))
                     .child(
                         Button::new("agents-confirm-cancel")
                             .outline()
