@@ -608,7 +608,7 @@ impl WorkflowsPage {
                 div()
                     .min_w_0()
                     .truncate()
-                    .font_family(self.theme.typography.mono_stack.clone())
+                    .font_family(self.theme.typography.code_font_family.clone())
                     .child(file),
             );
         }

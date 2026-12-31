@@ -559,6 +559,16 @@ fn contrast_formulas_match_the_css_composition_rules() {
 }
 
 #[test]
+fn a_list_of_fonts_becomes_the_first_one_that_is_installed() {
+    let installed = ["Fira Code", "Menlo"].map(str::to_owned);
+    let first = |list| super::tokens::first_installed(list, &installed);
+    assert_eq!(first("Iosevka, \"fira code\", Menlo"), "Fira Code");
+    assert_eq!(first("Iosevka, Menlo"), "Menlo");
+    // The font of the platform is not among the names that the text system lists.
+    assert_eq!(first("Iosevka, .SystemUIFont"), ".SystemUIFont");
+}
+
+#[test]
 fn typography_runtime_preferences_clamp_trim_and_fall_back() {
     let default = Typography::default();
     let blank = Typography::resolve(&FontPreferences {

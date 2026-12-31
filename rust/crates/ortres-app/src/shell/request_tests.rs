@@ -187,3 +187,20 @@ async fn an_open_page_asks_once_for_what_it_got(cx: &mut TestAppContext) {
 async fn an_open_page_does_not_ask_at_once_for_what_failed(cx: &mut TestAppContext) {
     none_asks_again(false, cx).await;
 }
+
+#[gpui_kit::test]
+async fn the_keyboard_comes_back_when_what_had_it_is_gone(cx: &mut TestAppContext) {
+    let app = App::open(true, cx).await;
+    app.go("/e1/t1", cx);
+    let focus = |cx: &mut TestAppContext| {
+        cx.update_window(app.window, |_, window, cx| window.focused(cx))
+            .unwrap()
+    };
+    let own = app
+        .shell
+        .read_with(cx, |shell, _| shell.focus_handle.clone());
+    let composer = focus(cx);
+    assert!(composer.is_some() && composer.as_ref() != Some(&own));
+    app.go("/agents", cx);
+    assert_eq!(focus(cx), Some(own));
+}

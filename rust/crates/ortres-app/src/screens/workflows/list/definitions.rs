@@ -715,7 +715,7 @@ impl Definitions {
                             .child(
                                 div()
                                     .truncate()
-                                    .font_family(theme.typography.mono_stack.clone())
+                                    .font_family(theme.typography.code_font_family.clone())
                                     .text_sm()
                                     .child(file.name.clone()),
                             )
