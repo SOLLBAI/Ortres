@@ -183,10 +183,18 @@ fn says_why_there_are_no_messages() {
 }
 
 fn open(state: ThreadState, cx: &mut TestAppContext) -> (Entity<TimelineView>, AnyWindowHandle) {
+    open_sized(state, size(px(900.), px(700.)), cx)
+}
+
+fn open_sized(
+    state: ThreadState,
+    room: gpui_kit::Size<gpui_kit::Pixels>,
+    cx: &mut TestAppContext,
+) -> (Entity<TimelineView>, AnyWindowHandle) {
     let (view, opening) = cx.update(|cx| {
         gpui_kit::init(cx);
         crate::theme::apply_to_gpui_kit(&Theme::dark(), cx);
-        let bounds = Bounds::new(point(px(0.), px(0.)), size(px(900.), px(700.)));
+        let bounds = Bounds::new(point(px(0.), px(0.)), room);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             ..WindowOptions::default()
@@ -218,6 +226,12 @@ fn draw(window: AnyWindowHandle, cx: &mut TestAppContext) {
 
 fn show(view: &Entity<TimelineView>, state: ThreadState, cx: &mut TestAppContext) {
     view.update(cx, |view, cx| view.show(Arc::new(state), None, cx));
+}
+
+#[gpui_kit::test]
+fn a_timeline_without_room_draws(cx: &mut TestAppContext) {
+    let (_, window) = open_sized(messages(0..50), size(px(900.), px(0.)), cx);
+    draw(window, cx);
 }
 
 #[gpui_kit::test]

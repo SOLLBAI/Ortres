@@ -454,3 +454,47 @@ fn renders_recorded_loading_empty_error_and_no_access_in_light_and_dark(cx: &mut
     }
     assert!(cx.update(|cx| cx.windows().is_empty()));
 }
+
+#[test]
+fn reads_what_the_server_sends() {
+    let processes = server::process_snapshot(&json!({
+        "serverPid": 10,
+        "processCount": 1,
+        "processes": [{ "pid": 11, "startTimeMs": 5, "command": "example", "childPids": [] }],
+        "error": { "_tag": "Some", "value": { "message": "slow" } },
+    }));
+    assert_eq!(processes.error.as_deref(), Some("slow"));
+    assert_eq!(processes.processes.len(), 1);
+    let monitor = server::monitor_snapshot(&json!({
+        "speedLimitPercent": { "_tag": "Some", "value": 80 },
+        "power": {},
+        "health": {
+            "native": { "status": "healthy", "lastError": { "_tag": "None" } },
+            "sidecarPid": { "_tag": "Some", "value": 12 },
+        },
+    }));
+    assert_eq!(monitor.power.speed_limit_percent, Some(80.0));
+    assert_eq!(monitor.health.sidecar_pid, Some(12));
+}
+
+#[test]
+fn background_activity_follows_the_servers_settings() {
+    let settings = json!({
+        "backgroundActivity": { "profile": "battery-saver", "overrides": {} },
+    });
+    let background = server::background(&settings);
+    assert_eq!(background.profile, "battery-saver");
+    assert_eq!(background.git_fetch_seconds, 0);
+    assert_eq!(
+        server::background_patch(
+            &settings,
+            &[("gitFetchIntervalSeconds".to_owned(), json!(5))]
+        ),
+        Some(json!({ "backgroundActivity": {
+            "schemaVersion": 1,
+            "profile": "custom",
+            "baseProfile": "battery-saver",
+            "overrides": { "automaticGitFetchInterval": 5000 },
+        } }))
+    );
+}

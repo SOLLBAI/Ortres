@@ -330,3 +330,21 @@ fn renders_voice_light_and_dark(cx: &mut TestAppContext) {
     }
     assert!(cx.update(|cx| cx.windows().is_empty()));
 }
+
+#[test]
+fn preferences_stay_on_the_device_and_shared_words_go_to_the_server() {
+    let model = live::stored_model(
+        &json!({
+            "speechLanguage": "vi",
+            "voiceMicrophones": [{ "kind": "device", "deviceId": "a", "label": "A" }],
+        }),
+        &json!({ "speechProjectCustomWords": [{ "term": "Shared", "aliases": [] }] }),
+    );
+    assert_eq!(model.language, "vi");
+    assert_eq!(model.microphones[0].label, "A");
+    assert_eq!(model.project_words[0].term, "Shared");
+    let patch = json!({ "speechProjectCustomWords": [], "speechLanguage": "en" });
+    let (device, server) = live::split_patch(&patch);
+    assert_eq!(device, vec![("speechLanguage", json!("en"))]);
+    assert!(server.contains_key("speechProjectCustomWords"));
+}

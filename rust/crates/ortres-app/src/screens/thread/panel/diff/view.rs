@@ -959,7 +959,8 @@ impl Render for DiffView {
                     self.list.clone(),
                     cx.processor(move |this, index, _, cx| this.row(index, &row_look, cx)),
                 )
-                .size_full(),
+                .size_full()
+                .min_h(crate::ui::LEAST_LIST_HEIGHT),
             )
             .when_some(held, |view, file| {
                 view.child(div().absolute().top_0().left_0().right_0().child(file))
