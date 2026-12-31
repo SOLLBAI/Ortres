@@ -1,12 +1,10 @@
 /**
- * ortresd is killed while clients are connected: nobody gets in until a server starts again. Only a
- * run with `--rust-auth` shows what Node does alone, when it is ortresd that signs clients in.
+ * The server is killed while clients are connected: nobody gets in until one starts again.
  */
 import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
 
 import { authClient, bearer } from "./auth-requests.mjs";
-import { isSignInTaken, sleep, unwrapExit } from "./harness.mjs";
+import { sleep, unwrapExit } from "./harness.mjs";
 
 const TICKET = "/api/auth/websocket-ticket/rpc";
 const DOWNLOAD = "/api/preview-stream/download";
@@ -18,40 +16,12 @@ const check = (ok, message) => {
 export const authCrashFlow = {
   name: "auth-crash",
   async run({ startPeer, repoRoot }, record) {
-    let listeners;
-    const prepare = (folder) => {
-      listeners = NodePath.join(folder, "listeners");
-      const hook = new URL("./note-listeners.mjs", import.meta.url).href;
-      return {
-        env: {
-          NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=${hook}`,
-          SCENARIO_LISTENERS: listeners,
-        },
-      };
-    };
-    let backend = await startPeer({ prepare });
+    let backend = await startPeer();
     const { tmp, token, origin } = backend;
     const open = [];
     try {
       const auth = authClient(backend, repoRoot, record);
       const { call } = auth;
-
-      // Node's own address, where it answers without ortresd in between.
-      const isAlone = ["node", "without-node"].includes(backend.backend);
-      const ports =
-        backend.backend === "without-node"
-          ? [new URL(origin).port]
-          : [...new Set(NodeFS.readFileSync(listeners, "utf8").trim().split("\n"))];
-      const doors = [];
-      for (const port of ports) {
-        const door = `http://127.0.0.1:${port}`;
-        const found = await fetch(`${door}/.well-known/t3/environment`).catch(() => undefined);
-        await found?.body?.cancel();
-        if (found?.status === 200) doors.push(door);
-      }
-      const inner = doors.find((door) => door !== origin) ?? origin;
-      check(doors.includes(inner), "Node listens nowhere");
-      check((inner === origin) === isAlone, "Node is not behind ortresd");
 
       const phone = bearer(await auth.pair("phone"));
       const issued = JSON.parse(await auth.cli("session", "issue", "--json", "--label", "gone"));
@@ -96,44 +66,27 @@ export const authCrashFlow = {
         JSON.stringify(before) === JSON.stringify(LET_IN),
         `The phone did not get in: ${JSON.stringify(before)}`,
       );
-      // Node hands no ticket out while ortresd signs clients in, so that one may differ.
-      const direct = await tryAll(inner);
-      check(
-        direct.socket === LET_IN.socket && direct.media === LET_IN.media,
-        "The phone did not get in at Node's own address, so its refusal there would prove nothing",
-      );
-
-      // A Node that signs clients in itself goes on doing so for the moment it is left alone.
-      const refusing = isSignInTaken(backend.home) ? [origin, inner] : [origin];
-      const sockets = [];
-      for (const at of refusing) {
-        const socket = await auth.connect({ wsTicket: await auth.ticketFor(phone) }, at);
-        open.push(socket);
-        sockets.push(socket);
-        unwrapExit(await socket.request("server.getSettings", {}), "server.getSettings");
-      }
+      const socket = await auth.connect({ wsTicket: await auth.ticketFor(phone) }, origin);
+      open.push(socket);
+      unwrapExit(await socket.request("server.getSettings", {}), "server.getSettings");
 
       const crashed = backend;
       backend = undefined;
       await crashed.crash(async () => {
-        const endings = await Promise.all(sockets.map((socket) => socket.closed()));
-        const isClosed = endings.every((ending) => typeof ending !== "string");
+        const isClosed = typeof (await socket.closed()) !== "string";
         record("crash: sockets closed", isClosed);
-        check(isClosed, "A socket outlived ortresd");
+        check(isClosed, "A socket outlived the server");
         const answers = new Set();
-        // Node asks for its connection back once a second.
         for (let round = 0; round < 5; round += 1) {
-          for (const at of refusing) {
-            const answer = await tryAll(at);
-            answers.add(`${at === origin ? "server" : "Node"} ${JSON.stringify(answer)}`);
-            for (const [way, status] of Object.entries(answer)) {
-              check(status !== LET_IN[way], `The phone got in by its ${way} without ortresd`);
-            }
+          const answer = await tryAll(origin);
+          answers.add(JSON.stringify(answer));
+          for (const [way, status] of Object.entries(answer)) {
+            check(status !== LET_IN[way], `The phone got in by its ${way} without a server`);
           }
           await sleep(400);
         }
-        // Not compared: what is left of the server depends on who started it.
-        console.log(`[auth-crash] answers without ortresd: ${[...answers].join(", ")}`);
+        // Not compared: what is left of the server depends on which one it was.
+        console.log(`[auth-crash] answers without a server: ${[...answers].join(", ")}`);
       });
 
       backend = await startPeer({ tmp, token });

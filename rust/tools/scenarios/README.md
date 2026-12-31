@@ -1,40 +1,37 @@
 # Scenario suite: Node vs ortresd
 
-Replays real user flows over the same WebSocket RPC API against both servers and compares the
-results. The Node server is `apps/server/src/bin.ts`; `ortresd` runs it as a sidecar the same way
-the shipped binary does. Each backend gets a fresh data directory, a fresh git workspace, and the
-free `Replay (dev)` ACP agent, so the suite needs no model or network access. The servers get empty
-`gh`, `glab` and `az` configurations and a dead proxy for everything but loopback.
+Replays real user flows over the same WebSocket RPC API against `ortresd` and against the Node
+server it replaced, and compares the results. Each backend gets a fresh data directory, a fresh git
+workspace, and the free `Replay (dev)` ACP agent, so the suite needs no model or network access. The
+servers get empty `gh`, `glab` and `az` configurations and a dead proxy for everything but loopback.
+
+## The Node server
+
+It is no longer in this repository. The comparison, and the flows that run a `t3` command of Node or
+start a Node server, need a checkout of the last commit that had it, with its packages installed.
+`.github/actions/node-reference` names the commit and makes one in CI. `ORTRES_NODE_CHECKOUT` names
+its folder; `node-reference.mjs` reads it.
 
 ## Run
 
 ```sh
-# Both servers, with output comparison:
-node rust/tools/scenarios/run.mjs \
-  --backend both \
-  --ortresd rust/target/release/ortresd
+# ortresd alone, which is the default:
+node rust/tools/scenarios/run.mjs --ortresd rust/target/debug/ortresd
 
-# One server while developing:
+# ortresd compared with Node:
+node rust/tools/scenarios/run.mjs --backend both-without-node --ortresd rust/target/release/ortresd
+
+# Node alone:
 node rust/tools/scenarios/run.mjs --backend node
-node rust/tools/scenarios/run.mjs --backend ortresd --ortresd rust/target/debug/ortresd
-
-# t3 starting ortresd itself, as `t3 serve` does with ORTRES_ORTRESD=1:
-node rust/tools/scenarios/run.mjs --backend t3 --ortresd rust/target/debug/ortresd
-
-# Started as the desktop app starts them, without the app:
-node rust/tools/scenarios/run.mjs --backend desktop --ortresd rust/target/debug/ortresd
-
-# ortresd with no Node server behind it, compared with Node alone:
-node rust/tools/scenarios/run.mjs --backend both-without-node --ortresd rust/target/debug/ortresd
 
 # One flow and a machine-readable report:
 node rust/tools/scenarios/run.mjs --flows approval-and-diff --out results.json
 ```
 
-The runner exits `0` only when every selected flow passes on every selected backend and, with
-`--backend both`, the normalized step outputs match. `--verbose` prints server logs and stack
-traces; `--keep` keeps the temporary data directories. `--part 1/2` runs one half of the flows, as CI
-does on two machines.
+The runner exits `0` only when the run is green: every selected flow does on each backend what it has
+to, and with `--backend both-without-node` the normalized step outputs match. `--verbose` prints
+server logs and stack traces; `--keep` keeps the temporary data directories. `--part 1/2` runs one
+half of the flows, as CI does on two machines.
 
 ## Flows
 
@@ -46,14 +43,14 @@ does on two machines.
 | `terminal-command`           | Open a PTY in the first flow's thread, observe its snapshot, write a command that builds the marker from separate pieces so the PTY echo cannot satisfy the check, wait for the output, and close it. Runs on ortresd only: Node alone has no terminals.                                                                                                                                                                                                      |
 | `preview-tabs`               | Follow the preview events while a desktop tab is opened, resized, zoomed, reported on and closed, and list the tabs through both servers.                                                                                                                                                                                                                                                                                                                     |
 | `server-reads`               | `server.getHostResources`, `server.discoverSourceControl` and the first `subscribeResourceMonitor` item, then unsubscribe: both servers report the same field names and types and the same tools as available or missing. Readings and versions are not compared.                                                                                                                                                                                             |
-| `server-config`              | Ask `server.getConfig` twice and compare all it says of the server, its settings and this machine. Of the providers only their ids are compared, as Node still runs them.                                                                                                                                                                                                                                                                                     |
+| `server-config`              | Ask `server.getConfig` twice and compare all it says of the server, its settings and this machine. Of the providers only their ids are compared.                                                                                                                                                                                                                                                                                                              |
 | `refresh-providers`          | Ask `server.refreshProviders` for all providers, for one without its list, and for the catalog of one in a cwd, and compare each answer.                                                                                                                                                                                                                                                                                                                      |
 | `linked-environments`        | With two servers: list and unlink with nothing linked, refuse a link while the setting is off and to a closed port, then link the second server with a pairing code, list and unlink it. Then, as an agent whose machine is linked to another: read there, delegate a task there and read, cancel and wait for one, and calls that are refused.                                                                                                               |
 | `change-settings`            | Follow the server config, change a setting and store a made-up speech key, wait until subscribers hear of it, compare the answer, `settings.json` and the stored key, then put both back.                                                                                                                                                                                                                                                                     |
 | `model-servers`              | Add a made-up model server on a free port, probe it at once, check whether its model reads images, wait until subscribers of the server config hear of it, then remove the server.                                                                                                                                                                                                                                                                            |
 | `check-secret`               | Add a made-up 1Password account, check a source that is no 1Password reference, so that `op` never runs, compare the answer, then remove the account.                                                                                                                                                                                                                                                                                                         |
 | `usage-limit-source`         | Add a made-up hub on a free port, wait until subscribers hear its limits, redeem a reset credit once, wait for the new limits, ask for a source that does not exist, then remove the hub.                                                                                                                                                                                                                                                                     |
-| `provider-sign-in`           | With a fake ACP agent: subscribe, start, complete (refused), respond, log out, then cancel a second start, and wait for Node to show each change of the account and for every agent to end. Asks also for an instance neither server has, which ortresd leaves to Node.                                                                                                                                                                                       |
+| `provider-sign-in`           | With a fake ACP agent: subscribe, start, complete (refused), respond, log out, then cancel a second start, and wait for the server to show each change of the account and for every agent to end. Asks also for an instance that does not exist.                                                                                                                                                                                                              |
 | `relay-and-sign-in`          | `cloud.getRelayClientStatus`, and `sourceControl.signInCancel` and `signOut` with nobody signed in. Nothing is installed or signed in.                                                                                                                                                                                                                                                                                                                        |
 | `pull-request-refreshes`     | Follow the pull request refreshes, invalidate everything and wait for a new revision, then list the pull requests of a project without a remote. Asks no host.                                                                                                                                                                                                                                                                                                |
 | `workflow-flow`              | A webhook starts a workflow: steps and a question answered, another run cancelled, a failed step paused then resumed, and a waiting run answered after a server restart or a hard stop, counting every step run.                                                                                                                                                                                                                                              |
@@ -61,22 +58,22 @@ does on two machines.
 | `codex-output`               | On a server of its own with a Codex instance: follow a command while it prints, from the start and from the middle, until it ends.                                                                                                                                                                                                                                                                                                                            |
 | `codex-suggestions`          | On such a server with prompt suggestions on: follow what Codex suggests after three turns, of which one suggestion is not for the user.                                                                                                                                                                                                                                                                                                                       |
 | `codex-limit`                | Reach the plan's limit: the server goes on after the reset, and for another thread the user chooses to wait. Both threads get a title from the model.                                                                                                                                                                                                                                                                                                         |
-| `scheduled-tasks`            | A task that falls due while the server is down runs once: at the next start, on Node without ortresd, and back again. Then a run by hand, a webhook sent twice, a paused one, and the end of a task with its thread.                                                                                                                                                                                                                                          |
+| `scheduled-tasks`            | A task that falls due while the server is down runs once: at the next start, on Node, and back again. Then a run by hand, a webhook sent twice, a paused one, and the end of a task with its thread.                                                                                                                                                                                                                                                          |
 | `thread-branch-sync`         | Switch the branch of a worktree twice and wait until both of its threads name the new one, each time once.                                                                                                                                                                                                                                                                                                                                                    |
 | `mcp-tools`                  | Show a page and a message of an ACP agent that reports its `/mcp` calls without their results, also after a restart. Show an MCP app of a Codex turn, answer what it asks for, sign a server in, and refuse both once the session ended.                                                                                                                                                                                                                      |
-| `mcp-endpoint`               | Speak to `/mcp` as a running agent, as outside clients and as nobody, and compare whole answers: sessions, every kind of tool list, tools ortresd runs and tools Node runs, bad requests and credentials, a cancelled request and an ended session.                                                                                                                                                                                                           |
-| `mcp-html-tools`             | Call `html_render` and `html_preview` as an agent with full access and as one without, compare answers and stored pages, and check which calls reached Node. Set `ORTRES_TEST_HEADLESS_SHELL` to a Chrome headless shell to compare measured heights and screenshots as well; without it nothing is captured.                                                                                                                                                 |
+| `mcp-endpoint`               | Speak to `/mcp` as a running agent, as outside clients and as nobody, and compare whole answers: sessions, every kind of tool list, bad requests and credentials, a cancelled request and an ended session.                                                                                                                                                                                                                                                   |
+| `mcp-html-tools`             | Call `html_render` and `html_preview` as an agent with full access and as one without, and compare answers and stored pages. Set `ORTRES_TEST_HEADLESS_SHELL` to a Chrome headless shell to compare measured heights and screenshots as well; without it nothing is captured.                                                                                                                                                                                 |
 | `mcp-preview-tools`          | Call the preview tools of `/mcp` without an open tab and with arguments they refuse, as callers with and without the right.                                                                                                                                                                                                                                                                                                                                   |
-| `mcp-thread-tools`           | Call the thread, delegation, queue, worktree and project tools of `/mcp` as a running agent, as one with narrower modes and as outside clients, read back what they wrote, and check which calls reached Node.                                                                                                                                                                                                                                                |
+| `mcp-thread-tools`           | Call the thread, delegation, queue, worktree and project tools of `/mcp` as a running agent, as one with narrower modes and as outside clients, and read back what they wrote.                                                                                                                                                                                                                                                                                |
 | `auth-pairing`               | Pairing codes from the CLI and HTTP: exchanged, reused, raced, revoked, expired, narrowed; cookie and bearer sessions.                                                                                                                                                                                                                                                                                                                                        |
 | `auth-revocation`            | End sessions over HTTP and with the CLI while sockets are open, follow `subscribeAuthAccess`, then restart.                                                                                                                                                                                                                                                                                                                                                   |
 | `auth-dpop`                  | Good and bad DPoP proofs, renewal, WebSocket tickets, and calls outside a session's scopes.                                                                                                                                                                                                                                                                                                                                                                   |
-| `auth-server`                | With two servers: the startup link, the `t3` commands beside the running server, media tickets, a preview tunnel and sockets that close when their session is revoked, an app that signs in to `/mcp`, a linked environment that hands out codes, then the same home on Node without ortresd and back again.                                                                                                                                                  |
-| `auth-crash`                 | Kill ortresd while clients are connected: their sockets close, nobody gets in at the server or, with `--rust-auth`, at Node's own address, and the next start knows the same sessions.                                                                                                                                                                                                                                                                        |
-| `auth-mtls`                  | A server started with `--mtls`: clients with, without and with a revoked certificate, also on a connection that is already open, and the https address in cookies and documents. ortresd runs it only with `--rust-auth` or `--without-node`.                                                                                                                                                                                                                 |
+| `auth-server`                | With two servers: the startup link, the `t3` commands beside the running server, media tickets, a preview tunnel and sockets that close when their session is revoked, an app that signs in to `/mcp`, a linked environment that hands out codes, then the same home on Node and back again.                                                                                                                                                                  |
+| `auth-crash`                 | Kill the server while clients are connected: their sockets close, nobody gets in, and the next start knows the same sessions.                                                                                                                                                                                                                                                                                                                                 |
+| `auth-mtls`                  | A server started with `--mtls`: clients with, without and with a revoked certificate, also on a connection that is already open, and the https address in cookies and documents.                                                                                                                                                                                                                                                                              |
 | `link-threads`               | Read a thread as another environment that links here: the live stream, an item, refusals, and a stream that ends once its link signed out.                                                                                                                                                                                                                                                                                                                    |
 | `connect-link`               | Link a server with Ortres Connect against a fake relay and a fake cloudflared on this machine: killed while it links and with a tunnel, restarted at another address, given a new tunnel, preferences, unlinked, and a link without a tunnel. One tunnel runs at a time, and none without a link.                                                                                                                                                             |
-| `socket-e2ee`                | The app's own client on an encrypted socket: calls, a large answer, fresh keys on a second session, a key it does not know, frames that were changed, cut, left out or in the clear, and what the settings for encryption refuse. With `--rust-auth` ortresd ends the encryption, else Node.                                                                                                                                                                  |
+| `socket-e2ee`                | The app's own client on an encrypted socket: calls, a large answer, fresh keys on a second session, a key it does not know, frames that were changed, cut, left out or in the clear, and what the settings for encryption refuse.                                                                                                                                                                                                                             |
 | `mcp-environment-tools`      | Read the environment and change its preferences and theme over `/mcp`, as callers with and without the right, and refuse device tools while access is off.                                                                                                                                                                                                                                                                                                    |
 | `mcp-protocol`               | Open, use and end sessions of `/mcp`, and get what each method, header and kind of message gets.                                                                                                                                                                                                                                                                                                                                                              |
 | `mcp-schedule-tools`         | Create, change and refuse scheduled tasks over `/mcp`.                                                                                                                                                                                                                                                                                                                                                                                                        |
@@ -100,7 +97,7 @@ does on two machines.
 | `muse-turns`                 | The same with Muse through its JavaScript worker; its lasting approval is for the workspace. The account's limits that Muse reports are read, and none of its processes may outlive a server.                                                                                                                                                                                                                                                                 |
 | `provider-updates`           | Updates OpenCode, Pi and OMP with a fake `bun`. A message that is sent in the update reaches the agent only after it.                                                                                                                                                                                                                                                                                                                                         |
 | `antigravity-turns`          | On a server of its own with an Antigravity instance: a message before a sign-in, a command that is approved, one that is refused, an edit that is shown before it is approved, a prompt that fails, a stop, a message while a second account signs in, and messages in the same native session as that account, also after a restart.                                                                                                                         |
-| `noname-turns`               | On a server of its own with a NoName instance and a fake NoName server: a message, a command that is approved, one that is refused, a question, a stop, a turn that fails, and messages in the same conversation after a restart, also one in the middle of a turn. Node keeps these threads, so it does not run with `--rust-orchestrator`.                                                                                                                  |
+| `noname-turns`               | On a server of its own with a NoName instance and a fake NoName server: a message, a command that is approved, one that is refused, a question, a stop, a turn that fails, and messages in the same conversation after a restart, also one in the middle of a turn.                                                                                                                                                                                           |
 | `acp-session-import`         | On a server of its own with fake ACP agents: imports of their sessions, first, repeated, refused and without a readable history, and the threads they make.                                                                                                                                                                                                                                                                                                   |
 | `acp-session-import-turn`    | On a server of its own with a fake ACP agent that has a session from before: imports it, sends two messages in the thread and a third after a restart, and sees that each one reaches the imported session.                                                                                                                                                                                                                                                   |
 | `history-import`             | With history import on, over made-up Codex and Claude histories in throwaway homes: scan, import a project, import it again, the other project, damaged files, and a restart.                                                                                                                                                                                                                                                                                 |
@@ -119,35 +116,30 @@ does on two machines.
 | `thread-methods`             | Read the output of a command, ask for a suggested prompt, force stop a turn and go on in its thread, and see what each method refuses: a wrong run, command, workflow or thread.                                                                                                                                                                                                                                                                              |
 | `thread-launch`              | Launch a thread twice with one command id, then launch one in a new worktree and cancel its setup.                                                                                                                                                                                                                                                                                                                                                            |
 | `thread-restart`             | Restart the server in the middle of a turn with a message in the queue, find every other thread unchanged, then resume the queue.                                                                                                                                                                                                                                                                                                                             |
-| `thread-owners`              | The same restart, but to a Node server without ortresd, and then back. An archived thread stays archived and usable, and of a deleted one no text comes back.                                                                                                                                                                                                                                                                                                 |
+| `thread-owners`              | The same restart, but to a Node server, and then back. An archived thread stays archived and usable, and of a deleted one no text comes back.                                                                                                                                                                                                                                                                                                                 |
 | `settings-owners`            | One home across ortresd without Node, Node alone and ortresd without Node again: settings with a secret and a hand-written key, keybindings, a theme, an agent profile, a thread attachment and a linked pull request survive both ways.                                                                                                                                                                                                                      |
 | `tasks-and-team`             | Every `tasks.*` and `teamWorkspace.*` write with its refusals and races, each list that `tasks.subscribe` sends after a write, and the stored team document after each save.                                                                                                                                                                                                                                                                                  |
 | `workflow-definitions`       | Save, read and delete workflow definition files and follow runs and counts, with the loading cases of `WorkflowRuntime.test.ts`. One file is given up on, which takes 20 seconds.                                                                                                                                                                                                                                                                             |
 
-## Threads in ortresd
+## Comparing threads
 
-With `ORTRES_RUST_ORCHESTRATOR=1`, ortresd runs the threads instead of its Node sidecar. The
-`thread-*` flows decide whether that may be turned on, so with `--backend both` they, the
-Codex flows and the Claude flows run a third time with it, on a fresh home, as `ortresd-threads`. Node keeps the threads when ortresd cannot run them,
-and then the runner prints `SKIPPED, not tested` with the reason: that is not a pass. With
-`--rust-orchestrator`, all flows run on ortresd with the switch, and it is an error when ortresd does
-not take the threads over.
-
-These flows compare what subscribers and `getThreadProjection` tell a client, and the rows of the
-orchestration tables. `thread-tables.mjs` evens out times, counters, generated ids, defaults of the contract that Node does not store, the order of
-records that do not depend on each other, and how a streamed text was cut. The order of the events of
-one record, and which record a row names, still count; `node --test
-rust/tools/scenarios/thread-tables.test.mjs` proves both.
+The flows of the threads and agents compare what subscribers and `getThreadProjection` tell a
+client, and the rows of the orchestration tables. `thread-tables.mjs` evens out times, counters,
+generated ids, defaults of the contract that Node does not store, the order of records that do not
+depend on each other, and how a streamed text was cut. The order of the events of one record, and
+which record a row names, still count; `node --test rust/tools/scenarios/thread-tables.test.mjs`
+proves both.
 
 A flow has eight minutes on each server. After that it fails, its servers are killed, and the next
 flow gets a new one.
 
 ## Without Node
 
-`--backend without-node` runs the flows against `ortresd --without-node`, and
-`--backend both-without-node` also against Node alone, with the usual comparison. It needs a build in
-which sign-in is open (`OPENER` in `crates/ortresd/src/auth/owner.rs`): in any other the run stops at
-its first server with one line that says so.
+`--backend without-node` runs the flows against `ortresd`, and `--backend both-without-node` also
+against Node alone, with the usual comparison. It needs a build in which sign-in is open (`OPENER` in
+`crates/ortresd/src/auth/owner.rs`): in any other the run stops at its first server with one line
+that says so. Whatever a flow needs signed in must come from the server or a `t3` command: a script
+that opened the database itself would be a second writer.
 
 The run fails when a Node server ran under such an ortresd. Each program of Node there notes its own
 start, so that one that has ended is found too, and the processes under ortresd are looked at when it
@@ -171,27 +163,13 @@ leaves out the agents and what they started. It fails on no number. Under each n
 server's: the working set on Windows; on Linux what is anonymous, of files and shared, the
 proportional size, and what of it is the program's own file, the heap and the rest. Private pages
 include the code that was read from that file, which in a debug build is large. `--memory-long` adds,
-in `smoke`, 5 minutes without work and a restart with 50 threads more. Node runs from its sources unless `--node-entry
-apps/server/dist/bin.mjs` names a built server, which takes less memory.
+in `smoke`, 5 minutes without work and a restart with 50 threads more. Node runs from its sources unless `--node-entry`
+names a built server, which takes less memory.
 
 `.github/workflows/rust-branch-check.yml` runs all this by hand with `-f without-node=true`: smoke
 and memory in one job and the other flows in parts beside it, on the system of `-f os`. With
 `-f release-memory=true` it measures a release build with `--memory-long` instead, on Linux and on
 Windows, beside the built Node server.
-
-## Sign-in in ortresd
-
-With `--rust-auth`, every ortresd and `t3` server of the run gets `ORTRES_RUST_AUTH=1`, and it is an
-error when ortresd does not take sign-in over:
-
-```sh
-node rust/tools/scenarios/run.mjs --backend both --rust-auth --ortresd rust/target/debug/ortresd \
-  --flows auth-pairing,auth-revocation,auth-dpop,auth-server,auth-crash,auth-mtls,link-threads,connect-link,socket-e2ee,mcp-endpoint
-```
-
-The proof is the lock that only an ortresd that owns sign-in holds, not a line in the log. A server
-that a flow starts with Node alone is not asked for it. Whatever a flow needs signed in must come
-from the server or a `t3` command: a script that opened the database itself would be a second writer.
 
 ## ChatGPT sign-in
 
@@ -201,10 +179,10 @@ node rust/tools/scenarios/chatgpt.mjs --ortresd rust/target/debug/ortresd
 node rust/tools/scenarios/chatgpt.mjs --node-only
 ```
 
-`chatgpt.mjs` compares nothing. It runs Node and ortresd on one home, as the desktop does, and
-checks that a refresh token is never spent twice and that the user stays signed in: over a sign-in,
-a Codex session, a renewal in that session, a killed ortresd, a restart and a sign-out. At the end
-it searches all output, answers and files of both for every token that was given out.
+`chatgpt.mjs` compares nothing. It runs ortresd, or Node with `--node-only`, and checks that a
+refresh token is never spent twice and that the user stays signed in: over a sign-in, a Codex
+session, a renewal in that session, a restart and a sign-out. At the end it searches all output,
+answers and files for every token that was given out.
 
 - `fake-openai.mjs` takes each code and refresh token once. `fake-codex.mjs` is the Codex.
 - ortresd finds the fake OpenAI through `ORTRESD_FAKE_OPENAI`, which only a debug build with the
@@ -212,9 +190,6 @@ it searches all output, answers and files of both for every token that was given
   `scripts/ortresd-fake-openai.test.ts` keeps it out of the builds that are shipped.
 - Node has no such setting: `fake-openai-reroute.mjs` is loaded before the server and sends its
   OpenAI requests to the fake one. It refuses any other machine and a home that is not temporary.
-
-A killed server leaves the lock of the connection, which the next one takes over after two minutes.
-The scenario makes the lock that old instead of waiting.
 
 ## Architecture
 
@@ -250,5 +225,4 @@ The scenario makes the lock that old instead of waiting.
   both servers.
 
 The suite uses only Node built-ins and runs on Linux, macOS, and Windows. CI runs it on the Linux
-job of `.github/workflows/rust-workspace.yml` after the release `ortresd` build, and `chatgpt.mjs`
-after the tests of ortresd, with the binary they built.
+job of `.github/workflows/rust-workspace.yml` after the release `ortresd` build.

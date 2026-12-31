@@ -82,8 +82,6 @@ const comparable = (answer) =>
     ),
   );
 
-const METHODS = ["server.discoverSourceControl", "sourceControl.lookupRepository"];
-
 export const hostTokenFlow = {
   name: "host-token-in-1password",
   async run({ startPeer, repoRoot }, record) {
@@ -168,15 +166,6 @@ export const hostTokenFlow = {
 
       const settings = JSON.stringify(await call("server.getSettings", {}));
       if (settings.includes(TOKEN)) throw new Error("The settings show the token");
-      if (backend.backend === "ortresd") {
-        const log = NodePath.join(backend.home, "userdata", "logs", "ortresd-rpc.ndjson");
-        const left = NodeFS.readFileSync(log, "utf8")
-          .split("\n")
-          .filter((line) => METHODS.some((method) => line.includes(`"m":"${method}"`)))
-          .map((line) => JSON.parse(line))
-          .filter(({ o }) => o === "handed_back" || o === "forwarded");
-        if (left.length > 0) throw new Error(`ortresd left work to Node: ${JSON.stringify(left)}`);
-      }
     } finally {
       await backend?.stop();
       bitbucket.close();

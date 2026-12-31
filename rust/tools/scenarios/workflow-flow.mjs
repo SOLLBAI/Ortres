@@ -99,7 +99,6 @@ const summarize = (detail) => ({
 
 export const workflowFlow = {
   name: "workflow-flow",
-  threads: true,
   async run({ startPeer }, record) {
     let server = await startPeer();
     try {
@@ -211,19 +210,13 @@ export const workflowFlow = {
       record("completed after restart", summarize(restartedDone));
       expectEqual(home, server.home, "Restarted home");
 
-      // Runs under way go on with whoever runs the threads next, and no step is done again.
+      // Runs under way go on with whichever server comes next, and no step is done again.
       const owners = [
-        ["Node, started by ortresd", { backend: "ortresd", rustOrchestrator: false }],
-        ["ortresd", { backend: "ortresd", rustOrchestrator: true }],
+        ["this server", {}],
         ["Node alone", { backend: "node" }],
-        ["ortresd again", { backend: "ortresd", rustOrchestrator: true }],
+        ["this server again", {}],
         ["Node alone after a crash", { backend: "node" }, { hard: true }],
-        ["ortresd after a crash", { backend: "ortresd", rustOrchestrator: true }, { hard: true }],
-        [
-          "Node, started by ortresd after a crash",
-          { backend: "ortresd", rustOrchestrator: false },
-          { hard: true },
-        ],
+        ["this server after a crash", {}, { hard: true }],
       ];
       for (const [owner, options, stop] of owners) {
         const askedId = await deliver({ key: `ask ${owner}`, mode: "ask" });

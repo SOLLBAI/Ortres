@@ -14,7 +14,6 @@ import { expect, expectEqual, Flow } from "./thread-flows.mjs";
 function claudeDailyFlow(name, run, prepare = () => {}) {
   return {
     name,
-    threads: true,
     async run({ startPeer, repoRoot }, record) {
       let claude;
       const start = (extra = {}) =>

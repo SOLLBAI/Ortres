@@ -81,7 +81,6 @@ class Tasks {
 
 export const scheduledFlow = {
   name: "scheduled-tasks",
-  threads: true,
   async run({ startPeer }, record) {
     const ids = makeIds();
     const nightly = "scheduled-task:nightly";

@@ -56,7 +56,6 @@ async function openStream(origin, threadId, token) {
 
 export const linkThreadsFlow = {
   name: "link-threads",
-  threads: true,
   async run({ startPeer, repoRoot }, record) {
     const server = await startPeer();
     const streams = [];

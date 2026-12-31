@@ -21,19 +21,13 @@ const notify = (method, params) => ({
   ...(params === undefined ? {} : { params }),
 });
 
-/** Whether ortresd words this refusal of a call itself, also for a tool that Node runs. */
-export const wordedHere = (body) =>
-  /"error":\{"code":-32602,"message":"(?:Tool '.*' not found|Invalid parameters for tool '[^']*': Unknown argument)/u.test(
-    body,
-  );
-
 /**
  * The protocol of `/mcp` around its tools: how a session opens and ends, what each method, header
- * and kind of message gets, and that one session serves calls of ortresd and of Node alike.
+ * and kind of message gets, and that one session serves calls of
+ * all kinds of tools.
  */
 export const mcpProtocolFlow = {
   name: "mcp-protocol",
-  threads: true,
   async run({ startPeer, repoRoot }, record) {
     const ids = makeIds();
     let step = 900;
@@ -229,7 +223,7 @@ export const mcpProtocolFlow = {
         await agent.send("OPTIONS", { origin: "https://example.com", ...inside }),
       );
 
-      // Calls that Node answers for ortresd, some of them, and calls that ortresd answers.
+      // Calls of several kinds of tools on one session.
       const both = await agent.open();
       const wrong = { html: 7 };
       record("call.schema", await both.post(call(1, "html_preview", wrong)));

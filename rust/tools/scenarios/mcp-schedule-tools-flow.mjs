@@ -3,15 +3,7 @@ import * as NodePath from "node:path";
 
 import { createProject, launchThread, makeIds } from "./flows.mjs";
 import { createPathMask, makeGitRepository, replayModels, sleep, unwrapExit } from "./harness.mjs";
-import {
-  AGENT,
-  call,
-  door,
-  holderProvider,
-  mintClient,
-  noteNodeCalls,
-} from "./mcp-endpoint-flow.mjs";
-import { wordedHere } from "./mcp-protocol-flow.mjs";
+import { AGENT, call, door, holderProvider, mintClient } from "./mcp-endpoint-flow.mjs";
 
 const ANSWERS = { instanceId: "devReplay", model: "multi-turn" };
 const WAIT_MS = 60_000;
@@ -42,12 +34,10 @@ async function until(what, read) {
 
 /**
  * `schedule_task` as a running agent and as outside clients, and launches that name a model, with
- * what they saved read back. ortresd answers them itself; a witness in Node says which calls
- * reached Node.
+ * what they saved read back.
  */
 export const mcpScheduleToolsFlow = {
   name: "mcp-schedule-tools",
-  threads: true,
   async run({ startPeer, repoRoot }, record) {
     const ids = makeIds();
     let step = 700;
@@ -59,10 +49,8 @@ export const mcpScheduleToolsFlow = {
         files = {
           door: NodePath.join(folder, "door.json"),
           release: NodePath.join(folder, "release"),
-          inNode: NodePath.join(folder, "node-calls.txt"),
         };
         return {
-          env: noteNodeCalls(files.inNode),
           settings: {
             projectSettingsFolded: true,
             defaultModelSelection: AGENT,
@@ -84,29 +72,14 @@ export const mcpScheduleToolsFlow = {
     });
     const { client } = server;
     await replayModels(client);
-    const hasNode = server.backend !== "without-node";
-    const takenOver =
-      hasNode &&
-      server.backend !== "node" &&
-      NodeFS.existsSync(
-        NodePath.join(server.home, "userdata", "orchestration-backups", "current.json"),
-      );
     const rpc = async (method, payload) =>
       unwrapExit(await client.request(method, payload), method);
     const mask = createPathMask([["TMP", server.tmp]]);
-    const misplaced = [];
     let requests = 0;
-    /** One `tools/call`, recorded as `as`; `node`: ortresd leaves it to Node. */
-    const ask = async (who, name, args, { as, node = false }) => {
+    /** One `tools/call`, recorded as `as`. */
+    const ask = async (who, name, args, { as }) => {
       const id = ++requests;
       const answer = await who.session.post(call(id, name, args));
-      const reached =
-        NodeFS.existsSync(files.inNode) &&
-        NodeFS.readFileSync(files.inNode, "utf8").includes(`${who.session.id} ${id} `);
-      const goesToNode = takenOver ? node && !wordedHere(answer.body) : hasNode;
-      if (reached !== goesToNode) {
-        misplaced.push(`${as} (${who.name}): answered by ${reached ? "Node" : "ortresd"}`);
-      }
       const body = answer.body.startsWith("{") ? JSON.parse(answer.body) : undefined;
       const result = body?.result ?? body?.error ?? answer.body;
       record(`${as} (${who.name})`, even({ status: answer.status, result }));
@@ -202,9 +175,9 @@ export const mcpScheduleToolsFlow = {
       await schedule(
         agent,
         { ...review, schedule: { type: "interval", everyMs: 1000 } },
-        { as: "create.tooOften", node: true },
+        { as: "create.tooOften" },
       );
-      await schedule(agent, { ...review, extra: 1 }, { as: "create.extra", node: true });
+      await schedule(agent, { ...review, extra: 1 }, { as: "create.extra" });
 
       const scheduledTaskId = bound.scheduledTaskId;
       await schedule(readOnly, { scheduledTaskId, enabled: false }, { as: "update" });
@@ -243,7 +216,7 @@ export const mcpScheduleToolsFlow = {
       record("launch.model.advertised", advertised());
       const launch = (modelSelection, options) =>
         ask(full, "t3_thread_launch", { title: "Named", projectId, modelSelection }, options);
-      await launch({ ...ANSWERS, model: "nothing-like-it" }, { as: "launch.unknown", node: true });
+      await launch({ ...ANSWERS, model: "nothing-like-it" }, { as: "launch.unknown" });
       const options = [{ id: "nothing", value: "high" }];
       await launch({ ...ANSWERS, options }, { as: "launch.option" });
       await launch(ANSWERS, { as: "launch" });
@@ -251,10 +224,5 @@ export const mcpScheduleToolsFlow = {
       NodeFS.writeFileSync(files.release, "");
       await server.stop();
     }
-    // Were the witness to see nothing, ortresd would seem to have answered everything.
-    if (server.backend === "node" && misplaced.length > 0) {
-      throw new Error(`The witness missed calls: ${misplaced.join("; ")}`);
-    }
-    record("calls that ran in the wrong server", misplaced);
   },
 };
