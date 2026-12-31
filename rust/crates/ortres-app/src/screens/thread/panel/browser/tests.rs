@@ -721,6 +721,25 @@ fn the_panels_list_opens_a_new_page_each_time(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn an_incognito_visit_is_not_kept(cx: &mut TestAppContext) {
+    for (profile, kept) in [("incognito", 0), ("default", 1)] {
+        let (app, server) = paged(profile, cx);
+        server.emit(PreviewEvent::Control(PreviewControl {
+            can_operate: true,
+            controller: Controller::You,
+            dialog: None,
+        }));
+        app.draw(cx);
+        let view = app.panel.read_with(cx, |panel, _| panel.browser()).unwrap();
+        view.update(cx, |view, cx| {
+            view.navigate("http://secret.test/".to_owned(), cx);
+        });
+        let visits = view.read_with(cx, |view, _| view.visits.len());
+        assert_eq!(visits, kept, "{profile}");
+    }
+}
+
+#[gpui_kit::test]
 fn a_download_can_be_saved_until_it_was(cx: &mut TestAppContext) {
     let (server, view, _) = open(cx);
     server.emit(PreviewEvent::Download {

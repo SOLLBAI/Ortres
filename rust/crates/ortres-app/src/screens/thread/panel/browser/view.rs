@@ -47,6 +47,7 @@ const MULTI_CLICK: Duration = Duration::from_millis(500);
 const WHEEL_LINE: f32 = 16.;
 const MAX_DOWNLOAD: usize = 256 * 1024 * 1024;
 const CONTEXT: &str = "BrowserPage";
+const INCOGNITO: &str = "incognito";
 
 /// The way input goes back to a running stream.
 pub trait Wire {
@@ -212,8 +213,18 @@ pub(super) fn open_payload(thread_id: &str, url: &str, cx: &App) -> Value {
     })
 }
 
+/// Whether new pages take the profile that keeps nothing.
+fn opens_incognito(cx: &App) -> bool {
+    Live::get(cx).is_some_and(|live| {
+        live.preferences().values()["browserDefaultProfileId"].as_str() == Some(INCOGNITO)
+    })
+}
+
 /// Puts a page that was opened from outside the tab into the project's visits.
 pub(super) fn record_visit(thread_id: &str, url: &str, cx: &mut App) {
+    if opens_incognito(cx) {
+        return;
+    }
     let (Some(project), _) = project(thread_id, cx) else {
         return;
     };
@@ -865,7 +876,11 @@ impl BrowserView {
     /// Loads `url` in the tab, or in a new one.
     pub(super) fn navigate(&mut self, url: String, cx: &mut Context<Self>) {
         self.error = None;
-        self.change_history(|visits| history::record(visits, &url, now_ms()), cx);
+        // Nothing moves without control, and an incognito visit is not kept.
+        let moves = self.current().is_none() || self.has_control();
+        if moves && !self.is_incognito(cx) {
+            self.change_history(|visits| history::record(visits, &url, now_ms()), cx);
+        }
         if self.current().is_some() {
             self.send(json!({ "type": "navigate", "url": url }));
             return;
@@ -874,9 +889,18 @@ impl BrowserView {
         self.open(payload, cx);
     }
 
+    /// Whether the page in front, or the one that would be opened, leaves no traces.
+    fn is_incognito(&self, cx: &App) -> bool {
+        match self.current() {
+            Some(session) => session.profile_id == INCOGNITO,
+            None => opens_incognito(cx),
+        }
+    }
+
     /// Names the visit after the page that was loaded.
     fn name_visit(&mut self, cx: &mut Context<Self>) {
-        let Some(session) = self.current() else {
+        let incognito = self.is_incognito(cx);
+        let Some(session) = self.current().filter(|_| !incognito) else {
             return;
         };
         let (url, title) = (session.nav.url().to_owned(), session.title.clone());
@@ -1441,7 +1465,7 @@ impl BrowserView {
     fn profile_name(&self, id: &str, cx: &App) -> String {
         match id {
             "default" => strings::DEFAULT_PROFILE.to_owned(),
-            "incognito" => strings::INCOGNITO_PROFILE.to_owned(),
+            INCOGNITO => strings::INCOGNITO_PROFILE.to_owned(),
             id => Live::get(cx)
                 .and_then(|live| {
                     live.preferences()
