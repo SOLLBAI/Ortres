@@ -221,19 +221,13 @@ impl Render for WorkflowTab {
                 board.set_connect(false, cx);
             });
         }
-        // Above the canvas and not over it, so it hides no card and no button.
         let paused = lock.filter(|_| can_edit).map(|lock| {
-            div()
-                .flex_none()
-                .m_2()
-                .mb_0()
+            frosted(&theme)
+                .left_2()
+                .max_w(px(320.))
+                .rounded(theme.sizes.radius_md)
                 .px_2()
                 .py_1()
-                .border_1()
-                .border_color(theme.colors.border)
-                .rounded(theme.sizes.radius_md)
-                .text_color(theme.colors.muted_foreground)
-                .text_size(theme.typography.text_3xs)
                 .line_height(relative(1.625))
                 .child(
                     div()
@@ -260,7 +254,8 @@ impl Render for WorkflowTab {
                         .child(s::READ_ONLY),
                 )
             })
+            .children(paused)
             .when(can_edit, |this| this.child(self.tools(locked, &theme, cx)));
-        pane.children(paused).child(canvas)
+        pane.child(canvas)
     }
 }
