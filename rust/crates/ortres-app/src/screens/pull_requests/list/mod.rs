@@ -1132,7 +1132,6 @@ impl Render for PullRequestList {
                     .items_center()
                     .pr(px(13.))
                     .child(div().flex_1().min_w_0().child(parts::header(
-                        &self.theme,
                         parts::PULL_REQUESTS,
                         self.search.project.as_deref(),
                     )))
