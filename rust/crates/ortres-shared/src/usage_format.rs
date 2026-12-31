@@ -346,7 +346,10 @@ fn zone_offset_minutes(time_zone: Option<&str>, instant_ms: i64) -> Result<i64, 
     let zone = jiff::tz::TimeZone::get(time_zone.unwrap_or("UTC"));
     let instant = jiff::Timestamp::from_millisecond(instant_ms);
     match (zone, instant) {
-        (Ok(zone), Ok(instant)) => Ok(i64::from(zone.to_offset(instant).seconds()) / 60),
+        // jiff knows `Etc/Unknown`, which `Intl` refuses.
+        (Ok(zone), Ok(instant)) if !zone.is_unknown() => {
+            Ok(i64::from(zone.to_offset(instant).seconds()) / 60)
+        }
         _ => Err("RangeError".to_owned()),
     }
 }
