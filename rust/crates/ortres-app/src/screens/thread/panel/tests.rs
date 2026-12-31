@@ -241,3 +241,48 @@ fn a_comment_on_a_line_goes_to_the_message_box(cx: &mut TestAppContext) {
         assert!(sent[0].contains("\nWhy?\n"), "{}", sent[0]);
     }
 }
+
+#[gpui_kit::test]
+fn a_long_diff_keeps_its_place_when_it_is_read_again(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        apply_to_gpui_kit(&Theme::light(), cx);
+    });
+    let patch = |from: usize| {
+        let added: String = (0..50_000)
+            .map(|line| format!("+line {}\n", from + line))
+            .collect();
+        let first = diff::patch::tests::edit("a.rs", "x");
+        format!(
+            "{first}diff --git a/b.rs b/b.rs\n--- a/b.rs\n+++ b/b.rs\n@@ -0,0 +1,50000 @@\n{added}"
+        )
+    };
+    let read = |patch: String| {
+        Arc::new(diff::patch::Document::read(vec![
+            diff::patch::tests::section(&patch),
+        ]))
+    };
+    let options = diff::view::DiffOptions {
+        split: false,
+        wrap: true,
+        hide_tests: false,
+        collapsed: false,
+    };
+    let window = cx.add_window(|_, cx| diff::view::DiffView::new(options, cx));
+    let view = window.root(cx).unwrap();
+    let draw = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
+            .unwrap();
+    };
+    view.update(cx, |view, cx| view.set_document(read(patch(0)), cx));
+    draw(cx);
+    view.update(cx, |view, cx| view.reveal("b.rs", cx));
+    draw(cx);
+    let top = view.read_with(cx, |view, _| view.top_row());
+    assert!(top > 0);
+    // A newer version of the same files keeps the place.
+    view.update(cx, |view, cx| view.refresh_document(read(patch(1)), cx));
+    draw(cx);
+    assert_eq!(view.read_with(cx, |view, _| view.top_row()), top);
+}

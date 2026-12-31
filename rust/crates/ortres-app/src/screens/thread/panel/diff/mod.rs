@@ -76,6 +76,8 @@ pub struct DiffPanel {
     /// The folder that `commits` and `refs` were read in.
     listed: Option<(String, Option<String>)>,
     target: Option<Target>,
+    /// The comparison whose files are on screen.
+    shown: Option<Target>,
     /// Counts requests, so a late answer cannot replace a newer one.
     request: u64,
     state: State,
@@ -143,6 +145,7 @@ impl DiffPanel {
             refs: Vec::new(),
             listed: None,
             target: None,
+            shown: None,
             request: 0,
             state: State::Idle,
             loaded: Loaded::default(),
@@ -197,7 +200,8 @@ impl DiffPanel {
             })
             .unwrap_or_default();
         // This runs on every change of the thread, and few of them end a turn.
-        if !Arc::ptr_eq(&rows.0, &self.read.0) || !Arc::ptr_eq(&rows.1, &self.read.1) {
+        let turn_ended = !Arc::ptr_eq(&rows.0, &self.read.0);
+        if turn_ended || !Arc::ptr_eq(&rows.1, &self.read.1) {
             self.turns = turns(&rows.0, &rows.1);
             self.read = rows;
             cx.notify();
@@ -206,7 +210,11 @@ impl DiffPanel {
         self.diff
             .update(cx, |diff, cx| diff.set_options(options, cx));
         let target = self.wanted(cx);
-        if target != self.target {
+        // The files of a branch may be others after a turn; a turn or a commit stays what it is.
+        let is_old = turn_ended
+            && matches!(self.selection, Selection::Branch | Selection::Uncommitted)
+            && !self.diff.read(cx).is_writing();
+        if target != self.target || (is_old && target.is_some()) {
             self.target = target;
             self.load(cx);
         }
@@ -272,8 +280,15 @@ impl DiffPanel {
         self.files.update(cx, |files, cx| {
             files.set_document(document.clone(), hide_tests, cx);
         });
-        self.diff
-            .update(cx, |diff, cx| diff.set_document(document, cx));
+        let same = self.shown.is_some() && self.shown == self.target;
+        self.shown.clone_from(&self.target);
+        self.diff.update(cx, |diff, cx| {
+            if same {
+                diff.refresh_document(document, cx);
+            } else {
+                diff.set_document(document, cx);
+            }
+        });
     }
 
     /// Reads the commits and branches for the menus, once per folder and base.

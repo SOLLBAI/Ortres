@@ -259,10 +259,15 @@ impl FileView {
                 }
                 match answer {
                     Ok(Ok(content)) => {
-                        let view = cx.entity();
                         // An editor needs the window, which a finished request does not have.
-                        let _ = this.window.update(cx, |_, window, cx| {
-                            view.update(cx, |this, cx| this.show(content, window, cx));
+                        let (view, window) = (cx.weak_entity(), this.window);
+                        cx.defer(move |cx| {
+                            let _ = window.update(cx, |_, window, cx| {
+                                view.update(cx, |this, cx| {
+                                    this.show(content, window, cx);
+                                    cx.notify();
+                                })
+                            });
                         });
                     }
                     Ok(Err(error)) => this.fail(error),

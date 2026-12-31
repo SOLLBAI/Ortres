@@ -124,6 +124,48 @@ impl DiffView {
         self.list.scroll_to(ListOffset::default());
     }
 
+    /// Shows a newer version of the same diff and keeps the file at the top where it was.
+    pub fn refresh_document(&mut self, document: Arc<Document>, cx: &mut Context<Self>) {
+        if document == self.document {
+            return;
+        }
+        let top = self.list.logical_scroll_top();
+        let file = self.rows.get(top.item_ix).and_then(|row| row.file());
+        let from = file.and_then(|file| {
+            let start = self.rows.iter().position(|row| *row == Row::File(file))?;
+            Some((
+                self.document.files.get(file)?.key.clone(),
+                top.item_ix - start,
+            ))
+        });
+        self.set_document(document, cx);
+        let Some((key, rows_in)) = from else {
+            return;
+        };
+        let place = self.document.files.iter().position(|file| file.key == key);
+        let start = place.and_then(|file| self.rows.iter().position(|row| *row == Row::File(file)));
+        if let Some(start) = start {
+            let rows = self.rows[start + 1..]
+                .iter()
+                .take_while(|row| !matches!(row, Row::File(_)))
+                .count();
+            self.list.scroll_to(ListOffset {
+                item_ix: start + rows_in.min(rows),
+                offset_in_item: top.offset_in_item,
+            });
+        }
+    }
+
+    #[cfg(test)]
+    pub fn top_row(&self) -> usize {
+        self.list.logical_scroll_top().item_ix
+    }
+
+    /// Whether a comment is being written, which another diff would throw away.
+    pub fn is_writing(&self) -> bool {
+        self.draft.is_some()
+    }
+
     pub fn set_options(&mut self, options: DiffOptions, cx: &mut Context<Self>) {
         if options == self.options {
             return;
