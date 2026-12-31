@@ -32,6 +32,8 @@ struct Server {
     window_days: u32,
     /// Every environment, the app's own first.
     sources: Vec<Source>,
+    /// What the environments that are counted said, as one.
+    summary: Option<Value>,
     /// Counts requests, so a late answer for another period is dropped.
     asked: u64,
 }
@@ -320,6 +322,9 @@ impl UsageScreen {
             .clone_from(&self.model.selected_model_key);
         model.refresh_pending = pending;
         self.model = model;
+        if let Some((server, _)) = &mut self.server {
+            server.summary = answered.then_some(summary);
+        }
         cx.notify();
     }
 
@@ -1632,14 +1637,19 @@ impl UsageScreen {
 impl Kept for UsageScreen {
     fn revisit(&mut self, cx: &mut Context<Self>) {
         // The numbers held stay on screen until the new ones are there.
-        if self
-            .server
-            .as_ref()
-            .is_some_and(|(server, _)| server.summary.is_some())
-        {
-            self.fetch(false, cx);
-            self.rebuild(cx);
+        let Some((server, _)) = &self.server else {
+            return;
+        };
+        let held: Vec<String> = server
+            .sources
+            .iter()
+            .filter(|source| source.summary.is_some())
+            .map(|source| source.id.clone())
+            .collect();
+        for id in held {
+            self.fetch(id, false, cx);
         }
+        self.rebuild(cx);
     }
 }
 
