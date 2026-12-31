@@ -310,3 +310,28 @@ fn a_server_that_is_gone_is_a_card_inside_a_narrow_window(cx: &mut TestAppContex
         }
     });
 }
+
+#[gpui_kit::test]
+fn what_was_typed_is_there_after_the_app_quits_and_starts_again(
+    cx: &mut TestAppContext,
+    restarted: &mut TestAppContext,
+) {
+    let folder =
+        std::env::temp_dir().join(format!("ortres-composer-drafts-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("composer-drafts.json");
+    let _ = std::fs::remove_file(&path);
+
+    cx.update(|cx| super::state::keep_drafts(path.clone(), cx));
+    let (first, window_of_first) = window(None, cx);
+    window_of_first.update(|window, cx| {
+        super::state::hold(&first, window, cx);
+        write(&first, "half a thought", window, cx);
+    });
+    cx.update(|cx| cx.shutdown());
+
+    restarted.update(|cx| super::state::keep_drafts(path.clone(), cx));
+    let (second, window_of_second) = window(None, restarted);
+    assert_eq!(text(&second, window_of_second), "half a thought");
+    std::fs::remove_dir_all(&folder).unwrap();
+}
