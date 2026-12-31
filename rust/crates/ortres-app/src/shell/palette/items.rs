@@ -86,6 +86,61 @@ pub struct Group {
     pub items: Vec<Item>,
 }
 
+/// `PALETTE_MESSAGE_LIMIT`.
+const MESSAGE_LIMIT: usize = 10;
+
+fn written_at(found: &Value) -> Option<&str> {
+    found.get("messageCreatedAt").and_then(Value::as_str)
+}
+
+/// The threads whose messages the server matched, without those already listed: the best match
+/// first, then the newest.
+pub fn message_group(source: Source<'_>, matches: &[Value], listed: &[Group]) -> Option<Group> {
+    let mut matches: Vec<&Value> = matches.iter().collect();
+    let quality = |found: &Value| found.get("quality").and_then(Value::as_f64);
+    matches.sort_by(|a, b| {
+        let best = quality(b)
+            .unwrap_or_default()
+            .total_cmp(&quality(a).unwrap_or_default());
+        best.then_with(|| written_at(b).cmp(&written_at(a)))
+    });
+    let mut items: Vec<Item> = Vec::new();
+    for found in matches {
+        let Some(id) = found.get("threadId").and_then(Value::as_str) else {
+            continue;
+        };
+        let value = format!("thread:{id}");
+        let is_shown = items.iter().any(|item| item.value == value)
+            || listed
+                .iter()
+                .flat_map(|group| &group.items)
+                .any(|item| item.value == value);
+        let thread = source
+            .threads
+            .iter()
+            .find(|thread| thread.id() == id && is_listed(thread));
+        let (false, Some(thread)) = (is_shown, thread) else {
+            continue;
+        };
+        let mut entry = source.thread_item(thread);
+        entry.description = found
+            .get("snippet")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        if let Some(at) = written_at(found) {
+            entry.time = Some(relative_time(at, source.now_ms));
+        }
+        items.push(entry);
+        if items.len() == MESSAGE_LIMIT {
+            break;
+        }
+    }
+    (!items.is_empty()).then_some(Group {
+        label: strings::IN_MESSAGES,
+        items,
+    })
+}
+
 /// The pull request the thread stands on: the newest open link, else the newest one. The web
 /// app takes the top of a stack instead.
 fn pull_request_url(thread: &Row) -> Option<&str> {
