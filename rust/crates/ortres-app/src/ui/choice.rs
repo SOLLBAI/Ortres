@@ -3,12 +3,11 @@ use std::rc::Rc;
 use gpui_kit::base::h_flex;
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::button::outlined;
-use crate::theme::Theme;
 
 type PickHandler = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
 
@@ -118,7 +117,6 @@ impl RenderOnce for Choice {
             Some(several) => several,
             None => (self.selected_label(), vec![self.value.clone()]),
         };
-        let colors = Theme::installed(cx).colors;
         // The value at the left and the arrow at the right, as the web's select has them.
         let content = h_flex()
             .w_full()
@@ -130,7 +128,7 @@ impl RenderOnce for Choice {
                 Icon::new(IconName::ChevronDown)
                     .size(px(14.))
                     .flex_none()
-                    .text_color(colors.muted_foreground),
+                    .text_color(cx.theme().muted_foreground),
             );
         let trigger = KitButton::new(ElementId::Name(self.id))
             .ghost()
