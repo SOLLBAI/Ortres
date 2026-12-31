@@ -199,8 +199,9 @@ impl Gate {
             self.settle(cx);
             return;
         }
+        let (config, shell) = (live.server_config(), live.shell());
         self.start_timer(cx);
-        let (Some(config), Some(shell)) = (live.server_config(), live.shell()) else {
+        let (Some(config), Some(shell)) = (config, shell) else {
             return;
         };
         if self.following.is_none() {
