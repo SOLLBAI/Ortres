@@ -21,12 +21,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  rust:
-    name: Rust programs
+  # Beside the build, not before it: the installer does not wait for the tests.
+  tests:
+    name: Tests
     runs-on: windows-latest
-    timeout-minutes: 150
-    env:
-      VERSION: ${{ inputs.version }}
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -53,33 +52,62 @@ jobs:
           cargo test --locked -p ortres-app --features shots --lib -- app:: live::options::
           cargo test --locked -p ortres-app --features shots --test launcher --test local_server
 
+  rust:
+    name: Rust program (${{ matrix.program }})
+    runs-on: windows-latest
+    timeout-minutes: 150
+    strategy:
+      matrix:
+        # The app is a workspace of its own.
+        include:
+          - program: ortresd
+            workspace: rust
+            files: ortresd.exe
+          - program: ortres-app
+            workspace: rust/crates/ortres-app
+            files: ortres-app.exe ortres-launcher.exe
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+
       # ortresd compiles in the version of apps/server/package.json.
       - name: Align package versions to the installer's version
         shell: bash
         run: node .github/scripts/set-release-version.cjs "$VERSION"
 
-      # A test version builds faster, and somewhat larger, than a release.
-      # The app is a workspace of its own.
+      # A pre-release builds faster, and somewhat larger, than a stable version.
       - name: Build
         shell: bash
         env:
-          CARGO_PROFILE_RELEASE_LTO: ${{ contains(inputs.version, '-test.') && 'off' || 'fat' }}
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ contains(inputs.version, '-test.') && '16' || '1' }}
+          CARGO_PROFILE_RELEASE_LTO: ${{ contains(inputs.version, '-') && 'off' || 'fat' }}
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ contains(inputs.version, '-') && '16' || '1' }}
           CARGO_PROFILE_RELEASE_STRIP: "true"
+          FILES: ${{ matrix.files }}
+        working-directory: ${{ matrix.workspace }}
         run: |
           set -euo pipefail
-          (cd rust && cargo build --locked --release -p ortresd)
-          (cd rust/crates/ortres-app && cargo build --locked --release -p ortres-app)
+          cargo build --locked --release -p ${{ matrix.program }}
           mkdir -p "$RUNNER_TEMP/programs"
-          cp rust/target/release/ortresd.exe \
-            rust/crates/ortres-app/target/release/ortres-app.exe \
-            rust/crates/ortres-app/target/release/ortres-launcher.exe "$RUNNER_TEMP/programs/"
+          for file in $FILES; do cp "target/release/$file" "$RUNNER_TEMP/programs/"; done
           ls -l "$RUNNER_TEMP/programs"
 
       - name: Upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: native-installer-rust
+          name: native-installer-rust-${{ matrix.program }}
           path: ${{ runner.temp }}/programs
           if-no-files-found: error
           retention-days: 7
@@ -146,7 +174,8 @@ jobs:
       - name: Download the Rust programs
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: native-installer-rust
+          pattern: native-installer-rust-*
+          merge-multiple: true
           path: ${{ runner.temp }}/rust
 
       - name: Build the installer
