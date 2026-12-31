@@ -110,6 +110,7 @@ pub struct Button {
     id: SharedString,
     label: Option<SharedString>,
     icon: Option<Icon>,
+    own_icon_size: bool,
     variant: ButtonVariant,
     size: ButtonSize,
     disabled: bool,
@@ -125,6 +126,7 @@ impl Button {
             id: id.into(),
             label: None,
             icon: None,
+            own_icon_size: false,
             variant: ButtonVariant::Default,
             size: ButtonSize::Default,
             disabled: false,
@@ -255,6 +257,11 @@ impl RenderOnce for Button {
         } else if self.size == ButtonSize::Compact {
             button = button.compact();
         }
+        if self.own_icon_size && !self.loading && label.is_none() {
+            // The kit sets `.icon()` back to its own size and pads a button with children.
+            let side = self.size.web_height().unwrap_or(px(32.));
+            button = button.size(side).p_0().children(icon.take());
+        }
         if let Some(label) = label {
             button = button.label(label);
         }
@@ -289,6 +296,12 @@ impl IconButton {
 
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         self.button = self.button.aria_label(label);
+        self
+    }
+
+    /// Draws the icon in the size it was given instead of the button's.
+    pub fn own_icon_size(mut self) -> Self {
+        self.button.own_icon_size = true;
         self
     }
 
