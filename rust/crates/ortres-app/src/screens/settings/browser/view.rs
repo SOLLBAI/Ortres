@@ -25,8 +25,15 @@ use crate::theme::Theme;
 use crate::ui::{
     Button, ButtonSize, ButtonVariant, Choice, IconButton, InputField, InputSize,
     SettingResetButton, SettingsPageContainer, SettingsRow, SettingsSection,
-    SettingsUnavailableGroup, Switch,
+    SettingsUnavailableGroup, Switch, settings_target,
 };
+
+/// Search results whose rows lie behind "Advanced".
+const ADVANCED: &[&str] = &[
+    "browser-default-appearance",
+    "browser-default-viewport",
+    "browser-default-zoom",
+];
 
 const URL: &str = "browser-search-url";
 const WIDTH: &str = "browser-viewport-width";
@@ -667,6 +674,7 @@ impl Render for BrowserScreen {
         if self.server.is_some() {
             self.theme = Theme::installed(cx).clone();
         }
+        self.model.advanced_open |= settings_target::wants(ADVANCED, cx);
         let blocked = ServerState::read(cx)
             .notice()
             .filter(|_| self.server.is_some());

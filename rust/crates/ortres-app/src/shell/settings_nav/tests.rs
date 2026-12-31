@@ -191,14 +191,9 @@ fn every_search_result_finds_its_row(cx: &mut TestAppContext) {
     assert!(unexpected.is_empty(), "no row on the page: {unexpected:?}");
 }
 
-/// Results the recorded pages do not show: rows behind the browser page's own "Advanced", and
-/// rows only a connected app or a chosen setting brings.
+/// Results the recorded pages do not show, as only a connected app or a chosen setting brings
+/// their rows.
 const NOT_NATIVE: &[&str] = &[
-    // Behind "Advanced".
-    "browser-default-appearance",
-    "browser-default-viewport",
-    "browser-default-zoom",
-    // Only with a connected app or a chosen setting.
     "keep-running-in-background",
     "linked-environments",
     "local-environment",
