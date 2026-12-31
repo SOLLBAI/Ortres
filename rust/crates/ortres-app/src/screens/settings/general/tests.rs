@@ -154,10 +154,12 @@ fn every_source_string_exists_in_the_web_app() {
         copy::PROJECT_ORDER,
         copy::PROJECT_ORDER_DESCRIPTION,
         copy::WORKING_SECTION,
+        copy::WORKING_SECTION_DESCRIPTION,
         copy::CONFIRMATIONS,
         copy::UNPIN_CONFIRMATION,
         copy::UNPIN_CONFIRMATION_DESCRIPTION,
         copy::ARCHIVE_CONFIRMATION,
+        copy::ARCHIVE_CONFIRMATION_DESCRIPTION,
         copy::DELETE_CONFIRMATION,
         copy::DELETE_CONFIRMATION_DESCRIPTION,
         copy::TERMINAL_CLOSE_CONFIRMATION,
@@ -166,7 +168,9 @@ fn every_source_string_exists_in_the_web_app() {
         copy::QUIT_SHORTCUT_BEHAVIOR_DESCRIPTION,
         copy::DISPLAY,
         copy::LANGUAGE,
+        copy::LANGUAGE_DESCRIPTION,
         copy::TIME_FORMAT,
+        copy::TIME_FORMAT_DESCRIPTION,
         copy::SYSTEM_DEFAULT,
         copy::OFF,
         copy::NOTIFICATIONS_ONLY,
@@ -193,6 +197,20 @@ fn every_source_string_exists_in_the_web_app() {
             sources.contains(&squash(text)),
             "copy is not from the web app: {text}"
         );
+    }
+}
+
+#[test]
+fn every_choice_shows_words_and_not_the_stored_value() {
+    let model = GeneralModel::recorded();
+    for key in CHOICES {
+        let value = model.selection(key).unwrap();
+        let options = choice_options(key, &model.locales);
+        assert!(
+            options.iter().any(|(option, _)| option == value),
+            "{key} has no option for {value}"
+        );
+        assert!(options.iter().all(|(option, label)| option != label));
     }
 }
 

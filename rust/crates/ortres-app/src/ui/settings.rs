@@ -57,9 +57,13 @@ impl RenderOnce for SettingsPageContainer {
             .id(ElementId::Name(self.id))
             .flex()
             .flex_col()
-            .gap_4()
+            .gap_8()
             .w_full()
-            .max_w(px(780.))
+            .max_w(px(896.))
+            .mx_auto()
+            .px_6()
+            .pt_6()
+            .pb_12()
             .children(self.children)
             .into_any_element()
     }
@@ -83,7 +87,29 @@ pub struct SettingsSection {
     collapsible: bool,
     open: bool,
     icon: Option<IconName>,
+    header_action: Option<AnyElement>,
     children: Vec<AnyElement>,
+}
+
+/// The bordered card that holds settings rows, with a line between them.
+fn grouped(children: Vec<AnyElement>, divided: bool, cx: &App) -> Div {
+    let line = cx.theme().border.opacity(0.5);
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .rounded(px(12.))
+        .border_1()
+        .border_color(cx.theme().border.opacity(0.6))
+        .bg(cx.theme().popover.opacity(0.4))
+        .children(children.into_iter().enumerate().map(move |(index, child)| {
+            div()
+                .w_full()
+                .when(divided && index > 0, |this| {
+                    this.border_t_1().border_color(line)
+                })
+                .child(child)
+        }))
 }
 
 impl SettingsSection {
@@ -96,6 +122,7 @@ impl SettingsSection {
             collapsible: false,
             open: true,
             icon: None,
+            header_action: None,
             children: Vec::new(),
         }
     }
@@ -125,6 +152,12 @@ impl SettingsSection {
         self
     }
 
+    /// A control at the right end of the title line.
+    pub fn header_action(mut self, action: impl IntoElement) -> Self {
+        self.header_action = Some(action.into_any_element());
+        self
+    }
+
     pub fn child(mut self, child: impl IntoElement) -> Self {
         self.children.push(child.into_any_element());
         self
@@ -137,34 +170,43 @@ impl RenderOnce for SettingsSection {
             .id(ElementId::Name(self.id))
             .flex()
             .flex_col()
-            .gap_2()
+            .gap(px(10.))
             .w_full();
         if !self.hide_title {
-            let mut heading = div().flex().items_center().gap_2();
+            let mut heading = div().flex().items_center().gap_2().min_h_7().px_4();
             if let Some(icon) = self.icon {
                 heading = heading.child(gpui_kit::component::Icon::new(icon));
             }
             heading = heading.child(
                 div()
-                    .text_sm()
+                    .text_base()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(cx.theme().foreground)
                     .child(self.title),
             );
-            section = section.child(heading);
+            section = section.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .child(heading)
+                    .when_some(self.header_action, |this, action| {
+                        this.child(div().flex_none().pr_4().child(action))
+                    }),
+            );
         }
         if !self.collapsible || self.open {
-            let body = div()
-                .flex()
-                .flex_col()
-                .w_full()
-                .when(self.variant == SettingsSectionVariant::Grouped, |this| {
-                    this.rounded(px(10.))
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .bg(cx.theme().background)
-                })
-                .children(self.children);
+            let body = if self.variant == SettingsSectionVariant::Grouped {
+                grouped(self.children, true, cx)
+            } else {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .w_full()
+                    .children(self.children)
+            };
             section = section.child(body);
         }
         section.into_any_element()
@@ -216,22 +258,17 @@ impl SettingsGroup {
 
 impl RenderOnce for SettingsGroup {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let mut group = div()
-            .id(ElementId::Name(self.id))
-            .flex()
-            .flex_col()
-            .w_full();
-        if self.variant == SettingsGroupVariant::Grouped {
-            group = group
-                .rounded(px(10.))
-                .border_1()
-                .border_color(cx.theme().border);
-        }
-        group = group.children(self.children);
-        if self.divided {
-            group = group.child(div().h(px(1.)).w_full().bg(cx.theme().border));
-        }
-        group.into_any_element()
+        let group = if self.variant == SettingsGroupVariant::Grouped {
+            grouped(self.children, self.divided, cx)
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .w_full()
+                .children(self.children)
+        };
+        group.id(ElementId::Name(self.id)).into_any_element()
     }
 }
 
@@ -352,10 +389,7 @@ impl SettingsRow {
     }
 
     pub fn shows_reset(&self) -> bool {
-        !self.managed
-            && !self.unavailable
-            && self.inheritance.is_override()
-            && self.reset_action.is_some()
+        !self.managed && !self.unavailable && self.reset_action.is_some()
     }
 }
 
@@ -364,12 +398,16 @@ impl RenderOnce for SettingsRow {
         let shows_reset = self.shows_reset();
         let shows_marker = self.inheritance.shows_marker() || self.mixed;
         let managed = self.managed;
-        let mut text = div().flex().flex_col().gap_1().flex_1().min_w_0();
+        // Below this width the control moves under the text.
+        let mut text = div().flex().flex_col().gap_1().flex_1().min_w(px(200.));
         let mut title = div()
             .flex()
             .items_center()
-            .gap_2()
+            .gap(px(6.))
+            .min_h_5()
             .text_sm()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(cx.theme().foreground)
             .child(self.title);
         if shows_marker {
             title = title.child(
@@ -383,11 +421,15 @@ impl RenderOnce for SettingsRow {
                     .child(format!("{:?}", self.inheritance).to_lowercase()),
             );
         }
+        if shows_reset && let Some(reset) = self.reset_action {
+            title = title.child(reset);
+        }
         text = text.child(title);
         if let Some(description) = self.description {
             text = text.child(
                 div()
-                    .text_sm()
+                    .max_w(px(672.))
+                    .text_xs()
                     .text_color(cx.theme().muted_foreground)
                     .child(description),
             );
@@ -400,12 +442,9 @@ impl RenderOnce for SettingsRow {
                     .child(status),
             );
         }
-        let mut right = div().flex().items_center().gap_2();
+        let mut right = div().flex().flex_none().max_w_full().items_center().gap_2();
         if let Some(control) = self.control {
-            right = right.child(control);
-        }
-        if shows_reset && let Some(reset) = self.reset_action {
-            right = right.child(reset);
+            right = right.child(div().when(managed, |this| this.opacity(0.5)).child(control));
         }
         if managed {
             let mut lock = Button::new(format!("{}-managed", self.id))
@@ -421,9 +460,11 @@ impl RenderOnce for SettingsRow {
             .id(ElementId::Name(self.id))
             .flex()
             .flex_row()
+            .flex_wrap()
             .items_center()
             .justify_between()
-            .gap_4()
+            .gap_x_8()
+            .gap_y_3()
             .w_full()
             .px_4()
             .py_3()
@@ -477,13 +518,12 @@ impl SettingResetButton {
 impl RenderOnce for SettingResetButton {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let mut button = Button::new(self.id)
-            .label(self.aria_label)
-            .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::Sm)
-            .disabled(self.disabled);
-        if let Some(tooltip) = self.tooltip {
-            button = button.tooltip(tooltip);
-        }
+            .icon(IconName::Undo2)
+            .aria_label(self.aria_label)
+            .variant(ButtonVariant::GhostMuted)
+            .size(ButtonSize::IconMicro)
+            .disabled(self.disabled)
+            .tooltip(self.tooltip.unwrap_or_else(|| "Reset to default".into()));
         if let Some(handler) = self.on_click {
             button = button.on_click(move |event, window, cx| handler(event, window, cx));
         }
@@ -630,6 +670,9 @@ mod tests {
         assert!(!managed.shows_reset());
         let unavailable = SettingsRow::new("disabled", "Disabled").unavailable(true);
         assert!(!unavailable.shows_reset());
+        let changed = SettingsRow::new("order", "Order")
+            .reset_action(SettingResetButton::new("reset-order", "Reset order"));
+        assert!(changed.shows_reset(), "a changed preference can be reset");
     }
 
     #[test]
