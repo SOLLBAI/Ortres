@@ -57,6 +57,12 @@ fn recorded_fixture_lists_device_sources_and_hosts() {
 }
 
 #[test]
+fn devices_and_agent_access_are_off_until_turned_on() {
+    let model = DevicesModel::from_fixture(&json!({}));
+    assert!(!model.device_support && !model.agent_access);
+}
+
+#[test]
 fn grouping_combines_only_identical_hosts_and_rejects_ambiguity() {
     let envs = vec![
         HostEnvironment {
@@ -173,11 +179,12 @@ fn simlock_update_problem_and_limits_match_the_web_rules() {
 fn actions_update_model_and_read_once_states_block_mutation() {
     let mut model = DevicesModel::recorded();
     let (sent, on_mutation) = sink();
+    assert!(model.device_support && !model.agent_access);
     model.mutate(
-        json!({ "type": "toggleDetails", "id": "ios" }),
+        json!({ "type": "configure", "input": { "enabled": false, "agentAccessEnabled": false } }),
         &on_mutation,
     );
-    assert_eq!(model.expanded.as_deref(), Some("ios"));
+    assert!(!model.device_support);
     model.mutate(
         json!({ "type": "removeSshHost", "id": "ssh-1" }),
         &on_mutation,
@@ -202,7 +209,7 @@ fn actions_update_model_and_read_once_states_block_mutation() {
         assert_eq!(model.state, state);
         let (sent, on_mutation) = sink();
         model.mutate(
-            json!({ "type": "toggleDetails", "id": "ios" }),
+            json!({ "type": "configure", "input": { "enabled": true } }),
             &on_mutation,
         );
         assert!(sent.lock().unwrap().is_empty());
@@ -222,6 +229,7 @@ fn source_copy_exists_in_the_web_device_files() {
         "apps/web/src/components/settings/easDeviceHostsSettings.logic.ts",
         "apps/web/src/components/settings/simlockDeviceHostsSettings.logic.ts",
         "apps/web/src/components/settings/IntegrationsSettings.tsx",
+        "apps/web/src/components/settings/settingsSearch.ts",
     ] {
         sources.push_str(&std::fs::read_to_string(root.join(file)).unwrap_or_default());
     }
@@ -231,40 +239,21 @@ fn source_copy_exists_in_the_web_device_files() {
         copy::DEVICES,
         copy::DEVICE_SOURCES,
         copy::LOCAL_SIMULATORS,
-        copy::MACHINE_OVER_SSH,
-        copy::EXPO_SIMULATORS,
-        copy::SIMLOCK_POOL,
-        copy::ADD_SOURCE,
-        copy::EDIT,
         copy::REMOVE,
-        copy::REFRESH,
-        copy::TEST_CONNECTION,
-        copy::CHECK_VERSIONS,
-        copy::CHECKING,
-        copy::UPDATING,
-        copy::UPDATE,
-        copy::RETRY,
-        copy::DETAILS,
-        copy::MORE,
         copy::LOADING,
-        copy::STARTING,
+        copy::USE_DEVICES,
+        copy::USE_DEVICES_DESCRIPTION,
+        copy::AGENTS_USE_DEVICES,
+        copy::AGENTS_DESCRIPTION,
+        copy::AGENT_DEVICE_ACCESS,
+        copy::ONE_MACHINE,
+        copy::EACH_MACHINE,
         copy::FAILED,
-        copy::CONNECTED,
-        copy::AVAILABLE,
         copy::NOT_AVAILABLE,
-        copy::NOT_ADDED,
-        copy::NOT_SET_UP,
         copy::DEVICE_HUB,
-        copy::DEVICE_HOST_NOT_SAVED,
-        copy::DEVICE_HOST_NOT_REMOVED,
-        copy::EXPO_HOST_NOT_SAVED,
-        copy::EXPO_HOST_NOT_REMOVED,
-        copy::SIMLOCK_NOT_SAVED,
-        copy::SIMLOCK_NOT_REMOVED,
         copy::GIVE_LABEL,
         copy::GATEWAY_ORIGIN,
         copy::KEEP_LIMITS,
-        copy::LIMITS_DESCRIPTION,
     ] {
         assert!(
             sources.contains(&squash(text)),
@@ -278,6 +267,7 @@ fn renders_devices_light_and_dark(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     for theme in [Theme::light(), Theme::dark()] {
         let model = DevicesModel::recorded();
+        cx.update(|cx| crate::theme::apply_to_gpui_kit(&theme, cx));
         let opening = cx.update(|cx| open_screen(cx, theme, model, Arc::new(|_| {})));
         cx.run_until_parked();
         let (window, _) = ready(opening).expect("the devices window opens");
