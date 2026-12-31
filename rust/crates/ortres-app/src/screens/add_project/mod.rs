@@ -903,7 +903,8 @@ fn publish(
         return;
     };
     // The dialog closes at once, so the answer must not depend on it.
-    let task = data.runtime().spawn(async move {
+    let runtime = data.runtime().clone();
+    let task = runtime.spawn(async move {
         data.call(None, "sourceControl.publishRepository", request)
             .await
     });
