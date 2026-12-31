@@ -22,7 +22,7 @@ use crate::screens::thread::composer::state::Composer;
 use crate::screens::thread::composer::submit::capability;
 use crate::screens::thread::git::checkout::Checkout;
 use crate::screens::thread::requests::children::{Waiting, waiting};
-use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, InlineButton};
+use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, InlineButton, InlineButtonTone};
 
 /// How long "Stopping..." stands before the button can be pressed again.
 const STOP_RETRY: Duration = Duration::from_secs(10);
@@ -51,6 +51,13 @@ fn kind_of(task: &Value) -> usize {
         .iter()
         .position(|(name, ..)| *name == kind)
         .unwrap_or(KINDS.len() - 1)
+}
+
+/// The words for the kind of a task, also for one the app does not know yet.
+pub(super) fn kind_label(task: &Value) -> String {
+    let kind = task["kind"].as_str().unwrap_or_default();
+    let known = KINDS.iter().find(|(name, ..)| *name == kind);
+    known.map_or_else(|| kind.replace('_', " "), |held| held.1.to_owned())
 }
 
 /// `presentPendingBackgroundWork`
@@ -196,7 +203,19 @@ impl Composer {
         };
         let open = InlineButton::new("child-open", label)
             .on_click(cx.listener(move |this, _, _, cx| this.open_child(&child, cx)));
-        let titles: Vec<&str> = children.iter().map(|child| child.title).collect();
+        // With several, each title is a link of its own.
+        let mut actions = Vec::new();
+        if children.len() > 1 {
+            for (index, child) in children.iter().enumerate() {
+                let id = child.id.to_owned();
+                let link = InlineButton::new(format!("child-link-{index}"), child.title.to_owned())
+                    .tone(InlineButtonTone::Muted)
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_child(&id, cx)));
+                actions.push(link.into_any_element());
+            }
+        }
+        actions.push(open.into_any_element());
+        let title = (children.len() == 1).then(|| first.title.to_owned());
         Some(NoticeCard {
             id: "child-input",
             icon: if first.approval {
@@ -206,12 +225,12 @@ impl Composer {
             },
             tone: Tone::Neutral,
             title: child_title(&children).into(),
-            description: Some(titles.join(", ").into()),
-            actions: vec![open.into_any_element()],
+            description: title.map(Into::into),
+            actions,
         })
     }
 
-    fn open_child(&self, child: &str, cx: &mut Context<Self>) {
+    pub(super) fn open_child(&self, child: &str, cx: &mut Context<Self>) {
         let context = self.context();
         let own = context.as_ref().map(|context| context.read(cx));
         let environment = own.and_then(|context| context.environment_id());
@@ -232,6 +251,13 @@ impl Composer {
                 .on_click(cx.listener(move |this, _, _, cx| this.open_child(&child, cx)));
             actions.push(open.into_any_element());
         }
+        let details = InlineButton::new("background-details", copy::DETAILS).on_click(cx.listener(
+            |_, _, window, cx| {
+                let composer = cx.entity();
+                Self::open_work_details(window, composer, cx);
+            },
+        ));
+        actions.push(details.into_any_element());
         let is_stopping = self.banners.stopping_background.is_some();
         // Interrupt stops the active run first, not this work; the composer has that button.
         let can_stop = !self.info.running && !is_stopping && holds(cx, ORCHESTRATION_OPERATE);

@@ -47,17 +47,14 @@ pub fn part(context: &Entity<ThreadContext>, window: &mut Window, cx: &mut App) 
 }
 
 /// The row under the message box: where the thread works (`BranchToolbar`,
-/// `ComposerWorkspaceStatus`).
-pub fn strip(context: &Entity<ThreadContext>, cx: &mut App) -> Option<AnyView> {
+/// `ComposerWorkspaceStatus`). The composer draws it.
+pub fn strip(context: &Entity<ThreadContext>, cx: &mut App) -> Entity<BranchBar> {
     let context = context.clone();
-    Some(
-        cx.new(|cx| BranchBar::new(context, Shows::Strip, cx))
-            .into(),
-    )
+    cx.new(|cx| BranchBar::new(context, Shows::Strip, cx))
 }
 
 /// The strip of the recorded thread, or of a new one in its project, for pictures.
-pub fn recorded_strip(new_thread: bool, cx: &mut App) -> AnyView {
+pub fn recorded_strip(new_thread: bool, cx: &mut App) -> Entity<BranchBar> {
     let recorded = recorded();
     let context = cx.new(|cx| ThreadContext::new(&Route::parse("/new"), cx));
     let mut place = recorded_place(&recorded);
@@ -69,7 +66,6 @@ pub fn recorded_strip(new_thread: bool, cx: &mut App) -> AnyView {
     let cwd = place.cwd().unwrap_or_default().to_owned();
     let checkout = cx.new(|_| Checkout::recorded(&cwd, status));
     cx.new(|cx| BranchBar::recorded(context, place, checkout, Shows::Strip, cx))
-        .into()
 }
 
 pub struct GitBar {

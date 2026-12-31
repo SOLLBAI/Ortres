@@ -76,6 +76,8 @@ pub struct DetailsView {
     measured: Option<String>,
     preferences: Value,
     scroll: ScrollHandle,
+    /// The floating card of the page, which is as high as what it says.
+    card: bool,
     _checkout: Option<Subscription>,
     _context: Subscription,
 }
@@ -105,11 +107,22 @@ impl DetailsView {
             measured: None,
             preferences: Value::Null,
             scroll: ScrollHandle::new(),
+            card: false,
             _checkout: None,
             _context: changed,
         };
         this.follow(cx);
         this
+    }
+
+    pub fn as_card(mut self) -> Self {
+        self.card = true;
+        self
+    }
+
+    /// Whether there is a project or a folder to say anything about.
+    pub fn has_project(&self) -> bool {
+        self.place.project.is_some()
     }
 
     /// The details of the recorded thread, for pictures.
@@ -466,11 +479,16 @@ impl Render for DetailsView {
         );
         let workspace = self.render_workspace(&theme, cx);
         let version_control = self.render_version_control(&theme, cx);
+        let scroll = self.scroll.clone();
         v_flex()
             .id("thread-details")
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
+            .map(|list| {
+                if self.card {
+                    list.w_full()
+                } else {
+                    list.size_full().overflow_y_scroll().track_scroll(&scroll)
+                }
+            })
             .text_color(theme.colors.foreground)
             .children(workspace)
             .children(version_control)

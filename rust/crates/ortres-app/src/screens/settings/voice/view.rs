@@ -8,7 +8,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
-use super::super::connected::Notice;
+use super::super::connected::{Form, Notice, ready_config};
+use super::super::fields::Page;
+use super::super::model_choice::{ModelChoice, offered};
 use super::{
     DEFAULT_MICROPHONE, LoadState, OnMutation, SpeechModel, VoiceModel, Word, copy, language_label,
 };
@@ -23,6 +25,26 @@ const PROJECT: &str = "voice-project-words";
 const CUE: &str = "voice-correction";
 const INSTRUCTIONS: &str = "voice-instructions";
 
+fn save_cleanup_model(page: &mut VoiceScreen, selection: Value, cx: &mut Context<VoiceScreen>) {
+    page.model.cleanup_separate_model = !selection.is_null();
+    page.cleanup_selection = selection.clone();
+    page.save(
+        &json!({ "speechPostProcessingModelSelection": selection }),
+        cx,
+    );
+    cx.notify();
+}
+
+impl Page for VoiceScreen {
+    fn form(&mut self) -> &mut Form {
+        &mut self.form
+    }
+
+    fn tell(&mut self, notice: Notice) {
+        self.alert = Some(notice);
+    }
+}
+
 pub struct VoiceScreen {
     theme: Theme,
     pub(super) model: VoiceModel,
@@ -30,6 +52,9 @@ pub struct VoiceScreen {
     pub(super) live: Option<Subscription>,
     pub(super) server_ready: bool,
     pub(super) alert: Option<Notice>,
+    /// The cleanup model the server holds, so another device's pick is drawn.
+    pub(super) cleanup_selection: Value,
+    form: Form,
     inputs: HashMap<&'static str, (Entity<InputState>, Subscription)>,
 }
 
@@ -42,6 +67,8 @@ impl VoiceScreen {
             live: None,
             server_ready: true,
             alert: None,
+            cleanup_selection: Value::Null,
+            form: Form::default(),
             inputs: HashMap::new(),
         }
     }
@@ -709,6 +736,62 @@ impl VoiceScreen {
             )
     }
 
+    /// A cleanup model of its own, or the one that writes the other texts.
+    fn cleanup_model_row(&mut self, window: &mut Window, cx: &mut Context<Self>) -> SettingsRow {
+        let separate = self.model.cleanup_separate_model;
+        let config = self.live.as_ref().and_then(|_| ready_config(cx));
+        let seed = config.as_ref().and_then(|config| {
+            let writer = &config["settings"]["textGenerationModelSelection"];
+            if !writer.is_null() {
+                return Some(writer.clone());
+            }
+            let (value, _) = offered(config, None, true).into_iter().next()?;
+            let (instance, model) = value.split_once('\n')?;
+            Some(json!({ "instanceId": instance, "model": model }))
+        });
+        let has_provider = config
+            .as_ref()
+            .is_some_and(|config| !offered(config, None, true).is_empty());
+        let can_switch = separate || has_provider;
+        let toggle = Switch::new("voice-cleanup-model")
+            .checked(separate)
+            .disabled(!can_switch || !self.model.can_mutate())
+            .aria_label(copy::SEPARATE_CLEANUP_MODEL)
+            .on_change(cx.listener(move |this, on: &bool, _: &mut Window, cx| {
+                if !*on {
+                    this.dispatch(json!({ "type": "useTextGenerationModel" }), cx);
+                } else if let Some(seed) = seed.clone() {
+                    save_cleanup_model(this, seed, cx);
+                }
+            }));
+        let mut control = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_end()
+            .gap_2();
+        if let Some(config) = config.as_ref().filter(|_| separate && has_provider) {
+            let picker = ModelChoice {
+                key: "speechPostProcessingModelSelection",
+                label: copy::CLEANUP_MODEL,
+                config,
+                selection: Some(self.cleanup_selection.clone()).filter(|it| !it.is_null()),
+                none: None,
+                writes_text: true,
+                is_locked: !self.model.can_mutate(),
+                commit: save_cleanup_model,
+            };
+            control = control.child(picker.draw(self, window, cx));
+        }
+        let row = SettingsRow::new("voice-cleanup-model-row", copy::CLEANUP_MODEL)
+            .description(copy::CLEANUP_MODEL_DESCRIPTION)
+            .control(control.child(toggle));
+        if separate && !has_provider {
+            return row.status(copy::NO_PROVIDERS);
+        }
+        row
+    }
+
     fn cleanup_section(&mut self, window: &mut Window, cx: &mut Context<Self>) -> SettingsSection {
         let enabled = self.model.cleanup_enabled;
         let switch = Switch::new("voice-cleanup")
@@ -719,15 +802,12 @@ impl VoiceScreen {
                 this.dispatch(json!({ "type": "chooseCleanup", "value": next }), cx);
             }));
         let mut section = SettingsSection::new("voice-cleanup-section", copy::CLEANUP);
-        // Consent to send transcripts belongs to the app that records.
-        if self.live.is_none() {
-            section = section.child(
-                SettingsRow::new("voice-cleanup-row", copy::CLEAN_UP)
-                    .description(copy::CLEAN_UP_DESCRIPTION)
-                    .control(switch),
-            );
-        }
-        if !enabled && self.live.is_none() {
+        section = section.child(
+            SettingsRow::new("voice-cleanup-row", copy::CLEAN_UP)
+                .description(copy::CLEAN_UP_DESCRIPTION)
+                .control(switch),
+        );
+        if !enabled {
             return section;
         }
         let custom = self.model.cleanup_prompt_mode == "custom";
@@ -760,20 +840,7 @@ impl VoiceScreen {
             );
         }
         section = section.child(instructions);
-        let separate = self.model.cleanup_separate_model;
-        let model_switch = Switch::new("voice-cleanup-model")
-            .checked(separate)
-            .disabled(!separate || !self.model.can_mutate())
-            .aria_label(copy::SEPARATE_CLEANUP_MODEL)
-            .on_change(cx.listener(|this, _: &bool, _: &mut Window, cx| {
-                this.dispatch(json!({ "type": "useTextGenerationModel" }), cx);
-            }));
-        let mut model_row = SettingsRow::new("voice-cleanup-model-row", copy::CLEANUP_MODEL)
-            .description(copy::CLEANUP_MODEL_DESCRIPTION)
-            .control(model_switch);
-        if separate {
-            model_row = model_row.status(copy::NO_PROVIDERS);
-        }
+        let model_row = self.cleanup_model_row(window, cx);
         let value = self.model.correction_word.clone();
         let cue = self.input(CUE, copy::SORRY, value, window, cx);
         section.child(model_row).child(

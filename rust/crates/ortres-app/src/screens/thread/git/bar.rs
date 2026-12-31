@@ -1005,10 +1005,8 @@ impl Render for BranchBar {
         let strip = self.shows == Shows::Strip;
         // A thread that was sent only says where it works.
         if strip && self.place.thread.is_some() {
-            return match self.render_status(&theme, cx) {
-                Some(status) => under_the_box(&theme, status),
-                None => Empty.into_any_element(),
-            };
+            let status = self.render_status(&theme, cx);
+            return status.unwrap_or_else(|| Empty.into_any_element());
         }
         if strip && !shown {
             return Empty.into_any_element();
@@ -1042,29 +1040,6 @@ impl Render for BranchBar {
                         .child(self.render_branch(cx)),
                 )
             });
-        if strip {
-            under_the_box(&theme, bar.into_any_element())
-        } else {
-            bar.into_any_element()
-        }
+        bar.into_any_element()
     }
-}
-
-/// The lane of the message box, drawn into the room under it.
-fn under_the_box(theme: &Theme, content: AnyElement) -> AnyElement {
-    div()
-        .flex_shrink_0()
-        .w_full()
-        .px(theme.sizes.workspace_gutter)
-        .mt(px(-10.))
-        .pb_2()
-        .flex()
-        .justify_center()
-        .child(
-            div()
-                .w_full()
-                .max_w(theme.sizes.chat_content_max_width)
-                .child(content),
-        )
-        .into_any_element()
 }

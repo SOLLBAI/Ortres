@@ -20,6 +20,9 @@ const SERVER_KEYS: [&str; 2] = [
     "speechPostProcessingModelSelection",
 ];
 
+/// Consent to send transcripts to a model, kept on this device as the web app keeps it.
+const CLEANUP_GRANT: &str = "voiceCleanupGranted";
+
 /// The model for what this device and the server hold.
 pub fn stored_model(preferences: &Value, server: &Value) -> VoiceModel {
     let mut settings: Map<String, Value> = preferences.as_object().cloned().unwrap_or_default();
@@ -36,6 +39,7 @@ pub fn stored_model(preferences: &Value, server: &Value) -> VoiceModel {
         .collect();
     let languages: Vec<&str> = LANGUAGE_NAMES.iter().map(|(code, _)| *code).collect();
     VoiceModel::from_fixture(&json!({
+        "cleanupGranted": preferences[CLEANUP_GRANT],
         "settings": settings,
         "microphones": microphones,
         "languages": languages,
@@ -78,7 +82,11 @@ impl VoiceScreen {
                 .map_or(&Value::Null, |config| &config["settings"]),
         );
         model.advanced_open = self.model.advanced_open;
-        if model != self.model {
+        let selection = config.as_ref().map_or(Value::Null, |config| {
+            config["settings"]["speechPostProcessingModelSelection"].clone()
+        });
+        if model != self.model || selection != self.cleanup_selection {
+            self.cleanup_selection = selection;
             self.model = model;
             cx.notify();
         }
@@ -107,11 +115,17 @@ impl VoiceScreen {
             if self.live.is_some() && mutation["type"] == "updateSettings" {
                 self.save(&mutation["patch"], cx);
             }
+            if self.live.is_some() && mutation["type"] == "chooseTranscriptCleanup" {
+                let grant = [(CLEANUP_GRANT, mutation["enabled"].clone())];
+                if let Err(error) = live::save_preferences(cx, &grant) {
+                    self.alert = Some(Notice::error(copy::NOT_SAVED, error));
+                }
+            }
         }
         cx.notify();
     }
 
-    fn save(&mut self, patch: &Value, cx: &mut Context<Self>) {
+    pub(super) fn save(&mut self, patch: &Value, cx: &mut Context<Self>) {
         self.alert = None;
         let (device, server) = split_patch(patch);
         if !device.is_empty()

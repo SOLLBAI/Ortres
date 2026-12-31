@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::h_flex;
+use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -308,6 +309,11 @@ impl Header {
         let trigger = KitButton::new("header-project")
             .icon(IconName::Folder)
             .child(cut(name))
+            .child(
+                Icon::new(IconName::ChevronDown)
+                    .size(px(12.))
+                    .flex_shrink_0(),
+            )
             .ghost()
             .xsmall()
             .max_w(px(200.))
