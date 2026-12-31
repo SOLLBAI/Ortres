@@ -10,7 +10,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::strings;
-use crate::live::commands::notify_failure;
+use crate::live::commands::{new_id, notify_failure};
 use crate::live::{self, Live};
 use crate::shell::navigate;
 
@@ -20,8 +20,8 @@ impl Global for Clones {}
 
 struct Watcher {
     window: AnyWindowHandle,
-    /// What each clone's notice shows, by project.
-    shown: HashMap<String, String>,
+    /// What each clone's notice shows, by project, and whether it says the clone is done.
+    shown: HashMap<String, (String, bool)>,
     /// Attempts whose notice the user closed.
     closed: HashMap<String, String>,
     follow: Option<Task<()>>,
@@ -113,14 +113,14 @@ impl Watcher {
             let (project, phase) = (text("projectId").to_owned(), text("phase"));
             let attempt = text("startedAt").to_owned();
             let key = format!("{attempt}:{phase}:{}", progress(clone));
-            if self.shown.get(&project) == Some(&key) {
+            if self.shown.get(&project).is_some_and(|(it, _)| *it == key) {
                 continue;
             }
             // A clone that was over before anyone watched has nothing left to say.
             if phase == "done" && !self.shown.contains_key(&project) {
                 continue;
             }
-            self.shown.insert(project.clone(), key);
+            self.shown.insert(project.clone(), (key, phase == "done"));
             let closed = self.closed.get(&project) == Some(&attempt);
             if closed && phase == "running" {
                 continue;
@@ -131,6 +131,33 @@ impl Watcher {
                 let _ = window.update(cx, |_, window, cx| window.push_notification(note, cx));
             });
         }
+        self.forget_gone(clones, cx);
+    }
+
+    /// Closes the notices of clones the server no longer lists, as after their project is
+    /// removed. The notice of a finished clone goes by itself.
+    fn forget_gone(&mut self, clones: &[Value], cx: &mut Context<Self>) {
+        let listed = |project: &str| {
+            clones
+                .iter()
+                .any(|clone| clone.get("projectId").and_then(Value::as_str) == Some(project))
+        };
+        let window = self.window;
+        self.closed.retain(|project, _| listed(project));
+        self.shown.retain(|project, (_, done)| {
+            if listed(project) {
+                return true;
+            }
+            if !*done {
+                let id = SharedString::from(format!("clone-{project}"));
+                cx.defer(move |cx| {
+                    let _ = window.update(cx, |_, window, cx| {
+                        window.remove_notification1::<Clones>(id, cx);
+                    });
+                });
+            }
+            false
+        });
     }
 
     fn note(
@@ -194,7 +221,17 @@ impl Watcher {
                     Notification::error(error.to_owned())
                         .title(strings::FAILED_NAME.replace("{name}", name))
                 };
-                note.action(move |_, _, _| {
+                let gone = project.clone();
+                note.content(move |_, _, _| {
+                    let gone = gone.clone();
+                    let remove = Button::new("clone-remove")
+                        .label(strings::REMOVE_PROJECT)
+                        .outline()
+                        .xsmall()
+                        .on_click(move |_, window, cx| remove_project(&gone, window, cx));
+                    div().flex().pt_2().child(remove).into_any_element()
+                })
+                .action(move |_, _, _| {
                     let target = target.clone();
                     Button::new("clone-retry")
                         .label(strings::RETRY)
@@ -244,3 +281,34 @@ fn act(
         });
     }
 }
+
+/// `useRemoveClonedProject`: without `force`, so a thread made since the clone failed is kept.
+fn remove_project(project: &str, window: &mut Window, cx: &mut App) {
+    let handle = window.window_handle();
+    let request = json!({
+        "type": "project.delete",
+        "commandId": new_id(),
+        "projectId": project,
+    });
+    let project = project.to_owned();
+    if let Some(Clones(watcher)) = cx.try_global::<Clones>() {
+        let watcher = watcher.clone();
+        watcher.update(cx, |_, cx| {
+            live::call(cx, "projects.mutate", request, move |_, answer, cx| {
+                if let Err(error) = answer {
+                    return notify_failure(handle, strings::FAILED_REMOVE, &error, cx);
+                }
+                let route = crate::shell::notifications::open_route(cx);
+                let its_draft = route.is_some_and(|route| {
+                    route.pathname() == "/new" && route.query("project").as_ref() == Some(&project)
+                });
+                if its_draft {
+                    navigate("/", cx);
+                }
+            });
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests;

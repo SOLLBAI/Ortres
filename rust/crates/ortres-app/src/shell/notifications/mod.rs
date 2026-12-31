@@ -99,6 +99,12 @@ pub fn shared(cx: &mut App) -> Entity<Coordinator> {
     coordinator
 }
 
+/// The page the window shows.
+pub fn open_route(cx: &App) -> Option<crate::shell::route::Route> {
+    let shell = cx.try_global::<Shared>()?.0.read(cx).shell.upgrade()?;
+    Some(shell.read(cx).route().clone())
+}
+
 /// Follows the window of `shell`, which keeps the returned subscriptions.
 pub fn attach(window: &mut Window, cx: &mut Context<Shell>) -> [Subscription; 2] {
     let shell = cx.entity();
