@@ -66,6 +66,17 @@ pub struct Checkout {
     pub thread_id: String,
     pub branch: String,
     pub worktree_path: Option<String>,
+    /// The address of the pull request that was checked out.
+    pub pull_request: String,
+}
+
+/// The pull request a new thread was opened on (`checkoutPullRequest`). The thread is linked to
+/// it when its first message is sent from that branch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct CheckedOut {
+    pub project: String,
+    pub branch: String,
+    pub url: String,
 }
 
 /// Opens New thread for a project with `handover` added to what its box holds, as the web's
@@ -74,16 +85,27 @@ pub fn open_new_thread(handover: Handover, window: &mut Window, cx: &mut App) {
     let key = Key::default();
     let id = (window.window_handle().window_id(), key.clone());
     let thread_id = handover.checkout.as_ref().map(|it| it.thread_id.clone());
+    let checked_out = handover.checkout.as_ref().map(|it| CheckedOut {
+        project: handover.project.clone(),
+        branch: it.branch.clone(),
+        url: it.pull_request.clone(),
+    });
     let held = cx.default_global::<Composers>().0.get(&id).cloned();
     if let Some(composer) = held {
         composer.update(cx, |composer, cx| {
             composer.new_thread_id = thread_id;
+            if checked_out.is_some() {
+                composer.checked_out = checked_out;
+            }
             composer.hand(&handover.prompt, &handover.contexts, window, cx);
         });
     } else {
         let closed = cx.default_global::<Closed>();
         let typed = closed.0.entry((key, BoxId::Thread)).or_default();
         typed.new_thread_id = thread_id;
+        if checked_out.is_some() {
+            typed.checked_out = checked_out;
+        }
         replace_records(&mut typed.contexts, &handover.contexts);
         typed.text = handed_text(&typed.text, &handover.prompt, &handover.contexts).into();
     }
@@ -146,6 +168,7 @@ impl Global for Closed {}
 #[derive(Default)]
 struct Typed {
     new_thread_id: Option<String>,
+    checked_out: Option<CheckedOut>,
     text: SharedString,
     attachments: Vec<DraftAttachment>,
     next_attachment: u64,
@@ -167,6 +190,7 @@ pub fn release(cx: &mut App) {
             }
             let typed = Typed {
                 new_thread_id: composer.new_thread_id.clone(),
+                checked_out: composer.checked_out.clone(),
                 text,
                 attachments: draft.attachments.clone(),
                 next_attachment: composer.next_attachment,
@@ -304,6 +328,7 @@ pub struct Composer {
     pub next_attachment: u64,
     /// The id a new thread gets, kept when its message has to be sent again.
     pub new_thread_id: Option<String>,
+    pub(super) checked_out: Option<CheckedOut>,
     /// Set for a send after which a new thread opens (`composer.sendAndNewThread`).
     pub then_new: bool,
     /// The run that is being stopped.
@@ -352,6 +377,7 @@ impl Composer {
             drafts: HashMap::new(),
             next_attachment: 0,
             new_thread_id: None,
+            checked_out: None,
             then_new: false,
             stopping: None,
             picks: Picks::default(),
@@ -447,6 +473,7 @@ impl Composer {
             self.picks = Picks::default();
             self.profiles = Profiles::default();
             self.new_thread_id = None;
+            self.checked_out = None;
             self.project = None;
         }
         self.machine = active;
@@ -673,6 +700,9 @@ impl Composer {
                 draft.contexts = before.contexts;
                 draft.fresh_session = before.fresh_session;
                 draft.reply_to = before.reply_to;
+                if before.checked_out.is_some() {
+                    self.checked_out = before.checked_out;
+                }
                 if before.new_thread_id.is_some() {
                     self.new_thread_id = before.new_thread_id;
                 }

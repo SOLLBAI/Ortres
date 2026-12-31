@@ -248,6 +248,7 @@ impl PullRequestScreen {
                     },
                     contexts: Vec::new(),
                     checkout: Some(Checkout {
+                        pull_request: detail.url.clone(),
                         thread_id,
                         branch: prepared["branch"].as_str().unwrap_or_default().to_owned(),
                         worktree_path: prepared["worktreePath"].as_str().map(str::to_owned),
