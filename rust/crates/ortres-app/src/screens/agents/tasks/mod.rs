@@ -6,6 +6,7 @@ mod card;
 mod proposals;
 mod single;
 mod strings;
+pub use strings::column;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests;

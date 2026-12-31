@@ -432,7 +432,8 @@ impl AgentsPage {
                 self.agent_session = Some(AgentSession::Thread(id.clone()));
             }
             PageEvent::Failed(title, why) => self.toast.update(cx, |toast, cx| {
-                toast.fail(title.clone(), Some(why.clone()), cx);
+                let why = Some(why.clone()).filter(|why| !why.is_empty());
+                toast.fail(title.clone(), why, cx);
             }),
             PageEvent::Delete(conversation) => self.ask_delete(
                 matches!(conversation, Conversation::Team(_)),

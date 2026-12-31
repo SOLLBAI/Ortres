@@ -180,6 +180,7 @@ impl Designer {
                 Confirm::new(s::SAVE_TITLE, detail, s::SAVE, window, cx)
                     .stay(s::KEEP_EDITING)
                     .other(s::DISCARD)
+                    .harmless()
             }
         });
         cx.subscribe_in(&confirm, window, move |this, _, answer, window, cx| {

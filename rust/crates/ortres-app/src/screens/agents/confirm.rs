@@ -17,6 +17,7 @@ pub struct Confirm {
     stay: SharedString,
     /// A second way to go on, beside the main one.
     other: Option<SharedString>,
+    danger: bool,
     cancel: FocusHandle,
     back: Option<FocusHandle>,
 }
@@ -49,6 +50,7 @@ impl Confirm {
             choice: None,
             stay: s::CANCEL.into(),
             other: None,
+            danger: true,
             cancel,
             back,
         }
@@ -65,7 +67,13 @@ impl Confirm {
         self
     }
 
-    /// Adds a second way to go on; the main one is then not a dangerous one.
+    /// The main button then does not warn.
+    pub fn harmless(mut self) -> Self {
+        self.danger = false;
+        self
+    }
+
+    /// Adds a second way to go on.
     pub fn other(mut self, label: impl Into<SharedString>) -> Self {
         self.other = Some(label.into());
         self
@@ -170,9 +178,9 @@ impl Render for Confirm {
                     })
                     .child(
                         Button::new("agents-confirm-action")
-                            .map(|this| match self.other {
-                                Some(_) => this.primary(),
-                                None => this.danger(),
+                            .map(|this| match self.danger {
+                                true => this.danger(),
+                                false => this.primary(),
                             })
                             .label(self.action.clone())
                             .on_click(cx.listener(|this, _, window, cx| {

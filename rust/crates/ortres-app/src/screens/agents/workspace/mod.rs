@@ -12,6 +12,7 @@ pub mod document;
 pub mod edits;
 pub mod form;
 pub mod lock;
+pub mod messages;
 pub mod profiles;
 pub mod providers;
 pub mod queue;
@@ -130,6 +131,14 @@ pub enum Phase {
     Ready,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Moved {
+    Done,
+    /// A member still runs, so the team stays.
+    Running,
+    Failed,
+}
+
 type Edit = Rc<dyn Fn(&mut Value)>;
 
 /// What a thread row says about its run, as `threadRuntimeIsActive` and the request flags do.
@@ -182,6 +191,8 @@ pub struct Workspace {
     catalog: catalog::Catalog,
     profiles: profiles::Profiles,
     selection: Option<Conversation>,
+    /// Messages that were typed and not sent, by conversation.
+    drafts: HashMap<String, String>,
     can_operate: bool,
     connected: bool,
     /// Rises with every read, so an answer for another project is dropped.
@@ -267,6 +278,7 @@ impl Workspace {
             catalog: catalog::Catalog::default(),
             profiles: profiles::Profiles::default(),
             selection: None,
+            drafts: HashMap::new(),
             can_operate: true,
             connected: false,
             generation: 0,
@@ -345,6 +357,11 @@ impl Workspace {
 
     pub fn doc(&self) -> &Value {
         &self.doc
+    }
+
+    /// The document as it is now, to hold on to while the app is in use.
+    pub fn held_doc(&self) -> Arc<Value> {
+        self.doc.clone()
     }
 
     pub fn project(&self) -> Option<&Project> {
@@ -863,6 +880,69 @@ impl Workspace {
             .take_while(|message| Some(text(message, "id")) != first)
             .chain(page)
             .collect()
+    }
+
+    pub fn draft(&self, conversation: &str) -> &str {
+        self.drafts.get(conversation).map_or("", String::as_str)
+    }
+
+    pub fn keep_draft(&mut self, conversation: &str, draft: &str) {
+        self.drafts
+            .insert(conversation.to_owned(), draft.to_owned());
+    }
+
+    /// The user's message to a team; `to` gets it with the others that wait
+    /// (`queueGroupMessage`).
+    pub fn post(&mut self, team: &str, to: Option<String>, words: String, cx: &mut Context<Self>) {
+        let (team, id, at) = (team.to_owned(), command_id(), iso_now());
+        self.edit(
+            move |doc| messages::post(doc, &team, to.as_deref(), &id, &at, &words),
+            cx,
+        );
+    }
+
+    /// Stops all that a team does now (`stopTeam`).
+    pub fn stop_team(&mut self, team: &str, cx: &mut Context<Self>) {
+        let ids: Vec<String> = list(&self.doc, "groupRequests")
+            .iter()
+            .filter(|request| {
+                text(request, "groupId") == team
+                    && text(request, "status") == "running"
+                    && request.get("interrupted").is_none()
+            })
+            .map(|request| text(request, "id").to_owned())
+            .collect();
+        for id in ids {
+            self.stop_request(&id, true, cx);
+        }
+    }
+
+    /// Takes a team with its chats and tasks to another project, once the edits here are saved
+    /// (`moveTeamToProject`).
+    pub fn move_team(
+        &mut self,
+        team: &str,
+        to: &str,
+        done: impl FnOnce(&mut Self, Moved, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if self.saving || !self.pending.is_empty() || self._live.is_none() {
+            done(self, Moved::Failed, cx);
+            return;
+        }
+        let payload = json!({
+            "fromProjectId": self.project_id(),
+            "toProjectId": to,
+            "groupId": team,
+        });
+        live::call(cx, "teamWorkspace.moveTeam", payload, |this, answer, cx| {
+            let moved = match answer {
+                Ok(answer) if answer["moved"] == true => Moved::Done,
+                Ok(answer) if text(&answer, "reason") == "team-running" => Moved::Running,
+                _ => Moved::Failed,
+            };
+            done(this, moved, cx);
+        });
     }
 
     /// Whether the server may hold messages before the ones here.

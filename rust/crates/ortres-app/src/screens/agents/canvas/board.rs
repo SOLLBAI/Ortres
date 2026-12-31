@@ -1229,7 +1229,7 @@ impl Render for Board {
                     this.moved(event.position, cx);
                 }
             }))
-            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, cx| {
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                 cx.stop_propagation();
                 let by = event.delta.pixel_delta(px(20.)).y;
                 if by == px(0.) {

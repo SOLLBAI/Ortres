@@ -53,7 +53,7 @@ pub fn agent(
     Some(match thread {
         Some(thread) => {
             let thread = thread.to_owned();
-            cx.new(|cx| AgentChat::new(workspace, id, thread, window, cx))
+            cx.new(|cx| AgentChat::new(workspace, id, thread, false, window, cx))
                 .into()
         }
         None => cx
@@ -62,8 +62,20 @@ pub fn agent(
     })
 }
 
+/// The main chat of a lone agent, once it has a session.
+pub fn main(
+    workspace: Entity<Workspace>,
+    id: String,
+    thread: String,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    cx.new(|cx| AgentChat::new(workspace, id, thread, true, window, cx))
+        .into()
+}
+
 /// The Agents page works with the local server only.
-fn thread_context(thread: &str, cx: &mut App) -> Entity<ThreadContext> {
+pub fn thread_context(thread: &str, cx: &mut App) -> Entity<ThreadContext> {
     let route = Route::parse(&format!("/local/{thread}"));
     cx.new(|cx| ThreadContext::new(&route, cx))
 }
@@ -566,6 +578,8 @@ pub struct AgentChat {
     workspace: Entity<Workspace>,
     id: String,
     thread: String,
+    /// It is the agent's main chat, with no way back to another.
+    is_main: bool,
     timeline: Option<AnyView>,
     around: [Option<AnyView>; 4],
     _workspace: Subscription,
@@ -576,6 +590,7 @@ impl AgentChat {
         workspace: Entity<Workspace>,
         id: String,
         thread: String,
+        is_main: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -586,6 +601,7 @@ impl AgentChat {
             workspace,
             id,
             thread,
+            is_main,
             timeline: timeline::part(&context, window, cx),
             around: [
                 banners::part(&context, window, cx),
@@ -649,7 +665,9 @@ impl Render for AgentChat {
             .min_h_0()
             .flex()
             .flex_col()
-            .child(breadcrumb(&self.workspace, name, title.to_owned(), &theme))
+            .when(!self.is_main, |this| {
+                this.child(breadcrumb(&self.workspace, name, title.to_owned(), &theme))
+            })
             .children(updated)
             .children(banners)
             .child(

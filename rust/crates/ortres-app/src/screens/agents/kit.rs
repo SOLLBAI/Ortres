@@ -133,7 +133,7 @@ fn data_image(address: &str) -> Option<std::sync::Arc<Image>> {
     )))
 }
 
-fn decode_base64(data: &str) -> Option<Vec<u8>> {
+pub fn decode_base64(data: &str) -> Option<Vec<u8>> {
     let mut bytes = Vec::with_capacity(data.len() / 4 * 3);
     let (mut held, mut bits) = (0u32, 0u32);
     for byte in data.trim_end_matches('=').bytes() {
@@ -480,6 +480,10 @@ impl Rows {
             state: ListState::new(0, alignment, px(200.)),
             ids: Vec::new(),
         }
+    }
+
+    pub fn last(&self) -> Option<&String> {
+        self.ids.last()
     }
 
     /// Takes the ids of the rows as they are now. The heights are measured again.
