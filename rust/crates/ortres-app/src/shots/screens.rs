@@ -86,6 +86,20 @@ pub fn script_editor(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyVie
     on_background(theme, theme.colors.popover, Some(512.), view, cx)
 }
 
+fn palette(theme: &Theme, typed: &str, window: &mut Window, cx: &mut App) -> AnyView {
+    let own = theme.clone();
+    let view = cx.new(|cx| ortres_app::shell::palette::Palette::recorded(own, typed, window, cx));
+    on_background(theme, theme.colors.popover, Some(576.), view.into(), cx)
+}
+
+pub fn command_palette(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    palette(theme, "", window, cx)
+}
+
+pub fn command_palette_search(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    palette(theme, "re", window, cx)
+}
+
 macro_rules! recorded {
     ($name:ident, $($path:ident)::+, $screen:ident, $model:ident $(, $more:expr)+) => {
         pub fn $name(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {

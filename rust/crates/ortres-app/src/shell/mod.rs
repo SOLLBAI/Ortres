@@ -346,6 +346,11 @@ impl Shell {
             CommandAction::OpenOverlay(screen_id) => {
                 if screen_id == "U7" {
                     self.navigate_to_screen("U7", cx);
+                } else if screen_id == palette::SCREEN_ID {
+                    self.open_menu = None;
+                    let route = self.route().clone();
+                    palette::open(&self.theme, &route, window, cx);
+                    cx.notify();
                 } else {
                     // Panels and overlays share the page they belong to; the web
                     // app opens the same page until that screen is written.

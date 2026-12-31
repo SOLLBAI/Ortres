@@ -1,34 +1,15 @@
 {
-  "connection": "ready",
-  "canUse": true,
-  "canBrowse": true,
-  "environments": [
-    { "id": "env-1", "label": "This device", "connected": true, "platform": "macos" },
-    { "id": "env-2", "label": "Remote", "connected": false, "platform": "linux" }
-  ],
+  "nowMs": 1798675200000,
+  "environmentId": "local",
+  "openThread": "t-composer",
   "projects": [
-    { "id": "project-1", "title": "Example Project", "workspaceRoot": "/work/example", "environmentId": "env-1", "scratch": false },
-    { "id": "project-2", "title": "Scratch", "workspaceRoot": "/work/scratch", "environmentId": "env-1", "scratch": true }
+    { "id": "p-app", "title": "ortres", "workspaceRoot": "/work/ortres" },
+    { "id": "p-site", "title": "website", "workspaceRoot": "/work/website", "pinnedAt": "2026-12-01T09:00:00.000Z" }
   ],
   "threads": [
-    { "id": "thread-1", "title": "Fix login timeout", "projectId": "project-1", "environmentId": "env-1", "archivedAt": null, "updatedAt": "2026-01-01T12:00:00Z" },
-    { "id": "thread-2", "title": "Refactor parser", "projectId": "project-1", "environmentId": "env-1", "archivedAt": "2026-01-01T09:00:00Z", "updatedAt": "2026-01-01T11:00:00Z" }
-  ],
-  "commands": [
-    { "id": "new-thread", "group": "actions", "groupLabel": "Actions", "title": "New thread", "keywords": ["new", "thread"], "disabled": false },
-    { "id": "add-project", "group": "actions", "groupLabel": "Actions", "title": "Add project", "keywords": ["add", "project"], "disabled": false },
-    { "id": "new-thread-in", "group": "projects", "groupLabel": "Projects", "title": "New thread in...", "keywords": ["new", "thread"], "disabled": false },
-    { "id": "change-theme", "group": "themes", "groupLabel": "Change theme", "title": "Change theme", "keywords": ["theme", "appearance"], "disabled": false },
-    { "id": "settings", "group": "actions", "groupLabel": "Actions", "title": "Open settings", "keywords": ["settings"], "disabled": true }
-  ],
-  "browse": {
-    "path": "/work/example",
-    "entries": [
-      { "name": "src", "kind": "directory", "hidden": false },
-      { "name": "README.md", "kind": "file", "hidden": false },
-      { "name": ".git", "kind": "directory", "hidden": true }
-    ]
-  },
-  "themes": ["system", "light", "dark", "oled"],
-  "selectedTheme": "system"
+    { "id": "t-composer", "projectId": "p-app", "title": "Draw the chat composer", "branch": "feat/composer", "createdAt": "2026-12-30T20:00:00.000Z", "updatedAt": "2026-12-30T23:40:00.000Z" },
+    { "id": "t-ssh", "projectId": "p-app", "title": "Fix reconnect after sleep on remote machines with a very long title that has to be cut off", "branch": "fix/reconnect", "createdAt": "2026-12-29T08:00:00.000Z", "updatedAt": "2026-12-30T18:00:00.000Z" },
+    { "id": "t-docs", "projectId": "p-site", "title": "Rewrite the install page", "createdAt": "2026-12-27T08:00:00.000Z", "updatedAt": "2026-12-28T10:00:00.000Z" },
+    { "id": "t-perf", "projectId": "p-app", "title": "Measure memory of a long thread", "createdAt": "2026-12-20T08:00:00.000Z", "updatedAt": "2026-12-21T10:00:00.000Z" }
+  ]
 }

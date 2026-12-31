@@ -8,11 +8,12 @@ pub(crate) mod commands;
 mod groups;
 mod list;
 pub(crate) mod menu;
-mod model;
+pub(crate) mod model;
 mod older;
 pub(crate) mod picker;
 mod rows;
-mod search;
+pub(crate) mod search;
+pub(crate) use actions::encode;
 mod snooze;
 mod strings;
 #[cfg(test)]
