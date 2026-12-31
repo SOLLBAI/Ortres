@@ -535,13 +535,14 @@ fn names_a_command_the_way_this_program_takes_it() {
     assert!(own.contains(&program), "{own}");
     // For PowerShell every argument is quoted, as `hostShellWord` of cli/invocation.ts does.
     let expected = if cfg!(windows) {
-        " --without-node pair \"--json\""
+        " pair \"--json\""
     } else {
-        " --without-node pair --json"
+        " pair --json"
     };
     assert!(own.ends_with(expected), "{own}");
     let start = host.command("service start", &[]);
-    assert!(start.ends_with(" --without-node service start"), "{start}");
+    assert!(start.ends_with(" service start"), "{start}");
+    assert!(!start.contains("--without-node"), "{start}");
     let alone = host.command("", &[]);
     assert!(alone.ends_with(" --without-node start"), "{alone}");
     assert!(host.command("elsewhere", &[]).ends_with(" elsewhere"));
@@ -562,7 +563,7 @@ fn takes_every_command_behind_its_option_or_as_t3() {
     assert!(commands.iter().any(|command| command.name == "start"));
     for command in commands {
         let bare = line(&[command.name, "--base-dir", "/home/other"]);
-        assert_eq!(taken(&bare, ORTRESD), None, "{}", command.name);
+        assert_eq!(taken(&bare, ORTRESD), Some(&bare[..]), "{}", command.name);
         assert_eq!(taken(&bare, T3), Some(&bare[..]), "{}", command.name);
         let mut behind = line(&["--without-node"]);
         behind.extend(bare.clone());
@@ -571,19 +572,27 @@ fn takes_every_command_behind_its_option_or_as_t3() {
 }
 
 #[test]
-fn leaves_every_other_line_to_whoever_had_it() {
+fn says_its_version_and_help_under_any_name() {
+    for word in ["--version", "-v", "--help", "-h"] {
+        let bare = line(&[word]);
+        for program in [ORTRESD, T3] {
+            assert_eq!(taken(&bare, program), Some(&bare[..]), "{word}");
+            let behind = line(&["--without-node", word]);
+            assert_eq!(taken(&behind, program), Some(&bare[..]), "{word}");
+        }
+    }
+}
+
+#[test]
+fn leaves_every_other_line_to_the_server() {
     for args in [
         &[][..],
-        &["up"],
-        &["connect"],
-        &["--help"],
         &["--attach"],
         &["--node", "node", "serve"],
         &["--log-level", "debug", "serve"],
         &["--without-node"],
         &["--without-node", "--port", "80"],
         &["--without-node", "--", "serve"],
-        &["--version"],
     ] {
         assert_eq!(taken(&line(args), ORTRESD), None, "{args:?}");
     }
@@ -594,12 +603,7 @@ fn as_t3_it_takes_all_but_the_options_of_the_server_itself() {
     for args in [&[][..], &["--port", "80"], &["./app"], &["nothing-here"]] {
         assert_eq!(taken(&line(args), T3), Some(&line(args)[..]), "{args:?}");
     }
-    for args in [
-        &["--without-node"][..],
-        &["--without-node", "--port", "80"],
-        &["--node", "node", "serve"],
-        &["--node-entry", "bin.mjs"],
-    ] {
+    for args in [&["--without-node"][..], &["--without-node", "--port", "80"]] {
         assert_eq!(taken(&line(args), T3), None, "{args:?}");
     }
 }

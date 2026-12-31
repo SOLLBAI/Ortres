@@ -1,8 +1,6 @@
 //! The reads of the orchestrator's background services: GitHub's here, the other hosts' at Node.
 
-use ortres_orchestration::pull_request_sync_reactor::{
-    PullRequestSummaries, SummaryOptions, SyncPullRequests,
-};
+use ortres_orchestration::pull_request_sync_reactor::SyncPullRequests;
 use ortres_orchestration::pull_request_watch_reactor::WatchPullRequests;
 use pretty_assertions::assert_eq;
 
@@ -121,59 +119,6 @@ async fn tells_a_watch_of_what_github_reports_to_the_app() {
         asked.retain(|asked| asked.contains("event-subscriptions") && !asked.contains("DELETE"));
         assert_eq!(asked, requests);
     }
-}
-
-#[tokio::test]
-async fn asks_node_for_a_pull_request_of_another_host() {
-    let reference = || {
-        let mut reference = reference();
-        reference["host"] = json!("gitlab.com");
-        reference
-    };
-    let (node, asked) = node_answering(|request| match request["payload"]["read"].as_str() {
-        Some("watchFingerprint") => json!({ "value": {
-            "status": "s", "remarks": "r", "coversDetail": true,
-        }}),
-        Some("stack") => json!({ "value": null }),
-        Some("batchesReads") => json!({ "value": true }),
-        Some("summary") => json!({ "error": {
-            "_tag": "PullRequestOperationError",
-            "message": "Pull request operation summary failed: Wait",
-            "cause": { "_tag": "PullRequestProviderError", "reason": "rate-limited" },
-        }}),
-        _ => Value::Null,
-    });
-    let server = server_with("https://gitlab.com/acme/web.git", Some(node)).await;
-    let reads = BackgroundPullRequests(Arc::clone(&server.live));
-    let found = within(reads.watch_fingerprint(reference())).await.unwrap();
-    let found = found.unwrap();
-    assert_eq!((found.status.as_str(), found.remarks.as_str()), ("s", "r"));
-    assert!(found.covers_detail);
-    let stack = within(SyncPullRequests::stack(&reads, reference())).await;
-    assert_eq!(stack, Ok(None));
-    assert!(within(reads.batches_reads(reference())).await);
-
-    lock(&asked).clear();
-    let options = SummaryOptions {
-        recover_transient_failure: false,
-        bypass_cache: true,
-    };
-    let failed = within(reads.summary(reference(), options)).await;
-    let failed = failed.unwrap_err();
-    assert_eq!(failed["cause"]["reason"], "rate-limited");
-    let payload = json!({
-        "read": "summary",
-        "reference": reference(),
-        "recoverTransientFailure": false,
-        "bypassCache": true,
-    });
-    assert_eq!(
-        *lock(&asked),
-        [json!(["orchestrationPullRequestRead", payload])]
-    );
-    let unread = within(reads.activity(reference())).await.unwrap_err();
-    assert_eq!(unread["_tag"], "PullRequestOperationError");
-    assert!(server.asked.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

@@ -126,6 +126,24 @@ impl Clock {
         format!("{}:{:02} {half}", (at.hour + 11) % 12 + 1, at.minute)
     }
 
+    /// `02:05 PM`, as the Agents page times a message.
+    pub fn clock_time(self, ms: i64) -> String {
+        let time = self.time(self.at(ms));
+        if time.find(':') == Some(1) {
+            format!("0{time}")
+        } else {
+            time
+        }
+    }
+
+    /// `Dec 30, 02:05 PM`, as the Agents page dates an earlier session.
+    pub fn short_date(self, ms: i64) -> String {
+        let at = self.at(ms);
+        let month = MONTHS.get(at.month - 1).copied().unwrap_or_default();
+        let month = month.get(..3).unwrap_or(month);
+        format!("{month} {}, {}", at.month_day, self.clock_time(ms))
+    }
+
     /// `formatDayAwareTimestamp`
     pub fn day_aware(self, ms: i64, now_ms: i64) -> String {
         let (at, now) = (self.at(ms), self.at(now_ms));

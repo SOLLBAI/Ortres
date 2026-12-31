@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! Port of `apps/server/src/provider/AntigravityInstallation.ts`. Lines 1–454 are here: the
 //! shared types and the managed-directory helpers. `invalid_record` resolves and validates,
 //! `existing` installs and `cancel` cancels, removes and starts the service up.
@@ -26,13 +24,11 @@ use ortres_shared::host_process;
 use ortres_shared::node_runtime::HostProcess;
 use serde::de::{DeserializeOwned, Error as _};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
 use tokio::sync::watch;
 
 use self::cleanup::Cleanups;
 pub use self::cleanup::ValidationAgents;
 use self::free_space::FreeBytes;
-use super::antigravity_auth::AntigravityAuthFailure;
 use super::codex_installation::{
     CodexInstallationServices, InstallTimeouts, ProviderInstallPhase, ProviderInstallState,
 };
@@ -169,11 +165,6 @@ pub fn wrap_failure(
     }
 }
 
-/// `isAcpProcessExitedError`.
-pub fn is_acp_process_exited_error(failure: &AntigravityAuthFailure) -> bool {
-    matches!(failure, AntigravityAuthFailure::AcpProcessExited { .. })
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AntigravitySource {
     Override,
@@ -218,7 +209,6 @@ impl Drop for AntigravityLease {
 
 /// `AntigravityInstallationService`.
 pub trait AntigravityInstallationService: Send + Sync {
-    fn managed_directory(&self) -> &Path;
     fn resolve<'a>(
         &'a self,
         binary_path: Option<&'a str>,
@@ -287,8 +277,6 @@ pub struct AntigravityInstallationHost {
     pub home_directory: String,
     /// The process Node is looked up from.
     pub process: HostProcess,
-    /// `AntigravityProfileServices::own_browser_helper`; an install then needs no Node either.
-    pub own_browser_helper: bool,
     pub files: Arc<dyn InstallationFiles>,
     pub free_bytes: FreeBytes,
     /// `AcpSessionRuntime.layer`, which the default `validate` starts the runtime with.
@@ -311,7 +299,6 @@ impl Default for AntigravityInstallationHost {
                 is_executable: true,
                 ..HostProcess::current()
             },
-            own_browser_helper: false,
             files: Arc::new(NodeFiles),
             free_bytes: free_space::free_bytes(),
             session_runtime: acp_session_runtime_layer(
@@ -339,28 +326,6 @@ pub struct AntigravityInstallationOptions {
     pub update_checks_enabled: Option<UpdateChecksEnabled>,
     pub validate: Option<ValidateAntigravity>,
     pub host: AntigravityInstallationHost,
-}
-
-/// The options `AntigravityInstallation.layer` builds: update checks follow the server
-/// settings, and stay off when those cannot be read.
-pub fn layer_options(
-    base_dir: PathBuf,
-    get_settings: Arc<dyn Fn() -> BoxFuture<'static, Result<Value, String>> + Send + Sync>,
-) -> AntigravityInstallationOptions {
-    AntigravityInstallationOptions {
-        base_dir,
-        update_checks_enabled: Some(Arc::new(move || {
-            let settings = get_settings();
-            Box::pin(async move {
-                settings
-                    .await
-                    .ok()
-                    .and_then(|value| value["enableProviderUpdateChecks"].as_bool())
-                    .unwrap_or(false)
-            })
-        })),
-        ..AntigravityInstallationOptions::default()
-    }
 }
 
 /// The services `makeAntigravityInstallation` takes from its context, the same set Codex's does.

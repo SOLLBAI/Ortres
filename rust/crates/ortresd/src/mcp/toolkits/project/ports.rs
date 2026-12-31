@@ -89,8 +89,6 @@ pub trait ProjectPorts: ThreadAccessReads {
         &'a self,
         input: &'a CheckWorktreeBaseInput,
     ) -> Answer<'a, Result<(), WorktreeBaseError>>;
-    /// Whether every document of the launch has its text, which only Node extracts.
-    fn has_texts(&self, launch: &Value) -> bool;
     /// `ThreadMessageIntake.launchThread`.
     fn launch_thread(
         &self,
@@ -267,10 +265,6 @@ impl ProjectPorts for LivePorts {
         input: &'a CheckWorktreeBaseInput,
     ) -> Answer<'a, Result<(), WorktreeBaseError>> {
         self.launches().check_worktree_base(input).boxed()
-    }
-
-    fn has_texts(&self, launch: &Value) -> bool {
-        self.threads.files.has_texts(launch)
     }
 
     fn launch_thread(

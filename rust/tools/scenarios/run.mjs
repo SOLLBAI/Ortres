@@ -25,7 +25,6 @@ import {
   createNormalizer,
   createPathMask,
   deepEqual,
-  NoTakeover,
   replayModels,
   SignInShut,
   sleep,
@@ -71,11 +70,11 @@ const JS_HELPER_FLOWS = new Set([
   "workflow-definitions",
   "workflow-flow",
 ]);
-const codexFlows = new Set([codexFlow, codexLimitFlow]);
 const flows = [
   ...smokeFlows,
   ...sharedFlows,
-  ...codexFlows,
+  codexFlow,
+  codexLimitFlow,
   claudeFlow,
   ...claudeDailyFlows,
   ...providerFlows,
@@ -124,14 +123,12 @@ const repoRoot = NodePath.resolve(scriptDir, "../../..");
 
 function parseArgs(argv) {
   const options = {
-    backend: "both",
+    backend: "without-node",
     ortresd: undefined,
     flows: undefined,
     part: undefined,
     verbose: false,
     keep: false,
-    rustOrchestrator: false,
-    rustAuth: false,
     memory: false,
     memoryLong: false,
     out: undefined,
@@ -160,10 +157,6 @@ function parseArgs(argv) {
       options.startupTimeoutMs = Number(argv[++index]);
     } else if (arg === "--verbose") {
       options.verbose = true;
-    } else if (arg === "--rust-orchestrator") {
-      options.rustOrchestrator = true;
-    } else if (arg === "--rust-auth") {
-      options.rustAuth = true;
     } else if (arg === "--node-entry") {
       options.nodeEntry = NodePath.resolve(argv[++index]);
     } else if (arg === "--memory") {
@@ -275,17 +268,11 @@ function describeMismatch(left, right, trail = "") {
   return [`${trail || "<root>"}: Node ${formatJson(left)} vs ortresd ${formatJson(right)}`];
 }
 
-/** ortresd with `ORTRES_RUST_ORCHESTRATOR`, beside the ortresd that leaves the threads to Node. */
-const THREADS_BACKEND = "ortresd-threads";
 const WITHOUT_NODE = "without-node";
 /** What each `--backend` runs, in this order. Without Node comes first, as what it says is new. */
 const BACKENDS = {
-  both: ["node", "ortresd"],
   "both-without-node": [WITHOUT_NODE, "node"],
   node: ["node"],
-  ortresd: ["ortresd"],
-  t3: ["t3"],
-  desktop: ["desktop"],
   [WITHOUT_NODE]: [WITHOUT_NODE],
 };
 /** Most flows would wait forever for an answer that never comes, and hide the ones after them. */
@@ -294,16 +281,12 @@ const VERSION_HOSTS = new Set(["releases.fx.sh:443", "api.meta.ai:443"]);
 const FLOW_LIMIT_MS = 8 * 60_000;
 const LONG_MEMORY_LIMIT_MS = 25 * 60_000;
 
-function runsOn(flow, backendName, { rustAuth, rustOrchestrator, backend }) {
+function runsOn(flow, backendName, { backend }) {
   const state = WITHOUT_NODE_STATES[flow.name]?.state;
   if (backendName === WITHOUT_NODE) return state !== "not applicable";
   // Node has nothing to be compared with there.
   if (backend === "both-without-node" && state !== undefined && state !== "runs") return false;
-  // ortresd serves mTLS only when it signs clients in, and the desktop app runs Node alone for it.
-  if (flow.mtls && backendName !== "node" && (!rustAuth || backendName === "desktop")) return false;
-  if (backendName === "node") return flow.ortresdOnly !== true;
-  if (flow.nodeKeepsThreads && rustOrchestrator) return false;
-  return backendName !== THREADS_BACKEND || flow.threads === true || codexFlows.has(flow);
+  return flow.ortresdOnly !== true;
 }
 
 /** Outside the repository, where a program of Node would count as its server. */
@@ -322,7 +305,7 @@ function buildJsHelper() {
 
 async function runBackend(backendName, options, flowList) {
   const ortresdPath = options.ortresd ?? defaultOrtresdPath();
-  if (backendName !== "node" && !NodeFS.existsSync(ortresdPath)) {
+  if (backendName === WITHOUT_NODE && !NodeFS.existsSync(ortresdPath)) {
     throw new Error(
       `ortresd binary not found at ${ortresdPath}. Build it with "cargo build --release -p ortresd" in rust/ or pass --ortresd <path>.`,
     );
@@ -341,14 +324,8 @@ async function runBackend(backendName, options, flowList) {
   const refused = new Set();
   const started = [];
   const start = async (extra = {}) => {
-    const asked = extra.backend ?? backendName;
-    if (withoutNode && ["t3", "desktop"].includes(asked)) {
-      throw new Error(`A server started as ${asked} is a Node server`);
-    }
-    const isOrtresd = asked === THREADS_BACKEND || asked === "ortresd";
     const made = await startBackend({
-      rustOrchestrator: options.rustOrchestrator || backendName === THREADS_BACKEND,
-      rustAuth: options.rustAuth,
+      backend: backendName,
       repoRoot,
       ortresdPath,
       nodeEntry: options.nodeEntry,
@@ -359,7 +336,6 @@ async function runBackend(backendName, options, flowList) {
       refused,
       jsHelper,
       ...extra,
-      backend: isOrtresd ? (withoutNode ? WITHOUT_NODE : "ortresd") : asked,
     });
     started.push(made);
     return made;
@@ -559,14 +535,12 @@ async function main() {
         "",
         "Options:",
         `  --backend ${Object.keys(BACKENDS).join("|")}`,
-        "                                Servers to run (default: both, node and ortresd)",
+        "                                Servers to run (default: without-node)",
         "  --ortresd <path>              Path to the ortresd binary",
         "  --node-entry <path>           Run a built Node server, not apps/server/src/bin.ts",
         "  --flows a,b                   Run only the named flows",
         "  --part 1/2                    Run only this part of the flows",
         "  --out <file>                  Write the normalized results as JSON",
-        "  --rust-orchestrator           Let ortresd run the threads of all flows, or fail",
-        "  --rust-auth                   Let ortresd sign clients in, or fail",
         "  --memory                      Print the memory of Ortres during the smoke flows",
         "  --memory-long                 Also after 5 minutes idle, and with 50 threads more",
         "  --states                      List what each flow does without Node, and run nothing",
@@ -587,9 +561,6 @@ async function main() {
     const names = Object.keys(BACKENDS).join(", ");
     throw new Error(`--backend must be one of ${names} (got ${options.backend})`);
   }
-  if (options.rustAuth && !BACKENDS[options.backend].some((name) => name !== "node")) {
-    throw new Error("--rust-auth needs a backend with ortresd: Node alone would prove nothing");
-  }
   // Every nth flow, as slow ones of a kind are listed together.
   const flowList = selectedFlows(options).filter(
     (_, index) => options.part === undefined || index % options.part.count === options.part.index,
@@ -607,21 +578,6 @@ async function main() {
     memory[backendName] = ran.memory;
     if (backendName === WITHOUT_NODE) withoutNode = ran;
   }
-  const threadFlowList = flowList.filter((flow) => runsOn(flow, THREADS_BACKEND, options));
-  if (backendNames.includes("ortresd") && !options.rustOrchestrator && threadFlowList.length > 0) {
-    console.log(`Running ${threadFlowList.length} scenario flow(s) against ${THREADS_BACKEND}...`);
-    try {
-      const ran = await runBackend(THREADS_BACKEND, options, threadFlowList);
-      results[THREADS_BACKEND] = ran.results;
-    } catch (error) {
-      if (!(error instanceof NoTakeover)) throw error;
-      const reason = error.reason ?? "this ortresd does not know ORTRES_RUST_ORCHESTRATOR";
-      console.log(
-        `[${THREADS_BACKEND}] SKIPPED, not tested: ortresd did not take over the threads (${reason}).`,
-      );
-    }
-  }
-
   const comparisons = [];
   // The flows without Node are judged by their lines, at the end.
   const isJudged = (backendName) => backendName === WITHOUT_NODE;

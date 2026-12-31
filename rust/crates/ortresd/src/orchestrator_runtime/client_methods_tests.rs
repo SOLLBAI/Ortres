@@ -5,7 +5,7 @@ use ortres_protocol::Session;
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::methods::{is_local, may_hand_back};
+use crate::methods::is_local;
 
 fn launch(text: &str) -> Value {
     json!({
@@ -60,13 +60,6 @@ fn node_answers_every_method_while_it_runs_the_threads() {
         assert!(!is_here(tag, &payload), "{tag}");
         let request = json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload });
         assert!(!is_local(&request, &session), "{tag}");
-    }
-}
-
-#[test]
-fn nothing_goes_back_to_node_once_it_began() {
-    for (tag, _) in payloads() {
-        assert!(!may_hand_back(tag), "{tag}");
     }
 }
 

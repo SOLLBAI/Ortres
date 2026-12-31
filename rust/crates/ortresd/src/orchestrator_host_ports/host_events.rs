@@ -5,9 +5,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use futures::StreamExt as _;
 use futures::stream::{self, BoxStream};
-use futures::{FutureExt as _, StreamExt as _};
-use ortres_protocol::{Failure, Router};
+use ortres_protocol::Failure;
 use ortres_provider::provider_core::server_random_uuid::random_uuid_v4;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -46,12 +46,6 @@ pub(crate) fn receive(mut payload: Value) -> Result<Value, Failure> {
         feeds.get(id).is_some_and(|feed| feed.send(value).is_ok())
     };
     Ok(json!(follows))
-}
-
-pub fn routes(router: Router) -> Router {
-    router.unary(HOST_EVENT, |payload, _| {
-        std::future::ready(receive(payload)).boxed()
-    })
 }
 
 struct Following {
@@ -103,6 +97,7 @@ pub fn follow(node: &Arc<NodeCalls>, feed: Value) -> BoxStream<'static, Value> {
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
+    use crate::node_calls::test_link::FakeLink as _;
     use ortres_protocol::message::Exit;
     use pretty_assertions::assert_eq;
 

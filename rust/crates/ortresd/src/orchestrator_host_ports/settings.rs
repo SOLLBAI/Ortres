@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! `ServerSettingsService` of the project and workspace services. Node owns the settings and their
 //! file: each read asks it, and so does each change (OrtresdOrchestrationHost.ts).
 
@@ -49,6 +47,7 @@ impl ServerSettingsService for NodeSettings {
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
+    use crate::node_calls::test_link::FakeLink as _;
     use futures::StreamExt as _;
     use ortres_protocol::message::Exit;
     use pretty_assertions::assert_eq;

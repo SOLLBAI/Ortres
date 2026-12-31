@@ -8,23 +8,22 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 use tokio::sync::Notify;
 
-use super::super::bridge::{Claim, FedDesktop, Sampler, desktop_health};
-use super::super::{ExternalProcess, NativeMonitorClient};
+use super::super::bridge::{Claim, Sampler};
+use super::super::{DesktopReceiver, ExternalProcess, NativeMonitorClient};
 use super::*;
-use crate::resource_monitor::desktop_host_channel::record_desktop_host_sample_health::DesktopHostPowerSnapshot;
+use crate::resource_monitor::desktop_host_channel::record_desktop_host_sample_health::{
+    DesktopHostPowerSnapshot, DesktopHostSnapshot,
+};
+use crate::resource_monitor::desktop_host_channel::{
+    DesktopHostChannelHealth, DesktopHostControlError,
+};
 use crate::resource_monitor::model::ResourceMonitorSnapshotEvent;
-use crate::resource_monitor::native_monitor_client::decode_monitor_event::ResourceMonitorProcessTableEntry;
 use crate::resource_monitor::native_monitor_client::{
     NativeMonitorClientError, NativeMonitorClientHealth, NativeMonitorSnapshot,
 };
 use crate::vcs_branch::ChunkStream;
 
 const SAMPLED_AT: i64 = 1_777_975_200_000;
-
-/// The Node server's pid in these tests. No process is ever signalled: every case refuses.
-fn node() -> u32 {
-    std::process::id() + 1_000
-}
 
 fn process(pid: u32, ppid: u32, name: &str) -> Value {
     json!({
@@ -37,7 +36,6 @@ fn process(pid: u32, ppid: u32, name: &str) -> Value {
 
 #[derive(Default)]
 struct Seen {
-    started: Mutex<Vec<(u32, String)>>,
     closed: AtomicUsize,
     close: Notify,
 }
@@ -134,18 +132,6 @@ impl NativeMonitorClient for Fake {
 }
 
 impl Sampler for Fake {
-    fn process_table(
-        &self,
-    ) -> BoxFuture<'_, Result<Vec<ResourceMonitorProcessTableEntry>, NativeMonitorClientError>>
-    {
-        let entry = ResourceMonitorProcessTableEntry {
-            pid: u64::from(self.root),
-            ppid: 1,
-            name: "node".to_owned(),
-        };
-        async move { Ok(vec![entry]) }.boxed()
-    }
-
     fn close(&self) -> BoxFuture<'_, ()> {
         async {
             self.seen.closed.fetch_add(1, Ordering::SeqCst);
@@ -155,176 +141,55 @@ impl Sampler for Fake {
     }
 }
 
-fn resources() -> (Resources, Arc<Seen>) {
-    let seen = Arc::new(Seen::default());
-    let started = Arc::clone(&seen);
-    let mut resources = Resources::new(Arc::new(move |root, path| {
-        lock(&started.started).push((root, path.to_owned()));
-        Arc::new(Fake {
-            root,
-            seen: Arc::clone(&started),
-        })
-    }));
+/// A server with no desktop app above it.
+struct NoDesktop;
+
+impl DesktopReceiver for NoDesktop {
+    fn subscribe_health(
+        &self,
+    ) -> (
+        DesktopHostChannelHealth,
+        BoxStream<'static, DesktopHostChannelHealth>,
+    ) {
+        (self.health(), stream::pending().boxed())
+    }
+
+    fn subscribe(
+        &self,
+    ) -> (
+        Option<DesktopHostSnapshot>,
+        BoxStream<'static, DesktopHostSnapshot>,
+    ) {
+        (None, stream::pending().boxed())
+    }
+
+    fn health(&self) -> DesktopHostChannelHealth {
+        DesktopHostChannelHealth {
+            status: "unavailable".to_owned(),
+            last_sample_at: Some(None),
+            last_error: Some(None),
+        }
+    }
+
+    fn set_diagnostics_demand(
+        &self,
+        _enabled: bool,
+    ) -> BoxFuture<'_, Result<(), DesktopHostControlError>> {
+        async { Ok(()) }.boxed()
+    }
+}
+
+fn resources() -> Resources {
+    let mut resources = Resources::new();
     // The samples are dated `SAMPLED_AT`; history keeps what falls in the window before now.
     resources.now = || SAMPLED_AT + 1_000;
-    (resources, seen)
-}
-
-fn run_payload(root: u32) -> Value {
-    json!({
-        "rootPid": root,
-        "binaryPath": "resource-monitor",
-        "desktopHealth": { "status": "unavailable", "lastSampleAt": null, "lastError": null },
-    })
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap()
-}
-
-use std::sync::Mutex;
-
-async fn running() -> (Resources, Arc<Seen>, ChunkStream) {
-    let (resources, seen) = resources();
-    let mut run = resources.run(run_payload(node()));
-    assert_eq!(run.next().await, Some(Ok(vec![json!({ "ready": true })])));
-    (resources, seen, run)
-}
-
-#[tokio::test]
-async fn one_monitor_lives_as_long_as_node_holds_run() {
-    let (resources, seen, run) = running().await;
-    assert_eq!(
-        *lock(&seen.started),
-        vec![(node(), "resource-monitor".to_owned())]
-    );
-
-    // A second root is refused, and dropping the refused call ends nothing.
-    let mut second = resources.run(run_payload(node() + 7));
-    assert!(second.next().await.unwrap().is_err());
-    drop(second);
-    assert_eq!(lock(&seen.started).len(), 1);
-    assert!(resources.running().is_some());
-
-    drop(run);
-    assert!(resources.running().is_none());
-    seen.close.notified().await;
-    assert_eq!(seen.closed.load(Ordering::SeqCst), 1);
-
-    // The next Node server starts its own.
-    let mut next = resources.run(run_payload(node() + 7));
-    assert!(next.next().await.unwrap().is_ok());
-    assert_eq!(lock(&seen.started).len(), 2);
-}
-
-#[tokio::test]
-async fn refuses_to_start_without_another_process_to_sample() {
-    let (resources, seen) = resources();
-    let mut payloads = vec![
-        json!({ "binaryPath": "resource-monitor" }),
-        run_payload(0),
-        // ortresd's own tree holds more than Node's.
-        run_payload(std::process::id()),
-    ];
-    payloads.push(json!({ "rootPid": node(), "binaryPath": "" }));
-    for payload in payloads {
-        let mut run = resources.run(payload.clone());
-        assert!(run.next().await.unwrap().is_err(), "{payload}");
-    }
-    assert!(lock(&seen.started).is_empty());
-    assert!(resources.running().is_none());
-}
-
-#[tokio::test]
-async fn without_a_monitor_node_is_refused_and_clients_go_to_node() {
-    let (resources, _seen) = resources();
-    for tag in ["internal.resources.latest", "internal.resources.refresh"] {
-        assert!(resources.answer(tag, Value::Null).await.is_err(), "{tag}");
-    }
-    assert!(resources.subscribe().next().await.unwrap().is_err());
-    let handed_back = answer(&resources, RETRY, json!({})).await;
-    assert_eq!(handed_back, Err(crate::methods::hand_back()));
-}
-
-#[tokio::test]
-async fn node_reads_what_it_fed() {
-    let (resources, _seen, _run) = running().await;
-    let entry = json!({
-        "component": "provider-event-log", "operation": "native.append",
-        "logicalWriteBytes": 10, "count": 2,
-    });
-    for _ in 0..2 {
-        resources
-            .answer(
-                "internal.resources.attribute",
-                json!({ "entries": [entry] }),
-            )
-            .await
-            .unwrap();
-    }
     resources
-        .answer(
-            "internal.resources.desktop",
-            json!({ "health": { "status": "healthy", "lastSampleAt": null, "lastError": null } }),
-        )
-        .await
-        .unwrap();
-
-    let refreshed = resources
-        .answer("internal.resources.refresh", Value::Null)
-        .await
-        .unwrap();
-    let snapshot = &refreshed["snapshot"];
-    assert_eq!(
-        snapshot["attribution"]["entries"],
-        json!([{
-            "component": "provider-event-log", "operation": "native.append",
-            "logicalReadBytes": 0, "logicalWriteBytes": 20, "count": 4, "durationMs": 0,
-        }])
-    );
-    assert_eq!(snapshot["health"]["desktop"]["status"], "healthy");
-    assert_eq!(snapshot["speedLimitPercent"], json!({ "_tag": "None" }));
-    let child = snapshot["processes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|entry| entry["identity"]["pid"] == node() + 1)
-        .unwrap();
-    assert_eq!(child["category"], "server-child");
-    assert_eq!(child.get("electronType"), None);
-
-    let history = resources
-        .answer(
-            "internal.resources.history",
-            json!({ "windowMs": 60_000, "bucketMs": 60_000 }),
-        )
-        .await
-        .unwrap();
-    // The snapshot and its three processes: as in Node, history keeps every process sampled.
-    assert_eq!(history["history"]["retainedSampleCount"], 4);
-    assert_eq!(history["legacyBackendBuckets"].as_array().unwrap().len(), 1);
-
-    let table = resources
-        .answer("internal.resources.processTable", Value::Null)
-        .await
-        .unwrap();
-    assert_eq!(
-        table,
-        json!({ "processes": [{ "pid": node(), "ppid": 1, "name": "node" }] })
-    );
 }
 
 #[tokio::test]
-async fn a_subscription_ends_with_the_monitor() {
-    let (resources, _seen, run) = running().await;
-    let mut changes = resources.subscribe();
-    let first = changes.next().await.unwrap().unwrap();
-    assert_eq!(first[0]["sampleIntervalMs"], 1_000);
-    drop(run);
-    // Whatever was buffered, then the end.
-    while let Some(item) = changes.next().await {
-        assert!(item.is_ok());
-    }
+async fn without_a_monitor_a_request_is_handed_back() {
+    let handed_back = answer(&resources(), RETRY, json!({})).await;
+    assert_eq!(handed_back, Err(crate::methods::hand_back()));
 }
 
 /// The client's stream until it names `pid`; the first snapshots can be from before a sample.
@@ -349,73 +214,41 @@ async fn next_with(stream: &mut ChunkStream, pid: u32) {
 
 #[tokio::test]
 async fn a_client_stream_outlives_the_monitor_it_began_with() {
-    let (resources, _seen, run) = running().await;
+    let (resources, seen, claim) = running_alone().await;
     let mut client = resources.client_stream();
-    next_with(&mut client, node()).await;
-    drop(run);
-    let waiting = async {
-        next_with(&mut client, node() + 7).await;
-    };
+    next_with(&mut client, std::process::id()).await;
+    drop(claim);
+    let next = std::process::id() + 7;
+    let waiting = next_with(&mut client, next);
     let restart = async {
-        let mut next = resources.run(run_payload(node() + 7));
-        assert!(next.next().await.unwrap().is_ok());
-        next
+        let claim = resources.claim().unwrap();
+        let sampler = Arc::new(Fake { root: next, seen });
+        resources.open(next, sampler, Arc::new(NoDesktop)).await;
+        claim
     };
-    let ((), _next) = tokio::join!(waiting, restart);
+    let ((), _claim) = tokio::join!(waiting, restart);
 }
 
 #[tokio::test]
 async fn hands_a_client_stream_to_node_without_a_monitor() {
-    let (resources, _seen) = resources();
+    let resources = resources();
     let mut client = resources.client_stream();
     assert_eq!(client.next().await, Some(Err(crate::methods::hand_back())));
     assert_eq!(client.next().await, None);
 }
 
-#[tokio::test]
-async fn tells_node_while_somebody_streams() {
-    let (resources, _seen, mut run) = running().await;
-    let mut client = resources.client_stream();
-    next_with(&mut client, node()).await;
-    let demand = |wanted: bool| Some(Ok(vec![json!({ "diagnosticsDemand": wanted })]));
-    assert_eq!(run.next().await, demand(true));
-    // A second reader changes nothing for the desktop.
-    let mut other = resources.subscribe();
-    assert!(other.next().await.unwrap().is_ok());
-    drop(client);
-    drop(other);
-    assert_eq!(run.next().await, demand(false));
-}
-
-#[tokio::test]
-async fn answers_the_five_methods_from_the_tree_of_node() {
-    let (resources, _seen, _run) = running().await;
-    let diagnostics = answer(&resources, PROCESS_DIAGNOSTICS, json!({}))
-        .await
-        .unwrap();
-    assert_eq!(diagnostics["serverPid"], node());
-    let window = json!({ "windowMs": 60_000, "bucketMs": 1_000 });
-    let history = answer(&resources, PROCESS_HISTORY, window.clone())
-        .await
-        .unwrap();
-    // The snapshot and its three processes: as in Node, history keeps every process sampled.
-    assert_eq!(history["retainedSampleCount"], 4);
-    let monitor_history = answer(&resources, MONITOR_HISTORY, window).await.unwrap();
-    assert_eq!(monitor_history.get("legacyBackendBuckets"), None);
-    let retry = answer(&resources, RETRY, json!({})).await.unwrap();
-    assert_eq!(retry["accepted"], true);
-}
-
 /// Without Node: the tree of this process, which `Fake` gives one child that is not there.
 async fn running_alone() -> (Resources, Arc<Seen>, Claim) {
-    let (resources, seen) = resources();
+    let resources = resources();
+    let seen = Arc::new(Seen::default());
     let sampler = Arc::new(Fake {
         root: std::process::id(),
         seen: Arc::clone(&seen),
     });
-    let health = json!({ "status": "unavailable" });
-    let desktop = Arc::new(FedDesktop::new(desktop_health(&health)));
-    let claim = resources.run_alone(sampler, desktop).await.unwrap();
+    let claim = resources
+        .run_alone(sampler, Arc::new(NoDesktop))
+        .await
+        .unwrap();
     (resources, seen, claim)
 }
 
@@ -442,8 +275,7 @@ async fn answers_from_its_own_tree_without_node() {
     assert_eq!(retry["accepted"], true);
 
     // There is one monitor, whoever asks for another.
-    let mut second = resources.run(run_payload(node()));
-    assert!(second.next().await.unwrap().is_err());
+    assert!(resources.claim().is_err());
     drop(claim);
     assert!(resources.running().is_none());
     seen.close.notified().await;
@@ -475,36 +307,6 @@ async fn signals_nothing_outside_its_own_tree_without_node() {
         assert_eq!(result["signaled"], false, "{pid}");
         let message = json!({ "_tag": "Some", "value": message });
         assert_eq!(result["message"], message);
-    }
-}
-
-#[tokio::test]
-async fn signals_nothing_outside_the_tree_of_node() {
-    let (resources, _seen, _run) = running().await;
-    for (pid, message) in [
-        (
-            node(),
-            "Refusing to signal the Ortres server process.".to_owned(),
-        ),
-        (
-            std::process::id(),
-            "Refusing to signal the Ortres server process.".to_owned(),
-        ),
-        (
-            node() + 2,
-            format!(
-                "Process {} is not a signalable T3 backend descendant.",
-                node() + 2
-            ),
-        ),
-    ] {
-        let input = json!({ "pid": pid, "startTimeMs": 2_000, "signal": "SIGKILL" });
-        let result = answer(&resources, SIGNAL, input).await.unwrap();
-        assert_eq!(result["signaled"], false, "{pid}");
-        assert_eq!(
-            result["message"],
-            json!({ "_tag": "Some", "value": message })
-        );
     }
 }
 
@@ -646,13 +448,6 @@ mod node_golden {
     }
 
     impl Sampler for Recorded {
-        fn process_table(
-            &self,
-        ) -> BoxFuture<'_, Result<Vec<ResourceMonitorProcessTableEntry>, NativeMonitorClientError>>
-        {
-            async { Ok(Vec::new()) }.boxed()
-        }
-
         fn close(&self) -> BoxFuture<'_, ()> {
             async {}.boxed()
         }
@@ -673,15 +468,13 @@ mod node_golden {
             .join("../../fixtures/golden/resource-monitor/node.json");
         let golden: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let sample = golden["sample"].clone();
-        let mut resources = Resources::new(Arc::new(move |_, _| {
-            Arc::new(Recorded {
-                sample: sample.clone(),
-            })
-        }));
-        // As Node's test sets its clock.
-        resources.now = || SAMPLED_AT + 1_000;
-        let mut run = resources.run(run_payload(SERVER_PID));
-        assert!(run.next().await.unwrap().is_ok());
+        // With the clock Node's test set.
+        let resources = resources();
+        let _claim = resources.claim().unwrap();
+        let sampler = Arc::new(Recorded { sample });
+        resources
+            .open(SERVER_PID, sampler, Arc::new(NoDesktop))
+            .await;
 
         let window = json!({ "windowMs": 60_000, "bucketMs": 60_000 });
         let signal = |pid: u32, start_time_ms: u64| json!({ "pid": pid, "startTimeMs": start_time_ms, "signal": "SIGINT" });

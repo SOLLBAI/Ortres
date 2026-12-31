@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 #![allow(clippy::result_large_err)]
 
 //! Port of `apps/server/src/project/ProjectService.ts`: the one place that creates, changes and
@@ -900,14 +899,6 @@ impl ProjectService {
             enrichment.peek(&row.workspace_root)
         };
         to_project(row, enrichment)
-    }
-
-    /// The sync that a read starts, for the reads of Node's own service.
-    pub async fn sync_folders(&self, project_id: &str) -> Outcome<()> {
-        match self.inner.read_row(project_id, false).await? {
-            Some(row) => self.inner.sync_folders(row).await,
-            None => Ok(()),
-        }
     }
 
     fn fork_folder_sync(&self, row: ProjectRow) {

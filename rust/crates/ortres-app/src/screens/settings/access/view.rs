@@ -644,14 +644,17 @@ impl Render for AccessScreen {
                 || holds_scope(ACCESS_READ, cx)
                 || holds_scope(ACCESS_WRITE, cx);
             page = page.child(self.this_machine(cx));
-            page = if can_access {
-                page.child(self.clients(cx)).children(self.devices(cx))
+            if can_access {
+                page = page.child(self.clients(cx));
+                if let Some(devices) = self.devices(cx) {
+                    page = page.child(devices);
+                }
             } else {
-                page.child(
+                page = page.child(
                     SettingsSection::new("access-denied", copy::AUTHORIZED_CLIENTS)
                         .child(SettingsRow::new("access-denied-row", copy::NO_PERMISSION)),
-                )
-            };
+                );
+            }
         }
         let mut root = div().relative().size_full().child(
             div()

@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! Port of `apps/server/src/provider/AntigravityInstallation.ts` lines 918–1369: `install`,
 //! which downloads, verifies, publishes and repairs a release, `refreshRelease` and `start`.
 
@@ -13,9 +11,6 @@ use std::time::Duration;
 use futures::StreamExt as _;
 use ortres_shared::cli_release::cli_archive_tar_command;
 use ortres_shared::js_text::js_trim;
-use ortres_shared::node_runtime::{
-    HostProcess, NodeRuntimeFeature, node_runtime_unavailable_message, resolve_node_executable,
-};
 use ortres_shared::semver::compare_semver_versions;
 use serde_json::Value;
 use sha2::{Digest as _, Sha512};
@@ -149,23 +144,6 @@ impl AntigravityInstallation {
         });
     }
 
-    fn require_node(&self) -> Result<(), AntigravityInstallationError> {
-        let process = HostProcess {
-            platform: self.services.platform.clone(),
-            ..self.options.host.process.clone()
-        };
-        let feature = NodeRuntimeFeature::Antigravity;
-        resolve_node_executable(feature, Some(&self.services.environment), &process)
-            .map(drop)
-            .map_err(|cause| {
-                installation_error(
-                    "verify",
-                    node_runtime_unavailable_message(feature),
-                    Some(cause.to_string()),
-                )
-            })
-    }
-
     /// `install`.
     async fn install(
         self: &Arc<Self>,
@@ -183,9 +161,6 @@ impl AntigravityInstallation {
     ) -> anyhow::Result<()> {
         self.ensure_eligible(&asset.version)?;
         let release_id = release_id_of(asset);
-        if !self.options.host.own_browser_helper {
-            self.require_node()?;
-        }
         self.ensure_real_managed_root("install")?;
         std::fs::create_dir_all(&self.versions_directory)?;
         self.ensure_real_managed_root("install")?;

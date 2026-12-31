@@ -93,7 +93,6 @@ pub async fn resolve_pull_request(
     vcs: &VcsDriverRegistry,
     providers: &SourceControlProviderRegistry,
     input: ResolvePullRequestInput,
-    answers_here: bool,
 ) -> Result<Value, Failure> {
     let ResolvePullRequestInput { cwd, reference } = input;
     unresolved_repository(vcs, &cwd)
@@ -110,13 +109,6 @@ pub async fn resolve_pull_request(
         })?;
     let found = interactively(async {
         let handle = (providers.resolve_handle(&cwd, None).await).map_err(provider_failure)?;
-        // A server no provider claims is remembered until a rescan finds a new sign-in. Node
-        // answers the rescan, so only what Node remembers is up to date.
-        if !answers_here
-            && (handle.context.as_ref()).is_some_and(|context| context.provider.kind == "unknown")
-        {
-            return Err(hand_back_because(HandBack::Unsupported));
-        }
         let reference = normalize_pull_request_reference(&reference).to_owned();
         let input = GetChangeRequestInput {
             cwd: cwd.clone(),

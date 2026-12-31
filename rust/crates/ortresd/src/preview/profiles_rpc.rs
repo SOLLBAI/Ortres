@@ -2,9 +2,8 @@
 //! Node's `ServerBrowser` reads them here (apps/server/src/ortresd/OrtresdPreviews.ts). Beside Node
 //! the browser runs there, so it is Node that closes a cleared profile and deletes its data.
 
-use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use futures::FutureExt as _;
@@ -18,10 +17,6 @@ use crate::node_calls::NodeCalls;
 const REPORT: &str = "preview.reportProfiles";
 const CLEAR: &str = "preview.clearProfile";
 const SCOPE: &str = "preview:operate";
-
-const NODE_REPORT: &str = "internal.preview.reportProfiles";
-const NODE_WITHDRAW: &str = "internal.preview.withdrawProfiles";
-const NODE_PROFILES: &str = "internal.preview.profiles";
 
 /// What Node is asked to run for `preview.clearProfile`.
 const CLEAR_IN_NODE: &str = "previewClearProfile";
@@ -132,65 +127,6 @@ fn client_routes_with(
 /// The methods of one client connection, for a session with `scopes`.
 pub fn client_routes(router: Router, scopes: &Arc<Vec<String>>, node: Arc<NodeCalls>) -> Router {
     client_routes_with(router, scopes, node, store)
-}
-
-/// The reporters of Node's own clients, by the id Node gave each.
-type NodeReporters = Arc<Mutex<HashMap<u64, ProfileReporter>>>;
-
-fn client_id(payload: &Value) -> Result<u64, Failure> {
-    let client = payload.get("client").and_then(Value::as_u64);
-    client.ok_or_else(|| Failure::Die(json!("Expected a client id")))
-}
-
-fn catalog(store: &ProfileStore) -> Value {
-    json!({
-        "reported": store.reported().map(|reported| json!({
-            "profiles": reported.profiles,
-            "defaultProfileId": reported.default_profile_id,
-        })),
-        "recordingFrameRate": store.recording_frame_rate(),
-    })
-}
-
-fn node_routes_with(
-    router: Router,
-    store: impl Fn() -> Result<Arc<ProfileStore>, Failure> + Clone + Send + Sync + 'static,
-) -> Router {
-    // One per socket of Node's, so that its clients go with it.
-    let reporters = NodeReporters::default();
-    let withdrawn = Arc::clone(&reporters);
-    let (reporting, reading) = (store.clone(), store);
-    router
-        .unary(NODE_REPORT, move |payload, _| {
-            let saved = reporting().and_then(|store| {
-                let client = client_id(&payload)?;
-                let mut reporters = reporters.lock().unwrap_or_else(PoisonError::into_inner);
-                let reporter = reporters.entry(client).or_insert_with(|| store.reporter());
-                Ok(report(reporter, &payload))
-            });
-            async move {
-                saved?.await;
-                Ok(Value::Null)
-            }
-            .boxed()
-        })
-        .unary(NODE_WITHDRAW, move |payload, _| {
-            let done = client_id(&payload).map(|client| {
-                let mut reporters = withdrawn.lock().unwrap_or_else(PoisonError::into_inner);
-                reporters.remove(&client);
-                Value::Null
-            });
-            async move { done }.boxed()
-        })
-        .unary(NODE_PROFILES, move |_, _| {
-            let catalog = reading().map(|store| catalog(&store));
-            async move { catalog }.boxed()
-        })
-}
-
-/// The internal methods of Node's `ServerBrowser`.
-pub fn node_routes(router: Router) -> Router {
-    node_routes_with(router, store)
 }
 
 #[cfg(test)]

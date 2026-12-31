@@ -98,6 +98,7 @@ impl ProjectCloneHooks for NodeProjectCloneHooks {
 /// A Node server that answers `nodeRequests` from a closure and keeps what it was asked.
 #[cfg(test)]
 pub(crate) mod test_node {
+    use crate::node_calls::test_link::FakeLink as _;
     use std::sync::{Arc, Mutex, PoisonError};
 
     use futures::StreamExt as _;

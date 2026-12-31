@@ -7,10 +7,9 @@ use ortres_protocol::Failure;
 use serde_json::{Value, json};
 
 use super::effect_cache::lock;
-use super::filter_options_limit::ProjectFilter;
 use super::live::{NODE_TIMEOUT, PullRequestLive};
 use super::pull_request_merge_event::{DETAIL_CACHE_CAPACITY, PullRequestService};
-use super::verdict_labels::{SupportedProject, text};
+use super::verdict_labels::SupportedProject;
 use crate::methods::hand_back;
 use crate::node_calls::NodeCalls;
 
@@ -62,34 +61,6 @@ impl Listed {
 }
 
 impl PullRequestLive {
-    /// Hands back, before any host is asked, what a project on a host only Node serves is part of.
-    async fn only_read_here(&self, method: &str, input: &Value) -> Result<(), Failure> {
-        // Without a Node, the service names the hosts that nobody reads.
-        if self.node.answers_here() {
-            return Ok(());
-        }
-        let filter = if method == ROUTING_IDENTITY {
-            ProjectFilter::host(&text(input, "host").to_lowercase())
-        } else {
-            ProjectFilter::of(input)
-        };
-        let workspace = self
-            .rpc
-            .pull_requests
-            .list_workspace_projects(filter)
-            .await
-            .map_err(|_| hand_back())?;
-        // Node has no provider for an unknown host either, so it says the same of one.
-        let node_serves = workspace
-            .unimplemented
-            .iter()
-            .any(|(_, kind, _)| kind != "unknown");
-        if node_serves {
-            return Err(hand_back());
-        }
-        Ok(())
-    }
-
     /// The pull requests `listStats` names. Node decides about one that has no project here.
     async fn listed_references(&self, input: &Value) -> Result<Vec<Value>, Failure> {
         let mut references = Vec::new();
@@ -111,7 +82,6 @@ impl PullRequestLive {
             let references = if method == LIST_STATS {
                 self.listed_references(input).await?
             } else {
-                self.only_read_here(method, input).await?;
                 Vec::new()
             };
             let now = self.catch_up_listings(&references).await?;

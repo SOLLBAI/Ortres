@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! Port of `apps/server/src/auth/MtlsServer.ts`: local TLS 1.3 mutual-TLS (mTLS) HTTPS server and
 //! client helpers.
 //!
@@ -42,8 +40,8 @@ use crate::auth_mtls_pki::issue_mtls_client_certificate::{
 };
 use crate::auth_mtls_pki::sign_x509_certificate::generate_ec_key_pair;
 use crate::auth_mtls_pki::x509_certificate::{PrivateKey, X509Certificate, tls_provider};
+use crate::listen::Listen;
 use crate::proxy::Peer;
-use crate::sidecar::Listen;
 
 /// Node's `handshakeTimeout`: a client that never finishes is dropped after this long.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(120);

@@ -4,8 +4,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use axum::body::Bytes;
-use tokio::sync::{OnceCell, oneshot};
+use tokio::sync::oneshot;
 
 /// Node forgets no session. A client may leave one behind without a word, so the one unused for the
 /// longest goes; its client is told so and opens another.
@@ -21,11 +20,6 @@ pub enum Stopped {
 
 pub struct Session {
     pub id: String,
-    /// The request that opened it.
-    pub initialize: Bytes,
-    /// The session in Node that takes what this one hands over, once there was something. The
-    /// client never learns of it, and it ends with this one.
-    pub in_node: OnceCell<String>,
 }
 
 struct Running {
@@ -88,11 +82,9 @@ impl Sessions {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn open(&self, initialize: Bytes) -> Arc<Session> {
+    pub fn open(&self) -> Arc<Session> {
         let session = Arc::new(Session {
             id: uuid::Uuid::new_v4().to_string(),
-            initialize,
-            in_node: OnceCell::new(),
         });
         let mut table = self.table();
         if table.open.len() >= MAX_SESSIONS {
@@ -175,12 +167,12 @@ mod tests {
     fn forgets_the_session_unused_for_the_longest() {
         let sessions = Sessions::default();
         let opened: Vec<_> = (0..MAX_SESSIONS)
-            .map(|_| sessions.open(Bytes::new()).id.clone())
+            .map(|_| sessions.open().id.clone())
             .collect();
         let running = sessions.start(&opened[0], "1").unwrap();
         assert!(sessions.find(&opened[1]).is_some());
 
-        let newest = sessions.open(Bytes::new());
+        let newest = sessions.open();
         assert!(sessions.find(&opened[2]).is_none());
         for kept in [&opened[0], &opened[1], &opened[3], &newest.id] {
             assert!(sessions.find(kept).is_some());

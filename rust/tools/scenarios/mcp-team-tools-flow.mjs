@@ -4,23 +4,11 @@ import * as NodePath from "node:path";
 import { startFakeLinear } from "./fake-linear.mjs";
 import { createProject, launchThread, makeIds, waitForRun } from "./flows.mjs";
 import { createPathMask, makeGitRepository, sleep, unwrapExit } from "./harness.mjs";
-import {
-  call,
-  door,
-  holderProvider,
-  mintClient,
-  namesIn,
-  noteNodeCalls,
-  request,
-} from "./mcp-endpoint-flow.mjs";
-import { wordedHere } from "./mcp-protocol-flow.mjs";
+import { call, door, holderProvider, mintClient, namesIn, request } from "./mcp-endpoint-flow.mjs";
 
 /** Each thread has an agent of its own, so that each says how to reach `/mcp` as itself. */
 const AGENTS = ["manager", "member", "solo", "inbox"];
 const modelOf = (agent) => ({ instanceId: `scenario-${agent}`, model: "default" });
-
-/** Marks a call that ortresd leaves to Node: the tool is hidden, or Node words the answer. */
-const NODE = { node: true };
 
 const teamDocument = (projectId, threads) => {
   const member = (id, name, threadId) => ({
@@ -133,7 +121,6 @@ const steady = (text) =>
  */
 export const mcpTeamToolsFlow = {
   name: "mcp-team-tools",
-  threads: true,
   async run({ startPeer, repoRoot }, record) {
     const ids = makeIds();
     let step = 200;
@@ -142,10 +129,6 @@ export const mcpTeamToolsFlow = {
     const linear = await startFakeLinear();
     const files = {};
     let server;
-    let noted;
-    /** The calls that did not go where they should, and how many reached Node. */
-    const misplaced = [];
-    let reachedNode = 0;
     try {
       server = await startPeer({
         prepare(folder) {
@@ -157,13 +140,8 @@ export const mcpTeamToolsFlow = {
           }
           // Its turns end at once: it only receives.
           NodeFS.writeFileSync(files.inbox.release, "");
-          noted = NodePath.join(folder, "mcp-calls.txt");
-          NodeFS.writeFileSync(noted, "");
           return {
-            env: {
-              ORTRES_LINEAR_API_URL: linear.url,
-              ...noteNodeCalls(noted),
-            },
+            env: { ORTRES_LINEAR_API_URL: linear.url },
             settings: {
               projectSettingsFolded: true,
               defaultModelSelection: modelOf("manager"),
@@ -178,12 +156,6 @@ export const mcpTeamToolsFlow = {
         },
       });
       const { client } = server;
-      // Whether ortresd runs the threads, and with them the tools.
-      const takenOver =
-        !["node", "without-node"].includes(server.backend) &&
-        NodeFS.existsSync(
-          NodePath.join(server.home, "userdata", "orchestration-backups", "current.json"),
-        );
       const rpc = async (method, payload) =>
         unwrapExit(await client.request(method, payload), method);
       const workspace = makeGitRepository(NodePath.join(server.tmp, "workspace-team"));
@@ -238,16 +210,11 @@ export const mcpTeamToolsFlow = {
         return {
           session,
           /** The tool's result, unmasked, for what a later call takes over from it. */
-          async tool(step, name, args, { node = false } = {}) {
+          async tool(step, name, args) {
             const { raw, ...answer } = await answerOf(name, args);
             // Node lists what each kind of upload lacks, and ortresd only the kind that was asked for.
             const isWordedApart = step === "attach.prepare.badType";
             record(step, isWordedApart ? answer.body.error.code : answer);
-            const reached = NodeFS.readFileSync(noted, "utf8").includes(`${session.id} ${id} `);
-            if (reached) reachedNode += 1;
-            if (takenOver && reached !== (node && !wordedHere(raw))) {
-              misplaced.push(`${step}: answered by ${reached ? "Node" : "ortresd"}`);
-            }
             const message = raw.startsWith("{") ? raw : /^data: (\{.*)$/mu.exec(raw)?.[1];
             return message === undefined
               ? undefined
@@ -276,8 +243,8 @@ export const mcpTeamToolsFlow = {
       await manager.tool("team.context", "t3_team_context", {});
       await manager.tool("team.context.otherTeam", "t3_team_context", { teamId: "team-9" });
       await manager.tool("team.context.noWorkspace", "t3_team_context", { projectId: "none" });
-      await manager.tool("team.context.undeclared", "t3_team_context", { extra: true }, NODE);
-      await manager.tool("team.context.toNode", "t3_team_context", { teamId: " team-1 " }, NODE);
+      await manager.tool("team.context.undeclared", "t3_team_context", { extra: true });
+      await manager.tool("team.context.toNode", "t3_team_context", { teamId: " team-1 " });
       await manager.tool("team.design", "t3_team_workflow_design", { mermaid: MERMAID });
       await manager.tool("team.design.unknownMember", "t3_team_workflow_design", {
         mermaid: 'flowchart LR\n  m["Manager"] --> g["Ghost"]',
@@ -318,12 +285,7 @@ export const mcpTeamToolsFlow = {
 
       await member.tool("team.status", "team_task_status", { status: "blocked", note: "Waiting" });
       await manager.tool("team.status.noTask", "team_task_status", { status: "done" });
-      await member.tool(
-        "team.status.undeclared",
-        "team_task_status",
-        { status: "done", x: 1 },
-        NODE,
-      );
+      await member.tool("team.status.undeclared", "team_task_status", { status: "done", x: 1 });
 
       await manager.tool("team.send", "team_send", { message: "Hello @Worker" });
       await manager.tool("team.send.card", "team_send", {
@@ -331,9 +293,8 @@ export const mcpTeamToolsFlow = {
         tasks: [{ card: 1, to: "Other" }],
       });
       await manager.tool("team.send.busy", "team_send", { message: "@Worker: also this" });
-      // Node may have promised a card that ortresd does not know, so an unknown one is Node's.
       const missingCard = { message: "Please", tasks: [{ card: 99, to: "Other" }] };
-      await manager.tool("team.send.missingCard", "team_send", missingCard, NODE);
+      await manager.tool("team.send.missingCard", "team_send", missingCard);
       await manager.tool("team.send.unknownReply", "team_send", {
         message: "Yes",
         reply: "m000000",
@@ -343,7 +304,7 @@ export const mcpTeamToolsFlow = {
       await manager.tool("team.send.issueUnread", "team_send", {
         message: "@Other: do #1: 'Something else entirely'",
       });
-      await manager.tool("team.send.undeclared", "team_send", { message: "Hi", extra: 1 }, NODE);
+      await manager.tool("team.send.undeclared", "team_send", { message: "Hi", extra: 1 });
 
       await manager.tool("team.return", "team_task_return", { cards: [2], reason: "Wrong one" });
       await manager.tool("team.return.waiting", "team_task_return", { cards: [1], reason: "No" });
@@ -357,22 +318,12 @@ export const mcpTeamToolsFlow = {
       await member.tool("team.cancel.member", "team_cancel", { members: ["Other"], reason: "No" });
 
       // Hidden while the queue hands nothing out by itself.
-      await manager.tool(
-        "team.queueAdd",
-        "team_queue_add",
-        {
-          tasks: [{ key: "more", task: "More work" }],
-        },
-        NODE,
-      );
-      await manager.tool(
-        "team.queueSend",
-        "team_queue_send",
-        {
-          tasks: [{ key: "docs", to: "Other" }],
-        },
-        NODE,
-      );
+      await manager.tool("team.queueAdd", "team_queue_add", {
+        tasks: [{ key: "more", task: "More work" }],
+      });
+      await manager.tool("team.queueSend", "team_queue_send", {
+        tasks: [{ key: "docs", to: "Other" }],
+      });
       await manager.tool("team.queueEdit", "team_queue_edit", { key: "docs", urgent: true });
       await member.tool("team.queueEdit.member", "team_queue_edit", { key: "docs" });
       await manager.tool("team.queueMove", "team_queue_move", { cards: [1], position: 1 });
@@ -384,7 +335,7 @@ export const mcpTeamToolsFlow = {
       });
       await manager.tool("team.queueRemove", "team_queue_remove", { keys: ["docs"] });
       const unknownKey = { keys: ["card #2", "nothing"] };
-      await manager.tool("team.queueRemove.refused", "team_queue_remove", unknownKey, NODE);
+      await manager.tool("team.queueRemove.refused", "team_queue_remove", unknownKey);
 
       await member.tool("team.ruleAdd", "team_rule_add", { rule: "Review every change" });
       await member.tool("team.ruleAdd.duplicate", "team_rule_add", { rule: "write tests first" });
@@ -411,24 +362,14 @@ export const mcpTeamToolsFlow = {
         ...task("task-c"),
         parentTaskId: "nothing",
       });
-      await manager.tool(
-        "task.create.trimmed",
-        "t3_task_create",
-        {
-          ...task("task-d"),
-          title: "  Spaced  ",
-        },
-        NODE,
-      );
-      await manager.tool(
-        "task.create.undeclared",
-        "t3_task_create",
-        {
-          ...task("task-e"),
-          colour: "red",
-        },
-        NODE,
-      );
+      await manager.tool("task.create.trimmed", "t3_task_create", {
+        ...task("task-d"),
+        title: "  Spaced  ",
+      });
+      await manager.tool("task.create.undeclared", "t3_task_create", {
+        ...task("task-e"),
+        colour: "red",
+      });
       await manager.tool("task.list", "t3_task_list", { projectId });
       await manager.tool("task.list.light", "t3_task_list", {
         projectId,
@@ -436,13 +377,8 @@ export const mcpTeamToolsFlow = {
         updatesPerTask: 0,
         limit: 2,
       });
-      await manager.tool("task.list.badLimit", "t3_task_list", { projectId, limit: -1 }, NODE);
-      await manager.tool(
-        "task.list.undeclared",
-        "t3_task_list",
-        { projectId, colour: "red" },
-        NODE,
-      );
+      await manager.tool("task.list.badLimit", "t3_task_list", { projectId, limit: -1 });
+      await manager.tool("task.list.undeclared", "t3_task_list", { projectId, colour: "red" });
       await manager.tool("task.get", "t3_task_get", { id: "task-a" });
       await manager.tool("task.get.unknown", "t3_task_get", { id: "nothing" });
       await manager.tool("task.claim", "t3_task_claim", { id: "task-a", teamId: "team-1" });
@@ -478,11 +414,11 @@ export const mcpTeamToolsFlow = {
       await manager.tool("issue.list", "list_issues", {});
       await manager.tool("issue.list.query", "list_issues", { query: "guide", state: "all" });
       await manager.tool("issue.list.noProject", "list_issues", { projectId: "nothing" });
-      await manager.tool("issue.list.undeclared", "list_issues", { colour: "red" }, NODE);
+      await manager.tool("issue.list.undeclared", "list_issues", { colour: "red" });
       await manager.tool("issue.read", "read_issue", { key: "ENG-1" });
       await manager.tool("issue.read.missing", "read_issue", { key: "ENG-99" });
       await manager.tool("issue.read.incomplete", "read_issue", {});
-      await manager.tool("issue.read.trimmed", "read_issue", { key: " ENG-1 " }, NODE);
+      await manager.tool("issue.read.trimmed", "read_issue", { key: " ENG-1 " });
       await manager.tool("issue.create", "create_issue", {
         title: "Add a footer",
         body: "At the bottom.",
@@ -518,8 +454,8 @@ export const mcpTeamToolsFlow = {
 
       // Message.
       await manager.tool("message.send", "send_to_user", { message: "Done with **the API**." });
-      await manager.tool("message.empty", "send_to_user", { message: "" }, NODE);
-      await manager.tool("message.undeclared", "send_to_user", { message: "Hi", extra: 1 }, NODE);
+      await manager.tool("message.empty", "send_to_user", { message: "" });
+      await manager.tool("message.undeclared", "send_to_user", { message: "Hi", extra: 1 });
 
       // Attachments. A team member is not offered the send, so a thread outside the team sends,
       // to another one.
@@ -540,39 +476,21 @@ export const mcpTeamToolsFlow = {
         record(step, { status: response.status, body: await response.text() });
       };
       // Node makes the key that signs these links, the first time one is needed.
-      const prepared = await manager.tool(
-        "attach.prepare",
-        "t3_attachment_prepare_upload",
-        { upload: file },
-        NODE,
-      );
-      await manager.tool(
-        "attach.prepare.badType",
-        "t3_attachment_prepare_upload",
-        {
-          upload: { ...file, sizeBytes: 0 },
-        },
-        NODE,
-      );
-      await manager.tool(
-        "attach.prepare.undeclared",
-        "t3_attachment_prepare_upload",
-        {
-          upload: file,
-          extra: 1,
-        },
-        NODE,
-      );
+      const prepared = await manager.tool("attach.prepare", "t3_attachment_prepare_upload", {
+        upload: file,
+      });
+      await manager.tool("attach.prepare.badType", "t3_attachment_prepare_upload", {
+        upload: { ...file, sizeBytes: 0 },
+      });
+      await manager.tool("attach.prepare.undeclared", "t3_attachment_prepare_upload", {
+        upload: file,
+        extra: 1,
+      });
       await upload("attach.upload", prepared);
-      await manager.tool(
-        "attach.send.asMember",
-        "t3_thread_send_attachments",
-        {
-          threadId: threads.inbox,
-          attachments: [{ ...file, id: prepared.attachmentId }],
-        },
-        NODE,
-      );
+      await manager.tool("attach.send.asMember", "t3_thread_send_attachments", {
+        threadId: threads.inbox,
+        attachments: [{ ...file, id: prepared.attachmentId }],
+      });
       const sent = { ...file, id: prepared.attachmentId };
       const send = (threadId, more) => ({
         threadId,
@@ -601,16 +519,11 @@ export const mcpTeamToolsFlow = {
       const discard = { attachmentId: discarded.attachmentId };
       await solo.tool("attach.discard.notYours", "t3_attachment_discard", discard);
       await manager.tool("attach.discard", "t3_attachment_discard", discard);
-      await manager.tool("attach.discard.again", "t3_attachment_discard", discard, NODE);
-      await manager.tool(
-        "attach.discard.undeclared",
-        "t3_attachment_discard",
-        {
-          ...discard,
-          extra: 1,
-        },
-        NODE,
-      );
+      await manager.tool("attach.discard.again", "t3_attachment_discard", discard);
+      await manager.tool("attach.discard.undeclared", "t3_attachment_discard", {
+        ...discard,
+        extra: 1,
+      });
       await solo.tool("attach.send.discarded", "t3_thread_send_attachments", {
         ...send(threads.inbox),
         attachments: [{ ...file, id: discarded.attachmentId }],
@@ -621,8 +534,8 @@ export const mcpTeamToolsFlow = {
         const outside = await sessionOf(new URL("/mcp", server.origin).href, authorization);
         const at = `outside.${access}`;
         await outside.names(`${at}.tools`);
-        await outside.tool(`${at}.team.context`, "t3_team_context", { projectId }, NODE);
-        await outside.tool(`${at}.team.send`, "team_send", { message: "Hi" }, NODE);
+        await outside.tool(`${at}.team.context`, "t3_team_context", { projectId });
+        await outside.tool(`${at}.team.send`, "team_send", { message: "Hi" });
         await outside.tool(`${at}.task.list`, "t3_task_list", { projectId, updatesPerTask: 0 });
         await outside.tool(`${at}.task.create`, "t3_task_create", task(`task-${access}`));
         await outside.tool(`${at}.issue.list`, "list_issues", { projectId });
@@ -633,7 +546,7 @@ export const mcpTeamToolsFlow = {
           body: `From ${access}`,
         });
         await outside.tool(`${at}.issue.link`, "link_issue", { key: "ENG-1" });
-        await outside.tool(`${at}.message`, "send_to_user", { message: "Hi" }, NODE);
+        await outside.tool(`${at}.message`, "send_to_user", { message: "Hi" });
         await outside.tool(`${at}.attach.prepare`, "t3_attachment_prepare_upload", {
           upload: file,
         });
@@ -650,10 +563,6 @@ export const mcpTeamToolsFlow = {
       NodeFS.writeFileSync(files.manager.release, "");
       NodeFS.writeFileSync(files.member.release, "");
       NodeFS.writeFileSync(files.solo.release, "");
-      if (server.backend === "node" && reachedNode === 0) {
-        throw new Error("The calls that reach Node are not noted");
-      }
-      record("misplaced", misplaced);
       record("turns", [
         (await waitForRun(client, threads.manager, 1)).status,
         (await waitForRun(client, threads.member, 1)).status,

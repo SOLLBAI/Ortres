@@ -24,7 +24,6 @@ use super::manager::{
     PreviewReportStatusInput, PreviewResizeInput, PreviewSessionSnapshot, PreviewViewportSetting,
 };
 use super::profiles_rpc;
-use crate::mcp::preview_automation_broker;
 use crate::methods::{HandBack, hand_back_because, require_scope};
 use crate::node_calls::NodeCalls;
 
@@ -41,19 +40,6 @@ const SUBSCRIBE_EVENTS: &str = "subscribePreviewEvents";
 const SUBSCRIBE_EVENTS_SCOPE: &str = "orchestration:read";
 
 const NODE: &str = "internal.preview.";
-const NODE_UNARY: [&str; 10] = [
-    "internal.preview.prepareOpen",
-    "internal.preview.publishOpen",
-    "internal.preview.resize",
-    "internal.preview.adjust",
-    "internal.preview.close",
-    "internal.preview.list",
-    "internal.preview.reportStatus",
-    "internal.preview.markHeadless",
-    "internal.preview.announce",
-    "internal.preview.requestReveal",
-];
-const NODE_EVENTS: &str = "internal.preview.events";
 
 /// Node's handlers from `registerBeforeClose`.
 const BEFORE_CLOSE: &str = "previewBeforeClose";
@@ -472,35 +458,6 @@ fn client_routes_with(
 pub fn client_routes(router: Router, scopes: &Arc<Vec<String>>, node: &Arc<NodeCalls>) -> Router {
     let router = client_routes_with(router, scopes, sessions);
     profiles_rpc::client_routes(router, scopes, Arc::clone(node))
-}
-
-fn node_routes_with(
-    mut router: Router,
-    sessions: impl Fn() -> Result<PreviewManager, Failure> + Clone + Send + Sync + 'static,
-) -> Router {
-    for tag in NODE_UNARY {
-        let sessions = sessions.clone();
-        router = router.unary(tag, move |payload, _| {
-            let sessions = sessions();
-            async move { answer(sessions?, tag, &payload).await }.boxed()
-        });
-    }
-    // `null` once subscribed, then the events.
-    router.stream(NODE_EVENTS, move |_, _| match sessions() {
-        Ok(manager) => {
-            let events = events(&manager);
-            stream::once(async { Ok(vec![Value::Null]) })
-                .chain(events)
-                .boxed()
-        }
-        Err(failure) => failed(failure),
-    })
-}
-
-/// The internal methods of Node's `PreviewManager` and of what is built on it.
-pub fn node_routes(router: Router) -> Router {
-    let router = profiles_rpc::node_routes(node_routes_with(router, sessions));
-    preview_automation_broker::rpc::node_routes(router)
 }
 
 #[cfg(test)]

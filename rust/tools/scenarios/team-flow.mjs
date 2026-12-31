@@ -400,7 +400,6 @@ async function teamWorkspace(client, projectId, otherProjectId, record) {
 
 export const teamFlow = {
   name: "tasks-and-team",
-  threads: true,
   async run({ backend, client }, record) {
     const ids = makeIds();
     const other = makeIds();

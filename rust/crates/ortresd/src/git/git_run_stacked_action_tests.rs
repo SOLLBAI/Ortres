@@ -14,17 +14,13 @@ fn with(mut payload: Value, key: &str, value: Value) -> Value {
 }
 
 #[test]
-fn says_without_node_why_the_checkout_was_not_given() {
+fn says_why_the_checkout_was_not_given() {
     let told =
         |detail: &str| Failure::Fail(StepError::manager("runStackedAction", "/a", detail).error);
     let busy = "The checkout is busy with another Git action. Try again when it is done.";
     let plain = "This folder is not a Git working tree.";
-    assert_eq!(without_lease(NotGiven::Busy, "/a", true), told(busy));
-    assert_eq!(without_lease(NotGiven::Refused, "/a", true), told(plain));
-    assert_eq!(
-        without_lease(NotGiven::Refused, "/a", false),
-        hand_back_because(HandBack::Lease)
-    );
+    assert_eq!(without_lease(NotGiven::Busy, "/a"), told(busy));
+    assert_eq!(without_lease(NotGiven::Refused, "/a"), told(plain));
 }
 
 #[test]
@@ -368,21 +364,23 @@ mod over_repositories {
     }
 
     #[tokio::test]
-    async fn hands_back_outside_a_repository() {
+    async fn refuses_a_folder_outside_a_repository() {
         let fixture = fixture(false);
         std::fs::remove_dir_all(format!("{}/all/.git", fixture.root)).unwrap();
         let (events, failure) = fixture.run(&commit(&format!("{}/all", fixture.root))).await;
         assert_eq!(events, Vec::<Value>::new());
-        assert_eq!(failure, Some(hand_back_because(HandBack::Unsupported)));
+        let outside = no_work_tree(&format!("{}/all", fixture.root));
+        assert_eq!(failure, Some(outside));
         assert_eq!(fixture.held.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]
-    async fn hands_back_without_the_checkout_lease() {
+    async fn refuses_without_the_checkout_lease() {
         let fixture = fixture(true);
         let (events, failure) = fixture.run(&commit(&format!("{}/all", fixture.root))).await;
         assert_eq!(events, Vec::<Value>::new());
-        assert_eq!(failure, Some(hand_back_because(HandBack::Lease)));
+        let refused = no_work_tree(&format!("{}/all", fixture.root));
+        assert_eq!(failure, Some(refused));
     }
 
     #[tokio::test]

@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! `ServerSettingsService` of the orchestrator: Node owns the settings, so each read asks it
 //! (apps/server/src/ortresd/OrtresdOrchestration.ts).
 
@@ -41,6 +39,7 @@ impl RunExecutionServerSettings for NodeServerSettings {
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::node_calls::test_link::FakeLink as _;
     use futures::StreamExt as _;
     use ortres_protocol::message::Exit;
     use pretty_assertions::assert_eq;

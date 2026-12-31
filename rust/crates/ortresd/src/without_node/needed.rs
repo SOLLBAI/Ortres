@@ -63,7 +63,7 @@ const TAGS: [&str; 48] = [
 const OPS: [(&str, &[&str]); 4] = [
     (
         "orchestrationClaude",
-        &["catalog", "history", "started", "usageLimits", "worker"],
+        &["catalog", "started", "usageLimits"],
     ),
     (
         "orchestrationCodex",

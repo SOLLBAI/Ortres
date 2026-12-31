@@ -87,6 +87,7 @@ filedescriptor = "0.8"
 command-fds = { version = "0.3", features = ["tokio"] }
 
 [dev-dependencies]
+ortres-forge = { path = "../ortres-forge", features = ["test-link"] }
 tokio = { version = "1", features = ["test-util"] }
 pretty_assertions = "1"
 

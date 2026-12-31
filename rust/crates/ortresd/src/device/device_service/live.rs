@@ -411,9 +411,9 @@ async fn ask(
     let asking = async {
         loop {
             match node.call(tag, payload.clone(), NODE_TIMEOUT).await {
-                Err(
-                    NodeCallError::NotConnected | NodeCallError::Busy | NodeCallError::Disconnected,
-                ) => tokio::time::sleep(RESEND).await,
+                Err(NodeCallError::NotConnected | NodeCallError::Disconnected) => {
+                    tokio::time::sleep(RESEND).await
+                }
                 answer => return answer,
             }
         }

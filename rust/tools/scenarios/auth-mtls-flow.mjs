@@ -45,7 +45,6 @@ const ask = (origin, { agent, method = "GET", path, headers = {}, json }) =>
 
 export const authMtlsFlow = {
   name: "auth-mtls",
-  mtls: true,
   async run({ startPeer, repoRoot }, record) {
     const server = await startPeer({ mtls: true });
     const agents = [];

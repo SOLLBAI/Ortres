@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! What Node is told of a write ortresd made, so that everything Node does after one of its own
 //! still happens there.
 
@@ -57,7 +55,7 @@ pub(super) fn report(
 fn undelivered(answer: &Result<Value, NodeCallError>) -> bool {
     matches!(
         answer,
-        Err(NodeCallError::NotConnected | NodeCallError::Busy | NodeCallError::Disconnected)
+        Err(NodeCallError::NotConnected | NodeCallError::Disconnected)
     )
 }
 

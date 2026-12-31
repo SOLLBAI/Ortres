@@ -14,7 +14,7 @@ use futures::stream::{self, BoxStream};
 use ortres_protocol::server::ChunkStream;
 use ortres_protocol::{Failure, Router};
 use serde_json::{Value, json};
-use tokio::sync::{Notify, watch};
+use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use crate::environment_theme::read_published_themes;
@@ -22,9 +22,7 @@ use crate::methods::{hand_back, require_scope};
 use crate::orchestrator_host_ports::host_events;
 use crate::server_config_parts::{LATE_DISCOVERY_TIMEOUT, ServerParts, read_interfaces};
 use crate::server_get_config::{Caller, keybindings, load, parts, settings};
-use crate::watch_directory_replacements::{
-    AbortOnDrop, watch_directory_contents, watch_directory_entry,
-};
+use crate::watch_directory_replacements::{AbortOnDrop, watch_directory_contents};
 
 pub const SUBSCRIBE_SERVER_CONFIG: &str = "subscribeServerConfig";
 /// How long Node has to say it follows, before it gets the whole request.
@@ -354,14 +352,9 @@ pub const KEYBINDINGS_CHANGES: &str = "ownKeybindings";
 pub const SETTINGS_CHANGES: &str = "ownSettings";
 
 /// An event for each write of the file at `path`. The watch is registered before this returns.
-fn changes_of(caller: &Caller, own_topic: &str, path: PathBuf) -> BoxStream<'static, ()> {
-    if caller.node.answers_here() {
-        let told = host_events::follow(&caller.node, json!({ "topic": own_topic }));
-        return told.map(drop).boxed();
-    }
-    let (ready, _) = watch::channel(false);
-    watch_directory_entry(&path, ready)
-        .filter_map(|event| std::future::ready(event.ok()))
+fn changes_of(caller: &Caller, own_topic: &str) -> BoxStream<'static, ()> {
+    host_events::follow(&caller.node, json!({ "topic": own_topic }))
+        .map(drop)
         .boxed()
 }
 
@@ -413,10 +406,6 @@ fn usage_limit_changes() -> BoxStream<'static, Change> {
 }
 
 async fn open(caller: Arc<Caller>, options: Options) -> Result<ChunkStream, Failure> {
-    // While Node starts it cannot be followed yet, and the client waits for this to open.
-    if !caller.node.is_connected() && !caller.node.answers_here() {
-        return Err(hand_back());
-    }
     let parts = parts().await.ok_or_else(hand_back)?;
     let mut feed = host_events::follow(&caller.node, options.feed());
     let first = tokio::time::timeout(READY_TIMEOUT, feed.next()).await;
@@ -430,8 +419,7 @@ async fn open(caller: Arc<Caller>, options: Options) -> Result<ChunkStream, Fail
 
     // Watched before the config is read, so no change falls between the two.
     let (reader, of_parts) = (Arc::clone(&caller), Arc::clone(&parts));
-    let path = parts.state_file("keybindings.json");
-    let keybindings = changes_of(&caller, KEYBINDINGS_CHANGES, path)
+    let keybindings = changes_of(&caller, KEYBINDINGS_CHANGES)
         .filter_map(move |()| {
             let (reader, parts) = (Arc::clone(&reader), Arc::clone(&of_parts));
             async move {
@@ -441,7 +429,7 @@ async fn open(caller: Arc<Caller>, options: Options) -> Result<ChunkStream, Fail
         })
         .boxed();
     let reader = Arc::clone(&caller);
-    let settings_changes = changes_of(&caller, SETTINGS_CHANGES, caller.settings.path.clone())
+    let settings_changes = changes_of(&caller, SETTINGS_CHANGES)
         .then(move |()| {
             let reader = Arc::clone(&reader);
             async move { (settings(&reader).await).map_or_else(|_| Change::Lost, Change::Settings) }

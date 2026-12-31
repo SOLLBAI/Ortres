@@ -1,7 +1,5 @@
 /** What each flow of `run.mjs` does against `ortresd --without-node`, one line per flow. */
 const runs = { state: "runs" };
-/** It has to fail with an error that `how` matches, so that a line out of date turns the run red. */
-const fails = (why, how) => ({ state: "expected to fail", why, how });
 const notApplicable = (why) => ({ state: "not applicable", why });
 
 export const WITHOUT_NODE_STATES = {
@@ -69,8 +67,8 @@ export const WITHOUT_NODE_STATES = {
   "connect-link": runs,
   "socket-e2ee": runs,
   "scheduled-tasks": runs,
-  "service-update": notApplicable("the launcher of the service starts t3, which is Node"),
-  "desktop-update": notApplicable("the desktop app starts ortresd beside a Node server"),
+  "service-update": notApplicable("the flow plays the service launcher to a Node server"),
+  "desktop-update": notApplicable("the flow plays the desktop app to a Node server"),
   "thread-attachments": runs,
   "thread-forwarded": runs,
   "history-import": runs,

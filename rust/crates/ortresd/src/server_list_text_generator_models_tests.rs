@@ -149,30 +149,12 @@ impl Home {
         std::fs::write(path, key).expect("key");
     }
 
-    fn service(
-        &self,
-        managed_policy: bool,
-        variables: &'static [(&str, &str)],
-    ) -> ServerListTextGeneratorModels {
-        self.service_of(managed_policy, false, variables)
-    }
-
-    fn service_of(
-        &self,
-        managed_policy: bool,
-        is_alone: bool,
-        variables: &'static [(&str, &str)],
-    ) -> ServerListTextGeneratorModels {
+    fn service(&self, managed_policy: bool) -> ServerListTextGeneratorModels {
         ServerListTextGeneratorModels::new(
             self.folder.path().join("settings.json"),
             self.folder.path().join("secrets"),
             managed_policy,
-            is_alone,
             vault(),
-            move |name| {
-                let found = variables.iter().find(|(variable, _)| *variable == name);
-                found.map(|(_, value)| (*value).to_owned())
-            },
         )
     }
 }
@@ -223,7 +205,7 @@ async fn answers_as_node_did_in_the_recorded_cases() {
     assert_eq!((cases.len(), expected.len()), (15, 15));
 
     let home = Home::new(NOTHING_SAVED);
-    let service = home.service(false, &[]);
+    let service = home.service(false);
     for (case, node) in cases.iter().zip(&expected) {
         let name = case["name"].as_str().expect("name");
         assert_eq!(case["name"], node["name"]);
@@ -283,33 +265,7 @@ fn leaves_inputs_it_does_not_decode_to_node() {
 }
 
 #[tokio::test]
-async fn answers_with_more_authorities_and_wherever_there_is_no_node_server() {
-    let (address, seen) = fake_api().await;
-    let draft = json!({ "id": "draft", "config": {
-        "kind": "openaiCompatible",
-        "baseUrl": format!("http://{address}/v1"),
-        "apiKey": "golden-key",
-    } });
-    let home = Home::new(NOTHING_SAVED);
-    for (is_alone, variables) in [
-        (false, &[("NODE_EXTRA_CA_CERTS", "/company.pem")][..]),
-        (true, &[("NODE_TLS_REJECT_UNAUTHORIZED", "0")][..]),
-        (true, &[("NODE_OPTIONS", "--use-system-ca")][..]),
-    ] {
-        let service = home.service_of(false, is_alone, variables);
-        let answer = service.handle(&draft).await;
-        assert!(answer.is_ok(), "{variables:?}: {answer:?}");
-    }
-    assert_eq!(seen.lock().expect("log").len(), 3);
-    let managed = home.service_of(true, true, &[]);
-    assert_eq!(
-        managed.handle(&draft).await,
-        Err(hand_back_because(HandBack::Unsupported))
-    );
-}
-
-#[tokio::test]
-async fn reads_a_key_from_a_secret_provider_without_node() {
+async fn reads_a_key_from_a_secret_provider() {
     let (address, seen) = fake_api().await;
     let config = |reference: &str| {
         json!({
@@ -319,7 +275,7 @@ async fn reads_a_key_from_a_secret_provider_without_node() {
         })
     };
     let home = Home::new(NOTHING_SAVED);
-    let service = home.service_of(false, true, &[]);
+    let service = home.service(false);
     let draft = json!({ "id": "draft", "config": config("a/b") });
     assert!(service.handle(&draft).await.is_ok());
     let unknown = json!({ "id": "draft", "config": config("a/c") });
@@ -339,7 +295,7 @@ async fn reads_a_key_from_a_secret_provider_without_node() {
 }
 
 #[tokio::test]
-async fn hands_back_what_only_node_can_answer() {
+async fn refuses_what_it_cannot_follow() {
     let (address, seen) = fake_api().await;
     let draft = |api_key: &str| {
         json!({ "id": "draft", "config": {
@@ -353,41 +309,12 @@ async fn hands_back_what_only_node_can_answer() {
     };
     let home = Home::new(NOTHING_SAVED);
 
-    let managed = home.service(true, &[]);
+    let managed = home.service(true);
     handed_back(
         managed.handle(&draft("golden-key")).await,
         HandBack::Unsupported,
     );
-    for variables in [
-        &[("NODE_TLS_REJECT_UNAUTHORIZED", "0")][..],
-        &[("NODE_OPTIONS", "--use-system-ca")][..],
-    ] {
-        let own_certificates = home.service(false, variables);
-        handed_back(
-            own_certificates.handle(&draft("golden-key")).await,
-            HandBack::Unsupported,
-        );
-    }
-    let service = home.service(false, &[]);
-    handed_back(service.handle(&draft("clé")).await, HandBack::Unsupported);
-
-    // A saved key that is a reference, or that does not go into a header as Node sends it.
-    let reference = json!({ "projectSettingsFolded": true, "textGenerators": { "saved": {
-        "kind": "anthropic",
-        "baseUrl": format!("http://{address}/v1"),
-        "apiKey": { "provider": "vault", "reference": "a/b" },
-    } } });
-    home.write(&reference.to_string());
-    handed_back(
-        service.handle(&json!({ "id": "saved" })).await,
-        HandBack::Unsupported,
-    );
-    home.write(&saved(&address, SECRET_REDACTED));
-    home.save_key("golden-key\n");
-    handed_back(
-        service.handle(&json!({ "id": "saved" })).await,
-        HandBack::Unsupported,
-    );
+    let service = home.service(false);
 
     // Settings only Node can read.
     home.write("{}");

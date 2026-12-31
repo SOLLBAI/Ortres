@@ -6,11 +6,13 @@ use super::*;
 use crate::provider::provider_auth_service::{
     ProviderAuthInstance, ProviderAuthInstances, make_auth_service_before_sessions,
 };
+use futures::FutureExt as _;
 use ortres_provider::provider_core::server_provider_continuation_requests;
 use ortres_provider::server_acp_session_runtime::acp_session_runtime_layer;
 use ortres_provider::server_mcp_provider_sessions;
 use pretty_assertions::assert_eq;
 use rusqlite::Connection;
+use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
 struct Home {
@@ -37,10 +39,6 @@ fn home() -> Home {
 }
 
 impl Home {
-    fn request(&self, migration_head: i64) -> Value {
-        json!({ "databasePath": self.database, "migrationHead": migration_head })
-    }
-
     fn threads(&self) -> i64 {
         Connection::open(&self.database)
             .unwrap()
@@ -77,81 +75,6 @@ fn writing(outcome: Result<(), String>) -> (RunThreads, Arc<StdMutex<Vec<Granted
         .boxed()
     });
     (run, held)
-}
-
-#[tokio::test]
-async fn refuses_without_touching_a_file_while_it_cannot_run_threads() {
-    let home = home();
-    let before = home.files();
-    let takeover = Takeover::new(None);
-    let answer = takeover.take_over(&home.request(3)).await.unwrap();
-    assert_eq!(answer["owner"], json!("node"));
-    assert!(takeover.begin(Value::Null).await.is_err());
-    assert_eq!(home.files(), before);
-}
-
-#[tokio::test]
-async fn writes_only_after_node_confirmed_and_starts_once() {
-    let home = home();
-    let (run, held) = writing(Ok(()));
-    let takeover = Takeover::new(Some(run));
-    assert!(takeover.begin(Value::Null).await.is_err());
-    let answer = takeover.take_over(&home.request(3)).await.unwrap();
-    assert_eq!(answer["owner"], json!("ortresd"));
-    assert!(PathBuf::from(answer["backup"].as_str().unwrap()).is_file());
-    // Asked again, as after a lost socket, it makes no second backup.
-    assert_eq!(takeover.take_over(&home.request(3)).await.unwrap(), answer);
-    assert_eq!(home.threads(), 0);
-
-    assert_eq!(takeover.begin(Value::Null).await.unwrap(), Value::Null);
-    assert_eq!((home.threads(), held.lock().unwrap().len()), (1, 1));
-    assert!(takeover.begin(Value::Null).await.is_err());
-    assert!(takeover.take_over(&home.request(3)).await.is_err());
-    assert_eq!(home.threads(), 1);
-    held.lock().unwrap().clear();
-}
-
-#[tokio::test]
-async fn a_refusal_stands_for_the_whole_run() {
-    let home = home();
-    let (run, held) = writing(Ok(()));
-    let takeover = Takeover::new(Some(run));
-    let refused = takeover.take_over(&home.request(4)).await.unwrap();
-    assert_eq!(refused["owner"], json!("node"));
-    // What was wrong is fixed, but Node writes by now.
-    assert_eq!(takeover.take_over(&home.request(3)).await.unwrap(), refused);
-    assert!(takeover.begin(Value::Null).await.is_err());
-    assert!(held.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn a_second_ortresd_is_refused_until_the_first_ended() {
-    let home = home();
-    let (run, held) = writing(Ok(()));
-    let first = Takeover::new(Some(run));
-    first.take_over(&home.request(3)).await.unwrap();
-    first.begin(Value::Null).await.unwrap();
-    let (run, _) = writing(Ok(()));
-    let second = Takeover::new(Some(Arc::clone(&run)));
-    let refused = second.take_over(&home.request(3)).await.unwrap();
-    assert_eq!(refused["owner"], json!("node"));
-    held.lock().unwrap().clear();
-    let third = Takeover::new(Some(run));
-    let granted = third.take_over(&home.request(3)).await.unwrap();
-    assert_eq!(granted["owner"], json!("ortresd"));
-}
-
-#[tokio::test]
-async fn a_failed_start_is_not_tried_again_nor_given_back() {
-    let home = home();
-    let (run, held) = writing(Err("no agents".to_owned()));
-    let takeover = Takeover::new(Some(run));
-    takeover.take_over(&home.request(3)).await.unwrap();
-    assert!(takeover.begin(Value::Null).await.is_err());
-    assert!(takeover.begin(Value::Null).await.is_err());
-    assert!(takeover.take_over(&home.request(3)).await.is_err());
-    assert_eq!(home.threads(), 1);
-    held.lock().unwrap().clear();
 }
 
 struct NoAccounts;
@@ -194,9 +117,18 @@ async fn owns_the_threads_alone_once_and_with_a_backup() {
     }
     assert!(home.files().len() > 1);
     assert!(own().await.is_err());
-    // Nor can a Node that comes later.
-    assert!(takeover.take_over(&home.request(3)).await.is_err());
-    assert!(takeover.begin(Value::Null).await.is_err());
+    assert_eq!(home.threads(), 1);
+    held.lock().unwrap().clear();
+}
+
+#[tokio::test]
+async fn a_failed_start_is_not_tried_again() {
+    let home = home();
+    let (run, held) = writing(Err("no agents".to_owned()));
+    let takeover = Takeover::new(Some(run));
+    let own = || takeover.own_alone(&home.database, 3, Value::Null, alone());
+    assert!(own().await.is_err());
+    assert!(own().await.is_err());
     assert_eq!(home.threads(), 1);
     held.lock().unwrap().clear();
 }

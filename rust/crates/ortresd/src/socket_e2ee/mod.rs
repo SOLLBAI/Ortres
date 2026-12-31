@@ -10,7 +10,6 @@ use std::fmt;
 use std::time::Duration;
 
 use chacha20poly1305::{AeadInOut as _, Key, KeyInit as _, XChaCha20Poly1305, XNonce};
-use reqwest::Url;
 use ring::agreement::{EphemeralPrivateKey, UnparsedPublicKey, X25519, agree_ephemeral};
 use ring::digest::{Digest, SHA256, digest};
 use ring::hkdf::{HKDF_SHA256, Salt};
@@ -19,7 +18,6 @@ use ring::signature::{Ed25519KeyPair, KeyPair as _};
 
 pub use client_socket::{ClientSocket, text_of};
 
-use crate::auth::owner::{Answering, sign_in};
 use crate::server_get_config;
 
 /// `E2EE_HANDSHAKE_TIMEOUT`.
@@ -27,7 +25,6 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 /// `maxPayload` of Node's WebSocket server.
 pub const MAX_FRAME_BYTES: usize = 100 << 20;
 
-const QUERY_PARAM: &str = "e2ee";
 const PROTOCOL_VERSION: u8 = 1;
 const CLIENT_HELLO_TYPE: u8 = 0xc1;
 const SERVER_HELLO_TYPE: u8 = 0xc2;
@@ -87,26 +84,6 @@ impl fmt::Display for E2eeError {
             Self::Internal => "The E2EE handshake failed on this server.",
         })
     }
-}
-
-/// Whether Node reads `query` as asking for encryption: the first such parameter is `1`.
-pub fn asked_for(query: &str) -> bool {
-    let Ok(mut url) = Url::parse("http://localhost/") else {
-        return false;
-    };
-    url.set_query(Some(query));
-    url.query_pairs()
-        .find(|(name, _)| name == QUERY_PARAM)
-        .is_some_and(|(_, value)| value == "1")
-}
-
-/// The identity to encrypt a socket with here. `None` leaves an encrypted socket to Node: while it
-/// signs clients in, and when the key or the environment's id cannot be read.
-pub async fn identity_for(query: &str) -> Option<ServerIdentity> {
-    if !asked_for(query) || !matches!(sign_in(), Answering::Ortresd(_)) {
-        return None;
-    }
-    server_identity().await
 }
 
 pub async fn server_identity() -> Option<ServerIdentity> {

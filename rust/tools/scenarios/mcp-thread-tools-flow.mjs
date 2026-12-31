@@ -10,16 +10,7 @@ import {
   waitForRun,
 } from "./flows.mjs";
 import { createPathMask, makeGitRepository, replayModels, sleep, unwrapExit } from "./harness.mjs";
-import {
-  AGENT,
-  call,
-  door,
-  holderProvider,
-  mintClient,
-  noteNodeCalls,
-  request,
-} from "./mcp-endpoint-flow.mjs";
-import { wordedHere } from "./mcp-protocol-flow.mjs";
+import { AGENT, call, door, holderProvider, mintClient, request } from "./mcp-endpoint-flow.mjs";
 
 const ANSWERS = { instanceId: "devReplay", model: "multi-turn" };
 const QUESTION = { instanceId: "devReplay", model: "question" };
@@ -56,12 +47,10 @@ async function until(what, read) {
 
 /**
  * The thread, delegation, queue, worktree and project tools of `/mcp`, called as a running agent,
- * as one with narrower modes and as outside clients, with what they wrote read back. ortresd
- * answers most of them itself; a witness in Node says call by call which ones reached Node.
+ * as one with narrower modes and as outside clients, with what they wrote read back.
  */
 export const mcpThreadToolsFlow = {
   name: "mcp-thread-tools",
-  threads: true,
   async run({ startPeer, repoRoot }, record) {
     const ids = makeIds();
     let step = 300;
@@ -73,10 +62,8 @@ export const mcpThreadToolsFlow = {
         files = {
           door: NodePath.join(folder, "door.json"),
           release: NodePath.join(folder, "release"),
-          inNode: NodePath.join(folder, "node-calls.txt"),
         };
         return {
-          env: noteNodeCalls(files.inNode),
           settings: {
             projectSettingsFolded: true,
             defaultModelSelection: AGENT,
@@ -98,34 +85,18 @@ export const mcpThreadToolsFlow = {
     });
     const { client } = server;
     await replayModels(client);
-    const taken = NodeFS.existsSync(
-      NodePath.join(server.home, "userdata", "orchestration-backups", "current.json"),
-    );
     const rpc = async (method, payload) =>
       unwrapExit(await client.request(method, payload), method);
     const mask = createPathMask([["TMP", server.tmp]]);
-    /** The calls that did not go where they should. */
-    const misplaced = [];
-    // Node answers everything when it is the server, and when ortresd did not take the threads over.
-    const hasNode = server.backend !== "without-node";
-    const takenOver = hasNode && server.backend !== "node" && taken;
     let requests = 0;
 
     /**
-     * One `tools/call`. `node`: ortresd leaves it to Node, or `"either"`. `eitherTransfer`: the
-     * record leaves out `resultContextTransferId`, which the answer may or may not have yet.
+     * One `tools/call`. `eitherTransfer`: the record leaves out `resultContextTransferId`, which the answer may or may not have yet.
      */
     const ask = async (who, name, args, options = {}) => {
-      const { node = false, as, eitherTransfer = false, eitherStart = false } = options;
+      const { as, eitherTransfer = false, eitherStart = false } = options;
       const id = ++requests;
       const answer = await who.session.post(call(id, name, args));
-      const reached =
-        NodeFS.existsSync(files.inNode) &&
-        NodeFS.readFileSync(files.inNode, "utf8").includes(`${who.session.id} ${id} `);
-      const goesToNode = takenOver ? node && !wordedHere(answer.body) : hasNode;
-      if (node !== "either" && reached !== goesToNode) {
-        misplaced.push(`${as ?? name} (${who.name}): answered by ${reached ? "Node" : "ortresd"}`);
-      }
       const body = answer.body.startsWith("{") ? JSON.parse(answer.body) : undefined;
       const result = body?.result ?? body?.error ?? answer.body;
       if (as !== undefined) {
@@ -138,7 +109,7 @@ export const mcpThreadToolsFlow = {
           );
         }
         if (eitherStart) {
-          // Node reads the run back from ortresd, where it may have gone one step on.
+          // The run is read back after the call, so it may have gone one step on.
           recorded = recorded.replace(
             /(\\?"status\\?":\\?")(?:preparing|starting)(\\?")/gu,
             "$1preparing$2",
@@ -207,24 +178,17 @@ export const mcpThreadToolsFlow = {
       const clients = [full, readOnly];
 
       // orchestrator_capabilities
-      // What a folder that nobody scanned adds only Node can list, so ortresd hands these over
-      // while the caller's folder has no snapshot. The outside clients below have no folder.
-      await ask(agent, "orchestrator_capabilities", {}, { node: "either", as: "capabilities" });
+      await ask(agent, "orchestrator_capabilities", {}, { as: "capabilities" });
       await ask(
         agent,
         "orchestrator_capabilities",
         { search: "multi" },
-        { node: "either", as: "capabilities.search" },
+        { as: "capabilities.search" },
       );
       for (const who of clients) {
         await ask(who, "orchestrator_capabilities", {}, { as: "capabilities" });
       }
-      await ask(
-        agent,
-        "orchestrator_capabilities",
-        { extra: 1 },
-        { node: true, as: "capabilities.extra" },
-      );
+      await ask(agent, "orchestrator_capabilities", { extra: 1 }, { as: "capabilities.extra" });
 
       // create_threads
       const created = await ask(
@@ -247,22 +211,16 @@ export const mcpThreadToolsFlow = {
           who,
           "create_threads",
           { threads: [{ title: "Not mine" }] },
-          { node: true, as: "create_threads" },
+          { as: "create_threads" },
         );
       }
       await ask(
         agent,
         "create_threads",
         { threads: [{ title: "Unknown", target: { providerInstanceId: "nobody" } }] },
-        // ortresd cannot scan a folder, so a refusal that a scan could overturn is Node's.
-        { node: true, as: "create_threads.unknownProvider" },
+        { as: "create_threads.unknownProvider" },
       );
-      await ask(
-        agent,
-        "create_threads",
-        { threads: [], extra: 1 },
-        { node: true, as: "create_threads.extra" },
-      );
+      await ask(agent, "create_threads", { threads: [], extra: 1 }, { as: "create_threads.extra" });
 
       // t3_thread_list, _read, _wait
       for (const who of [agent, full, readOnly]) {
@@ -278,33 +236,18 @@ export const mcpThreadToolsFlow = {
         { as: "list.page" },
       );
       await ask(agent, "t3_thread_list", { projectId: NOBODY }, { as: "list.unknownProject" });
-      await ask(agent, "t3_thread_list", { limit: 0 }, { node: true, as: "list.badLimit" });
-      await ask(
-        agent,
-        "t3_thread_list",
-        { environmentId: NOBODY },
-        { node: true, as: "list.elsewhere" },
-      );
-      await ask(agent, "t3_thread_list", { extra: 1 }, { node: true, as: "list.extra" });
+      await ask(agent, "t3_thread_list", { limit: 0 }, { as: "list.badLimit" });
+      await ask(agent, "t3_thread_list", { environmentId: NOBODY }, { as: "list.elsewhere" });
+      await ask(agent, "t3_thread_list", { extra: 1 }, { as: "list.extra" });
       await ask(agent, "t3_thread_read", { threadId: "nobody" }, { as: "read.unknown" });
-      await ask(
-        agent,
-        "t3_thread_read",
-        { threadId: worker, extra: 1 },
-        { node: true, as: "read.extra" },
-      );
+      await ask(agent, "t3_thread_read", { threadId: worker, extra: 1 }, { as: "read.extra" });
       await ask(
         agent,
         "t3_thread_wait",
         { threadId: "nobody", timeoutMs: 1000 },
         { as: "wait.unknown" },
       );
-      await ask(
-        agent,
-        "t3_thread_wait",
-        { threadId: worker, extra: 1 },
-        { node: true, as: "wait.extra" },
-      );
+      await ask(agent, "t3_thread_wait", { threadId: worker, extra: 1 }, { as: "wait.extra" });
 
       // t3_thread_send
       await ask(
@@ -334,7 +277,7 @@ export const mcpThreadToolsFlow = {
         agent,
         "t3_thread_send",
         { threadId: "nobody", message: "No", extra: 1 },
-        { node: true, as: "send.extra" },
+        { as: "send.extra" },
       );
 
       // t3_pending_request
@@ -390,12 +333,7 @@ export const mcpThreadToolsFlow = {
         { as: "request.respond.list" },
       );
       await ask(full, "t3_pending_request", answer, { as: "request.respond.again" });
-      await ask(
-        agent,
-        "t3_pending_request",
-        { ...answer, extra: 1 },
-        { node: true, as: "request.extra" },
-      );
+      await ask(agent, "t3_pending_request", { ...answer, extra: 1 }, { as: "request.extra" });
 
       // t3_queue
       const busy = await thread("Busy", QUESTION, "Stay busy");
@@ -432,7 +370,7 @@ export const mcpThreadToolsFlow = {
       await queue(agent, { action: "list" }, "queue.after");
       await queue(agent, { action: "read", queuedRunId: "nobody" }, "queue.unknown");
       await queue(agent, { action: "edit", queuedRunId: two }, "queue.noText");
-      await queue(agent, { action: "list", extra: 1 }, "queue.extra", { node: true });
+      await queue(agent, { action: "list", extra: 1 }, "queue.extra");
       const active = (await getProjection(client, busy)).runs.find(({ ordinal }) => ordinal === 1);
       await queue(
         agent,
@@ -455,7 +393,7 @@ export const mcpThreadToolsFlow = {
         agent,
         "t3_thread_interrupt",
         { threadId: "nobody", extra: 1 },
-        { node: true, as: "interrupt.extra" },
+        { as: "interrupt.extra" },
       );
       await ask(agent, "t3_thread_interrupt", { threadId: stuck }, { as: "interrupt" });
       await waitForRun(client, stuck, 1);
@@ -498,9 +436,9 @@ export const mcpThreadToolsFlow = {
       await ask(agent, "task_status", { taskId: slow.taskId }, { as: "task_status.cancelled" });
       await ask(agent, "task_cancel", { taskId: done.taskId }, { as: "task_cancel.done" });
       for (const who of clients) {
-        await ask(who, "delegate_task", { task: "Not mine" }, { node: true, as: "delegate" });
-        await ask(who, "task_status", { taskId: done.taskId }, { node: true, as: "task_status" });
-        await ask(who, "task_cancel", { taskId: done.taskId }, { node: true, as: "task_cancel" });
+        await ask(who, "delegate_task", { task: "Not mine" }, { as: "delegate" });
+        await ask(who, "task_status", { taskId: done.taskId }, { as: "task_status" });
+        await ask(who, "task_cancel", { taskId: done.taskId }, { as: "task_cancel" });
       }
       await ask(agent, "task_status", { taskId: "nobody" }, { as: "task_status.unknown" });
       await ask(agent, "task_cancel", { taskId: "nobody" }, { as: "task_cancel.unknown" });
@@ -508,26 +446,16 @@ export const mcpThreadToolsFlow = {
         agent,
         "delegate_task",
         { task: "No", target: { providerInstanceId: "nobody" } },
-        { node: true, as: "delegate.unknownProvider" },
+        { as: "delegate.unknownProvider" },
       );
       await ask(
         agent,
         "delegate_task",
         { task: "No", extra: 1, target: { providerInstanceId: "nobody" } },
-        { node: true, as: "delegate.extra" },
+        { as: "delegate.extra" },
       );
-      await ask(
-        agent,
-        "task_status",
-        { taskId: "nobody", extra: 1 },
-        { node: true, as: "task_status.extra" },
-      );
-      await ask(
-        agent,
-        "task_cancel",
-        { taskId: "nobody", extra: 1 },
-        { node: true, as: "task_cancel.extra" },
-      );
+      await ask(agent, "task_status", { taskId: "nobody", extra: 1 }, { as: "task_status.extra" });
+      await ask(agent, "task_cancel", { taskId: "nobody", extra: 1 }, { as: "task_cancel.extra" });
 
       // t3_thread_organize
       const organize = async (who, args, as, options) => {
@@ -560,7 +488,7 @@ export const mcpThreadToolsFlow = {
         agent,
         "t3_thread_organize",
         { threadId: "nobody", action: "pin", extra: 1 },
-        { node: true, as: "organize.extra" },
+        { as: "organize.extra" },
       );
 
       // t3_thread_configure
@@ -586,7 +514,7 @@ export const mcpThreadToolsFlow = {
         agent,
         "t3_thread_configure",
         { threadId: idle, extra: 1 },
-        { node: true, as: "configure.extra" },
+        { as: "configure.extra" },
       );
 
       // t3_thread_transfer
@@ -632,7 +560,7 @@ export const mcpThreadToolsFlow = {
         agent,
         "t3_thread_transfer",
         { action: "status", threadId: worker, extra: 1 },
-        { node: true, as: "transfer.extra" },
+        { as: "transfer.extra" },
       );
 
       // t3_thread_search
@@ -651,13 +579,8 @@ export const mcpThreadToolsFlow = {
         { as: "search.text" },
       );
       await ask(agent, "t3_thread_search", { query: "zzzzzz" }, { as: "search.none" });
-      await ask(agent, "t3_thread_search", { query: "x" }, { node: true, as: "search.short" });
-      await ask(
-        agent,
-        "t3_thread_search",
-        { query: "Worker", extra: 1 },
-        { node: true, as: "search.extra" },
-      );
+      await ask(agent, "t3_thread_search", { query: "x" }, { as: "search.short" });
+      await ask(agent, "t3_thread_search", { query: "Worker", extra: 1 }, { as: "search.extra" });
 
       // run_scheduled_task_now
       const taskId = "scheduled-task:tools";
@@ -689,7 +612,7 @@ export const mcpThreadToolsFlow = {
         agent,
         "run_scheduled_task_now",
         { taskId: "scheduled-task:none", extra: 1 },
-        { node: true, as: "scheduled.extra" },
+        { as: "scheduled.extra" },
       );
 
       // t3_agent_profiles, t3_project_*
@@ -700,20 +623,15 @@ export const mcpThreadToolsFlow = {
         await ask(who, "t3_project_read", { projectId: ids.projectId }, { as: "project.read" });
       }
       await ask(agent, "t3_agent_profiles", { includeArchived: true }, { as: "profiles.archived" });
-      await ask(agent, "t3_agent_profiles", { extra: 1 }, { node: true, as: "profiles.extra" });
-      await ask(
-        agent,
-        "t3_project_list",
-        { limit: 0 },
-        { node: true, as: "project.list.badLimit" },
-      );
-      await ask(agent, "t3_project_list", { extra: 1 }, { node: true, as: "project.list.extra" });
+      await ask(agent, "t3_agent_profiles", { extra: 1 }, { as: "profiles.extra" });
+      await ask(agent, "t3_project_list", { limit: 0 }, { as: "project.list.badLimit" });
+      await ask(agent, "t3_project_list", { extra: 1 }, { as: "project.list.extra" });
       await ask(agent, "t3_project_read", { projectId: NOBODY }, { as: "project.read.unknown" });
       await ask(
         agent,
         "t3_project_read",
         { projectId: ids.projectId, extra: 1 },
-        { node: true, as: "project.read.extra" },
+        { as: "project.read.extra" },
       );
       const destination = NodePath.join(server.tmp, "cloned");
       const clone = { remoteUrl: source, destinationPath: destination };
@@ -721,12 +639,7 @@ export const mcpThreadToolsFlow = {
       await ask(agent, "t3_project_clone", clone, { as: "project.clone" });
       record("project.clone.files", NodeFS.readdirSync(destination).sort());
       await ask(full, "t3_project_clone", clone, { as: "project.clone.notEmpty" });
-      await ask(
-        agent,
-        "t3_project_clone",
-        { ...clone, extra: 1 },
-        { node: true, as: "project.clone.extra" },
-      );
+      await ask(agent, "t3_project_clone", { ...clone, extra: 1 }, { as: "project.clone.extra" });
       const register = { title: "Cloned", workspaceRoot: destination };
       await ask(readOnly, "t3_project_create", register, { as: "project.create" });
       const project = await ask(agent, "t3_project_create", register, { as: "project.create" });
@@ -736,7 +649,7 @@ export const mcpThreadToolsFlow = {
         agent,
         "t3_project_create",
         { ...register, extra: 1 },
-        { node: true, as: "project.create.extra" },
+        { as: "project.create.extra" },
       );
       await ask(
         readOnly,
@@ -761,7 +674,7 @@ export const mcpThreadToolsFlow = {
         agent,
         "t3_project_update",
         { projectId: NOBODY, title: "No", extra: 1 },
-        { node: true, as: "project.update.extra" },
+        { as: "project.update.extra" },
       );
 
       // t3_thread_launch
@@ -796,7 +709,7 @@ export const mcpThreadToolsFlow = {
         agent,
         "t3_thread_launch",
         { title: "No", projectId: NOBODY, extra: 1 },
-        { node: true, as: "launch.extra" },
+        { as: "launch.extra" },
       );
 
       await ask(agent, "t3_project_delete", { projectId }, { as: "project.delete.notEmpty" });
@@ -810,7 +723,7 @@ export const mcpThreadToolsFlow = {
         agent,
         "t3_project_delete",
         { projectId: NOBODY, extra: 1 },
-        { node: true, as: "project.delete.extra" },
+        { as: "project.delete.extra" },
       );
       await ask(full, "t3_project_delete", { projectId, force: true }, { as: "project.delete" });
       await ask(agent, "t3_project_read", { projectId }, { as: "project.delete.read" });
@@ -831,7 +744,7 @@ export const mcpThreadToolsFlow = {
             required: ["done"],
           },
         },
-        { node: "either", eitherStart: true, as: "launch.narrow" },
+        { eitherStart: true, as: "launch.narrow" },
       );
       const narrow = await arrived("narrow");
       await ask(
@@ -873,31 +786,21 @@ export const mcpThreadToolsFlow = {
         narrow,
         "t3_submit_output",
         { json: '{"done":true}', extra: 1 },
-        { node: true, as: "submit.extra" },
+        { as: "submit.extra" },
       );
       await ask(agent, "t3_submit_output", { json: "{}" }, { as: "submit.notAsked" });
       for (const who of clients) {
-        await ask(who, "t3_submit_output", { json: "{}" }, { node: true, as: "submit" });
+        await ask(who, "t3_submit_output", { json: "{}" }, { as: "submit" });
       }
 
       // t3_worktree_*
       for (const who of clients) {
         await ask(who, "t3_worktree_list", { threadId: worker }, { as: "worktree.list" });
-        await ask(who, "t3_worktree_status", {}, { node: true, as: "worktree.status" });
-        await ask(
-          who,
-          "t3_worktree_handoff",
-          { branch: "not-mine" },
-          { node: true, as: "worktree.handoff" },
-        );
+        await ask(who, "t3_worktree_status", {}, { as: "worktree.status" });
+        await ask(who, "t3_worktree_handoff", { branch: "not-mine" }, { as: "worktree.handoff" });
       }
       await ask(narrow, "t3_worktree_status", {}, { as: "worktree.status" });
-      await ask(
-        narrow,
-        "t3_worktree_status",
-        { extra: 1 },
-        { node: true, as: "worktree.status.extra" },
-      );
+      await ask(narrow, "t3_worktree_status", { extra: 1 }, { as: "worktree.status.extra" });
       await ask(narrow, "t3_worktree_list", {}, { as: "worktree.list" });
       await ask(
         narrow,
@@ -905,18 +808,8 @@ export const mcpThreadToolsFlow = {
         { threadId: "nobody" },
         { as: "worktree.list.unknown" },
       );
-      await ask(
-        narrow,
-        "t3_worktree_list",
-        { limit: -1 },
-        { node: true, as: "worktree.list.badLimit" },
-      );
-      await ask(
-        narrow,
-        "t3_worktree_list",
-        { extra: 1 },
-        { node: true, as: "worktree.list.extra" },
-      );
+      await ask(narrow, "t3_worktree_list", { limit: -1 }, { as: "worktree.list.badLimit" });
+      await ask(narrow, "t3_worktree_list", { extra: 1 }, { as: "worktree.list.extra" });
       await ask(
         narrow,
         "t3_worktree_handoff",
@@ -927,7 +820,7 @@ export const mcpThreadToolsFlow = {
         narrow,
         "t3_worktree_handoff",
         { branch: "x", extra: 1 },
-        { node: true, as: "worktree.handoff.extra" },
+        { as: "worktree.handoff.extra" },
       );
       await ask(
         narrow,
@@ -947,10 +840,5 @@ export const mcpThreadToolsFlow = {
       NodeFS.writeFileSync(files.release, "");
       await server.stop();
     }
-    // Were the witness to see nothing, ortresd would seem to have answered everything.
-    if (server.backend === "node" && misplaced.length > 0) {
-      throw new Error(`The witness missed calls: ${misplaced.join("; ")}`);
-    }
-    record("calls that ran in the wrong server", misplaced);
   },
 };

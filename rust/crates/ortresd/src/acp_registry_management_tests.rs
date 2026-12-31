@@ -1,5 +1,6 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+use crate::node_calls::test_link::FakeLink as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -9,7 +10,7 @@ use pretty_assertions::assert_eq;
 
 use super::*;
 use crate::acp_registry_host::tests::test_process_host;
-use crate::methods::{is_local, may_hand_back};
+use crate::methods::is_local;
 
 pub(crate) const FIXTURE: &str = "server.acpRegistryManagement";
 pub(crate) const SCOPES: [&str; 3] = [
@@ -213,22 +214,11 @@ async fn answers_every_recorded_case_like_node() {
             continue;
         }
         let answer = host.exit(tag, payload).await;
-        if name == "exits.list" {
-            // Node words an agent that broke off, and may ask it again: it changed nothing.
-            let handed_back = Exit::Failure(vec![ortres_protocol::CauseReason::Die(
-                match hand_back_because(HandBack::Io) {
-                    Failure::Die(defect) => defect,
-                    other => panic!("{other:?}"),
-                },
-            )]);
-            assert_eq!(answer, handed_back.encode(), "{name}");
-            continue;
-        }
         answers.push(json!([name, answer]));
         recorded.push(json!([name, case["exit"]]));
     }
     assert_eq!(answers, recorded);
-    assert_eq!(answers.len(), 39);
+    assert_eq!(answers.len(), 40);
 }
 
 #[tokio::test]
@@ -303,34 +293,18 @@ fn valid_requests() -> [(&'static str, Value); 5] {
 }
 
 #[tokio::test]
-async fn hands_back_while_node_is_not_connected() {
+async fn says_that_the_agent_was_not_ready_where_nobody_answers() {
     let mut host = Host::new("node");
     host.calls = Arc::new(NodeCalls::default());
     for (tag, payload) in valid_requests() {
         let exit = host.exit(tag, &payload).await;
         let reason = if tag == DELETE_SESSION {
-            HandBack::Lease
+            "session_delete_failed"
         } else {
-            HandBack::NodeCall
+            "probe_failed"
         };
-        let Failure::Die(defect) = hand_back_because(reason) else {
-            panic!("a hand-back dies");
-        };
-        assert_eq!(exit["cause"][0]["defect"], defect, "{tag}");
-        assert!(may_hand_back(tag), "{tag}");
+        assert_eq!(exit["cause"][0]["error"]["reason"], reason, "{tag}");
     }
-}
-
-#[test]
-fn says_that_a_change_got_no_turn_where_nobody_else_can_wait_for_it() {
-    let node = NodeCalls::default();
-    let with_node = no_turn(&node, "session_delete_failed");
-    assert_eq!(with_node, hand_back_because(HandBack::Lease));
-    node.answer_here(Box::new(|_, _| None));
-    let Failure::Fail(alone) = no_turn(&node, "session_delete_failed") else {
-        panic!("it is worded here");
-    };
-    assert_eq!(alone["reason"], "session_delete_failed");
 }
 
 #[tokio::test]

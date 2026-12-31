@@ -3,7 +3,6 @@ import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import * as NodeSqlite from "node:sqlite";
 
 import { closeWorld, keepClosed } from "./closed-world.mjs";
 import { nodeServers, witnessNode } from "./node-witness.mjs";
@@ -180,120 +179,31 @@ export async function waitForRuntime(home, timeoutMs) {
 }
 
 /**
- * Whether a process signs clients in as ortresd does: it alone holds this lock for itself, from
- * before its first write to its end (auth/owner.rs). The `t3` commands decide by it too.
+ * The reference Node server as the desktop app starts it: the bootstrap on fd 3, the app's reports
+ * read on fd 4 and the server's requests written to fd 5.
  */
-export function isSignInTaken(home) {
-  const file = NodePath.join(home, "userdata", "auth-owner.sqlite");
-  if (!NodeFS.existsSync(file)) return false;
-  const db = new NodeSqlite.DatabaseSync(file, { timeout: 0 });
-  try {
-    db.exec("BEGIN; SELECT * FROM sqlite_schema;");
-    return false;
-  } catch (error) {
-    if (error.errcode === 5) return true;
-    throw error;
-  } finally {
-    db.close();
-  }
-}
-
-/** With `rustAuth` a server in which Node signs clients in would prove nothing. */
-export function assertSignInTaken(home, logs) {
-  if (isSignInTaken(home)) return;
-  const reason = /ORTRES_RUST_AUTH has no effect[^\n"]*/.exec(logs)?.[0];
-  throw new Error(
-    `ortresd did not take over sign-in: ${reason ?? "it does not hold auth-owner.sqlite"}\n${logs}`,
-  );
-}
-
-/** The next server on this home needs the lock an ortresd holds until its process is gone. */
-async function waitForOrtresdExit(home) {
-  const started = Date.now();
-  for (;;) {
-    const db = new NodeSqlite.DatabaseSync(NodePath.join(home, "userdata", "ortresd-owner.sqlite"));
-    try {
-      db.exec("BEGIN EXCLUSIVE");
-      return;
-    } catch (error) {
-      if (Date.now() - started > 15_000) {
-        throw new Error("The ortresd of a stopped t3 still runs", { cause: error });
-      }
-    } finally {
-      db.close();
-    }
-    await sleep(100);
-  }
-}
-
-/**
- * What DesktopBackendManager.ts does: `ortresd --attach` first, then the server with ortresd's
- * address in its environment and the desktop's bootstrap on fd 3, and the server's output goes to
- * ortresd. With `desktopHost` the server reads the desktop app's reports on fd 4 and writes its
- * requests to fd 5.
- */
-async function spawnAsDesktop({ repoRoot, ortresdPath, env, home, port, desktopHost }) {
-  const options = { cwd: repoRoot, windowsHide: true, detached: NodePath.sep !== "\\" };
-  const spawnServer = (attached) => {
-    const server = NodeChildProcess.spawn(process.execPath, [nodeBin, "--bootstrap-fd", "3"], {
-      ...options,
-      env: { ...env, ...attached },
-      stdio: ["ignore", "pipe", "pipe", "pipe", ...(desktopHost ? ["pipe", "pipe"] : [])],
-    });
-    const bootstrap = {
-      mode: "desktop",
-      noBrowser: true,
-      port,
-      t3Home: home,
-      host: "127.0.0.1",
-      desktopBootstrapToken: "scenario-desktop",
-      tailscaleServeEnabled: false,
-      tailscaleServePort: 443,
-      ...(desktopHost ? { desktopHostFd: 4, desktopHostControlFd: 5 } : {}),
-    };
-    server.stdio[3].end(`${JSON.stringify(bootstrap)}\n`);
-    return server;
-  };
-  if (ortresdPath === undefined) return { server: spawnServer({}) };
-  const ortresd = NodeChildProcess.spawn(ortresdPath, ["--attach"], {
-    ...options,
+function spawnNodeForDesktop({ repoRoot, env, home, port }) {
+  const server = NodeChildProcess.spawn(process.execPath, [nodeBin, "--bootstrap-fd", "3"], {
+    cwd: repoRoot,
     env,
-    stdio: ["pipe", "pipe", "pipe"],
+    stdio: ["ignore", "pipe", "pipe", "pipe", "pipe", "pipe"],
+    windowsHide: true,
+    detached: NodePath.sep !== "\\",
   });
-  // It may end before the server's last output.
-  ortresd.stdin.on("error", () => {});
-  const attach = await new Promise((resolve, reject) => {
-    let text = "";
-    const onData = (data) => {
-      text += data;
-      const line = /^ORTRESD_ATTACH (.*)\n/m.exec(text);
-      if (line === null) return;
-      ortresd.stdout.off("data", onData);
-      resolve(JSON.parse(line[1]));
-    };
-    ortresd.stdout.on("data", onData);
-    ortresd.once("error", reject);
-    ortresd.once("exit", (code) => reject(new Error(`ortresd exited before attaching (${code})`)));
-  });
-  const server = spawnServer({
-    ORTRES_SIDECAR_PORT: String(attach.internalPort),
-    ORTRES_SIDECAR_SECRET: attach.secret,
-    ORTRES_ORTRESD_URL: attach.ortresdUrl,
-  });
-  server.stdout.pipe(ortresd.stdin);
-  return { server, ortresd };
-}
-
-/** The address `t3 pair` puts in the link it prints for another device. */
-function pairingOrigin(repoRoot, home, env) {
-  const { stdout, stderr } = NodeChildProcess.spawnSync(
-    process.execPath,
-    [nodeBin, "pair", "--base-dir", home],
-    { cwd: repoRoot, env, encoding: "utf8", timeout: 60_000 },
-  );
-  const link = /https?:\/\/\S+\/pair\b/.exec(stdout ?? "")?.[0];
-  if (link === undefined) throw new Error(`t3 pair printed no link\n${stderr}`);
-  return new URL(link).origin;
+  const bootstrap = {
+    mode: "desktop",
+    noBrowser: true,
+    port,
+    t3Home: home,
+    host: "127.0.0.1",
+    desktopBootstrapToken: "scenario-desktop",
+    tailscaleServeEnabled: false,
+    tailscaleServePort: 443,
+    desktopHostFd: 4,
+    desktopHostControlFd: 5,
+  };
+  server.stdio[3].end(`${JSON.stringify(bootstrap)}\n`);
+  return server;
 }
 
 /** `t3` is the program and first arguments of the server's commands. */
@@ -468,14 +378,6 @@ function refusals(home, since) {
   }
 }
 
-/** The server runs, but Node kept the threads. */
-export class NoTakeover extends Error {
-  constructor(logs) {
-    super(`ortresd did not take over the threads\n${logs}`);
-    this.reason = /ORTRES_RUST_ORCHESTRATOR has no effect[^\n"]*/.exec(logs)?.[0];
-  }
-}
-
 /** `ortresd --without-node` of a build in which nobody can sign in. */
 export class SignInShut extends Error {
   constructor() {
@@ -515,43 +417,23 @@ export async function startBackend(options) {
     throughProxy: backend !== "node",
   });
   const withoutNode = backend === "without-node";
-  const besideNode = backend !== "node" && !withoutNode;
-  if (besideNode && options.rustOrchestrator) env.ORTRES_RUST_ORCHESTRATOR = "1";
-  const rustAuth = besideNode && options.rustAuth === true;
-  if (rustAuth) env.ORTRES_RUST_AUTH = "1";
   const flags = ["--base-dir", home, "--port", String(port), "--host", "127.0.0.1", "--no-browser"];
   if (options.mtls) flags.push("--mtls");
-  if (backend !== "node" && (ortresdPath === undefined || !NodeFS.existsSync(ortresdPath))) {
+  if (withoutNode && (ortresdPath === undefined || !NodeFS.existsSync(ortresdPath))) {
     throw new Error(`ortresd binary not found at ${ortresdPath}`);
   }
   let child;
-  let ortresd;
-  const { desktopHost } = options;
-  if (backend === "node" && desktopHost) {
-    ({ server: child } = await spawnAsDesktop({ repoRoot, env, home, port, desktopHost }));
-  } else if (backend === "node" || backend === "t3") {
-    const entry = options.nodeEntry ?? nodeBin;
-    child = NodeChildProcess.spawn(process.execPath, [entry, ...flags], {
+  if (backend === "node" && options.desktopHost) {
+    child = spawnNodeForDesktop({ repoRoot, env, home, port });
+  } else if (backend === "node") {
+    child = NodeChildProcess.spawn(process.execPath, [options.nodeEntry ?? nodeBin, ...flags], {
       cwd: repoRoot,
-      env:
-        backend === "t3" ? { ...env, ORTRES_ORTRESD: "1", ORTRES_ORTRESD_PATH: ortresdPath } : env,
+      env,
       // The channel a service launcher has to the server it started.
       stdio: ["ignore", "pipe", "pipe", ...(options.launcher ? ["ipc"] : [])],
       windowsHide: true,
       detached: NodePath.sep !== "\\",
     });
-  } else if (backend === "ortresd") {
-    child = NodeChildProcess.spawn(
-      ortresdPath,
-      ["--node", process.execPath, "--node-entry", nodeBin, ...flags],
-      {
-        cwd: repoRoot,
-        env,
-        stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true,
-        detached: NodePath.sep !== "\\",
-      },
-    );
   } else if (withoutNode) {
     if (prepared?.staticDir) flags.push("--static-dir", prepared.staticDir);
     child = NodeChildProcess.spawn(ortresdPath, ["--without-node", ...flags], {
@@ -565,9 +447,6 @@ export async function startBackend(options) {
       windowsHide: true,
       detached: NodePath.sep !== "\\",
     });
-  } else if (backend === "desktop") {
-    const input = { repoRoot, ortresdPath, env, home, port, desktopHost };
-    ({ server: child, ortresd } = await spawnAsDesktop(input));
   } else {
     throw new Error(`Unknown backend: ${backend}`);
   }
@@ -589,16 +468,10 @@ export async function startBackend(options) {
   };
   child.stdout.on("data", (data) => append("", data));
   child.stderr.on("data", (data) => append("!", data));
-  ortresd?.stderr.on("data", (data) => append("!", data));
 
   const exited = new Promise((resolve) => {
     child.once("exit", (code, signal) => resolve({ code, signal }));
   });
-
-  const ortresdExited =
-    ortresd === undefined
-      ? Promise.resolve(true)
-      : new Promise((resolve) => ortresd.once("exit", () => resolve(true)));
 
   const lookForNode = ({ isStarted = false } = {}) => {
     if (!withoutNode) return;
@@ -626,17 +499,6 @@ export async function startBackend(options) {
     ]);
     assertPublicPort(runtime.origin);
     lookForNode({ isStarted: true });
-    // Node keeps the threads when ortresd cannot run them, and every flow would pass all the same.
-    const taken = NodePath.join(home, "userdata", "orchestration-backups", "current.json");
-    if (besideNode && options.rustOrchestrator && !NodeFS.existsSync(taken)) {
-      throw new NoTakeover(logs);
-    }
-    if (rustAuth || withoutNode) assertSignInTaken(home, logs);
-    if (backend === "t3") {
-      if (logs.includes("Running without Ortres's Rust server")) {
-        throw new Error(`t3 runs without ortresd\n${logs}`);
-      }
-    }
     const { origin } = runtime;
     const signsIn = options.signIn !== false;
     const signIn = async () => {
@@ -676,7 +538,6 @@ export async function startBackend(options) {
       if (ticket === undefined) {
         throw new Error(`${backend} did not issue a WebSocket ticket: ${lastError}\n${logs}`);
       }
-      if (backend === "desktop") assertPublicPort(pairingOrigin(repoRoot, home, env));
       const wsUrl = new URL(origin);
       wsUrl.protocol = wsUrl.protocol === "https:" ? "wss:" : "ws:";
       wsUrl.pathname = "/ws";
@@ -701,26 +562,19 @@ export async function startBackend(options) {
       /** The link this server printed for its owner. It holds a pairing code. */
       startupLink: () => startupLink,
       refusals: (since) => refusals(home, since),
-      processes: () => descendants([child.pid, ortresd?.pid]),
+      processes: () => descendants([child.pid]),
       isRunning: () => child.exitCode === null && child.signalCode === null,
       /** The server with all that it started, each with the memory that is its own. */
-      memory: () => ({ root: child.pid, processes: processesUnder([child.pid, ortresd?.pid]) }),
+      memory: () => ({ root: child.pid, processes: processesUnder([child.pid]) }),
       /** `hard` leaves the server no moment to put anything in order, as a crash does. */
       async stop({ keep = options.keep, hard = false } = {}) {
         if (child.exitCode === null && child.signalCode === null) lookForNode();
         client?.close();
-        if (hard) killHard([child.pid, ortresd?.pid]);
+        if (hard) killHard([child.pid]);
         else killTree(child);
         const limit = keep ? 15_000 : 5000;
         const ended = await Promise.race([exited, sleep(limit)]);
-        // It ends by itself once the server's output does. A signal while it stops its agents
-        // would cut that short.
-        const ortresdEnded = await Promise.race([ortresdExited, sleep(limit)]);
-        killTree(ortresd);
-        if (keep && (ended === undefined || ortresdEnded === undefined)) {
-          throw new Error(`${backend} did not stop\n${logs}`);
-        }
-        if (backend === "t3") await waitForOrtresdExit(home);
+        if (keep && ended === undefined) throw new Error(`${backend} did not stop\n${logs}`);
         if (withoutNode) for (const one of refusals(home, startedAt)) options.refused?.add(one);
         if (!keep) {
           try {
@@ -729,18 +583,13 @@ export async function startBackend(options) {
         }
       },
       /**
-       * Kills ortresd alone, or the server where there is none, runs `meanwhile` beside what is
-       * left, and ends that too. The home stays for the next server.
+       * Kills the server alone, runs `meanwhile` beside what is left, and ends that too. The home
+       * stays for the next server.
        */
       async crash(meanwhile) {
         lookForNode();
-        const before = processesUnder([child.pid, ortresd?.pid]);
-        const front =
-          backend === "t3"
-            ? before.find(({ parent, name }) => parent === child.pid && name.includes(ortresdPath))
-            : { pid: (ortresd ?? child).pid };
-        if (front === undefined) throw new Error("No ortresd runs under this t3");
-        process.kill(front.pid, "SIGKILL");
+        const before = processesUnder([child.pid]);
+        process.kill(child.pid, "SIGKILL");
         // Those with another parent now, but not one that got the number of a process that ended.
         const left = () =>
           processesUnder(before.map(({ pid }) => pid)).filter((now) =>
@@ -754,18 +603,12 @@ export async function startBackend(options) {
             if (Date.now() - started > 15_000) throw new Error(`${backend} did not end`);
             await sleep(100);
           }
-          // `t3` had time to note the crash if finding the rest took long, as on Windows. After two
-          // of those it runs without ortresd, and a flow may kill it more often than that.
-          if (backend === "t3") {
-            NodeFS.rmSync(NodePath.join(home, "userdata", "ortresd-server.json"), { force: true });
-          }
         };
         await meanwhile().finally(endRest);
       },
     };
   } catch (error) {
     killTree(child);
-    killTree(ortresd);
     if (!options.keep) {
       try {
         NodeFS.rmSync(tmp, { recursive: true, force: true });

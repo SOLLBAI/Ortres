@@ -3,8 +3,7 @@ import * as NodePath from "node:path";
 
 import { createProject, launchThread, makeIds } from "./flows.mjs";
 import { createPathMask, makeGitRepository, sleep } from "./harness.mjs";
-import { AGENT, call, door, holderProvider, noteNodeCalls } from "./mcp-endpoint-flow.mjs";
-import { wordedHere } from "./mcp-protocol-flow.mjs";
+import { AGENT, call, door, holderProvider } from "./mcp-endpoint-flow.mjs";
 
 const WAIT_MS = 60_000;
 const NO_TAB = { tabId: "tab_missing" };
@@ -37,12 +36,11 @@ const REFUSED = [
 ];
 
 /**
- * The preview tools as a running agent whose thread has no tab. ortresd answers them itself and
- * asks the browser of the server; a witness in Node says which calls reached Node's `/mcp`.
+ * The preview tools as a running agent whose thread has no tab, which asks
+ * the browser of the server.
  */
 export const mcpPreviewToolsFlow = {
   name: "mcp-preview-tools",
-  threads: true,
   async run({ startPeer, repoRoot }, record) {
     const ids = makeIds();
     let step = 700;
@@ -54,10 +52,8 @@ export const mcpPreviewToolsFlow = {
         files = {
           door: NodePath.join(folder, "door.json"),
           release: NodePath.join(folder, "release"),
-          inNode: NodePath.join(folder, "node-calls.txt"),
         };
         return {
-          env: noteNodeCalls(files.inNode),
           settings: {
             projectSettingsFolded: true,
             defaultModelSelection: AGENT,
@@ -67,15 +63,7 @@ export const mcpPreviewToolsFlow = {
         };
       },
     });
-    const hasNode = server.backend !== "without-node";
-    const takenOver =
-      hasNode &&
-      server.backend !== "node" &&
-      NodeFS.existsSync(
-        NodePath.join(server.home, "userdata", "orchestration-backups", "current.json"),
-      );
     const mask = createPathMask([["TMP", server.tmp]]);
-    const misplaced = [];
 
     try {
       const workspace = makeGitRepository(NodePath.join(server.tmp, "workspace-preview"));
@@ -97,16 +85,9 @@ export const mcpPreviewToolsFlow = {
       const session = await door({ url: inside.url, mask }, inside.authorization).open();
 
       let requests = 0;
-      const ask = async (name, args, node = false) => {
+      const ask = async (name, args) => {
         const id = ++requests;
         const answer = await session.post(call(id, name, args));
-        const reached =
-          NodeFS.existsSync(files.inNode) &&
-          NodeFS.readFileSync(files.inNode, "utf8").includes(`${session.id} ${id} `);
-        const goesToNode = takenOver ? node && !wordedHere(answer.body) : hasNode;
-        if (reached !== goesToNode) {
-          misplaced.push(`${name}: answered by ${reached ? "Node" : "ortresd"}`);
-        }
         const body = answer.body.startsWith("{") ? JSON.parse(answer.body) : undefined;
         return { status: answer.status, result: body?.result ?? body?.error ?? answer.body };
       };
@@ -120,7 +101,7 @@ export const mcpPreviewToolsFlow = {
       record("preview_status", status);
       for (const [name, args] of CALLS) record(name, await ask(name, args));
       for (const [name, args] of REFUSED) {
-        record(`${name} ${JSON.stringify(args)}`, await ask(name, args, true));
+        record(`${name} ${JSON.stringify(args)}`, await ask(name, args));
       }
       const { sessions, nextCursor } = (await ask("t3_preview_list", { limit: 5 })).result
         .structuredContent;
@@ -129,10 +110,5 @@ export const mcpPreviewToolsFlow = {
       NodeFS.writeFileSync(files.release, "");
       await server.stop();
     }
-    // Were the witness to see nothing, ortresd would seem to have answered everything.
-    if (server.backend === "node" && misplaced.length > 0) {
-      throw new Error(`The witness missed calls: ${misplaced.join("; ")}`);
-    }
-    record("calls that ran in the wrong server", misplaced);
   },
 };

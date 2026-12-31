@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-//! `terminal.*` of ws.ts and the other side of apps/server/src/ortresd/OrtresdTerminals.test.ts,
-//! over a fake PTY and a fake Node.
+//! `terminal.*` of ws.ts, over a fake PTY and a fake Node.
 
+use crate::node_calls::test_link::FakeLink as _;
 use std::sync::Mutex;
 
 use futures::channel::mpsc as frames;
@@ -180,10 +180,6 @@ impl Fixture {
 
     fn operator(&self) -> Client {
         self.client(&["terminal:operate", "terminal:read"])
-    }
-
-    fn node_client(&self) -> Client {
-        connect(node_routes(Router::new(), self.terminals, &self.node, None))
     }
 }
 
@@ -545,90 +541,6 @@ async fn each_connection_is_one_viewer_and_the_smallest_sizes_the_terminal() {
 }
 
 #[tokio::test]
-async fn node_uses_the_same_terminals_without_preparing_them_again() {
-    let fixture = quiet();
-    let node = fixture.node_client();
-    let tag = |method: &str| format!("internal.terminal.{method}");
-    let terminal = fixture.terminal();
-    let open = json!({ "input": terminal, "restores": false });
-    let opened = soon(node.call(&tag("open"), open)).await;
-    assert_eq!(opened.unwrap()["status"], "running");
-    assert_eq!(
-        asked_for(&fixture.asked, PREPARE_LAUNCH),
-        Vec::<Value>::new()
-    );
-    assert_eq!(
-        soon(node.call(&tag("getShell"), terminal.clone())).await,
-        Ok(json!("fake-shell"))
-    );
-
-    let input = with(terminal.clone(), json!({ "maxHistoryBytes": 2 }));
-    let attach = json!({ "input": input, "viewerId": "viewer-1" });
-    let mut attached = node.subscribe(&tag("attach"), attach);
-    assert_eq!(next(&mut attached).await["type"], "snapshot");
-    let resize = with(terminal.clone(), json!({ "cols": 90, "rows": 20 }));
-    let resize = json!({ "input": resize, "viewerId": "viewer-1" });
-    assert_eq!(
-        soon(node.call(&tag("resize"), resize)).await,
-        Ok(Value::Null)
-    );
-    assert_eq!(lock(&fixture.pty.process().resizes).last(), Some(&(90, 20)));
-    let write = json!({ "input": with(terminal.clone(), json!({ "data": "x" })) });
-    assert_eq!(soon(node.call(&tag("write"), write)).await, Ok(Value::Null));
-
-    // A client of ortresd meets the same shell.
-    let mut observed = fixture.operator().subscribe(OBSERVE, terminal.clone());
-    assert_eq!(next(&mut observed).await["snapshot"]["pid"], 9000);
-    assert_eq!(fixture.pty.spawned(), 1);
-
-    let thread = json!({ "threadId": "thread-2" });
-    let busy = soon(node.call(&tag("hasActiveSubprocess"), thread.clone())).await;
-    assert_eq!(busy, Ok(json!(false)));
-    for method in ["closeOnSettle", "closeIdle"] {
-        assert_eq!(
-            soon(node.call(&tag(method), thread.clone())).await,
-            Ok(Value::Null)
-        );
-    }
-    assert_eq!(
-        soon(node.call(&tag("close"), terminal.clone())).await,
-        Ok(Value::Null)
-    );
-    let closed = soon(node.call(&tag("clear"), terminal)).await;
-    assert!(matches!(closed, Err(CallError::Fail(_))), "{closed:?}");
-}
-
-#[tokio::test]
-async fn node_hears_the_events_of_the_terminal_it_names() {
-    let fixture = quiet();
-    let node = fixture.node_client();
-    let ids = json!({ "threadId": "thread-1", "terminalId": "term-1" });
-    let mut events = node.subscribe("internal.terminal.events", ids.clone());
-    assert_eq!(next(&mut events).await, Value::Null);
-    let mut terminals = node.subscribe("internal.terminal.metadata", json!({}));
-    assert_eq!(next(&mut terminals).await["type"], "snapshot");
-
-    let other = with(fixture.terminal(), json!({ "terminalId": "term-2" }));
-    for terminal in [other, fixture.terminal()] {
-        soon(node.call("internal.terminal.open", json!({ "input": terminal })))
-            .await
-            .unwrap();
-    }
-    fixture.pty.process().emit("hello");
-    loop {
-        let event = next(&mut events).await;
-        assert_eq!(event["terminalId"], "term-1");
-        if event["type"] == "output" {
-            assert_eq!(event["data"], "hello");
-            break;
-        }
-    }
-    let upsert = next(&mut terminals).await;
-    assert_eq!(upsert["type"], "upsert");
-    assert_eq!(upsert["terminal"]["terminalId"], "term-2");
-}
-
-#[tokio::test]
 async fn a_client_that_leaves_ends_its_stream_and_not_the_shell() {
     let fixture = quiet();
     let client = fixture.operator();
@@ -645,39 +557,25 @@ async fn a_client_that_leaves_ends_its_stream_and_not_the_shell() {
 }
 
 #[tokio::test]
-async fn the_terminals_stay_in_node_without_an_adapter() {
+async fn the_terminals_start_only_with_an_adapter() {
     let dir = tempfile::tempdir().unwrap();
     let folder = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
     let folders = json!({
         "logsDir": folder("logs"), "managedBinaryCacheDir": folder("cache"),
         "managedBinaryToolsDir": folder("tools"),
     });
-    let start = "internal.terminal.start";
     let (node, _) = fake_node(Box::new(|_, _| None));
     let terminals: &'static Terminals = Box::leak(Box::default());
-    let without = connect(node_routes(Router::new(), terminals, &node, None));
-    assert_eq!(
-        soon(without.call(start, folders.clone())).await,
-        Ok(json!(false))
-    );
+    assert_eq!(terminals.start(&node, None, &folders), Ok(json!(false)));
     assert!(!terminals.are_here());
     assert!(!dir.path().join("logs").exists());
-    let died = soon(without.call("internal.terminal.clear", json!({}))).await;
-    assert_eq!(died, Err(CallError::Die(json!("ortresd has no terminals"))));
 
     let pty: Arc<dyn PtyAdapter> = Arc::new(FakePty::default());
-    let with_pty = connect(node_routes(Router::new(), terminals, &node, Some(pty)));
-    let incomplete = soon(with_pty.call(start, json!({}))).await;
-    assert!(
-        matches!(incomplete, Err(CallError::Die(_))),
-        "{incomplete:?}"
-    );
-    // Node asks again after it lost its connection.
+    let incomplete = terminals.start(&node, Some(pty.clone()), &json!({}));
+    assert!(matches!(incomplete, Err(Failure::Die(_))), "{incomplete:?}");
     for _ in 0..2 {
-        assert_eq!(
-            soon(with_pty.call(start, folders.clone())).await,
-            Ok(json!(true))
-        );
+        let started = terminals.start(&node, Some(pty.clone()), &folders);
+        assert_eq!(started, Ok(json!(true)));
     }
     assert!(terminals.are_here());
     assert!(dir.path().join("logs").is_dir());
@@ -698,34 +596,6 @@ async fn stopping_ortresd_ends_the_shells_and_keeps_their_history() {
         .map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap())
         .collect();
     assert_eq!(saved, ["saved"]);
-}
-
-#[tokio::test]
-async fn node_s_own_launch_restores_only_with_a_recovery() {
-    let root = tempfile::tempdir().unwrap();
-    let worktree = root.path().join("idle");
-    let path = worktree.clone();
-    let fixture = fixture(move |tag, _| {
-        (tag == RESTORE_WORKTREE).then(|| {
-            std::fs::create_dir(&path).unwrap();
-            Exit::Success(json!(true))
-        })
-    });
-    let node = fixture.node_client();
-    let cwd = json!(worktree.to_string_lossy());
-    let input = with(
-        fixture.terminal(),
-        json!({ "cwd": cwd, "worktreePath": cwd }),
-    );
-    let open = |restores: bool| {
-        let payload = json!({ "input": input, "restores": restores });
-        soon(node.call("internal.terminal.open", payload))
-    };
-    let missing = CallError::Fail(json!({ "_tag": "TerminalCwdNotFoundError", "cwd": cwd }));
-    assert_eq!(open(false).await, Err(missing));
-    assert_eq!(asked_for(&fixture.asked, RESTORE_WORKTREE).len(), 0);
-    assert_eq!(open(true).await.unwrap()["status"], "running");
-    assert_eq!(asked_for(&fixture.asked, RESTORE_WORKTREE).len(), 1);
 }
 
 #[tokio::test]
@@ -752,8 +622,7 @@ async fn closing_deleting_or_stopping_ends_a_launch_that_waits_for_the_workspace
                 // `ResourceCleanupService.cleanupTerminals`
                 "delete" => {
                     let thread = json!({ "threadId": "thread-1", "deleteHistory": true });
-                    let node = fixture.node_client();
-                    node.call("internal.terminal.close", thread).await.unwrap();
+                    client.call(CLOSE, thread).await.unwrap();
                 }
                 _ => fixture.terminals.shutdown().await,
             }
@@ -986,51 +855,32 @@ async fn answers(router: Router, frames: &[String], last: &str) -> Vec<Value> {
 #[tokio::test]
 async fn a_write_that_cuts_an_emoji_reaches_the_shell_and_ends_no_request() {
     let ids = r#""threadId":"thread-1","terminalId":"term-1""#;
-    for from_node in [false, true] {
-        let fixture = quiet();
-        soon(fixture.operator().call(OPEN, fixture.terminal()))
-            .await
-            .unwrap();
-        let scopes = ["terminal:operate", "terminal:read"].map(str::to_owned);
-        let (router, events, write) = if from_node {
-            let router = node_routes(Router::new(), fixture.terminals, &fixture.node, None);
-            (
-                router,
-                "internal.terminal.events",
-                "internal.terminal.write",
-            )
-        } else {
-            let scopes = Arc::new(scopes.into_iter().collect());
-            let router = client_routes(Router::new(), fixture.terminals, &scopes, &fixture.node);
-            (router, SUBSCRIBE_METADATA, WRITE)
-        };
-        let request = |id: u32, tag: &str, payload: &str| {
-            format!(
-                r#"{{"_tag":"Request","id":"{id}","tag":"{tag}","payload":{payload},"headers":[]}}"#
-            )
-        };
-        let written = |data: &str| {
-            let input = format!(r#"{{{ids},"data":"{data}"}}"#);
-            if from_node {
-                format!(r#"{{"input":{input},"viewerId":"viewer"}}"#)
-            } else {
-                input
-            }
-        };
-        let frames = [
-            request(1, events, "{}"),
-            request(2, write, &written(r"a\ud83d")),
-            request(3, write, &written(r"\ude00b")),
-        ];
-        let answers = answers(router, &frames, "3").await;
-        assert!(answers.iter().all(|answer| answer["_tag"] != "Defect"));
-        let mut exits = answers.iter().filter(|answer| answer["_tag"] == "Exit");
-        assert!(exits.all(|answer| answer["requestId"] != "1"));
-        // Node encodes each half for itself too (rust/fixtures/golden/terminal.write).
-        let writes = lock(&fixture.pty.process().writes).clone();
-        let expected = ["a\u{fffd}", "\u{fffd}b"].map(|text| text.as_bytes().to_vec());
-        assert_eq!(writes, expected, "from Node: {from_node}");
-    }
+    let fixture = quiet();
+    soon(fixture.operator().call(OPEN, fixture.terminal()))
+        .await
+        .unwrap();
+    let scopes = ["terminal:operate", "terminal:read"].map(str::to_owned);
+    let scopes = Arc::new(scopes.into_iter().collect());
+    let router = client_routes(Router::new(), fixture.terminals, &scopes, &fixture.node);
+    let request = |id: u32, tag: &str, payload: &str| {
+        format!(
+            r#"{{"_tag":"Request","id":"{id}","tag":"{tag}","payload":{payload},"headers":[]}}"#
+        )
+    };
+    let written = |data: &str| format!(r#"{{{ids},"data":"{data}"}}"#);
+    let frames = [
+        request(1, SUBSCRIBE_METADATA, "{}"),
+        request(2, WRITE, &written(r"a\ud83d")),
+        request(3, WRITE, &written(r"\ude00b")),
+    ];
+    let answers = answers(router, &frames, "3").await;
+    assert!(answers.iter().all(|answer| answer["_tag"] != "Defect"));
+    let mut exits = answers.iter().filter(|answer| answer["_tag"] == "Exit");
+    assert!(exits.all(|answer| answer["requestId"] != "1"));
+    // Node encodes each half for itself too (rust/fixtures/golden/terminal.write).
+    let writes = lock(&fixture.pty.process().writes).clone();
+    let expected = ["a\u{fffd}", "\u{fffd}b"].map(|text| text.as_bytes().to_vec());
+    assert_eq!(writes, expected);
 }
 
 #[tokio::test]

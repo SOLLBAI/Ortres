@@ -206,7 +206,6 @@ function turnsFlow({
   const MODEL = { instanceId, model };
   return {
     name,
-    threads: true,
     async run(peers, record) {
       const settings = {
         agents: [agent],
@@ -434,7 +433,6 @@ function modelServerFlow(name, version, tracked, lostByChange) {
   });
   return {
     name,
-    threads: true,
     async run(peers, record) {
       const heard = [];
       const models = await serveModel(heard);
@@ -535,7 +533,6 @@ function modelServerFlow(name, version, tracked, lostByChange) {
  */
 const updatesFlow = {
   name: "provider-updates",
-  threads: true,
   async run(peers, record) {
     const updated = [
       ["opencode", "fake-opencode.mjs", "1", "opencode-ai", "POST /session/:session/prompt_async"],

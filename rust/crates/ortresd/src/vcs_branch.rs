@@ -138,12 +138,6 @@ impl VcsState {
         let _ = self.repository_identities.set(identities);
     }
 
-    pub fn forget_repository_identity(&self, cwd: &str) {
-        if let Some(identities) = self.repository_identities.get() {
-            identities.forget(cwd);
-        }
-    }
-
     pub fn set_collation_ported(&self, ported: bool) {
         let _ = self.collation_ported.set(ported);
     }

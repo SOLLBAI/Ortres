@@ -239,49 +239,6 @@ async fn node_hears_once_of_a_detail_read_here() {
 }
 
 #[tokio::test]
-async fn reads_over_another_hosts_project_go_back_to_node_unasked() {
-    let replay = whole_recording();
-    let server = reading(&replay, "https://gitlab.com/acme/api.git").await;
-    let elsewhere = json!({ "projectId": "p2", "repository": "acme/api", "number": 2 });
-    let here = json!({ "projectId": "p1", "repository": "acme/web", "number": 7 });
-    for (method, payload) in [
-        ("list", json!({ "state": "open" })),
-        ("filterOptions", json!({ "kind": "labels" })),
-        ("listStats", json!({ "refs": [here, elsewhere.clone()] })),
-        ("routing", elsewhere),
-        ("routingIdentity", json!({ "host": "gitlab.com" })),
-    ] {
-        let method = format!("pullRequests.{method}");
-        let call = Arc::clone(&server.live).call(&method, payload);
-        assert_eq!(within(call).await, Err(hand_back()), "{method}");
-    }
-    assert_eq!(lock(&replay).asked.len(), 0);
-
-    let one = json!({ "state": "merged", "projectIds": ["p1"] });
-    let answer = within(Arc::clone(&server.live).call("pullRequests.list", one)).await;
-    assert_eq!(answer.unwrap()["entries"][0]["number"], 8);
-}
-
-#[tokio::test]
-async fn without_node_no_read_asks_the_host() {
-    let replay = whole_recording();
-    let server = server_over(
-        "https://github.com/acme/web.git",
-        Some(Arc::new(NodeCalls::default())),
-        replaying(Arc::clone(&replay)),
-        Asked::default(),
-    )
-    .await;
-    for method in READS {
-        let cases: Vec<Value> = serde_json::from_str(&fixture(method, "cases.json")).unwrap();
-        let name = format!("pullRequests.{method}");
-        let call = Arc::clone(&server.live).call(&name, cases[0]["payload"].clone());
-        assert_eq!(within(call).await, Err(hand_back()), "{method}");
-    }
-    assert_eq!(lock(&replay).asked.len(), 0);
-}
-
-#[tokio::test]
 async fn an_agent_reads_and_reruns_a_check_of_github_here() {
     let replay = whole_recording();
     let job = "repos/acme/web/actions/jobs/5";

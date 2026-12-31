@@ -1,5 +1,6 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+use crate::node_calls::test_link::FakeLink as _;
 use futures::StreamExt;
 use ortres_protocol::Exit;
 use pretty_assertions::assert_eq;

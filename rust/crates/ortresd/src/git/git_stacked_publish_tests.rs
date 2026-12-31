@@ -308,20 +308,9 @@ async fn ends_the_push_of_a_caller_that_left() {
 }
 
 #[tokio::test]
-async fn hands_back_before_it_writes() {
+async fn refuses_before_it_writes_without_services() {
     let fixture = fixture(written()).await;
     let unsupported = Some(hand_back_because(HandBack::Unsupported));
-    // A host nothing names yet, which a rescan in Node may.
-    let remote = [
-        "remote",
-        "set-url",
-        "origin",
-        "git@code.example.test:o/r.git",
-    ];
-    fixture.git("repos/lonely", &["remote", "add", "origin", "none"]);
-    fixture.git("repos/lonely", &remote);
-    let (events, failure) = fixture.run(&fixture.payload("lonely", "push")).await;
-    assert_eq!((events, failure), (Vec::new(), unsupported.clone()));
 
     // No services: a server that could not read its settings.
     let input = ActionInput::read(&fixture.payload("fresh", "push")).unwrap();

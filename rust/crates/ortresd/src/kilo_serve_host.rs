@@ -316,6 +316,7 @@ impl KiloServeHost {
     }
 
     /// Stops the servers of this host.
+    #[cfg(test)]
     pub async fn close(&self) {
         let owners = lock(&self.owners).clone();
         close(owners).await;
