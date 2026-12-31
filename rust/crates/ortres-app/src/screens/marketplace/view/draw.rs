@@ -480,7 +480,7 @@ impl MarketplaceView {
             )
             .child(
                 h_flex()
-                    .flex_grow()
+                    .flex_grow(1.0)
                     .items_end()
                     .flex_wrap()
                     .gap_1p5()
@@ -601,7 +601,7 @@ impl MarketplaceView {
                 if !open {
                     let _ = view.update(cx, |this, cx| {
                         let mut calls = Calls::default();
-                        activate_intent(&mut this.state, super::Intent::Close, &mut calls);
+                        activate_intent(&mut this.state, Intent::Close, &mut calls);
                         this.focus.focus(window, cx);
                         cx.notify();
                     });

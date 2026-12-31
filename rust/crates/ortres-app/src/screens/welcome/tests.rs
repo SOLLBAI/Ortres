@@ -1,6 +1,6 @@
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use core::prelude::v1::test;
 
@@ -369,12 +369,13 @@ fn renders_the_recorded_pictures(cx: &mut TestAppContext) {
         for theme in [crate::theme::Theme::light(), crate::theme::Theme::dark()] {
             let opening = cx.update(|cx| {
                 crate::theme::apply_to_gpui_kit(&theme, cx);
-                gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
-                    recorded(picture, window, cx)
+                cx.open_window(WindowOptions::default(), |window, cx| {
+                    let view = recorded(picture, window, cx);
+                    cx.new(|cx| gpui_kit::component::Root::new(view, window, cx))
                 })
             });
             cx.run_until_parked();
-            let (window, _) = ready(opening).expect("the welcome window opens");
+            let window: AnyWindowHandle = ready(opening).expect("the welcome window opens").into();
             cx.run_until_parked();
             cx.update_window(window, |_, window, cx| {
                 window.render_frame(cx);

@@ -1,9 +1,9 @@
 //! The page of `MarketplacePage.tsx` and `MarketplaceItemCard.tsx`, fed by the server.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
+use gpui_kit::component::button::Button as KitButton;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use super::strings as s;
 use super::{
-    CatalogLoad, Category, Connection, Health, InstallScope, Installation, Machine,
+    CatalogLoad, Category, Connection, Health, InstallScope, Installation, Intent, Machine,
     MarketplaceItem, MarketplaceMutations, Mutation, ScreenState, Section, Sort, UiAction,
     activate_intent, agent_template_dependencies, all_tags, apply_ui, installed_scope_label,
     marketplace_agent_options, marketplace_project_options, marketplace_reach,
@@ -28,7 +28,7 @@ use crate::live::{self, Live};
 use crate::theme::Theme;
 use crate::ui::{
     Badge, BadgeSize, BadgeVariant, Button, ButtonSize, ButtonVariant, Dialog, Empty,
-    EmptyMediaVariant, InputField, Skeleton, SkeletonShape, Spinner, Switch,
+    EmptyMediaVariant, InputField, Spinner, Switch,
 };
 
 /// Collects the calls `apply_ui` asks for, to send them afterwards.
@@ -215,7 +215,7 @@ impl MarketplaceView {
         let live = Live::get(cx);
         let config = live.and_then(Live::server_config);
         let projects: Vec<Value> = live
-            .map(Live::shell)
+            .and_then(Live::shell)
             .and_then(|shell| {
                 shell.snapshot.as_ref().map(|snapshot| {
                     snapshot
@@ -675,7 +675,7 @@ impl MarketplaceView {
         let dialog = self.state.install_dialog.is_some() || self.state.selected_id.is_some();
         if event.keystroke.key == "escape" && dialog {
             let mut calls = Calls::default();
-            activate_intent(&mut self.state, super::Intent::Close, &mut calls);
+            activate_intent(&mut self.state, Intent::Close, &mut calls);
             self.focus.focus(window, cx);
             cx.stop_propagation();
             cx.notify();
