@@ -1,26 +1,708 @@
-//! Placeholder for screen D2 (Files: the text and code viewer).
-//! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
-
-pub const SCREEN_ID: &str = "D2";
-pub const IMPLEMENTED: bool = false;
-
-pub fn render(
-    shell: &mut crate::shell::Shell,
-    window: &mut gpui_kit::Window,
-    cx: &mut gpui_kit::Context<crate::shell::Shell>,
-) -> gpui_kit::AnyElement {
-    crate::shell::render_placeholder(shell, window, cx)
-}
+//! One opened file: its text to read and edit, or the view that fits its kind
+//! (`apps/web/src/components/files/FilePreviewPanel.tsx`).
 
 pub mod document;
+mod lines;
+mod load;
 pub mod media;
+mod save;
+mod strings;
 pub mod table;
 
-/// This part of the thread page (`thread/page.rs`); `None` while it has nothing to show.
-pub fn part(
-    _: &gpui_kit::Entity<crate::screens::thread::page::ThreadContext>,
-    _: &mut gpui_kit::Window,
-    _: &mut gpui_kit::App,
-) -> Option<gpui_kit::AnyView> {
+#[cfg(test)]
+mod tests;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::component::input::{Editor, EditorState, InputEvent, Position};
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{Icon, IconName};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use ortres_client::store::Rows;
+use serde_json::json;
+
+use self::document::DocumentView;
+use self::lines::{Lines, LinesView};
+use self::load::{Content, Place, read};
+use self::media::ImageView;
+use self::save::Saves;
+use self::table::TableView;
+use self::table::notebook::NotebookView;
+use super::shared::{
+    READ_FILES, WRITE_FILES, folder, is_absolute, is_connected, loading, may, message, preference,
+    tool_button, toolbar,
+};
+use crate::live::{self, Live};
+use crate::screens::thread::page::ThreadContext;
+use crate::theme::Theme;
+use crate::ui::markdown::{MarkdownOptions, markdown_view};
+use crate::ui::{Alert, AlertVariant, Failed};
+
+pub const SCREEN_ID: &str = "D2";
+pub const IMPLEMENTED: bool = true;
+
+const SAVE_AFTER: Duration = Duration::from_millis(500);
+const COPIED_FOR: Duration = Duration::from_secs(2);
+
+/// A file is a tab of the thread page, so its address shows that page.
+pub fn render(
+    shell: &mut crate::shell::Shell,
+    window: &mut Window,
+    cx: &mut Context<crate::shell::Shell>,
+) -> AnyElement {
+    crate::screens::thread::page::render(shell, window, cx)
+}
+
+/// Each file has a tab of its own, which [`open`] makes.
+pub fn part(_: &Entity<ThreadContext>, _: &mut Window, _: &mut App) -> Option<AnyView> {
     None
+}
+
+/// The view of the file at `path`, scrolled to `line`, which counts from 1.
+pub fn open(
+    context: &Entity<ThreadContext>,
+    path: &str,
+    line: Option<u32>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<FileView> {
+    let context = context.clone();
+    let path = path.to_owned();
+    cx.new(|cx| FileView::new(context, path, line, window, cx))
+}
+
+enum Body {
+    /// Nothing was asked for: there is no folder or connection yet.
+    Idle,
+    Loading,
+    Failed(String),
+    Text(Entity<EditorState>),
+    Long(Entity<LinesView>),
+    Image(Entity<ImageView>),
+    Table {
+        table: Entity<TableView>,
+        source: Entity<LinesView>,
+    },
+    Notebook(Entity<NotebookView>),
+    Outside(Entity<DocumentView>),
+}
+
+pub struct FileView {
+    context: Entity<ThreadContext>,
+    path: String,
+    project: String,
+    place: Option<Place>,
+    body: Body,
+    /// Counts requests, so a late answer cannot replace a newer one.
+    request: u64,
+    line: Option<u32>,
+    /// Shows the text of a table, or the rendered form of Markdown.
+    other_mode: bool,
+    /// The text as the server has it.
+    saved: String,
+    saves: Saves,
+    save: Option<Task<()>>,
+    copied: Option<Task<()>>,
+    explorer: Option<AnyView>,
+    show_explorer: bool,
+    markdown_scroll: ScrollHandle,
+    window: AnyWindowHandle,
+    /// The checkpoints when the file was read; new ones mean that an agent may have changed it.
+    checkpoints: Rows,
+    typed: Option<Subscription>,
+    _subscriptions: [Subscription; 2],
+}
+
+/// Outlives a closed file for as long as its last write takes to start.
+struct LastWrite;
+
+impl FileView {
+    pub fn new(
+        context: Entity<ThreadContext>,
+        path: String,
+        line: Option<u32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let follow = cx.observe_in(&context, window, |this, _, window, cx| {
+            this.follow(window, cx);
+        });
+        let closed = cx.on_release(|this, cx| {
+            if let (Some(text), Some(place)) = (this.saves.close(), &this.place) {
+                let payload = write_request(place, &text);
+                cx.new(|cx| {
+                    live::call(
+                        cx,
+                        "projects.writeFile",
+                        payload,
+                        |_: &mut LastWrite, _, _| {},
+                    );
+                    LastWrite
+                });
+            }
+        });
+        let mut this = Self {
+            context,
+            path,
+            project: String::new(),
+            place: None,
+            body: Body::Idle,
+            request: 0,
+            line,
+            other_mode: false,
+            saved: String::new(),
+            saves: Saves::default(),
+            save: None,
+            copied: None,
+            explorer: None,
+            show_explorer: false,
+            markdown_scroll: ScrollHandle::new(),
+            window: window.window_handle(),
+            checkpoints: Rows::default(),
+            typed: None,
+            _subscriptions: [follow, closed],
+        };
+        this.follow(window, cx);
+        this
+    }
+
+    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let context = self.context.read(cx);
+        let place = folder(context, cx).and_then(|folder| {
+            self.project = folder.project;
+            Some(Place {
+                thread_id: context.thread_id()?.to_owned(),
+                cwd: folder.cwd,
+                path: self.path.clone(),
+            })
+        });
+        let checkpoints = context
+            .timeline()
+            .and_then(|timeline| Some(timeline.state().projection.as_ref()?.checkpoints.clone()));
+        let can_read = is_connected(cx) && may(READ_FILES, cx);
+        let turn_ended = checkpoints
+            .as_ref()
+            .is_some_and(|rows| !Arc::ptr_eq(rows, &self.checkpoints));
+        if let Some(rows) = checkpoints {
+            self.checkpoints = rows;
+        }
+        if place.is_some() && place != self.place && can_read {
+            self.place = place;
+            self.body = Body::Loading;
+            self.load(cx);
+        } else if self.place.is_some() && can_read && turn_ended && !self.saves.is_dirty() {
+            self.load(cx);
+        }
+        self.apply_access(window, cx);
+        cx.notify();
+    }
+
+    fn can_edit(&self, cx: &App) -> bool {
+        !is_absolute(&self.path) && may(WRITE_FILES, cx)
+    }
+
+    /// Follows the permission and the wrapping of lines.
+    fn apply_access(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (readonly, wrap) = (!self.can_edit(cx), wraps(cx));
+        if let Body::Text(editor) = &self.body {
+            editor.update(cx, |editor, cx| {
+                editor.set_readonly(readonly, cx);
+                editor.set_soft_wrap(wrap, window, cx);
+            });
+        }
+        if !readonly && self.save.is_none() {
+            self.write(cx);
+        }
+    }
+
+    fn load(&mut self, cx: &mut Context<Self>) {
+        let Some(place) = self.place.clone() else {
+            return;
+        };
+        self.request += 1;
+        let request = self.request;
+        live::run(
+            cx,
+            move |data| async move { Ok(read(data, place).await) },
+            move |this, answer, cx| {
+                if this.request != request {
+                    return;
+                }
+                match answer {
+                    Ok(Ok(content)) => {
+                        let view = cx.entity();
+                        // An editor needs the window, which a finished request does not have.
+                        let _ = this.window.update(cx, |_, window, cx| {
+                            view.update(cx, |this, cx| this.show(content, window, cx));
+                        });
+                    }
+                    Ok(Err(error)) => this.fail(error),
+                    Err(error) => this.fail(error.to_string()),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    /// Keeps what is shown already: a file that was read once is better than an error.
+    fn fail(&mut self, error: String) {
+        if matches!(self.body, Body::Idle | Body::Loading | Body::Failed(_)) {
+            self.body = Body::Failed(error);
+        }
+    }
+
+    fn show(&mut self, content: Content, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(place) = self.place.clone() else {
+            return;
+        };
+        self.body = match content {
+            Content::Text(text) => {
+                if let Body::Text(editor) = &self.body {
+                    // Someone may have typed while the file was read again.
+                    if !self.saves.is_dirty() && text != self.saved {
+                        self.saved.clone_from(&text);
+                        editor.update(cx, |editor, cx| editor.set_value(text, window, cx));
+                    }
+                    return;
+                }
+                self.saved.clone_from(&text);
+                Body::Text(self.editor(text, window, cx))
+            }
+            Content::Long(lines) => Body::Long(cx.new(|cx| LinesView::new(lines, cx))),
+            Content::Table { sheet, source } => {
+                let lines = Arc::new(Lines::new(source));
+                Body::Table {
+                    table: cx.new(|cx| TableView::new(sheet, cx)),
+                    source: cx.new(|cx| LinesView::new(lines, cx)),
+                }
+            }
+            Content::Notebook(notebook) => {
+                Body::Notebook(cx.new(|cx| NotebookView::new(notebook, cx)))
+            }
+            Content::Image { bytes, format } => {
+                Body::Image(cx.new(|cx| ImageView::new(place, format, bytes, cx)))
+            }
+            Content::Outside(media, bytes) => {
+                let page = self.web_page(cx);
+                Body::Outside(cx.new(|cx| DocumentView::new(place, media, bytes, page, cx)))
+            }
+        };
+        if let Some(line) = self.line.take() {
+            self.reveal(line, window, cx);
+        }
+    }
+
+    fn editor(
+        &mut self,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<EditorState> {
+        let (readonly, wrap) = (!self.can_edit(cx), wraps(cx));
+        let editor = cx.new(|cx| {
+            let mut editor = EditorState::new(window, cx)
+                .line_number(true)
+                .searchable(true)
+                .soft_wrap(wrap)
+                .default_value(text);
+            editor.set_readonly(readonly, cx);
+            editor
+        });
+        self.typed = Some(cx.subscribe(&editor, |this, editor, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                let text = editor.read(cx).value().to_string();
+                this.edited(text, cx);
+            }
+        }));
+        editor
+    }
+
+    /// The page of the thread in the web app.
+    fn web_page(&self, cx: &App) -> Option<String> {
+        let base = Live::get(cx)?.web_base_url()?.trim_end_matches('/');
+        let context = self.context.read(cx);
+        Some(format!(
+            "{base}/{}/{}",
+            context.environment_id()?,
+            context.thread_id()?
+        ))
+    }
+
+    /// Scrolls to a line, counted from 1, in the text of the file.
+    pub fn reveal(&mut self, line: u32, window: &mut Window, cx: &mut Context<Self>) {
+        match &self.body {
+            Body::Text(editor) => {
+                self.other_mode = false;
+                let position = Position {
+                    line: line.max(1) - 1,
+                    character: 0,
+                };
+                editor.update(cx, |editor, cx| {
+                    editor.set_cursor_position(position, window, cx);
+                    editor.focus(window, cx);
+                });
+            }
+            Body::Long(lines) => lines.update(cx, |lines, cx| lines.reveal(line, cx)),
+            Body::Table { source, .. } => {
+                self.other_mode = true;
+                source.update(cx, |source, cx| source.reveal(line, cx));
+            }
+            _ => self.line = Some(line),
+        }
+        cx.notify();
+    }
+
+    fn edited(&mut self, text: String, cx: &mut Context<Self>) {
+        // Showing a newer version of the file is a change too, but nobody made it here.
+        if text == self.saved && !self.saves.is_dirty() {
+            return;
+        }
+        self.saves.edited(text);
+        self.save = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SAVE_AFTER).await;
+            let _ = this.update(cx, |this, cx| {
+                this.save = None;
+                this.write(cx);
+            });
+        }));
+        cx.notify();
+    }
+
+    fn write(&mut self, cx: &mut Context<Self>) {
+        if !self.can_edit(cx) || !is_connected(cx) {
+            return;
+        }
+        let Some(place) = self.place.clone() else {
+            return;
+        };
+        let Some(text) = self.saves.start() else {
+            return;
+        };
+        live::call(
+            cx,
+            "projects.writeFile",
+            write_request(&place, &text),
+            move |this: &mut Self, answer, cx| {
+                let written = answer.is_ok();
+                if written {
+                    this.saved.clone_from(&text);
+                }
+                this.saves.ended(text, written);
+                // After a failure the next edit or a click on the notice tries again.
+                if written && this.save.is_none() {
+                    this.write(cx);
+                }
+                cx.notify();
+            },
+        );
+        cx.notify();
+    }
+
+    fn text(&self, cx: &App) -> Option<String> {
+        Some(match &self.body {
+            Body::Text(editor) => editor.read(cx).value().to_string(),
+            Body::Long(lines) => lines.read(cx).text().to_owned(),
+            Body::Table { source, .. } => source.read(cx).text().to_owned(),
+            _ => return None,
+        })
+    }
+
+    fn copy(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = self.text(cx) else {
+            return;
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.copied = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COPIED_FOR).await;
+            let _ = this.update(cx, |this, cx| {
+                this.copied = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn toggle_explorer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_explorer = !self.show_explorer;
+        if self.show_explorer && self.explorer.is_none() {
+            self.explorer = super::files::part(&self.context, window, cx);
+        }
+        cx.notify();
+    }
+
+    fn is_markdown(&self) -> bool {
+        let path = self.path.to_lowercase();
+        [".md", ".markdown", ".mdx"]
+            .iter()
+            .any(|extension| path.ends_with(extension))
+    }
+
+    fn render_toolbar(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let mode = match &self.body {
+            Body::Text(_) if self.is_markdown() => Some(if self.other_mode {
+                (strings::MARKDOWN_SOURCE, AssetIcon::CodeXml)
+            } else {
+                (strings::RENDER_MARKDOWN, AssetIcon::Eye)
+            }),
+            Body::Table { .. } => Some(if self.other_mode {
+                (strings::SHOW_TABLE, AssetIcon::Table2)
+            } else {
+                (strings::SHOW_SOURCE, AssetIcon::CodeXml)
+            }),
+            _ => None,
+        };
+        let is_text = matches!(
+            self.body,
+            Body::Text(_) | Body::Long(_) | Body::Table { .. }
+        );
+        let wrap = wraps(cx);
+        toolbar(theme)
+            .child(self.render_place(theme))
+            .when_some(mode, |bar, (label, icon)| {
+                bar.child(
+                    tool_button("file-mode", Icon::new(icon), label, self.other_mode).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.other_mode = !this.other_mode;
+                            cx.notify();
+                        }),
+                    ),
+                )
+            })
+            .when(matches!(self.body, Body::Text(_)), |bar| {
+                bar.child(
+                    tool_button(
+                        "file-wrap",
+                        Icon::new(AssetIcon::TextWrap),
+                        if wrap {
+                            strings::NO_WRAP
+                        } else {
+                            strings::WRAP
+                        },
+                        wrap,
+                    )
+                    .on_click(move |_, _, cx| {
+                        // The choice applies at once; only the next start would miss it.
+                        let _ = live::save_preferences(cx, &[("wordWrap", json!(!wrap))]);
+                    }),
+                )
+            })
+            .when(is_text, |bar| {
+                let copied = self.copied.is_some();
+                bar.child(
+                    tool_button(
+                        "file-copy",
+                        if copied {
+                            IconName::Check
+                        } else {
+                            IconName::Copy
+                        },
+                        if copied {
+                            strings::COPIED
+                        } else {
+                            strings::COPY
+                        },
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.copy(cx))),
+                )
+            })
+            .when(
+                matches!(self.body, Body::Long(_) | Body::Table { .. }),
+                |bar| {
+                    bar.child(
+                        tool_button(
+                            "file-save",
+                            Icon::new(AssetIcon::Download),
+                            strings::SAVE,
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(text) = this.text(cx) {
+                                let name = super::shared::file_name(&this.path);
+                                document::save_as(name, Arc::new(text.into_bytes()), cx);
+                            }
+                        })),
+                    )
+                },
+            )
+            .child(
+                tool_button(
+                    "file-explorer",
+                    Icon::new(AssetIcon::FolderTree),
+                    if self.show_explorer {
+                        strings::HIDE_EXPLORER
+                    } else {
+                        strings::SHOW_EXPLORER
+                    },
+                    self.show_explorer,
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_explorer(window, cx))),
+            )
+            .into_any_element()
+    }
+
+    /// The project, the folders and the name.
+    fn render_place(&self, theme: &Theme) -> Div {
+        let muted = theme.colors.muted_foreground;
+        let (folders, name) = match self.path.rsplit_once(['/', '\\']) {
+            Some((folders, name)) => (Some(folders), name),
+            None => (None, self.path.as_str()),
+        };
+        let project = (!is_absolute(&self.path) && !self.project.is_empty())
+            .then(|| format!("{} / ", self.project));
+        let folders = folders.map(|folders| format!("{} / ", folders.replace(['/', '\\'], " / ")));
+        div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .text_xs()
+            .children(
+                [project, folders]
+                    .into_iter()
+                    .flatten()
+                    .map(|part| div().min_w_0().truncate().text_color(muted).child(part)),
+            )
+            .child(div().flex_none().child(name.to_owned()))
+    }
+
+    fn render_body(&self, cx: &mut Context<Self>) -> AnyElement {
+        match &self.body {
+            Body::Idle => {
+                let reason = if !is_connected(cx) {
+                    strings::NOT_CONNECTED
+                } else if !may(READ_FILES, cx) {
+                    strings::NO_PERMISSION
+                } else {
+                    strings::NO_PROJECT
+                };
+                message("file-empty", reason)
+            }
+            Body::Loading => loading("file-loading", strings::LOADING),
+            Body::Failed(error) => div()
+                .p_3()
+                .child(
+                    Failed::new("file-failed", strings::FAILED)
+                        .description(format!("{error} {}", self.path))
+                        .retry_label(strings::RETRY)
+                        .on_retry(cx.listener(|this, _, _, cx| {
+                            this.body = Body::Loading;
+                            this.load(cx);
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+            Body::Text(editor) if self.other_mode => {
+                let base_dir = self
+                    .path
+                    .rsplit_once('/')
+                    .map(|(folder, _)| folder.to_owned());
+                let options = MarkdownOptions {
+                    cwd: self.place.as_ref().map(|place| place.cwd.clone()),
+                    base_dir,
+                    ..MarkdownOptions::default()
+                };
+                let text = editor.read(cx).value();
+                div()
+                    .id("file-markdown")
+                    .relative()
+                    .size_full()
+                    .child(
+                        div()
+                            .id("file-markdown-scroll")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.markdown_scroll)
+                            .p_4()
+                            .text_sm()
+                            .child(markdown_view("file-markdown-text", text, options)),
+                    )
+                    .vertical_scrollbar(&self.markdown_scroll)
+                    .into_any_element()
+            }
+            Body::Text(editor) => div()
+                .size_full()
+                .child(
+                    Editor::new(editor)
+                        .h(relative(1.))
+                        .appearance(false)
+                        .bordered(false)
+                        .aria_label(strings::CONTENTS),
+                )
+                .into_any_element(),
+            Body::Long(lines) => lines.clone().into_any_element(),
+            Body::Table { source, .. } if self.other_mode => source.clone().into_any_element(),
+            Body::Table { table, .. } => table.clone().into_any_element(),
+            Body::Notebook(notebook) => notebook.clone().into_any_element(),
+            Body::Image(image) => image.clone().into_any_element(),
+            Body::Outside(document) => document.clone().into_any_element(),
+        }
+    }
+}
+
+fn wraps(cx: &App) -> bool {
+    preference("wordWrap", true, cx)
+}
+
+fn write_request(place: &Place, text: &str) -> serde_json::Value {
+    json!({ "cwd": place.cwd, "relativePath": place.path, "contents": text })
+}
+
+impl Render for FileView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::installed(cx).clone();
+        let read_only = matches!(self.body, Body::Text(_)) && !may(WRITE_FILES, cx);
+        let explorer = self.explorer.clone().filter(|_| self.show_explorer);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(self.render_toolbar(&theme, cx))
+            .when(read_only, |view| {
+                view.child(
+                    div().flex_none().p_2().child(
+                        Alert::new("file-read-only")
+                            .variant(AlertVariant::Info)
+                            .description(strings::READ_ONLY),
+                    ),
+                )
+            })
+            .when(self.saves.failed, |view| {
+                view.child(
+                    div().flex_none().p_2().child(
+                        Failed::new("file-save-failed", strings::SAVE_FAILED)
+                            .retry_label(strings::RETRY)
+                            .on_retry(cx.listener(|this, _, _, cx| this.write(cx))),
+                    ),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .child(self.render_body(cx)),
+                    )
+                    .when_some(explorer, |row, explorer| {
+                        row.child(
+                            div()
+                                .flex_none()
+                                .w(px(220.))
+                                .h_full()
+                                .border_l_1()
+                                .border_color(theme.colors.border)
+                                .child(explorer),
+                        )
+                    }),
+            )
+    }
 }

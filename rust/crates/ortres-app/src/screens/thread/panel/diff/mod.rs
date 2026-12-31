@@ -1,24 +1,713 @@
-//! Placeholder for screen D1 (Diffs: the viewer).
-//! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
+//! The diff tab: what to compare, the diff itself and the list of changed files
+//! (`apps/web/src/components/DiffPanel.tsx`). [`view::DiffView`] and [`files::ChangedFiles`]
+//! know nothing about threads, so the review of a pull request can use them too.
+
+pub mod comment;
+pub mod files;
+mod load;
+pub mod patch;
+mod rows;
+mod strings;
+mod turns;
+pub mod view;
+
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::{Icon, IconName};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use ortres_client::store::Rows;
+use ortres_shared::changed_file_kind::is_test_changed_file;
+use serde_json::json;
+
+use self::files::ChangedFiles;
+use self::load::{Commit, Loaded, Selection, Target, read_commits, read_refs};
+use self::turns::{Turn, turns};
+use self::view::{DiffOptions, DiffView, stat};
+use super::shared::{
+    READ_FILES, failure, folder, is_connected, loading, may, menu_button, message, preference,
+    tool_button, toolbar,
+};
+use crate::live::{self, Live};
+use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent};
+use crate::theme::Theme;
+use crate::ui::{Alert, AlertVariant, Failed};
 
 pub const SCREEN_ID: &str = "D1";
-pub const IMPLEMENTED: bool = false;
+pub const IMPLEMENTED: bool = true;
 
+const MOST_REFS: u64 = 100;
+
+/// The diff is a tab of the thread page, so its address shows that page.
 pub fn render(
     shell: &mut crate::shell::Shell,
-    window: &mut gpui_kit::Window,
-    cx: &mut gpui_kit::Context<crate::shell::Shell>,
-) -> gpui_kit::AnyElement {
-    crate::shell::render_placeholder(shell, window, cx)
+    window: &mut Window,
+    cx: &mut Context<crate::shell::Shell>,
+) -> AnyElement {
+    crate::screens::thread::page::render(shell, window, cx)
 }
 
-pub mod files;
+/// The diff tab of the right panel.
+pub fn part(context: &Entity<ThreadContext>, window: &mut Window, cx: &mut App) -> Option<AnyView> {
+    let context = context.clone();
+    Some(cx.new(|cx| DiffPanel::new(context, window, cx)).into())
+}
 
-/// This part of the thread page (`thread/page.rs`); `None` while it has nothing to show.
-pub fn part(
-    _: &gpui_kit::Entity<crate::screens::thread::page::ThreadContext>,
-    _: &mut gpui_kit::Window,
-    _: &mut gpui_kit::App,
-) -> Option<gpui_kit::AnyView> {
-    None
+enum State {
+    /// Nothing was asked for: there is no turn, folder or connection yet.
+    Idle,
+    Loading,
+    Ready,
+    Failed(String),
+}
+
+pub struct DiffPanel {
+    context: Entity<ThreadContext>,
+    selection: Selection,
+    base: Option<String>,
+    turns: Vec<Turn>,
+    /// The checkpoints and their scopes that `turns` were read from.
+    read: (Rows, Rows),
+    commits: Option<(Vec<Commit>, bool)>,
+    refs: Vec<String>,
+    /// The folder that `commits` and `refs` were read in.
+    listed: Option<(String, Option<String>)>,
+    target: Option<Target>,
+    /// Counts requests, so a late answer cannot replace a newer one.
+    request: u64,
+    state: State,
+    loaded: Loaded,
+    diff: Entity<DiffView>,
+    files: Entity<ChangedFiles>,
+    show_files: bool,
+    hide_tests: bool,
+    _context: Subscription,
+}
+
+fn options(hide_tests: bool, cx: &App) -> DiffOptions {
+    let layout = Live::get(cx).and_then(|live| {
+        let layout = live.preferences().values().get("diffLayout")?;
+        Some(layout.as_str()? == "split")
+    });
+    DiffOptions {
+        split: layout.unwrap_or(false),
+        wrap: preference("wordWrap", true, cx),
+        collapsed: preference("diffFilesCollapsed", true, cx),
+        hide_tests,
+    }
+}
+
+impl DiffPanel {
+    pub fn new(context: Entity<ThreadContext>, _: &mut Window, cx: &mut Context<Self>) -> Self {
+        let panel = cx.weak_entity();
+        let opens = context.clone();
+        let diff = cx.new(|cx| {
+            DiffView::new(options(false, cx), cx)
+                .on_comment(Rc::new(move |comment, _, cx| {
+                    let _ = panel.update(cx, |this, cx| {
+                        let text = comment::to_message(
+                            &comment,
+                            &this.section_id(),
+                            &this.section_title(),
+                        );
+                        this.context
+                            .update(cx, |_, cx| cx.emit(ThreadEvent::InsertText(text)));
+                    });
+                }))
+                .on_open_file(Rc::new(move |path, _, cx| {
+                    let tab = PanelTab::File {
+                        path: path.to_owned(),
+                        line: None,
+                    };
+                    opens.update(cx, |_, cx| cx.emit(ThreadEvent::OpenPanel(tab)));
+                }))
+        });
+        let shown = diff.clone();
+        let files = cx.new(|cx| {
+            ChangedFiles::new(
+                Rc::new(move |path, _, cx| shown.update(cx, |diff, cx| diff.reveal(path, cx))),
+                cx,
+            )
+        });
+        let follow = cx.observe(&context, |this: &mut Self, _, cx| this.follow(cx));
+        let mut this = Self {
+            context,
+            selection: Selection::default(),
+            base: None,
+            turns: Vec::new(),
+            read: <(Rows, Rows)>::default(),
+            commits: None,
+            refs: Vec::new(),
+            listed: None,
+            target: None,
+            request: 0,
+            state: State::Idle,
+            loaded: Loaded::default(),
+            diff,
+            files,
+            show_files: false,
+            hide_tests: false,
+            _context: follow,
+        };
+        this.follow(cx);
+        this
+    }
+
+    pub fn view(&self) -> &Entity<DiffView> {
+        &self.diff
+    }
+
+    /// Reads the thread again and asks for the diff when it would be another one.
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let rows = self
+            .context
+            .read(cx)
+            .timeline()
+            .and_then(|timeline| {
+                let state = timeline.state();
+                let projection = state.projection.as_ref()?;
+                let scopes = projection.checkpoint_scopes.clone();
+                Some((projection.checkpoints.clone(), scopes))
+            })
+            .unwrap_or_default();
+        // This runs on every change of the thread, and few of them end a turn.
+        if !Arc::ptr_eq(&rows.0, &self.read.0) || !Arc::ptr_eq(&rows.1, &self.read.1) {
+            self.turns = turns(&rows.0, &rows.1);
+            self.read = rows;
+            cx.notify();
+        }
+        let options = options(self.hide_tests, cx);
+        self.diff
+            .update(cx, |diff, cx| diff.set_options(options, cx));
+        let target = self.wanted(cx);
+        if target != self.target {
+            self.target = target;
+            self.load(cx);
+        }
+        self.list(cx);
+    }
+
+    fn wanted(&self, cx: &App) -> Option<Target> {
+        if !is_connected(cx) || !may(READ_FILES, cx) {
+            return None;
+        }
+        let ignore_whitespace = preference("diffIgnoreWhitespace", true, cx);
+        if let Selection::Turn(run) = &self.selection {
+            return Target::turn(run, &self.turns, ignore_whitespace);
+        }
+        let folder = folder(self.context.read(cx), cx)?;
+        Some(Target::Git {
+            selection: self.selection.clone(),
+            cwd: folder.cwd,
+            base: self.base.clone(),
+            ignore_whitespace,
+        })
+    }
+
+    fn load(&mut self, cx: &mut Context<Self>) {
+        self.request += 1;
+        cx.notify();
+        let thread_id = self.context.read(cx).thread_id().map(str::to_owned);
+        let (Some(target), Some(thread_id)) = (self.target.clone(), thread_id) else {
+            self.state = State::Idle;
+            self.show(Loaded::default(), cx);
+            return;
+        };
+        self.state = State::Loading;
+        let request = self.request;
+        live::run(
+            cx,
+            move |data| async move {
+                let (method, payload) = target.request(&thread_id);
+                let reply = data.call(None, method, payload).await?;
+                Ok(target.read(reply))
+            },
+            move |this, answer, cx| {
+                if this.request != request {
+                    return;
+                }
+                match answer {
+                    Ok(Some(loaded)) => {
+                        this.state = State::Ready;
+                        this.show(loaded, cx);
+                    }
+                    Ok(None) => this.state = State::Failed(strings::NO_PATCH.to_owned()),
+                    Err(error) => this.state = State::Failed(failure(&error)),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    fn show(&mut self, mut loaded: Loaded, cx: &mut Context<Self>) {
+        let document = Arc::new(std::mem::take(&mut loaded.document));
+        self.loaded = loaded;
+        let hide_tests = self.hide_tests;
+        self.files.update(cx, |files, cx| {
+            files.set_document(document.clone(), hide_tests, cx);
+        });
+        self.diff
+            .update(cx, |diff, cx| diff.set_document(document, cx));
+    }
+
+    /// Reads the commits and branches for the menus, once per folder and base.
+    fn list(&mut self, cx: &mut Context<Self>) {
+        if !is_connected(cx) || !may(READ_FILES, cx) {
+            return;
+        }
+        let Some(folder) = folder(self.context.read(cx), cx) else {
+            return;
+        };
+        let key = (folder.cwd.clone(), self.base.clone());
+        if self.listed.as_ref() == Some(&key) {
+            return;
+        }
+        self.listed = Some(key.clone());
+        let mut commits = json!({ "cwd": folder.cwd });
+        if let Some(base) = &self.base {
+            commits["baseRef"] = json!(base);
+        }
+        let asked = key.clone();
+        live::call(
+            cx,
+            "review.getBranchCommits",
+            commits,
+            move |this: &mut Self, answer, cx| {
+                if this.listed.as_ref() == Some(&asked) {
+                    this.commits = Some(answer.map(|it| read_commits(&it)).unwrap_or_default());
+                    cx.notify();
+                }
+            },
+        );
+        live::call(
+            cx,
+            "vcs.listRefs",
+            json!({ "cwd": folder.cwd, "limit": MOST_REFS }),
+            move |this: &mut Self, answer, cx| {
+                if this.listed.as_ref() == Some(&key) {
+                    this.refs = answer.map(|it| read_refs(&it)).unwrap_or_default();
+                    cx.notify();
+                }
+            },
+        );
+    }
+
+    fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
+        self.selection = selection;
+        self.follow(cx);
+        cx.notify();
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.listed = None;
+        self.list(cx);
+        self.load(cx);
+    }
+
+    fn turn(&self) -> Option<&Turn> {
+        let Selection::Turn(run) = &self.selection else {
+            return None;
+        };
+        self.turns
+            .iter()
+            .find(|turn| turn.run == *run)
+            .or(self.turns.first())
+    }
+
+    fn section_id(&self) -> String {
+        match &self.selection {
+            Selection::Branch => "branch".to_owned(),
+            Selection::Uncommitted => "unstaged".to_owned(),
+            Selection::Commit(sha) => format!("commit:{sha}"),
+            Selection::Turn(run) => {
+                format!("turn:{}", self.turn().map_or(run, |turn| &turn.run))
+            }
+        }
+    }
+
+    fn section_title(&self) -> String {
+        match &self.selection {
+            Selection::Branch => strings::CHANGES.to_owned(),
+            Selection::Uncommitted => strings::UNCOMMITTED.to_owned(),
+            Selection::Commit(sha) => self
+                .loaded
+                .commit_subject
+                .clone()
+                .unwrap_or_else(|| strings::COMMIT.replace("{sha}", short(sha))),
+            Selection::Turn(_) => match self.turn() {
+                Some(turn) => format!("{} {}", strings::TURN, turn.count),
+                None => strings::TURN.to_owned(),
+            },
+        }
+    }
+
+    fn scope_label(&self) -> String {
+        let latest = self.turns.first().map(|turn| &turn.run);
+        match self.turn() {
+            Some(turn) if Some(&turn.run) == latest => strings::LATEST_TURN.to_owned(),
+            None if matches!(self.selection, Selection::Turn(_)) => strings::LATEST_TURN.to_owned(),
+            _ => self.section_title(),
+        }
+    }
+
+    fn scope_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let label = self.scope_label();
+        let panel = cx.entity();
+        let held = Rc::new(Scopes {
+            selection: self.selection.clone(),
+            turns: self.turns.clone(),
+            commits: self.commits.clone(),
+        });
+        menu_button("diff-scope")
+            .accessibility_label(strings::SCOPE.replace("{scope}", &label))
+            .label(label)
+            .dropdown_caret(true)
+            .max_w(px(240.))
+            .dropdown_menu(move |menu, window, cx| held.menu(menu, &panel, window, cx))
+    }
+
+    fn base_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let refs = self.refs.clone();
+        let base = self.base.clone();
+        let panel = cx.entity();
+        let label = self
+            .loaded
+            .base
+            .clone()
+            .or_else(|| self.base.clone())
+            .unwrap_or_else(|| strings::AUTOMATIC.to_owned());
+        menu_button("diff-base")
+            .accessibility_label(strings::BASE)
+            .tooltip(strings::BASE)
+            .label(label)
+            .dropdown_caret(true)
+            .max_w(px(180.))
+            .dropdown_menu(move |menu, _, _| {
+                let choose = |to: Option<String>| {
+                    let panel = panel.clone();
+                    move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                        panel.update(cx, |this, cx| {
+                            this.base.clone_from(&to);
+                            this.follow(cx);
+                            cx.notify();
+                        });
+                    }
+                };
+                let menu = menu.scrollable(true).max_h(px(320.)).item(
+                    PopupMenuItem::new(strings::AUTOMATIC)
+                        .checked(base.is_none())
+                        .on_click(choose(None)),
+                );
+                if refs.is_empty() {
+                    return menu.label(strings::NO_REFS);
+                }
+                refs.iter().fold(menu, |menu, name| {
+                    menu.item(
+                        PopupMenuItem::new(name.clone())
+                            .checked(base.as_ref() == Some(name))
+                            .on_click(choose(Some(name.clone()))),
+                    )
+                })
+            })
+    }
+
+    fn save(key: &'static str, value: serde_json::Value, cx: &mut App) {
+        // The choice applies at once; only the next start would miss it.
+        let _ = live::save_preferences(cx, &[(key, value)]);
+    }
+
+    fn render_toolbar(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let options = options(self.hide_tests, cx);
+        let ignore_whitespace = preference("diffIgnoreWhitespace", true, cx);
+        let document = self.diff.read(cx).document().clone();
+        let tests = document
+            .files
+            .iter()
+            .filter(|file| is_test_changed_file(&file.path))
+            .count();
+        let setting = |id: &'static str, icon: AssetIcon, label: String, on: bool, key, value| {
+            tool_button(id, Icon::new(icon), label, on)
+                .on_click(move |_, _, cx| Self::save(key, json!(value), cx))
+        };
+        let tests_label = match (self.hide_tests, tests) {
+            (false, _) => strings::HIDE_TESTS.to_owned(),
+            (true, 1) => strings::SHOW_TEST.to_owned(),
+            (true, count) => strings::SHOW_TESTS.replace("{count}", &count.to_string()),
+        };
+        toolbar(theme)
+            .child(self.scope_menu(cx))
+            .when(self.selection == Selection::Branch, |bar| {
+                bar.child(self.base_menu(cx))
+            })
+            .child(div().flex_1())
+            .child(stat(document.added, document.removed, theme))
+            .child(
+                tool_button("diff-refresh", IconName::RefreshCw, strings::REFRESH, false)
+                    .loading(matches!(self.state, State::Loading))
+                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+            )
+            .child(setting(
+                "diff-fold-all",
+                if options.collapsed {
+                    AssetIcon::ChevronsUpDown
+                } else {
+                    AssetIcon::ChevronsDownUp
+                },
+                if options.collapsed {
+                    strings::EXPAND_ALL
+                } else {
+                    strings::COLLAPSE_ALL
+                }
+                .to_owned(),
+                false,
+                "diffFilesCollapsed",
+                json!(!options.collapsed),
+            ))
+            .child(setting(
+                "diff-layout",
+                if options.split {
+                    AssetIcon::Rows2
+                } else {
+                    AssetIcon::Columns2
+                },
+                if options.split {
+                    strings::STACKED
+                } else {
+                    strings::SPLIT
+                }
+                .to_owned(),
+                false,
+                "diffLayout",
+                json!(if options.split { "stacked" } else { "split" }),
+            ))
+            .child(setting(
+                "diff-wrap",
+                AssetIcon::TextWrap,
+                if options.wrap {
+                    strings::NO_WRAP
+                } else {
+                    strings::WRAP
+                }
+                .to_owned(),
+                options.wrap,
+                "wordWrap",
+                json!(!options.wrap),
+            ))
+            .child(setting(
+                "diff-whitespace",
+                AssetIcon::Pilcrow,
+                if ignore_whitespace {
+                    strings::SHOW_WHITESPACE
+                } else {
+                    strings::HIDE_WHITESPACE
+                }
+                .to_owned(),
+                !ignore_whitespace,
+                "diffIgnoreWhitespace",
+                json!(!ignore_whitespace),
+            ))
+            .when(tests > 0, |bar| {
+                bar.child(
+                    tool_button(
+                        "diff-tests",
+                        Icon::new(AssetIcon::FlaskConical),
+                        tests_label,
+                        self.hide_tests,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.hide_tests = !this.hide_tests;
+                        let hide = this.hide_tests;
+                        let document = this.diff.read(cx).document().clone();
+                        this.files
+                            .update(cx, |files, cx| files.set_document(document, hide, cx));
+                        this.follow(cx);
+                        cx.notify();
+                    })),
+                )
+            })
+            .child(
+                tool_button(
+                    "diff-tree",
+                    Icon::new(AssetIcon::FolderTree),
+                    if self.show_files {
+                        strings::HIDE_TREE
+                    } else {
+                        strings::SHOW_TREE
+                    },
+                    self.show_files,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.show_files = !this.show_files;
+                    cx.notify();
+                })),
+            )
+            .into_any_element()
+    }
+
+    fn render_body(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let has_files = !self.diff.read(cx).document().files.is_empty();
+        let missing = self.turn().is_some_and(|turn| turn.missing);
+        if self.context.read(cx).thread_id().is_none() {
+            return message("diff-empty", strings::NO_THREAD);
+        }
+        if !has_files && !matches!(self.state, State::Failed(_)) {
+            if !is_connected(cx) {
+                return message("diff-empty", strings::NOT_CONNECTED);
+            }
+            if !may(READ_FILES, cx) {
+                return message("diff-empty", strings::NO_PERMISSION);
+            }
+            if missing {
+                return message("diff-empty", strings::NO_REPOSITORY);
+            }
+        }
+        match &self.state {
+            State::Failed(error) => div()
+                .p_3()
+                .child(
+                    Failed::new("diff-failed", strings::FAILED)
+                        .description(error.clone())
+                        .retry_label(strings::RETRY)
+                        .on_retry(cx.listener(|this, _, _, cx| this.refresh(cx))),
+                )
+                .into_any_element(),
+            State::Loading if !has_files => loading(
+                "diff-loading",
+                match &self.selection {
+                    Selection::Branch => strings::LOADING_CHANGES,
+                    Selection::Uncommitted => strings::LOADING_UNCOMMITTED,
+                    Selection::Turn(_) => strings::LOADING_TURN,
+                    Selection::Commit(_) => strings::LOADING_COMMIT,
+                },
+            ),
+            State::Idle if matches!(self.selection, Selection::Turn(_)) => {
+                message("diff-empty", strings::NO_TURNS)
+            }
+            State::Idle => message("diff-empty", strings::NO_PATCH),
+            _ if !has_files => message("diff-empty", strings::NO_CHANGES),
+            _ => div()
+                .flex()
+                .size_full()
+                .child(div().flex_1().min_w_0().h_full().child(self.diff.clone()))
+                .when(self.show_files, |body| {
+                    body.child(
+                        div()
+                            .flex_none()
+                            .w(px(200.))
+                            .h_full()
+                            .border_l_1()
+                            .border_color(theme.colors.border)
+                            .child(self.files.clone()),
+                    )
+                })
+                .into_any_element(),
+        }
+    }
+}
+
+/// What the menu of comparisons lists.
+struct Scopes {
+    selection: Selection,
+    turns: Vec<Turn>,
+    commits: Option<(Vec<Commit>, bool)>,
+}
+
+impl Scopes {
+    fn menu(
+        self: &Rc<Self>,
+        menu: PopupMenu,
+        panel: &Entity<DiffPanel>,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
+    ) -> PopupMenu {
+        let latest = self.turns.first();
+        let latest_run = latest.map(|turn| turn.run.clone()).unwrap_or_default();
+        let is_latest = matches!(&self.selection, Selection::Turn(run) if *run == latest_run);
+        let (turns, commits) = (Rc::clone(self), Rc::clone(self));
+        let (turn_panel, commit_panel) = (panel.clone(), panel.clone());
+        menu.item(self.item(strings::CHANGES, Selection::Branch, panel))
+            .item(self.item(strings::UNCOMMITTED, Selection::Uncommitted, panel))
+            .item(
+                self.item(strings::LATEST_TURN, Selection::Turn(latest_run), panel)
+                    .checked(is_latest),
+            )
+            .separator()
+            .submenu(strings::TURN, window, cx, move |menu, _, _| {
+                let menu = menu.scrollable(true).max_h(px(320.));
+                if turns.turns.is_empty() {
+                    return menu.label(strings::NO_TURNS);
+                }
+                turns.turns.iter().fold(menu, |menu, turn| {
+                    let label = format!("{} {}", strings::TURN, turn.count);
+                    menu.item(turns.item(label, Selection::Turn(turn.run.clone()), &turn_panel))
+                })
+            })
+            .submenu(strings::COMMITS, window, cx, move |menu, _, _| {
+                let menu = menu.scrollable(true).max_h(px(320.)).max_w(px(384.));
+                let Some((list, truncated)) = &commits.commits else {
+                    return menu.label(strings::LOADING_COMMITS);
+                };
+                if list.is_empty() {
+                    return menu.label(strings::NO_COMMITS);
+                }
+                let menu = list.iter().fold(menu, |menu, commit| {
+                    let selection = Selection::Commit(commit.sha.clone());
+                    menu.item(commits.item(commit.subject.clone(), selection, &commit_panel))
+                });
+                if *truncated {
+                    menu.label(strings::LATEST_COMMITS.replace("{count}", &list.len().to_string()))
+                } else {
+                    menu
+                }
+            })
+    }
+
+    fn item(
+        &self,
+        label: impl Into<SharedString>,
+        selection: Selection,
+        panel: &Entity<DiffPanel>,
+    ) -> PopupMenuItem {
+        let panel = panel.clone();
+        PopupMenuItem::new(label)
+            .checked(self.selection == selection)
+            .on_click(move |_, _, cx| {
+                panel.update(cx, |this, cx| this.select(selection.clone(), cx));
+            })
+    }
+}
+
+fn short(sha: &str) -> &str {
+    sha.get(..7).unwrap_or(sha)
+}
+
+impl Render for DiffPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::installed(cx).clone();
+        let truncated = self.diff.read(cx).document().truncated;
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(self.render_toolbar(&theme, cx))
+            .when(truncated, |panel| {
+                panel.child(
+                    div().flex_none().p_2().child(
+                        Alert::new("diff-truncated")
+                            .variant(AlertVariant::Warning)
+                            .description(strings::TRUNCATED),
+                    ),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(self.render_body(&theme, cx)),
+            )
+    }
 }
