@@ -2,6 +2,7 @@
 //! page holds, how it is read from the server, and its tabs. The folders beside this one add
 //! their parts to the same [`PullRequestScreen`].
 
+mod handoff;
 mod header;
 pub mod model;
 pub(in crate::screens) mod parts;
@@ -146,6 +147,8 @@ pub struct PullRequestScreen {
     pub(super) invalidating: bool,
     pub(super) copied: Option<(String, Task<()>)>,
     pub(super) actions: Actions,
+    /// A checkout for a new thread is being prepared.
+    pub(super) handoff: bool,
     pub(super) comments: Comments,
     pub(super) pickers: Pickers,
     pub(super) activities: Activities,
@@ -185,6 +188,7 @@ impl PullRequestScreen {
             invalidating: false,
             copied: None,
             actions: Actions::default(),
+            handoff: false,
             comments: Comments::default(),
             pickers: Pickers::default(),
             activities: Activities::default(),

@@ -4,6 +4,7 @@ use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::Sizable;
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants};
 use gpui_kit::component::input::{Escape, InputEvent, InputState};
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -53,12 +54,59 @@ impl PullRequestScreen {
                         )
                     })
                     .children(self.stack_controls(detail, cx))
+                    .children(self.checkout_controls(detail, cx))
                     .children(self.primary_action(detail, cx))
                     .child(self.actions_menu(detail, cx)),
             )
             .child(self.title_row(detail, window, cx))
             .child(self.author_row(detail, cx))
             .child(self.branch_row(detail, cx))
+    }
+
+    /// Check out, and Resolve conflicts where there are some.
+    fn checkout_controls(&self, detail: &Detail, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut controls = Vec::new();
+        if detail.workspace_root.is_empty() {
+            return controls;
+        }
+        let allowed = super::allowed("git.preparePullRequestThread", cx);
+        let disabled = self.handoff || !allowed;
+        if detail.is_open() && detail.mergeability == "conflicting" {
+            controls.push(
+                KitButton::new("pull-request-resolve")
+                    .outline()
+                    .xsmall()
+                    .label(copy::RESOLVE_CONFLICTS)
+                    .disabled(disabled)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.hand_off(true, true, window, cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
+        let screen = cx.entity().downgrade();
+        let trigger = KitButton::new("pull-request-check-out")
+            .outline()
+            .xsmall()
+            .icon(AssetIcon::GitBranch)
+            .label(copy::CHECK_OUT)
+            .dropdown_caret(true)
+            .loading(self.handoff)
+            .disabled(disabled)
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                let item = |label: &'static str, worktree: bool| {
+                    let screen = screen.clone();
+                    PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                        let _ = screen.update(cx, |this, cx| {
+                            this.hand_off(worktree, false, window, cx);
+                        });
+                    })
+                };
+                menu.item(item(copy::IN_A_WORKTREE, true))
+                    .item(item(copy::IN_THIS_REPOSITORY, false))
+            });
+        controls.push(trigger.into_any_element());
+        controls
     }
 
     fn crumbs(&self, detail: &Detail) -> impl IntoElement + use<> {
