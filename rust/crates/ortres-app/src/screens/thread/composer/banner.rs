@@ -207,6 +207,8 @@ impl NoticeCard {
 
 #[cfg(test)]
 mod tests {
+    use core::prelude::v1::test;
+
     use super::*;
     use crate::theme::{Contrast, DarkStyle, DiffColorScheme, FontPreferences};
 
