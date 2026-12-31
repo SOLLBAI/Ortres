@@ -23,6 +23,8 @@ pub struct MarkdownEditor {
     allow_empty: bool,
     preview: bool,
     saving: bool,
+    /// The words of the button that sends, and of it while it does.
+    words: (&'static str, &'static str),
     _changes: Subscription,
 }
 
@@ -60,8 +62,13 @@ impl MarkdownEditor {
             allow_empty: start.allow_empty,
             preview: false,
             saving: false,
+            words: (copy::SAVE, copy::SAVING),
             _changes: changes,
         }
+    }
+
+    pub fn submits_as(&mut self, words: (&'static str, &'static str)) {
+        self.words = words;
     }
 
     pub fn set_saving(&mut self, saving: bool, cx: &mut Context<Self>) {
@@ -168,9 +175,9 @@ impl Render for MarkdownEditor {
                     .child(
                         Button::new(format!("{}-save", self.id))
                             .label(if self.saving {
-                                copy::SAVING
+                                self.words.1
                             } else {
-                                copy::SAVE
+                                self.words.0
                             })
                             .size(ButtonSize::Xs)
                             .variant(ButtonVariant::Outline)

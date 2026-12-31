@@ -51,12 +51,16 @@ const ME: &str = "@me";
 
 pub fn render(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyElement {
     let theme = shell.theme().clone();
-    let search = Search::from_route(shell.route());
+    let search = Search::opening(shell.route(), cx);
     let key = format!("{SCREEN_ID}:{}", shell.route().search());
     shell.view("main", key, window, cx, |window, cx| {
         IssueList::live(theme, search, window, cx)
     })
 }
+
+/// The hidden projects and the order, which come back on the next visit; a remembered filter
+/// would hide new work without saying so (`issueListPreferences.ts`).
+const PREFERENCE: &str = "t3.issues.preferences";
 
 /// What the list is narrowed to, under the names the address of the web page uses.
 #[derive(Clone, Debug, PartialEq)]
@@ -111,6 +115,27 @@ impl Search {
             assignee: find("assignee"),
             query: find("q").unwrap_or_default(),
         }
+    }
+
+    /// The route's search, or what is remembered when the route names nothing.
+    fn opening(route: &Route, cx: &App) -> Self {
+        let mut search = Self::from_route(route);
+        if !route.search().is_empty() {
+            return search;
+        }
+        let held = Live::get(cx).and_then(|live| live.preferences().values().get(PREFERENCE));
+        if let Some(held) = held {
+            search.hidden = serde_json::from_value(held["hidden"].clone()).unwrap_or_default();
+            search.created_first = held["order"] == "created";
+        }
+        search
+    }
+
+    fn remember(&self, cx: &mut App) {
+        let order = self.created_first.then_some("created");
+        let held = json!({ "hidden": self.hidden, "order": order });
+        // Without the file the list only opens on everything next time.
+        let _ = live::save_preferences(cx, &[(PREFERENCE, held)]);
     }
 
     /// Without its filters; the project, the order and what was typed have their own controls.
@@ -315,6 +340,11 @@ impl IssueList {
         change(&mut self.search);
         if self.search == before {
             return;
+        }
+        if (&before.hidden, before.created_first)
+            != (&self.search.hidden, self.search.created_first)
+        {
+            self.search.remember(cx);
         }
         self.list.value = None;
         self.list.error = None;

@@ -284,3 +284,31 @@ fn a_saved_view_keeps_the_search_and_its_name_is_single() {
     assert_eq!(super::views::name_error("mine", &views, Some("one")), None);
     assert!(super::views::name_error("  ", &views, None).is_some());
 }
+
+#[gpui_kit::test]
+fn the_project_and_the_order_come_back_on_the_next_visit(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply_to_gpui_kit(&Theme::light(), cx);
+        cx.set_global(Live::offline());
+    });
+    let (list, cx) = cx.add_window_view(|window, cx| {
+        PullRequestList::live(Theme::light(), Search::default(), window, cx)
+    });
+    list.update(cx, |list, cx| {
+        list.change(cx, |search| {
+            search.project = Some("p1".to_owned());
+            search.sort = Sort::parse("newest");
+            search.author = Some("fern".to_owned());
+        });
+    });
+    let opened = |path: &str, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| Search::opening(&Route::parse(path), cx))
+    };
+    let next = opened("/pull-requests", cx);
+    assert_eq!(next.project.as_deref(), Some("p1"));
+    assert_eq!(next.sort, Sort::parse("newest"));
+    // A filter is not remembered, and an address that says what to show wins.
+    assert_eq!(next.author, None);
+    assert_eq!(opened("/pull-requests?state=closed", cx).project, None);
+}

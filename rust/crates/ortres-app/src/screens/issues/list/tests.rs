@@ -154,3 +154,26 @@ fn the_address_of_an_issue_opens_its_page() {
         Some("github.com")
     );
 }
+
+#[gpui_kit::test]
+fn hidden_projects_and_the_order_come_back_on_the_next_visit(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply_to_gpui_kit(&Theme::light(), cx);
+        cx.set_global(Live::offline());
+    });
+    let (list, cx) = cx.add_window_view(|window, cx| {
+        IssueList::live(Theme::light(), Search::default(), window, cx)
+    });
+    list.update(cx, |list, cx| {
+        list.change(cx, |search| {
+            search.hidden = vec!["p2".to_owned()];
+            search.created_first = true;
+            search.status = "closed".to_owned();
+        });
+    });
+    let next = cx.update(|_, cx| Search::opening(&Route::parse("/issues"), cx));
+    assert_eq!(next.hidden, ["p2"]);
+    assert!(next.created_first);
+    assert_eq!(next.status, "open");
+}

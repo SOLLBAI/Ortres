@@ -11,6 +11,7 @@ use ortres_client::connection::{RpcError, RpcStream};
 use ortres_client::store::{Row, ShellSnapshot, ShellState, ShellStatus};
 use serde_json::json;
 
+use super::sidebar::menu::Pick;
 use super::*;
 use crate::data::{Data, EnvironmentTransport, LOCAL_ENVIRONMENT};
 
@@ -66,8 +67,16 @@ struct App {
 impl App {
     /// The app with one server that is connected twice, as its own and as a paired one.
     async fn open(answers: bool, cx: &mut TestAppContext) -> Self {
+        let threads = [("t1", "Fix the login")];
+        Self::open_on(&threads, answers, cx).await
+    }
+
+    async fn open_on(threads: &[(&str, &str)], answers: bool, cx: &mut TestAppContext) -> Self {
         let project = json!({ "id": "p1", "title": "Shop", "workspaceRoot": "/shop" });
-        let thread = json!({ "id": "t1", "projectId": "p1", "title": "Fix the login" });
+        let threads = threads
+            .iter()
+            .map(|(id, title)| Row::from(json!({ "id": id, "projectId": "p1", "title": title })))
+            .collect();
         let server = Arc::new(Counting {
             asked: Mutex::default(),
             answers,
@@ -77,7 +86,7 @@ impl App {
             shell: Arc::new(ShellState {
                 snapshot: Some(ShellSnapshot {
                     projects: Arc::new(vec![Row::from(project)]),
-                    threads: Arc::new(vec![Row::from(thread)]),
+                    threads: Arc::new(threads),
                     ..ShellSnapshot::default()
                 }),
                 status: ShellStatus::Live,
@@ -226,4 +235,36 @@ async fn the_keyboard_comes_back_when_what_had_it_is_gone(cx: &mut TestAppContex
     assert!(composer.is_some() && composer.as_ref() != Some(&own));
     app.go("/agents", cx);
     assert_eq!(focus(cx), Some(own));
+}
+
+#[gpui_kit::test]
+async fn putting_the_open_thread_away_moves_on_to_the_next_one(cx: &mut TestAppContext) {
+    let threads = [("t1", "One"), ("t2", "Two"), ("t3", "Three")];
+    let app = App::open_on(&threads, true, cx).await;
+    let put_away = |ids: &[&str], pick: Pick, cx: &mut TestAppContext| {
+        let shell = app.shell.clone();
+        cx.update_window(app.window, |_, window, cx| {
+            let theme = shell.read(cx).theme().clone();
+            let sidebar = sidebar::shared(&theme, window, cx);
+            sidebar.update(cx, |sidebar, cx| {
+                sidebar.choose(ids);
+                sidebar.pick(ids[0], pick, window, cx);
+            });
+        })
+        .unwrap();
+        app.pass(5, cx);
+        app.shell
+            .read_with(cx, |shell, _| shell.route().pathname().to_owned())
+    };
+    let snooze = Pick::Snooze {
+        until_ms: 4_000_000_000_000,
+    };
+    app.go("/e1/t2", cx);
+    // Another thread leaves the page as it is.
+    assert_eq!(put_away(&["t1"], Pick::Settle, cx), "/e1/t2");
+    let next = put_away(&["t2"], Pick::Settle, cx);
+    assert!(next == "/e1/t1" || next == "/e1/t3", "{next}");
+    // Threads put away together leave nothing to move on to.
+    app.go("/e1/t2", cx);
+    assert_eq!(put_away(&["t2", "t1", "t3"], snooze, cx), "/new");
 }

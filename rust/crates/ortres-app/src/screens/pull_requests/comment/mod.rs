@@ -18,9 +18,11 @@ use gpui_kit::*;
 use ortres_client::pull_request_editing::can_resolve_pull_request_thread;
 use serde_json::json;
 
-use super::detail::PullRequestScreen;
-use super::detail::model::{Comment, Detail, author_profile_url, counted, login_of};
+use super::detail::model::{
+    Comment, Detail, author_profile_url, counted, login_of, readable_failure,
+};
 use super::detail::parts::{avatar, edit_button, hinted, icon, outcome_look, text_link};
+use super::detail::{PullRequestScreen, Tab};
 use super::timeline::model::{Conversation, Outcome, ThreadPlace, review_outcome, visible_body};
 use crate::live;
 use crate::shell::Shell;
@@ -68,6 +70,10 @@ impl Comments {
 }
 
 pub(super) const DESCRIPTION: &str = "description";
+
+fn reply_key(thread: &str) -> String {
+    format!("reply:{thread}")
+}
 
 /// Bodies longer than about 240 px start folded.
 const FOLDED_LINES: usize = 12;
@@ -569,6 +575,71 @@ impl PullRequestScreen {
         )
     }
 
+    fn reply_box(&self, thread: &str, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(editor) = self.editor(&reply_key(thread)) {
+            return editor.into_any_element();
+        }
+        let id = thread.to_owned();
+        div()
+            .flex()
+            .child(
+                Button::new(format!("reply-{thread}"))
+                    .label(copy::REPLY)
+                    .size(ButtonSize::Xs)
+                    .variant(ButtonVariant::Ghost)
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.open_reply(&id, window, cx)),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn open_reply(&mut self, thread: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(detail) = self.detail.value.clone() else {
+            return;
+        };
+        let start = EditorStart {
+            text: TextStart {
+                label: copy::REPLY_TO.into(),
+                placeholder: copy::REPLY.into(),
+                completes: self.completes(&detail),
+                ..TextStart::default()
+            },
+            cwd: detail.workspace_root.clone(),
+            allow_empty: false,
+        };
+        let key = reply_key(thread);
+        let thread = thread.to_owned();
+        self.open_editor(&key, start, window, cx, move |this, body, cx| {
+            let Some(reference) = &this.reference else {
+                return;
+            };
+            let payload = reference.with(json!({ "threadId": thread, "body": body.trim() }));
+            let key = reply_key(&thread);
+            live::call(
+                cx,
+                "pullRequests.replyToThread",
+                payload,
+                move |this, result, cx| match result {
+                    Ok(_) => {
+                        this.close_editor(&key, cx);
+                        this.load(cx);
+                    }
+                    Err(error) => {
+                        this.set_editor_saving(&key, false, cx);
+                        let reason = Some(readable_failure(&error, ""));
+                        this.toast(ToastType::Error, copy::REPLY_NOT_POSTED, reason, cx);
+                    }
+                },
+            );
+        });
+        if let Some(editor) = self.editor(&key) {
+            editor.update(cx, |editor, _| {
+                editor.submits_as((copy::REPLY, copy::REPLYING));
+            });
+        }
+    }
+
     /// The comment, its replies, and what the host kept back.
     pub(super) fn conversation_cards(
         &self,
@@ -587,6 +658,13 @@ impl PullRequestScreen {
         parts.extend(self.replies(item, detail, framed, cx));
         if let Some((id, place)) = thread {
             parts.extend(self.more_replies(id, place));
+            // As in the web app, a conversation is answered beside the code it is about.
+            if self.tab == Tab::Code
+                && detail.capabilities.review.reply
+                && detail.viewer_permissions.comment
+            {
+                parts.push(self.reply_box(id, cx));
+            }
         }
         parts
     }

@@ -124,6 +124,8 @@ fn post(cx: &mut TestAppContext, refuse: Vec<&'static str>, left: &str) {
                 .composer
                 .update(cx, |text, cx| text.set_value("Thanks", window, cx));
             screen.post_comment(window, cx);
+            // Locked while posting, because success empties it.
+            assert!(screen.composer.read(cx).is_disabled());
         })
         .unwrap();
     cx.run_until_parked();
@@ -133,6 +135,7 @@ fn post(cx: &mut TestAppContext, refuse: Vec<&'static str>, left: &str) {
             assert_eq!(screen.composer.read(cx).value(cx), left);
             assert_eq!(screen.toasts.toasts().len(), usize::from(refused));
             assert!(!screen.posting);
+            assert!(!screen.composer.read(cx).is_disabled());
         })
         .unwrap();
 }
