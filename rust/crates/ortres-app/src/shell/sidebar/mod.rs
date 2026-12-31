@@ -27,7 +27,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::input::{InputEvent, InputState, MoveDown, MoveUp};
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::{Icon, Sizable as _, button::ButtonVariants as _};
+use gpui_kit::component::{Icon, button::ButtonVariants as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_client::connection::ConnectionStatus;

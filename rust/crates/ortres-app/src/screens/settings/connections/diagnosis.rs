@@ -6,7 +6,7 @@ use ortres_client::supervisor::reducer::{
     SupervisorConnectionPhase, SupervisorConnectionState,
 };
 use ortres_shared::host_classification::{
-    is_local_loopback_host, is_shared_address_space_host, is_tailnet_host,
+    is_local_loopback_host, is_private_network_host, is_shared_address_space_host, is_tailnet_host,
 };
 use ortres_shared::url::parse_url;
 
@@ -37,6 +37,20 @@ pub fn is_unsupported(state: &SupervisorConnectionState) -> bool {
                 ..
             })
         )
+}
+
+/// Someone there has to let this device in; it is not a fault.
+pub fn waits_for_approval(state: &SupervisorConnectionState) -> bool {
+    matches!(
+        state.last_failure,
+        Some(ConnectionAttemptError::Transient {
+            reason: ConnectionTransientReason::ApprovalPending,
+            ..
+        })
+    ) && matches!(
+        state.phase,
+        SupervisorConnectionPhase::Connecting | SupervisorConnectionPhase::Backoff
+    )
 }
 
 fn reason(failure: &ConnectionAttemptError) -> &'static str {
@@ -87,6 +101,7 @@ pub fn diagnose(
         match cause {
             Some("authentication") => (copy::not_accepted(host), vec![copy::pair_again(host)]),
             Some("permission") => (copy::not_accepted(host), copy::make_sure_it_runs(host)),
+            Some("approval-pending") => (copy::waits_for_approval(host), copy::approve_there(host)),
             _ => (copy::did_not_respond(host), copy::make_sure_it_runs(host)),
         }
     };
@@ -160,6 +175,32 @@ pub fn retrying(retry_at: u64, now: i64) -> String {
         format!("retrying in {}s", (left - 1) / 1000 + 1)
     } else {
         "retrying".to_owned()
+    }
+}
+
+/// The kind of a direct route, in words.
+pub fn route_label(address: &str) -> &'static str {
+    let url = parse_url(address, None);
+    let Some((url, host)) = url
+        .as_ref()
+        .and_then(|url| url.host_str().map(|host| (url, host)))
+    else {
+        return "Public";
+    };
+    if is_local_loopback_host(host) {
+        copy::THIS_DEVICE
+    } else if is_tailnet_host(host) {
+        if url.scheme() == "https" {
+            "Tailscale HTTPS"
+        } else {
+            "Tailscale"
+        }
+    } else if is_shared_address_space_host(host) {
+        "VPN"
+    } else if is_private_network_host(host) {
+        "LAN"
+    } else {
+        "Public"
     }
 }
 

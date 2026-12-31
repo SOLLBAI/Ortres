@@ -107,6 +107,7 @@ pub struct SettingsSection {
     collapsible: bool,
     open: bool,
     icon: Option<IconName>,
+    title_action: Option<AnyElement>,
     header_action: Option<AnyElement>,
     children: Vec<AnyElement>,
 }
@@ -142,6 +143,7 @@ impl SettingsSection {
             collapsible: false,
             open: true,
             icon: None,
+            title_action: None,
             header_action: None,
             children: Vec::new(),
         }
@@ -169,6 +171,12 @@ impl SettingsSection {
 
     pub fn icon(mut self, icon: IconName) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// Right after the title.
+    pub fn title_action(mut self, action: impl IntoElement) -> Self {
+        self.title_action = Some(action.into_any_element());
         self
     }
 
@@ -205,6 +213,7 @@ impl RenderOnce for SettingsSection {
                     .text_color(cx.theme().foreground)
                     .child(self.title),
             );
+            heading = heading.children(self.title_action);
             section = section.child(
                 div()
                     .flex()

@@ -500,6 +500,18 @@ pub fn settings_connections(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView 
         .into()
 }
 
+pub fn settings_connections_list(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    use screens::settings::connections::ConnectionsScreen;
+    cx.new(|cx| ConnectionsScreen::recorded(cx).with_list())
+        .into()
+}
+
+pub fn settings_connections_several(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    use screens::settings::connections::ConnectionsScreen;
+    cx.new(|cx| ConnectionsScreen::recorded(cx).with_several(cx))
+        .into()
+}
+
 pub fn settings_connections_add(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
     use screens::settings::connections::ConnectionsScreen;
     cx.new(|cx| ConnectionsScreen::recorded(cx).with_add(window, cx))
