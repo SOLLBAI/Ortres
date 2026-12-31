@@ -291,8 +291,13 @@ impl RenderOnce for SegmentedTabs {
                     div()
                         .rounded_full()
                         .bg(theme.muted)
-                        .px_2()
-                        .text_xs()
+                        .map(|this| {
+                            if self.compact {
+                                this.px(px(6.)).text_size(px(8.)).line_height(px(8.))
+                            } else {
+                                this.px_2().text_xs()
+                            }
+                        })
                         .text_color(theme.muted_foreground)
                         .child(badge),
                 );

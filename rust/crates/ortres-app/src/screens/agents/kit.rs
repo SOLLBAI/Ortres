@@ -217,6 +217,7 @@ pub fn status_pill(status: Status, failed: usize, waiting_for_you: bool, theme: 
         .rounded_full()
         .px_2()
         .py(px(2.))
+        .line_height(px(14.))
         .text_size(theme.typography.text_3xs)
         .font_weight(FontWeight::MEDIUM)
         .text_color(color)
