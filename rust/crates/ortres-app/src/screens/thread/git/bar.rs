@@ -709,7 +709,7 @@ impl BranchBar {
         }
         let view = cx.entity();
         let menu = PopupMenu::build(window, cx, move |menu, _, cx| {
-            view.read(cx).workspace_menu(&view, menu, cx)
+            Self::workspace_items(menu, &view, cx)
         });
         let dismissed = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
             this.workspaces = None;
@@ -717,54 +717,6 @@ impl BranchBar {
         });
         menu.focus_handle(cx).focus(window, cx);
         self.workspaces = Some((menu, dismissed));
-    }
-
-    fn workspace_menu(&self, view: &Entity<Self>, menu: PopupMenu, cx: &App) -> PopupMenu {
-        let choice = |label: String, icon: IconName, checked: bool, next: Choice| {
-            let view = view.clone();
-            PopupMenuItem::new(label)
-                .icon(icon)
-                .checked(checked)
-                .on_click(move |_, _, cx| {
-                    view.update(cx, |this, cx| this.choose(next.clone(), cx));
-                })
-        };
-        let current = if self.place.worktree_path.is_some() {
-            choice(
-                strings::CURRENT_WORKTREE.to_owned(),
-                IconName::FolderGit,
-                true,
-                Choice::Stay,
-            )
-        } else {
-            choice(
-                strings::CURRENT_CHECKOUT.to_owned(),
-                IconName::Folder,
-                !self.place.new_worktree,
-                Choice::Checkout,
-            )
-        };
-        let menu = menu.label(strings::WORKSPACE).item(current).item(choice(
-            strings::NEW_WORKTREE.to_owned(),
-            IconName::FolderGit2,
-            self.place.new_worktree,
-            Choice::NewWorktree,
-        ));
-        match self.previous(cx) {
-            None => menu,
-            Some((path, branch)) => {
-                let label = match &branch {
-                    Some(branch) => strings::PREVIOUS_WORKTREE_ON.replace("{branch}", branch),
-                    None => strings::PREVIOUS_WORKTREE.to_owned(),
-                };
-                menu.item(choice(
-                    label,
-                    IconName::FolderGit,
-                    false,
-                    Choice::Previous(path, branch),
-                ))
-            }
-        }
     }
 
     /// `resolveLockedWorkspaceLabel` for a thread, the choice itself for a new one.
