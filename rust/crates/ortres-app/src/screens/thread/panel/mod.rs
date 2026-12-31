@@ -339,11 +339,26 @@ impl PanelView {
                     cx,
                 );
             }
-            Some("preview.toggle") => {
-                if self.tabs.open && self.tabs.current() == Some(&PanelTab::Browser) {
+            // Two places take the keys here: the panel and the message box.
+            Some("workspace.focusNext" | "workspace.focusPrevious") => {
+                if self.tabs.open && !self.focus.contains_focused(window, cx) {
+                    window.focus(&self.focus, cx);
+                } else {
+                    self.context.update(cx, |_, cx| {
+                        cx.emit(ThreadEvent::Command("composer.focus"));
+                    });
+                }
+            }
+            Some(command @ ("preview.toggle" | "threadPanel.toggle")) => {
+                let tab = if command == "preview.toggle" {
+                    PanelTab::Browser
+                } else {
+                    PanelTab::Details
+                };
+                if self.tabs.open && self.tabs.current() == Some(&tab) {
                     self.edit(|tabs| tabs.open = false, cx);
                 } else {
-                    self.show(PanelTab::Browser, window, cx);
+                    self.show(tab, window, cx);
                 }
             }
             Some("diff.toggle") => {

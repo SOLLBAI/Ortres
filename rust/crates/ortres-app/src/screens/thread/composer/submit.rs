@@ -88,6 +88,20 @@ impl Composer {
         cx.notify();
     }
 
+    /// Sends the message to this thread, then opens a new one in its project.
+    pub fn send_and_start_new(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.active_box(), BoxId::Thread) {
+            return;
+        }
+        self.then_new = true;
+        self.submit(false, window, cx);
+        // Nothing left to wait for when the message was refused or kept back.
+        let draft = self.draft(&BoxId::Thread, window, cx);
+        if draft.sending.is_none() && draft.held_send.is_none() {
+            self.then_new = false;
+        }
+    }
+
     fn submit_message(&mut self, alternate: bool, window: &mut Window, cx: &mut Context<Self>) {
         let can_start_fresh = self.can_start_fresh(cx);
         let is_connected = self.is_connected(cx);
@@ -212,6 +226,13 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let then_new = std::mem::take(&mut self.then_new);
+        if then_new
+            && result.is_ok()
+            && let Some(project) = &self.project
+        {
+            crate::shell::navigate(format!("/new?project={}", project.id()), cx);
+        }
         let draft = self.draft(&BoxId::Thread, window, cx);
         match result {
             Ok(()) => {

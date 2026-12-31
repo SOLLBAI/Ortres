@@ -391,6 +391,7 @@ impl TerminalTabs {
                         .on_click(cx.listener(move |this, _, _, cx| this.select(&id, cx))),
                 )
         });
+        let tabs: Vec<_> = tabs.collect();
         let operates = holds(cx, TERMINAL_OPERATE);
         let full = !self.groups.can_split();
         let split = |words: &str, full_words: &str, command: &str, cx: &mut App| {

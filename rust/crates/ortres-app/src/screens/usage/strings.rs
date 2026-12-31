@@ -135,3 +135,6 @@ pub const PROVIDER_CURSOR: &str = "Cursor";
 pub const PROVIDER_ANTIGRAVITY: &str = "Antigravity";
 pub const PROVIDER_MUSE: &str = "Muse Code";
 pub const PROVIDER_KILO: &str = "Kilo Code";
+
+pub const SET_PRICE: &str = "Set price";
+pub const PREMIUM: &str = "Premium {amount}";

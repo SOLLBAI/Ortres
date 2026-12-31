@@ -518,13 +518,22 @@ impl SidebarView {
             .id("sidebar-search")
             .flex_1()
             .min_w_0()
-            .gap_1()
+            .h(px(32.))
+            .px_2()
+            .font_weight(FontWeight::MEDIUM)
             .capture_action(cx.listener(|this, _: &MoveUp, _, cx| this.step_result(false, cx)))
             .capture_action(cx.listener(|this, _: &MoveDown, _, cx| this.step_result(true, cx)))
             .child(
+                Icon::new(IconName::Search)
+                    .size_4()
+                    .flex_none()
+                    .text_color(self.theme.colors.sidebar_icon_color),
+            )
+            .child(
                 div().flex_1().min_w_0().child(
                     InputField::new("sidebar-search-field", self.search.clone())
-                        .size(InputSize::Compact)
+                        .borderless()
+                        .size(InputSize::Sm)
                         .aria_label(strings::SEARCH_THREADS),
                 ),
             )
@@ -542,19 +551,17 @@ impl SidebarView {
                         })),
                 )
             });
-        h_flex()
-            .px_2()
-            .pb_1()
-            .gap_1()
-            .child(search)
+        let buttons = h_flex()
+            .flex_shrink_0()
+            .text_color(self.theme.colors.sidebar_icon_color)
             .child(
                 Popover::new("sidebar-projects")
                     .anchor(Anchor::TopRight)
                     .trigger(
                         gpui_kit::component::button::Button::new("sidebar-projects-button")
-                            .icon(IconName::ListFilter)
+                            .icon(IconName::Folder)
                             .ghost()
-                            .xsmall()
+                            .size_7()
                             .accessibility_label(projects.clone())
                             .tooltip(projects),
                     )
@@ -569,10 +576,11 @@ impl SidebarView {
                     .label(strings::NEW_THREAD)
                     .tooltip(shortcuts::hint(strings::NEW_THREAD, "chat.new", cx))
                     .variant(ButtonVariant::GhostMuted)
-                    .size(ButtonSize::IconXs)
+                    .size(ButtonSize::IconSm)
                     .disabled(self.list.projects.is_empty())
                     .on_click(cx.listener(|this, _, _, cx| this.new_thread(None, cx))),
-            )
+            );
+        h_flex().px_2().pb_2().gap_1().child(search).child(buttons)
     }
 
     /// What stands in for the rows; `None` when there are some.

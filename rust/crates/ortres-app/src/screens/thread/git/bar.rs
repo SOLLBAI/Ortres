@@ -4,7 +4,7 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
-use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
@@ -23,6 +23,7 @@ use crate::screens::thread::page::{NewThread, PanelTab, ThreadContext, ThreadEve
 use crate::screens::thread::panel::details::row;
 use crate::screens::worktrees::repositories::{self, Repositories};
 use crate::screens::worktrees::strings as words;
+use crate::shell::shortcuts::{self, ModifierState, ShortcutContext};
 use crate::shell::sidebar::picker::{Item, Picker, PickerEvent};
 use crate::theme::Theme;
 use crate::ui::{Switch, SwitchSize, Tooltip};
@@ -111,13 +112,21 @@ pub struct BranchBar {
     recorded: bool,
     /// For a project that tracks repositories, before its thread is sent.
     repositories: Option<Entity<Repositories>>,
+    /// The workspace menu while it is open.
+    workspaces: Option<(Entity<PopupMenu>, Subscription)>,
     _checkout: Option<Subscription>,
     _context: Subscription,
+    _keys: Subscription,
 }
 
 impl BranchBar {
     pub fn new(context: Entity<ThreadContext>, shows: Shows, cx: &mut Context<Self>) -> Self {
         let changed = cx.observe(&context, |this, _, cx| this.follow(cx));
+        let keys = cx.observe_keystrokes(|this, event, window, cx| {
+            if event.action.is_none() && this.shows == Shows::Strip {
+                this.shortcut(&event.keystroke, window, cx);
+            }
+        });
         let mut this = Self {
             context,
             shows,
@@ -131,7 +140,9 @@ impl BranchBar {
             recorded: false,
             repositories: None,
             _checkout: None,
+            workspaces: None,
             _context: changed,
+            _keys: keys,
         };
         this.follow(cx);
         this
@@ -645,6 +656,107 @@ impl BranchBar {
         )
     }
 
+    /// The keys that open the two menus of the bar (`BranchToolbar.tsx`).
+    fn shortcut(&mut self, keystroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
+        let held = &keystroke.modifiers;
+        let pressed = ModifierState {
+            control: held.control,
+            alt: held.alt,
+            shift: held.shift,
+            platform: held.platform,
+        };
+        let keymap = shortcuts::keymap(cx);
+        let command = keymap.command_for(
+            &keystroke.key,
+            pressed,
+            ShortcutContext::default(),
+            cfg!(target_os = "macos"),
+        );
+        let is_new = self.place.thread.is_none();
+        match command {
+            Some("composer.branch") if !self.busy && self.checkout.is_some() => {
+                let open = self.picker.is_none();
+                self.open_picker(open, window, cx);
+            }
+            Some("composer.workspace") if is_new => {
+                let open = self.workspaces.is_none();
+                self.open_workspaces(open, window, cx);
+            }
+            Some("composer.previousWorktree") if is_new => {
+                if let Some((path, branch)) = self.previous(cx) {
+                    self.choose(Choice::Previous(path, branch), cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn open_workspaces(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        cx.notify();
+        if !open {
+            self.workspaces = None;
+            return;
+        }
+        let view = cx.entity();
+        let menu = PopupMenu::build(window, cx, move |menu, _, cx| {
+            view.read(cx).workspace_menu(&view, menu, cx)
+        });
+        let dismissed = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
+            this.workspaces = None;
+            cx.notify();
+        });
+        menu.focus_handle(cx).focus(window, cx);
+        self.workspaces = Some((menu, dismissed));
+    }
+
+    fn workspace_menu(&self, view: &Entity<Self>, menu: PopupMenu, cx: &App) -> PopupMenu {
+        let choice = |label: String, icon: IconName, checked: bool, next: Choice| {
+            let view = view.clone();
+            PopupMenuItem::new(label)
+                .icon(icon)
+                .checked(checked)
+                .on_click(move |_, _, cx| {
+                    view.update(cx, |this, cx| this.choose(next.clone(), cx));
+                })
+        };
+        let current = if self.place.worktree_path.is_some() {
+            choice(
+                strings::CURRENT_WORKTREE.to_owned(),
+                IconName::FolderGit,
+                true,
+                Choice::Stay,
+            )
+        } else {
+            choice(
+                strings::CURRENT_CHECKOUT.to_owned(),
+                IconName::Folder,
+                !self.place.new_worktree,
+                Choice::Checkout,
+            )
+        };
+        let menu = menu.label(strings::WORKSPACE).item(current).item(choice(
+            strings::NEW_WORKTREE.to_owned(),
+            IconName::FolderGit2,
+            self.place.new_worktree,
+            Choice::NewWorktree,
+        ));
+        match self.previous(cx) {
+            None => menu,
+            Some((path, branch)) => {
+                let label = match &branch {
+                    Some(branch) => strings::PREVIOUS_WORKTREE_ON.replace("{branch}", branch),
+                    None => strings::PREVIOUS_WORKTREE.to_owned(),
+                };
+                menu.item(choice(
+                    label,
+                    IconName::FolderGit,
+                    false,
+                    Choice::Previous(path, branch),
+                ))
+            }
+        }
+    }
+
     /// `resolveLockedWorkspaceLabel` for a thread, the choice itself for a new one.
     fn workspace_label(&self) -> String {
         match (&self.place.thread, &self.place.worktree_path) {
@@ -757,57 +869,29 @@ impl BranchBar {
                 .ghost()
                 .xsmall()
         };
-        trigger
-            .dropdown_menu(move |menu, _, cx| {
-                let this = view.read(cx);
-                let choice = |label: String, icon: IconName, checked: bool, next: Choice| {
-                    let view = view.clone();
-                    PopupMenuItem::new(label)
-                        .icon(icon)
-                        .checked(checked)
-                        .on_click(move |_, _, cx| {
-                            view.update(cx, |this, cx| this.choose(next.clone(), cx));
-                        })
-                };
-                let current = if this.place.worktree_path.is_some() {
-                    choice(
-                        strings::CURRENT_WORKTREE.to_owned(),
-                        IconName::FolderGit,
-                        true,
-                        Choice::Stay,
-                    )
-                } else {
-                    choice(
-                        strings::CURRENT_CHECKOUT.to_owned(),
-                        IconName::Folder,
-                        !this.place.new_worktree,
-                        Choice::Checkout,
-                    )
-                };
-                let menu = menu.label(strings::WORKSPACE).item(current).item(choice(
-                    strings::NEW_WORKTREE.to_owned(),
-                    IconName::FolderGit2,
-                    this.place.new_worktree,
-                    Choice::NewWorktree,
-                ));
-                match this.previous(cx) {
-                    None => menu,
-                    Some((path, branch)) => {
-                        let label = match &branch {
-                            Some(branch) => {
-                                strings::PREVIOUS_WORKTREE_ON.replace("{branch}", branch)
-                            }
-                            None => strings::PREVIOUS_WORKTREE.to_owned(),
-                        };
-                        menu.item(choice(
-                            label,
-                            IconName::FolderGit,
-                            false,
-                            Choice::Previous(path, branch),
-                        ))
-                    }
-                }
+        let menu = self.workspaces.as_ref().map(|(menu, _)| menu.clone());
+        let id = if self.shows == Shows::WorkspaceRow {
+            "thread-workspace-row-menu"
+        } else {
+            "thread-workspace-menu"
+        };
+        // As the menu button of the kit does it: the menu takes the keys and closes itself.
+        let popover = Popover::new(id)
+            .appearance(false)
+            .overlay_closable(false)
+            .trigger(trigger)
+            .open(menu.is_some())
+            .on_open_change(cx.listener(|this, open: &bool, window, cx| {
+                this.open_workspaces(*open, window, cx);
+            }))
+            .when_some(menu.as_ref(), |popover, menu| {
+                popover.track_focus(&menu.focus_handle(cx))
             })
+            .content(move |_, _, _| div().children(menu.clone()));
+        div()
+            .min_w_0()
+            .when(self.shows == Shows::WorkspaceRow, |area| area.w_full())
+            .child(popover)
             .into_any_element()
     }
 
