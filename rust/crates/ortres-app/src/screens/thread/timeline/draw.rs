@@ -334,6 +334,8 @@ impl TimelineView {
                 let item = &row.item;
                 if item.str("type") == Some("error") && item.str("status") == Some("failed") {
                     self.failure(row, cx)
+                } else if item.str("type") == Some("system_notice") {
+                    self.notice(&row.key, line, item.str("level") == Some("info"))
                 } else {
                     let notice = self.line(&row.key, line);
                     let request = sign_in::Request::of(item);

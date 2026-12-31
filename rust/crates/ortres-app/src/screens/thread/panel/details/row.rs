@@ -13,7 +13,7 @@ use crate::theme::Theme;
 
 pub const ROW_HEIGHT: f32 = 32.;
 /// `text-[13px]`
-const ROW_TEXT: f32 = 13. / 16.;
+pub const ROW_TEXT: f32 = 13. / 16.;
 const ICON: f32 = 16.;
 
 pub fn icon(name: IconName, theme: &Theme) -> Icon {
@@ -24,7 +24,7 @@ pub fn icon(name: IconName, theme: &Theme) -> Icon {
 
 /// What stands in a row from left to right: an icon, a label that gives way, and what the
 /// caller adds after it.
-pub fn content(icon: Icon, label: impl Into<SharedString>, theme: &Theme) -> Div {
+pub fn content(icon: impl IntoElement, label: impl Into<SharedString>, theme: &Theme) -> Div {
     h_flex()
         .w_full()
         .min_w_0()
