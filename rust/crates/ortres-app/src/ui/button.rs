@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui_kit::component::button::{Button as KitButton, ButtonCustomVariant, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, Size};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, Size};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -308,7 +308,7 @@ pub struct InlineButton {
     label: SharedString,
     tone: InlineButtonTone,
     touch_target: InlineTouchTarget,
-    icon: Option<IconName>,
+    icon: Option<Icon>,
     disabled: bool,
     on_click: Option<ClickHandler>,
 }
@@ -336,8 +336,8 @@ impl InlineButton {
         self
     }
 
-    pub fn icon(mut self, icon: IconName) -> Self {
-        self.icon = Some(icon);
+    pub fn icon(mut self, icon: impl Into<Icon>) -> Self {
+        self.icon = Some(icon.into());
         self
     }
 
@@ -404,7 +404,7 @@ impl RenderOnce for InlineButton {
                     })
                     .focus_visible(move |style| style.shadow(vec![ring.clone()]))
             })
-            .children(self.icon.map(|icon| Icon::new(icon).size(px(12.))))
+            .children(self.icon.map(|icon| icon.size(px(12.))))
             .child(self.label);
         if let Some(handler) = self.on_click
             && !self.disabled
@@ -418,6 +418,7 @@ impl RenderOnce for InlineButton {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::component::IconName;
     // `gpui_kit::*` brings its own `test` macro.
     use core::prelude::v1::test;
 
