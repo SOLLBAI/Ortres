@@ -837,6 +837,11 @@ impl Render for ProvidersScreen {
     }
 }
 
+/// The name of a harness; one from a newer server keeps its own id.
+pub fn driver_label(kind: &str) -> &str {
+    drivers::driver(kind).map_or(kind, |driver| driver.label)
+}
+
 pub const SCREEN_ID: &str = "S1";
 pub const IMPLEMENTED: bool = true;
 

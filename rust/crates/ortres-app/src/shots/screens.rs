@@ -249,6 +249,17 @@ pub fn settings_themes_editor(_: &Theme, window: &mut Window, cx: &mut App) -> A
     screens::settings::themes::recorded_editor(window, cx)
 }
 
+pub fn usage_limits(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(screens::usage::limits::LimitsScreen::recorded)
+        .into()
+}
+
+pub fn usage_limits_prices(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    use screens::usage::limits::LimitsScreen;
+    cx.new(|cx| LimitsScreen::recorded(cx).with_prices(cx))
+        .into()
+}
+
 struct ThreadShot {
     theme: Theme,
     timeline: Entity<screens::thread::timeline::view::TimelineView>,

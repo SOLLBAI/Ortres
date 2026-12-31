@@ -1231,6 +1231,29 @@ pub fn github_alert_colors(theme: &Theme, kind: &str) -> (Hsla, Hsla) {
     }
 }
 
+/// `PROVIDER_PRESENTATION` in `usageProviders.ts`: the colour a harness has on the usage page.
+pub fn usage_color(theme: &Theme, driver: &str) -> Hsla {
+    let foreground = theme.colors.contrast_foreground;
+    match driver {
+        "pi" => c(0x4d9f8a),
+        "omp" => c(0x2ea8a0),
+        "opencode" => c(0x5b9bbd),
+        "codex" => foreground,
+        "claudeAgent" => c(0xd97757),
+        "grok" => mix_oklab(foreground, 0.72, theme.colors.background),
+        "cursor" => c(0x8b8b8b),
+        "antigravity" => c(0x8c7bd1),
+        "muse" => c(0x0866ff),
+        "acpRegistry" => c(0xfacc15),
+        _ => theme.colors.foreground,
+    }
+}
+
+/// Background and text of the round initials of an account, by its hue in degrees.
+pub fn account_colors(hue: f32) -> (Hsla, Hsla) {
+    (oklch(0.85, 0.08, hue, 1.), oklch(0.35, 0.1, hue, 1.))
+}
+
 /// Projects this theme onto GPUI Kit's global `Theme`, which the kit's own controls read.
 pub fn apply_to_gpui_kit(theme: &Theme, cx: &mut gpui_kit::App) {
     use gpui_kit::component::{Theme as KitTheme, ThemeMode};

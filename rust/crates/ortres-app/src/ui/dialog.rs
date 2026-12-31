@@ -16,6 +16,8 @@ pub enum DialogVariant {
     Default,
     Framed,
     Media,
+    /// `max-w-4xl`, for a table.
+    Wide,
     WorkWindow,
     WorkWindowLarge,
 }
@@ -24,6 +26,7 @@ impl DialogVariant {
     pub fn max_width(self) -> Pixels {
         match self {
             Self::Default | Self::Framed | Self::Media => px(512.),
+            Self::Wide => px(896.),
             Self::WorkWindow => px(1600.),
             Self::WorkWindowLarge => px(1800.),
         }

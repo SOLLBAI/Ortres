@@ -90,6 +90,16 @@ pub fn navigate(path: impl Into<String>, cx: &mut App) {
     });
 }
 
+/// Leaves a page that lies over the app, such as Usage, after the current update.
+pub fn close_page(cx: &mut App) {
+    cx.defer(move |cx| {
+        let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
+        if let Some(shell) = shell {
+            let _ = shell.update(cx, |shell, cx| shell.close_modal(cx));
+        }
+    });
+}
+
 /// Paints the window with `theme`, after the current update.
 pub fn set_theme(theme: Theme, cx: &mut App) {
     cx.defer(move |cx| {
