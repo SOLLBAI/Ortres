@@ -565,7 +565,7 @@ impl Render for Designer {
             .flex()
             .items_center()
             .justify_center()
-            .bg(theme.colors.foreground.opacity(0.28))
+            .bg(theme.dialog_backdrop())
             .child(panel);
         let view = cx.weak_entity();
         kit::modal(backdrop, &self.focus, window, move |window, cx| {
