@@ -211,11 +211,13 @@ impl Composer {
             cx.observe_in(context, window, |this, _, window, cx| {
                 this.follow(window, cx);
             }),
-            cx.subscribe_in(context, window, |this, _, event, window, cx| {
-                if let ThreadEvent::InsertText(text) = event {
+            cx.subscribe_in(context, window, |this, _, event, window, cx| match event {
+                ThreadEvent::InsertText(text) => {
                     this.insert(text, window, cx);
                     this.focus(window, cx);
                 }
+                ThreadEvent::Command(command) => this.run_command(command, window, cx),
+                _ => {}
             }),
         ];
         self.follow(window, cx);
@@ -496,6 +498,19 @@ impl Composer {
         self.track_menu(window, cx);
         self.settle_requests(window, cx);
         cx.notify();
+    }
+
+    fn run_command(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match command {
+            "thread.stop" => self.stop(window, cx),
+            "composer.increaseEffort" => self.step_effort(true, window, cx),
+            "composer.decreaseEffort" => self.step_effort(false, window, cx),
+            "modelPicker.toggle" if self.popup_is(&PopupKind::Models) => {
+                self.close_popup(window, cx);
+            }
+            "modelPicker.toggle" => self.open_models(window, cx),
+            _ => {}
+        }
     }
 
     pub fn is_typing(&self, window: &Window, cx: &App) -> bool {

@@ -49,7 +49,8 @@ use crate::app::own_server::{self, OwnServer, Waiting};
 use crate::live::Live;
 use crate::screens::search::{self, SearchEvent, SearchMode, SearchScreen};
 use crate::screens::settings::themes;
-use crate::screens::thread::page::ThreadEvent;
+use crate::screens::thread::page::{ThreadEvent, ThreadPage};
+use crate::screens::usage::UsageScreen;
 use crate::theme::{Theme, wordmark};
 use crate::ui::{Button, ButtonSize, ButtonVariant, Empty, IconButton};
 
@@ -491,11 +492,12 @@ impl Shell {
         cx.open_url(&placeholder::web_url(base, route));
     }
 
-    fn shortcut_context(&self) -> shortcuts::ShortcutContext {
+    fn shortcut_context(&self, editable_focus: bool) -> shortcuts::ShortcutContext {
         let route = self.route();
         shortcuts::ShortcutContext {
             draft_thread_route: route.pathname().starts_with("/draft/"),
             usage_page_open: route.pathname() == "/usage",
+            editable_focus,
             is_desktop: true,
             ..Default::default()
         }
@@ -528,14 +530,51 @@ impl Shell {
         if let Some(command) = keymap.command_for(
             &event.keystroke.key,
             modifiers,
-            self.shortcut_context(),
+            self.shortcut_context(window.has_focused_input(cx)),
             self.is_mac,
         ) {
             match search::mode_of(command) {
                 Some(mode) => self.toggle_search(mode, window, cx),
+                None if self.run_page_command(command, window, cx) => {}
                 None => self.perform_action(shortcuts::command_action(command), window, cx),
             }
         }
+    }
+
+    /// Hands a command to the part of the window that does it. `false` leaves it to the shell.
+    fn run_page_command(
+        &mut self,
+        command: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let main = self.pages.shown("main");
+        if command.starts_with("usage.") && command != "usage.open" {
+            // A letter typed into a field is not a shortcut.
+            let page = main.and_then(|page| page.downcast::<UsageScreen>().ok());
+            if let Some(page) = page.filter(|_| !window.has_focused_input(cx)) {
+                page.update(cx, |page, cx| page.run_command(command, cx));
+            }
+            return true;
+        }
+        let in_thread = [
+            "thread.stop",
+            "composer.increaseEffort",
+            "composer.decreaseEffort",
+            "modelPicker.toggle",
+        ];
+        if let Some(command) = in_thread.into_iter().find(|held| *held == command) {
+            if let Some(page) = main.and_then(|page| page.downcast::<ThreadPage>().ok()) {
+                let context = page.read(cx).context().clone();
+                context.update(cx, |_, cx| cx.emit(ThreadEvent::Command(command)));
+            }
+            return true;
+        }
+        if command.starts_with("thread.") {
+            let threads = sidebar::shared(&self.theme, window, cx);
+            return threads.update(cx, |threads, cx| threads.run_command(command, window, cx));
+        }
+        false
     }
 
     fn perform_action(
