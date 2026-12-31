@@ -9,7 +9,7 @@ use gpui_kit::component::{Sizable as _, Size};
 use gpui_kit::*;
 use serde_json::json;
 
-use super::super::connected::{Notice, ServerState};
+use super::super::connected::Notice;
 use super::{
     KeybindingRow, KeybindingSource, KeybindingsModel, OnMutation, REMOVE, Request, Server,
     Shortcut, command_label, command_options, copy, group_for_command, group_keybinding_rows,
