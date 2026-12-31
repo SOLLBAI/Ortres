@@ -6,6 +6,7 @@ use std::sync::Arc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -295,6 +296,9 @@ impl UsageScreen {
         KitButton::new("usage-provider-filter")
             .ghost()
             .small()
+            .px_0()
+            .font_weight(FontWeight::MEDIUM)
+            .dropdown_caret(true)
             .label(self.model.provider_filter_label())
             .dropdown_menu(move |mut menu, _, _| {
                 let all = view.clone();
@@ -345,11 +349,14 @@ impl UsageScreen {
         let trigger = KitButton::new("usage-environment")
             .ghost()
             .small()
-            .label(label)
+            .px_0()
+            .font_weight(FontWeight::MEDIUM)
+            .dropdown_caret(true)
+            .label(copy::ALL_ENVIRONMENTS)
             .dropdown_menu(move |mut menu, _, _| {
-                if let Some(failure) = &failure {
-                    menu = menu.label(failure.clone()).separator();
-                }
+                // The one environment, or why it gave nothing.
+                let line = failure.clone().unwrap_or_else(|| label.clone());
+                menu = menu.label(line).separator();
                 let view = view.clone();
                 menu.item(
                     PopupMenuItem::new(copy::MODEL_PRICES).on_click(move |_, _, cx| {
@@ -428,13 +435,18 @@ impl UsageScreen {
             .first()
             .map(|environment| environment.label.clone());
         let breadcrumb = h_flex()
-            .gap_2()
+            .gap_3()
             .min_w_0()
             .text_sm()
-            .child(div().font_weight(FontWeight::MEDIUM).child(copy::USAGE))
+            .child(
+                div()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(self.quiet())
+                    .child(copy::USAGE),
+            )
             .children(environment.map(|label| {
                 h_flex()
-                    .gap_2()
+                    .gap_3()
                     .child(slash())
                     .child(self.environment_menu(label, cx))
             }))
@@ -447,7 +459,7 @@ impl UsageScreen {
             .justify_between()
             .gap_2()
             .pl_5()
-            .pr_2()
+            .pr_3()
             .when(narrow, |header| header.py_2())
             .border_b_1()
             .border_color(self.theme.colors.border)
@@ -532,6 +544,7 @@ impl UsageScreen {
                 .gap_1()
                 .child(
                     h_flex()
+                        .h_5()
                         .justify_between()
                         .gap_4()
                         .child(
@@ -546,7 +559,11 @@ impl UsageScreen {
                                 )
                                 .child(provider_mark(provider.provider, px(16.)))
                                 .child(div().text_sm().child(provider.provider.label()))
-                                .child(self.small(sessions(provider.sessions))),
+                                .child(
+                                    self.small(sessions(provider.sessions))
+                                        .text_size(px(11.))
+                                        .ml(px(-2.)),
+                                ),
                         )
                         .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(value)),
                 )
@@ -564,17 +581,25 @@ impl UsageScreen {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(figure),
                     )
-                    .child(self.small(line))
-                    .when(!tokens && totals.unpriced_share > 0.0, |figures| {
-                        figures.child(
-                            self.small(
-                                copy::API_ESTIMATE_EXCLUDES.replace(
-                                    "{percent}",
-                                    &format_percent(totals.unpriced_share, 1),
-                                ),
-                            ),
-                        )
-                    }),
+                    .child(h_flex().gap_1().child(self.small(line)).when(
+                        !tokens && totals.unpriced_share > 0.0,
+                        |line| {
+                            let percent = format_percent(totals.unpriced_share, 1);
+                            let note = copy::API_ESTIMATE_EXCLUDES.replace("{percent}", &percent);
+                            line.child(
+                                div()
+                                    .id("usage-unpriced")
+                                    .child(
+                                        Icon::new(IconName::Info)
+                                            .size(px(12.))
+                                            .text_color(self.quiet()),
+                                    )
+                                    .tooltip(move |window, cx| {
+                                        Tooltip::new(note.clone()).build(window, cx)
+                                    }),
+                            )
+                        },
+                    )),
             )
             .children(providers)
     }
@@ -583,57 +608,75 @@ impl UsageScreen {
     fn chart(&self, id: &'static str, model: &UsageModel, cx: &mut Context<Self>) -> Div {
         let tokens = model.metric() == UsageMetric::Tokens;
         let columns = model.chart_columns();
-        let peak = chart_peak(&columns);
-        let peak = if peak > 0.0 { peak } else { 1.0 };
-        let series: Vec<(Hsla, Vec<f32>)> = model
+        let scale = nice_scale(chart_peak(&columns));
+        let max = if scale.0 > 0.0 { scale.0 } else { 1.0 };
+        let mut series: Vec<(f64, Hsla, Vec<f32>)> = model
             .active_providers()
             .into_iter()
             .map(|provider| {
-                let values = columns.iter().map(|column| {
-                    let band = column.bands.iter().find(|band| band.provider == provider);
-                    band.map_or(0.0, |band| (band.value / peak) as f32)
-                });
-                (provider.color(&self.theme), values.collect())
+                let values: Vec<f64> = columns
+                    .iter()
+                    .map(|column| {
+                        let band = column.bands.iter().find(|band| band.provider == provider);
+                        band.map_or(0.0, |band| band.value)
+                    })
+                    .collect();
+                let total = values.iter().sum();
+                let heights = values.iter().map(|value| (value / max) as f32).collect();
+                (total, provider.color(&self.theme), heights)
             })
             .collect();
+        // The largest lies lowest, so the small ones stay in sight.
+        series.sort_by(|left, right| right.0.total_cmp(&left.0));
         let grid = self.theme.colors.border;
+        let levels: Vec<f32> = scale.1.iter().map(|tick| (tick / max) as f32).collect();
         let plot = canvas(
             |_, _, _| {},
             move |bounds, (), window, _| {
-                let height = bounds.size.height - px(8.);
-                let top = bounds.origin.y + px(8.);
-                for tick in 0..=4u8 {
-                    let y = top + height * (f32::from(tick) / 4.0);
+                let height = bounds.size.height - px(PLOT_TOP);
+                let top = bounds.origin.y + px(PLOT_TOP);
+                for level in &levels {
+                    let y = top + height * (1.0 - level);
                     let line = Bounds::new(
                         point(bounds.origin.x, y - px(1.)),
                         size(bounds.size.width, px(1.)),
                     );
                     window.paint_quad(fill(line, grid));
                 }
-                for (color, values) in &series {
-                    let step = bounds.size.width / values.len().saturating_sub(1).max(1) as f32;
-                    let at = |index: usize, value: f32| {
-                        point(
-                            bounds.origin.x + step * index as f32,
-                            top + height * (1.0 - value),
-                        )
+                let step = |values: &[f32]| {
+                    bounds.size.width / values.len().saturating_sub(1).max(1) as f32
+                };
+                let curve = |path: &mut PathBuilder, values: &[f32]| {
+                    let step = step(values);
+                    let at = |x: f32, value: f32| {
+                        point(bounds.origin.x + step * x, top + height * (1.0 - value))
                     };
-                    let mut area = PathBuilder::fill();
-                    let mut line = PathBuilder::stroke(px(2.));
-                    for (index, value) in values.iter().enumerate() {
-                        if index == 0 {
-                            area.move_to(at(0, 0.0));
-                            line.move_to(at(0, *value));
-                        } else {
-                            line.line_to(at(index, *value));
-                        }
-                        area.line_to(at(index, *value));
+                    for (index, [first, second]) in control_values(values).iter().enumerate() {
+                        let x = index as f32;
+                        path.cubic_bezier_to(
+                            at(x + 1.0, values[index + 1]),
+                            at(x + 1.0 / 3.0, *first),
+                            at(x + 2.0 / 3.0, *second),
+                        );
                     }
-                    area.line_to(at(values.len().saturating_sub(1), 0.0));
+                };
+                let floor = top + height;
+                for (_, color, values) in series.iter().filter(|it| it.2.len() > 1) {
+                    let start = point(bounds.origin.x, top + height * (1.0 - values[0]));
+                    let mut area = PathBuilder::fill();
+                    area.move_to(point(bounds.origin.x, floor));
+                    area.line_to(start);
+                    curve(&mut area, values);
+                    area.line_to(point(bounds.origin.x + bounds.size.width, floor));
                     area.close();
                     if let Ok(path) = area.build() {
                         window.paint_path(path, color.opacity(0.12));
                     }
+                }
+                for (_, color, values) in series.iter().filter(|it| it.2.len() > 1) {
+                    let mut line = PathBuilder::stroke(px(2.));
+                    line.move_to(point(bounds.origin.x, top + height * (1.0 - values[0])));
+                    curve(&mut line, values);
                     if let Ok(path) = line.build() {
                         window.paint_path(path, *color);
                     }
@@ -641,14 +684,21 @@ impl UsageScreen {
             },
         )
         .size_full();
-        let ticks = (0..=4u8).rev().map(|tick| {
-            let value = peak * f64::from(tick) / 4.0;
-            let text = if tokens {
-                format_tokens(value)
+        let ticks = scale.1.iter().map(|tick| {
+            let text = if *tick == 0.0 {
+                "0".to_owned()
+            } else if tokens {
+                format_tokens(*tick)
             } else {
-                format_usd(value)
+                format_usd(*tick)
             };
-            self.small(text).text_right()
+            let above = (1.0 - (tick / max) as f32) * (PLOT_HEIGHT - PLOT_TOP) + PLOT_TOP;
+            self.small(text)
+                .absolute()
+                .right_0()
+                .top(px(above - 7.))
+                .text_size(px(10.))
+                .line_height(px(14.))
         });
         let periods = model.chart_periods();
         let hourly = model.window.hourly();
@@ -659,7 +709,10 @@ impl UsageScreen {
                 format_day_short(period)
             }
         };
-        let label = |period: Option<&String>| self.small(period.map(named).unwrap_or_default());
+        let label = |period: Option<&String>| {
+            let text = period.map(named).unwrap_or_default().to_uppercase();
+            self.small(text).text_size(px(10.)).line_height(px(14.))
+        };
         let hovered = self
             .hovered
             .filter(|(chart, at)| *chart == id && *at < periods.len())
@@ -691,43 +744,45 @@ impl UsageScreen {
                 }
             };
             let column = columns.get(at);
-            let line = |label: &'static str, value: String| {
+            let row = |name: Div, value: String| {
                 h_flex()
                     .justify_between()
-                    .gap_4()
-                    .child(self.small(label))
+                    .gap_3()
+                    .child(name)
                     .child(div().text_xs().child(value))
             };
             let providers = model.active_providers();
-            let total = (providers.len() > 1)
-                .then(|| line(copy::TOTAL, format(column.map_or(0.0, |it| it.total))));
+            let total = (providers.len() > 1).then(|| {
+                let value = format(column.map_or(0.0, |it| it.total));
+                row(self.small(copy::TOTAL), value)
+                    .mt_1()
+                    .pt_1()
+                    .border_t_1()
+                    .border_color(self.theme.colors.border)
+            });
             let rows = providers.into_iter().map(|provider| {
                 let band = column
                     .and_then(|column| column.bands.iter().find(|band| band.provider == provider));
-                line(
-                    provider.label(),
-                    format(band.map_or(0.0, |band| band.value)),
-                )
-                .justify_start()
-                .items_center()
-                .gap_2()
+                let name = h_flex()
+                    .gap_1p5()
+                    .child(provider_mark(provider, px(12.)))
+                    .child(self.small(provider.label()));
+                row(name, format(band.map_or(0.0, |band| band.value)))
             });
             let card = v_flex()
                 .absolute()
                 .top_2()
                 .min_w(px(144.))
-                .gap_1()
-                .px_2()
-                .py_1p5()
-                .rounded(self.theme.sizes.radius_md)
+                .px_2p5()
+                .py_2()
+                .rounded(px(12.))
                 .border_1()
                 .border_color(self.theme.colors.border)
-                .bg(self.theme.colors.card)
+                .bg(self.theme.colors.popover)
+                .shadow_lg()
                 .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(periods.get(at).map(named).unwrap_or_default()),
+                    self.small(periods.get(at).map(named).unwrap_or_default())
+                        .mb_1(),
                 )
                 .children(rows)
                 .children(total);
@@ -739,7 +794,7 @@ impl UsageScreen {
             };
             let rule = div()
                 .absolute()
-                .top_2()
+                .top(px(PLOT_TOP))
                 .bottom_0()
                 .left(relative(share))
                 .w(px(1.))
@@ -758,27 +813,30 @@ impl UsageScreen {
             .min_w_0()
             .child(self.heading(model.chart_title()))
             .child(
-                h_flex()
-                    .h(px(224.))
-                    .items_start()
-                    .gap_2()
+                v_flex()
+                    .gap_1()
                     .child(
-                        v_flex()
-                            .w(px(56.))
-                            .h_full()
-                            .flex_shrink_0()
-                            .justify_between()
-                            .children(ticks),
+                        h_flex()
+                            .h(px(PLOT_HEIGHT))
+                            .gap_2()
+                            .child(
+                                div()
+                                    .relative()
+                                    .w(px(56.))
+                                    .h_full()
+                                    .flex_shrink_0()
+                                    .children(ticks),
+                            )
+                            .child(plot),
                     )
-                    .child(plot),
-            )
-            .child(
-                h_flex()
-                    .pl_16()
-                    .justify_between()
-                    .child(label(periods.first()))
-                    .child(label(periods.get(periods.len() / 2)))
-                    .child(label(periods.last())),
+                    .child(
+                        h_flex()
+                            .pl_16()
+                            .justify_between()
+                            .child(label(periods.first()))
+                            .child(label(periods.get(periods.len() / 2)))
+                            .child(label(periods.last())),
+                    ),
             )
     }
 
@@ -799,43 +857,59 @@ impl UsageScreen {
         ]
         .into_iter()
         .map(|(label, value)| {
-            v_flex()
-                .flex_1()
-                .min_w(px(128.))
-                .gap_0p5()
-                .child(self.small(label))
-                .child(
-                    div()
-                        .text_base()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(value),
-                )
+            let mut metric = v_flex().min_w(px(128.)).gap_0p5();
+            metric.style().flex_grow = Some(1.0);
+            metric.style().flex_basis = Some(relative(0.).into());
+            metric.child(self.small(label)).child(
+                div()
+                    .text_base()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(value),
+            )
         });
-        v_flex()
-            .gap_2()
-            .child(self.heading(copy::TOTALS))
-            .child(h_flex().flex_wrap().gap_x_6().gap_y_4().children(metrics))
+        v_flex().gap_2().child(self.heading(copy::TOTALS)).child(
+            h_flex()
+                .flex_wrap()
+                .gap_x_6()
+                .gap_y_4()
+                .py_1()
+                .children(metrics),
+        )
     }
 
     /// `UsageShareBar`: one bar cut by share, and its legend.
     fn share_bar(&self, title: &'static str, segments: &[ShareSegment], tokens: bool) -> Div {
-        let total: f64 = segments.iter().map(|segment| segment.value).sum();
-        let colors = [1.0, 0.7, 0.45, 0.25, 0.15];
-        let shade = |at: usize| {
-            let opacity = colors[at % colors.len()];
-            self.theme.colors.foreground.opacity(opacity)
-        };
-        let bar = segments
+        let visible: Vec<&ShareSegment> = segments
             .iter()
-            .enumerate()
-            .filter(|(_, segment)| segment.value > 0.0 && total > 0.0)
-            .map(|(at, segment)| {
-                let mut part = div().h_full().min_w_1().rounded_sm().bg(shade(at));
-                part.style().flex_grow = Some((segment.value / total) as f32);
-                part.style().flex_basis = Some(relative(0.).into());
-                part
-            });
-        let legend = segments.iter().enumerate().map(|(at, segment)| {
+            .filter(|segment| segment.value > 0.0)
+            .collect();
+        let total: f64 = visible.iter().map(|segment| segment.value).sum();
+        let shade = |label: &str| {
+            let ink = match label {
+                copy::INPUT => 0.6,
+                copy::CACHE_READ => 0.3,
+                copy::CACHE_WRITE => 0.72,
+                copy::STANDARD => 0.34,
+                copy::FAST => 0.66,
+                copy::OUTPUT | copy::ULTRAFAST => 1.0,
+                _ => 0.44,
+            };
+            self.theme.colors.foreground.opacity(ink)
+        };
+        let last = visible.len().saturating_sub(1);
+        let bar = visible.iter().enumerate().map(|(at, segment)| {
+            let mut part = div()
+                .h_full()
+                .min_w_1()
+                .rounded(px(2.))
+                .when(at == 0, |part| part.rounded_l(px(4.)))
+                .when(at == last, |part| part.rounded_r(px(4.)))
+                .bg(shade(segment.label));
+            part.style().flex_grow = Some((segment.value / total) as f32);
+            part.style().flex_basis = Some(relative(0.).into());
+            part
+        });
+        let legend = visible.iter().map(|segment| {
             let value = if tokens {
                 format_tokens(segment.value)
             } else {
@@ -843,14 +917,14 @@ impl UsageScreen {
             };
             h_flex()
                 .gap_1p5()
-                .child(div().size_2().rounded_sm().bg(shade(at)))
+                .child(div().size_2().rounded(px(2.)).bg(shade(segment.label)))
                 .child(self.small(segment.label))
                 .child(div().text_xs().child(value))
         });
-        v_flex()
-            .flex_1()
-            .min_w(px(320.))
-            .gap_2p5()
+        let mut column = v_flex().min_w(px(320.)).gap_2p5();
+        column.style().flex_grow = Some(1.0);
+        column.style().flex_basis = Some(relative(0.).into());
+        column
             .child(self.heading(title))
             .child(h_flex().h_2().gap_0p5().children(bar))
             .child(h_flex().flex_wrap().gap_x_4().gap_y_1().children(legend))
@@ -874,22 +948,35 @@ impl UsageScreen {
                     value: totals.output_tokens,
                 },
             ];
-            return row.child(self.share_bar(copy::TOKENS_BY_TYPE, &segments, true));
+            return row
+                .child(self.share_bar(copy::TOKENS_BY_TYPE, &segments, true))
+                .child(Self::half());
         }
         let speed = self.model.speed_cost;
         let cost = cost_type_segments(self.model.category_cost);
-        row.child(self.share_bar(copy::COST_BY_TYPE, &cost, false))
-            .when(speed.fast + speed.ultrafast > 0.0, |row| {
-                let segments = speed_cost_segments(speed);
-                row.child(self.share_bar(copy::COST_BY_SPEED, &segments, false))
-            })
+        let row = row.child(self.share_bar(copy::COST_BY_TYPE, &cost, false));
+        if speed.fast + speed.ultrafast > 0.0 {
+            let segments = speed_cost_segments(speed);
+            row.child(self.share_bar(copy::COST_BY_SPEED, &segments, false))
+        } else {
+            row.child(Self::half())
+        }
+    }
+
+    /// The empty second column beside a single share bar.
+    fn half() -> Div {
+        let mut column = div().min_w(px(320.));
+        column.style().flex_grow = Some(1.0);
+        column.style().flex_basis = Some(relative(0.).into());
+        column
     }
 
     /// A table line: the first cell takes the room left, the others are right-aligned.
     fn line(&self, first: AnyElement, cells: Vec<(f32, Div)>) -> Div {
         h_flex()
             .gap_6()
-            .px_2()
+            .pl_2()
+            .pr_2()
             .border_b_1()
             .border_color(self.theme.colors.border.opacity(0.5))
             .text_sm()
@@ -915,15 +1002,20 @@ impl UsageScreen {
         let cell = |text: String| div().child(text);
         let head = self
             .line(
-                div().child(copy::MODEL).into_any_element(),
+                h_flex()
+                    .gap_3()
+                    .child(div().w(px(8.)).child("#"))
+                    .child(copy::MODEL)
+                    .into_any_element(),
                 vec![
-                    (90., cell(copy::COST.to_owned())),
-                    (64., cell(copy::SHARE.to_owned())),
-                    (80., cell(copy::TOKENS.to_owned())),
+                    (64., cell(copy::COST.to_owned())),
+                    (44., cell(copy::SHARE.to_owned())),
+                    (48., cell(copy::TOKENS.to_owned())),
                 ],
             )
             .py_2()
             .text_xs()
+            .border_color(self.theme.colors.border)
             .text_color(self.quiet());
         let range = self
             .model
@@ -945,36 +1037,43 @@ impl UsageScreen {
                 } else {
                     0.0
                 };
-                let name = v_flex()
-                    .gap_1p5()
+                let color = model.provider.color(&self.theme);
+                let name = h_flex()
+                    .gap_3()
+                    .child(self.small((index + 1).to_string()).w(px(8.)))
                     .child(
-                        h_flex()
-                            .gap_2()
-                            .child(self.small((index + 1).to_string()).w(px(20.)))
-                            .child(provider_mark(model.provider, px(14.)))
-                            .child(div().truncate().child(model.model.clone())),
-                    )
-                    .when(width > 0.0, |name| {
-                        let color = self
-                            .model
-                            .models
-                            .iter()
-                            .find(|it| it.key() == key)
-                            .map_or(self.quiet(), |it| it.provider.color(&self.theme));
-                        name.child(div().h_0p5().w(px(width.max(8.))).rounded_full().bg(color))
-                    });
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1p5()
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .h_5()
+                                    .child(provider_mark(model.provider, px(14.)))
+                                    .child(div().truncate().child(model.model.clone())),
+                            )
+                            .when(width > 0.0, |name| {
+                                name.child(
+                                    div().h_0p5().w(px(width.max(8.))).rounded_full().bg(color),
+                                )
+                            }),
+                    );
                 let hover = self.theme.colors.muted.opacity(0.5);
                 let chosen = key.clone();
                 self.line(
                     name.into_any_element(),
                     vec![
-                        (90., cell(cost)),
+                        (64., cell(cost)),
                         (
-                            64.,
+                            44.,
                             cell(share.map(|it| format_percent(it, 1)).unwrap_or_default())
                                 .text_color(self.quiet()),
                         ),
-                        (80., cell(format_tokens(model.total_tokens))),
+                        (
+                            48.,
+                            cell(format_tokens(model.total_tokens)).text_color(self.quiet()),
+                        ),
                     ],
                 )
                 .py_2p5()
@@ -1024,6 +1123,7 @@ impl UsageScreen {
             copy::TOKENS.to_owned(),
         )
         .text_xs()
+        .border_color(self.theme.colors.border)
         .text_color(self.quiet());
         let rows = periods.iter().rev().map(|period| {
             let costs = active.iter().map(|provider| {
@@ -1282,7 +1382,7 @@ impl UsageScreen {
     }
 
     fn body(&self, narrow: bool, cx: &mut Context<Self>) -> Div {
-        let page = v_flex().w_full().max_w(px(1152.)).p_6().gap_6();
+        let page = v_flex().w_full().max_w(px(1024.)).p_6().gap_6();
         match self.model.view_state() {
             UsageViewState::NoEnvironments => page.child(self.message(copy::CONNECT_ENV_USAGE)),
             UsageViewState::NothingSelected => page.child(self.message(copy::SELECT_ENV_USAGE)),
@@ -1315,15 +1415,13 @@ impl UsageScreen {
                     .summary()
                     .when(narrow, |left| left.w_full())
                     .when(!narrow, |left| left.w(px(288.)).flex_shrink_0());
+                let chart = self.chart("usage-chart", &self.model, cx);
                 let top = div()
                     .flex()
                     .gap_6()
                     .when(narrow, |row| row.flex_col())
                     .child(left)
-                    .child(
-                        self.chart("usage-chart", &self.model, cx)
-                            .when(!narrow, |chart| chart.flex_1()),
-                    );
+                    .child(chart.when(!narrow, |chart| chart.flex_1()));
                 page.children(messages)
                     .child(top)
                     .child(self.totals())
@@ -1434,4 +1532,66 @@ fn provider_mark(provider: UsageProvider, size: Pixels) -> AnyElement {
         Some(brand) => brand.size(size).into_any_element(),
         None => Icon::new(IconName::Bot).size(size).into_any_element(),
     }
+}
+
+const PLOT_HEIGHT: f32 = 224.;
+const PLOT_TOP: f32 = 7.;
+
+/// `niceScale`: the top of the axis and its ticks, on round numbers.
+fn nice_scale(peak: f64) -> (f64, Vec<f64>) {
+    if peak <= 0.0 {
+        return (0.0, vec![0.0]);
+    }
+    let raw = peak / 4.0;
+    let magnitude = 10f64.powf(raw.log10().floor());
+    let normal = raw / magnitude;
+    let step = magnitude
+        * if normal > 5.0 {
+            10.0
+        } else if normal > 2.0 {
+            5.0
+        } else if normal > 1.0 {
+            2.0
+        } else {
+            1.0
+        };
+    let count = (peak / step).ceil() as u32;
+    let ticks = (0..=count).map(|at| step * f64::from(at)).collect();
+    (step * f64::from(count), ticks)
+}
+
+/// The two control heights of each segment of the web's monotone curve.
+fn control_values(values: &[f32]) -> Vec<[f32; 2]> {
+    let slopes: Vec<f32> = values.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    let mut tangents = vec![0.0; values.len()];
+    for (at, tangent) in tangents.iter_mut().enumerate() {
+        let before = at.checked_sub(1).and_then(|at| slopes.get(at)).copied();
+        *tangent = match (before, slopes.get(at).copied()) {
+            (Some(before), Some(after)) if before * after > 0.0 => (before + after) / 2.0,
+            (Some(only), None) | (None, Some(only)) => only,
+            _ => 0.0,
+        };
+    }
+    for (at, slope) in slopes.iter().copied().enumerate() {
+        if slope == 0.0 {
+            tangents[at] = 0.0;
+            tangents[at + 1] = 0.0;
+            continue;
+        }
+        let (a, b) = (tangents[at] / slope, tangents[at + 1] / slope);
+        let magnitude = a * a + b * b;
+        if magnitude > 9.0 {
+            let scale = 3.0 / magnitude.sqrt();
+            tangents[at] = scale * a * slope;
+            tangents[at + 1] = scale * b * slope;
+        }
+    }
+    (0..slopes.len())
+        .map(|at| {
+            [
+                values[at] + tangents[at] / 3.0,
+                values[at + 1] - tangents[at + 1] / 3.0,
+            ]
+        })
+        .collect()
 }
