@@ -96,7 +96,7 @@ fn a_rule_is_typed_and_taken_away(cx: &mut TestAppContext) {
             Some("Write in plain words")
         );
     });
-    cx.update(|window, cx| {
+    cx.update(|_, cx| {
         panel.update(cx, |panel, cx| panel.remove(RULES, "rule-1", "", cx));
     });
     cx.update(|window, cx| {
