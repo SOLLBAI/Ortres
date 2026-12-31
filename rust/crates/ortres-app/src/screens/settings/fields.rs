@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use super::connected::{
     Form, Notice, TextField, holds_scope, ready_config, reset_button, row_input, update_settings,
 };
+use super::themes;
 use crate::data::SETTINGS_WRITE;
 use crate::live::{self, Live};
 use crate::theme::Theme;
@@ -95,6 +96,8 @@ pub fn save<P: Page>(
             if let Err(error) = live::save_preferences(cx, &[(key, value)]) {
                 page.tell(Notice::error(NOT_SAVED, error));
             }
+            // Theme, fonts and diff colors are among these.
+            themes::apply(cx);
             cx.notify();
         }
         Place::Server => save_patch(json!({ key: value }), key, cx),

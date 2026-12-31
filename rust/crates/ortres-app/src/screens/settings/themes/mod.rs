@@ -23,6 +23,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::live::Live;
+use crate::screens::settings::appearance::AppearanceScreen;
 use crate::screens::settings::connected::Notice;
 use crate::shell::Shell;
 use crate::theme::{Appearance, DarkStyle, Theme};
@@ -53,6 +54,8 @@ pub struct ThemesScreen {
     notice: Option<Notice>,
     removal: Option<Removal>,
     import: Option<Import>,
+    /// The rest of the Appearance page.
+    rows: Option<Entity<AppearanceScreen>>,
     _live: Subscription,
 }
 
@@ -94,8 +97,14 @@ impl ThemesScreen {
             notice: None,
             removal: None,
             import: None,
+            rows: None,
             _live: cx.observe_global::<Live>(|_, cx| cx.notify()),
         }
+    }
+
+    pub fn with_rows(mut self, rows: Entity<AppearanceScreen>) -> Self {
+        self.rows = Some(rows);
+        self
     }
 
     pub fn recorded(cx: &mut Context<Self>) -> Self {
@@ -972,7 +981,8 @@ impl Render for ThemesScreen {
                     .children(cards)
                     .child(filler())
                     .child(filler()),
-            );
+            )
+            .children(self.rows.clone());
         let dialog = self
             .removal_dialog(&theme, cx)
             .map(IntoElement::into_any_element)
@@ -1010,7 +1020,8 @@ pub const IMPLEMENTED: bool = true;
 
 pub fn render(_: &mut Shell, _: &mut Window, cx: &mut Context<Shell>) -> AnyElement {
     if !cx.has_global::<Page>() {
-        let page = cx.new(ThemesScreen::new);
+        let rows = cx.new(AppearanceScreen::new);
+        let page = cx.new(|cx| ThemesScreen::new(cx).with_rows(rows));
         cx.set_global(Page(page));
     }
     cx.global::<Page>().0.clone().into_any_element()

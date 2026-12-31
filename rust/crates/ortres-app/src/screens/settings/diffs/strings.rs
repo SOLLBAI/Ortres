@@ -1,6 +1,12 @@
 //! Settings → Diffs and Worktrees copy, verbatim from the web settings panels.
 
 pub const DIFFS: &str = "Diffs";
+pub const DIFF_COLORS: &str = "Diff colors";
+pub const DIFF_COLORS_DESCRIPTION: &str =
+    "Choose colors for additions and deletions, including change counts.";
+pub const RESET_DIFF_COLORS: &str = "Reset diff colors to default";
+pub const RED_GREEN: &str = "Red & green (default)";
+pub const BLUE_ORANGE: &str = "Blue & orange";
 pub const DIFF_LAYOUT_DESCRIPTION: &str =
     "Show diffs stacked or side by side. The toggle in the diff toolbar changes this too.";
 pub const DIFF_LAYOUT: &str = "Diff layout";

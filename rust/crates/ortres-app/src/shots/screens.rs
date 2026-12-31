@@ -244,13 +244,6 @@ recorded!(
     Arc::new(|_| {})
 );
 recorded!(
-    settings_appearance,
-    settings::appearance,
-    AppearanceScreen,
-    AppearanceModel,
-    Arc::new(|_| {})
-);
-recorded!(
     settings_browser,
     settings::browser,
     BrowserScreen,
@@ -495,6 +488,13 @@ pub fn settings_connections_link(_: &Theme, window: &mut Window, cx: &mut App) -
 
 pub fn settings_themes(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
     cx.new(screens::settings::themes::ThemesScreen::recorded)
+        .into()
+}
+
+pub fn settings_appearance(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    use screens::settings::appearance::AppearanceScreen;
+    let rows = cx.new(AppearanceScreen::recorded);
+    cx.new(|cx| screens::settings::themes::ThemesScreen::recorded(cx).with_rows(rows))
         .into()
 }
 
