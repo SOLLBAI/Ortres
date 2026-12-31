@@ -12,11 +12,12 @@ use gpui_kit::*;
 use ortres_shared::preview::is_loopback_host;
 use serde_json::{Value, json};
 
+use super::browser::{open_payload, show_page};
 use super::details::row;
 use crate::data::{PREVIEW_OPERATE, TERMINAL_OPERATE};
 use crate::live::commands::{holds, notify, notify_failure, reason};
 use crate::live::{self, Live};
-use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent};
+use crate::screens::thread::page::ThreadContext;
 use crate::theme::Theme;
 use crate::ui::{ButtonSize, ButtonVariant, IconButton, Spinner};
 
@@ -159,15 +160,14 @@ impl ServersView {
         let Some(thread_id) = self.context.read(cx).thread_id() else {
             return;
         };
-        let request = json!({ "threadId": thread_id, "url": url });
+        let thread = thread_id.to_owned();
+        let request = open_payload(&thread, &url, cx);
         live::call(
             cx,
             "preview.open",
             request,
-            move |this: &mut Self, answer, cx| match answer {
-                Ok(_) => this.context.update(cx, |_, cx| {
-                    cx.emit(ThreadEvent::OpenPanel(PanelTab::Browser));
-                }),
+            move |_: &mut Self, answer, cx| match answer {
+                Ok(page) => show_page(thread, page, cx),
                 Err(error) => notify_failure(handle, strings::PREVIEW_FAILED, &error, cx),
             },
         );

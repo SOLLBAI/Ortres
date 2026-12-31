@@ -4,8 +4,13 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use core::prelude::v1::test;
+use gpui_kit::TestSupportExt as _;
+use gpui_kit::component::input::InputState;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, Modifiers, TestAppContext};
+use gpui_kit::{
+    AppContext as _, Context, InteractiveElement as _, IntoElement, Modifiers, ParentElement as _,
+    Render, Styled as _, TestAppContext, Window, div,
+};
 use ortres_client::connection::{
     ConnectionStatus, Controller, PageDialog, PreviewControl, PreviewEvent, RpcError, RpcStream,
 };
@@ -24,6 +29,8 @@ use crate::live::{self, Live};
 use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent};
 use crate::shell::route::Route;
 use crate::theme::{Theme, apply_to_gpui_kit};
+use crate::ui::InputField;
+use crate::ui::input::input_state;
 
 /// The streams a view opened and what it said to them.
 #[derive(Clone, Default)]
@@ -70,6 +77,12 @@ fn open(
     cx.update(|cx| apply_to_gpui_kit(&Theme::light(), cx));
     let window = cx.add_window(|window, cx| BrowserView::new("thread".to_owned(), window, cx));
     let view = window.root(cx).unwrap();
+    let server = shown(&view, cx);
+    (server, view, window.into())
+}
+
+/// Gives the view a page whose stream is the returned server.
+fn shown(view: &gpui_kit::Entity<BrowserView>, cx: &mut TestAppContext) -> Server {
     let server = Server::default();
     let streams = server.clone();
     view.update(cx, |view, cx| {
@@ -81,10 +94,10 @@ fn open(
             Some((Box::new(Recorded(streams.clone())), receiver))
         }));
         view.sessions.put(&loaded());
-        view.set_panel(true, true, cx);
+        view.set_shown(true, cx);
     });
     cx.run_until_parked();
-    (server, view, window.into())
+    server
 }
 
 #[gpui_kit::test]
@@ -92,10 +105,10 @@ fn a_hidden_tab_has_no_stream(cx: &mut TestAppContext) {
     let (server, view, _) = open(cx);
     assert_eq!(server.opened.borrow().len(), 1);
     assert_eq!(server.closed.get(), 0);
-    view.update(cx, |view, cx| view.set_panel(true, false, cx));
+    view.update(cx, |view, cx| view.set_shown(false, cx));
     cx.run_until_parked();
     assert_eq!(server.closed.get(), 1);
-    view.update(cx, |view, cx| view.set_panel(true, true, cx));
+    view.update(cx, |view, cx| view.set_shown(true, cx));
     cx.run_until_parked();
     assert_eq!(server.opened.borrow().len(), 2);
 }
@@ -519,4 +532,333 @@ fn the_apps_shortcuts_work_while_the_page_has_the_keyboard(cx: &mut TestAppConte
     let keys = server.sent.borrow();
     let downs = keys.iter().filter(|input| input["action"] == "down");
     assert_eq!(downs.filter(|input| input["type"] == "key").count(), 2);
+}
+
+/// A page with the keyboard, then a box of its own over it.
+fn asks(prompts: bool, cx: &mut TestAppContext) -> (Server, gpui_kit::AnyWindowHandle) {
+    let (server, _, window) = open(cx);
+    server.emit(PreviewEvent::Viewport {
+        width: 800.,
+        height: 600.,
+    });
+    server.emit(PreviewEvent::Frame(include_bytes!("fixture.jpg").to_vec()));
+    emit_box(&server, None);
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("browser-page", cx);
+    })
+    .unwrap();
+    emit_box(
+        &server,
+        Some(PageDialog {
+            prompts,
+            message: "Your name?".to_owned(),
+            default_value: String::new(),
+        }),
+    );
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))
+        .unwrap();
+    cx.run_until_parked();
+    server.sent.borrow_mut().clear();
+    (server, window)
+}
+
+fn emit_box(server: &Server, dialog: Option<PageDialog>) {
+    server.emit(PreviewEvent::Control(PreviewControl {
+        can_operate: true,
+        controller: Controller::You,
+        dialog,
+    }));
+}
+
+fn keys(window: gpui_kit::AnyWindowHandle, typed: &str, press: &str, cx: &mut TestAppContext) {
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        if !typed.is_empty() {
+            window.input(typed, cx);
+            window.render_frame(cx);
+        }
+        window.press(press, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_prompt_takes_the_keyboard_and_gives_it_back(cx: &mut TestAppContext) {
+    let (server, window) = asks(true, cx);
+    keys(window, "Ada", "enter", cx);
+    assert_eq!(
+        *server.sent.borrow(),
+        [json!({ "type": "dialog", "accept": true, "promptText": "Ada" })]
+    );
+    emit_box(&server, None);
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))
+        .unwrap();
+    server.sent.borrow_mut().clear();
+    keys(window, "", "a", cx);
+    let sent = server.sent.borrow();
+    assert_eq!(sent[0]["type"], "key");
+    assert_eq!(sent[0]["key"], "a");
+}
+
+#[gpui_kit::test]
+fn enter_accepts_a_box_of_the_page_and_escape_dismisses_it(cx: &mut TestAppContext) {
+    let (server, window) = asks(false, cx);
+    keys(window, "", "x", cx);
+    keys(window, "", "enter", cx);
+    keys(window, "", "escape", cx);
+    assert_eq!(
+        *server.sent.borrow(),
+        [
+            json!({ "type": "dialog", "accept": true }),
+            json!({ "type": "dialog", "accept": false })
+        ]
+    );
+}
+
+#[gpui_kit::test]
+fn escape_in_the_field_of_a_prompt_dismisses_it(cx: &mut TestAppContext) {
+    let (server, window) = asks(true, cx);
+    keys(window, "Ada", "escape", cx);
+    assert_eq!(
+        *server.sent.borrow(),
+        [json!({ "type": "dialog", "accept": false })]
+    );
+}
+
+/// One page of `preview.list` or `preview.open`.
+fn page(tab: &str, profile: &str) -> Value {
+    json!({
+        "threadId": "t",
+        "tabId": tab,
+        "navStatus": { "_tag": "Success", "url": format!("http://{tab}.test/"), "title": tab },
+        "profileId": profile,
+        "runtime": "server",
+        "updatedAt": tab,
+    })
+}
+
+/// The thread's panel with the pages `a` and `b` of the given profile listed.
+fn paged(
+    profile: &str,
+    cx: &mut TestAppContext,
+) -> (crate::screens::thread::panel::tests::Opened, Server) {
+    let app = crate::screens::thread::panel::tests::open_panel(
+        None,
+        |method, _| match method {
+            "preview.open" => Ok(page("c", "default")),
+            _ => Ok(Value::Null),
+        },
+        cx,
+    );
+    app.show(PanelTab::Browser, cx);
+    let server = Server::default();
+    let streams = server.clone();
+    let view = app.panel.read_with(cx, |panel, _| panel.browser()).unwrap();
+    view.update(cx, |view, cx| {
+        view.recorded = true;
+        view.set_connect(Box::new(move |_, _| {
+            let (sender, receiver) = mpsc::unbounded_channel();
+            streams.opened.borrow_mut().push(sender);
+            Some((Box::new(Recorded(streams.clone())), receiver))
+        }));
+        view.sessions.list(&json!({
+            "sessions": [page("a", profile), page("b", profile)],
+            "serverEpoch": "one",
+            "revision": 1,
+        }));
+        view.sync(cx);
+    });
+    app.draw(cx);
+    app.draw(cx);
+    (app, server)
+}
+
+fn page_tab(id: &str) -> PanelTab {
+    PanelTab::Page { id: id.to_owned() }
+}
+
+fn asked(app: &crate::screens::thread::panel::tests::Opened, method: &str) -> Vec<Value> {
+    let calls = app.server.calls.lock().unwrap();
+    let calls = calls.iter().filter(|(asked, _)| asked == method);
+    calls.map(|(_, payload)| payload.clone()).collect()
+}
+
+#[gpui_kit::test]
+fn every_page_has_a_tab_and_only_the_one_in_front_streams(cx: &mut TestAppContext) {
+    let (app, server) = paged("default", cx);
+    let tabs = |cx: &mut TestAppContext| app.panel.read_with(cx, |panel, _| panel.tabs().to_vec());
+    assert_eq!(tabs(cx), [page_tab("a"), page_tab("b")]);
+    let title = app
+        .panel
+        .read_with(cx, |panel, cx| panel.tab_title(&page_tab("a"), cx));
+    assert_eq!(title, "a");
+    let (opened, closed) = (server.opened.borrow().len(), server.closed.get());
+    assert_eq!(opened - closed, 1);
+    app.panel.update(cx, |panel, cx| {
+        panel.edit(|tabs| tabs.active = 0, cx);
+    });
+    app.draw(cx);
+    assert_eq!(server.closed.get(), closed + 1);
+    assert_eq!(server.opened.borrow().len(), opened + 1);
+    // Closing a tab closes its page, and only that one.
+    app.panel.update(cx, |panel, cx| {
+        panel.edit(|tabs| tabs.close(1), cx);
+    });
+    app.draw(cx);
+    let closed_pages = asked(&app, "preview.close");
+    assert_eq!(closed_pages, [json!({ "threadId": "t", "tabId": "b" })]);
+    assert_eq!(tabs(cx), [page_tab("a")]);
+}
+
+#[gpui_kit::test]
+fn the_panels_list_opens_a_new_page_each_time(cx: &mut TestAppContext) {
+    let (app, _) = paged("default", cx);
+    cx.update_window(app.window, |_, window, cx| {
+        app.panel
+            .update(cx, |panel, cx| panel.add(PanelTab::Browser, window, cx));
+    })
+    .unwrap();
+    app.draw(cx);
+    let opened = asked(&app, "preview.open");
+    assert_eq!(opened.len(), 1);
+    assert_eq!(opened[0]["runtime"], "server");
+    assert_eq!(opened[0].get("url"), None);
+    app.panel.read_with(cx, |panel, _| {
+        assert_eq!(panel.tabs.current(), Some(&page_tab("c")));
+    });
+}
+
+#[gpui_kit::test]
+fn an_incognito_visit_is_not_kept(cx: &mut TestAppContext) {
+    for (profile, kept) in [("incognito", 0), ("default", 1)] {
+        let (app, server) = paged(profile, cx);
+        server.emit(PreviewEvent::Control(PreviewControl {
+            can_operate: true,
+            controller: Controller::You,
+            dialog: None,
+        }));
+        app.draw(cx);
+        let view = app.panel.read_with(cx, |panel, _| panel.browser()).unwrap();
+        view.update(cx, |view, cx| {
+            view.navigate("http://secret.test/".to_owned(), cx);
+        });
+        let visits = view.read_with(cx, |view, _| view.visits.len());
+        assert_eq!(visits, kept, "{profile}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_download_can_be_saved_until_it_was(cx: &mut TestAppContext) {
+    let (server, view, _) = open(cx);
+    server.emit(PreviewEvent::Download {
+        id: "d".to_owned(),
+        file_name: "report.csv".to_owned(),
+    });
+    cx.run_until_parked();
+    // It stays when another page is looked at, and is still asked of its own.
+    view.update(cx, |view, cx| view.select("other", cx));
+    let download = view.read_with(cx, |view, _| view.downloads[0].clone());
+    assert_eq!(download.tab_id, loaded()["tabId"].as_str().unwrap());
+    view.update(cx, |view, cx| {
+        view.keep_download(download.clone(), b"a,b".to_vec(), cx);
+    });
+    cx.simulate_new_path_selection(|_| None);
+    cx.run_until_parked();
+    assert_eq!(view.read_with(cx, |view, _| view.downloads.len()), 1);
+    let path = std::env::temp_dir().join(format!("ortres-download-{}", std::process::id()));
+    let chosen = path.clone();
+    view.update(cx, |view, cx| {
+        view.keep_download(download, b"a,b".to_vec(), cx);
+    });
+    cx.simulate_new_path_selection(move |_| Some(chosen));
+    cx.run_until_parked();
+    assert_eq!(std::fs::read(&path).unwrap(), b"a,b");
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(view.read_with(cx, |view, _| view.downloads.len()), 0);
+}
+
+/// The page beside a field that is not the browser's, as the message box is.
+struct Beside {
+    field: gpui_kit::Entity<InputState>,
+    view: gpui_kit::Entity<BrowserView>,
+}
+
+impl Render for Beside {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id("message")
+                    .test_support()
+                    .child(InputField::new("message-field", self.field.clone())),
+            )
+            .child(div().flex_1().child(self.view.clone()))
+    }
+}
+
+#[gpui_kit::test]
+fn a_box_leaves_the_keyboard_where_the_user_types(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    cx.update(|cx| apply_to_gpui_kit(&Theme::light(), cx));
+    let window = cx.add_window(|window, cx| Beside {
+        field: input_state(window, cx, ""),
+        view: cx.new(|cx| BrowserView::new("thread".to_owned(), window, cx)),
+    });
+    let (field, view) = window
+        .update(cx, |beside, _, _| {
+            (beside.field.clone(), beside.view.clone())
+        })
+        .unwrap();
+    let server = shown(&view, cx);
+    let window = gpui_kit::AnyWindowHandle::from(window);
+    emit_box(&server, None);
+    cx.run_until_parked();
+    let draw = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        cx.run_until_parked();
+    };
+    let click = |id: &'static str, cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(id, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    click("message", cx);
+    emit_box(
+        &server,
+        Some(PageDialog {
+            prompts: true,
+            message: "Your name?".to_owned(),
+            default_value: String::new(),
+        }),
+    );
+    draw(cx);
+    server.sent.borrow_mut().clear();
+    keys(window, "half a message", "enter", cx);
+    assert_eq!(*server.sent.borrow(), Vec::<Value>::new());
+    let typed = field.read_with(cx, |field, _| field.value().to_string());
+    assert_eq!(typed, "half a message");
+    click("browser-prompt-field", cx);
+    keys(window, "Ada", "enter", cx);
+    assert_eq!(
+        *server.sent.borrow(),
+        [json!({ "type": "dialog", "accept": true, "promptText": "Ada" })]
+    );
+    emit_box(&server, None);
+    draw(cx);
+    keys(window, " mor", "e", cx);
+    let typed = field.read_with(cx, |field, _| field.value().to_string());
+    assert_eq!(typed, "half a message more");
 }
