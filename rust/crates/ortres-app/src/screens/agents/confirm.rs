@@ -1,4 +1,4 @@
-//! The question before an agent or a team is deleted (`DeleteTeamDialog.tsx`,
+//! The question before something that cannot be taken back (`DeleteTeamDialog.tsx`,
 //! `ConfirmDialogHost.tsx`). Cancel has the focus first, and Escape cancels.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -14,6 +14,9 @@ pub struct Confirm {
     detail: SharedString,
     action: SharedString,
     choice: Option<(SharedString, bool)>,
+    stay: SharedString,
+    /// A second way to go on, beside the main one.
+    other: Option<SharedString>,
     cancel: FocusHandle,
     back: Option<FocusHandle>,
 }
@@ -22,6 +25,8 @@ pub enum Answer {
     Cancelled,
     /// With whether the extra choice was ticked.
     Confirmed(bool),
+    /// The second way to go on.
+    Other,
 }
 
 impl EventEmitter<Answer> for Confirm {}
@@ -42,6 +47,8 @@ impl Confirm {
             detail: detail.into(),
             action: action.into(),
             choice: None,
+            stay: s::CANCEL.into(),
+            other: None,
             cancel,
             back,
         }
@@ -49,6 +56,18 @@ impl Confirm {
 
     pub fn choice(mut self, label: impl Into<SharedString>) -> Self {
         self.choice = Some((label.into(), false));
+        self
+    }
+
+    /// Names the button that changes nothing.
+    pub fn stay(mut self, label: impl Into<SharedString>) -> Self {
+        self.stay = label.into();
+        self
+    }
+
+    /// Adds a second way to go on; the main one is then not a dangerous one.
+    pub fn other(mut self, label: impl Into<SharedString>) -> Self {
+        self.other = Some(label.into());
         self
     }
 
@@ -61,7 +80,7 @@ impl Confirm {
 }
 
 impl Render for Confirm {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::installed(cx).clone();
         let choice = self.choice.clone();
         let card = div()
@@ -133,15 +152,28 @@ impl Render for Confirm {
                     .child(
                         Button::new("agents-confirm-cancel")
                             .outline()
-                            .label(s::CANCEL)
+                            .label(self.stay.clone())
                             .track_focus(&self.cancel)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.answer(Answer::Cancelled, window, cx);
                             })),
                     )
+                    .when_some(self.other.clone(), |this, label| {
+                        this.child(
+                            Button::new("agents-confirm-other")
+                                .outline()
+                                .label(label)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.answer(Answer::Other, window, cx);
+                                })),
+                        )
+                    })
                     .child(
                         Button::new("agents-confirm-action")
-                            .danger()
+                            .map(|this| match self.other {
+                                Some(_) => this.primary(),
+                                None => this.danger(),
+                            })
                             .label(self.action.clone())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 let ticked = this.choice.as_ref().is_some_and(|it| it.1);
@@ -149,9 +181,10 @@ impl Render for Confirm {
                             })),
                     ),
             );
-        div()
-            .absolute()
-            .inset_0()
+        let size = window.viewport_size();
+        let layer = div()
+            .w(size.width)
+            .h(size.height)
             .occlude()
             .flex()
             .items_center()
@@ -164,6 +197,8 @@ impl Render for Confirm {
                     this.answer(Answer::Cancelled, window, cx);
                 }
             }))
-            .child(card)
+            .child(card);
+        // Over the page's other dialogs, whatever place asks.
+        deferred(anchored().position(point(px(0.), px(0.))).child(layer)).with_priority(12)
     }
 }

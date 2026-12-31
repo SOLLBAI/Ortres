@@ -95,6 +95,34 @@ pub fn avatar(
         .into_any_element()
 }
 
+/// The face on a card of the workflow, which grows with the canvas.
+pub fn card_avatar(agent: &Value, side: Pixels, zoom: f32, theme: &Theme) -> Div {
+    let color = stored_color(text(agent, "color"), theme);
+    let custom = text(agent, "avatar").trim();
+    let face = div()
+        .flex_none()
+        .size(side)
+        .flex()
+        .items_center()
+        .justify_center()
+        .overflow_hidden()
+        .bg(blend(color, 0.28, theme.colors.card))
+        .text_color(theme.colors.foreground)
+        .font_weight(FontWeight::SEMIBOLD);
+    if custom.is_empty() {
+        let letters: String = text(agent, "name").chars().take(2).collect();
+        return face
+            .rounded(theme.sizes.radius_lg * zoom)
+            .text_size(theme.typography.text_3xs * zoom)
+            .child(letters.to_uppercase());
+    }
+    let face = face.rounded_full();
+    match data_image(custom) {
+        Some(image) => face.child(img(image).size_full().object_fit(ObjectFit::Cover)),
+        None => face.text_size(px(16. * zoom)).child(custom.to_owned()),
+    }
+}
+
 /// The picture in a `data:image/...;base64,` address.
 fn data_image(address: &str) -> Option<std::sync::Arc<Image>> {
     let (kind, data) = address.strip_prefix("data:")?.split_once(";base64,")?;

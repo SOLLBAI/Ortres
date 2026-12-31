@@ -266,6 +266,18 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::agents_new_session,
     },
     ScreenShot {
+        id: "agents-workflow",
+        build: crate::screens::agents_workflow,
+    },
+    ScreenShot {
+        id: "agents-designer",
+        build: crate::screens::agents_designer,
+    },
+    ScreenShot {
+        id: "agents-mermaid",
+        build: crate::screens::agents_mermaid,
+    },
+    ScreenShot {
         id: "agents-chat",
         build: crate::screens::agents_chat,
     },

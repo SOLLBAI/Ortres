@@ -129,6 +129,7 @@ pub struct AgentsPage {
     main: Option<(Shown, Option<AnyView>)>,
     overview: Option<(Conversation, Entity<overview::Overview>)>,
     details: Option<Entity<member::MemberWindow>>,
+    designer: Option<Entity<canvas::designer::Designer>>,
     confirm: Option<Entity<Confirm>>,
     toast: Entity<PageToast>,
     tick: Option<Task<()>>,
@@ -170,6 +171,7 @@ impl AgentsPage {
             main: None,
             overview: None,
             details: None,
+            designer: None,
             confirm: None,
             toast: cx.new(|_| PageToast::default()),
             tick: None,
@@ -224,6 +226,32 @@ impl AgentsPage {
         self.open_details(id, window, cx);
         if let Some(details) = &self.details {
             details.update(cx, |details, cx| details.show(tab, cx));
+        }
+    }
+
+    /// Opens the workflow designer with an agent picked, or its Mermaid code. The recorded team is
+    /// working, which would lock it, so its runs are taken away first.
+    pub fn show_designer(&mut self, mermaid: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.workspace.update(cx, |workspace, cx| {
+            workspace.edit(
+                |doc| {
+                    doc["tasks"] = json!([]);
+                    doc["groupRequests"] = json!([]);
+                    for agent in document::list_mut(doc, "agents").into_iter().flatten() {
+                        agent["status"] = json!("idle");
+                    }
+                },
+                cx,
+            );
+        });
+        self.open_designer(window, cx);
+        if let Some(designer) = &self.designer {
+            designer.update(cx, |designer, cx| {
+                designer.show_mermaid(mermaid, window, cx);
+                designer
+                    .board()
+                    .update(cx, |board, cx| board.select_only(Some("leo"), cx));
+            });
         }
     }
 
@@ -347,6 +375,26 @@ impl AgentsPage {
         cx.notify();
     }
 
+    /// Opens the workflow designer, unless the team works.
+    pub fn open_designer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Conversation::Team(team)) = self.selection.clone() else {
+            return;
+        };
+        let read = self.workspace.read(cx);
+        if !read.can_edit() || workspace::lock::lock_reason(read.doc(), &team).is_some() {
+            return;
+        }
+        let workspace = self.workspace.clone();
+        let designer = cx.new(|cx| canvas::designer::Designer::new(workspace, team, window, cx));
+        cx.subscribe(&designer, |this, _, _: &canvas::designer::Closed, cx| {
+            this.designer = None;
+            cx.notify();
+        })
+        .detach();
+        self.designer = Some(designer);
+        cx.notify();
+    }
+
     fn remove_from_team(&mut self, id: &str, cx: &mut Context<Self>) {
         let id = id.to_owned();
         self.workspace.update(cx, |workspace, cx| {
@@ -377,9 +425,9 @@ impl AgentsPage {
             PageEvent::CloseOverview => self.overview = None,
             PageEvent::OpenTasks => self.tab = Tab::Tasks,
             PageEvent::DesignWorkflow => {
-                self.member_session = None;
-                self.tab = Tab::Workflow;
+                self.open_designer(window, cx);
             }
+            PageEvent::OpenAgent(id) => self.open(Some(Conversation::Agent(id.clone())), cx),
             PageEvent::OpenThread(id) => {
                 self.agent_session = Some(AgentSession::Thread(id.clone()));
             }
@@ -949,6 +997,7 @@ impl Render for AgentsPage {
                 )
             })
             .children(self.details.clone())
+            .children(self.designer.clone())
             .child(self.toast.clone())
             .children(self.confirm.clone())
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {

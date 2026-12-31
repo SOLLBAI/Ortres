@@ -21,6 +21,7 @@ pub mod team_form;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests;
+pub mod workflow;
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher, Hash, Hasher};
@@ -209,6 +210,8 @@ pub enum PageEvent {
     DesignWorkflow,
     /// Ask, then delete the team or the agent.
     Delete(Conversation),
+    /// Open the conversation of an agent.
+    OpenAgent(String),
     /// Show this session of the open agent.
     OpenThread(String),
     /// Say that something went wrong, and why.

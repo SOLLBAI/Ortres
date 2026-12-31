@@ -547,6 +547,32 @@ pub fn agents_edit_team(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView
     )
 }
 
+pub fn agents_workflow(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_opened(
+        "team-shop",
+        |page, window, cx| page.show("workflow", false, window, cx),
+        window,
+        cx,
+    )
+}
+
+fn agents_designer_at(mermaid: bool, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_opened(
+        "team-shop",
+        |page, window, cx| page.show_designer(mermaid, window, cx),
+        window,
+        cx,
+    )
+}
+
+pub fn agents_designer(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_designer_at(false, window, cx)
+}
+
+pub fn agents_mermaid(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_designer_at(true, window, cx)
+}
+
 fn agents_member_at(
     tab: screens::agents::member::Tab,
     window: &mut Window,
