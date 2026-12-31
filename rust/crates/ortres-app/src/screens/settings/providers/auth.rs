@@ -28,6 +28,14 @@ pub struct AuthPanel {
 }
 
 impl AuthPanel {
+    pub(super) fn state(&self) -> Option<&Value> {
+        self.state.as_ref()
+    }
+
+    pub(super) fn instance(&self) -> &str {
+        &self.instance
+    }
+
     /// Takes in what the stream sent last; whether that is new.
     pub fn changed(&mut self) -> bool {
         let Some(watch) = &self.watch else {
@@ -242,7 +250,7 @@ impl ProvidersScreen {
     }
 
     /// The server is told of the consent before the page may be used.
-    fn use_link(&mut self, url: String, copies: bool, cx: &mut Context<Self>) {
+    pub(super) fn use_link(&mut self, url: String, copies: bool, cx: &mut Context<Self>) {
         if !is_web_url(&url) {
             if let Some(auth) = &mut self.auth {
                 auth.error = Some(copy::NOT_A_WEB_ADDRESS.into());
@@ -293,7 +301,7 @@ impl ProvidersScreen {
         );
     }
 
-    fn send_callback(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn send_callback(&mut self, cx: &mut Context<Self>) {
         let url = self.form.value("auth-callback", cx).trim().to_owned();
         if url.is_empty() {
             return;
