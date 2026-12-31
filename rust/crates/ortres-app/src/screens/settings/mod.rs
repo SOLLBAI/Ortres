@@ -1,3 +1,4 @@
+pub mod outbox;
 pub mod about;
 pub mod access;
 pub mod agent_profiles;
