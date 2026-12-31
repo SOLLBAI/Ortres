@@ -235,6 +235,7 @@ impl Composer {
             None => uuid_v4(),
         };
         let runtime_mode = self.runtime_mode(cx);
+        let profile = self.picks.profile.clone();
         let workspace = self.new_workspace(&project, cx);
         let environment_id = self
             .config(cx)
@@ -258,6 +259,7 @@ impl Composer {
                     runtime_mode,
                     context,
                     workspace,
+                    profile,
                 };
                 launch(data, message).await
             },

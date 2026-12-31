@@ -11,6 +11,7 @@ mod new_thread;
 pub mod popup;
 #[cfg(any(test, feature = "shots"))]
 pub mod recorded;
+mod profile;
 pub mod reply;
 pub mod send;
 pub mod state;

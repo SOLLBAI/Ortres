@@ -20,6 +20,7 @@ use super::draft::{Draft, DraftAttachment, Notice};
 use super::history::Recalled;
 use super::menu::Menu;
 use super::model::Picks;
+use super::profile::Profiles;
 use super::popup::{Popup, PopupKind};
 use super::strings as copy;
 use super::suggestion::Suggestion;
@@ -91,6 +92,8 @@ pub struct Composer {
     /// The run that is being stopped.
     pub stopping: Option<String>,
     pub picks: Picks,
+    /// The agent profiles of the server, watched once a new thread is on screen.
+    pub(super) profiles: Profiles,
     pub popup: Option<Popup>,
     /// The pictures of a sent message while the large view shows them.
     pub viewed: Vec<DraftAttachment>,
@@ -120,6 +123,7 @@ impl Composer {
             new_thread_id: None,
             stopping: None,
             picks: Picks::default(),
+            profiles: Profiles::default(),
             popup: None,
             viewed: Vec::new(),
             suggestion: Suggestion::default(),

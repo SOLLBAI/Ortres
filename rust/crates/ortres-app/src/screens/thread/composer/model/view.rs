@@ -173,6 +173,7 @@ impl Composer {
             .child(self.model_button(cx))
             .children(self.effort_button(cx))
             .children(self.mode_button(cx))
+            .children(self.profile_button(cx))
             .into_any_element()
     }
 

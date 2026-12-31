@@ -55,6 +55,8 @@ pub struct Picks {
     /// A `ModelSelection` that the thread does not have yet.
     pub model: Option<Value>,
     pub runtime_mode: Option<String>,
+    /// The agent profile a new thread starts as.
+    pub profile: Option<Value>,
     /// The provider whose models the picker lists; `None` for the favorites.
     pub(super) tab: Option<String>,
     pub(super) shows_legacy: bool,
