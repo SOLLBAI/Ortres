@@ -34,6 +34,8 @@ pub mod data;
 pub mod live;
 pub mod screens;
 pub mod shell;
+#[cfg(test)]
+mod start_test;
 pub mod teams;
 pub mod theme;
 pub mod ui;
