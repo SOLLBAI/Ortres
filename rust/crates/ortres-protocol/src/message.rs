@@ -325,11 +325,17 @@ impl FromServer {
             } => ("Exit", request_id, "exit", Err(value)),
             _ => return self.encode().to_string(),
         };
-        let mut text = format!(
+        let head = format!(
             r#"{{"_tag":"{tag}","requestId":{},"{field}":"#,
             request_id.to_value()
-        )
-        .into_bytes();
+        );
+        // One buffer of about the final length: a buffer that grows holds the text twice.
+        let length = match value {
+            Ok(values) => values.iter().map(written_length).sum(),
+            Err(value) => written_length(value),
+        };
+        let mut text = Vec::with_capacity(head.len() + length + 64);
+        text.extend_from_slice(head.as_bytes());
         // Writing a `Value` into memory cannot fail.
         let written = match value {
             Ok(values) => serde_json::to_writer(&mut text, values),
@@ -365,6 +371,31 @@ impl FromServer {
             "Pong" => Some(Self::Pong),
             _ => None,
         }
+    }
+}
+
+/// About the length of `value` as JSON text, and no less for what makes an answer large.
+fn written_length(value: &Value) -> usize {
+    let string = |text: &str| {
+        let escaped = text
+            .bytes()
+            .filter(|b| matches!(b, b'"' | b'\\' | 0..=0x1f));
+        text.len() + escaped.count() + 2
+    };
+    match value {
+        Value::String(text) => string(text),
+        Value::Array(items) => {
+            items
+                .iter()
+                .map(|item| written_length(item) + 1)
+                .sum::<usize>()
+                + 2
+        }
+        Value::Object(members) => {
+            let member = |(key, value): (&String, &Value)| string(key) + written_length(value) + 2;
+            members.iter().map(member).sum::<usize>() + 2
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) => 8,
     }
 }
 
