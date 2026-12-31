@@ -7,9 +7,10 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::component::IconName;
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_client::pull_request_diff_fold::{
@@ -21,9 +22,9 @@ use super::comment::{Comment, on_diff};
 use super::patch::{Change, Document, File, Line, LineKind};
 use super::rows::{Row, rows};
 use super::strings;
-use crate::screens::thread::panel::shared::code_column;
+use crate::screens::thread::panel::shared::{code_column, code_font};
 use crate::screens::thread::panel::tree::step;
-use crate::theme::Theme;
+use crate::theme::{Appearance, Theme};
 use crate::ui::input::textarea_state;
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, TextareaField};
 
@@ -31,8 +32,10 @@ const LINE_HEIGHT: f32 = 20.;
 const FILE_HEIGHT: f32 = 32.;
 /// Longer lines are cut on screen: laying one out would hold up the window.
 const LONGEST_LINE: usize = 4_000;
-/// How strongly a changed line is tinted.
-const TINT: f32 = 0.16;
+/// The height of the strip that says how many lines were left out.
+const SEPARATOR_HEIGHT: f32 = 24.;
+/// The bar before a changed line.
+const BAR_WIDTH: f32 = 4.;
 const HORIZONTAL_STEP: f32 = 40.;
 
 pub type OnComment = Rc<dyn Fn(Comment, &mut Window, &mut App)>;
@@ -437,10 +440,10 @@ impl DiffView {
                     return div().into_any_element();
                 };
                 if matches!(shown.kind, LineKind::Hunk | LineKind::Note) {
-                    return self.hunk_row(index, held, shown, marked, look);
+                    return self.hunk_row(index, held, line, marked, look);
                 }
                 self.code_row(index, marked, look)
-                    .child(self.gutter(index, line, &[shown.old, shown.new], shown, look, cx))
+                    .child(self.gutter(index, line, shown, look, cx))
                     .child(self.code(held, shown, look))
                     .into_any_element()
             }
@@ -450,11 +453,10 @@ impl DiffView {
                     let Some((line, (held, shown))) =
                         line.and_then(|line| Some((line, self.line(file, line)?)))
                     else {
-                        return half.bg(look.theme.colors.muted.opacity(0.4));
+                        return half.bg(look.theme.colors.foreground.opacity(0.05));
                     };
-                    let number = if before { shown.old } else { shown.new };
                     let id = index * 2 + usize::from(!before);
-                    half.child(self.gutter(id, line, &[number], shown, look, cx))
+                    half.child(self.gutter(id, line, shown, look, cx))
                         .child(self.code(held, shown, look))
                 };
                 self.code_row(index, marked, look)
@@ -500,74 +502,90 @@ impl DiffView {
         &self,
         index: usize,
         file: &File,
-        line: &Line,
+        line: usize,
         marked: bool,
         look: &Look,
     ) -> AnyElement {
-        self.code_row(index, marked, look)
-            .px_3()
-            .bg(look.theme.colors.muted.opacity(0.6))
-            .text_color(look.theme.colors.muted_foreground)
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .child(shown_text(self.document.text(file, line))),
-            )
+        let Some(held) = file.lines.get(line) else {
+            return div().into_any_element();
+        };
+        let text = if held.kind == LineKind::Hunk {
+            match Document::left_out(file, line) {
+                1 => strings::ONE_UNCHANGED.into(),
+                count => strings::UNCHANGED
+                    .replace("{count}", &count.to_string())
+                    .into(),
+            }
+        } else {
+            shown_text(self.document.text(file, held))
+        };
+        let theme = &look.theme;
+        div()
+            .id(("diff-row", index))
+            .flex()
+            .items_center()
+            .w_full()
+            .h(px(SEPARATOR_HEIGHT))
+            .pl(px(look.number_width + BAR_WIDTH + 8.))
+            .when(marked, |row| {
+                row.border_l_2().border_color(theme.colors.ring)
+            })
+            .bg(theme.colors.foreground.opacity(0.03))
+            .text_size(theme.typography.text_2xs)
+            .text_color(theme.colors.foreground.opacity(0.5))
+            .child(div().min_w_0().truncate().child(text))
             .into_any_element()
     }
 
-    /// The line numbers and the sign. A click comments on the line, with Shift on all from the
+    /// The bar and the line number. A click comments on the line, with Shift on all from the
     /// line before.
     fn gutter(
         &self,
         id: usize,
         line: usize,
-        numbers: &[u32],
         shown: &Line,
         look: &Look,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (sign, color) = match shown.kind {
-            LineKind::Added => ("+", look.theme.diff.addition_foreground),
-            LineKind::Removed => ("-", look.theme.diff.deletion_foreground),
-            _ => (" ", look.theme.colors.muted_foreground),
-        };
-        let number = |number: &u32| {
-            div()
-                .flex_none()
-                .w(px(look.number_width))
-                .pr_1()
-                .text_right()
-                .child(if *number > 0 {
-                    SharedString::from(number.to_string())
-                } else {
-                    SharedString::default()
-                })
+        let theme = &look.theme;
+        let (bar, color, kind) = match shown.kind {
+            LineKind::Added => (
+                theme.diff.addition,
+                theme.diff.addition_foreground,
+                strings::ADDED,
+            ),
+            LineKind::Removed => (
+                theme.diff.deletion,
+                theme.diff.deletion_foreground,
+                strings::REMOVED,
+            ),
+            _ => (theme.colors.transparent, theme.colors.muted_foreground, ""),
         };
         let can_comment = self.on_comment.is_some() && !self.document.raw;
         let row = if self.options.split { id / 2 } else { id };
-        let label = if shown.new > 0 { shown.new } else { shown.old };
+        let number = if shown.new > 0 { shown.new } else { shown.old };
+        let label = strings::COMMENT_ON_LINE.replace("{line}", &number.to_string());
         div()
             .id(("diff-gutter", id))
             .flex()
             .flex_none()
-            .bg(tint(shown.kind, look))
+            .bg(tint(shown.kind, true, theme))
             .text_color(color)
-            .children(numbers.iter().map(number))
+            .child(div().flex_none().w(px(BAR_WIDTH)).bg(bar))
             .child(
                 div()
                     .flex_none()
-                    .w(px(look.column + 8.))
-                    .text_center()
-                    .child(sign),
+                    .w(px(look.number_width))
+                    .pr_2()
+                    .text_right()
+                    .child(number.to_string()),
             )
             .when(can_comment, |gutter| {
                 gutter
                     .role(Role::Button)
-                    .aria_label(strings::COMMENT_ON_LINE.replace("{line}", &label.to_string()))
+                    .aria_label(format!("{kind} {label}").trim().to_owned())
                     .cursor_pointer()
-                    .hover(|gutter| gutter.bg(look.theme.colors.accent))
+                    .hover(|gutter| gutter.bg(theme.colors.accent))
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         let extend = event.modifiers().shift && this.at.is_some();
                         this.select(row, extend, cx);
@@ -587,7 +605,8 @@ impl DiffView {
             .flex_1()
             .min_w_0()
             .overflow_hidden()
-            .bg(tint(line.kind, look))
+            .px_2()
+            .bg(tint(line.kind, false, &look.theme))
             .text_color(look.theme.colors.code_foreground)
             .child(if self.options.wrap {
                 div().w_full().child(text)
@@ -618,10 +637,7 @@ impl DiffView {
             .and_then(|at| self.rows.get(at))
             .is_some_and(|row| *row == Row::File(index));
         let path = file.path.clone();
-        let name = match &file.previous {
-            Some(previous) => format!("{previous} → {path}"),
-            None => path.clone(),
-        };
+        let name = path.clone();
         let toggle = if collapsed {
             strings::EXPAND_FILE
         } else {
@@ -637,12 +653,13 @@ impl DiffView {
             .w_full()
             .h(px(FILE_HEIGHT))
             .px_2()
-            .bg(theme.colors.card)
+            .pr_3()
+            .bg(theme.colors.background)
             .border_1()
             .border_color(if focused {
                 theme.colors.ring
             } else {
-                theme.colors.border
+                theme.colors.transparent
             })
             .text_xs()
             .child(
@@ -660,15 +677,36 @@ impl DiffView {
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_file(index, cx))),
             )
             .child(
+                Icon::new(change_icon(file.change))
+                    .size(px(16.))
+                    .flex_none()
+                    .text_color(change_color(file.change, theme)),
+            )
+            .when_some(file.previous.clone(), |row, previous| {
+                row.child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(theme.colors.muted_foreground)
+                        .child(previous),
+                )
+                .child(
+                    Icon::new(IconName::ArrowRight)
+                        .size(px(12.))
+                        .flex_none()
+                        .text_color(theme.colors.muted_foreground),
+                )
+            })
+            .child(
                 div()
                     .id(("diff-name", index))
                     .min_w_0()
                     .truncate()
-                    .text_color(change_color(file.change, theme))
+                    .text_color(theme.colors.code_foreground)
                     .map(|name| match open {
                         Some(open) => name
                             .cursor_pointer()
-                            .hover(|name| name.underline())
+                            .hover(|name| name.text_color(theme.colors.primary))
                             .on_click(move |_, window, cx| open(&path, window, cx)),
                         None => name,
                     })
@@ -678,14 +716,14 @@ impl DiffView {
                 IconButton::new(format!("diff-copy-{index}"), IconName::Copy)
                     .label(strings::COPY_PATH)
                     .tooltip(strings::COPY_PATH)
-                    .size(ButtonSize::IconXs)
+                    .size(ButtonSize::IconMicro)
                     .variant(ButtonVariant::GhostMuted)
                     .on_click(move |_, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
                     }),
             )
             .child(div().flex_1())
-            .child(stat(file.added, file.removed, theme))
+            .child(stat(file.added, file.removed, look.font.clone(), theme))
             .into_any_element()
     }
 
@@ -696,15 +734,11 @@ impl DiffView {
         let theme = &look.theme;
         div()
             .id("diff-comment")
-            .m_2()
-            .p_2()
+            .px_3()
+            .py_2()
             .flex()
             .flex_col()
-            .gap_2()
-            .rounded(theme.sizes.radius_lg)
-            .border_1()
-            .border_color(theme.colors.border)
-            .bg(theme.colors.card)
+            .gap_1p5()
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
                     cx.stop_propagation();
@@ -720,21 +754,21 @@ impl DiffView {
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap_1()
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_xs()
-                            .text_color(theme.colors.muted_foreground)
+                            .text_size(theme.typography.text_3xs)
+                            .text_color(theme.colors.muted_foreground.opacity(0.7))
                             .child(strings::COMMENT_HINT),
                     )
                     .child(
                         Button::new("diff-comment-cancel")
                             .label(strings::CANCEL)
                             .size(ButtonSize::Xs)
-                            .variant(ButtonVariant::Ghost)
+                            .variant(ButtonVariant::GhostMuted)
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.close_draft(window, cx)),
                             ),
@@ -760,43 +794,56 @@ struct Look {
     number_width: f32,
 }
 
-fn tint(kind: LineKind, look: &Look) -> Hsla {
+/// Mixes the change into the code surface as `DIFF_SURFACE_THEME_UNSAFE_CSS` does.
+fn tint(kind: LineKind, gutter: bool, theme: &Theme) -> Hsla {
+    let strength = match (theme.appearance == Appearance::Dark, gutter) {
+        (false, false) => 0.5,
+        (false, true) => 0.65,
+        (true, false) => 0.3,
+        (true, true) => 0.4,
+    };
     match kind {
-        LineKind::Added => look.theme.diff.addition.opacity(TINT),
-        LineKind::Removed => look.theme.diff.deletion.opacity(TINT),
-        _ => look.theme.colors.transparent,
+        LineKind::Added => theme.diff.addition.opacity(strength),
+        LineKind::Removed => theme.diff.deletion.opacity(strength),
+        _ => theme.colors.foreground.opacity(0.03),
     }
 }
 
 pub fn change_color(change: Change, theme: &Theme) -> Hsla {
     match change {
-        Change::Added => theme.diff.addition_foreground,
+        Change::Added => theme.diff.added_icon,
         Change::Deleted => theme.diff.deletion_foreground,
-        Change::Modified | Change::Renamed => theme.colors.foreground,
+        Change::Modified | Change::Renamed => theme.diff.modified_icon,
+    }
+}
+
+fn change_icon(change: Change) -> AssetIcon {
+    match change {
+        Change::Added => AssetIcon::SquarePlus,
+        Change::Deleted => AssetIcon::SquareMinus,
+        Change::Modified => AssetIcon::SquareDot,
+        Change::Renamed => AssetIcon::SquareArrowRight,
     }
 }
 
 /// `+12 -3`
-pub fn stat(added: u64, removed: u64, theme: &Theme) -> Div {
+pub fn stat(added: u64, removed: u64, font: SharedString, theme: &Theme) -> Div {
     div()
         .flex()
         .flex_none()
         .gap_1()
-        .text_xs()
-        .when(added > 0, |stat| {
-            stat.child(
-                div()
-                    .text_color(theme.diff.addition_foreground)
-                    .child(format!("+{added}")),
-            )
-        })
-        .when(removed > 0, |stat| {
-            stat.child(
-                div()
-                    .text_color(theme.diff.deletion_foreground)
-                    .child(format!("-{removed}")),
-            )
-        })
+        .font_family(font)
+        .text_size(theme.typography.text_2xs)
+        .child(
+            div()
+                .text_color(theme.diff.addition_foreground)
+                .child(format!("+{added}")),
+        )
+        .child(
+            div()
+                .text_color(theme.diff.deletion_foreground)
+                .child(format!("-{removed}")),
+        )
 }
 
 /// The line with its tabs as spaces, cut when it is very long.
@@ -829,7 +876,7 @@ impl Render for DiffView {
         let column = code_column(&theme);
         let digits = self.document.last_line_number.max(1).ilog10() + 1;
         let look = Rc::new(Look {
-            font: theme.typography.code_font_family.clone().into(),
+            font: code_font(cx),
             column,
             number_width: digits.max(3) as f32 * column + 8.,
             theme,

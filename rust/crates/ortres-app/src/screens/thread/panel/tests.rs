@@ -230,7 +230,7 @@ fn a_comment_on_a_line_goes_to_the_message_box(cx: &mut TestAppContext) {
     })
     .unwrap();
     // The file starts folded: open it, then go to the added line and comment on it.
-    opened.press("down enter down down down down enter", cx);
+    opened.press("down enter down down down enter", cx);
     cx.simulate_input(opened.window, "Why?");
     opened.press("ctrl-enter", cx);
     let sent = sent.lock().unwrap();

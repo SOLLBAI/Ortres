@@ -24,7 +24,9 @@ pub const SCREEN_ID: &str = "D6";
 pub const IMPLEMENTED: bool = true;
 
 const ROW_HEIGHT: f32 = 29.;
-const NARROWEST: f32 = 64.;
+/// The column of row numbers.
+const ROW_NUMBERS: f32 = 56.;
+const NARROWEST: f32 = 128.;
 const WIDEST: f32 = 320.;
 /// Room for the arrow of a sorted column and the space around a cell.
 const CELL_MARGIN: f32 = 36.;
@@ -137,6 +139,8 @@ impl TableView {
                 .w(px(self.width(column)))
                 .h_full()
                 .px_3()
+                .border_r_1()
+                .border_color(theme.colors.border.opacity(0.4))
                 .cursor_pointer()
                 .hover(|head| head.bg(theme.colors.accent))
                 .focus_visible(|head| head.bg(theme.colors.accent))
@@ -157,8 +161,8 @@ impl TableView {
             .flex()
             .flex_none()
             .h(px(ROW_HEIGHT))
-            .pl(px(start))
-            .bg(theme.colors.card)
+            .pl(px(ROW_NUMBERS + start))
+            .bg(theme.colors.muted.opacity(0.6))
             .border_b_1()
             .border_color(theme.colors.border)
             .font_weight(FontWeight::MEDIUM)
@@ -176,6 +180,8 @@ impl TableView {
                 .flex_none()
                 .w(px(self.width(column)))
                 .px_3()
+                .border_r_1()
+                .border_color(theme.colors.border.opacity(0.4))
                 .truncate()
                 .child(one_line(self.sheet.cell(row as usize, column)))
         });
@@ -189,6 +195,21 @@ impl TableView {
                 row.bg(theme.colors.muted.opacity(0.4))
             })
             .when(self.at == Some(index), |row| row.bg(theme.colors.accent))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_end()
+                    .w(px(ROW_NUMBERS))
+                    .h_full()
+                    .px_2()
+                    .border_r_1()
+                    .border_color(theme.colors.border)
+                    .text_color(theme.colors.muted_foreground)
+                    .child((row + 1).to_string()),
+            )
+            .child(div().flex_none().w(px(start)))
             .children(cells)
             .into_any_element()
     }
@@ -202,17 +223,17 @@ fn one_line(text: &str) -> SharedString {
 impl Render for TableView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.sheet.columns == 0 {
-            return message("table-empty", strings::EMPTY);
+            return message("table-empty", strings::EMPTY, Theme::installed(cx));
         }
         let theme = Rc::new(Theme::installed(cx).clone());
-        let left = -f32::from(self.side.offset().x);
+        let left = (-f32::from(self.side.offset().x) - ROW_NUMBERS).max(0.);
         // Before the first frame the room is not measured; the window is never narrower.
         let room = match f32::from(self.side.bounds().size.width) {
             width if width > 0. => width,
             _ => f32::from(window.viewport_size().width),
         };
         let columns = columns_in(&self.edges, left, room);
-        let total = self.edges.last().copied().unwrap_or(0.);
+        let total = ROW_NUMBERS + self.edges.last().copied().unwrap_or(0.);
         let rows = count_label(self.sheet.rows.len());
         let summary = strings::SUMMARY
             .replace("{rows}", &rows)

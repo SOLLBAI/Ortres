@@ -42,13 +42,15 @@ pub const LOADING_CHANGES: &str = "Loading changes...";
 pub const NO_CHANGES: &str = "No net changes in this selection.";
 pub const NO_PATCH: &str = "No patch available for this selection.";
 pub const TRUNCATED: &str = "This preview exceeds the size limit. Changes shown are incomplete.";
-pub const FAILED: &str = "Unable to load diff.";
-pub const RETRY: &str = "Retry";
 
 pub const EXPAND_FILE: &str = "Expand {path}";
 pub const COLLAPSE_FILE: &str = "Collapse {path}";
 pub const COPY_PATH: &str = "Copy file path";
 pub const BINARY: &str = "Binary file";
+pub const UNCHANGED: &str = "{count} unmodified lines";
+pub const ONE_UNCHANGED: &str = "1 unmodified line";
+pub const ADDED: &str = "Added";
+pub const REMOVED: &str = "Removed";
 pub const NO_LINES: &str = "No changed lines";
 
 pub const COMMENT_ON_LINE: &str = "Comment on line {line}";

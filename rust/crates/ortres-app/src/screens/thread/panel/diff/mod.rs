@@ -15,6 +15,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -28,13 +29,13 @@ use self::load::{Commit, Loaded, Selection, Target, read_commits, read_refs};
 use self::turns::{Turn, turns};
 use self::view::{DiffOptions, DiffView, stat};
 use super::shared::{
-    READ_FILES, failure, folder, is_connected, loading, may, menu_button, message, preference,
-    tool_button, toolbar,
+    READ_FILES, code_font, failed, failure, folder, is_connected, may, menu_button, message,
+    notice, preference, tool_button, toolbar,
 };
 use crate::live::{self, Live};
 use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent};
 use crate::theme::Theme;
-use crate::ui::{Alert, AlertVariant, Failed};
+use crate::ui::{Skeleton, SkeletonShape};
 
 pub const SCREEN_ID: &str = "D1";
 pub const IMPLEMENTED: bool = true;
@@ -400,6 +401,7 @@ impl DiffPanel {
             commits: self.commits.clone(),
         });
         menu_button("diff-scope")
+            .secondary()
             .accessibility_label(strings::SCOPE.replace("{scope}", &label))
             .label(label)
             .dropdown_caret(true)
@@ -457,7 +459,7 @@ impl DiffPanel {
         let _ = live::save_preferences(cx, &[(key, value)]);
     }
 
-    fn render_toolbar(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn render_toolbar(&self, theme: &Theme, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let options = options(self.hide_tests, cx);
         let ignore_whitespace = preference("diffIgnoreWhitespace", true, cx);
         let document = self.diff.read(cx).document().clone();
@@ -475,13 +477,34 @@ impl DiffPanel {
             (true, 1) => strings::SHOW_TEST.to_owned(),
             (true, count) => strings::SHOW_TESTS.replace("{count}", &count.to_string()),
         };
-        toolbar(theme)
+        toolbar(theme, window)
+            .px_4()
             .child(self.scope_menu(cx))
             .when(self.selection == Selection::Branch, |bar| {
-                bar.child(self.base_menu(cx))
+                let head = self.loaded.head.clone();
+                bar.when_some(head, |bar, head| {
+                    bar.child(
+                        div()
+                            .min_w_0()
+                            .max_w(px(192.))
+                            .truncate()
+                            .text_xs()
+                            .text_color(theme.colors.muted_foreground)
+                            .child(head),
+                    )
+                    .child(
+                        Icon::new(IconName::ArrowRight)
+                            .size(px(14.))
+                            .flex_none()
+                            .text_color(theme.colors.muted_foreground.opacity(0.7)),
+                    )
+                })
+                .child(self.base_menu(cx))
             })
             .child(div().flex_1())
-            .child(stat(document.added, document.removed, theme))
+            .when(!document.files.is_empty(), |bar| {
+                bar.child(stat(document.added, document.removed, code_font(cx), theme))
+            })
             .child(
                 tool_button("diff-refresh", IconName::RefreshCw, strings::REFRESH, false)
                     .loading(matches!(self.state, State::Loading))
@@ -505,21 +528,20 @@ impl DiffPanel {
                 json!(!options.collapsed),
             ))
             .child(setting(
-                "diff-layout",
-                if options.split {
-                    AssetIcon::Rows2
-                } else {
-                    AssetIcon::Columns2
-                },
-                if options.split {
-                    strings::STACKED
-                } else {
-                    strings::SPLIT
-                }
-                .to_owned(),
-                false,
+                "diff-stacked",
+                AssetIcon::Rows3,
+                strings::STACKED.to_owned(),
+                !options.split,
                 "diffLayout",
-                json!(if options.split { "stacked" } else { "split" }),
+                json!("stacked"),
+            ))
+            .child(setting(
+                "diff-split",
+                AssetIcon::Columns2,
+                strings::SPLIT.to_owned(),
+                options.split,
+                "diffLayout",
+                json!("split"),
             ))
             .child(setting(
                 "diff-wrap",
@@ -543,7 +565,7 @@ impl DiffPanel {
                     strings::HIDE_WHITESPACE
                 }
                 .to_owned(),
-                !ignore_whitespace,
+                ignore_whitespace,
                 "diffIgnoreWhitespace",
                 json!(!ignore_whitespace),
             ))
@@ -551,7 +573,7 @@ impl DiffPanel {
                 bar.child(
                     tool_button(
                         "diff-tests",
-                        Icon::new(AssetIcon::FlaskConical),
+                        Icon::new(AssetIcon::FlaskConicalOff),
                         tests_label,
                         self.hide_tests,
                     )
@@ -589,43 +611,37 @@ impl DiffPanel {
         let has_files = !self.diff.read(cx).document().files.is_empty();
         let missing = self.turn().is_some_and(|turn| turn.missing);
         if self.context.read(cx).thread_id().is_none() {
-            return message("diff-empty", strings::NO_THREAD);
+            return message("diff-empty", strings::NO_THREAD, theme);
         }
         if !has_files && !matches!(self.state, State::Failed(_)) {
             if !is_connected(cx) {
-                return message("diff-empty", strings::NOT_CONNECTED);
+                return message("diff-empty", strings::NOT_CONNECTED, theme);
             }
             if !may(READ_FILES, cx) {
-                return message("diff-empty", strings::NO_PERMISSION);
+                return message("diff-empty", strings::NO_PERMISSION, theme);
             }
             if missing {
-                return message("diff-empty", strings::NO_REPOSITORY);
+                return message("diff-empty", strings::NO_REPOSITORY, theme);
             }
         }
         match &self.state {
-            State::Failed(error) => div()
-                .p_3()
-                .child(
-                    Failed::new("diff-failed", strings::FAILED)
-                        .description(error.clone())
-                        .retry_label(strings::RETRY)
-                        .on_retry(cx.listener(|this, _, _, cx| this.refresh(cx))),
-                )
-                .into_any_element(),
-            State::Loading if !has_files => loading(
-                "diff-loading",
-                match &self.selection {
-                    Selection::Branch => strings::LOADING_CHANGES,
-                    Selection::Uncommitted => strings::LOADING_UNCOMMITTED,
-                    Selection::Turn(_) => strings::LOADING_TURN,
-                    Selection::Commit(_) => strings::LOADING_COMMIT,
-                },
+            State::Failed(error) => failed(
+                "diff-failed",
+                error.clone(),
+                theme,
+                cx.listener(|this, _, _, cx| this.refresh(cx)),
             ),
+            State::Loading if !has_files => skeleton(match &self.selection {
+                Selection::Branch => strings::LOADING_CHANGES,
+                Selection::Uncommitted => strings::LOADING_UNCOMMITTED,
+                Selection::Turn(_) => strings::LOADING_TURN,
+                Selection::Commit(_) => strings::LOADING_COMMIT,
+            }),
             State::Idle if matches!(self.selection, Selection::Turn(_)) => {
-                message("diff-empty", strings::NO_TURNS)
+                message("diff-empty", strings::NO_TURNS, theme)
             }
-            State::Idle => message("diff-empty", strings::NO_PATCH),
-            _ if !has_files => message("diff-empty", strings::NO_CHANGES),
+            State::Idle => message("diff-empty", strings::NO_PATCH, theme),
+            _ if !has_files => message("diff-empty", strings::NO_CHANGES, theme),
             _ => div()
                 .flex()
                 .size_full()
@@ -637,13 +653,39 @@ impl DiffPanel {
                             .w(px(200.))
                             .h_full()
                             .border_l_1()
-                            .border_color(theme.colors.border)
+                            .border_color(theme.colors.border.opacity(0.6))
                             .child(self.files.clone()),
                     )
                 })
                 .into_any_element(),
         }
     }
+}
+
+/// The shape of a diff while it is read (`DiffPanelLoadingState`).
+fn skeleton(label: &'static str) -> AnyElement {
+    let bar = |id: &'static str, width: f32| {
+        Skeleton::new(id)
+            .shape(SkeletonShape::Pill)
+            .size(px(width), px(10.))
+    };
+    div()
+        .id("diff-loading")
+        .role(Role::Status)
+        .aria_label(label)
+        .size_full()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .px_3()
+        .py_2()
+        .child(bar("diff-loading-file", 220.))
+        .child(bar("diff-loading-line-1", 300.))
+        .child(bar("diff-loading-line-2", 360.))
+        .child(bar("diff-loading-line-3", 270.))
+        .child(bar("diff-loading-file-2", 180.))
+        .child(bar("diff-loading-file-3", 260.))
+        .into_any_element()
 }
 
 /// What the menu of comparisons lists.
@@ -723,22 +765,16 @@ fn short(sha: &str) -> &str {
 }
 
 impl Render for DiffPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::installed(cx).clone();
         let truncated = self.diff.read(cx).document().truncated;
         div()
             .size_full()
             .flex()
             .flex_col()
-            .child(self.render_toolbar(&theme, cx))
+            .child(self.render_toolbar(&theme, window, cx))
             .when(truncated, |panel| {
-                panel.child(
-                    div().flex_none().p_2().child(
-                        Alert::new("diff-truncated")
-                            .variant(AlertVariant::Warning)
-                            .description(strings::TRUNCATED),
-                    ),
-                )
+                panel.child(notice(strings::TRUNCATED, &theme))
             })
             .child(
                 div()

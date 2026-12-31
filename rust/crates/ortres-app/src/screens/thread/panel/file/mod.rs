@@ -32,14 +32,14 @@ use self::save::Saves;
 use self::table::TableView;
 use self::table::notebook::NotebookView;
 use super::shared::{
-    READ_FILES, WRITE_FILES, folder, is_absolute, is_connected, loading, may, message, preference,
-    tool_button, toolbar,
+    READ_FILES, WRITE_FILES, failed, folder, is_absolute, is_connected, loading, may, message,
+    notice, preference, tool_button, toolbar,
 };
 use crate::live::{self, Live};
 use crate::screens::thread::page::ThreadContext;
 use crate::theme::Theme;
+use crate::ui::Failed;
 use crate::ui::markdown::{MarkdownOptions, markdown_view};
-use crate::ui::{Alert, AlertVariant, Failed};
 
 pub const SCREEN_ID: &str = "D2";
 pub const IMPLEMENTED: bool = true;
@@ -492,7 +492,7 @@ impl FileView {
             .any(|extension| path.ends_with(extension))
     }
 
-    fn render_toolbar(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn render_toolbar(&self, theme: &Theme, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let mode = match &self.body {
             Body::Text(_) if self.is_markdown() => Some(if self.other_mode {
                 (strings::MARKDOWN_SOURCE, AssetIcon::CodeXml)
@@ -511,7 +511,8 @@ impl FileView {
             Body::Text(_) | Body::Long(_) | Body::Table { .. }
         );
         let wrap = wraps(cx);
-        toolbar(theme)
+        toolbar(theme, window)
+            .gap_2()
             .child(self.render_place(theme))
             .when_some(mode, |bar, (label, icon)| {
                 bar.child(
@@ -596,29 +597,59 @@ impl FileView {
             .into_any_element()
     }
 
-    /// The project, the folders and the name.
+    /// The project, the folders and the name (`FileBreadcrumbs.tsx`).
     fn render_place(&self, theme: &Theme) -> Div {
         let muted = theme.colors.muted_foreground;
-        let (folders, name) = match self.path.rsplit_once(['/', '\\']) {
-            Some((folders, name)) => (Some(folders), name),
-            None => (None, self.path.as_str()),
-        };
-        let project = (!is_absolute(&self.path) && !self.project.is_empty())
-            .then(|| format!("{} / ", self.project));
-        let folders = folders.map(|folders| format!("{} / ", folders.replace(['/', '\\'], " / ")));
+        let project =
+            (!is_absolute(&self.path) && !self.project.is_empty()).then_some(self.project.as_str());
+        let parts = self.path.split(['/', '\\']).filter(|part| !part.is_empty());
+        let crumbs: Vec<&str> = project.into_iter().chain(parts).collect();
+        let last = crumbs.len().saturating_sub(1);
         div()
             .flex()
             .flex_1()
+            .items_center()
             .min_w_0()
             .overflow_hidden()
             .text_xs()
-            .children(
-                [project, folders]
-                    .into_iter()
-                    .flatten()
-                    .map(|part| div().min_w_0().truncate().text_color(muted).child(part)),
-            )
-            .child(div().flex_none().child(name.to_owned()))
+            .children(crumbs.into_iter().enumerate().map(|(index, crumb)| {
+                let current = index == last;
+                div()
+                    .flex()
+                    .items_center()
+                    // The name stays readable; the folders before it give way.
+                    .map(|part| {
+                        if current {
+                            part.flex_none()
+                        } else {
+                            part.min_w_0()
+                        }
+                    })
+                    .child(
+                        div()
+                            .max_w(px(160.))
+                            .min_w_0()
+                            .truncate()
+                            .px_0p5()
+                            .map(|label| {
+                                if current {
+                                    label.font_weight(FontWeight::MEDIUM)
+                                } else {
+                                    label.text_color(muted)
+                                }
+                            })
+                            .child(crumb.to_owned()),
+                    )
+                    .when(!current, |part| {
+                        part.child(
+                            Icon::new(IconName::ChevronRight)
+                                .size(px(14.))
+                                .flex_none()
+                                .mx_1()
+                                .text_color(muted.opacity(0.6)),
+                        )
+                    })
+            }))
     }
 
     fn render_body(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -631,22 +662,19 @@ impl FileView {
                 } else {
                     strings::NO_PROJECT
                 };
-                message("file-empty", reason)
+                message("file-empty", reason, Theme::installed(cx))
             }
             Body::Loading => loading("file-loading", strings::LOADING),
-            Body::Failed(error) => div()
-                .p_3()
-                .child(
-                    Failed::new("file-failed", strings::FAILED)
-                        .description(format!("{error} {}", self.path))
-                        .retry_label(strings::RETRY)
-                        .on_retry(cx.listener(|this, _, _, cx| {
-                            this.body = Body::Loading;
-                            this.load(cx);
-                            cx.notify();
-                        })),
-                )
-                .into_any_element(),
+            Body::Failed(error) => failed(
+                "file-failed",
+                format!("{error} {}", self.path),
+                Theme::installed(cx),
+                cx.listener(|this, _, _, cx| {
+                    this.body = Body::Loading;
+                    this.load(cx);
+                    cx.notify();
+                }),
+            ),
             Body::Text(editor) if self.other_mode => {
                 let base_dir = self
                     .path
@@ -704,7 +732,7 @@ fn write_request(place: &Place, text: &str) -> serde_json::Value {
 }
 
 impl Render for FileView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::installed(cx).clone();
         let read_only = matches!(self.body, Body::Text(_)) && !may(WRITE_FILES, cx);
         let explorer = self.explorer.clone().filter(|_| self.show_explorer);
@@ -712,15 +740,9 @@ impl Render for FileView {
             .size_full()
             .flex()
             .flex_col()
-            .child(self.render_toolbar(&theme, cx))
+            .child(self.render_toolbar(&theme, window, cx))
             .when(read_only, |view| {
-                view.child(
-                    div().flex_none().p_2().child(
-                        Alert::new("file-read-only")
-                            .variant(AlertVariant::Info)
-                            .description(strings::READ_ONLY),
-                    ),
-                )
+                view.child(notice(strings::READ_ONLY, &theme))
             })
             .when(self.saves.failed, |view| {
                 view.child(
@@ -751,7 +773,7 @@ impl Render for FileView {
                                 .w(px(220.))
                                 .h_full()
                                 .border_l_1()
-                                .border_color(theme.colors.border)
+                                .border_color(theme.colors.border.opacity(0.6))
                                 .child(explorer),
                         )
                     }),

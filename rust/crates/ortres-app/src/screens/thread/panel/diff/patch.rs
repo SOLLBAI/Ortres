@@ -200,6 +200,18 @@ impl Document {
         }
     }
 
+    /// How many unchanged lines the patch leaves out before the hunk that starts at `hunk`.
+    pub fn left_out(file: &File, hunk: usize) -> u32 {
+        let Some(next) = file.lines.get(hunk + 1) else {
+            return 0;
+        };
+        let by_new = next.new > 0;
+        let number = |line: &Line| if by_new { line.new } else { line.old };
+        let before = file.lines[..hunk].iter().rev().map(number);
+        let last = before.into_iter().find(|number| *number > 0).unwrap_or(0);
+        number(next).saturating_sub(last + 1)
+    }
+
     pub fn text(&self, file: &File, line: &Line) -> &str {
         self.sections
             .get(file.section)
@@ -489,6 +501,19 @@ pub(in crate::screens::thread::panel) mod tests {
             .iter()
             .map(|line| (line.kind, line.old, line.new, document.text(file, line)))
             .collect()
+    }
+
+    #[test]
+    fn counts_the_lines_between_hunks() {
+        let document = read(
+            "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -8,2 +8,3 @@\n one\n+new\n two\n\
+             @@ -20 +21 @@\n-x\n+y\n",
+        );
+        let file = &document.files[0];
+        assert_eq!(Document::left_out(file, 0), 7);
+        assert_eq!(Document::left_out(file, 4), 10);
+        let start = read(&edit("a.rs", "x"));
+        assert_eq!(Document::left_out(&start.files[0], 0), 0);
     }
 
     #[test]
