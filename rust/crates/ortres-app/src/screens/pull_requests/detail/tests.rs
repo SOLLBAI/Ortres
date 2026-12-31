@@ -141,7 +141,10 @@ fn a_failed_read_offers_to_try_again(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn every_tab_draws_and_merging_asks_first(cx: &mut TestAppContext) {
-    cx.update(gpui_kit::init);
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply_to_gpui_kit(&Theme::light(), cx);
+    });
     for tab in [Tab::Guide, Tab::Timeline, Tab::Summary] {
         let window = cx.add_window(|_, _| PullRequestScreen::recorded(Theme::light(), tab));
         cx.update_window(window.into(), |_, window, cx| {

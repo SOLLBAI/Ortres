@@ -48,8 +48,8 @@ pub struct View {
 }
 
 /// The conversations on screen, and how many older ones are not.
-pub(super) fn page<'a>(
-    conversations: &'a [Conversation],
+pub(super) fn page(
+    conversations: &[Conversation],
     filter: CommentFilter,
     shown: usize,
     oldest_first: bool,
@@ -105,9 +105,9 @@ pub(super) fn reviewers(
 pub(in crate::screens::pull_requests) fn label_color(color: Option<&str>) -> Option<Hsla> {
     let digits = color?.trim_start_matches('#');
     (digits.len() == 6 && digits.bytes().all(|it| it.is_ascii_hexdigit()))
-        .then(|| u32::from_str_radix(digits, 16).ok())
+        .then(|| Rgba::try_from(format!("#{digits}").as_str()).ok())
         .flatten()
-        .map(|value| rgb(value).into())
+        .map(Into::into)
 }
 
 impl PullRequestScreen {

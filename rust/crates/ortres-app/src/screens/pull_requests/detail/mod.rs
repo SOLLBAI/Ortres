@@ -268,11 +268,11 @@ impl PullRequestScreen {
             .and_then(|config| config.pointer("/settings/pullRequestMergeMethod")?.as_str())
             .map(str::to_owned);
         let reference = self.reference.clone().or_else(|| {
-            let shell = live.shell()?;
-            let projects = &shell.snapshot.as_ref()?.projects;
+            let shell = live.shell();
+            let projects = shell.iter().filter_map(|shell| shell.snapshot.as_ref());
             self.target
                 .as_ref()?
-                .resolve(projects.iter().map(|project| project.value()))
+                .resolve(projects.flat_map(|it| it.projects.iter().map(|row| row.value())))
         });
         let mut changed = connected != self.connected || guides != self.guide.enabled;
         let reconnected = connected && !self.connected;
