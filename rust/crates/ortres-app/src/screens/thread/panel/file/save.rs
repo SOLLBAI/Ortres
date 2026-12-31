@@ -6,7 +6,7 @@
 pub struct Saves {
     /// The newest text that the server does not have yet.
     unsaved: Option<String>,
-    writing: bool,
+    writing: Option<String>,
     pub failed: bool,
 }
 
@@ -16,23 +16,23 @@ impl Saves {
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.writing || self.unsaved.is_some()
+        self.writing.is_some() || self.unsaved.is_some()
     }
 
     /// The text to write now. `None` while another write runs or nothing changed.
     pub fn start(&mut self) -> Option<String> {
-        if self.writing {
+        if self.writing.is_some() {
             return None;
         }
         let text = self.unsaved.take()?;
-        self.writing = true;
+        self.writing = Some(text.clone());
         self.failed = false;
         Some(text)
     }
 
     /// A write of `text` ended. A failed text stays unsaved unless a newer one took its place.
     pub fn ended(&mut self, text: String, written: bool) {
-        self.writing = false;
+        self.writing = None;
         self.failed = !written;
         if !written {
             self.unsaved.get_or_insert(text);
@@ -41,7 +41,8 @@ impl Saves {
 
     /// What must still be written when the file is closed.
     pub fn close(&mut self) -> Option<String> {
-        self.unsaved.take()
+        // A write under way may still fail, and nobody is left to hear it.
+        self.unsaved.take().or_else(|| self.writing.take())
     }
 }
 

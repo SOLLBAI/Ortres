@@ -558,7 +558,10 @@ impl DiffPanel {
             self.show(Loaded::default(), cx);
             return;
         };
-        self.state = State::Loading;
+        // The same comparison read again keeps what is on screen until the answer.
+        if !(matches!(self.state, State::Ready) && self.shown == self.target) {
+            self.state = State::Loading;
+        }
         let request = self.request;
         live::run(
             cx,
@@ -712,6 +715,15 @@ impl DiffPanel {
         self.ask_folders(cx);
         self.list(cx);
         self.load(cx);
+    }
+
+    /// The tab is in front again. Commits and edits made meanwhile end no turn, so the files
+    /// are asked for again (`refreshOnShow`).
+    pub fn shown_again(&mut self, cx: &mut Context<Self>) {
+        let moves = matches!(self.selection, Selection::Branch | Selection::Uncommitted);
+        if moves && self.target.is_some() && !self.diff.read(cx).is_writing() {
+            self.load(cx);
+        }
     }
 
     fn turn(&self) -> Option<&Turn> {

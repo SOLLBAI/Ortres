@@ -172,19 +172,30 @@ impl Screen {
             .contents_between(start.0, start.1, end.0, end.1.saturating_add(1))
     }
 
-    /// The web address around `at`, if there is one on its line.
+    /// The web address around `at`, also one that runs on over the next lines.
     pub fn link_at(&self, at: At) -> Option<String> {
-        let (_, cols) = self.size;
-        let mut text = Vec::new();
-        for col in 0..cols {
-            let cell = self.vt().cell(at.0, col)?;
-            if cell.is_wide_continuation() {
-                text.push('\0');
-                continue;
-            }
-            text.push(cell.contents().chars().next().unwrap_or(' '));
+        let (rows, cols) = self.size;
+        let (mut first, mut last) = (at.0, at.0);
+        while first > 0 && self.vt().row_wrapped(first - 1) {
+            first -= 1;
         }
-        link_around(&text, usize::from(at.1))
+        while last + 1 < rows && self.vt().row_wrapped(last) {
+            last += 1;
+        }
+        let mut text = Vec::new();
+        for row in first..=last {
+            for col in 0..cols {
+                let cell = self.vt().cell(row, col)?;
+                if cell.is_wide_continuation() {
+                    text.push('\0');
+                    continue;
+                }
+                text.push(cell.contents().chars().next().unwrap_or(' '));
+            }
+        }
+        let clicked = usize::from(at.0 - first) * usize::from(cols) + usize::from(at.1);
+        let link = link_around(&text, clicked)?;
+        Some(link.replace('\0', ""))
     }
 }
 
@@ -280,6 +291,20 @@ mod tests {
         );
         assert_eq!(screen.link_at((0, 1)), None);
         assert_eq!(screen.text_between((1, 3), (1, 0)), "next");
+    }
+
+    #[test]
+    fn a_link_that_runs_over_two_lines_is_whole() {
+        let mut screen = Screen::default();
+        screen.resize(5, 20);
+        screen.apply(&output("see https://example.com/authorize?id=42 now"));
+        for at in [(0, 8), (1, 2)] {
+            assert_eq!(
+                screen.link_at(at).as_deref(),
+                Some("https://example.com/authorize?id=42"),
+                "{at:?}"
+            );
+        }
     }
 
     #[test]

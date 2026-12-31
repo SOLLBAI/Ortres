@@ -2,6 +2,7 @@
 //! types comes another way, through the input handler.
 
 use gpui_kit::Keystroke;
+use vt100::MouseProtocolEncoding;
 
 /// The keys that move and delete in other text fields of the system, as shells know them.
 fn editing(key: &Keystroke, is_mac: bool) -> Option<&'static str> {
@@ -126,6 +127,35 @@ pub fn bytes(key: &Keystroke, application_cursor: bool, is_mac: bool) -> Option<
     })
 }
 
+/// A mouse event for the program that asked for them, as xterm reports it. `button` is the
+/// button's number with the held keys and the movement added. `None` where the old encodings
+/// cannot say the cell in text.
+pub fn mouse(
+    button: u8,
+    (row, col): (u16, u16),
+    released: bool,
+    encoding: MouseProtocolEncoding,
+) -> Option<String> {
+    let (row, col) = (u32::from(row) + 1, u32::from(col) + 1);
+    if encoding == MouseProtocolEncoding::Sgr {
+        let end = if released { 'm' } else { 'M' };
+        return Some(format!("\x1b[<{button};{col};{row}{end}"));
+    }
+    // These cannot name the button that was let go.
+    let button = if released { button & !3 | 3 } else { button };
+    let most = if encoding == MouseProtocolEncoding::Utf8 {
+        2047
+    } else {
+        127
+    };
+    let mut report = "\x1b[M".to_owned();
+    for value in [u32::from(button), col, row] {
+        let value = value + 32;
+        report.push(char::from_u32(value).filter(|_| value <= most)?);
+    }
+    Some(report)
+}
+
 #[cfg(test)]
 mod tests {
     use core::prelude::v1::test;
@@ -147,6 +177,18 @@ mod tests {
         assert_eq!(sent("shift-tab", false).as_deref(), Some("\x1b[Z"));
         assert_eq!(sent("alt-b", false).as_deref(), Some("\x1bb"));
         assert_eq!(sent("a", false), None);
+    }
+
+    #[test]
+    fn names_the_cell_of_the_mouse() {
+        let report = |released, encoding| mouse(0, (1, 2), released, encoding);
+        let sgr = MouseProtocolEncoding::Sgr;
+        assert_eq!(report(false, sgr).as_deref(), Some("\x1b[<0;3;2M"));
+        assert_eq!(report(true, sgr).as_deref(), Some("\x1b[<0;3;2m"));
+        let old = MouseProtocolEncoding::Default;
+        assert_eq!(report(false, old).as_deref(), Some("\x1b[M #\""));
+        assert_eq!(report(true, old).as_deref(), Some("\x1b[M##\""));
+        assert_eq!(mouse(0, (0, 200), false, old), None);
     }
 
     #[test]
