@@ -69,7 +69,10 @@ impl From<AcquireServerOwnershipError> for Failure {
 
 /// The part of `argv` that [`main`] runs, if any. `program` is the path of this executable.
 pub fn taken<'a>(argv: &'a [String], program: &str) -> Option<&'a [String]> {
-    let is_command = |word: &String| spec::ROOT.subcommand(word).is_some();
+    let is_command = |word: &String| {
+        spec::ROOT.subcommand(word).is_some()
+            || ["--help", "-h", "--version", "-v"].contains(&word.as_str())
+    };
     match argv {
         [first, args @ ..]
             if first == without_node::ARGUMENT && args.first().is_some_and(is_command) =>

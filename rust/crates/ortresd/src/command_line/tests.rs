@@ -572,17 +572,27 @@ fn takes_every_command_behind_its_option_or_as_t3() {
 }
 
 #[test]
-fn leaves_every_other_line_to_whoever_had_it() {
+fn says_its_version_and_help_under_any_name() {
+    for word in ["--version", "-v", "--help", "-h"] {
+        let bare = line(&[word]);
+        for program in [ORTRESD, T3] {
+            assert_eq!(taken(&bare, program), Some(&bare[..]), "{word}");
+            let behind = line(&["--without-node", word]);
+            assert_eq!(taken(&behind, program), Some(&bare[..]), "{word}");
+        }
+    }
+}
+
+#[test]
+fn leaves_every_other_line_to_the_server() {
     for args in [
         &[][..],
-        &["--help"],
         &["--attach"],
         &["--node", "node", "serve"],
         &["--log-level", "debug", "serve"],
         &["--without-node"],
         &["--without-node", "--port", "80"],
         &["--without-node", "--", "serve"],
-        &["--version"],
     ] {
         assert_eq!(taken(&line(args), ORTRESD), None, "{args:?}");
     }
