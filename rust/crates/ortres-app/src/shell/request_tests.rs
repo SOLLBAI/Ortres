@@ -152,6 +152,29 @@ async fn a_sheet_and_the_page_under_it_do_not_ask_in_turns(cx: &mut TestAppConte
     }
 }
 
+#[gpui_kit::test]
+async fn the_file_picker_looks_in_the_project_of_a_new_thread(cx: &mut TestAppContext) {
+    let app = App::open(true, cx).await;
+    for (path, folder) in [
+        ("/", Some("/shop")),
+        ("/e1/t1", Some("/shop")),
+        ("/agents", None),
+    ] {
+        app.go(path, cx);
+        let shell = app.shell.clone();
+        cx.update_window(app.window, |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.toggle_search(SearchMode::Files, window, cx);
+                let (screen, _) = shell.search.as_ref().unwrap();
+                let target = screen.read(cx).model().target.clone();
+                assert_eq!(target.map(|it| it.cwd).as_deref(), folder, "{path}");
+                shell.toggle_search(SearchMode::Files, window, cx);
+            });
+        })
+        .unwrap();
+    }
+}
+
 /// The pages with a route of their own, and a thread.
 fn routes() -> impl Iterator<Item = &'static str> {
     registry::SCREENS
