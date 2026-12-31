@@ -9,6 +9,7 @@ mod endpoint;
 mod handle;
 mod http;
 mod monitor;
+mod preview_stream;
 mod rpc;
 mod session;
 mod status;
@@ -18,6 +19,10 @@ mod wake;
 pub use endpoint::EndpointError;
 pub use handle::{ChangeCallback, Connection, ConnectionOptions};
 pub use http::{EnvironmentHttp, HttpError};
+pub use preview_stream::{
+    Controller, HostNeed, PageDialog, PreviewControl, PreviewEvent, PreviewStream,
+    PreviewStreamTarget, UploadError,
+};
 pub use rpc::{RpcClient, RpcError, RpcStream};
 pub use session::Session;
 pub use status::ConnectionStatus;

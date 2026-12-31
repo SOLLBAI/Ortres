@@ -1,0 +1,1943 @@
+//! The browser tab: the server browser's picture, its address bar, and the input that goes back
+//! (`PreviewView.tsx` and `ServerBrowserSurface.tsx`).
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::component::input::{InputEvent, InputState, SelectAll};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::{Icon, IconName};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use ortres_client::connection::{
+    Controller, HostNeed, PreviewControl, PreviewEvent, PreviewStream, PreviewStreamTarget,
+};
+use ortres_shared::preview::{resolve_address_bar_input, resolve_search_url_template};
+use ortres_shared::preview_viewport::PREVIEW_VIEWPORT_PRESET_DEFINITIONS;
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+
+use super::super::file::document::save_as;
+use super::super::shared::{failure, is_connected, may, menu_button, message, notice, tool_button};
+use super::frame::{Picture, decode};
+use super::keys::DomKey;
+use super::model::{self, LocalServer, Nav, Session, Sessions};
+use super::{strings, wire};
+use crate::data::{DataError, permissions};
+use crate::live::{self, Live};
+use crate::theme::Theme;
+use crate::ui::{
+    Button, ButtonSize, ButtonVariant, Empty, EmptyMediaVariant, InputField, InputSize, ListRow,
+    input_state,
+};
+
+/// How long a connected stream may stay without a picture before the tab says so.
+const NO_FRAME_TIMEOUT: Duration = Duration::from_secs(10);
+/// A new, larger picture size reconnects the stream, so it waits until resizing settles.
+const GROW_AFTER: Duration = Duration::from_millis(300);
+const RESIZE_AFTER: Duration = Duration::from_millis(150);
+const MULTI_CLICK: Duration = Duration::from_millis(500);
+const WHEEL_LINE: f32 = 16.;
+const MAX_DOWNLOAD: usize = 256 * 1024 * 1024;
+const CONTEXT: &str = "BrowserPage";
+
+/// The way input goes back to a running stream.
+pub trait Wire {
+    fn send(&self, input: &Value);
+    fn ack(&self);
+}
+
+impl Wire for PreviewStream {
+    fn send(&self, input: &Value) {
+        PreviewStream::send(self, input);
+    }
+
+    fn ack(&self) {
+        PreviewStream::ack(self);
+    }
+}
+
+pub type Stream = (Box<dyn Wire>, mpsc::UnboundedReceiver<PreviewEvent>);
+
+/// Opens a stream; `None` without a server.
+pub type Connect = Box<dyn Fn(PreviewStreamTarget, &App) -> Option<Stream>>;
+
+fn connect_live(target: PreviewStreamTarget, cx: &App) -> Option<Stream> {
+    let (session, runtime) = wire::server(cx)?;
+    let (stream, events) = PreviewStream::start(session.http().clone(), target, &runtime);
+    Some((Box::new(stream), events))
+}
+
+struct Running {
+    target: PreviewStreamTarget,
+    wire: Box<dyn Wire>,
+    _events: Task<()>,
+}
+
+/// Why the stream stays ended until it is started again.
+enum Ended {
+    HostSetup { need: HostNeed, command: String },
+    Refused,
+}
+
+/// What the running stream has said.
+#[derive(Default)]
+struct Page {
+    picture: Picture,
+    viewport: Option<(f64, f64)>,
+    control: Option<PreviewControl>,
+    pointer: Option<(f64, f64)>,
+    chooser: Option<(String, bool)>,
+    download: Option<(String, String)>,
+    stalled: bool,
+    ended: Option<Ended>,
+}
+
+#[derive(Default)]
+struct Pointer {
+    /// The buttons that are down, `MouseEvent.buttons`.
+    buttons: u8,
+    clicks: usize,
+    moved: Option<Value>,
+    wheel: Option<Value>,
+    flushing: bool,
+    last_click: Option<(MouseButton, std::time::Instant, Point<Pixels>)>,
+}
+
+struct KeysBound;
+
+impl Global for KeysBound {}
+
+pub struct BrowserView {
+    thread_id: String,
+    present: bool,
+    shown: bool,
+    /// Shows a recorded state and asks no server.
+    pub(super) recorded: bool,
+    pub(super) sessions: Sessions,
+    pub(super) servers: Vec<LocalServer>,
+    events: Option<Task<()>>,
+    server_events: Option<Task<()>>,
+    connect: Connect,
+    running: Option<Running>,
+    page: Page,
+    /// The largest size of picture asked for so far, in device pixels.
+    pub(super) size: Option<(u32, u32)>,
+    stage: Bounds<Pixels>,
+    pointer: Pointer,
+    address: Entity<InputState>,
+    address_url: String,
+    prompt: Entity<InputState>,
+    dialog_text: Option<String>,
+    width: Entity<InputState>,
+    height: Entity<InputState>,
+    toolbar_size: Option<(u32, u32)>,
+    details: bool,
+    error: Option<(&'static str, String)>,
+    focus: FocusHandle,
+    stall: Option<Task<()>>,
+    grow: Option<Task<()>>,
+    resize: Option<Task<()>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl BrowserView {
+    pub fn new(thread_id: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        if !cx.has_global::<KeysBound>() {
+            cx.set_global(KeysBound);
+            // These keys belong to the page while it has the focus.
+            cx.bind_keys(
+                ["tab", "shift-tab", "ctrl-c", "cmd-c"]
+                    .map(|keys| KeyBinding::new(keys, NoAction {}, Some(CONTEXT))),
+            );
+        }
+        let address = input_state(window, cx, strings::ADDRESS);
+        let prompt = input_state(window, cx, "");
+        let width = input_state(window, cx, "");
+        let height = input_state(window, cx, "");
+        let mut subscriptions = vec![
+            cx.observe_global::<Live>(|this, cx| this.sync(cx)),
+            cx.subscribe_in(
+                &address,
+                window,
+                |this, address, event, window, cx| match event {
+                    InputEvent::PressEnter { .. } => {
+                        let text = address.read(cx).value().to_string();
+                        window.focus(&this.focus, cx);
+                        this.submit(&text, cx);
+                    }
+                    InputEvent::Focus => window.dispatch_action(Box::new(SelectAll), cx),
+                    _ => {}
+                },
+            ),
+        ];
+        for input in [&width, &height] {
+            subscriptions.push(cx.subscribe(input, |this, _, event, cx| {
+                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    this.apply_size(cx);
+                }
+            }));
+        }
+        cx.on_release(|this, cx| this.page.picture.clear(cx))
+            .detach();
+        Self {
+            thread_id,
+            present: false,
+            shown: false,
+            recorded: false,
+            sessions: Sessions::default(),
+            servers: Vec::new(),
+            events: None,
+            server_events: None,
+            connect: Box::new(connect_live),
+            running: None,
+            page: Page::default(),
+            size: None,
+            stage: Bounds::default(),
+            pointer: Pointer::default(),
+            address,
+            address_url: String::new(),
+            prompt,
+            dialog_text: None,
+            width,
+            height,
+            toolbar_size: None,
+            details: false,
+            error: None,
+            focus: cx.focus_handle(),
+            stall: None,
+            grow: None,
+            resize: None,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    #[cfg(any(test, feature = "shots"))]
+    pub(super) fn set_connect(&mut self, connect: Connect) {
+        self.connect = connect;
+    }
+
+    /// Whether the panel holds the tab, and whether the tab is the one that is looked at. Closing
+    /// the tab closes the page on the server; hiding it ends every stream.
+    pub fn set_panel(&mut self, present: bool, shown: bool, cx: &mut Context<Self>) {
+        if self.present && !present {
+            self.close(cx);
+        }
+        self.present = present;
+        if self.shown == shown {
+            return;
+        }
+        self.shown = shown;
+        self.sync(cx);
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(super) fn frame_size(&self) -> Option<(f32, f32)> {
+        self.page.picture.size()
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.tab_id() else {
+            return;
+        };
+        self.sessions.remove(&tab_id);
+        let payload = json!({ "threadId": self.thread_id, "tabId": tab_id });
+        live::call(cx, "preview.close", payload, |_, _, _| {});
+    }
+
+    fn tab_id(&self) -> Option<String> {
+        self.sessions.active().map(|session| session.tab_id.clone())
+    }
+
+    fn has_server_browser(&self, cx: &App) -> bool {
+        self.recorded
+            || Live::get(cx)
+                .and_then(Live::server_config)
+                .and_then(|config| {
+                    config
+                        .pointer("/environment/capabilities/serverBrowser")?
+                        .as_bool()
+                })
+                .unwrap_or(false)
+    }
+
+    fn is_allowed(&self, cx: &App) -> bool {
+        self.recorded || may(permissions::PREVIEW_OPERATE, cx)
+    }
+
+    /// Starts and ends the streams so that they match what is looked at.
+    pub(super) fn sync(&mut self, cx: &mut Context<Self>) {
+        if !self.shown {
+            self.events = None;
+            self.server_events = None;
+            self.stop(cx);
+            self.page.picture.clear(cx);
+            return;
+        }
+        if !self.recorded {
+            if !is_connected(cx) {
+                self.events = None;
+                self.server_events = None;
+                cx.notify();
+                return;
+            }
+            if self.events.is_none() && self.has_server_browser(cx) && self.is_allowed(cx) {
+                self.events = wire::follow(
+                    "subscribePreviewEvents",
+                    json!({}),
+                    |this: &mut Self, event, cx| {
+                        this.sessions.apply(&event, &this.thread_id);
+                        this.sync(cx);
+                    },
+                    cx,
+                );
+                self.list(cx);
+            }
+            let empty = self
+                .sessions
+                .active()
+                .is_none_or(|session| session.nav == Nav::Idle);
+            if !empty {
+                self.server_events = None;
+            } else if self.server_events.is_none() {
+                self.server_events = wire::follow(
+                    "subscribeDiscoveredLocalServers",
+                    json!({}),
+                    |this: &mut Self, list, cx| {
+                        this.servers = model::local_servers(&list);
+                        cx.notify();
+                    },
+                    cx,
+                );
+            }
+        }
+        self.sync_stream(cx);
+        cx.notify();
+    }
+
+    fn list(&mut self, cx: &mut Context<Self>) {
+        let payload = json!({ "threadId": self.thread_id });
+        live::call(cx, "preview.list", payload, |this, result, cx| {
+            match result {
+                Ok(result) => this.sessions.list(&result),
+                Err(error) => this.error = Some((strings::OPEN_FAILED, failure(&error))),
+            }
+            this.sync(cx);
+        });
+    }
+
+    /// The stream that should run now.
+    fn target(&self) -> Option<PreviewStreamTarget> {
+        let session = self.sessions.active().filter(|session| session.on_server)?;
+        let (max_width, max_height) = self.size?;
+        Some(PreviewStreamTarget {
+            thread_id: self.thread_id.clone(),
+            tab_id: session.tab_id.clone(),
+            max_width,
+            max_height,
+        })
+    }
+
+    fn sync_stream(&mut self, cx: &mut Context<Self>) {
+        let target = self.target();
+        match (&self.running, target) {
+            (Some(running), Some(target)) if running.target.tab_id == target.tab_id => {}
+            (_, Some(target)) if self.page.ended.is_none() => self.start(target, cx),
+            (_, Some(_)) => {}
+            (_, None) => self.stop(cx),
+        }
+    }
+
+    fn stop(&mut self, cx: &mut Context<Self>) {
+        self.running = None;
+        self.stall = None;
+        self.grow = None;
+        self.resize = None;
+        self.reset_page();
+        if self.sessions.active().is_none() {
+            self.page.picture.clear(cx);
+        }
+    }
+
+    /// Forgets what the last connection said. The picture stays until a new one comes.
+    fn reset_page(&mut self) {
+        self.page.control = None;
+        self.page.chooser = None;
+        self.page.pointer = None;
+        self.page.stalled = false;
+        self.pointer = Pointer::default();
+        self.stall = None;
+    }
+
+    fn start(&mut self, target: PreviewStreamTarget, cx: &mut Context<Self>) {
+        if self
+            .running
+            .as_ref()
+            .is_some_and(|running| running.target.tab_id != target.tab_id)
+        {
+            self.page.picture.clear(cx);
+        }
+        self.running = None;
+        self.reset_page();
+        let Some((wire, mut events)) = (self.connect)(target.clone(), cx) else {
+            return;
+        };
+        let task = cx.spawn(async move |this, cx| {
+            while let Some(event) = events.recv().await {
+                let applied = match event {
+                    PreviewEvent::Frame(bytes) => {
+                        let Ok(renderer) = this.update(cx, |_, cx| cx.svg_renderer()) else {
+                            break;
+                        };
+                        let image = cx
+                            .background_executor()
+                            .spawn(async move { decode(bytes, renderer) })
+                            .await;
+                        this.update(cx, |this, cx| this.frame(image, cx))
+                    }
+                    event => this.update(cx, |this, cx| this.apply(event, cx)),
+                };
+                if applied.is_err() {
+                    break;
+                }
+            }
+        });
+        self.running = Some(Running {
+            target,
+            wire,
+            _events: task,
+        });
+    }
+
+    /// Shows a decoded frame and asks for the next one.
+    fn frame(&mut self, image: Option<Arc<RenderImage>>, cx: &mut Context<Self>) {
+        if let Some(image) = image {
+            self.page.picture.replace(image, cx);
+            self.page.stalled = false;
+            self.stall = None;
+            cx.notify();
+        }
+        if let Some(running) = &self.running {
+            running.wire.ack();
+        }
+    }
+
+    pub(super) fn apply(&mut self, event: PreviewEvent, cx: &mut Context<Self>) {
+        match event {
+            PreviewEvent::Connecting => self.reset_page(),
+            PreviewEvent::Connected => {
+                if self.page.picture.image().is_none() {
+                    self.stall = Some(cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(NO_FRAME_TIMEOUT).await;
+                        let _ = this.update(cx, |this, cx| {
+                            this.page.stalled = true;
+                            cx.notify();
+                        });
+                    }));
+                }
+            }
+            PreviewEvent::Frame(_) => {}
+            PreviewEvent::Viewport { width, height } => self.page.viewport = Some((width, height)),
+            PreviewEvent::Control(control) => {
+                let had = self.has_control();
+                self.page.control = Some(control);
+                if !self.has_control() {
+                    self.pointer = Pointer::default();
+                } else if !had {
+                    self.send_size();
+                }
+            }
+            PreviewEvent::Pointer { x, y } => self.page.pointer = Some((x, y)),
+            PreviewEvent::Clipboard(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
+            PreviewEvent::Download { id, file_name } => {
+                self.page.download = Some((id, file_name));
+            }
+            PreviewEvent::FileChooser { id, multiple } => {
+                self.page.chooser = Some((id, multiple));
+            }
+            PreviewEvent::FileChooserClosed(id) => {
+                if self.page.chooser.as_ref().is_some_and(|held| held.0 == id) {
+                    self.page.chooser = None;
+                }
+            }
+            PreviewEvent::Popup(tab_id) => {
+                self.sessions.show(&tab_id);
+                self.sync(cx);
+            }
+            PreviewEvent::HostSetup { need, command } => {
+                self.stop(cx);
+                self.page.ended = Some(Ended::HostSetup { need, command });
+            }
+            PreviewEvent::Refused => {
+                self.stop(cx);
+                self.page.ended = Some(Ended::Refused);
+            }
+            PreviewEvent::Gone => {
+                if let Some(tab_id) = self.running.as_ref().map(|it| it.target.tab_id.clone()) {
+                    self.sessions.remove(&tab_id);
+                }
+                self.running = None;
+                self.sync(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn restart(&mut self, cx: &mut Context<Self>) {
+        self.page.ended = None;
+        self.running = None;
+        self.sync(cx);
+    }
+
+    fn has_control(&self) -> bool {
+        self.page
+            .control
+            .as_ref()
+            .is_some_and(|control| control.can_operate && control.controller == Controller::You)
+    }
+
+    /// Sends input the server would take from this viewer.
+    fn send(&self, input: Value) {
+        let (Some(running), Some(control)) = (&self.running, &self.page.control) else {
+            return;
+        };
+        if input
+            .get("type")
+            .and_then(Value::as_str)
+            .is_some_and(|kind| control.accepts(kind))
+        {
+            running.wire.send(&input);
+        }
+    }
+
+    /// A viewport that fills the panel follows the size of the stage.
+    fn send_size(&self) {
+        if self.sessions.active().is_some_and(Session::fills) && self.stage.size.width > px(0.) {
+            self.send(json!({
+                "type": "resize",
+                "width": f32::from(self.stage.size.width).round(),
+                "height": f32::from(self.stage.size.height).round(),
+            }));
+        }
+    }
+
+    /// The stage was drawn at `bounds` on a screen of `scale`.
+    pub(super) fn measured(&mut self, bounds: Bounds<Pixels>, scale: f32, cx: &mut Context<Self>) {
+        let resized = bounds.size != self.stage.size;
+        self.stage = bounds;
+        let device = |length: Pixels| (f32::from(length) * scale).round().max(1.) as u32;
+        let (width, height) = (device(bounds.size.width), device(bounds.size.height));
+        if resized {
+            self.resize = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(RESIZE_AFTER).await;
+                let _ = this.update(cx, |this, _| this.send_size());
+            }));
+        }
+        match self.size {
+            None => {
+                self.size = Some((width, height));
+                self.sync(cx);
+            }
+            Some((held_width, held_height)) if width > held_width || height > held_height => {
+                self.size = Some((width.max(held_width), height.max(held_height)));
+                self.grow = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(GROW_AFTER).await;
+                    let _ = this.update(cx, |this, cx| {
+                        if this.running.is_some()
+                            && let Some(target) = this.target()
+                        {
+                            this.start(target, cx);
+                        }
+                    });
+                }));
+            }
+            Some(_) => {}
+        }
+    }
+
+    fn submit(&mut self, text: &str, cx: &mut Context<Self>) {
+        let preference = |key: &str| {
+            Live::get(cx)
+                .and_then(|live| live.preferences().values().get(key)?.as_str())
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let engine = preference("browserSearchEngine");
+        let engine = if engine.is_empty() {
+            "duckduckgo"
+        } else {
+            &engine
+        };
+        let template = resolve_search_url_template(engine, &preference("browserCustomSearchUrl"));
+        match resolve_address_bar_input(text, Some(&template)) {
+            Ok(url) => self.navigate(url, cx),
+            Err(_) => {
+                self.error = Some((strings::BAD_ADDRESS_TITLE, strings::BAD_ADDRESS.to_owned()));
+                cx.notify();
+            }
+        }
+    }
+
+    /// Loads `url` in the tab, or in a new one.
+    pub(super) fn navigate(&mut self, url: String, cx: &mut Context<Self>) {
+        self.error = None;
+        if self.sessions.active().is_some() {
+            self.send(json!({ "type": "navigate", "url": url }));
+            return;
+        }
+        let values = Live::get(cx).map(|live| live.preferences().values());
+        let value = |key: &str, default: Value| {
+            values
+                .and_then(|values| values.get(key).cloned())
+                .unwrap_or(default)
+        };
+        let payload = json!({
+            "threadId": self.thread_id,
+            "url": url,
+            "viewport": value("browserDefaultViewport", json!({ "_tag": "fill" })),
+            "profileId": value("browserDefaultProfileId", json!("default")),
+            "runtime": "server",
+            "zoomFactor": value("browserDefaultZoomFactor", json!(1)),
+            "colorScheme": value("browserDefaultAppearance", json!("system")),
+        });
+        live::call(cx, "preview.open", payload, |this, result, cx| {
+            this.changed(strings::OPEN_FAILED, result, cx);
+        });
+    }
+
+    /// Takes the session a call returned, or says why there is none.
+    fn changed(
+        &mut self,
+        title: &'static str,
+        result: Result<Value, DataError>,
+        cx: &mut Context<Self>,
+    ) {
+        match result {
+            Ok(snapshot) => self.sessions.put(&snapshot),
+            Err(error) => self.error = Some((title, failure(&error))),
+        }
+        self.sync(cx);
+    }
+
+    /// `preview.adjust` of the active tab.
+    fn adjust(&mut self, key: &'static str, value: Value, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.tab_id() else {
+            return;
+        };
+        let mut payload = json!({ "threadId": self.thread_id, "tabId": tab_id });
+        payload[key] = value;
+        live::call(cx, "preview.adjust", payload, |this, result, cx| {
+            this.changed(strings::CHANGE_FAILED, result, cx);
+        });
+    }
+
+    fn set_viewport(&mut self, setting: Value, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.tab_id() else {
+            return;
+        };
+        let payload = json!({ "threadId": self.thread_id, "tabId": tab_id, "viewport": setting });
+        live::call(cx, "preview.resize", payload, |this, result, cx| {
+            this.changed(strings::CHANGE_FAILED, result, cx);
+        });
+    }
+
+    fn toggle_toolbar(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.sessions.active() else {
+            return;
+        };
+        if !session.fills() {
+            self.set_viewport(json!({ "_tag": "fill" }), cx);
+            return;
+        }
+        // The default size, or the size the page has in the panel.
+        let default = Live::get(cx)
+            .and_then(|live| {
+                live.preferences()
+                    .values()
+                    .get("browserDefaultViewport")
+                    .cloned()
+            })
+            .filter(|viewport| viewport.get("_tag").is_some_and(|tag| tag != "fill"));
+        let setting = default.unwrap_or_else(|| {
+            let zoom = session.zoom;
+            let size = |length: Pixels, fallback: u32| {
+                let length = (f64::from(f32::from(length)) / zoom).round() as u32;
+                if length == 0 {
+                    fallback
+                } else {
+                    length.clamp(240, 3840)
+                }
+            };
+            json!({
+                "_tag": "freeform",
+                "width": size(self.stage.size.width, 1024),
+                "height": size(self.stage.size.height, 768),
+            })
+        });
+        self.set_viewport(setting, cx);
+    }
+
+    fn apply_size(&mut self, cx: &mut Context<Self>) {
+        let Some(held) = self.sessions.active().and_then(Session::fixed_size) else {
+            return;
+        };
+        let read = |input: &Entity<InputState>| input.read(cx).value().trim().parse::<u32>().ok();
+        let (Some(width), Some(height)) = (read(&self.width), read(&self.height)) else {
+            return;
+        };
+        let fits = |length: u32| (240..=3840).contains(&length);
+        if (width, height) != held && fits(width) && fits(height) {
+            self.set_viewport(
+                json!({ "_tag": "freeform", "width": width, "height": height }),
+                cx,
+            );
+        }
+    }
+
+    /// Where `position` lies on the page, when this viewer may point there.
+    fn page_point(&self, position: Point<Pixels>, clamp: bool) -> Option<(f64, f64)> {
+        if !self.has_control() {
+            return None;
+        }
+        let stage = (
+            f32::from(self.stage.origin.x),
+            f32::from(self.stage.origin.y),
+            f32::from(self.stage.size.width),
+            f32::from(self.stage.size.height),
+        );
+        model::page_point(
+            (f32::from(position.x), f32::from(position.y)),
+            stage,
+            self.page.picture.size()?,
+            self.page.viewport?,
+            clamp,
+        )
+    }
+
+    fn mouse(&self, action: &str, at: (f64, f64), button: &str, modifiers: u8) -> Value {
+        json!({
+            "type": "mouse",
+            "action": action,
+            "x": at.0,
+            "y": at.1,
+            "button": button,
+            "buttons": self.pointer.buttons,
+            "clickCount": if action == "move" { 0 } else { self.pointer.clicks },
+            "modifiers": modifiers,
+        })
+    }
+
+    fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        if let MouseButton::Navigate(direction) = event.button {
+            let delta = match direction {
+                NavigationDirection::Back => -1,
+                NavigationDirection::Forward => 1,
+            };
+            self.send(json!({ "type": "history", "delta": delta }));
+            return;
+        }
+        let Some(at) = self.page_point(event.position, false) else {
+            return;
+        };
+        self.flush();
+        let again = self
+            .pointer
+            .last_click
+            .is_some_and(|(button, time, place)| {
+                button == event.button
+                    && time.elapsed() < MULTI_CLICK
+                    && (place - event.position).magnitude() < 4.
+            });
+        self.pointer.clicks = if again { self.pointer.clicks + 1 } else { 1 };
+        self.pointer.last_click = Some((event.button, std::time::Instant::now(), event.position));
+        self.pointer.buttons |= bit(event.button);
+        self.send(self.mouse("down", at, name(event.button), modifiers(&event.modifiers)));
+    }
+
+    fn mouse_up(&mut self, event: &MouseUpEvent) {
+        if self.pointer.buttons & bit(event.button) == 0 {
+            return;
+        }
+        self.flush();
+        self.pointer.buttons &= !bit(event.button);
+        if let Some(at) = self.page_point(event.position, true) {
+            self.send(self.mouse("up", at, name(event.button), modifiers(&event.modifiers)));
+        }
+    }
+
+    /// Moves and wheel steps go out once a frame, the newest of each.
+    fn mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(at) = self.page_point(event.position, self.pointer.buttons != 0) else {
+            return;
+        };
+        let button = event.pressed_button.map_or("none", name);
+        self.pointer.moved = Some(self.mouse("move", at, button, modifiers(&event.modifiers)));
+        self.flush_next_frame(window, cx);
+    }
+
+    fn wheel(&mut self, event: &ScrollWheelEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(at) = self.page_point(event.position, false) else {
+            return;
+        };
+        cx.stop_propagation();
+        let delta = event.delta.pixel_delta(px(WHEEL_LINE));
+        let held = |key: &str| {
+            self.pointer
+                .wheel
+                .as_ref()
+                .and_then(|wheel| wheel.get(key)?.as_f64())
+                .unwrap_or(0.)
+        };
+        // The DOM counts down and right as positive, GPUI counts the other way.
+        let delta_x = held("deltaX") - f64::from(f32::from(delta.x));
+        let delta_y = held("deltaY") - f64::from(f32::from(delta.y));
+        self.pointer.wheel = Some(json!({
+            "type": "wheel",
+            "x": at.0,
+            "y": at.1,
+            "deltaX": delta_x,
+            "deltaY": delta_y,
+            "modifiers": modifiers(&event.modifiers),
+        }));
+        self.flush_next_frame(window, cx);
+    }
+
+    fn flush_next_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.pointer.flushing {
+            self.pointer.flushing = true;
+            cx.on_next_frame(window, |this, _, _| this.flush());
+        }
+    }
+
+    fn flush(&mut self) {
+        self.pointer.flushing = false;
+        for input in [self.pointer.moved.take(), self.pointer.wheel.take()]
+            .into_iter()
+            .flatten()
+        {
+            self.send(input);
+        }
+    }
+
+    fn key(
+        &mut self,
+        action: &str,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.has_control() {
+            return;
+        }
+        let held = &keystroke.modifiers;
+        if keystroke.key == "escape" && held.shift {
+            cx.stop_propagation();
+            window.blur();
+            return;
+        }
+        let shortcut = held.control || held.platform;
+        if shortcut && keystroke.key == "v" {
+            if action == "down"
+                && let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
+            {
+                self.send(json!({ "type": "text", "text": text }));
+            }
+            cx.stop_propagation();
+            return;
+        }
+        let key = DomKey::read(&keystroke.key, keystroke.key_char.as_deref());
+        let mut input = json!({
+            "type": "key",
+            "action": action,
+            "key": key.key,
+            "code": key.code,
+            "modifiers": modifiers(held),
+        });
+        if let Some(code) = key.key_code {
+            input["keyCode"] = code.into();
+        }
+        if action == "down"
+            && let Some(text) = key.text(shortcut)
+        {
+            input["text"] = text.into();
+        }
+        cx.stop_propagation();
+        self.send(input);
+    }
+
+    fn choose_files(&mut self, id: String, multiple: bool, cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple,
+            prompt: None,
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = chosen.await else {
+                return;
+            };
+            let files = cx
+                .background_executor()
+                .spawn(async move {
+                    paths
+                        .into_iter()
+                        .map(|path| {
+                            let name = path
+                                .file_name()
+                                .map_or_else(|| "file".into(), |name| name.to_string_lossy());
+                            Ok((name.into_owned(), std::fs::read(&path)?))
+                        })
+                        .collect::<std::io::Result<Vec<_>>>()
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| match files {
+                Ok(files) => this.answer_chooser(id, files, cx),
+                Err(error) => {
+                    this.error = Some((strings::UPLOAD_FAILED, error.to_string()));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn answer_chooser(
+        &mut self,
+        id: String,
+        files: Vec<(String, Vec<u8>)>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab_id) = self.tab_id() else {
+            return;
+        };
+        self.page.chooser = None;
+        cx.notify();
+        let thread_id = self.thread_id.clone();
+        wire::request(
+            cx,
+            move |session| async move {
+                session
+                    .http()
+                    .preview_upload(&thread_id, &tab_id, &id, files)
+                    .await
+                    .map_err(|error| error.to_string())
+            },
+            |this, result: Result<(), String>, cx| {
+                if let Err(error) = result {
+                    this.error = Some((strings::UPLOAD_FAILED, error));
+                    cx.notify();
+                }
+            },
+        );
+    }
+
+    fn save_download(&mut self, id: String, file_name: String, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.tab_id() else {
+            return;
+        };
+        self.page.download = None;
+        cx.notify();
+        let thread_id = self.thread_id.clone();
+        wire::request(
+            cx,
+            move |session| async move {
+                session
+                    .http()
+                    .preview_download(&thread_id, &tab_id, &id, MAX_DOWNLOAD)
+                    .await
+                    .map_err(|error| error.to_string())
+            },
+            move |this, result: Result<Vec<u8>, String>, cx| match result {
+                Ok(bytes) => save_as(&file_name, Arc::new(bytes), cx),
+                Err(error) => {
+                    this.error = Some((strings::DOWNLOAD_FAILED, error));
+                    cx.notify();
+                }
+            },
+        );
+    }
+
+    /// Writes into the fields what the server said last.
+    fn fill_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let url = self
+            .sessions
+            .active()
+            .map(|session| session.nav.url().to_owned())
+            .unwrap_or_default();
+        if url != self.address_url {
+            self.address_url.clone_from(&url);
+            self.address
+                .update(cx, |input, cx| input.set_value(url, window, cx));
+        }
+        let dialog = self
+            .page
+            .control
+            .as_ref()
+            .and_then(|control| control.dialog.as_ref())
+            .map(|dialog| dialog.default_value.clone());
+        if dialog != self.dialog_text {
+            self.dialog_text.clone_from(&dialog);
+            let value = dialog.unwrap_or_default();
+            self.prompt
+                .update(cx, |input, cx| input.set_value(value, window, cx));
+        }
+        let size = self.sessions.active().and_then(Session::fixed_size);
+        if size != self.toolbar_size {
+            self.toolbar_size = size;
+            if let Some((width, height)) = size {
+                self.width.update(cx, |input, cx| {
+                    input.set_value(width.to_string(), window, cx);
+                });
+                self.height.update(cx, |input, cx| {
+                    input.set_value(height.to_string(), window, cx);
+                });
+            }
+        }
+    }
+
+    fn profile_name(&self, id: &str, cx: &App) -> String {
+        match id {
+            "default" => strings::DEFAULT_PROFILE.to_owned(),
+            "incognito" => strings::INCOGNITO_PROFILE.to_owned(),
+            id => Live::get(cx)
+                .and_then(|live| {
+                    live.preferences()
+                        .values()
+                        .get("browserProfiles")?
+                        .as_array()?
+                        .iter()
+                        .find(|profile| profile.get("id").and_then(Value::as_str) == Some(id))?
+                        .get("name")?
+                        .as_str()
+                        .map(str::to_owned)
+                })
+                .unwrap_or_else(|| strings::REMOVED_PROFILE.to_owned()),
+        }
+    }
+
+    fn render_address_bar(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let session = self.sessions.active();
+        // A tab on the server moves only for the viewer who has control.
+        let locked = session.is_some() && !self.has_control();
+        let loading = session.is_some_and(|it| matches!(it.nav, Nav::Loading { .. }));
+        let url = session
+            .map(|it| it.nav.url().to_owned())
+            .unwrap_or_default();
+        let view = cx.entity();
+        let menu = session.map(|session| Menu {
+            view: view.clone(),
+            fills: session.fills(),
+            color_scheme: session.color_scheme.clone(),
+            zoom: session.zoom,
+            profile: self.profile_name(&session.profile_id, cx),
+        });
+        let history = |delta: i32| {
+            cx.listener(move |this: &mut Self, _: &ClickEvent, _, _| {
+                this.send(json!({ "type": "history", "delta": delta }));
+            })
+        };
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .border_b_1()
+            .border_color(theme.colors.border)
+            .child(
+                tool_button("browser-back", AssetIcon::ArrowLeft, strings::BACK, false)
+                    .disabled(locked || !session.is_some_and(|it| it.can_go_back))
+                    .on_click(history(-1)),
+            )
+            .child(
+                tool_button(
+                    "browser-forward",
+                    AssetIcon::ArrowRight,
+                    strings::FORWARD,
+                    false,
+                )
+                .disabled(locked || !session.is_some_and(|it| it.can_go_forward))
+                .on_click(history(1)),
+            )
+            .child(if loading {
+                tool_button("browser-stop", AssetIcon::X, strings::STOP, false)
+                    .disabled(locked)
+                    .on_click(cx.listener(|this, _, _, _| {
+                        this.send(json!({ "type": "stopLoading" }));
+                    }))
+            } else {
+                tool_button(
+                    "browser-refresh",
+                    AssetIcon::RotateCw,
+                    strings::REFRESH,
+                    false,
+                )
+                .disabled(locked || url.is_empty())
+                .on_click(cx.listener(|this, _, _, _| this.send(json!({ "type": "reload" }))))
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                        if event.keystroke.key == "escape" {
+                            // Filled again from the page's address at the next draw.
+                            this.address_url = String::from("\0");
+                            window.focus(&this.focus, cx);
+                            cx.notify();
+                        }
+                    }))
+                    .child(
+                        InputField::new("browser-address", self.address.clone())
+                            .size(InputSize::Sm)
+                            .disabled(locked)
+                            .aria_label(strings::ADDRESS),
+                    ),
+            )
+            .child(
+                tool_button(
+                    "browser-external",
+                    AssetIcon::ExternalLink,
+                    strings::OPEN_EXTERNAL,
+                    false,
+                )
+                .disabled(url.is_empty())
+                .on_click(move |_, _, cx| cx.open_url(&url)),
+            )
+            .when_some(menu, |bar, menu| {
+                bar.child(
+                    menu_button("browser-more")
+                        .icon(Icon::new(AssetIcon::Ellipsis))
+                        .accessibility_label(strings::MENU)
+                        .tooltip(strings::MORE)
+                        .dropdown_menu(move |popup, window, cx| menu.build(popup, window, cx)),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn render_control_bar(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let control = self.page.control.as_ref();
+        let label = match control {
+            None => strings::CONNECTING,
+            Some(control) if !control.can_operate => strings::READ_ONLY,
+            Some(control) => match control.controller {
+                Controller::You => strings::YOU_HAVE_CONTROL,
+                Controller::Agent => strings::AGENT_HAS_CONTROL,
+                Controller::AnotherViewer => strings::ANOTHER_HAS_CONTROL,
+                Controller::Unclaimed => strings::WATCHING,
+            },
+        };
+        let button = control
+            .filter(|control| control.can_operate)
+            .map(|control| {
+                let (label, kind) = if control.controller == Controller::You {
+                    (strings::RELEASE_CONTROL, "releaseControl")
+                } else {
+                    (strings::TAKE_CONTROL, "takeControl")
+                };
+                Button::new("browser-control")
+                    .label(label)
+                    .size(ButtonSize::Xs)
+                    .variant(ButtonVariant::Outline)
+                    .disabled(control.controller == Controller::AnotherViewer)
+                    .on_click(cx.listener(move |this, _, _, _| this.send(json!({ "type": kind }))))
+            });
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .h(px(34.))
+            .border_b_1()
+            .border_color(theme.colors.border)
+            .child(
+                div()
+                    .id("browser-status")
+                    .role(Role::Status)
+                    .aria_label(label)
+                    .text_xs()
+                    .text_color(theme.colors.muted_foreground)
+                    .child(label),
+            )
+            .children(button)
+            .into_any_element()
+    }
+
+    fn render_device_toolbar(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let session = self.sessions.active()?;
+        let (width, height) = session.fixed_size()?;
+        let preset = session
+            .viewport
+            .get("presetId")
+            .and_then(Value::as_str)
+            .and_then(|id| {
+                PREVIEW_VIEWPORT_PRESET_DEFINITIONS
+                    .iter()
+                    .find(|preset| preset.0 == id)
+            });
+        let chosen = preset.map(|preset| preset.0);
+        let view = cx.entity();
+        let presets = menu_button("browser-preset")
+            .label(preset.map_or(strings::RESPONSIVE, |preset| preset.1.label))
+            .accessibility_label(strings::DEVICE_PRESET)
+            .dropdown_menu(move |menu, _, _| {
+                let freeform = json!({ "_tag": "freeform", "width": width, "height": height });
+                let menu = menu.scrollable(true).max_h(px(320.)).item(viewport_item(
+                    &view,
+                    strings::RESPONSIVE.to_owned(),
+                    chosen.is_none(),
+                    freeform,
+                ));
+                PREVIEW_VIEWPORT_PRESET_DEFINITIONS
+                    .iter()
+                    .fold(menu, |menu, (id, preset)| {
+                        let setting = json!({
+                            "_tag": "preset",
+                            "presetId": id,
+                            "width": preset.width,
+                            "height": preset.height,
+                        });
+                        menu.item(viewport_item(
+                            &view,
+                            format!("{}  {}", preset.label, preset.detail),
+                            chosen == Some(*id),
+                            setting,
+                        ))
+                    })
+            });
+        let field = |id: &'static str, state: &Entity<InputState>, label: &'static str| {
+            div().w(px(60.)).child(
+                InputField::new(id, state.clone())
+                    .size(InputSize::Sm)
+                    .aria_label(label),
+            )
+        };
+        let rotated = {
+            let mut setting = session.viewport.clone();
+            setting["width"] = height.into();
+            setting["height"] = width.into();
+            setting
+        };
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_1()
+                .px_1p5()
+                .py_0p5()
+                .border_b_1()
+                .border_color(theme.colors.border.opacity(0.7))
+                .when(self.stage.size.width >= px(560.), |bar| {
+                    bar.child(
+                        div()
+                            .text_size(theme.typography.text_2xs)
+                            .text_color(theme.colors.muted_foreground)
+                            .child(strings::DIMENSIONS),
+                    )
+                })
+                .child(presets)
+                .child(field("browser-width", &self.width, strings::WIDTH))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.colors.muted_foreground)
+                        .child("×"),
+                )
+                .child(field("browser-height", &self.height, strings::HEIGHT))
+                .child(
+                    tool_button(
+                        "browser-rotate",
+                        AssetIcon::RotateCw,
+                        strings::ROTATE,
+                        false,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_viewport(rotated.clone(), cx);
+                    })),
+                )
+                .child(div().flex_1())
+                .child(
+                    tool_button(
+                        "browser-toolbar-close",
+                        AssetIcon::X,
+                        strings::CLOSE_TOOLBAR,
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.set_viewport(json!({ "_tag": "fill" }), cx);
+                    })),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The picture, and what lies over it.
+    fn render_stage(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let view = cx.entity().downgrade();
+        let drawn = self.stage;
+        let measure = canvas(
+            move |bounds, window, cx| {
+                if bounds != drawn {
+                    let scale = window.scale_factor();
+                    let view = view.clone();
+                    cx.defer(move |cx| {
+                        let _ = view.update(cx, |this, cx| this.measured(bounds, scale, cx));
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
+        let picture = self.page.picture.image().map(|image| {
+            img(ImageSource::Render(image))
+                .size_full()
+                .object_fit(ObjectFit::Contain)
+        });
+        let mut stage = div()
+            .id("browser-page")
+            .role(Role::Group)
+            .aria_label(strings::PAGE)
+            .key_context(CONTEXT)
+            .track_focus(&self.focus)
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .on_any_mouse_down(cx.listener(Self::mouse_down))
+            .on_mouse_move(cx.listener(Self::mouse_move))
+            .on_scroll_wheel(cx.listener(Self::wheel))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                this.key("down", &event.keystroke, window, cx);
+            }))
+            .on_key_up(cx.listener(|this, event: &KeyUpEvent, window, cx| {
+                this.key("up", &event.keystroke, window, cx);
+            }));
+        for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
+            stage = stage
+                .on_mouse_up(
+                    button,
+                    cx.listener(|this, event, _, _| this.mouse_up(event)),
+                )
+                .on_mouse_up_out(
+                    button,
+                    cx.listener(|this, event, _, _| this.mouse_up(event)),
+                );
+        }
+        stage
+            .child(measure)
+            .children(picture)
+            .children(self.render_agent_pointer(theme))
+            .children(self.render_over(theme, cx))
+            .into_any_element()
+    }
+
+    /// Where the agent or another viewer points.
+    fn render_agent_pointer(&self, theme: &Theme) -> Option<AnyElement> {
+        if self.has_control() {
+            return None;
+        }
+        let (x, y) = self.page.pointer?;
+        let (page_width, page_height) = self.page.viewport?;
+        let (width, height) = self.page.picture.size()?;
+        let stage = (
+            f32::from(self.stage.size.width),
+            f32::from(self.stage.size.height),
+        );
+        let fit = (stage.0 / width).min(stage.1 / height);
+        let place = |length: f32, drawn: f32, point: f64, of: f64| {
+            px((length - drawn) / 2. + drawn * (point / of) as f32)
+        };
+        Some(
+            div()
+                .absolute()
+                .left(place(stage.0, width * fit, x, page_width))
+                .top(place(stage.1, height * fit, y, page_height))
+                .child(
+                    Icon::new(AssetIcon::MousePointer2)
+                        .size(px(16.))
+                        .text_color(theme.colors.primary),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// Why there is no picture, or what the page asks.
+    fn render_over(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let button = |id: &'static str, label: &'static str, variant: ButtonVariant| {
+            Button::new(id)
+                .label(label)
+                .size(ButtonSize::Sm)
+                .variant(variant)
+        };
+        let cover = |id: &'static str, children: Vec<AnyElement>| {
+            div()
+                .id(id)
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .p_4()
+                .bg(theme.colors.background.opacity(0.92))
+                .text_xs()
+                .text_center()
+                .children(children)
+                .into_any_element()
+        };
+        let line = |text: SharedString| div().max_w(px(384.)).child(text).into_any_element();
+        if let Some(ended) = &self.page.ended {
+            let (words, command, label) = match ended {
+                Ended::HostSetup { need, command } => (
+                    match need {
+                        HostNeed::Sandbox => strings::HOST_SANDBOX,
+                        HostNeed::Libraries => strings::HOST_LIBRARIES,
+                    },
+                    Some(command.clone()),
+                    strings::TRY_AGAIN,
+                ),
+                Ended::Refused => (strings::REFUSED, None, strings::RECONNECT),
+            };
+            let command = command.map(|command| {
+                div()
+                    .px_2()
+                    .py_1()
+                    .rounded(theme.sizes.radius_md)
+                    .bg(theme.colors.muted)
+                    .font_family(super::super::shared::code_font(cx))
+                    .child(command)
+                    .into_any_element()
+            });
+            let retry = button("browser-restart", label, ButtonVariant::Outline)
+                .on_click(cx.listener(|this, _, _, cx| this.restart(cx)));
+            let children = [
+                Some(line(words.into())),
+                command,
+                Some(retry.into_any_element()),
+            ];
+            return Some(cover(
+                "browser-ended",
+                children.into_iter().flatten().collect(),
+            ));
+        }
+        if let Some((id, multiple)) = self.page.chooser.clone() {
+            let (words, choose) = if multiple {
+                (strings::ASKS_FILES, strings::CHOOSE_FILES)
+            } else {
+                (strings::ASKS_FILE, strings::CHOOSE_FILE)
+            };
+            let cancel = id.clone();
+            let buttons = div()
+                .flex()
+                .gap_2()
+                .child(
+                    button(
+                        "browser-chooser-cancel",
+                        strings::CANCEL,
+                        ButtonVariant::Outline,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.answer_chooser(cancel.clone(), Vec::new(), cx);
+                    })),
+                )
+                .child(
+                    button("browser-chooser-choose", choose, ButtonVariant::Default).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.choose_files(id.clone(), multiple, cx);
+                        }),
+                    ),
+                );
+            return Some(cover(
+                "browser-chooser",
+                vec![line(words.into()), buttons.into_any_element()],
+            ));
+        }
+        if let Some(dialog) = self
+            .page
+            .control
+            .as_ref()
+            .and_then(|control| control.dialog.as_ref())
+        {
+            let mut children = vec![line(dialog.message.clone().into())];
+            if self.has_control() {
+                if dialog.prompts {
+                    children.push(
+                        div()
+                            .w(px(256.))
+                            .child(
+                                InputField::new("browser-prompt", self.prompt.clone())
+                                    .size(InputSize::Sm)
+                                    .aria_label(strings::DIALOG_RESPONSE),
+                            )
+                            .into_any_element(),
+                    );
+                }
+                let prompts = dialog.prompts;
+                let answer = move |accept: bool| {
+                    move |this: &mut Self,
+                          _: &ClickEvent,
+                          _: &mut Window,
+                          cx: &mut Context<Self>| {
+                        let mut input = json!({ "type": "dialog", "accept": accept });
+                        if accept && prompts {
+                            input["promptText"] = this.prompt.read(cx).value().to_string().into();
+                        }
+                        this.send(input);
+                    }
+                };
+                children.push(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            button("browser-dismiss", strings::DISMISS, ButtonVariant::Outline)
+                                .on_click(cx.listener(answer(false))),
+                        )
+                        .child(
+                            button("browser-accept", strings::ACCEPT, ButtonVariant::Default)
+                                .on_click(cx.listener(answer(true))),
+                        )
+                        .into_any_element(),
+                );
+            } else {
+                children.push(line(strings::RESPOND.into()));
+            }
+            return Some(cover("browser-dialog", children));
+        }
+        (self.page.stalled && self.page.picture.image().is_none())
+            .then(|| cover("browser-stalled", vec![line(strings::NOT_DRAWING.into())]))
+    }
+
+    fn render_empty(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        if self.servers.is_empty() {
+            return Empty::new("browser-empty")
+                .icon(Icon::new(AssetIcon::Globe), EmptyMediaVariant::Icon)
+                .title(strings::EMPTY_TITLE)
+                .description(strings::EMPTY_TEXT)
+                .into_any_element();
+        }
+        // A tab on the server moves only for the viewer who has control.
+        let locked = self.sessions.active().is_some() && !self.has_control();
+        let rows = self.servers.iter().map(|server| {
+            let url = server.url.clone();
+            ListRow::new(
+                format!("browser-server-{}", server.address),
+                server.title.clone(),
+            )
+            .icon(IconName::Globe)
+            .description(server.address.clone())
+            .disabled(locked)
+            .on_click(cx.listener(move |this, _, _, cx| this.navigate(url.clone(), cx)))
+        });
+        div()
+            .id("browser-servers")
+            .size_full()
+            .overflow_y_scroll()
+            .px_5()
+            .py_8()
+            .child(
+                div()
+                    .mx_auto()
+                    .max_w(px(576.))
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.colors.muted_foreground)
+                            .child(Icon::new(AssetIcon::RadioTower).size(px(16.)))
+                            .child(strings::LOCAL_SERVERS),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .border_1()
+                            .border_color(theme.colors.border)
+                            .rounded(theme.sizes.radius_md)
+                            .children(rows),
+                    )
+                    .child(
+                        div()
+                            .px_1()
+                            .text_xs()
+                            .text_color(theme.colors.muted_foreground)
+                            .child(strings::SELECT_SERVER),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// A load that failed, or a file that came instead of a page.
+    fn render_failed(&self, nav: &Nav, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let Nav::Failed {
+            url,
+            code,
+            description,
+            download,
+        } = nav
+        else {
+            return div().into_any_element();
+        };
+        let host = model::host_of(url).to_owned();
+        let has_control = self.has_control();
+        let button = |id: &'static str, label: &'static str| {
+            Button::new(id)
+                .label(label)
+                .size(ButtonSize::Sm)
+                .variant(ButtonVariant::Outline)
+        };
+        let reload = button("browser-reload", strings::RELOAD)
+            .disabled(!has_control)
+            .on_click(cx.listener(|this, _, _, _| this.send(json!({ "type": "reload" }))));
+        let page = div()
+            .id("browser-failed")
+            .role(Role::Alert)
+            .size_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .justify_center()
+            .gap_3()
+            .px_8()
+            .text_sm();
+        let title = |text: &'static str| {
+            div()
+                .text_base()
+                .font_weight(FontWeight::MEDIUM)
+                .child(text)
+        };
+        if let Some((id, file_name)) = download {
+            let text = strings::NOT_SHOWN_TEXT
+                .replace("{fileName}", file_name)
+                .replace("{host}", &host);
+            let (open, id, file_name) = (url.clone(), id.clone(), file_name.clone());
+            return page
+                .child(title(strings::NOT_SHOWN))
+                .child(div().text_color(theme.colors.muted_foreground).child(text))
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            button("browser-open-external", strings::OPEN_IN_BROWSER)
+                                .on_click(move |_, _, cx| cx.open_url(&open)),
+                        )
+                        .child(button("browser-download", strings::DOWNLOAD).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.save_download(id.clone(), file_name.clone(), cx);
+                            }),
+                        )),
+                )
+                .into_any_element();
+        }
+        let reason = strings::UNREACHABLE_HOST
+            .replace("{host}", &host)
+            .replace("{reason}", model::friendly_reason(description));
+        let error = if description.is_empty() {
+            let code = code.unsigned_abs();
+            if code == 0 {
+                "ERR_FAILED".to_owned()
+            } else {
+                format!("ERR_{code}")
+            }
+        } else {
+            description.clone()
+        };
+        let checks = [
+            strings::CHECK_CONNECTION,
+            strings::CHECK_SERVER,
+            strings::CHECK_PROXY,
+        ];
+        page.child(title(strings::UNREACHABLE))
+            .child(
+                div()
+                    .text_color(theme.colors.muted_foreground)
+                    .child(reason),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .text_color(theme.colors.muted_foreground)
+                    .child(strings::TRY)
+                    .children(checks.map(|check| div().pl_3().child(format!("• {check}")))),
+            )
+            .when(self.details, |page| {
+                page.child(
+                    div()
+                        .text_xs()
+                        .font_family(super::super::shared::code_font(cx))
+                        .text_color(theme.colors.muted_foreground)
+                        .child(error),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(
+                        button(
+                            "browser-details",
+                            if self.details {
+                                strings::HIDE_DETAILS
+                            } else {
+                                strings::DETAILS
+                            },
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.details = !this.details;
+                            cx.notify();
+                        })),
+                    )
+                    .child(reload),
+            )
+            .into_any_element()
+    }
+
+    fn render_notices(&self, theme: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut notices = Vec::new();
+        if let Some((title, detail)) = &self.error {
+            notices.push(
+                notice(format!("{title}: {detail}"), theme)
+                    .id("browser-error")
+                    .role(Role::Alert)
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.error = None;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if let Some((id, file_name)) = self.page.download.clone() {
+            let words = strings::DOWNLOADED.replace("{fileName}", &file_name);
+            notices.push(
+                notice(words, theme)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        Button::new("browser-save")
+                            .label(strings::SAVE)
+                            .size(ButtonSize::Xs)
+                            .variant(ButtonVariant::Outline)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.save_download(id.clone(), file_name.clone(), cx);
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        }
+        notices
+    }
+}
+
+/// What the menu of the tab shows.
+struct Menu {
+    view: Entity<BrowserView>,
+    fills: bool,
+    color_scheme: String,
+    zoom: f64,
+    profile: String,
+}
+
+impl Menu {
+    fn build(
+        &self,
+        menu: PopupMenu,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
+    ) -> PopupMenu {
+        let item = |label: String, act: fn(&mut BrowserView, &mut Context<BrowserView>)| {
+            let view = self.view.clone();
+            PopupMenuItem::new(label).on_click(move |_, _, cx| view.update(cx, act))
+        };
+        let toolbar = if self.fills {
+            strings::SHOW_TOOLBAR
+        } else {
+            strings::HIDE_TOOLBAR
+        };
+        let (view, scheme, zoom) = (self.view.clone(), self.color_scheme.clone(), self.zoom);
+        let zoom_view = view.clone();
+        menu.item(item(strings::HARD_RELOAD.to_owned(), |this, cx| {
+            this.adjust("hardReload", true.into(), cx);
+        }))
+        .item(item(toolbar.to_owned(), BrowserView::toggle_toolbar))
+        .submenu(strings::APPEARANCE, window, cx, move |menu, _, _| {
+            [
+                ("system", strings::SYSTEM),
+                ("light", strings::LIGHT),
+                ("dark", strings::DARK),
+            ]
+            .into_iter()
+            .fold(menu, |menu, (value, label)| {
+                let view = view.clone();
+                menu.item(PopupMenuItem::new(label).checked(scheme == value).on_click(
+                    move |_, _, cx| {
+                        view.update(cx, |this, cx| {
+                            this.adjust("colorScheme", value.into(), cx);
+                        });
+                    },
+                ))
+            })
+        })
+        .submenu(strings::ZOOM, window, cx, move |menu, _, _| {
+            let step = |label: String, factor: f64| {
+                let view = zoom_view.clone();
+                PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                    view.update(cx, |this, cx| this.adjust("zoomFactor", factor.into(), cx));
+                })
+            };
+            menu.label(format!("{:.0}%", zoom * 100.))
+                .item(step(
+                    strings::ZOOM_OUT.to_owned(),
+                    model::step_zoom(zoom, false),
+                ))
+                .item(step(
+                    strings::ZOOM_IN.to_owned(),
+                    model::step_zoom(zoom, true),
+                ))
+                .item(step(strings::RESET_ZOOM.to_owned(), 1.))
+        })
+        .separator()
+        .label(strings::PROFILE.replace("{name}", &self.profile))
+        .item(item(strings::CLEAR_COOKIES.to_owned(), |this, cx| {
+            this.adjust("clear", "cookies".into(), cx);
+        }))
+        .item(item(strings::CLEAR_CACHE.to_owned(), |this, cx| {
+            this.adjust("clear", "cache".into(), cx);
+        }))
+    }
+}
+
+fn viewport_item(
+    view: &Entity<BrowserView>,
+    label: String,
+    checked: bool,
+    setting: Value,
+) -> PopupMenuItem {
+    let view = view.clone();
+    PopupMenuItem::new(label)
+        .checked(checked)
+        .on_click(move |_, _, cx| {
+            view.update(cx, |this, cx| this.set_viewport(setting.clone(), cx));
+        })
+}
+
+fn name(button: MouseButton) -> &'static str {
+    match button {
+        MouseButton::Left => "left",
+        MouseButton::Middle => "middle",
+        MouseButton::Right => "right",
+        MouseButton::Navigate(_) => "none",
+    }
+}
+
+/// The button's bit in `MouseEvent.buttons`.
+fn bit(button: MouseButton) -> u8 {
+    match button {
+        MouseButton::Left => 1,
+        MouseButton::Right => 2,
+        MouseButton::Middle => 4,
+        MouseButton::Navigate(_) => 0,
+    }
+}
+
+/// `previewStreamModifiers`
+fn modifiers(held: &Modifiers) -> u8 {
+    u8::from(held.alt)
+        | u8::from(held.control) << 1
+        | u8::from(held.platform) << 2
+        | u8::from(held.shift) << 3
+}
+
+impl Render for BrowserView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::installed(cx).clone();
+        let root = div()
+            .id("browser-tab")
+            .size_full()
+            .flex()
+            .flex_col()
+            .min_h_0();
+        let connected = self.recorded || is_connected(cx);
+        let blocked = if !connected {
+            Some(("browser-offline", strings::NOT_CONNECTED))
+        } else if !self.has_server_browser(cx) {
+            Some(("browser-unavailable", strings::UNAVAILABLE))
+        } else if !self.is_allowed(cx) {
+            Some(("browser-denied", strings::NO_PERMISSION))
+        } else {
+            None
+        };
+        if let Some((id, words)) = blocked {
+            return root.child(message(id, words, &theme));
+        }
+        self.fill_fields(window, cx);
+        let session = self.sessions.active();
+        if session.is_some_and(|session| !session.on_server) {
+            return root.child(message("browser-desktop", strings::DESKTOP_TAB, &theme));
+        }
+        let nav = session
+            .map(|session| session.nav.clone())
+            .unwrap_or_default();
+        let has_tab = session.is_some();
+        let loading = matches!(nav, Nav::Loading { .. });
+        let over = match &nav {
+            Nav::Idle => Some(self.render_empty(&theme, cx)),
+            Nav::Failed { .. } => Some(self.render_failed(&nav, &theme, cx)),
+            _ => None,
+        };
+        root.child(self.render_address_bar(&theme, cx))
+            .child(
+                div()
+                    .h(px(2.))
+                    .flex_none()
+                    .when(loading, |bar| bar.bg(theme.colors.primary)),
+            )
+            .children(self.render_notices(&theme, cx))
+            .when(has_tab, |root| {
+                root.child(self.render_control_bar(&theme, cx))
+                    .children(self.render_device_toolbar(&theme, cx))
+            })
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .when(has_tab, |body| body.child(self.render_stage(&theme, cx)))
+                    .children(over.map(|over| {
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .occlude()
+                            .bg(theme.colors.background)
+                            .child(over)
+                    })),
+            )
+    }
+}
