@@ -5,6 +5,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::button::{Button, ButtonSize, ButtonVariant};
+use crate::theme::dialog_backdrop;
 
 type OpenChange = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 type Action = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -257,7 +258,7 @@ impl RenderOnce for Dialog {
             .items_center()
             .justify_center()
             .p_4()
-            .bg(theme.foreground.opacity(0.28))
+            .bg(dialog_backdrop(theme.background, theme.is_dark()))
             .child(popup)
             .into_any_element()
     }
@@ -652,7 +653,7 @@ impl RenderOnce for AlertDialog {
             .items_center()
             .justify_center()
             .p_4()
-            .bg(theme.foreground.opacity(0.28))
+            .bg(dialog_backdrop(theme.background, theme.is_dark()))
             .child(popup)
             .into_any_element()
     }
