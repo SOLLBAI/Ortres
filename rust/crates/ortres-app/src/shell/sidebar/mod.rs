@@ -560,7 +560,7 @@ impl SidebarView {
             .child(
                 IconButton::new("sidebar-new-thread-icon", IconName::SquarePen)
                     .label(strings::NEW_THREAD)
-                    .tooltip(strings::NEW_THREAD)
+                    .tooltip(shortcuts::hint(strings::NEW_THREAD, "chat.new", cx))
                     .variant(ButtonVariant::GhostMuted)
                     .size(ButtonSize::IconXs)
                     .disabled(self.list.projects.is_empty())
