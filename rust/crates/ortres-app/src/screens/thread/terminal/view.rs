@@ -68,7 +68,7 @@ fn bind_keys(cx: &mut App) {
 }
 
 impl TerminalView {
-    pub fn new(launch: Launch, cx: &mut Context<Self>) -> Self {
+    pub fn new(launch: Launch, takes_focus: bool, cx: &mut Context<Self>) -> Self {
         bind_keys(cx);
         let live = cx.observe_global::<Live>(|this, cx| {
             if this.failed {
@@ -80,7 +80,7 @@ impl TerminalView {
             launch,
             screen: Screen::default(),
             focus: cx.focus_handle(),
-            wants_focus: true,
+            wants_focus: takes_focus,
             cells: Cells::default(),
             selection: None,
             dragging: false,

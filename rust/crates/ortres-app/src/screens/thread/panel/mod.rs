@@ -132,7 +132,10 @@ impl PanelView {
         };
         let tabs = Tabs::read(stored(cx).as_ref(), &thread, |tab| is_known(tab, &others));
         let events = cx.subscribe_in(&context, window, |this, _, event, window, cx| {
-            if let ThreadEvent::OpenPanel(tab) = event {
+            // The terminal's drawer answers for terminals that something opens.
+            if let ThreadEvent::OpenPanel(tab) = event
+                && *tab != PanelTab::Terminal
+            {
                 this.show(tab.clone(), window, cx);
             }
         });
@@ -285,25 +288,18 @@ impl PanelView {
                     cx,
                 );
             }
-            Some(command @ ("terminal.toggle" | "preview.toggle")) => {
-                let tab = if command == "terminal.toggle" {
-                    PanelTab::Terminal
-                } else {
-                    PanelTab::Browser
-                };
-                if self.tabs.open && self.tabs.current() == Some(&tab) {
-                    self.edit(|tabs| tabs.open = false, cx);
-                } else {
-                    self.show(tab, window, cx);
+            // The drawer takes the terminals over.
+            Some("terminal.toggle") => {
+                let held = self.tabs.tabs.iter();
+                if let Some(index) = held.clone().position(|tab| *tab == PanelTab::Terminal) {
+                    self.edit(|tabs| tabs.close(index), cx);
                 }
             }
-            Some("rightPanel.toggleMaximized") if self.tabs.open => {
-                self.edit(|tabs| tabs.maximized = !tabs.maximized, cx);
-            }
-            Some("view.reopenClosed") => self.reopen(window, cx),
-            Some("editor.openFavorite") => {
-                if let Some(folder) = shared::folder(self.context.read(cx), cx) {
-                    details::open_favorite(&folder.cwd, window, cx);
+            Some("preview.toggle") => {
+                if self.tabs.open && self.tabs.current() == Some(&PanelTab::Browser) {
+                    self.edit(|tabs| tabs.open = false, cx);
+                } else {
+                    self.show(PanelTab::Browser, window, cx);
                 }
             }
             Some("diff.toggle") => {

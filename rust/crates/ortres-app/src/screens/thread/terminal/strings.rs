@@ -12,3 +12,35 @@ pub const NO_PERMISSION: &str = "This session cannot use the terminal.";
 pub const DISCONNECTED: &str = "Not connected";
 pub const LOADING: &str = "Loading terminal…";
 pub const CLOSE_FAILED: &str = "Failed to close terminal";
+pub const SPLIT: &str = "Split Terminal Horizontally";
+pub const SPLIT_FULL: &str = "Split Terminal Horizontally (max {max} per group)";
+pub const SPLIT_VERTICAL: &str = "Split Terminal Vertically";
+pub const SPLIT_VERTICAL_FULL: &str = "Split Terminal Vertically (max {max} per group)";
+pub const MAXIMIZE: &str = "Maximize terminal";
+pub const RESTORE_SIZE: &str = "Restore terminal size";
+pub const CLOSE_ALL: &str = "Close all terminals";
+pub const SINGLE: &str = "Single";
+pub const STACKED: &str = "Stacked";
+pub const SIDE_BY_SIDE: &str = "Side by side";
+pub const CANCEL: &str = "Cancel";
+pub const CONFIRM: &str = "Confirm";
+const CLOSE_ONE: &str = "Close terminal \"{label}\"?";
+const CLOSE_ONE_DETAIL: &str = "This stops the running process and clears its history.";
+const CLOSE_MANY: &str = "Close {count} terminals?";
+const CLOSE_MANY_DETAIL: &str =
+    "This stops their running processes and clears their histories: {labels}.";
+
+/// The title and the words of the question before closing these.
+pub fn confirm(labels: &[String]) -> (String, String) {
+    if let [label] = labels {
+        return (
+            CLOSE_ONE.replace("{label}", label),
+            CLOSE_ONE_DETAIL.to_owned(),
+        );
+    }
+    let quoted: Vec<String> = labels.iter().map(|label| format!("\"{label}\"")).collect();
+    (
+        CLOSE_MANY.replace("{count}", &labels.len().to_string()),
+        CLOSE_MANY_DETAIL.replace("{labels}", &quoted.join(", ")),
+    )
+}

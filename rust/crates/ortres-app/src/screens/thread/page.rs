@@ -9,7 +9,7 @@ use gpui_kit::*;
 use ortres_client::store::OpenThread;
 
 use super::find::{self, FindMatch};
-use super::{banners, composer, git, panel, queue, requests, timeline};
+use super::{banners, composer, git, panel, queue, requests, terminal, timeline};
 use crate::live::Live;
 use crate::shell::Shell;
 use crate::shell::route::Route;
@@ -177,6 +177,7 @@ pub struct ThreadPage {
     requests: Option<AnyView>,
     queue: Option<AnyView>,
     composer: Option<AnyView>,
+    terminal: Option<AnyView>,
     panel: Option<AnyView>,
 }
 
@@ -192,6 +193,7 @@ impl ThreadPage {
             requests: requests::part(&context, window, cx),
             queue: queue::part(&context, window, cx),
             composer: composer::part(&context, window, cx),
+            terminal: terminal::drawer(&context, window, cx),
             panel: panel::part(&context, window, cx),
             context,
         }
@@ -229,6 +231,7 @@ impl Render for ThreadPage {
             .children(self.requests.clone())
             .children(self.queue.clone())
             .children(self.composer.clone())
+            .children(self.terminal.clone())
             .when(is_new, |chat| {
                 chat.child(div().flex_1().flex_basis(px(HERO_HEIGHT)).min_h_0())
             });
