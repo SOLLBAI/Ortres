@@ -293,7 +293,7 @@ impl TerminalView {
         let theme = Theme::installed(cx).clone();
         let font_size = theme.typography.terminal_size;
         let text = window.text_system();
-        let id = text.resolve_font(&font(theme.typography.code_font_family.clone()));
+        let id = text.resolve_font(&font(theme.typography.terminal_font_family.clone()));
         let width = text.ch_advance(id, font_size).unwrap_or(font_size * 0.6);
         let height = (font_size * 1.35).round();
         let inner = bounds.size - size(px(2. * PADDING), px(2. * PADDING));

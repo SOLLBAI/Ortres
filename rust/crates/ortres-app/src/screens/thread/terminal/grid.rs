@@ -110,7 +110,7 @@ pub fn frame(
 ) -> Frame {
     let (rows, cols) = screen.size();
     let vt = screen.vt();
-    let family = theme.typography.code_font_family.clone();
+    let family = theme.typography.terminal_font_family.clone();
     let base = font(family);
     let font_size = theme.typography.terminal_size;
     let foreground = theme.colors.terminal_foreground;

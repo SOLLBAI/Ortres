@@ -183,6 +183,30 @@ fn the_fonts_of_the_platform_stand_in_for_the_users_own() {
 }
 
 #[test]
+fn the_terminal_has_its_own_font_only_with_separate_fonts() {
+    let typography = |values| {
+        let typography = Library::new(values, None, Appearance::Light)
+            .theme()
+            .typography;
+        (typography.terminal_font_family, typography.terminal_size)
+    };
+    let code = platform_code_font();
+    let mut values = json!({
+        "fontFamilyCode": "Fira Code",
+        "fontSizeCode": 15,
+        "fontFamilyTerminal": "Iosevka",
+        "fontSizeTerminal": 10,
+    });
+    let shared = (format!("Fira Code, {code}"), gpui_kit::px(15.));
+    assert_eq!(typography(values.clone()), shared);
+    values["ortres:typography-advanced"] = json!(true);
+    let own = (format!("Iosevka, {code}"), gpui_kit::px(10.));
+    assert_eq!(typography(values.clone()), own);
+    values["fontFamilyTerminal"] = json!("");
+    assert_eq!(typography(values), (code.to_owned(), gpui_kit::px(10.)));
+}
+
+#[test]
 fn cards_follow_the_web_page_and_group_collections() {
     let cards = cards(&Library::recorded());
     let labels: Vec<&str> = cards.iter().map(|card| card.label.as_str()).collect();

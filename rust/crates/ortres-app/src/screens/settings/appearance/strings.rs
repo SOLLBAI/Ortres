@@ -26,6 +26,11 @@ pub const CODE_FONT_SIZE: &str = "Code font size";
 pub const MONOSPACE_FONT: &str = "Monospace font";
 pub const MONOSPACE_FONT_DESCRIPTION: &str = "Code blocks, diffs, file previews, and the terminal.";
 pub const RESET_MONOSPACE_FONT: &str = "Reset monospace font to default";
+pub const TERMINAL_FONT: &str = "Terminal font";
+pub const TERMINAL_FONT_DESCRIPTION: &str =
+    "Terminal output, independent from code blocks and diffs.";
+pub const RESET_TERMINAL_FONT: &str = "Reset terminal font to default";
+pub const TERMINAL_FONT_SIZE: &str = "Terminal font size";
 pub const FONT_FAMILY: &str = "{title} family";
 pub const SYSTEM_DEFAULT: &str = "System default";
 pub const SYSTEM_MONOSPACE: &str = "System monospace";

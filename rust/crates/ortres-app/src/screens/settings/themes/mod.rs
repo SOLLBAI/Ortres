@@ -32,7 +32,7 @@ use crate::ui::{
 };
 
 pub use editor::{overlay, recorded_editor};
-pub use library::{Library, apply};
+pub use library::{Library, SEPARATE_FONTS, apply};
 
 use definition::{Colors, Definition, appearance_name, built_in};
 use editor::Session;
