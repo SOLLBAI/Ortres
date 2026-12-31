@@ -23,12 +23,16 @@ it("shows the manager's built-in rules and lets the team change its settings", a
   await expect
     .element(page.getByText("Never claims to have handed out work it did not send."))
     .toBeVisible();
-  await expect.element(page.getByRole("radiogroup", { name: "Rounds" })).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("radiogroup", { name: "Times work is passed on" }))
+    .not.toBeInTheDocument();
   await userEvent.click(page.getByText("Pace", { exact: true }));
   await expect
     .element(page.getByRole("radio", { name: "Up to 6" }))
     .toHaveAttribute("aria-checked", "true");
-  await expect.element(page.getByRole("radiogroup", { name: "Rounds" })).toBeVisible();
+  await expect
+    .element(page.getByRole("radiogroup", { name: "Times work is passed on" }))
+    .toBeVisible();
 
   await userEvent.click(page.getByRole("radio", { name: "Up to 3" }));
   expect(onChange).toHaveBeenLastCalledWith({ handoffLimit: 3 });
@@ -98,7 +102,9 @@ it("leaves member worktrees off until turned on", async () => {
   await using _screen = await render(
     <ManagerSettingsPanel value={MANAGER_DEFAULTS} onChange={onChange} providers={[]} />,
   );
-  const toggle = page.getByRole("switch", { name: /Each member works in its own git worktree/ });
+  const toggle = page.getByRole("switch", {
+    name: /Each member works in its own copy of the project/,
+  });
   await expect.element(toggle).not.toBeChecked();
   await userEvent.click(toggle);
   expect(onChange).toHaveBeenLastCalledWith({ memberWorktrees: true });

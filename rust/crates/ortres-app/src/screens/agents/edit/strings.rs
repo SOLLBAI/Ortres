@@ -34,8 +34,8 @@ pub const WILL_JOIN: &str = "{name} will be added to {team}.";
 pub const WILL_STAND_ALONE: &str = "{name} will be created as a standalone agent.";
 
 pub const NAME_ISSUE: &str = "Name is missing (Basics)";
-pub const PROVIDER_ISSUE: &str = "Choose a provider (Model & harness)";
-pub const MODEL_ISSUE: &str = "Choose a model (Model & harness)";
+pub const PROVIDER_ISSUE: &str = "Choose a provider (Model)";
+pub const MODEL_ISSUE: &str = "Choose a model (Model)";
 pub const BEFORE_SAVE: &str = "Before you can save:";
 pub const BACK: &str = "Back";
 pub const NEXT: &str = "Next";
@@ -44,3 +44,6 @@ pub const CANCEL: &str = "Cancel";
 pub const CREATE: &str = "Create agent";
 pub const CREATING: &str = "Creating…";
 pub const NOT_SAVED: &str = "The agent could not be saved. Try again.";
+
+pub const ADVANCED: &str = "Advanced";
+pub const ADVANCED_HINT: &str = "Most agents never need these.";

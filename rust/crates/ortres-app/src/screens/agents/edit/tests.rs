@@ -76,3 +76,25 @@ fn every_step_draws_at_the_narrowest_width(cx: &mut TestAppContext) {
         });
     }
 }
+
+#[gpui_kit::test]
+fn the_technical_fields_of_a_new_agent_are_folded(cx: &mut TestAppContext) {
+    let (page, cx) = open(cx, Request::default());
+    cx.simulate_resize(size(px(1000.), px(1400.)));
+    cx.update(|window, cx| {
+        page.update(cx, |page, cx| {
+            page.show(Step::Model);
+            cx.notify();
+        });
+        window.render_frame(cx);
+    });
+    let drawn = |cx: &mut VisualTestContext| {
+        page.read_with(cx, |page, cx| {
+            page.fields.as_ref().unwrap().read(cx).drew("harness")
+        })
+    };
+    assert!(!drawn(cx));
+    cx.update(|window, cx| window.click("new-agent-advanced-model", cx));
+    cx.update(|window, cx| window.render_frame(cx));
+    assert!(drawn(cx));
+}

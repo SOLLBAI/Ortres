@@ -57,3 +57,23 @@ fn every_section_draws(cx: &mut TestAppContext) {
         });
     }
 }
+
+#[test]
+fn the_settings_say_what_they_do_in_plain_words() {
+    let shown = [
+        s::ROUNDS,
+        s::ROUNDS_HINT,
+        s::WAKE_REPLY,
+        s::WAKE_REPLY_HINT,
+        s::WAKE_QUEUE,
+        s::WAKE_QUEUE_HINT,
+        s::OWN_WORKTREE,
+        s::OWN_WORKTREE_HINT,
+    ];
+    for words in shown {
+        let words = words.to_lowercase();
+        for term in ["round", "wake", "worktree", "deputy", "hand-off", "token"] {
+            assert!(!words.contains(term), "{term} in: {words}");
+        }
+    }
+}
