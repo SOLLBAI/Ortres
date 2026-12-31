@@ -58,3 +58,4 @@ node_modules/
 /docs/handoffs/
 /plan.md
 rust/target/
+rust/crates/ortres-app/target/
