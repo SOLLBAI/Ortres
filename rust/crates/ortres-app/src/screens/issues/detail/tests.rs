@@ -62,13 +62,14 @@ fn fixture_shows_content_in_web_order() {
     assert_eq!(screen.state_label(), "Open");
     assert_eq!(screen.state_aria(), "Issue state, Open");
     assert_eq!(screen.open_on_provider_aria(), "Open #12 on GitHub");
-    assert!(screen.description_text().contains("saved views"));
+    assert!(
+        screen
+            .description_text()
+            .contains("the filters people use most")
+    );
     assert_eq!(screen.activity_title(), "Activity (3)");
-    let comments: Vec<&str> = screen
-        .visible_comments()
-        .iter()
-        .map(|c| c.id.as_str())
-        .collect();
+    let visible = screen.visible_comments();
+    let comments: Vec<&str> = visible.iter().map(|c| c.id.as_str()).collect();
     assert_eq!(comments, vec!["c3", "c2", "c1"]);
     assert_eq!(screen.linked_pull_requests()[0].number, 15);
     assert_eq!(screen.linked_threads_label(), "Linked from 1 thread");
@@ -114,7 +115,7 @@ fn states_cover_loading_empty_failed_no_permission_disconnected_not_found() {
     );
     let mut fixture = load_fixture();
     fixture.connection = "offline".into();
-    assert_eq!(Screen::new(fixture).view_state(), ViewState::Ready);
+    assert_eq!(Screen::new(fixture.clone()).view_state(), ViewState::Ready);
     fixture.issue = None;
     assert_eq!(Screen::new(fixture).view_state(), ViewState::Disconnected);
 }
@@ -212,7 +213,12 @@ fn state_is_toggled_and_failures_are_not_silent() {
     screen.set_state("closed");
     screen.finish_state(true, None);
     assert_eq!(screen.state_label(), "Closed");
-    assert_eq!(screen.state_reason.as_deref(), Some("completed"));
+    assert_eq!(
+        screen
+            .issue()
+            .and_then(|issue| issue.state_reason.as_deref()),
+        Some("completed")
+    );
 }
 
 #[test]
@@ -354,7 +360,7 @@ fn long_comments_only_draw_visible_window() {
     let mut calls = Calls::default();
     screen.fixture.comments_next_cursor = None;
     screen.request_older(&mut calls);
-    assert_eq!(screen.visible_comments.len(), VISIBLE_COMMENTS * 2);
+    assert_eq!(screen.visible_comments, VISIBLE_COMMENTS * 2);
 }
 
 #[test]

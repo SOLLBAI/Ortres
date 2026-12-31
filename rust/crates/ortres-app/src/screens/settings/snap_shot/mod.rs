@@ -3,7 +3,7 @@
 //! Recorded fixture state, one mutation callback (F4 desktop bridge/client settings), F2 theme
 //! tokens, private controls per F3 #4145 until F3 lands.
 
-mod strings;
+pub mod strings;
 
 use std::sync::Arc;
 
@@ -286,7 +286,7 @@ impl SnapShotModel {
                 self.setup_busy = false;
                 self.setup_open = false;
             }
-            _ => return,
+            _ => (),
         }
     }
 }
@@ -462,6 +462,7 @@ impl Render for SnapShotScreen {
         };
         let toggle = |action: Value, value: bool, cx: &mut Context<Self>| {
             div()
+                .id(SharedString::from(format!("snap-toggle-{action}")))
                 .px_2()
                 .py_1()
                 .rounded(theme.sizes.radius_sm)
@@ -563,8 +564,8 @@ impl Render for SnapShotScreen {
                         self.model
                             .setup
                             .shortcut_label
-                            .clone()
-                            .unwrap_or_else(|| copy::PRESS_SHORTCUT.to_owned()),
+                            .as_deref()
+                            .unwrap_or(copy::PRESS_SHORTCUT),
                         div()
                             .flex()
                             .gap_2()

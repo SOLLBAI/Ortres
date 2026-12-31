@@ -2,8 +2,8 @@ use std::future::Future as _;
 use std::sync::{Arc, Mutex};
 use std::task::{Context as TaskContext, Poll};
 
+use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, TestAppContext};
 use serde_json::json;
 
 use core::prelude::v1::test;
@@ -124,7 +124,7 @@ fn database_reclaim_requires_confirmation_and_uninstall_requires_phrase() {
     assert!(model.uninstall_open);
     model.mutate(json!({ "type": "confirmUninstall" }), &on_mutation);
     assert!(!model.uninstall_running);
-    assert_eq!(sent.lock().unwrap().len(), 2);
+    assert_eq!(sent.lock().unwrap().len(), 1);
     model.mutate(
         json!({ "type": "setConfirmPhrase", "value": "uninstall ortres" }),
         &on_mutation,

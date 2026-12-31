@@ -3,8 +3,8 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::task::{Context as C, Poll};
 
+use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, TestAppContext};
 use serde_json::{Value, json};
 
 use core::prelude::v1::test;
@@ -155,7 +155,7 @@ fn copy_exists_in_web_sources() {
         sources.push_str(&std::fs::read_to_string(root.join(file)).unwrap_or_default());
     }
     let squash = |text: &str| text.split_whitespace().collect::<String>();
-    let sources = squash(&sources);
+    let sources = squash(&sources).replace("<Var>", "").replace("</Var>", "");
     for text in [
         copy::ADD_PROJECT,
         copy::WHERE_IS_PROJECT,

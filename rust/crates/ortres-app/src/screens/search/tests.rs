@@ -2,8 +2,8 @@ use std::future::Future as _;
 use std::sync::{Arc, Mutex};
 use std::task::{Context as TaskContext, Poll};
 
+use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, TestAppContext};
 use serde_json::json;
 
 use core::prelude::v1::test;
@@ -283,10 +283,11 @@ fn content_grouping_paths_and_window_follow_the_web_dialog() {
     assert!(large.select_index(100));
     assert_eq!(large.visible_count, 200);
     assert!(large.select_index(150));
-    assert_eq!(large.visible_count, 250);
-    assert!(!large.has_more());
+    assert_eq!(large.visible_count, 200);
+    assert!(large.has_more());
     large.load_more();
-    assert_eq!(large.visible_count, 350);
+    assert_eq!(large.visible_count, 300);
+    assert!(!large.has_more());
     assert!(large.move_selection(1));
     assert_eq!(large.selected_index, 151);
     assert!(large.move_selection(-1));
@@ -361,10 +362,9 @@ fn content_grouping_paths_and_window_follow_the_web_dialog() {
     searched.can_read_files = true;
     searched.has_query = true;
     assert_eq!(searched.empty_message(), copy::NO_RESULTS_FOUND);
-    assert_eq!(
-        ContentSearchState::default().empty_message(),
-        copy::TYPE_TO_SEARCH
-    );
+    searched.has_query = false;
+    assert_eq!(searched.empty_message(), copy::TYPE_TO_SEARCH);
+    searched.has_query = true;
     searched.is_pending = true;
     assert_eq!(searched.empty_message(), copy::TYPE_TO_SEARCH);
 
@@ -555,7 +555,7 @@ fn file_picker_model_follows_query_highlight_and_execution() {
             "useTabActivity.ts"
         ]
     );
-    assert!(model.files_has_matched_query());
+    assert!(model.files.has_matched_query());
     assert_eq!(model.files_highlighted_index(), Some(0));
     assert_eq!(
         model.files_highlighted_path().as_deref(),
@@ -670,12 +670,15 @@ fn file_picker_model_follows_query_highlight_and_execution() {
     }
     large.matched_query = String::new();
     large.visible_count = FILE_PICKER_VISIBLE_WINDOW;
-    assert_eq!(large.items().len(), 250);
+    assert_eq!(large.items().len(), PROJECT_FILE_PICKER_RESULT_LIMIT);
     assert_eq!(large.visible_items().len(), 100);
     assert!(large.has_more());
     large.highlighted_item_value = Some("file:src/file-150.ts".to_owned());
     assert_eq!(large.highlighted_index(&large.items()), Some(150));
-    assert_eq!(large.visible_items().len(), 250);
+    assert_eq!(
+        large.visible_items().len(),
+        PROJECT_FILE_PICKER_RESULT_LIMIT
+    );
     assert!(!large.has_more());
     large.highlighted_item_value = None;
     large.visible_count = FILE_PICKER_VISIBLE_WINDOW;
@@ -792,7 +795,7 @@ fn palette_ui_search_state_and_rows_follow_web_cases() {
         let child = reduce_palette_ui_state(
             root.clone(),
             PaletteUiAction::OpenChildSearch {
-                mode,
+                mode: mode.clone(),
                 context: context.clone(),
             },
         );

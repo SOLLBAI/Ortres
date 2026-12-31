@@ -8,7 +8,7 @@
 //! Every interaction goes through one `AboutAction` callback (the F4 server calls). The licence
 //! manifest loads on each visit and retries on demand, so a failed load never stays stuck.
 
-mod strings;
+pub mod strings;
 
 use std::sync::Arc;
 
@@ -741,7 +741,7 @@ impl AboutScreen {
                     )
                     .child(self.button(
                         "licenses-search-clear",
-                        copy::DONE,
+                        copy::CLEAR_SEARCH,
                         theme,
                         cx,
                         |this, cx| {
@@ -756,7 +756,7 @@ impl AboutScreen {
             LicensesState::Loading => {
                 rows.push(
                     div()
-                        .py_4
+                        .py_4()
                         .text_color(theme.colors.muted_foreground)
                         .child(copy::LOADING_LICENSES)
                         .into_any_element(),
@@ -794,7 +794,7 @@ impl AboutScreen {
                 if filtered.is_empty() {
                     rows.push(
                         div()
-                            .py_6
+                            .py_6()
                             .flex()
                             .justify_center()
                             .text_color(theme.colors.muted_foreground)
@@ -813,7 +813,7 @@ impl AboutScreen {
                                 .justify_between()
                                 .items_center()
                                 .gap_2()
-                                .py_2
+                                .py_2()
                                 .border_b_1()
                                 .border_color(theme.colors.border)
                                 .child(
@@ -857,7 +857,7 @@ impl AboutScreen {
                         if open {
                             rows.push(
                                 div()
-                                    .py_2
+                                    .py_2()
                                     .text_color(theme.colors.foreground)
                                     .child(entry.notice_text)
                                     .into_any_element(),

@@ -190,6 +190,7 @@ fn disabled_reason_managed_denial_wins_and_check_blocked() {
     screen.press_main(&mut calls);
     assert_eq!(calls.log.last(), Some(&Callback::Check));
     screen.fixture.desktop.as_mut().unwrap().status = "downloaded".into();
+    screen.fixture.desktop.as_mut().unwrap().downloaded_version = Some("0.2.11".into());
     screen.press_main(&mut calls);
     assert!(screen.fixture.confirm_open);
     screen.cancel_install();

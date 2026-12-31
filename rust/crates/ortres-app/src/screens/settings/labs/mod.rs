@@ -3,13 +3,13 @@
 //! from `crate::theme::Theme` (F2). Controls are private to this screen until the F3 `crate::ui`
 //! controls land, matching the F8 General screen.
 
-mod strings;
+pub mod strings;
 
 use std::ops::Range;
 use std::sync::Arc;
 
 use gpui_kit::*;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::theme::Theme;
 
@@ -534,7 +534,7 @@ impl Render for LabsScreen {
                         read_only,
                     ),
                 };
-                let control = if key == "guestSharingEnabled" && self.model.guest_links_sign_in() {
+                let control = if *key == "guestSharingEnabled" && self.model.guest_links_sign_in() {
                     let on_navigate = Arc::clone(&self.on_navigate);
                     div()
                         .id("labs-sign-in")
@@ -570,15 +570,15 @@ impl Render for LabsScreen {
                         ),
                     )
                     .child(control);
-                if let Some(denial) = self.model.guest_links_denied() {
-                    if *key == "guestSharingEnabled" {
-                        row = row.child(
-                            div()
-                                .text_size(theme.typography.text_2xs)
-                                .text_color(theme.colors.warning)
-                                .child(denial.to_owned()),
-                        );
-                    }
+                if let Some(denial) = self.model.guest_links_denied()
+                    && *key == "guestSharingEnabled"
+                {
+                    row = row.child(
+                        div()
+                            .text_size(theme.typography.text_2xs)
+                            .text_color(theme.colors.warning)
+                            .child(denial.to_owned()),
+                    );
                 }
                 if *key == "boringSidebarEnabled" && checked {
                     row = row.child(

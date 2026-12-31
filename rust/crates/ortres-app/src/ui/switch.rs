@@ -21,7 +21,7 @@ impl SwitchSize {
     }
 }
 
-type ChangeHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+type ChangeHandler = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 
 /// A controlled switch with checked, unchecked, mixed, disabled and focus states.
 #[derive(IntoElement)]
@@ -87,7 +87,7 @@ impl Switch {
         self
     }
 
-    pub fn on_change(mut self, handler: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+    pub fn on_change(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(Rc::new(handler));
         self
     }
@@ -110,7 +110,7 @@ impl RenderOnce for Switch {
             switch = switch.accessibility_label(label);
         }
         if let Some(handler) = self.on_change {
-            switch = switch.on_change(move |next, window, cx| handler(*next, window, cx));
+            switch = switch.on_change(move |next, window, cx| handler(next, window, cx));
         }
         switch.into_any_element()
     }

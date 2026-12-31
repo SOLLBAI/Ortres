@@ -374,7 +374,7 @@ impl Screen {
     }
 
     pub fn merge_comments(&mut self, older: Vec<Comment>) {
-        self.fixture.comments = merge_comments(&self.fixture.comments, older);
+        self.fixture.comments = merge_comments(&self.fixture.comments, &older);
         self.loading_older = false;
     }
 
@@ -431,7 +431,7 @@ impl Screen {
             return;
         };
         let trimmed = draft.trim().to_owned();
-        if trimmed.is_empty() || Some(&trimmed) == self.issue().map(|i| &i.title).as_ref() {
+        if trimmed.is_empty() || Some(&trimmed) == self.issue().map(|i| &i.title) {
             self.editing_title = None;
             return;
         }
@@ -475,7 +475,7 @@ impl Screen {
         let Some(draft) = self.editing_body.clone() else {
             return;
         };
-        if Some(&draft) == self.issue().map(|i| &i.body).as_ref() {
+        if Some(&draft) == self.issue().map(|i| &i.body) {
             self.editing_body = None;
             return;
         }
@@ -537,10 +537,6 @@ impl Screen {
     }
 
     pub fn label_choices(&self) -> Vec<Label> {
-        let applied: Vec<String> = self
-            .issue()
-            .map(|i| i.labels.iter().map(|l| l.name.to_lowercase()).collect())
-            .unwrap_or_default();
         let needle = self.label_query.trim().to_lowercase();
         self.fixture
             .tracker_labels
@@ -549,11 +545,7 @@ impl Screen {
                 name: label.name.clone(),
                 color: pull_request_label_color(label.color.as_deref()),
             })
-            .filter(|label| {
-                needle.is_empty()
-                    || label.name.to_lowercase().contains(&needle)
-                    || applied.contains(&label.name.to_lowercase())
-            })
+            .filter(|label| needle.is_empty() || label.name.to_lowercase().contains(&needle))
             .collect()
     }
 
@@ -854,6 +846,10 @@ pub fn readable_failure(failure: Option<&str>, hint: &str) -> String {
         .to_owned()
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "the recorded file is part of the program"
+)]
 pub fn load_fixture() -> Fixture {
     serde_json::from_str(include_str!("fixture.json")).expect("valid issue detail fixture")
 }

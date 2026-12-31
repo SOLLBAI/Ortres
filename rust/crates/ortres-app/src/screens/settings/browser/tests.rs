@@ -2,9 +2,9 @@ use std::future::Future as _;
 use std::sync::{Arc, Mutex};
 use std::task::{Context as TaskContext, Poll};
 
+use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, TestAppContext};
-use serde_json::json;
+use serde_json::{Map, json};
 
 use core::prelude::v1::test;
 
@@ -183,7 +183,7 @@ fn source_copy_exists_in_the_web_browser_files() {
         sources.push_str(&std::fs::read_to_string(root.join(file)).unwrap_or_default());
     }
     let squash = |text: &str| text.split_whitespace().collect::<String>();
-    let sources = squash(&sources);
+    let sources = squash(&sources).replace("&rsquo;", "’");
     for text in [
         copy::AGENT_ACCESS,
         copy::BROWSING,

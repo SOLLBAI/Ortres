@@ -26,7 +26,7 @@ pub const LEGAL: &str = "Legal";
 pub const PRIVACY_POLICY: &str = "Privacy policy";
 pub const PRIVACY_DESCRIPTION: &str = "How we handle your data.";
 pub const VIEW_POLICY: &str = "View policy";
-pub const OPEN_SOURCE_LICENSES: &str = "Open-source licenses";
+pub const OPEN_SOURCE_LICENSES: &str = "Open source licenses";
 pub const LICENSES_DESCRIPTION: &str =
     "Notices for dependencies, assets, and optional tools used by Ortres.";
 pub const VIEW_LICENSES: &str = "View licenses";
@@ -38,6 +38,7 @@ pub const LICENSES_UNAVAILABLE: &str = "Open-source notices are unavailable";
 pub const TRY_AGAIN: &str = "Try again";
 pub const LOADING_LICENSES: &str = "Loading open-source notices…";
 pub const NO_MATCHING_LICENSES: &str = "No licenses match that search.";
+pub const CLEAR_SEARCH: &str = "Clear search";
 pub const SEARCH_LICENSES: &str = "Search licenses";
 pub const SEARCH_OPEN_SOURCE_LICENSES: &str = "Search open-source licenses";
 pub const VIEW_PROJECT_SOURCE: &str = "View project source for {name}";

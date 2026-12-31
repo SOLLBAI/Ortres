@@ -5207,6 +5207,7 @@ dependencies = [
  "ortres-client",
  "ortres-paths",
  "ortres-shared",
+ "serde",
  "serde_json",
  "thiserror 2.0.27",
  "tokio",

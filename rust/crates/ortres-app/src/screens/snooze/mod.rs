@@ -31,7 +31,7 @@ pub struct Fixture {
     pub error: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Date,
     Duration,
@@ -174,8 +174,7 @@ impl Screen {
         if self.day_disabled(&date) {
             return;
         }
-        if parse_date(&date).is_some() {
-            let (year, month, _) = parse_date(&date).unwrap();
+        if let Some((year, month, _)) = parse_date(&date) {
             self.calendar_month = (year, month);
         }
         self.date = date;
@@ -554,6 +553,10 @@ pub fn iso_from_ms(ms: i64) -> String {
     )
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "the recorded file is part of the program"
+)]
 pub fn load_fixture() -> Fixture {
     serde_json::from_str(include_str!("fixture.json")).expect("valid snooze fixture")
 }

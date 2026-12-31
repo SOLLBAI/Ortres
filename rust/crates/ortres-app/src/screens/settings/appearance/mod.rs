@@ -3,7 +3,7 @@
 //! preview theme is resolved with F2's `Theme`, never colours of its own. Controls are private
 //! according to the F3 `src/ui` contract (#4145) until F3 lands.
 
-mod strings;
+pub mod strings;
 
 use std::sync::Arc;
 
@@ -354,7 +354,7 @@ impl Render for AppearanceScreen {
         };
         let cycle = |key: &'static str,
                      options: &'static [&'static str],
-                     label: &'static str,
+                     label: SharedString,
                      cx: &mut Context<Self>| {
             let current = match key {
                 "appearanceMode" => self.model.settings.appearance_mode.as_str(),
@@ -366,7 +366,7 @@ impl Render for AppearanceScreen {
             };
             let next = options
                 .iter()
-                .position(|option| *option == current)
+                .position(|option| **option == *current)
                 .map(|index| options[(index + 1) % options.len()])
                 .unwrap_or(options[0]);
             let value = json!(next);
@@ -392,11 +392,11 @@ impl Render for AppearanceScreen {
         let modes = cycle(
             "appearanceMode",
             &["system", "light", "dark"],
-            "Appearance",
+            "Appearance".into(),
             cx,
         );
         let dark = if self.model.settings.appearance_mode == "dark" {
-            cycle("darkStyle", &["gray", "oled"], copy::GRAY, cx)
+            cycle("darkStyle", &["gray", "oled"], copy::GRAY.into(), cx)
         } else {
             div().into_any_element()
         };
@@ -430,7 +430,8 @@ impl Render for AppearanceScreen {
                 copy::BLUE_ORANGE
             } else {
                 copy::DEFAULT
-            },
+            }
+            .into(),
             cx,
         );
         let width = cycle(
@@ -442,13 +443,14 @@ impl Render for AppearanceScreen {
                 copy::FULL
             } else {
                 copy::COMFORTABLE
-            },
+            }
+            .into(),
             cx,
         );
         let theme_id = cycle(
             "themeId",
             &["default", "light", "dark"],
-            self.model.settings.theme_id.as_str(),
+            self.model.settings.theme_id.clone().into(),
             cx,
         );
         let typography = self.model.typography();

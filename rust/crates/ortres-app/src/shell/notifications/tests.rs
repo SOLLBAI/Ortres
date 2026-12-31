@@ -288,6 +288,7 @@ fn retain_and_clear_forget_removed_threads() {
 #[test]
 fn snooze_suppresses_completion_at_completion_time_or_now() {
     let thread = Thread {
+        snoozed_at: Some(1000),
         snoozed_until: Some(2000),
         ..Thread::default()
     };
@@ -496,14 +497,14 @@ fn open_mark_dismiss_clear_and_close_hidden() {
     screen.mark_all_read(&mut calls);
     assert_eq!(screen.unread_count(), 0);
     let mut screen = Screen::new(load_fixture());
-    screen.fixture.existing.push(NotificationItem {
+    screen.items.push(NotificationItem {
         id: "n-2".into(),
         environment_id: "env-1".into(),
         thread_id: Some("thread-7".into()),
         created_at: 1,
         ..NotificationItem::default()
     });
-    screen.fixture.existing.push(NotificationItem {
+    screen.items.push(NotificationItem {
         id: "n-3".into(),
         environment_id: "env-1".into(),
         thread_id: Some("thread-2".into()),
@@ -575,7 +576,7 @@ fn states_and_retry_settings_callbacks() {
 #[test]
 fn grouping_search_and_visible_window() {
     let mut screen = Screen::new(load_fixture());
-    screen.fixture.existing.insert(
+    screen.items.insert(
         0,
         NotificationItem {
             id: "old".into(),

@@ -85,7 +85,10 @@ fn offset_local_date_and_time_round_trip() {
         time: "09:00".into(),
     };
     let wake = resolve_custom_snooze(&input, now, 330).unwrap();
-    assert_eq!(local_snooze_date(parse_iso(wake), 330), "2026-09-15");
+    assert_eq!(
+        local_snooze_date(parse_iso(wake.clone()), 330),
+        "2026-09-15"
+    );
     assert_eq!(local_snooze_time(parse_iso(wake), 330), "09:00");
 }
 
@@ -124,10 +127,10 @@ fn modes_edit_and_error_copy_match_dialog() {
     screen.submit_now(&mut calls);
     assert_eq!(screen.error, None);
     assert!(matches!(calls.log.last(), Some(Callback::Submit { .. })));
-    assert_eq!(screen.fixture.saving, true);
+    assert!(screen.fixture.saving);
     assert!(!screen.can_submit());
     screen.finish_submit(true, None);
-    assert_eq!(screen.fixture.saving, false);
+    assert!(!screen.fixture.saving);
     assert!(screen.error_text().is_none());
     screen.finish_submit(false, None);
     assert_eq!(screen.error_text(), Some("Could not snooze this thread"));
@@ -219,6 +222,8 @@ fn keyboard_focus_cycle_activates_controls() {
     screen.focus_next(1);
     assert_eq!(screen.focus, Focus::Time);
     screen.focus_next(-1);
+    screen.focus_next(-1);
+    assert_eq!(screen.focus, Focus::ModeDuration);
     screen.focus_next(-1);
     assert_eq!(screen.focus, Focus::ModeDate);
     screen.key_enter(&mut calls);

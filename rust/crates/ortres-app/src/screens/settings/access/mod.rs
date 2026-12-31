@@ -4,7 +4,7 @@
 //! one central mutation callback (F4 `authEnvironment` commands), and colours/sizes come from
 //! F2 `Theme`. Controls are private according to F3 #4145 until F3 lands.
 
-mod strings;
+pub mod strings;
 
 use std::sync::Arc;
 
@@ -248,16 +248,16 @@ impl AccessModel {
                 }
             }
             Some("approveConnectDevice") => {
-                if let Some(id) = action.get("id").and_then(Value::as_str) {
-                    if let Some(index) = self.connect_requests.iter().position(|r| r.id == id) {
-                        let request = self.connect_requests.remove(index);
-                        self.connect_devices.push(ConnectDevice {
-                            id: request.id,
-                            verification_code: request.verification_code,
-                            client: request.client,
-                            approved_at: "2026-01-01T11:00:00Z".to_owned(),
-                        });
-                    }
+                if let Some(id) = action.get("id").and_then(Value::as_str)
+                    && let Some(index) = self.connect_requests.iter().position(|r| r.id == id)
+                {
+                    let request = self.connect_requests.remove(index);
+                    self.connect_devices.push(ConnectDevice {
+                        id: request.id,
+                        verification_code: request.verification_code,
+                        client: request.client,
+                        approved_at: "2026-01-01T11:00:00Z".to_owned(),
+                    });
                 }
             }
             Some("denyConnectDevice") | Some("revokeConnectDevice") => {

@@ -3,7 +3,7 @@
 //! fixture state, one mutation callback (F4 serverEnvironment/orchestration commands), F2 theme
 //! tokens and private controls per F3 #4145 until F3 lands. Long lists draw only `visible_rows`.
 
-mod strings;
+pub mod strings;
 
 use std::sync::Arc;
 
@@ -305,14 +305,14 @@ impl ScheduledTasksModel {
                 on_mutation(&payload);
             }
             Some("togglePause") => {
-                if let Some(id) = action.get("id").and_then(Value::as_str) {
-                    if let Some(task) = self.tasks.iter_mut().find(|task| task.id == id) {
-                        task.enabled = !task.enabled;
-                        let enabled = task.enabled;
-                        on_mutation(
-                            &json!({ "type": "scheduledTaskSetEnabled", "id": id, "enabled": enabled }),
-                        );
-                    }
+                if let Some(id) = action.get("id").and_then(Value::as_str)
+                    && let Some(task) = self.tasks.iter_mut().find(|task| task.id == id)
+                {
+                    task.enabled = !task.enabled;
+                    let enabled = task.enabled;
+                    on_mutation(
+                        &json!({ "type": "scheduledTaskSetEnabled", "id": id, "enabled": enabled }),
+                    );
                 }
             }
             Some("runNow") => {
@@ -339,7 +339,7 @@ impl ScheduledTasksModel {
                     };
                 }
             }
-            _ => return,
+            _ => (),
         }
     }
 
@@ -364,19 +364,10 @@ impl ScheduledTasksModel {
                     every_ms: minutes * 60_000,
                 }),
             "webhook" => Some(Schedule::Webhook),
-            _ => {
-                if self.draft_interval_minutes.is_empty() && self.draft_run_at.is_empty() {
-                    Some(Schedule::Fixed {
-                        time_of_day: "09:00".to_owned(),
-                        weekdays: self.draft_weekdays.clone(),
-                    })
-                } else {
-                    Some(Schedule::Fixed {
-                        time_of_day: "09:00".to_owned(),
-                        weekdays: self.draft_weekdays.clone(),
-                    })
-                }
-            }
+            _ => Some(Schedule::Fixed {
+                time_of_day: "09:00".to_owned(),
+                weekdays: self.draft_weekdays.clone(),
+            }),
         }
     }
 }
@@ -661,9 +652,9 @@ impl Render for ScheduledTasksScreen {
                                 .flex_col()
                                 .gap_2()
                                 .child(if self.model.draft_title.is_empty() {
-                                    copy::NEW_TASK
+                                    copy::NEW_TASK.to_owned()
                                 } else {
-                                    self.model.draft_title.as_str()
+                                    self.model.draft_title.clone()
                                 })
                                 .child(self.model.draft_prompt.clone())
                                 .child(

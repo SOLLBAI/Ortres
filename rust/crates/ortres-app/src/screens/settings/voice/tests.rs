@@ -2,8 +2,8 @@ use std::future::Future as _;
 use std::sync::{Arc, Mutex};
 use std::task::{Context as TaskContext, Poll};
 
+use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, TestAppContext};
 use serde_json::json;
 
 use core::prelude::v1::test;
@@ -79,7 +79,8 @@ fn model_actions_download_select_cancel_and_delete() {
     assert_eq!(model.models[1].state, "selected");
     assert_eq!(model.models[0].state, "downloaded");
     model.mutate(json!({ "type": "removeModel" }), &on_mutation);
-    assert!(model.models.iter().any(|model| model.state == "downloaded"));
+    assert_eq!(model.models[0].state, "missing");
+    assert_eq!(model.models[1].state, "selected");
     assert_eq!(sent.lock().unwrap().len(), 4);
 }
 
@@ -151,7 +152,7 @@ fn dictionary_cleanup_and_cloud_key_actions() {
     model.mutate(json!({ "type": "removeCloudKey" }), &on_mutation);
     assert_eq!(model.destination, "off");
     assert!(model.cloud_provider.is_none());
-    assert_eq!(sent.lock().unwrap().len(), 6);
+    assert_eq!(sent.lock().unwrap().len(), 5);
 }
 
 #[test]

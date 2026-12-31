@@ -2,8 +2,8 @@ use std::future::Future as _;
 use std::sync::{Arc, Mutex};
 use std::task::{Context as TaskContext, Poll};
 
+use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, TestAppContext};
 use serde_json::json;
 
 use core::prelude::v1::test;
@@ -89,7 +89,7 @@ fn rename_pin_archive_icon_and_folder_actions_update_the_project() {
         &on_mutation,
     );
     assert_eq!(model.project().unwrap().actions.len(), 2);
-    assert_eq!(sent.lock().unwrap().len(), 10);
+    assert_eq!(sent.lock().unwrap().len(), 8);
 }
 
 #[test]

@@ -17,7 +17,7 @@ use strings as s;
 // Temporary private stand-ins until F2 (`crate::theme`) and F3 (`crate::ui`) merge. Replace
 // these modules with those crate-level items; no other change is needed.
 pub(crate) mod theme {
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct Theme {
         pub foreground: u32,
         pub muted_foreground: u32,
@@ -655,10 +655,10 @@ pub fn filter_marketplace_items(
             {
                 return false;
             }
-            if let Some(tag) = &options.tag {
-                if !item.tags.contains(tag) {
-                    return false;
-                }
+            if let Some(tag) = &options.tag
+                && !item.tags.contains(tag)
+            {
+                return false;
             }
             if query.is_empty() {
                 return true;
@@ -682,7 +682,7 @@ pub fn filter_marketplace_items(
         Sort::Recommended => filtered,
         Sort::Name => {
             let mut rows = filtered;
-            rows.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+            rows.sort_by_key(|a| a.name.to_lowercase());
             rows
         }
         Sort::Publisher => {
@@ -698,24 +698,20 @@ pub fn filter_marketplace_items(
         Sort::Recent => {
             let mut rows = filtered;
             rows.sort_by(|a, b| {
-                let at = a.updated_at.as_deref().map(parse_ts).unwrap_or(-1);
-                let bt = b.updated_at.as_deref().map(parse_ts).unwrap_or(-1);
-                bt.cmp(&at)
+                // UTC timestamps sort as text, and one without a date sorts last.
+                b.updated_at
+                    .cmp(&a.updated_at)
                     .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
             });
             rows
         }
     }
 }
-fn parse_ts(value: &str) -> i64 {
-    // ISO-8601 UTC timestamps sort lexicographically; numeric mapping keeps None (null) below all.
-    value.bytes().fold(0i64, |acc, b| acc * 128 + b as i64)
-}
-pub fn search_suggestions(
-    items: &[MarketplaceItem],
+pub fn search_suggestions<'a>(
+    items: &'a [MarketplaceItem],
     query: &str,
     limit: usize,
-) -> Vec<&MarketplaceItem> {
+) -> Vec<&'a MarketplaceItem> {
     let normalized = query.trim().to_lowercase();
     if normalized.chars().count() < 2 {
         return Vec::new();
@@ -838,10 +834,10 @@ pub fn resolve_marketplace_environment_id(
 ) -> Option<String> {
     let connected = |id: &str| machines.iter().any(|machine| machine == id);
     for candidate in [chosen, project_env, primary] {
-        if let Some(id) = candidate {
-            if connected(id) {
-                return Some(id.to_owned());
-            }
+        if let Some(id) = candidate
+            && connected(id)
+        {
+            return Some(id.to_owned());
         }
     }
     machines.first().cloned()
@@ -1290,11 +1286,11 @@ pub fn apply_ui(
         }
         UiAction::CloseItem => state.selected_id = None,
         UiAction::OpenInstall(id) => {
-            if state.can_operate() {
-                if let Some(item) = state.items.iter().find(|item| item.id == id).cloned() {
-                    state.install_dialog = Some(create_install_dialog(&item));
-                    state.install_target_id = Some(id);
-                }
+            if state.can_operate()
+                && let Some(item) = state.items.iter().find(|item| item.id == id).cloned()
+            {
+                state.install_dialog = Some(create_install_dialog(&item));
+                state.install_target_id = Some(id);
             }
         }
         UiAction::CloseInstall => {
@@ -1784,11 +1780,11 @@ fn detail_model(state: &ScreenState, item: &MarketplaceItem, can: bool) -> Detai
             title: s::AGENT_TEMPLATE_DETAILS,
             lines: vec![
                 s::role_value(&info.role),
-                s::recommended_tools(if info.recommended_tools.is_empty() {
-                    s::NONE
+                if info.recommended_tools.is_empty() {
+                    s::recommended_tools(s::NONE)
                 } else {
-                    &info.recommended_tools.join(", ")
-                }),
+                    s::recommended_tools(&info.recommended_tools.join(", "))
+                },
                 s::recommended_model(
                     info.recommended_model
                         .as_deref()
@@ -1904,7 +1900,7 @@ fn detail_model(state: &ScreenState, item: &MarketplaceItem, can: bool) -> Detai
             disabled: !can || busy,
             busy,
         }),
-        toggle_enabled: installed
+        toggle_enabled: installation
             .filter(|_| marketplace_scope_applies(item))
             .map(|inst| Button {
                 label: if inst.enabled { s::DISABLE } else { s::ENABLE }.into(),
@@ -2100,7 +2096,7 @@ pub fn view(
     });
     let empty = (state.failed_message().is_none()
         && !state.loading_visible()
-        && state.denied_visible() == false
+        && !state.denied_visible()
         && state.disconnected_message().is_none()
         && total_cards == 0)
         .then_some((s::NO_RESOURCES, s::NO_RESOURCES_DESC));

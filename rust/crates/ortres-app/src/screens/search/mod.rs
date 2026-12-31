@@ -6,7 +6,7 @@
 //! logic files. Colours, sizes and fonts come from `crate::theme::Theme` (F2); controls are private
 //! until F3 lands; every server call and navigation goes through one `SearchAction` callback (F4).
 
-mod strings;
+pub mod strings;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -389,7 +389,7 @@ pub fn normalize_file_query(raw: &str) -> String {
         return String::new();
     }
     trimmed
-        .trim_start_matches(|character| matches!(character, '@' | '.' | '/'))
+        .trim_start_matches(['@', '.', '/'])
         .to_lowercase()
         .chars()
         .filter(|character| !character.is_whitespace())
@@ -530,11 +530,11 @@ pub fn normalize_match_ranges(line: &str, ranges: &[MatchRange]) -> Vec<MatchRan
     normalized.sort_by_key(|range| range.start);
     let mut merged: Vec<MatchRange> = Vec::new();
     for range in normalized {
-        if let Some(previous) = merged.last_mut() {
-            if range.start <= previous.end {
-                previous.end = previous.end.max(range.end);
-                continue;
-            }
+        if let Some(previous) = merged.last_mut()
+            && range.start <= previous.end
+        {
+            previous.end = previous.end.max(range.end);
+            continue;
         }
         merged.push(range);
     }
@@ -902,12 +902,11 @@ impl FilePickerState {
         if items.is_empty() {
             return None;
         }
-        if let Some(value) = self.highlighted_item_value.as_deref() {
-            if let Some(path) = value.strip_prefix("file:") {
-                if let Some(index) = items.iter().position(|item| item.path == path) {
-                    return Some(index);
-                }
-            }
+        if let Some(value) = self.highlighted_item_value.as_deref()
+            && let Some(path) = value.strip_prefix("file:")
+            && let Some(index) = items.iter().position(|item| item.path == path)
+        {
+            return Some(index);
         }
         Some(0)
     }
@@ -1286,10 +1285,10 @@ impl SearchModel {
     pub fn files_highlight(&mut self, path: &str) {
         self.files.highlighted_item_value = Some(format!("file:{path}"));
         let items = self.files.items();
-        if let Some(index) = self.files.highlighted_index(&items) {
-            if index >= self.files.visible_count {
-                self.files.visible_count = index.saturating_add(FILE_PICKER_VISIBLE_WINDOW);
-            }
+        if let Some(index) = self.files.highlighted_index(&items)
+            && index >= self.files.visible_count
+        {
+            self.files.visible_count = index.saturating_add(FILE_PICKER_VISIBLE_WINDOW);
         }
     }
 
@@ -1325,6 +1324,7 @@ impl SearchModel {
 
     fn handle_files_key(&mut self, key: SearchKey, on_action: &OnAction) -> bool {
         match key {
+            SearchKey::ArrowDown | SearchKey::ArrowUp if self.target.is_none() => false,
             SearchKey::ArrowDown => self.files.selection_to(1),
             SearchKey::ArrowUp => self.files.selection_to(-1),
             SearchKey::Enter => self.files_execute_selected(on_action),

@@ -1,4 +1,4 @@
-//! Settings â†’ Integrations, following `IntegrationsSettings.tsx`, `IssueTrackerSettings.tsx`
+//! Settings → Integrations, following `IntegrationsSettings.tsx`, `IssueTrackerSettings.tsx`
 //! and the issue tracker helpers in `packages/client-runtime/src/state/issueTrackers.ts`.
 //!
 //! The screen reads recorded data from `fixture.json`, routes every mutation through
@@ -6,14 +6,13 @@
 //! draws its controls with `crate::ui` (F3). Long tracker lists draw only the rows near the
 //! viewport.
 
-mod strings;
+pub mod strings;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
 use gpui_kit::component::IconName;
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::Value;
 
@@ -89,7 +88,7 @@ pub enum IntegrationCommand {
         project_id: String,
         tracker: String,
         account_id: Option<String>,
-        binding: Option<IssueTrackerBinding>,
+        binding: Option<IssueTrackerProjectBinding>,
     },
 }
 
@@ -289,28 +288,26 @@ impl BrowserSettings {
         if let Some(value) = value
             .get("browserDefaultAppearance")
             .and_then(Value::as_str)
+            && ["system", "light", "dark"].contains(&value)
         {
-            if ["system", "light", "dark"].contains(&value) {
-                settings.appearance = value.to_owned();
-            }
+            settings.appearance = value.to_owned();
         }
         if let Some(value) = value
             .get("browserRecordingFrameRate")
             .and_then(Value::as_u64)
+            && BROWSER_RECORDING_FRAME_RATES.contains(&(value as u32))
         {
-            if BROWSER_RECORDING_FRAME_RATES.contains(&(value as u32)) {
-                settings.recording_frame_rate = value as u32;
-            }
+            settings.recording_frame_rate = value as u32;
         }
-        if let Some(value) = value.get("browserLinkTarget").and_then(Value::as_str) {
-            if ["system", "app"].contains(&value) {
-                settings.link_target = value.to_owned();
-            }
+        if let Some(value) = value.get("browserLinkTarget").and_then(Value::as_str)
+            && ["system", "app"].contains(&value)
+        {
+            settings.link_target = value.to_owned();
         }
-        if let Some(value) = value.get("browserSearchEngine").and_then(Value::as_str) {
-            if BROWSER_SEARCH_ENGINES.contains(&value) {
-                settings.search_engine = value.to_owned();
-            }
+        if let Some(value) = value.get("browserSearchEngine").and_then(Value::as_str)
+            && BROWSER_SEARCH_ENGINES.contains(&value)
+        {
+            settings.search_engine = value.to_owned();
         }
         if let Some(value) = value.get("browserCustomSearchUrl").and_then(Value::as_str) {
             settings.custom_search_url = value.to_owned();
@@ -318,10 +315,9 @@ impl BrowserSettings {
         if let Some(value) = value
             .get("browserSleepAfterMinutes")
             .and_then(Value::as_u64)
+            && BROWSER_SLEEP_OPTIONS.contains(&(value as u32))
         {
-            if BROWSER_SLEEP_OPTIONS.contains(&(value as u32)) {
-                settings.sleep_after_minutes = value as u32;
-            }
+            settings.sleep_after_minutes = value as u32;
         }
         if let Some(viewport) = value.get("browserDefaultViewport") {
             settings.viewport = viewport_from_json(viewport);
@@ -620,7 +616,7 @@ impl IssueTrackerConnection {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub struct IssueTrackerState {
     pub can_edit: bool,
     pub can_add_accounts: bool,
@@ -1512,15 +1508,18 @@ impl Render for IntegrationsScreen {
                             .size(SwitchSize::Default)
                             .checked(self.model.browser.enable_agent_browser_access)
                             .aria_label(copy::AGENT_BROWSER_ACCESS)
-                            .on_change(cx.listener(move |this: &mut Self, checked, _, cx| {
-                                let _ = this.model.update_browser(
-                                    "enableAgentBrowserAccess",
-                                    Value::Bool(checked),
-                                    &this.on_command.clone(),
-                                    &this.on_refresh.clone(),
-                                );
-                                cx.notify();
-                            })),
+                            .on_change(cx.listener(
+                                move |this: &mut Self, checked: &bool, _, cx| {
+                                    let checked = *checked;
+                                    let _ = this.model.update_browser(
+                                        "enableAgentBrowserAccess",
+                                        Value::Bool(checked),
+                                        &this.on_command.clone(),
+                                        &this.on_refresh.clone(),
+                                    );
+                                    cx.notify();
+                                },
+                            )),
                     ),
             );
             page = page.child(agent_section);
@@ -1612,7 +1611,8 @@ impl Render for IntegrationsScreen {
                         .checked(browser.auto_show_floating_preview)
                         .disabled(!self.model.desktop)
                         .aria_label(copy::AUTO_SHOW_PREVIEW)
-                        .on_change(cx.listener(|this: &mut Self, checked, _, cx| {
+                        .on_change(cx.listener(|this: &mut Self, checked: &bool, _, cx| {
+                            let checked = *checked;
                             let _ = this.model.update_browser(
                                 "browserAutoShowFloatingPreview",
                                 Value::Bool(checked),
@@ -1638,7 +1638,8 @@ impl Render for IntegrationsScreen {
                     Switch::new("pull-request-links-switch")
                         .checked(browser.pull_request_links_open_in_app)
                         .aria_label(copy::OPEN_PR_LINKS)
-                        .on_change(cx.listener(|this: &mut Self, checked, _, cx| {
+                        .on_change(cx.listener(|this: &mut Self, checked: &bool, _, cx| {
+                            let checked = *checked;
                             let _ = this.model.update_browser(
                                 "pullRequestLinksOpenInApp",
                                 Value::Bool(checked),
@@ -1666,7 +1667,8 @@ impl Render for IntegrationsScreen {
                             .checked(browser.recording_show_key_presses)
                             .size(SwitchSize::Sm)
                             .aria_label(copy::SHOW_KEY_PRESSES)
-                            .on_change(cx.listener(|this: &mut Self, checked, _, cx| {
+                            .on_change(cx.listener(|this: &mut Self, checked: &bool, _, cx| {
+                                let checked = *checked;
                                 let _ = this.model.update_browser(
                                     "browserRecordingShowKeyPresses",
                                     Value::Bool(checked),
@@ -1685,15 +1687,18 @@ impl Render for IntegrationsScreen {
                                 .checked(browser.recording_show_mouse_presses)
                                 .size(SwitchSize::Sm)
                                 .aria_label(copy::SHOW_MOUSE_PRESSES)
-                                .on_change(cx.listener(|this: &mut Self, checked, _, cx| {
-                                    let _ = this.model.update_browser(
-                                        "browserRecordingShowMousePresses",
-                                        Value::Bool(checked),
-                                        &this.on_command.clone(),
-                                        &this.on_refresh.clone(),
-                                    );
-                                    cx.notify();
-                                })),
+                                .on_change(cx.listener(
+                                    |this: &mut Self, checked: &bool, _, cx| {
+                                        let checked = *checked;
+                                        let _ = this.model.update_browser(
+                                            "browserRecordingShowMousePresses",
+                                            Value::Bool(checked),
+                                            &this.on_command.clone(),
+                                            &this.on_refresh.clone(),
+                                        );
+                                        cx.notify();
+                                    },
+                                )),
                         ),
                 );
             page = page.child(recordings);
@@ -1705,7 +1710,8 @@ impl Render for IntegrationsScreen {
                         .checked(self.model.device.enable_device_support)
                         .disabled(!self.model.device.can_configure)
                         .aria_label(copy::DEVICE_HUB)
-                        .on_change(cx.listener(|this: &mut Self, checked, _, cx| {
+                        .on_change(cx.listener(|this: &mut Self, checked: &bool, _, cx| {
+                            let checked = *checked;
                             let _ = this.model.update_device(
                                 "enableDeviceSupport",
                                 checked,
@@ -1725,7 +1731,8 @@ impl Render for IntegrationsScreen {
                                 || !self.model.device.enable_device_support,
                         )
                         .aria_label(copy::AGENT_DEVICE_ACCESS)
-                        .on_change(cx.listener(|this: &mut Self, checked, _, cx| {
+                        .on_change(cx.listener(|this: &mut Self, checked: &bool, _, cx| {
+                            let checked = *checked;
                             let _ = this.model.update_device(
                                 "enableAgentDeviceAccess",
                                 checked,
@@ -1917,7 +1924,7 @@ impl Render for IntegrationsScreen {
     }
 }
 
-/// Opens a window showing the recorded Settings â†’ Integrations screen.
+/// Opens a window showing the recorded Settings → Integrations screen.
 pub fn open_screen(
     cx: &mut App,
     theme: Theme,

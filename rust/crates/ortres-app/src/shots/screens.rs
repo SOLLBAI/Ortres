@@ -1,0 +1,229 @@
+//! Pictures of the screens that draw themselves, each on the data recorded in its folder.
+
+use std::sync::Arc;
+
+use gpui_kit::*;
+use ortres_app::screens;
+use ortres_app::theme::Theme;
+
+macro_rules! recorded {
+    ($name:ident, $($path:ident)::+, $screen:ident, $model:ident $(, $more:expr)+) => {
+        pub fn $name(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+            let theme = theme.clone();
+            cx.new(|_| {
+                screens::$($path)::+::$screen::new(
+                    theme,
+                    screens::$($path)::+::$model::recorded(),
+                    $($more),+
+                )
+            })
+            .into()
+        }
+    };
+}
+
+recorded!(
+    settings_about,
+    settings::about,
+    AboutScreen,
+    AboutModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_access,
+    settings::access,
+    AccessScreen,
+    AccessModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_agent_profiles,
+    settings::agent_profiles,
+    AgentProfilesScreen,
+    AgentProfilesModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_appearance,
+    settings::appearance,
+    AppearanceScreen,
+    AppearanceModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_browser,
+    settings::browser,
+    BrowserScreen,
+    BrowserModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_devices,
+    settings::devices,
+    DevicesScreen,
+    DevicesModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_diagnostics,
+    settings::diagnostics,
+    DiagnosticsScreen,
+    DiagnosticsModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_diffs,
+    settings::diffs,
+    DiffsScreen,
+    DiffsModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_general,
+    settings::general,
+    GeneralScreen,
+    GeneralModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_keybindings,
+    settings::keybindings,
+    KeybindingsScreen,
+    KeybindingsModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_projects,
+    settings::projects,
+    ProjectsScreen,
+    ProjectsModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_scheduled_tasks,
+    settings::scheduled_tasks,
+    ScheduledTasksScreen,
+    ScheduledTasksModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_secrets,
+    settings::secrets,
+    SecretsScreen,
+    SecretsModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_snap_shot,
+    settings::snap_shot,
+    SnapShotScreen,
+    SnapShotModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_storage,
+    settings::storage,
+    StorageScreen,
+    StorageModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_voice,
+    settings::voice,
+    VoiceScreen,
+    VoiceModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_archived,
+    settings::archived,
+    ArchivedScreen,
+    ArchivedModel,
+    Arc::new(|_, _| screens::settings::archived::ActionOutcome::Success),
+    Arc::new(|| {})
+);
+recorded!(
+    settings_inference,
+    settings::inference,
+    InferenceScreen,
+    InferenceModel,
+    Arc::new(|_| {}),
+    Arc::new(|_, _| {})
+);
+recorded!(
+    settings_integrations,
+    settings::integrations,
+    IntegrationsScreen,
+    IntegrationsModel,
+    Arc::new(|_| screens::settings::integrations::ActionOutcome::Success),
+    Arc::new(|| {})
+);
+recorded!(
+    usage,
+    usage,
+    UsageScreen,
+    UsageModel,
+    Arc::new(|_| screens::usage::ActionOutcome::Success),
+    Arc::new(|| {})
+);
+recorded!(
+    add_project,
+    add_project,
+    AddProjectScreen,
+    AddProjectModel,
+    Arc::new(|_| screens::add_project::ActionOutcome::Success)
+);
+recorded!(
+    welcome,
+    welcome,
+    WelcomeScreen,
+    WelcomeModel,
+    Arc::new(|_| screens::welcome::ActionOutcome::Success)
+);
+
+pub fn settings_labs(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    use screens::settings::labs::{LabsModel, LabsScreen, Page};
+    let theme = theme.clone();
+    cx.new(|_| {
+        LabsScreen::new(
+            theme,
+            Page::Labs,
+            LabsModel::recorded(),
+            Arc::new(|_| {}),
+            Arc::new(|_| {}),
+        )
+    })
+    .into()
+}
+
+pub fn settings_source_control(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::settings::source_control::{
+        ActionOutcome, SourceControlModel, SourceControlScreen,
+    };
+    let theme = theme.clone();
+    cx.new(|cx| {
+        SourceControlScreen::new(
+            theme,
+            SourceControlModel::recorded(),
+            Arc::new(|_| ActionOutcome::Success),
+            Arc::new(|| {}),
+            window,
+            cx,
+        )
+    })
+    .into()
+}
+
+pub fn search(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    use screens::search::{SearchModel, SearchScreen};
+    let theme = theme.clone();
+    cx.new(|cx| {
+        SearchScreen::new(
+            theme,
+            SearchModel::recorded(),
+            Arc::new(|_| {}),
+            cx.focus_handle(),
+        )
+    })
+    .into()
+}

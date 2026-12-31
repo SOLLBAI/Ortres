@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context as TaskContext, Poll};
 
+use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, TestAppContext};
 use serde_json::json;
 
 use core::prelude::v1::test;
@@ -82,7 +82,10 @@ fn scope_limits_projects_and_logical_groups_follow_the_web_rules() {
     let checkout_model = ArchivedModel::from_fixture(&checkout_value);
     let groups = checkout_model.groups();
     assert_eq!(groups.len(), 1);
-    assert_eq!(groups[0].key, "group-shop");
+    assert_eq!(
+        groups[0].key, "env-local:project-shop",
+        "one environment needs no logical group"
+    );
     assert_eq!(
         groups[0]
             .threads

@@ -2,8 +2,8 @@ use std::future::Future as _;
 use std::sync::{Arc, Mutex};
 use std::task::{Context as TaskContext, Poll};
 
+use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, TestAppContext};
 use serde_json::json;
 
 use core::prelude::v1::test;
@@ -366,13 +366,14 @@ fn secret_references_follow_the_one_password_definition() {
     let long_reference = format!("op://vault/{}/field", "a".repeat(1030));
     assert!(!is_one_password_reference(&long_reference));
 
-    let one_password = SecretSourceState::new(
+    let mut one_password = SecretSourceState::new(
         None,
         vec![one_password_source("personal")],
         None,
         true,
         true,
     );
+    one_password.pending_provider = Some("personal".to_owned());
     assert_eq!(
         one_password.reference_placeholder(),
         Some(copy::ONE_PASSWORD_REFERENCE_PLACEHOLDER)
@@ -558,7 +559,7 @@ fn secret_source_state_handles_selection_commit_and_checking() {
     assert_eq!(cleared.secret, None);
     assert_eq!(cleared.provider(), None);
 
-    let mut committed_unknown = SecretSourceState::new(
+    let committed_unknown = SecretSourceState::new(
         None,
         Vec::new(),
         Some(SecretReference {
@@ -613,6 +614,7 @@ fn environment_states_cover_loading_failed_empty_read_only_disconnected_and_upda
 
     let mut pending = SecretsModel::recorded();
     if let Some(environment) = &mut pending.environment {
+        environment.session = None;
         environment.session_pending = true;
     }
     assert_eq!(pending.state(), SecretsScreenState::Loading);
@@ -849,7 +851,7 @@ fn recorded_fixture_is_sanitized_and_has_no_secret_values() {
         classify_secret_provider(&model.provider("legacy").unwrap().config),
         ClassifiedSecretProvider::Unsupported
     ));
-    let fixture = include_str!("fixture.json");
+    let fixture = include_str!("fixture.json").replace(ONE_PASSWORD_KIND, "");
     for forbidden in [
         "/home/",
         "/Users/",

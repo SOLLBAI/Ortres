@@ -87,6 +87,8 @@ pub struct ProjectError {
     #[serde(default)]
     pub repository: Option<String>,
     pub reason: String,
+    #[serde(default)]
+    pub message: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -132,7 +134,8 @@ pub struct SavedView {
     pub filters: Filters,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct Fixture {
     pub connection: String,
     #[serde(default)]
@@ -292,7 +295,7 @@ impl Screen {
     }
 
     pub fn apply_page(&mut self, mut page: Vec<Entry>, next: Option<String>) {
-        let mut known: Vec<Entry> = self.fixture.entries.drain(..).collect();
+        let mut known: Vec<Entry> = std::mem::take(&mut self.fixture.entries);
         for entry in page.drain(..) {
             let key = entry_key(&entry);
             if let Some(pos) = known.iter().position(|e| entry_key(e) == key) {
@@ -381,7 +384,7 @@ impl Screen {
             return ListState::RepositoryAccessRequired { repository: access };
         }
         if let Some(error) = scoped_error(&self.fixture.errors, &self.filters) {
-            return ListState::ScopedError(error.message);
+            return ListState::ScopedError(error.message.clone());
         }
         ListState::Ready
     }
@@ -552,7 +555,7 @@ impl Screen {
         }
     }
 
-    fn viewers_scope<'a>(&self, viewers: &'a Viewers) -> String {
+    fn viewers_scope(&self, viewers: &Viewers) -> String {
         if viewers.logins.is_empty() {
             return String::new();
         }
@@ -596,10 +599,10 @@ pub fn matches_query(entry: &Entry, query: &str) -> bool {
         return true;
     }
     let bare = query.strip_prefix('#').unwrap_or(&query);
-    if let Ok(number) = bare.parse::<u64>() {
-        if entry.number == number {
-            return true;
-        }
+    if let Ok(number) = bare.parse::<u64>()
+        && entry.number == number
+    {
+        return true;
     }
     if let Some(label) = query.strip_prefix("label:") {
         return entry
@@ -648,14 +651,13 @@ pub fn matches_filters(entry: &Entry, filters: &Filters) -> bool {
     if !filters.project.is_empty() && entry.repository != filters.project {
         return false;
     }
-    if let Some(author) = &filters.author {
-        if !entry
+    if let Some(author) = &filters.author
+        && !entry
             .author
             .as_ref()
             .is_some_and(|a| a.login.eq_ignore_ascii_case(author))
-        {
-            return false;
-        }
+    {
+        return false;
     }
     filters.labels.iter().all(|label| {
         entry
@@ -690,20 +692,18 @@ pub fn collect_author_facets(entries: &[Entry], state: &str) -> Vec<AuthorFacet>
         if key.is_empty() {
             continue;
         }
-        let facet = match facets
-            .iter_mut()
-            .find(|f| f.actor.login.to_lowercase() == key)
-        {
-            Some(facet) => facet,
-            None => {
+        let index = facets
+            .iter()
+            .position(|facet| facet.actor.login.to_lowercase() == key)
+            .unwrap_or_else(|| {
                 facets.push(AuthorFacet {
                     actor: author.clone(),
                     count: 0,
                     merged_count: 0,
                 });
-                facets.last_mut().unwrap()
-            }
-        };
+                facets.len() - 1
+            });
+        let facet = &mut facets[index];
         if in_state {
             facet.count += 1;
         }
@@ -809,7 +809,7 @@ pub fn repository_access_required(errors: &[ProjectError], filters: &Filters) ->
         })
 }
 
-pub fn scoped_error(errors: &[ProjectError], filters: &Filters) -> Option<&ProjectError> {
+pub fn scoped_error<'a>(errors: &'a [ProjectError], filters: &Filters) -> Option<&'a ProjectError> {
     if filters.project.is_empty() {
         return None;
     }
@@ -842,6 +842,10 @@ pub fn row(entry: &Entry) -> Row {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "the recorded file is part of the program"
+)]
 pub fn load_fixture() -> Fixture {
     serde_json::from_str(include_str!("fixture.json")).expect("valid pull request list fixture")
 }

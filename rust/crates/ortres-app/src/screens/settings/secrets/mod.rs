@@ -9,7 +9,7 @@
 //! Controls follow the F3 `crate::ui` contract; they are private here until F3 lands so the screen
 //! stays testable, like F8. Every server mutation goes through one `SecretAction` callback (F4).
 
-mod strings;
+pub mod strings;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -312,7 +312,7 @@ pub fn secret_provider_uses(
         if reference_of(&host.token).is_some_and(|reference| reference.provider == provider_id) {
             uses.push(SecretProviderUse {
                 id: format!("eas:{}:accessToken:", host.id),
-                label: format!("{owner} · {}", titleize_field_key("accessToken")),
+                label: format!("{} · {}", host.label, titleize_field_key("accessToken")),
             });
         }
     }
@@ -320,7 +320,7 @@ pub fn secret_provider_uses(
         if reference_of(&host.token).is_some_and(|reference| reference.provider == provider_id) {
             uses.push(SecretProviderUse {
                 id: format!("simlock:{}:agentToken:", host.id),
-                label: format!("{owner} · {}", titleize_field_key("agentToken")),
+                label: format!("{} · {}", host.label, titleize_field_key("agentToken")),
             });
         }
     }
@@ -343,7 +343,7 @@ pub fn secret_provider_uses(
     uses
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SecretProviderDraft {
     pub name: String,
     pub account: String,

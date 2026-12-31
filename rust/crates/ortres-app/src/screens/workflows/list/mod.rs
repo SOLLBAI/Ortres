@@ -287,7 +287,7 @@ pub fn read_workflow_pane(
     }
     let requested = raw_tab
         .as_u64()
-        .or_else(|| raw_tab.as_str().and_then(|s| s.parse::<usize>().ok()))
+        .or_else(|| raw_tab.as_str().and_then(|s| s.parse::<u64>().ok()))
         .map(|v| v as usize);
     match requested {
         Some(index) if index + 1 < tabs.len() => PaneState {
@@ -310,7 +310,8 @@ pub fn open_pane_tab(state: &PaneState, tab: PaneTab) -> PaneState {
     if next.len() > MOST_TABS {
         next.remove(0);
     }
-    with_active(next, next.len() - 1)
+    let last = next.len() - 1;
+    with_active(next, last)
 }
 
 pub fn close_pane_tab(state: &PaneState, index: usize) -> PaneState {
@@ -334,10 +335,10 @@ pub fn close_pane_tab(state: &PaneState, index: usize) -> PaneState {
 }
 
 pub fn toggle_pane_tab(state: &PaneState, tab: PaneTab) -> PaneState {
-    if let (Some(active), Some(index)) = (active_pane_tab(state), active_pane_index(state)) {
-        if same_tab(active, &tab) {
-            return close_pane_tab(state, index);
-        }
+    if let (Some(active), Some(index)) = (active_pane_tab(state), active_pane_index(state))
+        && same_tab(active, &tab)
+    {
+        return close_pane_tab(state, index);
     }
     open_pane_tab(state, tab)
 }
@@ -467,10 +468,10 @@ impl Screen {
     pub fn question_kind_choices(&self) -> Vec<(String, String)> {
         let mut kinds: Vec<String> = Vec::new();
         for run in &self.fixture.runs {
-            if let Some(question) = &run.question {
-                if !kinds.contains(&question.kind) {
-                    kinds.push(question.kind.clone());
-                }
+            if let Some(question) = &run.question
+                && !kinds.contains(&question.kind)
+            {
+                kinds.push(question.kind.clone());
             }
         }
         let mut choices = vec![(String::new(), strings::ALL_KINDS.to_owned())];
@@ -703,6 +704,10 @@ impl Screen {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "the recorded file is part of the program"
+)]
 pub fn load_fixture() -> Fixture {
     serde_json::from_str(include_str!("fixture.json")).expect("valid workflows fixture")
 }

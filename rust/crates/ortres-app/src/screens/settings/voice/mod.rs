@@ -4,7 +4,7 @@
 //! voice input issue and shows its notice until then. Recorded fixture state, one mutation callback
 //! (F4 client settings/voice commands), F2 theme tokens, private controls per F3 #4145 until F3.
 
-mod strings;
+pub mod strings;
 
 use std::sync::Arc;
 
@@ -339,18 +339,17 @@ impl VoiceModel {
                     .get("index")
                     .and_then(Value::as_u64)
                     .map(|i| i as usize)
+                    && let Some(delta) = action.get("delta").and_then(Value::as_i64)
                 {
-                    if let Some(delta) = action.get("delta").and_then(Value::as_i64) {
-                        let target = index as i64 + delta;
-                        if index < self.microphone_order.len()
-                            && target >= 0
-                            && (target as usize) < self.microphone_order.len()
-                        {
-                            self.microphone_order.swap(index, target as usize);
-                            on_mutation(
-                                &json!({ "type": "updateSettings", "patch": { "speechMicrophoneOrder": self.microphone_order } }),
-                            );
-                        }
+                    let target = index as i64 + delta;
+                    if index < self.microphone_order.len()
+                        && target >= 0
+                        && (target as usize) < self.microphone_order.len()
+                    {
+                        self.microphone_order.swap(index, target as usize);
+                        on_mutation(
+                            &json!({ "type": "updateSettings", "patch": { "speechMicrophoneOrder": self.microphone_order } }),
+                        );
                     }
                 }
             }
@@ -440,7 +439,7 @@ impl VoiceModel {
                 self.destination = "off".to_owned();
                 on_mutation(&json!({ "type": "removeCloudSpeechKey" }));
             }
-            _ => return,
+            _ => (),
         }
     }
 }
@@ -569,7 +568,7 @@ impl Render for VoiceScreen {
                 .into_any_element(),
             LoadState::Ready => {
                 let mut sections = Vec::new();
-                let mic_rows = self
+                let mic_rows: Vec<AnyElement> = self
                     .model
                     .microphone_order
                     .iter()
@@ -618,7 +617,7 @@ impl Render for VoiceScreen {
                 for model in self.model.visible_models() {
                     let detail = format!(
                         "{} · {} MB",
-                        Self::model_badge_label(&model.badge),
+                        VoiceModel::model_badge_label(&model.badge),
                         model.size / 1024 / 1024
                     );
                     let control = match model.state.as_str() {

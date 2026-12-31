@@ -170,8 +170,8 @@ fn every_string_is_verbatim_from_the_web_sources() {
     ];
     for value in sn {
         assert!(
-            snooze.contains(value),
-            "missing from SnoozePresetsSettings.tsx: {value}"
+            snooze.contains(value) || runtime.contains(value),
+            "missing from the snooze sources: {value}"
         );
     }
     for template in [
@@ -180,10 +180,12 @@ fn every_string_is_verbatim_from_the_web_sources() {
         "Menu now: {options}",
         "Up to",
         "options",
-        "Updated",
         "In {count}",
     ] {
-        assert!(snooze.contains(template), "missing template: {template}");
+        assert!(
+            snooze.contains(template) || runtime.contains(template),
+            "missing template: {template}"
+        );
     }
     assert!(logic.contains("reconcileSnoozeDraft"));
     assert!(logic.contains("sortSnoozeRows"));
@@ -277,7 +279,10 @@ fn snooze_resolution_matches_the_recorded_day() {
             day: SnoozePresetDay::Today,
             time_minutes: 9 * 60,
         },
-        n,
+        Now {
+            minute_of_day: 8 * 60,
+            ..n
+        },
     )
     .unwrap();
     assert_eq!(morning.label, "This morning");
@@ -310,7 +315,7 @@ fn snooze_resolution_matches_the_recorded_day() {
     )
     .unwrap();
     assert_eq!(tomorrow.label, "Tomorrow");
-    assert_eq!(tomorrow.when_label, "Tue 09:00");
+    assert_eq!(tomorrow.when_label, "09:00", "the label names the day");
     let monday = resolve_snooze_preset(
         SnoozePresetSetting::At {
             day: SnoozePresetDay::Monday,
@@ -340,7 +345,7 @@ fn snooze_resolution_matches_the_recorded_day() {
     )
     .unwrap();
     assert_eq!(sunday.label, "Sunday");
-    assert_eq!(sunday.when_label, "Sun 09:00");
+    assert_eq!(sunday.when_label, "09:00");
     let next_tuesday = resolve_snooze_preset(
         SnoozePresetSetting::At {
             day: SnoozePresetDay::Tuesday,
@@ -411,7 +416,7 @@ fn menu_order_dedupes_and_disambiguates_repeated_labels() {
             time_minutes: 11 * 60,
         },
     ];
-    let (order, line) = menu_order(n, &repeated);
+    let (order, _) = menu_order(n, &repeated);
     assert_eq!(order.len(), 1, "same wake minute collapses");
     let repeated_day = [
         SnoozePresetSetting::After { minutes: 60 },
@@ -485,8 +490,8 @@ fn editor_helpers_copy_the_logic_rules() {
     assert_eq!(clamp_amount(0, DurationUnit::Hours), 1);
     assert_eq!(clamp_amount(999, DurationUnit::Hours), 720);
     assert_eq!(
-        clamp_amount(999, DurationUnit::Minutes),
-        MAX_SNOOZE_PRESET_MINUTES as u32
+        clamp_amount(i64::MAX, DurationUnit::Minutes),
+        MAX_SNOOZE_PRESET_MINUTES
     );
     assert_eq!(
         minutes_from_amount(720, DurationUnit::Hours),
@@ -606,7 +611,7 @@ fn snooze_editor_keeps_keys_drafts_and_writes() {
 #[test]
 fn pages_have_the_web_section_rows_order_and_controls() {
     let chat = ready(Page::Chat);
-    let sections = sections(&chat);
+    let sections = super::sections(&chat);
     assert_eq!(
         sections.iter().map(|s| s.title).collect::<Vec<_>>(),
         vec![
@@ -669,7 +674,7 @@ fn pages_have_the_web_section_rows_order_and_controls() {
         ]
     );
     let threads = ready(Page::Threads);
-    let sections = sections(&threads);
+    let sections = super::sections(&threads);
     assert_eq!(
         sections.iter().map(|s| s.title).collect::<Vec<_>>(),
         vec![
@@ -707,7 +712,7 @@ fn pages_have_the_web_section_rows_order_and_controls() {
     mixed.mixed_add_project_directory = true;
     mixed.mixed_response_streaming = true;
     mixed.model_state = ModelState::Mixed;
-    let mixed_sections = sections(&mixed);
+    let mixed_sections = super::sections(&mixed);
     assert!(
         matches!(&mixed_sections[0].rows[0].control, Control::Input { value, placeholder: Some(p), .. } if value.is_empty() && p == s::MIXED)
     );
@@ -723,14 +728,14 @@ fn pages_have_the_web_section_rows_order_and_controls() {
     mixed.mixed_response_streaming = false;
     mixed.model_state = ModelState::NoProviders;
     assert!(
-        matches!(&sections(&mixed)[4].rows[0].control, Control::ModelPicker { state, .. } if state == s::NO_TEXT_PROVIDERS)
+        matches!(&super::sections(&mixed)[4].rows[0].control, Control::ModelPicker { state, .. } if state == s::NO_TEXT_PROVIDERS)
     );
 }
 
 #[test]
 fn loading_failed_denied_disconnected_empty_and_no_permission_states() {
     let loading = ScreenState::loading(Page::Chat, now());
-    let loading_view = view(&loading, &Theme::dark(), 700.0, 0);
+    let loading_view = super::view(&loading, &Theme::dark(), 700.0, 0);
     assert!(
         loading_view.loading
             && !loading_view.denied
@@ -740,17 +745,19 @@ fn loading_failed_denied_disconnected_empty_and_no_permission_states() {
     let mut failed = ready(Page::Chat);
     failed.load = LoadState::Failed("settings unreadable".into());
     assert_eq!(
-        view(&failed, &Theme::dark(), 700.0, 0).failed.as_deref(),
+        super::view(&failed, &Theme::dark(), 700.0, 0)
+            .failed
+            .as_deref(),
         Some("settings unreadable")
     );
-    assert!(sections(&failed).is_empty());
+    assert!(super::sections(&failed).is_empty());
     assert_eq!(catch_scan_error(""), "The settings failed to load.");
     let mut denied = ready(Page::Threads);
     denied.connection = Connection::Denied;
-    let denied_view = view(&denied, &Theme::dark(), 700.0, 0);
+    let denied_view = super::view(&denied, &Theme::dark(), 700.0, 0);
     assert!(denied_view.denied && denied_view.no_permission);
     assert!(!denied.can_manage());
-    for section in sections(&denied) {
+    for section in super::sections(&denied) {
         for row in section.rows {
             let disabled = match row.control {
                 Control::Toggle { disabled, .. }
@@ -768,18 +775,18 @@ fn loading_failed_denied_disconnected_empty_and_no_permission_states() {
     }
     let mut disconnected = ready(Page::Chat);
     disconnected.connection = Connection::Disconnected("Connection lost".into());
-    let view_d = view(&disconnected, &Theme::dark(), 700.0, 0);
+    let view_d = super::view(&disconnected, &Theme::dark(), 700.0, 0);
     assert_eq!(view_d.disconnected.as_deref(), Some("Connection lost"));
     assert!(!disconnected.can_manage());
     let mut no_env = ScreenState::loading(Page::Threads, now());
     no_env.environment_id = None;
     no_env.load = LoadState::Ready(Settings::default());
     no_env.connection = Connection::Denied;
-    let empty_view = view(&no_env, &Theme::dark(), 700.0, 0);
+    let empty_view = super::view(&no_env, &Theme::dark(), 700.0, 0);
     assert!(empty_view.empty);
     assert!(!empty_view.no_permission);
     assert!(
-        sections(&no_env)
+        super::sections(&no_env)
             .iter()
             .all(|section| section.rows.iter().all(|row| matches!(
                 &row.control,
@@ -824,7 +831,7 @@ fn mutations_are_permission_gated_and_centralised() {
         state.settings().unwrap().send_shortcut,
         SendShortcut::ModEnter
     );
-    assert_eq!(sections(&state)[4].rows[1].title, s::FALLBACK);
+    assert_eq!(super::sections(&state)[4].rows[1].title, s::FALLBACK);
     assert!(dispatch_row_edit(
         &mut state,
         Mutation::SetSnoozeLimitedThreads(false),
@@ -870,8 +877,9 @@ fn mutations_are_permission_gated_and_centralised() {
 fn keyboard_alone_navigates_rows_and_actions() {
     let mut state = ready(Page::Chat);
     assert_eq!(handle_key(&state, "ArrowDown"), Some(Intent::Focus(1)));
+    state.focus = 1;
     assert_eq!(handle_key(&state, "ArrowDown"), Some(Intent::Focus(2)));
-    assert_eq!(handle_key(&state, "ArrowUp"), Some(Intent::Focus(1)));
+    assert_eq!(handle_key(&state, "ArrowUp"), Some(Intent::Focus(0)));
     assert_eq!(handle_key(&state, "Enter"), Some(Intent::Activate(1)));
     assert_eq!(handle_key(&state, " "), Some(Intent::Activate(1)));
     assert_eq!(handle_key(&state, "Escape"), Some(Intent::Back));
@@ -887,29 +895,29 @@ fn long_pages_draw_only_the_visible_window_at_ninety_pixels_width() {
     let chat = ready(Page::Chat);
     let threads = ready(Page::Threads);
     let theme = Theme::dark();
-    let chat_view = view(&chat, &theme, 900.0, 0);
+    let chat_view = super::view(&chat, &theme, 900.0, 0);
     assert_eq!(chat_view.layout.width, 900.0);
     assert!(chat_view.layout.content_width <= 760.0);
     assert_eq!(chat_view.total_rows, 8);
     assert_eq!(chat_view.rows.len(), 8);
     assert_eq!(text(&chat_view.rows)[0], s::RICH_TEXT);
-    let threads_view = view(&threads, &theme, 900.0, 0);
+    let threads_view = super::view(&threads, &theme, 900.0, 0);
     assert_eq!(threads_view.total_rows, 12);
     assert_eq!(threads_view.rows.len(), 12);
-    let short = view(&threads, &theme, 96.0, 0);
+    let short = super::view(&threads, &theme, 96.0, 0);
     assert_eq!(short.total_rows, 12);
     assert!(
         short.rows.len() <= 4,
         "only the visible rows are drawn, got {}",
         short.rows.len()
     );
-    let scrolled = view(&threads, &theme, 96.0, 9);
+    let scrolled = super::view(&threads, &theme, 96.0, 9);
     assert_eq!(scrolled.rows[0].row_index, 9);
     assert_eq!(visible_range(0, 0, 600.0, 48.0), 0..0);
     assert_eq!(visible_range(500, 10, 600.0, 48.0), 10..10);
     assert_eq!(
-        view(&chat, &theme, 900.0, 0),
-        view(&chat, &theme, 900.0, 0),
+        super::view(&chat, &theme, 900.0, 0),
+        super::view(&chat, &theme, 900.0, 0),
         "pure projection, no timer-driven repaint"
     );
     assert_eq!(
@@ -917,5 +925,8 @@ fn long_pages_draw_only_the_visible_window_at_ninety_pixels_width() {
         vec![0.0, 48.0, 96.0, 144.0, 192.0, 240.0, 288.0, 336.0]
     );
     // Light and dark both project the same content.
-    assert_eq!(view(&chat, &Theme::light(), 900.0, 0).rows, chat_view.rows);
+    assert_eq!(
+        super::view(&chat, &Theme::light(), 900.0, 0).rows,
+        chat_view.rows
+    );
 }

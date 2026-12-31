@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 const VISIBLE_ROWS: usize = 50;
 const SLOW_AFTER_MS: i64 = 180_000;
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Desktop {
     #[serde(default)]
@@ -133,7 +133,7 @@ pub struct Run {
     pub machines: Vec<RunMachine>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Fixture {
     pub connection: String,
@@ -305,7 +305,7 @@ impl Screen {
                     && state
                         .error_context
                         .as_deref()
-                        .map_or(true, |ctx| ctx == "install")))
+                        .is_none_or(|ctx| ctx == "install")))
         {
             return Action::Install;
         }
@@ -376,19 +376,16 @@ impl Screen {
         };
         if let (Some(not_applied), Some(downloaded)) =
             (&state.not_applied_version, &state.downloaded_version)
+            && matches!(state.status.as_str(), "available" | "downloaded")
+            && downloaded == not_applied
         {
-            if matches!(state.status.as_str(), "available" | "downloaded")
-                && downloaded == not_applied
-            {
-                return strings::UPDATE_DID_NOT_APPLY.replace("{version}", not_applied);
-            }
+            return strings::UPDATE_DID_NOT_APPLY.replace("{version}", not_applied);
         }
         if matches!(state.status.as_str(), "available" | "error")
             && state.error_context.as_deref() == Some("download")
+            && let Some(version) = &state.available_version
         {
-            if let Some(version) = &state.available_version {
-                return strings::DOWNLOAD_FAILED_RETRY.replace("{version}", version);
-            }
+            return strings::DOWNLOAD_FAILED_RETRY.replace("{version}", version);
         }
         match state.status.as_str() {
             "available" => match &state.available_version {
@@ -401,10 +398,10 @@ impl Screen {
                 None => strings::DOWNLOADING_UPDATE.to_owned(),
             },
             "downloaded" => {
-                if state.error_context.as_deref() == Some("install") {
-                    if let Some(version) = &state.downloaded_version {
-                        return strings::INSTALL_FAILED_RETRY.replace("{version}", version);
-                    }
+                if state.error_context.as_deref() == Some("install")
+                    && let Some(version) = &state.downloaded_version
+                {
+                    return strings::INSTALL_FAILED_RETRY.replace("{version}", version);
                 }
                 match self.downloaded_version() {
                     Some(version) => strings::VERSION_READY_INSTALL.replace("{version}", &version),
@@ -412,10 +409,10 @@ impl Screen {
                 }
             }
             "error" => {
-                if state.error_context.as_deref() == Some("install") {
-                    if let Some(version) = &state.downloaded_version {
-                        return strings::INSTALL_FAILED_RETRY.replace("{version}", version);
-                    }
+                if state.error_context.as_deref() == Some("install")
+                    && let Some(version) = &state.downloaded_version
+                {
+                    return strings::INSTALL_FAILED_RETRY.replace("{version}", version);
                 }
                 if let Some(version) = &state.downloaded_version {
                     return strings::VERSION_READY_INSTALL.replace("{version}", version);
@@ -476,9 +473,9 @@ impl Screen {
     }
 
     pub fn arch_warning_description(&self) -> String {
-        let Some(state) = self.desktop() else {
+        if self.desktop().is_none() {
             return strings::CORRECT_ARCHITECTURE.to_owned();
-        };
+        }
         if !self.arm64_intel_warning() {
             return strings::CORRECT_ARCHITECTURE.to_owned();
         }
@@ -650,6 +647,7 @@ impl Screen {
             });
         }
         let provider_count = self
+            .fixture
             .provider_machines
             .iter()
             .map(|m| m.providers.len())
@@ -768,16 +766,16 @@ impl Screen {
     pub fn capsule(&self) -> Option<CapsuleView> {
         let run = self.fixture.run.as_ref()?;
         let now = self.fixture.now;
-        if run.phase == "countdown" {
-            if let Some(restart_at) = run.restart_at {
-                let seconds = ((restart_at - now + 999) / 1000).max(0);
-                return Some(CapsuleView {
-                    tone: "default",
-                    label: strings::RESTART_IN.replace("{seconds}", &seconds.to_string()),
-                    slow: None,
-                    action: Some("later"),
-                });
-            }
+        if run.phase == "countdown"
+            && let Some(restart_at) = run.restart_at
+        {
+            let seconds = ((restart_at - now + 999) / 1000).max(0);
+            return Some(CapsuleView {
+                tone: "default",
+                label: strings::RESTART_IN.replace("{seconds}", &seconds.to_string()),
+                slow: None,
+                action: Some("later"),
+            });
         }
         if run.phase == "installing" {
             return Some(CapsuleView {
@@ -796,18 +794,18 @@ impl Screen {
             .iter()
             .filter(|(_, status)| !matches!(*status, "done" | "failed" | "waiting"))
             .collect();
-        if let Some((slowest, status)) = active.iter().min_by_key(|(m, _)| m.started_at) {
-            if now - slowest.started_at >= SLOW_AFTER_MS {
-                return Some(CapsuleView {
-                    tone: "slow",
-                    label: slowest.label.clone(),
-                    slow: Some((
-                        status_label(status).to_owned(),
-                        format_elapsed(now - slowest.started_at),
-                    )),
-                    action: None,
-                });
-            }
+        if let Some((slowest, status)) = active.iter().min_by_key(|(m, _)| m.started_at)
+            && now - slowest.started_at >= SLOW_AFTER_MS
+        {
+            return Some(CapsuleView {
+                tone: "slow",
+                label: slowest.label.clone(),
+                slow: Some((
+                    status_label(status).to_owned(),
+                    format_elapsed(now - slowest.started_at),
+                )),
+                action: None,
+            });
         }
         let done = statuses.iter().filter(|(_, s)| *s == "done").count();
         if statuses
@@ -1004,6 +1002,10 @@ pub fn targets_sentence(
     update_sentence(updated, app, servers, providers)
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "the recorded file is part of the program"
+)]
 pub fn load_fixture() -> Fixture {
     serde_json::from_str(include_str!("fixture.json")).expect("valid updates fixture")
 }

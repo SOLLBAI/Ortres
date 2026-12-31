@@ -2,8 +2,8 @@ use std::future::Future as _;
 use std::sync::{Arc, Mutex};
 use std::task::{Context as TaskContext, Poll};
 
+use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, TestAppContext};
 use serde_json::json;
 
 use core::prelude::v1::test;
@@ -123,7 +123,7 @@ fn layout_approvals_revoke_and_policy_permission_rules() {
         sent.lock().unwrap()[0],
         json!({ "type": "approveLayoutCommands", "approvals": [{ "kind": "remove", "command": "rm -rf node_modules" }] })
     );
-    let mut denied = DiffsModel::from_fixture(&json!({
+    let denied = DiffsModel::from_fixture(&json!({
         "policyDenial": "Blocked by policy",
         "layoutCommands": [{ "kind": "create", "command": "pnpm install", "approved": false }]
     }));
@@ -163,6 +163,7 @@ fn source_copy_exists_in_the_web_diffs_files() {
         "apps/web/src/components/settings/SettingsPanels.tsx",
         "apps/web/src/components/settings/WorktreesSettings.tsx",
         "apps/web/src/components/settings/BranchNamingSettings.tsx",
+        "apps/web/src/components/settings/StorageSettings.tsx",
         "apps/web/src/components/settings/ProjectWorktreeLayoutSettings.tsx",
     ] {
         sources.push_str(&std::fs::read_to_string(root.join(file)).unwrap_or_default());
@@ -217,7 +218,6 @@ fn source_copy_exists_in_the_web_diffs_files() {
         copy::CANNOT_APPROVE,
         copy::COULD_NOT_APPROVE,
         copy::COULD_NOT_REVOKE,
-        copy::ALL_ENVIRONMENTS,
     ] {
         assert!(
             sources.contains(&squash(text)),

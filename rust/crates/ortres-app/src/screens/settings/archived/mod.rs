@@ -5,14 +5,13 @@
 //! the rows near the current scroll position. Colours, type sizes and radii come from `Theme`
 //! (F2) and controls from `crate::ui` (F3).
 
-mod strings;
+pub mod strings;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
 use gpui_kit::component::IconName;
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::Value;
 
@@ -452,7 +451,7 @@ impl ArchivedModel {
             ArchivedViewState::Loading
         } else if self.disconnected {
             ArchivedViewState::Disconnected
-        } else if let Some(_) = self.error {
+        } else if self.error.is_some() {
             ArchivedViewState::Failed
         } else if !self.can_read {
             ArchivedViewState::NoPermission
@@ -552,7 +551,7 @@ impl ArchivedModel {
             .project_groups
             .iter()
             .flat_map(|group| {
-                group.member_project_refs.iter().map(|member| {
+                group.member_project_refs.iter().map(move |member| {
                     (
                         format!("{}:{}", member.environment_id, member.project_id),
                         group,

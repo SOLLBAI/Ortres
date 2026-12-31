@@ -1,4 +1,4 @@
-//! Settings ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ Source control, following `SourceControlSettings.tsx`,
+//! Settings → Source control, following `SourceControlSettings.tsx`,
 //! `SourceControlAccountSettings.tsx`, `SourceControlTokenSettings.tsx`,
 //! `SourceControlWritingSettings.tsx`, `PullRequestRoutingSettings.tsx` and
 //! `SourceControlAccountSettings.logic.ts`.
@@ -8,7 +8,7 @@
 //! draws its controls with `crate::ui` (F3). Long provider lists draw only the rows near the
 //! viewport.
 
-mod strings;
+pub mod strings;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -271,7 +271,7 @@ impl ProviderDiscoveryItem {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct HostAccountGroup {
     pub host: String,
     pub active_account: Option<String>,
@@ -404,7 +404,7 @@ pub enum WritingStyleMode {
 }
 
 impl WritingStyleMode {
-    pub fn from_str(value: &str) -> Self {
+    pub fn parse(value: &str) -> Self {
         match value {
             "conventional_commits" => Self::ConventionalCommits,
             "custom" => Self::Custom,
@@ -483,10 +483,7 @@ pub struct ModelSelection {
 
 impl ModelSelection {
     pub fn label(&self) -> String {
-        format!(
-            "{} ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· {}",
-            self.instance_id, self.model
-        )
+        format!("{} · {}", self.instance_id, self.model)
     }
 }
 
@@ -699,7 +696,7 @@ impl SourceControlModel {
             .unwrap_or_default();
         let style_value = value.get("writingStyle").cloned().unwrap_or(Value::Null);
         let writing_style = WritingStyleSettings {
-            mode: WritingStyleMode::from_str(
+            mode: WritingStyleMode::parse(
                 string(&style_value, "mode")
                     .as_deref()
                     .unwrap_or("repo_conventions"),
@@ -835,10 +832,7 @@ impl SourceControlModel {
 
     pub fn environment_title(&self, title: &str) -> String {
         if self.aggregate && !self.environment_label.is_empty() {
-            format!(
-                "{} ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· {}",
-                title, self.environment_label
-            )
+            format!("{} · {}", title, self.environment_label)
         } else {
             title.to_owned()
         }
@@ -870,7 +864,7 @@ impl SourceControlModel {
                     let mut text =
                         copy::AUTHENTICATED_AS.replace("{account}", &redacted_placeholder(account));
                     if let Some(detail) = &provider.auth.detail {
-                        text.push_str(" ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· ");
+                        text.push_str(" · ");
                         text.push_str(detail);
                     }
                     text
@@ -943,8 +937,6 @@ impl SourceControlModel {
                             copy::SOURCE_CONTROL_WRITER_MODEL_NOT_SAVED
                         } else if patch.get("reviewGuideModelSelection").is_some() {
                             copy::REVIEW_GUIDE_MODEL_NOT_SAVED
-                        } else if patch.get("sourceControlHosts").is_some() {
-                            copy::REQUEST_FAILED
                         } else {
                             copy::REQUEST_FAILED
                         }
@@ -1058,10 +1050,10 @@ impl SourceControlModel {
             on_command,
             on_refresh,
         );
-        if outcome == ActionOutcome::Success {
-            if let Some(provider) = self.providers.iter_mut().find(|item| item.kind == kind) {
-                provider.host_settings.hosts = next;
-            }
+        if outcome == ActionOutcome::Success
+            && let Some(provider) = self.providers.iter_mut().find(|item| item.kind == kind)
+        {
+            provider.host_settings.hosts = next;
         }
         outcome
     }
@@ -1105,10 +1097,10 @@ impl SourceControlModel {
             on_command,
             on_refresh,
         );
-        if outcome == ActionOutcome::Success {
-            if let Some(provider) = self.providers.iter_mut().find(|item| item.kind == kind) {
-                provider.host_settings.tokens = tokens;
-            }
+        if outcome == ActionOutcome::Success
+            && let Some(provider) = self.providers.iter_mut().find(|item| item.kind == kind)
+        {
+            provider.host_settings.tokens = tokens;
         }
         outcome
     }
@@ -1463,7 +1455,7 @@ impl SourceControlModel {
         if groups.is_empty() {
             None
         } else {
-            Some(groups.join(" ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· "))
+            Some(groups.join(" · "))
         }
     }
 
@@ -1494,14 +1486,13 @@ impl SourceControlModel {
             on_command,
             on_refresh,
         );
-        if outcome == ActionOutcome::Success {
-            if let Some(environment) = self
+        if outcome == ActionOutcome::Success
+            && let Some(environment) = self
                 .environments
                 .iter_mut()
                 .find(|environment| environment.environment_id == environment_id)
-            {
-                environment.permission = next;
-            }
+        {
+            environment.permission = next;
         }
         outcome
     }
@@ -1681,7 +1672,8 @@ impl SourceControlScreen {
                 .checked(self.model.is_provider_offered(&kind))
                 .disabled(!self.model.can_update_settings)
                 .aria_label(copy::OFFER_PROVIDER_LABEL.replace("{label}", &label_for_offered))
-                .on_change(cx.listener(move |this: &mut Self, checked, _, cx| {
+                .on_change(cx.listener(move |this: &mut Self, checked: &bool, _, cx| {
+                    let checked = *checked;
                     let _ = this.model.set_provider_offered(
                         &kind_for_offered,
                         checked,
@@ -1951,7 +1943,8 @@ impl SourceControlScreen {
                             .replace("{label}", &provider.label)
                             .replace("{host}", &host),
                     )
-                    .on_change(cx.listener(move |this: &mut Self, checked, _, cx| {
+                    .on_change(cx.listener(move |this: &mut Self, checked: &bool, _, cx| {
+                        let checked = *checked;
                         let _ = this.model.save_host_choice(
                             &kind_for_switch,
                             &host_for_switch,
@@ -2245,7 +2238,8 @@ impl SourceControlScreen {
                     .checked(self.model.review_guides_enabled)
                     .disabled(!self.model.can_update_settings)
                     .aria_label(copy::REVIEW_GUIDES)
-                    .on_change(cx.listener(|this: &mut Self, checked, _, cx| {
+                    .on_change(cx.listener(|this: &mut Self, checked: &bool, _, cx| {
+                        let checked = *checked;
                         let _ = this.model.set_review_guides_enabled(
                             checked,
                             &this.on_command.clone(),
@@ -2264,7 +2258,7 @@ impl SourceControlScreen {
                     .review_guide_model_selection
                     .as_ref()
                     .map(ModelSelection::label)
-                    .unwrap_or_else(|| String::new())
+                    .unwrap_or_default()
             };
             let model_row =
                 SettingsRow::new(copy::SEARCH_REVIEW_GUIDE_MODEL, copy::REVIEW_GUIDE_MODEL)
@@ -2310,14 +2304,17 @@ impl SourceControlScreen {
                                         !uses && self.model.text_generation_providers.is_empty(),
                                     )
                                     .aria_label(copy::USE_SEPARATE_REVIEW_GUIDE_MODEL)
-                                    .on_change(cx.listener(|this: &mut Self, checked, _, cx| {
-                                        let _ = this.model.toggle_review_guide_model(
-                                            checked,
-                                            &this.on_command.clone(),
-                                            &this.on_refresh.clone(),
-                                        );
-                                        cx.notify();
-                                    })),
+                                    .on_change(cx.listener(
+                                        |this: &mut Self, checked: &bool, _, cx| {
+                                            let checked = *checked;
+                                            let _ = this.model.toggle_review_guide_model(
+                                                checked,
+                                                &this.on_command.clone(),
+                                                &this.on_refresh.clone(),
+                                            );
+                                            cx.notify();
+                                        },
+                                    )),
                             )
                             .into_any_element()
                     });
@@ -2391,7 +2388,8 @@ impl SourceControlScreen {
                         .mixed(self.model.writing_mixed.follow_change_request_templates)
                         .disabled(!self.model.can_update_settings)
                         .aria_label(copy::FOLLOW_TEMPLATES_LABEL)
-                        .on_change(cx.listener(|this: &mut Self, checked, _, cx| {
+                        .on_change(cx.listener(|this: &mut Self, checked: &bool, _, cx| {
+                            let checked = *checked;
                             let _ = this.model.set_follow_templates(
                                 checked,
                                 &this.on_command.clone(),
@@ -2428,7 +2426,7 @@ impl SourceControlScreen {
                 .source_control_writer_model_selection
                 .as_ref()
                 .map(ModelSelection::label)
-                .unwrap_or_else(|| String::new())
+                .unwrap_or_default()
         };
         let uses_writer = self.model.source_control_writer_model_selection.is_some()
             || self.model.source_control_writer_model_mixed;
@@ -2477,14 +2475,17 @@ impl SourceControlScreen {
                                     !uses_writer && self.model.text_generation_providers.is_empty(),
                                 )
                                 .aria_label(copy::USE_SEPARATE_WRITER_MODEL)
-                                .on_change(cx.listener(|this: &mut Self, checked, _, cx| {
-                                    let _ = this.model.toggle_source_control_writer_model(
-                                        checked,
-                                        &this.on_command.clone(),
-                                        &this.on_refresh.clone(),
-                                    );
-                                    cx.notify();
-                                })),
+                                .on_change(cx.listener(
+                                    |this: &mut Self, checked: &bool, _, cx| {
+                                        let checked = *checked;
+                                        let _ = this.model.toggle_source_control_writer_model(
+                                            checked,
+                                            &this.on_command.clone(),
+                                            &this.on_refresh.clone(),
+                                        );
+                                        cx.notify();
+                                    },
+                                )),
                         )
                         .into_any_element()
                 });

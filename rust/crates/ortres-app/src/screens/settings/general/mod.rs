@@ -5,13 +5,14 @@
 //! `Theme` (F2). Controls below follow the F3 `src/ui/` contract (#4145); until F3 lands they are
 //! private to this screen so the screen stays testable.
 
-mod strings;
+pub mod strings;
 
 use std::sync::Arc;
 
 use gpui_kit::*;
 use serde_json::{Map, Value, json};
 
+use crate::live::{Live, save_preferences};
 use crate::theme::Theme;
 
 pub use strings as copy;
@@ -135,6 +136,14 @@ impl GeneralModel {
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
         }
+    }
+
+    /// The stored preferences; this app has the quit shortcut and is written in English only.
+    pub fn from_live(cx: &App) -> Self {
+        let settings = Live::get(cx)
+            .map(|live| live.preferences().values().clone())
+            .unwrap_or_default();
+        Self::from_fixture(&json!({ "settings": settings, "desktop": true }))
     }
 
     pub fn recorded() -> Self {
@@ -275,6 +284,8 @@ pub struct GeneralScreen {
     theme: Theme,
     model: GeneralModel,
     on_mutation: OnMutation,
+    error: Option<SharedString>,
+    live: Option<Subscription>,
 }
 
 impl GeneralScreen {
@@ -283,7 +294,22 @@ impl GeneralScreen {
             theme,
             model,
             on_mutation,
+            error: None,
+            live: None,
         }
+    }
+
+    /// The screen on the stored preferences, which it follows and saves.
+    pub fn live(theme: Theme, cx: &mut Context<Self>) -> Self {
+        let mut screen = Self::new(theme, GeneralModel::from_live(cx), Arc::new(|_| {}));
+        screen.live = Some(cx.observe_global::<Live>(|this, cx| {
+            let model = GeneralModel::from_live(cx);
+            if this.model != model {
+                this.model = model;
+                cx.notify();
+            }
+        }));
+        screen
     }
 
     pub fn model(&self) -> &GeneralModel {
@@ -296,6 +322,11 @@ impl GeneralScreen {
             pairs.push((key, value));
         }
         self.model.mutate(&pairs, &self.on_mutation);
+        if self.live.is_some() {
+            self.error = save_preferences(cx, &pairs)
+                .err()
+                .map(|error| error.to_string().into());
+        }
         cx.notify();
     }
 
@@ -353,7 +384,7 @@ impl Render for GeneralScreen {
         let row = |title: &'static str,
                    description: &'static str,
                    control: AnyElement,
-                   cx: &mut Context<Self>|
+                   _: &mut Context<Self>|
          -> AnyElement {
             let row = div()
                 .flex()
@@ -455,7 +486,7 @@ impl Render for GeneralScreen {
 
         let mut sections: Vec<AnyElement> = Vec::new();
 
-        let mut notifications = vec![
+        let notifications = vec![
             row(
                 copy::THREAD_NOTIFICATIONS,
                 copy::THREAD_NOTIFICATIONS_DESCRIPTION,
@@ -471,7 +502,7 @@ impl Render for GeneralScreen {
         ];
         sections.push(section(&theme, copy::NOTIFICATIONS, notifications, cx));
 
-        let mut sidebar = vec![
+        let sidebar = vec![
             row(
                 copy::PROJECT_GROUPING,
                 copy::PROJECT_GROUPING_DESCRIPTION,
@@ -618,9 +649,15 @@ impl Render for GeneralScreen {
                     .child(format!("Managed by {organization}."))
             });
 
+        let error = self
+            .error
+            .clone()
+            .map(|error| div().text_color(theme.colors.destructive).child(error));
+
         div()
             .id("settings-general")
             .size_full()
+            .overflow_y_scroll()
             .bg(theme.colors.background)
             .text_color(theme.colors.foreground)
             .text_size(body_size)
@@ -634,6 +671,7 @@ impl Render for GeneralScreen {
                     .gap_6()
                     .child(div().text_size(px(20.0)).child(copy::GENERAL))
                     .children(heading)
+                    .children(error)
                     .children(sections),
             )
     }
@@ -740,16 +778,18 @@ pub fn patch_value(changes: &[(&str, Value)]) -> Value {
     Value::Object(map)
 }
 
-/// The screen is written against recorded data. It opens the web app until it reads the server.
 pub const SCREEN_ID: &str = "F8";
-pub const IMPLEMENTED: bool = false;
+pub const IMPLEMENTED: bool = true;
 
 pub fn render(
     shell: &mut crate::shell::Shell,
     window: &mut gpui_kit::Window,
     cx: &mut gpui_kit::Context<crate::shell::Shell>,
 ) -> gpui_kit::AnyElement {
-    crate::shell::render_placeholder(shell, window, cx)
+    let theme = shell.theme().clone();
+    shell.view("main", SCREEN_ID, window, cx, |_, cx| {
+        GeneralScreen::live(theme, cx)
+    })
 }
 
 #[cfg(test)]

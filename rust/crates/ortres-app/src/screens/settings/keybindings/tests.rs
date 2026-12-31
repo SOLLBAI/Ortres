@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context as TaskContext, Poll};
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, Task, TestAppContext};
+use gpui_kit::{Task, TestAppContext};
 use serde_json::{Map, Value, json};
 
 use core::prelude::v1::test;
@@ -211,9 +211,8 @@ fn remove_unassign_reset_and_read_only_use_the_mutation_path() {
         Value::Null
     );
 
-    let mut read_only = KeybindingsModel::from_fixture(&json!({
-        "environment": { "canWrite": false }
-    }));
+    let mut read_only = KeybindingsModel::recorded();
+    read_only.can_write = false;
     let before = read_only.rows.clone();
     read_only.remove_row(&before[0].id, &on_mutation);
     assert_eq!(read_only.rows, before);

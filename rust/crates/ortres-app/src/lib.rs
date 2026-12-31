@@ -17,11 +17,20 @@
 //! and assert that no windows remain. Tests use the `test-support` dev feature and the gpui-kit
 //! test platform (headless), so they run on CI without a desktop session.
 
-#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::field_reassign_with_default
+    )
+)]
 
 extern crate gpui_kit as gpui;
 
 pub mod data;
+pub mod live;
 pub mod screens;
 pub mod shell;
 pub mod theme;
@@ -40,12 +49,15 @@ pub fn open_app_window(cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<She
 
 /// Run the native application. The assets and `gpui_kit::init` are set up before the window is
 /// opened, as every foundation screen expects. Closing the window returns from this call cleanly.
-pub fn run() {
-    gpui_kit::application().with_assets(AllAssets).run(|cx| {
-        gpui_kit::init(cx);
-        cx.activate(true);
-        open_app_window(cx).detach_and_log_err(cx);
-    });
+pub fn run(options: live::Options) {
+    gpui_kit::application()
+        .with_assets(AllAssets)
+        .run(move |cx| {
+            gpui_kit::init(cx);
+            live::Live::start(&options, cx);
+            cx.activate(true);
+            open_app_window(cx).detach_and_log_err(cx);
+        });
 }
 
 #[cfg(test)]

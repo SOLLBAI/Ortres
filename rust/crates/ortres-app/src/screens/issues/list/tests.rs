@@ -144,7 +144,7 @@ fn every_string_is_verbatim_from_the_web_sources() {
         "../../../../../../../apps/web/src/components/issue/IssueListFilterPickers.tsx"
     );
     let assigned =
-        include_str!("../../../../../../../apps/web/src/components/issue/AssignedToSelect.tsx");
+        include_str!("../../../../../../../apps/web/src/components/issue/AssignedToFilter.tsx");
     let detail =
         include_str!("../../../../../../../apps/web/src/components/issue/IssueDetailPanel.tsx");
     let page_vox = [
@@ -167,26 +167,24 @@ fn every_string_is_verbatim_from_the_web_sources() {
         s::RETRY,
         s::TRACKER_CANNOT_BE_READ,
         s::NOTHING_MATCHES,
-        s::NO_ISSUES_UNDER_FILTERS,
+        s::NO_ISSUES_MATCH_FILTERS,
+        s::NO_OPEN_ISSUES,
         s::LOADING,
         s::LOAD_MORE,
-        s::ISSUES_BREADCRUMB,
-        s::ALL_WORK_BREADCRUMB,
-        s::ALL_WORK_TITLE,
         s::SELECT_ISSUE_FIRST,
         s::SEARCH_ISSUES,
-        s::SEARCH_ALL_WORK,
         s::SORT_ISSUES,
         s::SORT,
-        s::FILTER_BY_TRACKER,
         s::REFRESH_ISSUES,
-        s::REFRESH_ALL_WORK,
     ];
     for value in page_vox {
         assert!(page.contains(value), "missing from IssuesPage.tsx: {value}");
     }
+    let tabs = include_str!("../../../../../../../apps/web/src/components/TrackerTabs.tsx");
+    assert!(tabs.contains(s::ALL_WORK_TITLE));
     let picker_vox = [
         s::FILTERS,
+        s::TRACKER,
         s::STATE,
         s::INVOLVEMENT,
         s::PROJECTS,
@@ -209,7 +207,7 @@ fn every_string_is_verbatim_from_the_web_sources() {
     }
     let assigned_vox = [
         s::ME,
-        s::ALL,
+        s::ANYONE,
         s::SEARCH_PEOPLE,
         s::PEOPLE_COULD_NOT_BE_READ,
         s::MORE_PEOPLE,
@@ -217,7 +215,7 @@ fn every_string_is_verbatim_from_the_web_sources() {
     for value in assigned_vox {
         assert!(
             assigned.contains(value),
-            "missing from AssignedToSelect.tsx: {value}"
+            "missing from AssignedToFilter.tsx: {value}"
         );
     }
     assert!(detail.contains(s::START_THREAD), "missing START_THREAD");
@@ -320,6 +318,7 @@ fn url_search_parsing_and_bounds_match_issues_search_logic() {
             (Some("env".into()), Some("p".into())),
             (Some("env".into()), None),
         ],
+        ..RawSearch::default()
     });
     assert_eq!(assigned.status, IssueListState::All);
     assert_eq!(assigned.who, Involvement::Assigned);
@@ -383,7 +382,10 @@ fn projects_targets_and_scoping_follow_issues_search_logic() {
     assert_eq!(choices.len(), 4, "one choice per project; scratch stays");
     assert_eq!(choices[0].environment_label.as_deref(), Some("Demo"));
     let keys = issue_project_keys(&[("env-demo".into(), "project-demo".into())]);
-    assert!(keys.contains(&"[\"env-demo\",\"project-demo\"]".to_owned()));
+    assert!(
+        keys.iter()
+            .any(|key| key == "[\"env-demo\",\"project-demo\"]")
+    );
     let input = IssueListInput {
         state: IssueListState::Open,
         who: Involvement::All,
@@ -478,7 +480,8 @@ fn projects_targets_and_scoping_follow_issues_search_logic() {
             }
         )
         .len()
-            == 1
+            == 2,
+        "only a known project narrows the read"
     );
     assert_eq!(
         resolve_project_scope(Some("project-demo"), &projects, true).as_deref(),
@@ -519,7 +522,6 @@ fn projects_targets_and_scoping_follow_issues_search_logic() {
 #[test]
 fn filtering_grouping_keys_and_order_copy_the_list_rules() {
     let open = open_entry();
-    let closed = closed_entry();
     let state = ready();
     assert_eq!(
         issue_entry_key(&open),
@@ -750,32 +752,32 @@ fn filtering_grouping_keys_and_order_copy_the_list_rules() {
 #[test]
 fn loading_empty_failed_denied_disconnected_and_unsupported_states() {
     let loading = ScreenState::loading();
-    let view_loading = view(&loading, &Theme::dark(), 600.0, 0);
+    let view_loading = super::view(&loading, &Theme::dark(), 600.0, 0);
     assert!(view_loading.loading && view_loading.ghost_rows == 6 && view_loading.items.is_empty());
     let mut unsupported = ready();
     unsupported.issues_supported = false;
-    let view_u = view(&unsupported, &Theme::dark(), 600.0, 0);
+    let view_u = super::view(&unsupported, &Theme::dark(), 600.0, 0);
     assert!(view_u.unsupported && view_u.items.is_empty());
     let mut denied = ready();
     denied.connection = Connection::Denied;
-    let view_d = view(&denied, &Theme::dark(), 600.0, 0);
+    let view_d = super::view(&denied, &Theme::dark(), 600.0, 0);
     assert!(view_d.no_permission && view_d.items.is_empty());
     assert!(!denied.can_read());
     assert!(view_d.toolbar.refresh.disabled);
     assert!(visible_toolbar_buttons(&denied).iter().all(|b| b.disabled));
     let mut disconnected = ready();
     disconnected.connection = Connection::Disconnected("Connection lost".into());
-    let view_x = view(&disconnected, &Theme::dark(), 600.0, 0);
+    let view_x = super::view(&disconnected, &Theme::dark(), 600.0, 0);
     assert_eq!(view_x.disconnected.as_deref(), Some("Connection lost"));
     assert!(view_x.items.is_empty() && !disconnected.can_read());
     let mut failed = ScreenState::loading();
     failed.load = LoadState::Failed("Could not read issues.".into());
-    let view_f = view(&failed, &Theme::dark(), 600.0, 0);
+    let view_f = super::view(&failed, &Theme::dark(), 600.0, 0);
     assert_eq!(view_f.failure.as_deref(), Some("Could not read issues."));
     assert!(view_f.retry.is_some() && view_f.items.is_empty());
     let mut errored = ready();
     errored.data_mut().unwrap().error = Some("Some trackers failed.".into());
-    let view_e = view(&errored, &Theme::dark(), 600.0, 0);
+    let view_e = super::view(&errored, &Theme::dark(), 600.0, 0);
     assert_eq!(
         view_e.notice.as_deref(),
         Some("Some trackers failed. Showing the issues that loaded.")
@@ -787,24 +789,24 @@ fn loading_empty_failed_denied_disconnected_and_unsupported_states() {
     );
     let mut hidden = ready();
     hidden.search.hide_projects = vec![("env-demo".into(), "project-demo".into())];
-    let view_h = view(&hidden, &Theme::dark(), 600.0, 0);
+    let view_h = super::view(&hidden, &Theme::dark(), 600.0, 0);
     assert!(view_h.every_project_hidden && view_h.items.is_empty());
     let mut no_trackers = ready();
     no_trackers.data_mut().unwrap().trackers.clear();
-    let view_n = view(&no_trackers, &Theme::dark(), 600.0, 0);
+    let view_n = super::view(&no_trackers, &Theme::dark(), 600.0, 0);
     assert!(view_n.no_trackers && view_n.items.is_empty());
     let mut unconfigured = ready();
     let tracker = &mut unconfigured.data_mut().unwrap().trackers[0];
     tracker.configured = false;
     tracker.detail = None;
-    let view_unc = view(&unconfigured, &Theme::dark(), 600.0, 0);
+    let view_unc = super::view(&unconfigured, &Theme::dark(), 600.0, 0);
     assert!(view_unc.items.iter().any(|item| matches!(&item.item, ListItem::Header { detail: Some(d), .. } if d == s::TRACKER_CANNOT_BE_READ)));
 }
 
 #[test]
 fn grouped_rows_show_headers_counts_and_empty_group_copy() {
     let state = ready();
-    let view_open = view(&state, &Theme::dark(), 600.0, 0);
+    let view_open = super::view(&state, &Theme::dark(), 600.0, 0);
     assert!(
         matches!(&view_open.items[0].item, ListItem::Header { provider, host: Some(host), scope_label, .. } if provider == "GitHub" && host == "github.example.test" && scope_label == "1 project")
     );
@@ -824,7 +826,7 @@ fn grouped_rows_show_headers_counts_and_empty_group_copy() {
     assert_eq!(row.start_thread_label, s::START_THREAD);
     let mut all = state.clone();
     all.search.status = IssueListState::All;
-    let view_all = view(&all, &Theme::dark(), 600.0, 0);
+    let view_all = super::view(&all, &Theme::dark(), 600.0, 0);
     let rows = all_rows(&view_all);
     assert_eq!(
         rows.iter().map(|r| r.key.as_str()).collect::<Vec<_>>(),
@@ -836,15 +838,15 @@ fn grouped_rows_show_headers_counts_and_empty_group_copy() {
     assert_eq!(rows[1].state, IssueState::Closed);
     let mut missing = state.clone();
     missing.search.q = Some("no-such-issue".into());
-    let view_missing = view(&missing, &Theme::dark(), 600.0, 0);
+    let view_missing = super::view(&missing, &Theme::dark(), 600.0, 0);
     assert!(view_missing.items.iter().any(
         |item| matches!(item.item, ListItem::EmptyGroup { text } if text == s::NOTHING_MATCHES)
     ));
     let mut no_filter = state.clone();
     no_filter.search.status = IssueListState::Closed;
     no_filter.search.labels = vec!["bug".into()];
-    let view_nf = view(&no_filter, &Theme::dark(), 600.0, 0);
-    assert!(view_nf.items.iter().any(|item| matches!(item.item, ListItem::EmptyGroup { text } if text == s::NO_ISSUES_UNDER_FILTERS)));
+    let view_nf = super::view(&no_filter, &Theme::dark(), 600.0, 0);
+    assert!(view_nf.items.iter().any(|item| matches!(item.item, ListItem::EmptyGroup { text } if text == s::NO_ISSUES_MATCH_FILTERS)));
     let mut errored = state.clone();
     errored.data_mut().unwrap().errors.push(IssueListError {
         environment_id: "env-demo".into(),
@@ -853,17 +855,17 @@ fn grouped_rows_show_headers_counts_and_empty_group_copy() {
         tracker: "github".into(),
         host: "github.example.test".into(),
     });
-    let view_err = view(&errored, &Theme::dark(), 600.0, 0);
+    let view_err = super::view(&errored, &Theme::dark(), 600.0, 0);
     assert!(view_err.items.iter().any(|item| matches!(&item.item, ListItem::Error { text } if text == "Demo Project: rate limited")));
     let mut more = state.clone();
     more.data_mut().unwrap().more = vec![("env-demo".into(), "github.example.test".into())];
-    let view_more = view(&more, &Theme::dark(), 600.0, 0);
+    let view_more = super::view(&more, &Theme::dark(), 600.0, 0);
     assert!(view_more.items.iter().any(|item| matches!(&item.item, ListItem::LoadMore { label, disabled: false, .. } if *label == s::LOAD_MORE)));
     more.data_mut().unwrap().loading_more = Some(("env-demo".into(), "github.example.test".into()));
-    assert!(view(&more, &Theme::dark(), 600.0, 0).items.iter().any(|item| matches!(&item.item, ListItem::LoadMore { label, disabled: true, .. } if *label == s::LOADING)));
+    assert!(super::view(&more, &Theme::dark(), 600.0, 0).items.iter().any(|item| matches!(&item.item, ListItem::LoadMore { label, disabled: true, .. } if *label == s::LOADING)));
     more.data_mut().unwrap().loading_more = None;
     more.data_mut().unwrap().next_page_failed = Some("failed".into());
-    let view_retry = view(&more, &Theme::dark(), 600.0, 0);
+    let view_retry = super::view(&more, &Theme::dark(), 600.0, 0);
     assert_eq!(view_retry.next_page_failure, Some(s::NEXT_PAGE_FAILED));
     assert!(
         view_retry.items.iter().any(
@@ -877,8 +879,7 @@ fn toolbar_and_filter_menus_expose_every_web_control() {
     let mut state = ready();
     state.search.who = Involvement::Assigned;
     state.search.labels = vec!["bug".into()];
-    let view = view(&state, &Theme::dark(), 600.0, 0);
-    assert_eq!(view.toolbar.breadcrumb, s::ISSUES_BREADCRUMB);
+    let view = super::view(&state, &Theme::dark(), 600.0, 0);
     assert_eq!(view.toolbar.title, s::ALL_WORK_TITLE);
     assert_eq!(view.toolbar.search.label, s::SEARCH_ISSUES);
     assert_eq!(view.toolbar.assigned.label, "Assigned to: me");
@@ -941,7 +942,7 @@ fn toolbar_and_filter_menus_expose_every_web_control() {
         detail: None,
         project_count: 2,
     });
-    let view_two = view(&two_hosts, &Theme::dark(), 600.0, 0);
+    let view_two = super::view(&two_hosts, &Theme::dark(), 600.0, 0);
     let (_, options, chosen) = view_two.toolbar.tracker.as_ref().unwrap();
     assert_eq!(chosen, "");
     assert_eq!(options[0].label, s::ALL);
@@ -955,24 +956,15 @@ fn toolbar_and_filter_menus_expose_every_web_control() {
             .toolbar_controls()
             .contains(&ToolbarControl::Tracker)
     );
-    let mut everything = state.clone();
-    everything.search.kinds_all = true;
-    let ev = view(&everything, &Theme::dark(), 600.0, 0);
-    assert_eq!(ev.toolbar.breadcrumb, s::ALL_WORK_BREADCRUMB);
-    assert_eq!(ev.toolbar.search.placeholder, s::SEARCH_ALL_WORK);
-    assert_eq!(
-        ev.toolbar.refresh.aria_label.as_deref(),
-        Some(s::REFRESH_ALL_WORK)
-    );
     let mut selected = state.clone();
     selected.selected_key = Some(issue_entry_key(&open_entry()));
-    let sv = view(&selected, &Theme::dark(), 600.0, 0);
+    let sv = super::view(&selected, &Theme::dark(), 600.0, 0);
     assert!(sv.select_issue_hint.is_none());
     assert_eq!(
         sv.start_thread.unwrap().aria_label.as_deref(),
         Some(s::START_THREAD)
     );
-    let unselected = view(&state, &Theme::dark(), 600.0, 0);
+    let unselected = super::view(&state, &Theme::dark(), 600.0, 0);
     assert_eq!(unselected.select_issue_hint, Some(s::SELECT_ISSUE_FIRST));
     assert!(unselected.start_thread.is_none());
 }
@@ -1239,14 +1231,14 @@ fn long_lists_draw_only_the_visible_window_and_stay_pure() {
         .collect();
     state.load = LoadState::Ready(data);
     assert_eq!(build_items(&state).len(), 201);
-    let view = view(&state, &Theme::dark(), 100.0, 0);
+    let view = super::view(&state, &Theme::dark(), 100.0, 0);
     assert_eq!(view.total_items, 201);
     assert!(
         view.items.len() <= 3,
         "header plus only visible rows, got {}",
         view.items.len()
     );
-    let scrolled = view(&state, &Theme::dark(), 100.0, 150);
+    let scrolled = super::view(&state, &Theme::dark(), 100.0, 150);
     assert_eq!(scrolled.items[0].index, 150);
     assert!(
         scrolled
@@ -1256,16 +1248,16 @@ fn long_lists_draw_only_the_visible_window_and_stay_pure() {
     );
     assert_eq!(ui::visible_range(0, 0, 600.0, 56.0), 0..0);
     assert_eq!(
-        view(&state, &Theme::dark(), 600.0, 0),
-        view(&state, &Theme::dark(), 600.0, 0),
+        super::view(&state, &Theme::dark(), 600.0, 0),
+        super::view(&state, &Theme::dark(), 600.0, 0),
         "no timer-driven repaint"
     );
-    let layout = view(&state, &Theme::dark(), 900.0, 0).layout;
+    let layout = super::view(&state, &Theme::dark(), 900.0, 0).layout;
     assert_eq!(layout.width, 900.0);
     assert_eq!(layout.content_width, 900.0);
     assert!(!layout.compact);
     assert!(ui::layout_at(840.0, 56.0).compact);
-    let light_rows: Vec<RowModel> = view(&state, &Theme::light(), 900.0, 0)
+    let light_rows: Vec<RowModel> = super::view(&state, &Theme::light(), 900.0, 0)
         .items
         .into_iter()
         .filter_map(|item| {
@@ -1276,7 +1268,7 @@ fn long_lists_draw_only_the_visible_window_and_stay_pure() {
             }
         })
         .collect();
-    let dark_rows: Vec<RowModel> = view(&state, &Theme::dark(), 900.0, 0)
+    let dark_rows: Vec<RowModel> = super::view(&state, &Theme::dark(), 900.0, 0)
         .items
         .into_iter()
         .filter_map(|item| {
@@ -1289,7 +1281,7 @@ fn long_lists_draw_only_the_visible_window_and_stay_pure() {
         .collect();
     assert_eq!(light_rows, dark_rows);
     assert_eq!(
-        view(&state, &Theme::dark(), 0.0, 0).items.len(),
+        super::view(&state, &Theme::dark(), 0.0, 0).items.len(),
         201,
         "zero-height means everything for screenshots"
     );

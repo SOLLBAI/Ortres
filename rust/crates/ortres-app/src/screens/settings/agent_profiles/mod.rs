@@ -9,7 +9,7 @@
 //! contract; they are private here until F3 lands so the screen stays testable, like F8.
 //! Every server mutation and navigation goes through one `AgentProfileAction` callback (F4).
 
-mod strings;
+pub mod strings;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -1046,7 +1046,7 @@ impl AgentProfilesScreen {
             if menu_open {
                 let profile_for_edit = profile.clone();
                 let environment_id = environment.environment_id.clone();
-                let profile_id = profile.id.clone();
+
                 control = control.child(self.button(
                     &format!("edit-{}", profile.id),
                     copy::EDIT,

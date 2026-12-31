@@ -3,7 +3,7 @@
 //! files. Colours, sizes and fonts come from `crate::theme::Theme` (F2). Controls are private to
 //! this screen until the F3 `crate::ui` controls land, matching the F8 General screen.
 
-mod strings;
+pub mod strings;
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -727,10 +727,10 @@ pub fn inference_server_from_draft(
     } else {
         Some(draft.fallback_server_id.as_str())
     };
-    if let Some(fallback) = fallback {
-        if Some(fallback) == id.as_deref() || !existing_ids.contains(fallback) {
-            issues.fallback_server_id = Some(copy::ERROR_FALLBACK.to_owned());
-        }
+    if let Some(fallback) = fallback
+        && (Some(fallback) == id.as_deref() || !existing_ids.contains(fallback))
+    {
+        issues.fallback_server_id = Some(copy::ERROR_FALLBACK.to_owned());
     }
     if !issues.is_empty() || id.is_none() || base_url.is_none() {
         return Err(issues);

@@ -3,9 +3,9 @@
 //! come from `crate::theme::Theme` (F2). Controls are private to this screen until the F3
 //! `crate::ui` controls land, matching the F8 General screen.
 
-mod strings;
+pub mod strings;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -266,36 +266,47 @@ pub fn parse_when_expression_draft(expression: &str) -> Result<Option<String>, S
         .chars()
         .filter(|ch| !ch.is_whitespace())
         .collect::<String>();
-    if normalized.is_empty()
-        || !normalized
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '!' | '&' | '|' | '(' | ')'))
-        || normalized.contains("&&&")
-        || normalized.contains("|||")
-    {
-        return Err(copy::INVALID_WHEN.to_owned());
-    }
-    let mut depth = 0_i32;
-    for ch in normalized.chars() {
-        match ch {
-            '(' => depth += 1,
-            ')' => {
-                depth -= 1;
-                if depth < 0 {
-                    return Err(copy::INVALID_WHEN.to_owned());
-                }
-            }
-            _ => {}
-        }
-    }
-    if depth != 0
-        || normalized.ends_with('!')
-        || normalized.starts_with('&')
-        || normalized.starts_with('|')
-    {
+    if !is_when_expression(trimmed) {
         return Err(copy::INVALID_WHEN.to_owned());
     }
     Ok(Some(normalized))
+}
+
+/// The grammar of `parseKeybindingWhenExpression`: names joined by `&&` and `||`, with `!` and
+/// parentheses.
+fn is_when_expression(expression: &str) -> bool {
+    let mut rest = expression.trim_start();
+    let mut needs_value = true;
+    let mut depth = 0_usize;
+    while let Some(first) = rest.chars().next() {
+        let taken = if needs_value {
+            match first {
+                '!' => 1,
+                '(' => {
+                    depth += 1;
+                    1
+                }
+                _ if first.is_ascii_alphabetic() || first == '_' => {
+                    needs_value = false;
+                    rest.find(|ch: char| {
+                        !(ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-'))
+                    })
+                    .unwrap_or(rest.len())
+                }
+                _ => return false,
+            }
+        } else if rest.starts_with("&&") || rest.starts_with("||") {
+            needs_value = true;
+            2
+        } else if first == ')' && depth > 0 {
+            depth -= 1;
+            1
+        } else {
+            return false;
+        };
+        rest = rest[taken..].trim_start();
+    }
+    !needs_value && depth == 0
 }
 
 pub fn conflicts_with_when(left: &str, right: &str) -> bool {
@@ -692,10 +703,11 @@ impl KeybindingsModel {
                 "source": "Custom",
             }),
         );
-        if let Some(previous) = &previous {
-            if previous.id != id && previous.command != new_binding.command {
-                patch.insert(previous.command.clone(), Value::Null);
-            }
+        if let Some(previous) = &previous
+            && previous.id != id
+            && previous.command != new_binding.command
+        {
+            patch.insert(previous.command.clone(), Value::Null);
         }
         if let Some(previous) = &previous {
             if let Some(row) = self.rows.iter_mut().find(|row| row.id == previous.id) {
@@ -931,9 +943,9 @@ impl Render for KeybindingsScreen {
                                     theme.colors.foreground
                                 })
                                 .child(if current_query.is_empty() {
-                                    copy::SEARCH_KEYBINDINGS
+                                    copy::SEARCH_KEYBINDINGS.to_owned()
                                 } else {
-                                    current_query.as_str()
+                                    current_query.clone()
                                 }),
                         )
                         .children((!read_only).then(|| {
@@ -985,9 +997,12 @@ impl Render for KeybindingsScreen {
                                 format!("reset-{id}"),
                                 copy::RESET_TO_DEFAULT,
                                 false,
-                                move |this, cx| {
-                                    this.model.reset_row(&id, &on_mutation);
-                                    cx.notify();
+                                {
+                                    let id = id.clone();
+                                    move |this, cx| {
+                                        this.model.reset_row(&id, &on_mutation);
+                                        cx.notify();
+                                    }
                                 },
                                 cx,
                             ));
@@ -1093,16 +1108,16 @@ impl Render for KeybindingsScreen {
                     .child(if self.model.new_row_open {
                         copy::NEW_KEYBINDING
                     } else {
-                        copy::EDIT_NAME
+                        copy::EDIT_SHORTCUT
                     })
                     .child(
                         div()
                             .text_size(theme.typography.text_2xs)
                             .text_color(theme.colors.muted_foreground)
                             .child(if draft.is_empty() {
-                                copy::PRESS_SHORTCUT
+                                copy::PRESS_SHORTCUT.to_owned()
                             } else {
-                                draft.as_str()
+                                draft.clone()
                             }),
                     )
                     .child(
@@ -1110,9 +1125,9 @@ impl Render for KeybindingsScreen {
                             .text_size(theme.typography.text_2xs)
                             .text_color(theme.colors.muted_foreground)
                             .child(if when.is_empty() {
-                                copy::ALWAYS
+                                copy::ALWAYS.to_owned()
                             } else {
-                                when.as_str()
+                                when.clone()
                             }),
                     )
                     .children((!conflicts.is_empty()).then(|| {

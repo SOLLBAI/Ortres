@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context as TaskContext, Poll};
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, Task, TestAppContext};
+use gpui_kit::{Task, TestAppContext};
 use serde_json::{Map, Value, json};
 
 use core::prelude::v1::test;

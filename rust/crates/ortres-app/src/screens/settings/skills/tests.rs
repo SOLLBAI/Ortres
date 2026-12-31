@@ -154,7 +154,7 @@ fn recorded_fixture_has_no_secrets_or_real_names_or_paths() {
     assert!(raw.contains("\"libraryPath\": \"/app/library\""));
     assert_eq!(fixture_result().skills.len(), 2);
     assert_eq!(fixture_result().mcp_servers.len(), 2);
-    assert_eq!(fixture_marketplace().len(), 2);
+    assert_eq!(fixture_marketplace().len(), 3);
 }
 
 #[test]
@@ -219,7 +219,11 @@ fn loading_empty_failed_denied_disconnected_and_no_environment_states() {
     );
     assert_eq!(skills_list_state(&scanning), ListState::Scanning);
     assert_eq!(mcp_list_state(&scanning), ListState::Scanning);
-    assert!(view(&scanning, &Theme::dark(), 600.0, 0).failure.is_none());
+    assert!(
+        super::view(&scanning, &Theme::dark(), 600.0, 0)
+            .failure
+            .is_none()
+    );
 
     let empty = ScreenState::loaded(
         "env-fixture",
@@ -231,7 +235,7 @@ fn loading_empty_failed_denied_disconnected_and_no_environment_states() {
     );
     assert_eq!(skills_list_state(&empty), ListState::Empty);
     assert_eq!(mcp_list_state(&empty), ListState::Empty);
-    let empty_view = view(&empty, &Theme::dark(), 600.0, 0);
+    let empty_view = super::view(&empty, &Theme::dark(), 600.0, 0);
     assert_eq!(empty_view.elements.len(), 2);
     assert!(
         matches!(&empty_view.elements[0], SectionRow::Empty { title, .. } if *title == s::NO_SKILLS_INSTALLED)
@@ -256,8 +260,8 @@ fn loading_empty_failed_denied_disconnected_and_no_environment_states() {
     denied.connection = Connection::Denied;
     assert!(denied.denied_visible());
     assert!(!denied.can_change());
-    assert!(view(&denied, &Theme::dark(), 600.0, 0).denied);
-    let denied_view = view(&denied, &Theme::dark(), 600.0, 0);
+    assert!(super::view(&denied, &Theme::dark(), 600.0, 0).denied);
+    let denied_view = super::view(&denied, &Theme::dark(), 600.0, 0);
     for row in denied_view.elements {
         if let SectionRow::Skill {
             add_button,
@@ -275,7 +279,7 @@ fn loading_empty_failed_denied_disconnected_and_no_environment_states() {
 
     let mut disconnected = scanning.clone();
     disconnected.connection = Connection::Disconnected("Connection lost".into());
-    let disconnected_view = view(&disconnected, &Theme::dark(), 600.0, 0);
+    let disconnected_view = super::view(&disconnected, &Theme::dark(), 600.0, 0);
     assert_eq!(
         disconnected_view.disconnected.as_deref(),
         Some("Connection lost")
@@ -286,7 +290,7 @@ fn loading_empty_failed_denied_disconnected_and_no_environment_states() {
     assert!(no_env.choose_environment_visible());
     assert!(!no_env.scanning_visible());
     assert_eq!(skills_list_state(&no_env), ListState::Empty);
-    let no_env_view = view(&no_env, &Theme::dark(), 600.0, 0);
+    let no_env_view = super::view(&no_env, &Theme::dark(), 600.0, 0);
     assert!(no_env_view.no_environment);
 }
 
@@ -456,7 +460,7 @@ fn long_lists_draw_only_the_visible_window() {
         Connection::Connected { can_install: true },
         result,
     );
-    let view = view(&state, &Theme::dark(), 900.0, 0);
+    let view = super::view(&state, &Theme::dark(), 900.0, 0);
     let visible: Vec<_> = view
         .elements
         .iter()
@@ -471,7 +475,7 @@ fn long_lists_draw_only_the_visible_window() {
     assert_eq!(visible.first(), Some(&0));
     assert!(visible.len() <= 12, "drew {} rows", visible.len());
     assert_eq!(view.rows.len(), view.elements.len());
-    let scrolled = view(&state, &Theme::dark(), 900.0, 150);
+    let scrolled = super::view(&state, &Theme::dark(), 900.0, 150);
     assert!(matches!(
         scrolled.elements.first(),
         Some(SectionRow::Skill { index: 150, .. })
@@ -485,7 +489,7 @@ fn long_lists_draw_only_the_visible_window() {
 fn layout_is_single_column_and_full_at_ninety_pixels_width() {
     let state = loaded(true);
     for theme in [Theme::dark(), Theme::light()] {
-        let view = view(&state, &theme, 900.0, 0);
+        let view = super::view(&state, &theme, 900.0, 0);
         assert_eq!(view.layout.width, 900.0);
         assert!(view.layout.content_width <= 720.0);
         assert!(!view.layout.truncate_path);
@@ -501,7 +505,7 @@ fn rows_project_buttons_switches_and_busy_state() {
     let mut state = loaded(true);
     state.busy_skill = Some("/app/library/skills/release-checklist".into());
     state.busy_mcp = Some("docs-search".into());
-    let view = view(&state, &Theme::dark(), 900.0, 0);
+    let view = super::view(&state, &Theme::dark(), 900.0, 0);
     let lib_buttons = buttons_for_skill(&state.skills()[0], &view, 0);
     assert_eq!(
         lib_buttons
@@ -537,8 +541,8 @@ fn rows_project_buttons_switches_and_busy_state() {
 fn idle_render_is_pure_and_repeatable() {
     let state = loaded(true);
     let theme = Theme::light();
-    let first = view(&state, &theme, 900.0, 0);
-    let second = view(&state, &theme, 900.0, 0);
+    let first = super::view(&state, &theme, 900.0, 0);
+    let second = super::view(&state, &theme, 900.0, 0);
     assert_eq!(
         first, second,
         "same state and scroll must project the same view; no timer-driven repaint"

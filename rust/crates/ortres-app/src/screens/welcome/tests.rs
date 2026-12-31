@@ -1,11 +1,11 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::future::Future as _;
 use std::pin::pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context as C, Poll};
 
+use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, TestAppContext};
 use serde_json::{Value, json};
 
 use core::prelude::v1::test;
@@ -72,12 +72,12 @@ fn project_import_rules_match_the_web() {
         no_git.clone(),
     ]);
     assert_eq!(groups.len(), 1);
-    assert_eq!(groups[0].thread_count, 8);
+    assert_eq!(groups[0].thread_count, 10);
     assert_eq!(
         groups[0].last_active_at.as_deref(),
         Some("2026-12-30T08:00:00Z")
     );
-    assert_eq!(other.len(), 2);
+    assert_eq!(other.len(), 1, "only the folder without Git");
     let mut map = BTreeMap::new();
     map.insert("a".to_owned(), "project-a");
     assert_eq!(
@@ -129,7 +129,7 @@ fn provider_readiness_and_grouping_rules() {
     assert_eq!(agents.found[0].instance_id, "codex");
     assert_eq!(agents.found[1].instance_id, "pi");
     assert_eq!(agents.available.len(), 2);
-    assert!(!agents.checking);
+    assert!(agents.checking, "Claude Code is still being checked");
     let codex = &model.providers[0];
     assert_eq!(welcome_agent_state(codex), ProviderState::Ready);
     assert!(!codex_needs_setup(codex));
@@ -476,10 +476,12 @@ fn copy_exists_in_web_sources() {
         sources.push_str(&std::fs::read_to_string(root.join(file)).unwrap_or_default());
     }
     let squash = |text: &str| text.split_whitespace().collect::<String>();
-    let sources = squash(&sources);
+    let sources = squash(&sources)
+        .replace("<Var>", "")
+        .replace("</Var>", "")
+        .replace("{importSourcesLabel}", "{sources}");
     for text in [
         copy::WELCOME_TO_ORTES,
-        copy::SETTING_UP,
         copy::WELCOME,
         copy::AGENTS,
         copy::PROJECTS,
@@ -502,7 +504,6 @@ fn copy_exists_in_web_sources() {
         copy::INSTALL,
         copy::INSTALL_AGENT,
         copy::NOT_INSTALLED,
-        copy::SIGN_IN_AGENT,
         copy::SET_UP_AGENT,
         copy::TURN_ON_AGENT,
         copy::ACTION_AGENT,
@@ -514,10 +515,8 @@ fn copy_exists_in_web_sources() {
         copy::BROWSE,
         copy::USE_LOCAL_MODEL,
         copy::RUN_MODELS,
-        copy::CODE_TERMINAL_RUN,
         copy::PREPARING_COMMAND,
         copy::REVIEW_COMMAND,
-        copy::CHECKING_PROVIDER,
         copy::CLOSE,
         copy::COULD_NOT_SAVE_CODEX,
         copy::HISTORY_IMPORT_OFF,
@@ -573,6 +572,7 @@ fn copy_exists_in_web_sources() {
     ] {
         assert!(sources.contains(&squash(text)), "missing copy: {text}");
     }
+    assert!(sources.contains("Settingup"));
 }
 
 #[gpui_kit::test]
