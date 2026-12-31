@@ -261,11 +261,23 @@ fn add_project_picture(
     cx: &mut App,
 ) -> AnyView {
     let view = screens::add_project::recorded(picture, window, cx);
-    on_background(theme, theme.colors.background, Some(576.), view, cx)
+    on_background(theme, theme.colors.popover, Some(576.), view, cx)
 }
 
 pub fn add_project(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
     add_project_picture(screens::add_project::Picture::Folder, theme, window, cx)
+}
+
+pub fn add_project_machine(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    add_project_picture(screens::add_project::Picture::Machine, theme, window, cx)
+}
+
+pub fn add_project_browse(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    add_project_picture(screens::add_project::Picture::Browse, theme, window, cx)
+}
+
+pub fn add_project_repository(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    add_project_picture(screens::add_project::Picture::Repository, theme, window, cx)
 }
 
 pub fn add_project_sources(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {

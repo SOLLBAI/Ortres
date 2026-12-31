@@ -58,6 +58,18 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::add_project,
     },
     ScreenShot {
+        id: "add-project.machine",
+        build: crate::screens::add_project_machine,
+    },
+    ScreenShot {
+        id: "add-project.browse",
+        build: crate::screens::add_project_browse,
+    },
+    ScreenShot {
+        id: "add-project.repository",
+        build: crate::screens::add_project_repository,
+    },
+    ScreenShot {
         id: "add-project.sources",
         build: crate::screens::add_project_sources,
     },

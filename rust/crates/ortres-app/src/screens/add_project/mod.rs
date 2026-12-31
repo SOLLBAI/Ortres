@@ -20,6 +20,7 @@ use crate::live::commands::{holds, new_id, notify, notify_failure, now_ms, reaso
 use crate::live::{self, Live};
 use crate::screens::snooze::iso_from_ms;
 use crate::shell::{Shell, navigate, render_placeholder};
+use crate::theme::Theme;
 use crate::ui::input::input_state;
 
 use model::Host;
@@ -52,8 +53,17 @@ pub fn open(start: Start, window: &mut Window, cx: &mut App) {
         }
         dialog
     });
-    window.open_dialog(cx, move |dialog, _, _| {
-        dialog.w(px(576.)).child(body.clone())
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let theme = Theme::installed(cx);
+        // The palette's views have no close button.
+        let close = matches!(body.read(cx).step, Step::Machine | Step::Folder);
+        dialog
+            .w(px(576.))
+            .p_0()
+            .rounded(theme.sizes.radius_2xl)
+            .bg(theme.colors.popover)
+            .close_button(close)
+            .child(body.clone())
     });
 }
 
