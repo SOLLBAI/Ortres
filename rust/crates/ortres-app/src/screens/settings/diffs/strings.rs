@@ -50,7 +50,6 @@ pub const OFFLINE_APPROVAL: &str = "Offline machines will not get this setting";
 pub const APPROVED: &str = "Approved";
 pub const NEEDS_APPROVAL: &str = "Needs approval";
 pub const OFF: &str = "Off";
-pub const ON: &str = "On";
 pub const APPROVE: &str = "Approve";
 pub const REVOKE: &str = "Revoke";
 pub const CANNOT_APPROVE: &str =

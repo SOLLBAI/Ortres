@@ -1,7 +1,5 @@
 //! Settings → Labs and Beta: both routes show the Beta section of labs settings.
-//! Follows `LabsSettingsPanel.tsx` and the `/settings/beta` redirect. Colours, sizes and fonts come
-//! from `crate::theme::Theme` (F2). Controls are private to this screen until the F3 `crate::ui`
-//! controls land, matching the F8 General screen.
+//! Follows `LabsSettingsPanel.tsx` and the `/settings/beta` redirect.
 
 pub mod strings;
 
@@ -12,6 +10,10 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use crate::theme::Theme;
+use crate::ui::{
+    Button, ButtonSize, ButtonVariant, SettingResetButton, SettingsPageContainer, SettingsRow,
+    SettingsSection, Switch,
+};
 
 pub use strings as copy;
 
@@ -385,274 +387,177 @@ impl LabsScreen {
     fn toggle(
         &self,
         key: &'static str,
+        label: &'static str,
         checked: bool,
         disabled: bool,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = &self.theme;
-        div()
-            .id(SharedString::from(format!("labs-toggle-{key}")))
-            .px_2()
-            .py_1()
-            .rounded(theme.sizes.radius_sm)
-            .border_1()
-            .border_color(theme.colors.border)
-            .bg(if checked {
-                theme.colors.accent
-            } else {
-                theme.colors.muted
-            })
-            .text_color(if checked {
-                theme.colors.accent_foreground
-            } else {
-                theme.colors.muted_foreground
-            })
-            .text_size(theme.typography.text_2xs)
-            .child(if checked { copy::ON } else { copy::OFF })
-            .opacity(if disabled { 0.5 } else { 1.0 })
-            .cursor_pointer()
-            .on_click(
-                cx.listener(move |this, _: &ClickEvent, _: &mut Window, cx| {
+    ) -> Switch {
+        Switch::new(format!("labs-toggle-{key}"))
+            .checked(checked)
+            .disabled(disabled)
+            .aria_label(label)
+            .on_change(
+                cx.listener(move |this, checked: &bool, _: &mut Window, cx| {
                     let on_mutation = Arc::clone(&this.on_mutation);
-                    this.model.set_flag(key, !checked, &on_mutation);
+                    this.model.set_flag(key, *checked, &on_mutation);
                     cx.notify();
                 }),
             )
-            .into_any_element()
+    }
+
+    fn row(&self, key: &'static str, cx: &mut Context<Self>) -> SettingsRow {
+        let settings = &self.model.settings;
+        let read_only = self.model.read_only();
+        let (title, description, checked) = match key {
+            "boringSidebarEnabled" => (
+                copy::BORING_SIDEBAR,
+                copy::BORING_SIDEBAR_DESCRIPTION.to_owned(),
+                settings.boring_sidebar_enabled,
+            ),
+            "guestSharingEnabled" => (
+                copy::GUEST_LINKS,
+                if self.model.guest_links_sign_in() {
+                    copy::GUEST_LINKS_SIGN_IN_DESCRIPTION.to_owned()
+                } else {
+                    format!(
+                        "{} {}. {}",
+                        copy::GUEST_LINKS_DESCRIPTION_1,
+                        copy::SHARING_ACCESS,
+                        copy::GUEST_LINKS_DESCRIPTION_2
+                    )
+                },
+                settings.guest_sharing_enabled,
+            ),
+            "linkedEnvironmentsEnabled" => (
+                copy::LINKED_ENVIRONMENTS,
+                format!(
+                    "{} {}. {}",
+                    copy::LINKED_ENVIRONMENTS_DESCRIPTION_1,
+                    copy::CONNECTIONS,
+                    copy::LINKED_ENVIRONMENTS_DESCRIPTION_2
+                ),
+                settings.linked_environments_enabled,
+            ),
+            "workflowsEnabled" => (
+                copy::WORKFLOWS,
+                copy::WORKFLOWS_DESCRIPTION.to_owned(),
+                settings.workflows_enabled,
+            ),
+            "workflowSkippedRunsKept" => return self.skipped_runs_row(cx),
+            "promptSuggestionsEnabled" => (
+                copy::SUGGEST_NEXT_PROMPT,
+                copy::PROMPT_SUGGESTIONS_DESCRIPTION.to_owned(),
+                settings.prompt_suggestions_enabled,
+            ),
+            "simlockDeviceHostsEnabled" => (
+                copy::SIMLOCK_HOSTS,
+                format!(
+                    "{} {} {} {}. {}",
+                    copy::SIMLOCK_DESCRIPTION_1,
+                    copy::SIMLOCK,
+                    copy::SIMLOCK_POOL,
+                    copy::DEVICES,
+                    copy::SIMLOCK_DESCRIPTION_2
+                ),
+                settings.simlock_device_hosts_enabled,
+            ),
+            _ => (
+                copy::FAST_WORKTREE,
+                copy::FAST_WORKTREE_DESCRIPTION.to_owned(),
+                settings.fast_worktree_checkout,
+            ),
+        };
+        let mut row = SettingsRow::new(format!("labs-{key}"), title).description(description);
+        if key == "guestSharingEnabled" {
+            if let Some(denial) = self.model.guest_links_denied() {
+                row = row.status(denial.to_owned());
+            }
+            if self.model.guest_links_sign_in() {
+                let on_navigate = Arc::clone(&self.on_navigate);
+                return row.control(
+                    Button::new("labs-sign-in")
+                        .label(copy::SIGN_IN)
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .on_click(move |_, _, _| on_navigate("/settings/access")),
+                );
+            }
+        }
+        row = row.control(self.toggle(key, title, checked, read_only, cx));
+        if key == "boringSidebarEnabled" && checked {
+            row = row.nested(
+                SettingsRow::new("labs-multiline", copy::BORING_SIDEBAR_MULTILINE)
+                    .description(copy::BORING_SIDEBAR_MULTILINE_DESCRIPTION)
+                    .control(self.toggle(
+                        "boringSidebarMultilineRows",
+                        copy::BORING_SIDEBAR_MULTILINE,
+                        settings.boring_sidebar_multiline_rows,
+                        read_only,
+                        cx,
+                    )),
+            );
+        }
+        row
+    }
+
+    fn skipped_runs_row(&self, cx: &mut Context<Self>) -> SettingsRow {
+        let kept = self.model.settings.workflow_skipped_runs_kept;
+        let row = SettingsRow::new("labs-skipped-runs", copy::SKIPPED_RUNS_KEPT)
+            .description(copy::SKIPPED_RUNS_DESCRIPTION)
+            .control(div().text_sm().child(if self.model.mixed_skipped_runs {
+                copy::MIXED.to_owned()
+            } else {
+                kept.to_string()
+            }));
+        if self.model.read_only()
+            || (kept == DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT && !self.model.mixed_skipped_runs)
+        {
+            return row;
+        }
+        row.reset_action(
+            SettingResetButton::new("labs-reset-skipped", copy::RESET_SKIPPED_RUNS).on_click(
+                cx.listener(|this, _: &ClickEvent, _: &mut Window, cx| {
+                    let on_mutation = Arc::clone(&this.on_mutation);
+                    this.model.reset_skipped_runs(&on_mutation);
+                    cx.notify();
+                }),
+            ),
+        )
     }
 }
 
 impl Render for LabsScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme.clone();
-        let state = self.model.page_state();
-        let read_only = self.model.read_only();
-        let mut rows: Vec<AnyElement> = Vec::new();
-
-        if state == ScreenState::Ready || state == ScreenState::Empty {
-            let keys = self.model.visible_rows();
-            let visible = visible_range(0.0, 900.0, 56.0, keys.len());
-            for key in &keys[visible] {
-                let (title, description, checked, disabled) = match *key {
-                    "boringSidebarEnabled" => (
-                        copy::BORING_SIDEBAR,
-                        copy::BORING_SIDEBAR_DESCRIPTION,
-                        self.model.settings.boring_sidebar_enabled,
-                        read_only,
-                    ),
-                    "workflowSkippedRunsKept" => {
-                        let kept = if self.model.mixed_skipped_runs {
-                            copy::MIXED.to_owned()
-                        } else {
-                            self.model.settings.workflow_skipped_runs_kept.to_string()
-                        };
-                        rows.push(
-                            div()
-                                .flex()
-                                .justify_between()
-                                .items_center()
-                                .gap_4()
-                                .py_3()
-                                .border_b_1()
-                                .border_color(theme.colors.border)
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_1()
-                                        .child(copy::SKIPPED_RUNS_DESCRIPTION)
-                                        .child(
-                                            div()
-                                                .text_size(theme.typography.text_2xs)
-                                                .text_color(theme.colors.muted_foreground)
-                                                .child(kept),
-                                        ),
-                                )
-                                .child(div().flex().gap_1().child(copy::SKIPPED_RUNS_KEPT).child(
-                                    if self.model.settings.workflow_skipped_runs_kept
-                                        != DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT
-                                        || self.model.mixed_skipped_runs
-                                    {
-                                        div()
-                                            .id("labs-reset-skipped")
-                                            .cursor_pointer()
-                                            .child(copy::RESET)
-                                            .on_click(cx.listener(
-                                                |this, _: &ClickEvent, _: &mut Window, cx| {
-                                                    let on_mutation = Arc::clone(&this.on_mutation);
-                                                    this.model.reset_skipped_runs(&on_mutation);
-                                                    cx.notify();
-                                                },
-                                            ))
-                                            .into_any_element()
-                                    } else {
-                                        div().into_any_element()
-                                    },
-                                ))
-                                .into_any_element(),
-                        );
-                        continue;
-                    }
-                    "guestSharingEnabled" => (
-                        copy::GUEST_LINKS,
-                        if self.model.guest_links_sign_in() {
-                            copy::GUEST_LINKS_SIGN_IN_DESCRIPTION
-                        } else {
-                            copy::GUEST_LINKS_DESCRIPTION_1
-                        },
-                        self.model.settings.guest_sharing_enabled,
-                        read_only || self.model.guest_links_sign_in(),
-                    ),
-                    "linkedEnvironmentsEnabled" => (
-                        copy::LINKED_ENVIRONMENTS,
-                        copy::LINKED_ENVIRONMENTS_DESCRIPTION_1,
-                        self.model.settings.linked_environments_enabled,
-                        read_only,
-                    ),
-                    "workflowsEnabled" => (
-                        copy::WORKFLOWS,
-                        copy::WORKFLOWS_DESCRIPTION,
-                        self.model.settings.workflows_enabled,
-                        read_only,
-                    ),
-                    "promptSuggestionsEnabled" => (
-                        copy::SUGGEST_NEXT_PROMPT,
-                        copy::PROMPT_SUGGESTIONS_DESCRIPTION,
-                        self.model.settings.prompt_suggestions_enabled,
-                        read_only,
-                    ),
-                    "simlockDeviceHostsEnabled" => (
-                        copy::SIMLOCK_HOSTS,
-                        copy::SIMLOCK_DESCRIPTION_2,
-                        self.model.settings.simlock_device_hosts_enabled,
-                        read_only,
-                    ),
-                    _ => (
-                        copy::FAST_WORKTREE,
-                        copy::FAST_WORKTREE_DESCRIPTION,
-                        self.model.settings.fast_worktree_checkout,
-                        read_only,
-                    ),
-                };
-                let control = if *key == "guestSharingEnabled" && self.model.guest_links_sign_in() {
-                    let on_navigate = Arc::clone(&self.on_navigate);
-                    div()
-                        .id("labs-sign-in")
-                        .px_3()
-                        .py_1()
-                        .rounded(theme.sizes.radius_sm)
-                        .border_1()
-                        .border_color(theme.colors.border)
-                        .text_size(theme.typography.text_2xs)
-                        .cursor_pointer()
-                        .child(copy::SIGN_IN)
-                        .on_click(cx.listener(move |_, _: &ClickEvent, _: &mut Window, _| {
-                            on_navigate("/settings/access");
-                        }))
-                        .into_any_element()
-                } else {
-                    self.toggle(key, checked, disabled, cx)
-                };
-                let mut row = div()
-                    .flex()
-                    .justify_between()
-                    .items_center()
-                    .gap_4()
-                    .py_3()
-                    .border_b_1()
-                    .border_color(theme.colors.border)
-                    .child(
-                        div().flex().flex_col().gap_1().child(title).child(
-                            div()
-                                .text_size(theme.typography.text_2xs)
-                                .text_color(theme.colors.muted_foreground)
-                                .child(description),
-                        ),
-                    )
-                    .child(control);
-                if let Some(denial) = self.model.guest_links_denied()
-                    && *key == "guestSharingEnabled"
-                {
-                    row = row.child(
-                        div()
-                            .text_size(theme.typography.text_2xs)
-                            .text_color(theme.colors.warning)
-                            .child(denial.to_owned()),
-                    );
-                }
-                if *key == "boringSidebarEnabled" && checked {
-                    row = row.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .pl_3()
-                            .child(
-                                div()
-                                    .flex()
-                                    .justify_between()
-                                    .child(copy::BORING_SIDEBAR_MULTILINE)
-                                    .child(self.toggle(
-                                        "boringSidebarMultilineRows",
-                                        self.model.settings.boring_sidebar_multiline_rows,
-                                        read_only,
-                                        cx,
-                                    )),
-                            )
-                            .into_any_element(),
-                    );
-                }
-                rows.push(row.into_any_element());
-            }
-        }
-
-        let body = match state {
-            ScreenState::Loading => div().child(copy::LOADING).into_any_element(),
-            ScreenState::Disconnected => div().child(copy::DISCONNECTED).into_any_element(),
-            ScreenState::Failed => div()
-                .text_color(theme.colors.error)
-                .child(copy::FAILED)
-                .into_any_element(),
-            ScreenState::NoPermission => div()
-                .text_color(theme.colors.muted_foreground)
-                .child(copy::NO_PERMISSION)
-                .into_any_element(),
-            ScreenState::Empty => div().child(copy::BETA).into_any_element(),
-            ScreenState::Ready => div()
-                .flex()
-                .flex_col()
-                .rounded(theme.sizes.radius_xl)
-                .border_1()
-                .border_color(theme.colors.border)
-                .bg(theme.colors.card)
-                .px_4()
-                .children(rows)
-                .into_any_element(),
+        let notice = match self.model.page_state() {
+            ScreenState::Loading => Some(copy::LOADING),
+            ScreenState::Disconnected => Some(copy::DISCONNECTED),
+            ScreenState::Failed => Some(copy::FAILED),
+            ScreenState::NoPermission => Some(copy::NO_PERMISSION),
+            ScreenState::Empty | ScreenState::Ready => None,
         };
-
+        let mut page = SettingsPageContainer::new("settings-labs-page");
+        if let Some(notice) = notice {
+            page = page.child(
+                div()
+                    .text_sm()
+                    .text_color(theme.colors.muted_foreground)
+                    .child(notice),
+            );
+        } else {
+            let mut section = SettingsSection::new("beta", copy::BETA);
+            for key in self.model.visible_rows() {
+                section = section.child(self.row(key, cx));
+            }
+            page = page.child(section);
+        }
         div()
             .id("settings-labs")
             .size_full()
+            .overflow_y_scroll()
             .bg(theme.colors.background)
             .text_color(theme.colors.foreground)
-            .text_size(theme.typography.interface_size)
-            .child(
-                div()
-                    .max_w(px(900.0))
-                    .mx_auto()
-                    .p_6()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .child(div().text_size(px(20.0)).child(copy::BETA))
-                    .child(
-                        div()
-                            .text_size(theme.typography.text_2xs)
-                            .text_color(theme.colors.muted_foreground)
-                            .child(self.model.environment_label.clone()),
-                    )
-                    .child(body),
-            )
+            .child(page)
     }
 }
 
