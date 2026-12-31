@@ -1,4 +1,4 @@
-use gpui_kit::component::IconName;
+use gpui_kit::component::Icon;
 use gpui_kit::component::empty::{
     Empty as KitEmpty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia,
     EmptyMediaVariant as KitEmptyMediaVariant, EmptyTitle,
@@ -28,7 +28,7 @@ pub enum EmptyMediaVariant {
 pub struct Empty {
     id: SharedString,
     size: EmptySize,
-    media: Option<(IconName, EmptyMediaVariant)>,
+    media: Option<(Icon, EmptyMediaVariant)>,
     title: Option<SharedString>,
     description: Option<SharedString>,
     action: Option<AnyElement>,
@@ -51,8 +51,8 @@ impl Empty {
         self
     }
 
-    pub fn icon(mut self, icon: IconName, variant: EmptyMediaVariant) -> Self {
-        self.media = Some((icon, variant));
+    pub fn icon(mut self, icon: impl Into<Icon>, variant: EmptyMediaVariant) -> Self {
+        self.media = Some((icon.into(), variant));
         self
     }
 
@@ -85,11 +85,7 @@ impl RenderOnce for Empty {
                 EmptyMediaVariant::Default => KitEmptyMediaVariant::Default,
                 EmptyMediaVariant::Icon => KitEmptyMediaVariant::Icon,
             };
-            header = header.media(
-                EmptyMedia::new()
-                    .with_variant(media_variant)
-                    .child(gpui_kit::component::Icon::new(icon)),
-            );
+            header = header.media(EmptyMedia::new().with_variant(media_variant).child(icon));
         }
         if let Some(title) = self.title {
             header = header.title(EmptyTitle::new().child(title));

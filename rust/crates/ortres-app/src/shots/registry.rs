@@ -213,6 +213,18 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         id: "thread-panel-document",
         build: crate::screens::panel_document,
     },
+    ScreenShot {
+        id: "workflows",
+        build: crate::screens::workflows,
+    },
+    ScreenShot {
+        id: "workflows-run",
+        build: crate::screens::workflows_run,
+    },
+    ScreenShot {
+        id: "workflows-definitions",
+        build: crate::screens::workflows_definitions,
+    },
 ];
 
 /// Look a screen up by its id, for the Windows child process and the tests.
