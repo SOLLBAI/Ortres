@@ -1738,7 +1738,7 @@ impl BrowserView {
                     .when(!recent.is_empty(), |column| {
                         column.child(
                             section()
-                                .child(heading(AssetIcon::History, strings::RECENTLY_USED))
+                                .child(heading(AssetIcon::RotateCcwClock, strings::RECENTLY_USED))
                                 .child(group().children(recent)),
                         )
                     })
