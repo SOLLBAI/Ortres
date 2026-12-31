@@ -1,7 +1,6 @@
 //! Chat Markdown for `ortres-app`, built on gpui-base's `TextView::markdown` (markdown-rs GFM
 //! tables, task lists, footnotes and streaming). GitHub alerts use `block_surface`; links and
-//! citation chips reuse the shared link helpers; fenced code stays plain until syntax highlighting
-//! is approved.
+//! citation chips reuse the shared link helpers; [`syntax`] colours fenced code.
 
 pub mod chips;
 pub mod code_block;
