@@ -126,6 +126,10 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::settings_diffs,
     },
     ScreenShot {
+        id: "settings-worktrees",
+        build: crate::screens::settings_worktrees,
+    },
+    ScreenShot {
         id: "settings-general",
         build: crate::screens::settings_general,
     },

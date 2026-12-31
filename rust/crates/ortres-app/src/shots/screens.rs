@@ -152,13 +152,6 @@ recorded!(
     Arc::new(|_| {})
 );
 recorded!(
-    settings_diffs,
-    settings::diffs,
-    DiffsScreen,
-    DiffsModel,
-    Arc::new(|_| {})
-);
-recorded!(
     settings_general,
     settings::general,
     GeneralScreen,
@@ -245,19 +238,21 @@ recorded!(
     Arc::new(|_| screens::welcome::ActionOutcome::Success)
 );
 
-pub fn settings_labs(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
-    use screens::settings::labs::{LabsModel, LabsScreen, Page};
-    let theme = theme.clone();
-    cx.new(|_| {
-        LabsScreen::new(
-            theme,
-            Page::Labs,
-            LabsModel::recorded(),
-            Arc::new(|_| {}),
-            Arc::new(|_| {}),
-        )
-    })
-    .into()
+pub fn settings_labs(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(|cx| screens::settings::labs::LabsScreen::recorded(window, cx))
+        .into()
+}
+
+pub fn settings_diffs(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::settings::diffs::{DiffsScreen, Panel};
+    cx.new(|cx| DiffsScreen::recorded(Panel::Diffs, window, cx))
+        .into()
+}
+
+pub fn settings_worktrees(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::settings::diffs::{DiffsScreen, Panel};
+    cx.new(|cx| DiffsScreen::recorded(Panel::Worktrees, window, cx))
+        .into()
 }
 
 pub fn settings_source_control(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
