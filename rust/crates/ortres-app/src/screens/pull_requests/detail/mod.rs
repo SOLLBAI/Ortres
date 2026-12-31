@@ -4,7 +4,7 @@
 
 mod header;
 pub mod model;
-pub(super) mod parts;
+pub(in crate::screens) mod parts;
 pub mod strings;
 mod summary;
 
@@ -39,7 +39,7 @@ use crate::ui::{
 };
 use model::{Activity, ChecksState, Detail, Reference, Target, Term, checks_state, parse_check};
 use strings as copy;
-pub(super) use summary::label_color;
+pub(in crate::screens) use summary::label_color;
 
 pub const SCREEN_ID: &str = "P1";
 pub const IMPLEMENTED: bool = true;
@@ -63,7 +63,7 @@ pub enum Tab {
 }
 
 /// One read of the server: the last answer stays while the next one is on its way.
-pub(super) struct Loaded<T> {
+pub(in crate::screens) struct Loaded<T> {
     pub value: Option<Arc<T>>,
     pub error: Option<DataError>,
     pub pending: bool,
@@ -112,7 +112,7 @@ impl<T> Loaded<T> {
     }
 }
 
-pub(super) fn decode<T: DeserializeOwned>(
+pub(in crate::screens) fn decode<T: DeserializeOwned>(
     method: &'static str,
     value: Value,
 ) -> Result<T, DataError> {
@@ -277,21 +277,14 @@ impl PullRequestScreen {
             && !self.detail.pending
             && (reconnected || (self.detail.value.is_none() && self.detail.error.is_none()))
         {
-            self.can_write = self.allowed("pullRequests.runAction", cx);
-            self.guide.can_write = self.allowed("pullRequests.generateReviewGuide", cx);
+            self.can_write = allowed("pullRequests.runAction", cx);
+            self.guide.can_write = allowed("pullRequests.generateReviewGuide", cx);
             self.load(cx);
         }
         self.sync_code_options(cx);
         if changed {
             cx.notify();
         }
-    }
-
-    fn allowed(&self, method: &str, cx: &App) -> bool {
-        let environment = Live::get(cx)
-            .and_then(Live::data)
-            .and_then(|data| data.environment(None).ok());
-        environment.is_some_and(|it| it.check_permission(method, &json!({})).is_ok())
     }
 
     /// Reads the pull request, its activity, its stack and its guide again.
@@ -504,11 +497,7 @@ impl PullRequestScreen {
     }
 
     pub(super) fn now(&self) -> i64 {
-        self.fixed_now.unwrap_or_else(|| {
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(0))
-        })
+        self.fixed_now.unwrap_or_else(now_ms)
     }
 
     pub(super) fn ago(&self, timestamp: &str) -> String {
@@ -711,6 +700,20 @@ impl PullRequestScreen {
                 .into_any_element(),
         )
     }
+}
+
+pub(in crate::screens) fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(0))
+}
+
+/// Whether the server lets this device call `method`.
+pub(in crate::screens) fn allowed(method: &str, cx: &App) -> bool {
+    let environment = Live::get(cx)
+        .and_then(Live::data)
+        .and_then(|data| data.environment(None).ok());
+    environment.is_some_and(|it| it.check_permission(method, &json!({})).is_ok())
 }
 
 fn parse_checks(value: &Value) -> Option<PullRequestDetailChecks> {

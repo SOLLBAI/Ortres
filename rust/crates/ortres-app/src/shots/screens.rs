@@ -234,6 +234,13 @@ fn pull_request(theme: &Theme, cx: &mut App, tab: screens::pull_requests::detail
     cx.new(|_| PullRequestScreen::recorded(theme, tab)).into()
 }
 
+pub fn pull_requests_list(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::pull_requests::list::PullRequestList;
+    let theme = theme.clone();
+    cx.new(|cx| PullRequestList::recorded(theme, window, cx))
+        .into()
+}
+
 pub fn pull_request_summary(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
     pull_request(theme, cx, screens::pull_requests::detail::Tab::Summary)
 }

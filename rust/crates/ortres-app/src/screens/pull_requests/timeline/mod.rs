@@ -26,7 +26,7 @@ pub fn render(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) -
 }
 
 /// The rows of a tab and how far it is scrolled. Only rows on screen are drawn.
-pub(super) struct TabList<R> {
+pub(in crate::screens) struct TabList<R> {
     pub rows: Vec<R>,
     pub state: ListState,
 }

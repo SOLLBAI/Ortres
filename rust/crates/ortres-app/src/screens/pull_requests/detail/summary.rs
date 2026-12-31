@@ -102,7 +102,7 @@ pub(super) fn reviewers(
 }
 
 /// Hosts send six hex digits; anything else has no colour.
-pub(in crate::screens::pull_requests) fn label_color(color: Option<&str>) -> Option<Hsla> {
+pub(in crate::screens) fn label_color(color: Option<&str>) -> Option<Hsla> {
     let digits = color?.trim_start_matches('#');
     (digits.len() == 6 && digits.bytes().all(|it| it.is_ascii_hexdigit()))
         .then(|| Rgba::try_from(format!("#{digits}").as_str()).ok())
