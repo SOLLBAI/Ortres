@@ -3,11 +3,13 @@
 //! know nothing about threads, so the review of a pull request can use them too.
 
 pub mod comment;
+pub mod expand;
 pub mod files;
+mod links;
 mod load;
 pub mod patch;
 mod rows;
-mod strings;
+pub mod strings;
 mod tool_call;
 mod turns;
 pub mod view;
@@ -18,14 +20,18 @@ use std::sync::Arc;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::notification::Notification;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_client::store::Rows;
 use ortres_shared::changed_file_kind::is_test_changed_file;
-use serde_json::json;
+use serde_json::{Value, json};
 
+use self::expand::Wanted;
 use self::files::ChangedFiles;
+use self::links::commit_url;
 use self::load::{Commit, Loaded, Selection, Target, read_commits, read_refs};
 use self::turns::{Turn, turns};
 use self::view::{DiffOptions, DiffView, stat};
@@ -33,7 +39,9 @@ use super::shared::{
     READ_FILES, code_font, failed, failure, folder, is_connected, may, menu_button, message,
     notice, preference, tool_button, toolbar,
 };
+use crate::live::commands::{notify, now_ms};
 use crate::live::{self, Live};
+use crate::screens::pull_requests::detail::model::relative_time;
 use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent, ToolDiff};
 use crate::theme::Theme;
 use crate::ui::{Skeleton, SkeletonShape};
@@ -109,6 +117,7 @@ fn options(hide_tests: bool, cx: &App) -> DiffOptions {
 impl DiffPanel {
     pub fn new(context: Entity<ThreadContext>, _: &mut Window, cx: &mut Context<Self>) -> Self {
         let panel = cx.weak_entity();
+        let reads = panel.clone();
         let opens = context.clone();
         let diff = cx.new(|cx| {
             DiffView::new(options(false, cx), cx)
@@ -122,6 +131,10 @@ impl DiffPanel {
                         this.context
                             .update(cx, |_, cx| cx.emit(ThreadEvent::InsertText(text)));
                     });
+                }))
+                .on_expand(Rc::new(move |wanted, window, cx| {
+                    let handle = window.window_handle();
+                    let _ = reads.update(cx, |this, cx| this.read_file(wanted, handle, cx));
                 }))
                 .on_open_file(Rc::new(move |path, _, cx| {
                     let tab = PanelTab::File {
@@ -299,6 +312,52 @@ impl DiffPanel {
         );
     }
 
+    /// Reads a file of the diff before and after, to show the lines the patch left out.
+    fn read_file(&mut self, wanted: Wanted, window: AnyWindowHandle, cx: &mut Context<Self>) {
+        // Only Git can name both sides; a turn or a tool call has its patch alone.
+        let Some(Target::Git { selection, cwd, .. }) = &self.shown else {
+            self.diff
+                .update(cx, |diff, _| diff.contents_failed(&wanted.key));
+            let failed = strings::NO_CONTENTS.to_owned();
+            notify(window, Notification::error(failed), cx);
+            return;
+        };
+        let kind = match selection {
+            Selection::Commit(_) => "commit",
+            Selection::Uncommitted => "working-tree",
+            _ => "branch-range",
+        };
+        let payload = wanted.payload(json!({
+            "cwd": cwd,
+            "sourceKind": kind,
+            "baseRef": self.loaded.base,
+            "headRef": self.loaded.head,
+        }));
+        live::call(
+            cx,
+            "review.getDiffFileContents",
+            payload,
+            move |this: &mut Self, answer, cx| {
+                let failed = match answer {
+                    Ok(answer) => {
+                        let text = |key: &str| answer[key].as_str().unwrap_or_default().to_owned();
+                        let (old, new) = (text("oldContents"), text("newContents"));
+                        let shown = this
+                            .diff
+                            .update(cx, |diff, cx| diff.give_contents(&wanted.key, old, new, cx));
+                        (!shown).then(|| strings::FILE_CHANGED.to_owned())
+                    }
+                    Err(error) => Some(failure(&error)),
+                };
+                if let Some(failed) = failed {
+                    this.diff
+                        .update(cx, |diff, _| diff.contents_failed(&wanted.key));
+                    notify(window, Notification::error(failed), cx);
+                }
+            },
+        );
+    }
+
     fn show(&mut self, mut loaded: Loaded, cx: &mut Context<Self>) {
         let document = Arc::new(std::mem::take(&mut loaded.document));
         self.loaded = loaded;
@@ -419,6 +478,51 @@ impl DiffPanel {
         }
     }
 
+    /// The identity of the thread's repository, which says where its commits are on its host.
+    fn repository_identity(&self, cx: &App) -> Value {
+        let thread_id = self.context.read(cx).thread_id();
+        let shell = Live::get(cx).and_then(Live::shell);
+        let identity = shell
+            .as_ref()
+            .zip(thread_id)
+            .and_then(|(shell, thread_id)| {
+                let snapshot = shell.snapshot.as_ref()?;
+                let thread = snapshot.threads.iter().find(|row| row.id() == thread_id)?;
+                let project_id = thread.str("projectId")?;
+                let project = snapshot
+                    .projects
+                    .iter()
+                    .find(|row| row.id() == project_id)?;
+                project.value().get("repositoryIdentity").cloned()
+            });
+        identity.unwrap_or_default()
+    }
+
+    /// The selected commit's name, a link where its host has a page for it.
+    fn commit_link(&self, theme: &Theme, cx: &App) -> Option<AnyElement> {
+        let Selection::Commit(sha) = &self.selection else {
+            return None;
+        };
+        let text = div()
+            .id("diff-commit")
+            .flex_none()
+            .text_xs()
+            .font_family(theme.typography.code_font_family.clone())
+            .text_color(theme.colors.muted_foreground)
+            .child(short(sha).to_owned());
+        Some(match commit_url(&self.repository_identity(cx), sha) {
+            Some(url) => {
+                let hint = SharedString::from(url.clone());
+                text.underline()
+                    .cursor_pointer()
+                    .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+                    .on_click(move |_, _, cx| cx.open_url(&url))
+                    .into_any_element()
+            }
+            None => text.into_any_element(),
+        })
+    }
+
     fn scope_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let label = self.scope_label();
         let panel = cx.entity();
@@ -426,6 +530,7 @@ impl DiffPanel {
             selection: self.selection.clone(),
             turns: self.turns.clone(),
             commits: self.commits.clone(),
+            identity: self.repository_identity(cx),
         });
         menu_button("diff-scope")
             .secondary()
@@ -513,6 +618,7 @@ impl DiffPanel {
             .min_w_0()
             .overflow_hidden()
             .child(self.scope_menu(cx))
+            .children(self.commit_link(theme, cx))
             .when(self.selection == Selection::Branch, |bar| {
                 let head = self.loaded.head.clone();
                 bar.when_some(head, |bar, head| {
@@ -793,6 +899,7 @@ struct Scopes {
     selection: Selection,
     turns: Vec<Turn>,
     commits: Option<(Vec<Commit>, bool)>,
+    identity: Value,
 }
 
 impl Scopes {
@@ -834,8 +941,7 @@ impl Scopes {
                     return menu.label(strings::NO_COMMITS);
                 }
                 let menu = list.iter().fold(menu, |menu, commit| {
-                    let selection = Selection::Commit(commit.sha.clone());
-                    menu.item(commits.item(commit.subject.clone(), selection, &commit_panel))
+                    menu.item(commits.commit_item(commit, &commit_panel))
                 });
                 if *truncated {
                     menu.label(strings::LATEST_COMMITS.replace("{count}", &list.len().to_string()))
@@ -843,6 +949,60 @@ impl Scopes {
                     menu
                 }
             })
+    }
+
+    /// A commit: its subject, how long ago it was made, and its name, which opens its page.
+    fn commit_item(&self, commit: &Commit, panel: &Entity<DiffPanel>) -> PopupMenuItem {
+        let selection = Selection::Commit(commit.sha.clone());
+        let checked = self.selection == selection;
+        let url = commit_url(&self.identity, &commit.sha);
+        let subject = SharedString::from(commit.subject.clone());
+        let ago = relative_time(&commit.committed_at, now_ms());
+        let name = SharedString::from(short(&commit.sha).to_owned());
+        let id = SharedString::from(format!("diff-commit-{}", commit.sha));
+        let panel = panel.clone();
+        PopupMenuItem::element(move |_, cx| {
+            let theme = Theme::installed(cx);
+            let muted = theme.colors.muted_foreground;
+            let sha = div()
+                .id(id.clone())
+                .flex_none()
+                .font_family(theme.typography.code_font_family.clone())
+                .text_color(muted)
+                .child(name.clone());
+            div()
+                .flex()
+                .w_full()
+                .items_center()
+                .gap_3()
+                .child(div().flex_1().min_w_0().truncate().child(subject.clone()))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(ago.clone()),
+                )
+                .child(match url.clone() {
+                    Some(url) => {
+                        let hint = strings::OPEN_COMMIT.replace("{sha}", &name);
+                        sha.text_xs()
+                            .underline()
+                            .cursor_pointer()
+                            .aria_label(hint)
+                            .on_click(move |_, _, cx| {
+                                // The row under it would select the commit.
+                                cx.stop_propagation();
+                                cx.open_url(&url);
+                            })
+                    }
+                    None => sha.text_xs(),
+                })
+        })
+        .checked(checked)
+        .on_click(move |_, _, cx| {
+            panel.update(cx, |this, cx| this.select(selection.clone(), cx));
+        })
     }
 
     fn item(

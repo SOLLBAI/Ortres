@@ -11,7 +11,7 @@ mod groups;
 mod icon;
 mod list;
 pub(crate) mod menu;
-mod merge;
+pub(crate) mod merge;
 pub(crate) mod model;
 mod older;
 pub(crate) mod picker;

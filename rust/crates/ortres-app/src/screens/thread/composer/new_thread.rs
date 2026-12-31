@@ -72,7 +72,8 @@ impl Composer {
                 .into_any_element();
         }
         row.flex_col()
-            .child(wordmark(cx))
+            // The picture would else be as high as it was drawn, 148, and sit in the middle.
+            .child(wordmark(cx).h(px(92.)))
             .child(
                 div()
                     .mt_2()

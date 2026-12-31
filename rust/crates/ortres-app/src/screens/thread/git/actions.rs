@@ -21,6 +21,7 @@ use crate::live::commands::{dispatch, holds, now_ms};
 use crate::screens::thread::page::ThreadContext;
 use crate::screens::thread::panel::details::row;
 use crate::theme::Theme;
+use crate::ui::brand::BrandIcon;
 use crate::ui::{Button, ButtonSize, ButtonVariant, Spinner, SpinnerSize, Tooltip};
 
 pub struct GitActions {
@@ -321,7 +322,7 @@ impl GitActions {
     fn render_row(
         &self,
         quick: rules::QuickAction,
-        icon: IconName,
+        icon: AnyElement,
         blocked: Option<String>,
         has_menu: bool,
         theme: &Theme,
@@ -330,7 +331,7 @@ impl GitActions {
         let view = cx.entity();
         let label = quick.label.clone();
         let hint = blocked.clone().unwrap_or_else(|| label.clone());
-        let content = row::content(row::icon(icon, theme), label.clone(), theme);
+        let content = row::content(icon, label.clone(), theme);
         h_flex()
             .id("git-actions-row")
             .role(Role::Group)
@@ -524,6 +525,23 @@ impl Render for GitActions {
             _ => IconName::GitCommitHorizontal,
         };
         let has_menu = status.is_some() || checkout.error().is_some();
+        // A step that asks the host for something shows the host's mark.
+        let asks_host = matches!(
+            quick.quick,
+            Quick::Run(Action::CreateRequest | Action::CommitPushRequest)
+        );
+        let provider = checkout
+            .local()
+            .and_then(|local| local.source_control_provider.as_ref());
+        let mark = provider
+            .filter(|_| asks_host)
+            .and_then(|provider| BrandIcon::of(&provider.kind))
+            .map(|mark| {
+                mark.size(px(16.))
+                    .color(theme.colors.muted_foreground)
+                    .into_any_element()
+            });
+        let icon = mark.unwrap_or_else(|| row::icon(icon, &theme).into_any_element());
         self.render_row(quick, icon, blocked, has_menu, &theme, cx)
     }
 }

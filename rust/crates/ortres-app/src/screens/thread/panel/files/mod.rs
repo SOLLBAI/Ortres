@@ -54,6 +54,28 @@ pub fn part(context: &Entity<ThreadContext>, window: &mut Window, cx: &mut App) 
     Some(cx.new(|cx| FileExplorer::new(context, window, cx)).into())
 }
 
+/// A file of the tree on its way to the message box, and what follows the pointer.
+#[derive(Clone)]
+pub struct DraggedFile {
+    pub path: String,
+}
+
+impl Render for DraggedFile {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::installed(cx);
+        div()
+            .px_2()
+            .py_1()
+            .rounded(theme.sizes.radius_md)
+            .border_1()
+            .border_color(theme.colors.border)
+            .bg(theme.colors.popover)
+            .text_xs()
+            .text_color(theme.colors.popover_foreground)
+            .child(self.path.clone())
+    }
+}
+
 struct Search {
     query: String,
     /// `None` until the first answer.
@@ -403,6 +425,9 @@ impl FileExplorer {
         let (view, context) = (cx.entity(), self.context.clone());
         tree_row(("file", index), shown, theme)
             .on_click(cx.listener(move |this, _, _, cx| this.activate(index, cx)))
+            .on_drag(DraggedFile { path: path.clone() }, |dragged, _, _, cx| {
+                cx.new(|_| dragged.clone())
+            })
             .context_menu(move |menu, window, cx| {
                 file_menu(menu, &path, &cwd, &view, &context, window, cx)
             })

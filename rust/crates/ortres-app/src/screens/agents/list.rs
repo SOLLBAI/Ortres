@@ -569,7 +569,6 @@ impl AgentsPage {
         let button = kit::pressable(SharedString::from(row.key.clone()), theme)
             .track_focus(&focus)
             .aria_label(row.name.clone())
-            .aria_selected(selected)
             .mb(px(2.))
             .w_full()
             .flex()
@@ -596,6 +595,9 @@ impl AgentsPage {
                 div()
                     .flex_1()
                     .min_w_0()
+                    // The words sat 2 px above the web's on screen.
+                    .relative()
+                    .top(px(2.))
                     .child(
                         div()
                             .flex()
@@ -719,7 +721,6 @@ impl AgentsPage {
             items = items.child(
                 kit::pressable(SharedString::from(format!("session-{id}")), theme)
                     .aria_label(title.to_owned())
-                    .aria_selected(selected)
                     .flex()
                     .items_center()
                     .gap(px(6.))
@@ -1019,7 +1020,7 @@ fn model_line(
         .text_size(theme.typography.text_4xs)
         .line_height(px(8.))
         .text_color(color)
-        .children(brand.map(|brand| brand.size(px(8.)).color(color)))
+        .children(brand.map(|brand| brand.size(px(12.)).color(color)))
         .child(div().truncate().child(detail))
 }
 
@@ -1112,7 +1113,8 @@ fn member(
                 .items_center()
                 .gap(px(6.))
                 .rounded(theme.sizes.radius_md)
-                .p_1()
+                // With the border of `pressable` this is the web's 4 px, a 36 px row.
+                .p(px(3.))
                 .hover(move |style| style.bg(colors.accent.opacity(0.6)))
                 .tooltip(kit::hint(about.join("\n")))
                 .on_click(cx.listener(move |page, _, window, cx| open(page, window, cx)))
