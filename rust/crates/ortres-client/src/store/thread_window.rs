@@ -2,15 +2,18 @@
 //! (`orchestrationV2Projection.ts`'s partial timeline).
 
 use super::row::Row;
+use super::thread_history::opens_turn;
 use super::thread_projection::{RowVisibility, ThreadProjection, VisibleRow, is_local};
 use ortres_shared::orchestration_v2_timeline::{
     TimelineRun, TimelineRunAttempt, TimelineTurnItem, create_orchestration_v2_turn_item_visibility,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// `PARTIAL_TIMELINE_LIVE_WINDOW_ITEMS`: older rows return through history paging.
 pub(super) const LIVE_WINDOW_ROWS: usize = 150;
+/// The turns a timeline keeps that nobody reads back in (`max_user_turns` of a snapshot).
+const LIVE_WINDOW_TURNS: usize = 10;
 
 /// `ApplyOrchestrationV2ProjectionEventOptions`
 #[derive(Clone, Copy, Debug, Default)]
@@ -18,8 +21,6 @@ pub(super) struct Window {
     /// Older history exists that is not loaded.
     pub partial: bool,
     pub latest_local_turn_ordinal: Option<i64>,
-    /// Drop the oldest rows past [`LIVE_WINDOW_ROWS`]; off once the reader loaded older ones.
-    pub trim: bool,
 }
 
 fn owned(row: &Row, key: &str) -> Option<String> {
@@ -138,12 +139,57 @@ fn is_active(item: &Row) -> bool {
     matches!(item.str("status"), Some("pending" | "running" | "waiting"))
 }
 
-/// `trimPartialTimeline`: drops the oldest rows and the items and messages only they used.
-pub(super) fn trim(projection: &mut ThreadProjection) {
-    let excess = projection
-        .visible_turn_items
-        .len()
-        .saturating_sub(LIVE_WINDOW_ROWS);
+/// Where the live window starts: the later of the last [`LIVE_WINDOW_TURNS`] turns and the
+/// last [`LIVE_WINDOW_ROWS`] rows, but never after the start of work that is not done or of a
+/// request that waits.
+fn window_start(projection: &ThreadProjection) -> usize {
+    let rows = &projection.visible_turn_items;
+    let by_turns = rows
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, row)| opens_turn(&row.item))
+        .nth(LIVE_WINDOW_TURNS - 1)
+        .map_or(0, |(at, _)| at);
+    let start = by_turns.max(rows.len().saturating_sub(LIVE_WINDOW_ROWS));
+    let unfinished: HashSet<&str> = projection
+        .runs
+        .iter()
+        .filter(|run| is_unfinished(run))
+        .map(Row::id)
+        .collect();
+    let pending = pending_requests(projection);
+    let needed = rows[..start].iter().position(|row| {
+        is_local(&projection.thread, row)
+            && (row
+                .item
+                .str("runId")
+                .is_some_and(|run| unfinished.contains(run))
+                || row
+                    .item
+                    .str("requestId")
+                    .is_some_and(|request| pending.contains(request)))
+    });
+    needed.unwrap_or(start)
+}
+
+fn pending_requests(projection: &ThreadProjection) -> HashSet<&str> {
+    projection
+        .runtime_requests
+        .iter()
+        .filter(|request| request.str("status") == Some("pending"))
+        .map(Row::id)
+        .collect()
+}
+
+/// `trimPartialTimeline`: drops the oldest rows and what only they used. Returns whether rows
+/// were dropped. A complete timeline (`partial` off) within the window is left alone, as
+/// nothing dropped from it could be paged back.
+pub(super) fn trim(projection: &mut ThreadProjection, partial: bool) -> bool {
+    let excess = window_start(projection);
+    if excess == 0 && !partial {
+        return false;
+    }
     if excess > 0 {
         Arc::make_mut(&mut projection.visible_turn_items).drain(..excess);
     }
@@ -153,12 +199,7 @@ pub(super) fn trim(projection: &mut ThreadProjection) {
         .filter(|row| is_local(&projection.thread, row))
         .map(|row| &*row.source_item_id)
         .collect();
-    let pending: HashSet<&str> = projection
-        .runtime_requests
-        .iter()
-        .filter(|request| request.str("status") == Some("pending"))
-        .map(Row::id)
-        .collect();
+    let pending = pending_requests(projection);
     let keep_item = |item: &Row| {
         shown.contains(item.id())
             || is_active(item)
@@ -205,6 +246,51 @@ pub(super) fn trim(projection: &mut ThreadProjection) {
     });
     projection.turn_items = turn_items;
     projection.messages = messages;
+    trim_details(projection);
+    excess > 0
+}
+
+/// Drops the plans and handoffs a fresh bounded snapshot would not hold either
+/// (`build_bounded_thread_projection`): it sends every other kind of record whole.
+fn trim_details(projection: &mut ThreadProjection) {
+    let referenced: HashSet<&str> = projection
+        .turn_items
+        .iter()
+        .filter_map(|item| item.str("planId").or_else(|| item.str("contextHandoffId")))
+        .collect();
+    let ordinals: HashMap<&str, i64> = projection
+        .runs
+        .iter()
+        .map(|run| (run.id(), run.ordinal()))
+        .collect();
+    let current: HashSet<&str> = projection
+        .runs
+        .iter()
+        .filter(|run| is_unfinished(run) || ordinals.values().all(|held| run.ordinal() >= *held))
+        .map(Row::id)
+        .collect();
+    let todo_list = projection
+        .plans
+        .iter()
+        .filter(|plan| {
+            plan.str("kind") == Some("todo_list") && plan.str("status") != Some("superseded")
+        })
+        .filter_map(|plan| Some((ordinals.get(plan.str("runId")?)?, plan.id())))
+        .max_by_key(|(ordinal, _)| **ordinal)
+        .map(|(_, id)| id);
+    let plans = filtered(&projection.plans, |plan| {
+        plan.str("status") == Some("active")
+            || todo_list == Some(plan.id())
+            || referenced.contains(plan.id())
+            // Its item can come after it.
+            || plan.str("runId").is_some_and(|run| current.contains(run))
+    });
+    let handoffs = filtered(&projection.context_handoffs, |handoff| {
+        matches!(handoff.str("status"), Some("pending" | "ready"))
+            || referenced.contains(handoff.id())
+    });
+    projection.plans = plans;
+    projection.context_handoffs = handoffs;
 }
 
 /// The rows to keep, as the same list when that is all of them.

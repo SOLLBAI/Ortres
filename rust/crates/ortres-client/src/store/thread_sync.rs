@@ -25,6 +25,8 @@ struct Core {
     state: Arc<ThreadState>,
     /// The sequence of the last event these rows include.
     sequence: i64,
+    /// The [`HistoryHold`]s that are alive.
+    holds: usize,
     awaiting_completion: bool,
 }
 
@@ -44,12 +46,37 @@ impl ThreadCell {
         let result = {
             let mut core = lock(&self.core);
             let mut state = ThreadState::clone(&core.state);
+            state.history.held = core.holds > 0;
             let result = edit(&mut state, core.awaiting_completion)?;
             core.state = Arc::new(state);
             result
         };
         (self.on_change)();
         Some(result)
+    }
+
+    /// Takes or gives back one hold. The last one given back drops the rows before the live
+    /// window at once, and reports that only when rows went.
+    fn hold(&self, take: bool) {
+        let dropped = {
+            let mut core = lock(&self.core);
+            core.holds = if take {
+                core.holds + 1
+            } else {
+                core.holds.saturating_sub(1)
+            };
+            let held = core.holds > 0;
+            if held == core.state.history.held {
+                return;
+            }
+            let sequence = core.sequence;
+            let state = Arc::make_mut(&mut core.state);
+            state.history.held = held;
+            !held && state.trim_history(sequence)
+        };
+        if dropped {
+            (self.on_change)();
+        }
     }
 
     fn set_status(&self, status: ThreadStatus, error: Option<&str>) {
@@ -73,6 +100,16 @@ pub(super) struct OpenThreadTask {
 /// A thread the store keeps current while any clone of this handle lives.
 #[derive(Clone)]
 pub struct OpenThread(Arc<OpenThreadTask>);
+
+/// Keeps every loaded row while it lives ([`OpenThread::hold_history`]). Every view of a
+/// thread shares it, so each reader has its own.
+pub struct HistoryHold(Arc<ThreadCell>);
+
+impl Drop for HistoryHold {
+    fn drop(&mut self) {
+        self.0.hold(false);
+    }
+}
 
 /// What [`OpenThread::load_earlier`] should fetch.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -115,6 +152,7 @@ impl OpenThread {
             core: Mutex::new(Core {
                 state: Arc::default(),
                 sequence: 0,
+                holds: 0,
                 awaiting_completion: false,
             }),
             on_change,
@@ -149,6 +187,13 @@ impl OpenThread {
     /// The thread as of now.
     pub fn state(&self) -> Arc<ThreadState> {
         self.0.cell.get()
+    }
+
+    /// Keeps the loaded rows until the answer is dropped, for a reader who is away from the
+    /// end. Without a hold, a long chat keeps its latest turns only.
+    pub fn hold_history(&self) -> HistoryHold {
+        self.0.cell.hold(true);
+        HistoryHold(Arc::clone(&self.0.cell))
     }
 
     /// Fetches older rows into the timeline. Dropping the future cancels the load.
@@ -601,5 +646,80 @@ impl Subscription for ThreadSync {
                 self.retries.defect()
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn a_hold_reports_a_change_only_when_rows_went() {
+        let told = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&told);
+        let cell = Arc::new(ThreadCell {
+            thread_id: "t".into(),
+            core: Mutex::new(Core {
+                state: Arc::default(),
+                sequence: 0,
+                holds: 0,
+                awaiting_completion: false,
+            }),
+            on_change: Arc::new(move || {
+                count.fetch_add(1, Ordering::Relaxed);
+            }),
+        });
+        let turn = |turn: usize| {
+            let item = json!({"id": format!("u{turn}"), "threadId": "t", "ordinal": turn,
+                "type": "user_message"});
+            json!({"visibility": "local", "sourceThreadId": "t", "sourceItemId": item["id"],
+                "item": item})
+        };
+        let mut projection = json!({"thread": {"id": "t"},
+            "visibleTurnItems": (0..11).map(turn).collect::<Vec<_>>()});
+        for key in [
+            "runs",
+            "attempts",
+            "nodes",
+            "subagents",
+            "providerSessions",
+            "providerThreads",
+            "providerTurns",
+            "runtimeRequests",
+            "messages",
+            "plans",
+            "turnItems",
+            "checkpointScopes",
+            "checkpoints",
+            "contextHandoffs",
+            "contextTransfers",
+        ] {
+            projection[key] = json!([]);
+        }
+        let held = |cell: &Arc<ThreadCell>| {
+            cell.hold(true);
+            HistoryHold(Arc::clone(cell))
+        };
+        let (one, two) = (held(&cell), held(&cell));
+        let snapshot = json!({"snapshotSequence": 1, "hasMoreHistory": false,
+            "projection": projection});
+        cell.update(|state, waiting| state.install(snapshot, waiting));
+        assert!(cell.get().history.held);
+        let rows = |cell: &ThreadCell| {
+            let state = cell.get();
+            state.projection.as_ref().unwrap().visible_turn_items.len()
+        };
+        let before = told.load(Ordering::Relaxed);
+        drop(one);
+        assert_eq!((told.load(Ordering::Relaxed), rows(&cell)), (before, 11));
+        drop(two);
+        assert_eq!(
+            (told.load(Ordering::Relaxed), rows(&cell)),
+            (before + 1, 10)
+        );
+        drop(held(&cell));
+        assert_eq!(told.load(Ordering::Relaxed), before + 1);
     }
 }

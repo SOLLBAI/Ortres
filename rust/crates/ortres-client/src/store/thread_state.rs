@@ -4,11 +4,8 @@ use super::row::number;
 use super::thread_events::{Applied, apply};
 use super::thread_history::{HistoryPage, Work, encode_cursor, merge_page};
 use super::thread_projection::ThreadProjection;
-use super::thread_window::{LIVE_WINDOW_ROWS, Window};
+use super::thread_window::{Window, trim};
 use serde_json::Value;
-
-/// `TEAM_SESSION_THREAD_TAG`
-const TEAM_SESSION_THREAD_TAG: &str = "agents-team-session";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ThreadStatus {
@@ -30,8 +27,10 @@ pub struct HistoryMeta {
     pub has_more: bool,
     pub loading: bool,
     pub error: Option<String>,
-    /// The reader loaded older rows, so live updates no longer drop the oldest ones.
-    pub expanded: bool,
+    /// A reader needs the loaded rows, so none are dropped.
+    pub held: bool,
+    /// The server pages history, so a dropped row can be loaded again.
+    pub(super) paged: bool,
     pub(super) latest_local_turn_ordinal: Option<i64>,
 }
 
@@ -44,6 +43,9 @@ impl HistoryMeta {
                 .and_then(Value::as_str)
                 .map(str::to_owned),
             has_more: snapshot.get("hasMoreHistory") == Some(&Value::Bool(true)),
+            paged: snapshot
+                .get("hasMoreHistory")
+                .is_some_and(Value::is_boolean),
             latest_local_turn_ordinal: snapshot
                 .get("latestLocalTurnOrdinal")
                 .filter(|ordinal| ordinal.is_number())
@@ -89,7 +91,9 @@ impl ThreadState {
     pub(super) fn install(&mut self, mut snapshot: Value, waiting: bool) -> Option<i64> {
         let sequence = snapshot.get("snapshotSequence").map(number)?;
         self.projection = Some(ThreadProjection::from_snapshot(&mut snapshot)?);
+        let held = self.history.held;
         self.history = HistoryMeta::of(&snapshot);
+        self.history.held = held;
         self.status = if self.error.is_some() {
             ThreadStatus::Cached
         } else {
@@ -119,47 +123,49 @@ impl ThreadState {
             .then(|| event.get("payload")?.get("ordinal").map(number))
             .flatten();
         let partial = self.history.has_more || self.history.cursor.is_some();
-        // A team session can start complete and outgrow the live window while its member runs.
-        let is_team_session = || {
-            projection
-                .thread
-                .get("tags")
-                .and_then(Value::as_array)
-                .is_some_and(|tags| tags.iter().any(|tag| tag == TEAM_SESSION_THREAD_TAG))
-        };
-        let trim = !self.history.expanded && (partial || is_team_session());
         let window = Window {
             partial,
             latest_local_turn_ordinal: self.history.latest_local_turn_ordinal,
-            trim,
         };
         let next = match apply(projection, event, window) {
             Applied::Unchanged => return EventResult::Unchanged,
             Applied::NeedsSnapshot => return EventResult::NeedsSnapshot,
             Applied::Changed(next) => next,
         };
-        if partial {
+        if partial || self.history.paged {
             self.history.latest_local_turn_ordinal =
                 self.history.latest_local_turn_ordinal.max(item_ordinal);
         }
-        let before = &projection.visible_turn_items;
-        let after = &next.visible_turn_items;
-        // Rows fell off the front, so the cursor moves to the new oldest one: paging back then
-        // fetches them instead of leaving a gap.
-        if trim
-            && after.len() == LIVE_WINDOW_ROWS
-            && before.len() >= LIVE_WINDOW_ROWS
-            && let (Some(oldest), Some(previous)) = (after.first(), before.first())
-            && (&oldest.source_thread_id, &oldest.source_item_id)
-                != (&previous.source_thread_id, &previous.source_item_id)
-        {
-            self.history.cursor = Some(encode_cursor(sequence, oldest));
-            self.history.has_more = true;
-        }
         self.projection = Some(next);
+        self.trim_history(sequence);
         self.status = status_when(waiting);
         self.error = None;
         EventResult::Applied
+    }
+
+    /// Drops the rows before the live window, unless a reader needs them or the server could
+    /// not send them again. `sequence` is that of the last event the rows include. Returns
+    /// whether rows were dropped.
+    pub(super) fn trim_history(&mut self, sequence: i64) -> bool {
+        if !self.history.paged || self.history.held {
+            return false;
+        }
+        let Some(projection) = self.projection.as_mut() else {
+            return false;
+        };
+        let partial = self.history.has_more || self.history.cursor.is_some();
+        if !trim(projection, partial) {
+            return false;
+        }
+        // The cursor moves to the new oldest row: paging back then fetches the dropped ones
+        // instead of leaving a gap. A page on its way no longer fits.
+        if let Some(oldest) = projection.visible_turn_items.first() {
+            self.history.cursor = Some(encode_cursor(sequence, oldest));
+            self.history.has_more = true;
+            self.history.loading = false;
+            self.history.error = None;
+        }
+        true
     }
 
     /// The cursor `loadEarlier` pages from: of the timeline, or of one row's collapsed work.
@@ -195,7 +201,6 @@ impl ThreadState {
             });
             merge_page(projection, page, work);
         }
-        self.history.expanded = true;
         if work_anchor.is_none() && complete {
             self.history.cursor.clone_from(&page.next_cursor);
             self.history.has_more = page.has_more;

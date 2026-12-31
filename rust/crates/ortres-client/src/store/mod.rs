@@ -32,7 +32,7 @@ pub use shell_reducer::{OlderSettled, ShellSnapshot};
 pub use shell_sync::{ShellState, ShellStatus};
 pub use thread_projection::{RowVisibility, Rows, ThreadProjection, VisibleRow};
 pub use thread_state::{HistoryMeta, ThreadState, ThreadStatus};
-pub use thread_sync::{HistoryRequest, HistoryResult, OpenThread};
+pub use thread_sync::{HistoryHold, HistoryRequest, HistoryResult, OpenThread};
 
 /// The projects, threads and open timelines of one environment.
 pub struct ClientStore {

@@ -4,7 +4,8 @@ use super::row::Row;
 use super::thread_events::{Applied, apply};
 use super::thread_history::{HistoryPage, Work, encode_cursor, merge_page};
 use super::thread_projection::{ThreadProjection, VisibleRow};
-use super::thread_window::{LIVE_WINDOW_ROWS, Window};
+use super::thread_state::{EventResult, ThreadState};
+use super::thread_window::{LIVE_WINDOW_ROWS, Window, trim};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -110,7 +111,6 @@ fn partial(latest: i64) -> Window {
     Window {
         partial: true,
         latest_local_turn_ordinal: Some(latest),
-        trim: true,
     }
 }
 
@@ -434,14 +434,9 @@ fn full_window() -> ThreadProjection {
 fn drops_what_falls_off_the_live_window() {
     let held = full_window();
     let newest = command("newest", "", 1_001);
-    for window in [
-        partial(1_000),
-        Window {
-            trim: true,
-            ..Window::default()
-        },
-    ] {
-        let next = step_in(&held, item_event(newest.clone()), window);
+    for window in [partial(1_000), Window::default()] {
+        let mut next = step_in(&held, item_event(newest.clone()), window);
+        assert!(trim(&mut next, window.partial));
         assert_eq!(next.visible_turn_items.len(), LIVE_WINDOW_ROWS);
         assert_eq!(shown(&next)[0], "live-1");
         assert_eq!(shown(&next).last(), Some(&"newest"));
@@ -449,15 +444,214 @@ fn drops_what_falls_off_the_live_window() {
         assert!(ids(&next.turn_items).contains(&"newest"));
         assert!(!ids(&next.messages).contains(&"message-0"));
     }
-    let expanded = step_in(
-        &held,
-        item_event(newest),
-        Window {
-            trim: false,
-            ..partial(1_000)
-        },
+}
+
+fn said(turn: i64, who: &str, fields: Value) -> Value {
+    let kind = if who == "u" {
+        "user_message"
+    } else {
+        "assistant_message"
+    };
+    let ordinal = turn * 10 + i64::from(who != "u");
+    with(
+        json!({"id": format!("{who}{turn}"), "threadId": THREAD, "runId": format!("r{turn}"),
+            "nodeId": null, "ordinal": ordinal, "status": "completed", "type": kind,
+            "inputIntent": "turn_start", "text": "x"}),
+        fields,
+    )
+}
+
+fn turns(range: std::ops::Range<i64>) -> Vec<Value> {
+    range
+        .flat_map(|turn| [said(turn, "u", json!({})), said(turn, "a", json!({}))])
+        .collect()
+}
+
+/// A snapshot as the server sends it; `has_more` is `None` for a server without paging.
+fn snapshot(items: &[Value], runs: Value, has_more: Option<bool>) -> Value {
+    let mut projection = json!({"thread": {"id": THREAD}, "updatedAt": "before", "runs": runs,
+        "turnItems": items,
+        "visibleTurnItems": items
+            .iter()
+            .map(|item| row_of(item, "local", THREAD))
+            .collect::<Vec<_>>()});
+    for key in [
+        "attempts",
+        "nodes",
+        "subagents",
+        "providerSessions",
+        "providerThreads",
+        "providerTurns",
+        "runtimeRequests",
+        "messages",
+        "plans",
+        "checkpointScopes",
+        "checkpoints",
+        "contextHandoffs",
+        "contextTransfers",
+    ] {
+        projection[key] = json!([]);
+    }
+    let mut snapshot = json!({"snapshotSequence": 7, "projection": projection});
+    if let Some(has_more) = has_more {
+        snapshot["hasMoreHistory"] = has_more.into();
+        snapshot["historyCursor"] = if has_more {
+            json!("older")
+        } else {
+            Value::Null
+        };
+    }
+    snapshot
+}
+
+fn runs(turns: std::ops::Range<i64>, unfinished: Option<i64>) -> Value {
+    turns
+        .map(|turn| {
+            let status = if unfinished == Some(turn) {
+                "running"
+            } else {
+                "completed"
+            };
+            run(json!({"id": format!("r{turn}"), "ordinal": turn, "status": status}))
+        })
+        .collect()
+}
+
+fn installed(snapshot: Value) -> ThreadState {
+    let mut state = ThreadState::default();
+    state.install(snapshot, false).unwrap();
+    state
+}
+
+fn hear(state: &mut ThreadState, sequence: i64, item: Value) {
+    let mut event = item_event(item);
+    assert!(matches!(
+        state.apply_event(sequence, &mut event, false),
+        EventResult::Applied
+    ));
+}
+
+fn held_rows(state: &ThreadState) -> Vec<&str> {
+    shown(state.projection.as_ref().unwrap())
+}
+
+/// Twelve turns, complete as it was opened.
+fn twelve_turns(unfinished: Option<i64>, has_more: Option<bool>) -> ThreadState {
+    installed(snapshot(&turns(1..13), runs(1..14, unfinished), has_more))
+}
+
+#[test]
+fn a_chat_opened_complete_keeps_its_latest_ten_turns() {
+    let mut state = twelve_turns(None, Some(false));
+    let steer = said(
+        13,
+        "u",
+        json!({"id": "steer", "inputIntent": "steer", "ordinal": 122}),
     );
-    assert_eq!(expanded.visible_turn_items.len(), LIVE_WINDOW_ROWS + 1);
+    hear(&mut state, 8, steer);
+    // A steer joins the running turn, so it does not count.
+    assert_eq!(held_rows(&state)[0], "u3");
+    hear(&mut state, 9, said(13, "u", json!({})));
+    assert_eq!(held_rows(&state)[0], "u4");
+    assert_eq!(state.projection.as_ref().unwrap().turn_items.len(), 20);
+    assert!(state.history.has_more);
+    let oldest = &state.projection.as_ref().unwrap().visible_turn_items[0];
+    assert_eq!(state.history.cursor, Some(encode_cursor(9, oldest)));
+}
+
+#[test]
+fn a_server_without_paging_drops_nothing() {
+    let mut state = twelve_turns(None, None);
+    hear(&mut state, 8, said(13, "u", json!({})));
+    assert_eq!(held_rows(&state).len(), 25);
+    assert!(!state.history.has_more && state.history.cursor.is_none());
+    assert!(!state.trim_history(8));
+}
+
+#[test]
+fn a_reader_holds_every_row() {
+    let mut state = twelve_turns(None, Some(false));
+    state.history.held = true;
+    hear(&mut state, 8, said(13, "u", json!({})));
+    assert_eq!(held_rows(&state).len(), 25);
+    state.history.held = false;
+    assert!(state.trim_history(8));
+    assert_eq!(held_rows(&state)[0], "u4");
+    assert!(!state.trim_history(8), "nothing is left to drop");
+}
+
+#[test]
+fn a_running_turn_stays_whole() {
+    let mut state = twelve_turns(Some(2), Some(false));
+    hear(&mut state, 8, said(13, "u", json!({})));
+    assert_eq!(held_rows(&state)[0], "u2");
+}
+
+#[test]
+fn a_waiting_question_keeps_its_row() {
+    let mut items = turns(1..13);
+    items.insert(
+        4,
+        said(
+            2,
+            "a",
+            json!({"id": "ask", "type": "user_input_request", "requestId": "q"}),
+        ),
+    );
+    let mut value = snapshot(&items, runs(1..13, None), Some(false));
+    value["projection"]["runtimeRequests"] = json!([{"id": "q", "status": "pending"}]);
+    let mut state = installed(value);
+    assert!(state.trim_history(7));
+    assert_eq!(held_rows(&state)[0], "ask");
+}
+
+#[test]
+fn drops_the_plans_and_handoffs_no_snapshot_would_send() {
+    let mut items = turns(1..13);
+    items[23]["type"] = "proposed_plan".into();
+    items[23]["planId"] = "shown".into();
+    let mut value = snapshot(&items, runs(1..13, None), Some(false));
+    let plan = |id: &str, run: &str, status: &str| json!({"id": id, "runId": run, "status": status, "kind": "proposed_plan"});
+    value["projection"]["plans"] = json!([
+        plan("old", "r1", "completed"),
+        plan("open", "r1", "active"),
+        plan("shown", "r12", "completed"),
+    ]);
+    value["projection"]["contextHandoffs"] = json!([
+        {"id": "old", "status": "consumed"},
+        {"id": "due", "status": "ready"},
+    ]);
+    let mut state = installed(value);
+    assert!(state.trim_history(7));
+    let projection = state.projection.as_ref().unwrap();
+    assert_eq!(ids(&projection.plans), ["open", "shown"]);
+    assert_eq!(ids(&projection.context_handoffs), ["due"]);
+}
+
+#[test]
+fn older_pages_come_back_after_the_reader_let_go() {
+    let mut state = installed(snapshot(&turns(3..13), runs(1..13, None), Some(true)));
+    let older = |from: i64, to: i64| {
+        let items: Vec<Value> = turns(from..to)
+            .iter()
+            .map(|item| row_of(item, "local", THREAD))
+            .collect();
+        HistoryPage::decode(json!({"items": items, "nextCursor": null, "hasMoreHistory": false}))
+            .unwrap()
+    };
+    state.history.held = true;
+    state.merge_page(&older(1, 3), None, true, false);
+    let all: Vec<String> = held_rows(&state).into_iter().map(str::to_owned).collect();
+    assert_eq!(all.len(), 24);
+    state.history.held = false;
+    assert!(state.trim_history(7));
+    assert_eq!(held_rows(&state)[0], "u3");
+    assert!(state.history.has_more);
+    // The server answers that cursor with the rows before the oldest one held.
+    state.history.held = true;
+    state.merge_page(&older(1, 3), None, true, false);
+    assert_eq!(held_rows(&state), all);
+    assert!(!state.history.has_more);
 }
 
 #[test]
