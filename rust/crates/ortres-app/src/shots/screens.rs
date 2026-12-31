@@ -273,6 +273,11 @@ pub fn thread_banners(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
     scene(Scene::Banners, window, cx)
 }
 
+pub fn thread_projects(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::thread::composer::recorded::{Scene, scene};
+    scene(Scene::Projects, window, cx)
+}
+
 pub fn thread_page(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
     use screens::thread::composer::recorded::{Scene, scene};
     scene(Scene::Page, window, cx)

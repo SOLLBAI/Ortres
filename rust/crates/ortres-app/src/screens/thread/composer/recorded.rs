@@ -277,6 +277,8 @@ pub enum Scene {
     Stash,
     Banners,
     Page,
+    /// A new thread with its list of projects open.
+    Projects,
 }
 
 fn draw_setup(composer: &mut Composer, _: &mut Window, cx: &mut Context<Composer>) -> AnyElement {
@@ -366,7 +368,7 @@ pub fn scene(scene: Scene, window: &mut Window, cx: &mut App) -> AnyView {
     // Without a server the picture still shows, as not connected.
     let _ = connect(config(), cx);
     let lists = match scene {
-        Scene::NewThread => None,
+        Scene::NewThread | Scene::Projects => None,
         Scene::Working | Scene::Stash => Some(working()),
         Scene::Approval => Some(approval()),
         Scene::Page => Some(asking_page()),
@@ -411,6 +413,10 @@ pub fn scene(scene: Scene, window: &mut Window, cx: &mut App) -> AnyView {
                 composer.toggle_popup(super::popup::PopupKind::Stash, None, window, cx);
             });
         }
+        Scene::Projects => composer.update(cx, |composer, cx| {
+            let search = Some(super::strings::SEARCH_PROJECTS);
+            composer.toggle_popup(super::popup::PopupKind::Projects, search, window, cx);
+        }),
         _ => {}
     }
     let timeline = lists
