@@ -201,17 +201,18 @@ fn source_copy_exists_in_the_web_scheduled_files() {
     for file in [
         "apps/web/src/components/settings/ScheduledTasksSettings.tsx",
         "apps/web/src/components/settings/scheduledTasksSettings.logic.ts",
+        "apps/web/src/components/settings/settingsSearch.ts",
     ] {
         sources.push_str(&std::fs::read_to_string(root.join(file)).unwrap_or_default());
     }
     let squash = |text: &str| text.split_whitespace().collect::<String>();
     let sources = squash(&sources);
     for text in [
+        copy::TITLE,
         copy::NEW_TASK,
+        copy::EDIT_TASK,
         copy::NO_TASKS,
         copy::NO_TASKS_MATCH,
-        copy::NO_ENVIRONMENTS,
-        copy::CONNECT_ENV,
         copy::ENV_DISCONNECTED,
         copy::RECONNECT_ENV,
         copy::COULD_NOT_LOAD,
@@ -220,38 +221,37 @@ fn source_copy_exists_in_the_web_scheduled_files() {
         copy::PAUSED,
         copy::LISTENING,
         copy::NOT_SCHEDULED,
-        copy::EDIT,
-        copy::DELIVERIES,
-        copy::RUN_NOW,
-        copy::OPEN_THREAD,
-        copy::NEVER_RUN,
         copy::RUNNING,
         copy::SUCCEEDED,
         copy::FAILED,
+        copy::EDIT,
+        copy::RUN_NOW,
         copy::DELETE_TASK,
+        copy::DELETE_TITLE,
         copy::CANNOT_UNDO,
-        copy::UPDATE_FAILED,
+        copy::ENABLE_TASK,
+        copy::ACTIONS_FOR,
         copy::ON_WEBHOOK,
-        copy::EVERY_MIN,
-        copy::EVERY_SEC,
-        copy::DAILY_AT,
-        copy::WEEKDAYS_AT,
-        copy::ONCE,
-        copy::FILTERS,
-        copy::ADD_FILTER,
-        copy::WEBHOOK_URL,
-        copy::COPY,
-        copy::COPIED,
-        copy::ROTATE,
-        copy::DESTINATION,
-        copy::NEW_THREAD_EACH,
-        copy::CONTINUE_THREAD,
-        copy::FRESH_SESSION,
-        copy::CREATE_WORKTREE,
-        copy::USE_ROOT,
-        copy::USE_EXISTING,
-        copy::NOT_SCHEDULED_LABEL,
-        copy::IN_MINUTES,
+        copy::NAME,
+        copy::NAME_PLACEHOLDER,
+        copy::PROMPT,
+        copy::PROMPT_PLACEHOLDER,
+        copy::SCHEDULE,
+        copy::SCHEDULE_TYPE,
+        copy::AT_A_TIME,
+        copy::ONCE_LABEL,
+        copy::EVERY_INTERVAL,
+        copy::RUN_EVERY,
+        copy::MINUTES,
+        copy::RUN_AT,
+        copy::DAYS_TO_RUN,
+        copy::ENABLED,
+        copy::DISABLED_TASKS,
+        copy::CANCEL,
+        copy::SAVE_TASK,
+        copy::CREATE_TASK,
+        copy::INCOMPLETE,
+        copy::INTERVAL_TOO_SHORT,
     ] {
         assert!(
             sources.contains(&squash(text)),
@@ -260,10 +260,38 @@ fn source_copy_exists_in_the_web_scheduled_files() {
     }
 }
 
+#[test]
+fn editing_a_task_keeps_its_schedule_and_sends_it() {
+    let mut model = ScheduledTasksModel::recorded();
+    let (sent, on_mutation) = sink();
+    let before = model.tasks[0].schedule.clone();
+    model.open_edit("task-1");
+    model.mutate(json!({ "type": "saveDraft" }), &on_mutation);
+    assert_eq!(model.tasks[0].schedule, before);
+    assert_eq!(
+        sent.lock().unwrap()[0]["input"]["schedule"],
+        json!({ "type": "fixed", "timeOfDay": "09:00", "weekdays": [1, 2, 3, 4, 5] })
+    );
+    model.open_new();
+    assert_eq!(model.draft_weekdays, Vec::<u8>::new());
+    assert!(model.draft_title.is_empty());
+}
+
+#[test]
+fn a_task_line_says_when_it_runs_and_whether_it_waits() {
+    let model = ScheduledTasksModel::recorded();
+    assert_eq!(
+        view::status_line(&model.tasks[0]),
+        "Weekdays at 09:00 · Not scheduled"
+    );
+    assert_eq!(view::status_line(&model.tasks[1]), "On webhook · Paused");
+}
+
 #[gpui_kit::test]
 fn renders_scheduled_tasks_light_and_dark(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     for theme in [Theme::light(), Theme::dark()] {
+        cx.update(|cx| crate::theme::apply_to_gpui_kit(&theme, cx));
         let opening = cx
             .update(|cx| open_screen(cx, theme, ScheduledTasksModel::recorded(), Arc::new(|_| {})));
         cx.run_until_parked();
