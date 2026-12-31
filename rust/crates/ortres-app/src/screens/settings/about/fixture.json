@@ -1,0 +1,40 @@
+{
+  "access": "ready",
+  "accessError": null,
+  "version": "1.2.3-recorded",
+  "organization": {
+    "organization": "Example Org",
+    "supportUrl": "https://support.example.test/help"
+  },
+  "welcomeAvailable": true,
+  "privacyUrl": "https://example.test/privacy",
+  "update": {
+    "status": "up-to-date",
+    "availableVersion": null,
+    "downloadedVersion": null,
+    "enabled": true
+  },
+  "licenses": {
+    "state": "loaded",
+    "entries": [
+      {
+        "kind": "package",
+        "name": "Example Library",
+        "version": "1.0.0",
+        "license": "MIT",
+        "bundles": ["server", "desktop"],
+        "sourceUrl": "https://example.test/example-library",
+        "noticeText": "Example Library notice text recorded for the About screen."
+      },
+      {
+        "kind": "custom",
+        "name": "Example Assets",
+        "version": null,
+        "license": "CC-BY-4.0",
+        "bundles": ["assets"],
+        "sourceUrl": null,
+        "noticeText": "Example assets notice text recorded for the About screen."
+      }
+    ]
+  }
+}

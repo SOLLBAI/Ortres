@@ -1,0 +1,157 @@
+//! The screens the picture run knows about.
+//!
+//! Each screen issue adds one `ScreenShot` here. `build` creates the screen from the recorded
+//! data in its own folder (never real accounts, names, secrets or paths). It is called once per
+//! theme and width, and must not start network calls.
+
+use gpui_kit::{AnyView, App, Window};
+use ortres_app::theme::Theme;
+
+/// A screen the picture run draws. `Copy` so the runner can pass it to a window closure.
+#[derive(Clone, Copy)]
+pub struct ScreenShot {
+    /// The name in `<screen-id>-<theme>-<size>.png`, e.g. `settings.general`.
+    pub id: &'static str,
+    pub build: fn(&Theme, &mut Window, &mut App) -> AnyView,
+}
+
+/// Every screen to picture, in manifest order.
+pub static SCREENSHOTS: &[ScreenShot] = &[
+    ScreenShot {
+        id: "shell",
+        build: crate::foundation::shell,
+    },
+    ScreenShot {
+        id: "controls",
+        build: crate::foundation::controls,
+    },
+    ScreenShot {
+        id: "markdown",
+        build: crate::foundation::markdown,
+    },
+    ScreenShot {
+        id: "add-project",
+        build: crate::screens::add_project,
+    },
+    ScreenShot {
+        id: "search",
+        build: crate::screens::search,
+    },
+    ScreenShot {
+        id: "settings-about",
+        build: crate::screens::settings_about,
+    },
+    ScreenShot {
+        id: "settings-access",
+        build: crate::screens::settings_access,
+    },
+    ScreenShot {
+        id: "settings-agent-profiles",
+        build: crate::screens::settings_agent_profiles,
+    },
+    ScreenShot {
+        id: "settings-appearance",
+        build: crate::screens::settings_appearance,
+    },
+    ScreenShot {
+        id: "settings-archived",
+        build: crate::screens::settings_archived,
+    },
+    ScreenShot {
+        id: "settings-browser",
+        build: crate::screens::settings_browser,
+    },
+    ScreenShot {
+        id: "settings-devices",
+        build: crate::screens::settings_devices,
+    },
+    ScreenShot {
+        id: "settings-diagnostics",
+        build: crate::screens::settings_diagnostics,
+    },
+    ScreenShot {
+        id: "settings-diffs",
+        build: crate::screens::settings_diffs,
+    },
+    ScreenShot {
+        id: "settings-general",
+        build: crate::screens::settings_general,
+    },
+    ScreenShot {
+        id: "settings-inference",
+        build: crate::screens::settings_inference,
+    },
+    ScreenShot {
+        id: "settings-integrations",
+        build: crate::screens::settings_integrations,
+    },
+    ScreenShot {
+        id: "settings-keybindings",
+        build: crate::screens::settings_keybindings,
+    },
+    ScreenShot {
+        id: "settings-labs",
+        build: crate::screens::settings_labs,
+    },
+    ScreenShot {
+        id: "settings-projects",
+        build: crate::screens::settings_projects,
+    },
+    ScreenShot {
+        id: "settings-scheduled-tasks",
+        build: crate::screens::settings_scheduled_tasks,
+    },
+    ScreenShot {
+        id: "settings-secrets",
+        build: crate::screens::settings_secrets,
+    },
+    ScreenShot {
+        id: "settings-snap-shot",
+        build: crate::screens::settings_snap_shot,
+    },
+    ScreenShot {
+        id: "settings-source-control",
+        build: crate::screens::settings_source_control,
+    },
+    ScreenShot {
+        id: "settings-storage",
+        build: crate::screens::settings_storage,
+    },
+    ScreenShot {
+        id: "settings-voice",
+        build: crate::screens::settings_voice,
+    },
+    ScreenShot {
+        id: "usage",
+        build: crate::screens::usage,
+    },
+    ScreenShot {
+        id: "welcome",
+        build: crate::screens::welcome,
+    },
+];
+
+/// Look a screen up by its id, for the Windows child process and the tests.
+pub fn find(id: &str) -> Option<&'static ScreenShot> {
+    SCREENSHOTS.iter().find(|screen| screen.id == id)
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn screen_ids_are_unique_and_findable() {
+        let mut ids: Vec<&str> = SCREENSHOTS.iter().map(|screen| screen.id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), SCREENSHOTS.len());
+        for screen in SCREENSHOTS {
+            assert!(!screen.id.is_empty());
+            assert!(find(screen.id).is_some());
+        }
+        assert!(find("shell").is_some());
+        assert!(find("missing").is_none());
+    }
+}

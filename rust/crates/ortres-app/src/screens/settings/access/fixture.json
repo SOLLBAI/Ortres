@@ -1,0 +1,57 @@
+{
+  "connection": "connected",
+  "canWrite": true,
+  "canManageAccess": true,
+  "sessions": [
+    {
+      "id": "session-1",
+      "label": "This Mac",
+      "connected": true,
+      "current": true,
+      "scopes": ["orchestration:read", "orchestration:operate"]
+    },
+    {
+      "id": "session-2",
+      "label": "Tablet",
+      "connected": false,
+      "current": false,
+      "scopes": ["orchestration:read"]
+    }
+  ],
+  "pairingLinks": [
+    {
+      "id": "link-1",
+      "label": "Pairing link",
+      "code": "ABCD-EFGH",
+      "url": "http://localhost:3773/pair?code=ABCD-EFGH",
+      "endpoint": "http://localhost:3773",
+      "scopes": ["orchestration:read"],
+      "createdAt": "2026-01-01T10:00:00Z"
+    }
+  ],
+  "guestLinks": [
+    {
+      "id": "guest-1",
+      "label": "Guest link",
+      "code": "GUEST-1234",
+      "url": "http://localhost:3773/guest/GUEST-1234",
+      "scopes": ["orchestration:read"],
+      "createdAt": "2026-01-01T10:05:00Z"
+    }
+  ],
+  "connectRequests": [
+    {
+      "id": "req-1",
+      "verificationCode": "123456",
+      "client": "Browser on Linux"
+    }
+  ],
+  "connectDevices": [
+    {
+      "id": "dev-1",
+      "verificationCode": "654321",
+      "client": "Phone",
+      "approvedAt": "2026-01-01T09:00:00Z"
+    }
+  ]
+}

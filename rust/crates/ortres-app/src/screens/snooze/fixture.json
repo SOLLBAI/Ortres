@@ -1,0 +1,12 @@
+{
+  "connection": "ready",
+  "canSnooze": true,
+  "threadId": "thread-1",
+  "threadTitle": "Fix login timeout",
+  "now": 1789396200000,
+  "offsetMinutes": 0,
+  "weekStartsOn": 1,
+  "locale": "en-US",
+  "saving": false,
+  "error": null
+}

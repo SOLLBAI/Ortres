@@ -1,0 +1,277 @@
+{
+  "savedPreferences": null,
+  "hasEnabledInferenceServer": false,
+  "hasLimits": true,
+  "limitsKnown": true,
+  "contractVersion": 1,
+  "window": {
+    "sinceDay": "2026-12-28",
+    "untilDay": "2026-12-30",
+    "timeZone": "UTC",
+    "resolution": "day",
+    "sinceTime": null,
+    "untilTime": null
+  },
+  "environments": [
+    {
+      "environmentId": "env-local",
+      "label": "Studio machine",
+      "isPending": false,
+      "canReadDiagnostics": true,
+      "isConnected": true,
+      "error": null,
+      "summary": {
+        "contractVersion": 1,
+        "totalTokens": 1250000,
+        "cachedInputTokens": 500000,
+        "uncachedInputTokens": 300000,
+        "outputTokens": 450000,
+        "costUsd": 12.5,
+        "estimatedCostUsd": 1.25,
+        "sessions": 18,
+        "unpricedShare": 0.05,
+        "cacheSavingsUsd": 1.8,
+        "sources": []
+      }
+    },
+    {
+      "environmentId": "env-office",
+      "label": "Office PC",
+      "isPending": false,
+      "canReadDiagnostics": true,
+      "isConnected": true,
+      "error": null,
+      "summary": {
+        "contractVersion": 1,
+        "totalTokens": 750000,
+        "cachedInputTokens": 200000,
+        "uncachedInputTokens": 200000,
+        "outputTokens": 350000,
+        "costUsd": 6.5,
+        "estimatedCostUsd": 0.5,
+        "sessions": 7,
+        "unpricedShare": 0.0,
+        "cacheSavingsUsd": 0.6,
+        "sources": []
+      }
+    },
+    {
+      "environmentId": "env-lab",
+      "label": "Lab PC",
+      "isPending": false,
+      "canReadDiagnostics": true,
+      "isConnected": false,
+      "error": "The connection closed.",
+      "summary": null
+    }
+  ],
+  "providers": [
+    {
+      "provider": "codex",
+      "totalTokens": 1400000,
+      "costUsd": 14.0,
+      "estimatedCostUsd": 1.25,
+      "tokenShare": 0.7,
+      "costShare": 0.7368,
+      "sessions": 20
+    },
+    {
+      "provider": "claude",
+      "totalTokens": 600000,
+      "costUsd": 5.0,
+      "estimatedCostUsd": 0.5,
+      "tokenShare": 0.3,
+      "costShare": 0.2632,
+      "sessions": 5
+    }
+  ],
+  "daily": [
+    {
+      "day": "2026-12-28",
+      "costUsd": 6.0,
+      "estimatedCostUsd": 0.5,
+      "totalTokens": 500000,
+      "byProvider": {
+        "codex": { "totalTokens": 350000, "costUsd": 4.0, "estimatedCostUsd": 0.5 },
+        "claude": { "totalTokens": 150000, "costUsd": 2.0, "estimatedCostUsd": 0.0 }
+      }
+    },
+    {
+      "day": "2026-12-29",
+      "costUsd": 8.0,
+      "estimatedCostUsd": 0.75,
+      "totalTokens": 800000,
+      "byProvider": {
+        "codex": { "totalTokens": 550000, "costUsd": 6.0, "estimatedCostUsd": 0.75 },
+        "claude": { "totalTokens": 250000, "costUsd": 2.0, "estimatedCostUsd": 0.0 }
+      }
+    },
+    {
+      "day": "2026-12-30",
+      "costUsd": 5.0,
+      "estimatedCostUsd": 0.5,
+      "totalTokens": 700000,
+      "byProvider": {
+        "codex": { "totalTokens": 500000, "costUsd": 4.0, "estimatedCostUsd": 0.5 },
+        "claude": { "totalTokens": 200000, "costUsd": 1.0, "estimatedCostUsd": 0.0 }
+      }
+    }
+  ],
+  "hourly": [
+    {
+      "hourStart": "2026-12-30T10:00:00.000Z",
+      "costUsd": 2.0,
+      "estimatedCostUsd": 0.25,
+      "totalTokens": 300000,
+      "byProvider": {
+        "codex": { "totalTokens": 200000, "costUsd": 1.5, "estimatedCostUsd": 0.25 },
+        "claude": { "totalTokens": 100000, "costUsd": 0.5, "estimatedCostUsd": 0.0 }
+      }
+    },
+    {
+      "hourStart": "2026-12-30T11:00:00.000Z",
+      "costUsd": 3.0,
+      "estimatedCostUsd": 0.25,
+      "totalTokens": 400000,
+      "byProvider": {
+        "codex": { "totalTokens": 300000, "costUsd": 2.5, "estimatedCostUsd": 0.25 },
+        "claude": { "totalTokens": 100000, "costUsd": 0.5, "estimatedCostUsd": 0.0 }
+      }
+    }
+  ],
+  "totals": {
+    "totalTokens": 2000000,
+    "cachedInputTokens": 700000,
+    "uncachedInputTokens": 500000,
+    "outputTokens": 800000,
+    "costUsd": 19.0,
+    "estimatedCostUsd": 1.75,
+    "sessions": 25,
+    "unpricedShare": 0.03125,
+    "cacheSavingsUsd": 2.4
+  },
+  "models": [
+    {
+      "provider": "codex",
+      "model": "gpt-6-luna",
+      "totalTokens": 900000,
+      "costUsd": 9.0,
+      "estimatedCostUsd": 0.75,
+      "tokenShare": 0.45,
+      "costShare": 0.4737,
+      "unpricedTokens": 0,
+      "isCostUnknown": false,
+      "uncachedInputTokens": 220000,
+      "cachedInputTokens": 300000,
+      "cacheCreationTokens": 30000,
+      "outputTokens": 350000,
+      "categoryCost": { "input": 2.2, "cacheRead": 1.1, "cacheWrite": 1.0, "output": 4.7, "unsplit": 0.0 },
+      "speedCost": { "standard": 8.0, "fast": 0.8, "ultrafast": 0.2, "premium": 1.0 }
+    },
+    {
+      "provider": "claude",
+      "model": "claude-haiku-5-5",
+      "totalTokens": 600000,
+      "costUsd": 5.0,
+      "estimatedCostUsd": 0.5,
+      "tokenShare": 0.3,
+      "costShare": 0.2632,
+      "unpricedTokens": 0,
+      "isCostUnknown": false,
+      "uncachedInputTokens": 180000,
+      "cachedInputTokens": 220000,
+      "cacheCreationTokens": 50000,
+      "outputTokens": 150000,
+      "categoryCost": { "input": 1.8, "cacheRead": 0.9, "cacheWrite": 0.8, "output": 1.5, "unsplit": 0.0 },
+      "speedCost": { "standard": 5.0, "fast": 0.0, "ultrafast": 0.0, "premium": 0.0 }
+    },
+    {
+      "provider": "codex",
+      "model": "gpt-6-astra",
+      "totalTokens": 500000,
+      "costUsd": 5.0,
+      "estimatedCostUsd": 0.5,
+      "tokenShare": 0.25,
+      "costShare": 0.2632,
+      "unpricedTokens": 50000,
+      "isCostUnknown": false,
+      "uncachedInputTokens": 100000,
+      "cachedInputTokens": 180000,
+      "cacheCreationTokens": 30000,
+      "outputTokens": 190000,
+      "categoryCost": { "input": 1.0, "cacheRead": 1.0, "cacheWrite": 0.9, "output": 2.1, "unsplit": 0.0 },
+      "speedCost": { "standard": 4.0, "fast": 0.7, "ultrafast": 0.3, "premium": 1.0 }
+    }
+  ],
+  "categoryCost": { "input": 5.0, "cacheRead": 3.0, "cacheWrite": 2.7, "output": 8.3, "unsplit": 0.0 },
+  "speedCost": { "standard": 17.0, "fast": 1.5, "ultrafast": 0.5, "premium": 2.0 },
+  "duplicateSources": [],
+  "sourceMessages": [],
+  "showChatGptSharing": false,
+  "limits": [
+    {
+      "provider": "codex",
+      "label": "Codex",
+      "windows": [
+        {
+          "label": "5h",
+          "remainingPercent": 72,
+          "timeLeftPercent": 60,
+          "resetsAt": "18:30",
+          "pace": "on-pace"
+        },
+        {
+          "label": "Weekly",
+          "remainingPercent": 40,
+          "timeLeftPercent": 55,
+          "resetsAt": "Mon 09:00",
+          "pace": "under-pace"
+        }
+      ]
+    }
+  ],
+  "localCompute": {
+    "hasServers": true,
+    "canRead": true,
+    "failed": false,
+    "environments": [
+      { "environmentId": "env-local", "label": "Studio machine" }
+    ],
+    "rows": [
+      {
+        "environmentId": "env-local",
+        "serverId": "server-a",
+        "serverName": "Home GPU",
+        "model": "gpt-oss-20b",
+        "purpose": "interactive",
+        "requests": 42,
+        "failed": 1,
+        "promptTokens": 120000,
+        "cachedPromptTokens": 90000,
+        "promptTokensWithCacheData": 120000,
+        "completionTokens": 45000,
+        "ttftMs": { "n": 42, "p50": 320.0, "p95": 740.0 },
+        "decodeTokensPerSecond": { "n": 41, "p50": 38.5, "p95": 44.0 },
+        "queueWaitMs": { "n": 42, "p50": 12.0, "p95": 45.0 },
+        "lastFailureAdvice": "Check that the model is still loaded."
+      },
+      {
+        "environmentId": "env-local",
+        "serverId": "server-a",
+        "serverName": "Home GPU",
+        "model": "gpt-oss-20b",
+        "purpose": "scheduled",
+        "requests": 8,
+        "failed": 0,
+        "promptTokens": 20000,
+        "cachedPromptTokens": 0,
+        "promptTokensWithCacheData": 20000,
+        "completionTokens": 6000,
+        "ttftMs": { "n": 8, "p50": 290.0, "p95": 520.0 },
+        "decodeTokensPerSecond": { "n": 8, "p50": 40.0, "p95": 43.0 },
+        "queueWaitMs": { "n": 8, "p50": 8.0, "p95": 20.0 },
+        "lastFailureAdvice": null
+      }
+    ]
+  }
+}

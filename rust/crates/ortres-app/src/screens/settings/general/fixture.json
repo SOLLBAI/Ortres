@@ -1,0 +1,20 @@
+{
+  "settings": {
+    "notificationMode": "off",
+    "inAppNotificationsEnabled": false,
+    "sidebarProjectGroupingMode": "repository",
+    "sidebarProjectSortOrder": "updated_at",
+    "sidebarWorkingShelfEnabled": true,
+    "confirmThreadUnpin": false,
+    "confirmThreadArchive": false,
+    "confirmThreadDelete": true,
+    "confirmTerminalClose": true,
+    "confirmQuit": "hold",
+    "language": "en",
+    "timestampFormat": "locale"
+  },
+  "locales": ["en"],
+  "managedOrganization": null,
+  "canWrite": true,
+  "desktop": false
+}

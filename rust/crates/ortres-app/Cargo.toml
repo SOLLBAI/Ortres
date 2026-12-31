@@ -1,0 +1,62 @@
+[package]
+name = "ortres-app"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace]
+# The GPUI app resolves in its own workspace: gpui-kit's optional GPUI Web layer pins
+# unicode-properties =0.1.3, which conflicts with egui's ^0.1.5 in the server workspace.
+
+[dependencies]
+# The foundation (F1). `gpui-pre` is the engine measured for the memory goal of #4142;
+# `gpui-fast` runs the same components but took more memory.
+# `x11` is needed for Linux builds; the other platforms ignore it.
+gpui-kit = { version = "=1.2.0", default-features = false, features = [
+  "gpui-pre",
+  "assets",
+  "x11",
+  "component",
+] }
+ortres-client = { path = "../ortres-client" }
+ortres-paths = { path = "../ortres-paths" }
+ortres-shared = { path = "../ortres-shared" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "sync", "time"] }
+thiserror = "2.0"
+
+[features]
+# Only the `shots` program needs the driver; the app is built without it.
+shots = ["gpui-kit/driver-in-release"]
+
+[[bin]]
+name = "ortres-app"
+path = "src/main.rs"
+
+[[bin]]
+name = "shots"
+path = "src/shots/main.rs"
+required-features = ["shots"]
+
+[dev-dependencies]
+gpui-kit = { version = "=1.2.0", default-features = false, features = [
+  "gpui-pre",
+  "assets",
+  "x11",
+  "component",
+  "test-support",
+] }
+tokio = { version = "1", default-features = false, features = ["macros", "rt", "sync", "time"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+# Views pass their theme, labels and state side by side.
+large_enum_variant = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"

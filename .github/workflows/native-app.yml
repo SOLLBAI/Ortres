@@ -1,0 +1,123 @@
+name: Native app
+
+# Checks, lints, tests and builds the GPUI native app crate (rust/crates/ortres-app) on Windows,
+# macOS and Linux. The egui desktop app (ortres-desktop) keeps its own workflows until the switch.
+
+on:
+  pull_request:
+    paths:
+      - "rust/crates/ortres-app/**"
+      - "rust/crates/ortres-client/**"
+      - "rust/crates/ortres-paths/**"
+      - "rust/crates/ortres-protocol/**"
+      - "rust/crates/ortres-shared/**"
+      - "rust/crates/ortres-types/**"
+      - "rust/Cargo.toml"
+      - "rust/Cargo.lock"
+      - ".github/workflows/native-app.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "rust/crates/ortres-app/**"
+      - "rust/crates/ortres-client/**"
+      - "rust/crates/ortres-paths/**"
+      - "rust/crates/ortres-protocol/**"
+      - "rust/crates/ortres-shared/**"
+      - "rust/crates/ortres-types/**"
+      - "rust/Cargo.toml"
+      - "rust/Cargo.lock"
+      - ".github/workflows/native-app.yml"
+  workflow_dispatch:
+    inputs:
+      linux_only:
+        description: "Only Linux, for a quick answer on a branch without a pull request"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-app-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  native-app:
+    name: Native app (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.linux_only && '["ubuntu-24.04"]' || '["ubuntu-24.04", "macos-latest", "windows-latest"]') }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Install Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -o Acquire::Languages=none
+          sudo apt-get install -y build-essential pkg-config \
+            libxkbcommon-dev libxkbcommon-x11-dev libx11-dev \
+            libxcb1-dev libxcb-xkb-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libfontconfig1-dev libwayland-dev libssl-dev \
+            mesa-vulkan-drivers
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - name: Cache the target folder
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust/crates/ortres-app
+          key: native-app
+          cache-on-failure: true
+
+      - name: Check formatting
+        working-directory: rust/crates/ortres-app
+        run: cargo fmt --all --check
+
+      - name: Check
+        working-directory: rust/crates/ortres-app
+        run: cargo check --locked -p ortres-app --all-targets --features shots --keep-going
+
+      - name: Clippy
+        working-directory: rust/crates/ortres-app
+        run: cargo clippy --locked -p ortres-app --all-targets --features shots --keep-going -- -D warnings
+
+      # Runs after a Clippy failure too, so one run shows both.
+      - name: Test
+        if: ${{ !cancelled() }}
+        working-directory: rust/crates/ortres-app
+        run: cargo test --locked -p ortres-app --features shots --no-fail-fast
+
+      - name: Build
+        working-directory: rust/crates/ortres-app
+        shell: bash
+        run: |
+          cargo build --locked --release -p ortres-app \
+            --config 'profile.release.lto="off"' \
+            --config 'profile.release.codegen-units=16'
+
+      # The pictures are for people to look at; nothing is compared with them.
+      - name: Draw the screens
+        working-directory: rust/crates/ortres-app
+        run: cargo run --locked --features shots --bin shots -- --out target/shots
+
+      - name: Upload the pictures
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-shots-${{ matrix.os }}
+          path: rust/crates/ortres-app/target/shots
+          if-no-files-found: error
