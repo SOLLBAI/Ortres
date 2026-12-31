@@ -92,7 +92,7 @@ impl Segment {
     }
 }
 
-fn hsla(value: vt100::Color, theme: &Theme) -> Option<Hsla> {
+fn cell_color(value: vt100::Color, theme: &Theme) -> Option<Hsla> {
     match value {
         vt100::Color::Default => None,
         vt100::Color::Idx(index) => Some(indexed(theme.appearance, index)),
@@ -144,8 +144,8 @@ pub fn frame(
                 continue;
             }
             let width = if cell.is_wide() { 2 } else { 1 };
-            let mut fg = hsla(cell.fgcolor(), theme).unwrap_or(foreground);
-            let mut bg = hsla(cell.bgcolor(), theme);
+            let mut fg = cell_color(cell.fgcolor(), theme).unwrap_or(foreground);
+            let mut bg = cell_color(cell.bgcolor(), theme);
             if cell.inverse() {
                 (fg, bg) = (bg.unwrap_or(background), Some(fg));
             }

@@ -54,6 +54,7 @@ pub fn open_app_window(cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<She
 pub(crate) fn run(
     options: live::Options,
     plan: Option<app::local_server::Plan>,
+    updates: Option<std::sync::Arc<app::update::Updates>>,
     mut requests: UnboundedReceiver<app::instance::Request>,
 ) {
     let application = gpui_kit::application().with_assets(ui::Assets);
@@ -71,14 +72,15 @@ pub(crate) fn run(
         teams::Teams::shared(cx);
         app::window::keep(cx);
         app::tray::start(cx);
+        if let Some(updates) = updates {
+            app::update_offer::follow(updates, cx);
+        }
         // Also for a start without a window.
         shell::notifications::shared(cx);
         if !options.background {
             app::window::open(cx);
         }
-        if let Some(plan) = plan {
-            app::own_server::start(plan, cx);
-        }
+        app::update_offer::begin(plan, options.background, cx);
         cx.spawn(async move |cx| {
             while let Some(request) = requests.recv().await {
                 cx.update(|cx| take(request, cx));

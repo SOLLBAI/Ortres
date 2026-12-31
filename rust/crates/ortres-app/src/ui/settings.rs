@@ -6,7 +6,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::button::{Button, ButtonSize, ButtonVariant};
-use crate::theme::Theme;
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -107,6 +106,7 @@ pub struct SettingsSection {
     collapsible: bool,
     open: bool,
     icon: Option<IconName>,
+    title_action: Option<AnyElement>,
     header_action: Option<AnyElement>,
     children: Vec<AnyElement>,
 }
@@ -121,7 +121,7 @@ fn grouped(children: Vec<AnyElement>, divided: bool, cx: &App) -> Div {
         .rounded(px(12.))
         .border_1()
         .border_color(cx.theme().border.opacity(0.6))
-        .bg(Theme::installed(cx).colors.card.opacity(0.4))
+        .bg(cx.theme().popover.opacity(0.4))
         .children(children.into_iter().enumerate().map(move |(index, child)| {
             div()
                 .w_full()
@@ -142,6 +142,7 @@ impl SettingsSection {
             collapsible: false,
             open: true,
             icon: None,
+            title_action: None,
             header_action: None,
             children: Vec::new(),
         }
@@ -169,6 +170,12 @@ impl SettingsSection {
 
     pub fn icon(mut self, icon: IconName) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// Right after the title.
+    pub fn title_action(mut self, action: impl IntoElement) -> Self {
+        self.title_action = Some(action.into_any_element());
         self
     }
 
@@ -205,6 +212,7 @@ impl RenderOnce for SettingsSection {
                     .text_color(cx.theme().foreground)
                     .child(self.title),
             );
+            heading = heading.children(self.title_action);
             section = section.child(
                 div()
                     .flex()

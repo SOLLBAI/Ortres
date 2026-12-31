@@ -149,11 +149,11 @@ fn tabs_open_from_other_parts_and_from_the_keyboard(cx: &mut TestAppContext) {
     assert!(!opened.panel.read_with(cx, |panel, _| panel.is_open()));
     opened.show(PanelTab::Files, cx);
     assert_eq!(opened.open_tabs(cx), [PanelTab::Files]);
-    // The terminal has no view yet, so nothing may open it.
     opened.show(PanelTab::Terminal, cx);
-    assert_eq!(opened.open_tabs(cx), [PanelTab::Files]);
+    assert_eq!(opened.open_tabs(cx), [PanelTab::Files, PanelTab::Terminal]);
+    opened.show(PanelTab::Files, cx);
     opened.press("ctrl-w", cx);
-    assert!(opened.open_tabs(cx).is_empty() || cfg!(target_os = "macos"));
+    assert!(opened.open_tabs(cx) == [PanelTab::Terminal] || cfg!(target_os = "macos"));
 }
 
 #[gpui_kit::test]
