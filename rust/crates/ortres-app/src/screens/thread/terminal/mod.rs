@@ -4,6 +4,8 @@ mod grid;
 mod groups;
 mod home;
 mod keys;
+mod menu;
+mod path_link;
 mod screen;
 mod strings;
 mod tabs;

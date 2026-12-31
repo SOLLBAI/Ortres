@@ -2,16 +2,18 @@
 //! GPUI draws at most once a frame and never a view that is not on the window, so output is
 //! only fed to the screen as it comes.
 
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 use vt100::MouseProtocolMode;
 
 use super::grid::{self, Cells, Frame};
 use super::screen::{At, Screen, Status};
-use super::{keys, strings};
+use super::{keys, menu, path_link, strings};
 use crate::data::TERMINAL_OPERATE;
 use crate::live::commands::{holds, reason};
 use crate::live::{self, Live};
+use crate::screens::thread::panel::details::open_favorite;
 use crate::shell::shortcuts::{self, ModifierState, ShortcutContext};
 use crate::theme::Theme;
 
@@ -166,6 +168,37 @@ impl TerminalView {
         self.screen
             .apply(&json!({ "type": "output", "data": output }));
         cx.notify();
+    }
+
+    pub(super) fn has_selection(&self) -> bool {
+        self.selection.is_some()
+    }
+
+    pub(super) fn takes_input(&self) -> bool {
+        !matches!(self.screen.status, Status::Exited | Status::Closed)
+    }
+
+    pub(super) fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+    }
+
+    pub(super) fn jump_to_latest(&mut self, cx: &mut Context<Self>) {
+        self.screen.scroll_to_end();
+        self.selection = None;
+        cx.notify();
+    }
+
+    /// Opens the file whose path is at `at` in the preferred editor. `false` where there is none.
+    fn open_path(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // A sign-in has no folder to name files from.
+        if self.relayed {
+            return false;
+        }
+        let Some(path) = path_link::path_at(&self.screen, at, &self.launch.cwd) else {
+            return false;
+        };
+        open_favorite(&path, window, cx);
+        true
     }
 
     pub fn take_focus(&mut self, cx: &mut Context<Self>) {
@@ -345,7 +378,7 @@ impl TerminalView {
         self.cells.at(position, rows, cols)
     }
 
-    fn copy(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn copy(&mut self, cx: &mut Context<Self>) -> bool {
         let Some((start, end)) = self.selection.take() else {
             return false;
         };
@@ -355,7 +388,7 @@ impl TerminalView {
         true
     }
 
-    fn paste(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn paste(&mut self, cx: &mut Context<Self>) {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
@@ -527,6 +560,9 @@ impl TerminalView {
     ) {
         window.focus(&self.focus, cx);
         let at = self.cell_at(event.position);
+        if event.modifiers.secondary(cx) && self.open_path(at, window, cx) {
+            return;
+        }
         if event.modifiers.secondary(cx)
             && let Some(link) = self.screen.link_at(at)
         {
@@ -723,6 +759,10 @@ impl Render for TerminalView {
             .on_mouse_up(MouseButton::Right, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Right, cx.listener(Self::on_mouse_up))
             .child(surface)
+            .context_menu({
+                let view = cx.entity();
+                move |popup, _, cx| menu::items(popup, &view, cx)
+            })
     }
 }
 
