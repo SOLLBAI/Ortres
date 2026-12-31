@@ -592,6 +592,10 @@ impl Shell {
                     self.toggle_search(SearchMode::Files, window, cx);
                 } else if screen_id == "C12" {
                     Layout::toggle_details(cx);
+                } else if screen_id == "C5" && self.route().has_thread() {
+                    if let Some(thread) = thread_of(self.route()).1 {
+                        Layout::press_right_panel(&thread, cx);
+                    }
                 } else if screen_id == "U7" {
                     self.navigate_to_screen("U7", cx);
                 } else if screen_id == palette::SCREEN_ID {

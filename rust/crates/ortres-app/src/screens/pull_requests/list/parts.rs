@@ -151,7 +151,7 @@ pub fn toolbar(search: impl IntoElement, buttons: Vec<AnyElement>) -> Div {
 }
 
 /// The two lists side by side, in the page header. The chosen project goes along.
-pub fn header(theme: &Theme, active: &'static str, project: Option<&str>) -> impl IntoElement {
+pub fn header(_theme: &Theme, active: &'static str, project: Option<&str>) -> impl IntoElement {
     let project = project.map(str::to_owned);
     let tabs = Tabs::new(
         "tracker-tabs",

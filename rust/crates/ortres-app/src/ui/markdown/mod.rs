@@ -201,7 +201,7 @@ pub fn install_defaults(cx: &mut App) {
         .font_weight(FontWeight::SEMIBOLD);
     let mut cell = StyleRefinement::default().pl_0().pr_3().py(px(7.2));
     cell.border_color = Some(transparent_black());
-    let style = TextViewStyle::from_theme(theme)
+    let style = TextViewStyle::from_theme(&theme)
         .with_code_background(colors.muted)
         .with_table(table)
         .with_table_head(head)
