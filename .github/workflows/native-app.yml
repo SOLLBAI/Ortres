@@ -36,6 +36,10 @@ on:
         description: "Only Linux, for a quick answer on a branch without a pull request"
         type: boolean
         default: false
+      memory_only:
+        description: "Only the memory job"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -47,6 +51,7 @@ concurrency:
 jobs:
   native-app:
     name: Native app (${{ matrix.os }})
+    if: ${{ !inputs.memory_only }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -188,6 +193,18 @@ jobs:
           node rust/tools/native-memory/run.mjs `
             --ortresd rust/target/release/ortresd.exe `
             --app rust/crates/ortres-app/target/release/ortres-app.exe `
+            --out "$env:RUNNER_TEMP/native-memory"
+
+      # Before the app's job, so a failure there does not hide these.
+      - name: Peak memory of ortresd for each call
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        env:
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+        run: |
+          node rust/tools/native-memory/rpc.mjs `
+            --ortresd rust/target/release/ortresd.exe `
             --out "$env:RUNNER_TEMP/native-memory"
 
       - name: Upload the numbers and the picture
