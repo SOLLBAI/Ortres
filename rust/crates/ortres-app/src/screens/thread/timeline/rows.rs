@@ -8,9 +8,10 @@ use std::sync::Arc;
 use ortres_client::store::{Row, Rows as Table, ThreadProjection, VisibleRow};
 use ortres_client::timeline::{
     Activity, Entry, EntryState, Fold, FoldLabel, LiveRow, ToolCallVisibility, entry_states,
-    live_row,
+    live_row, working_row,
 };
 use ortres_shared::composer_context_references::is_attachment_only_bootstrap_prompt;
+use ortres_shared::date_parse::date_parse;
 use serde_json::Value;
 
 use super::clock::duration;
@@ -22,7 +23,6 @@ use super::tools::draw::StepRow;
 use super::tools::groups::{Group, Scene, Step, entry_key, exact_plural};
 use super::tools::labels::{self as tool_labels, Tool};
 use super::tools::subagents::{Agent, AgentGroup};
-use super::turn_changes::{ChangedTurns, TurnChanges};
 use super::words::{I18n, msg};
 
 /// Names a row across rebuilds: the timeline item and which part of it.
@@ -70,8 +70,8 @@ pub enum RowKind {
     /// Stands for subagents that started together; a click opens it.
     Agents(AgentGroup),
     Agent(Box<Agent>),
-    /// What the turn above changed; a click shows the diff.
-    Changes(TurnChanges),
+    /// How long the agent works on the turn below, from when it started.
+    Working(Option<i64>),
     /// What the agent does while no step shows it.
     Live(String),
 }
@@ -112,6 +112,35 @@ impl TimelineRow {
             | RowKind::Assistant { text: Some(text) } => text,
             _ => self.item.str("text").unwrap_or_default(),
         }
+    }
+
+    /// A message of the person who reads.
+    pub fn is_own(&self) -> bool {
+        matches!(
+            &self.kind,
+            RowKind::User {
+                author: Author::You,
+                ..
+            }
+        )
+    }
+
+    /// Part of the log of steps (`timelineRowIsWorkLog`).
+    pub fn is_work(&self) -> bool {
+        matches!(
+            self.kind,
+            RowKind::Group(_)
+                | RowKind::Step(_)
+                | RowKind::Agents(_)
+                | RowKind::Agent(_)
+                | RowKind::Live(_)
+        )
+    }
+
+    /// When the step or turn began.
+    pub fn began(&self) -> Option<i64> {
+        let time = |key: &str| self.item.str(key).and_then(date_parse);
+        time("startedAt").or_else(|| time("updatedAt"))
     }
 
     /// Whether both draw the same, so a height measured for one holds for the other.
@@ -173,7 +202,7 @@ fn edits(start: usize, old: &[RowKey], new: &[(&RowKey, bool)]) -> Vec<Edit> {
 struct Source {
     items: Arc<Vec<VisibleRow>>,
     /// The other parts of the thread that decide what shows.
-    parts: [Table; 8],
+    parts: [Table; 6],
     thread: Option<Row>,
     visibility: ToolCallVisibility,
     workspace: Option<String>,
@@ -194,8 +223,6 @@ impl Source {
                 &projection.provider_turns,
                 &projection.runtime_requests,
                 &projection.subagents,
-                &projection.checkpoints,
-                &projection.checkpoint_scopes,
             ]
             .map(Arc::clone),
             thread: Some(projection.thread.clone()),
@@ -217,8 +244,6 @@ impl Source {
             &projection.provider_turns,
             &projection.runtime_requests,
             &projection.subagents,
-            &projection.checkpoints,
-            &projection.checkpoint_scopes,
         ];
         Arc::ptr_eq(&self.items, &projection.visible_turn_items)
             && self
@@ -247,9 +272,8 @@ pub struct Rows {
     tools: Vec<Option<Tool>>,
     states: Vec<EntryState>,
     steps: Vec<Step>,
-    /// The turn that ends with each entry, when it changed files.
-    changes: Vec<Option<TurnChanges>>,
-    changed_turns: ChangedTurns,
+    /// The entry that [`RowKind::Working`] stands before, and since when the agent works.
+    working: Option<(usize, Option<i64>)>,
     /// The threads the server has, for the titles of those that steps read.
     threads: Option<Table>,
     titles: HashMap<String, String>,
@@ -404,15 +428,18 @@ impl Rows {
             &self.titles,
         );
         let steps = scene.steps(i18n);
-        self.changed_turns.follow(projection, i18n);
-        let changes = self.changed_turns.at_ends(next);
         let old_states = std::mem::replace(&mut self.states, states);
         let old_steps = std::mem::replace(&mut self.steps, steps);
-        let old_changes = std::mem::replace(&mut self.changes, changes);
+        let working = working_row(&self.entries, projection);
+        let old_working = std::mem::replace(&mut self.working, working);
+        let works_before = |working: Option<(usize, Option<i64>)>, at: usize| {
+            working.filter(|(before, _)| *before == at)
+        };
         let shows_alike = |before: usize, after: usize| {
             old_states[before] == self.states[after]
                 && old_steps[before] == self.steps[after]
-                && old_changes[before] == self.changes[after]
+                && works_before(old_working, before).map(|(_, since)| since)
+                    == works_before(self.working, after).map(|(_, since)| since)
         };
 
         let kept = if same_words {
@@ -435,7 +462,8 @@ impl Rows {
             .into_iter()
             .map(Some)
             .collect();
-        let live = tail.last().and_then(|row| row.clone());
+        let ends_at = spans.last().map_or(0, |span| span.end);
+        let old_end: Vec<TimelineRow> = tail[ends_at..].iter().flatten().cloned().collect();
         let old_keys: Vec<RowKey> = tail.iter().flatten().map(|row| row.key.clone()).collect();
         // For each row after the kept ones, whether it looks as before.
         let mut same = Vec::new();
@@ -451,6 +479,7 @@ impl Rows {
                 same.resize(self.items.len() - kept_rows, true);
             } else {
                 let start = self.items.len();
+                self.push_working(index, projection);
                 let shown = Shown {
                     row: &next[index],
                     entry: &self.entries[index],
@@ -459,11 +488,6 @@ impl Rows {
                     step: &self.steps[index],
                 };
                 build(&shown, workspace, i18n, &mut self.items);
-                if let Some(changes) = &self.changes[index] {
-                    let key = format!("changes:{}", changes.run);
-                    let kind = RowKind::Changes(changes.clone());
-                    self.items.push(headed(&key, &next[index].item, kind));
-                }
                 same.extend(self.items[start..].iter().map(|built| {
                     let mut held = tail[span.clone()].iter().flatten();
                     held.any(|held| built.looks_like(held))
@@ -471,11 +495,13 @@ impl Rows {
             }
             self.ends.push(self.items.len());
         }
+        self.push_working(next.len(), projection);
         self.push_live(projection, i18n);
-        if same.len() < self.items.len() - kept_rows {
-            let shown = self.items.last().zip(live.as_ref());
-            same.push(shown.is_some_and(|(live, held)| live.looks_like(held)));
-        }
+        let end = kept_rows + same.len();
+        same.extend(self.items[end..].iter().map(|built| {
+            let mut held = old_end.iter();
+            held.any(|held| built.looks_like(held))
+        }));
         let new: Vec<(&RowKey, bool)> = self.items[kept_rows..]
             .iter()
             .map(|row| &row.key)
@@ -531,6 +557,14 @@ impl Rows {
             self.toggle(&key);
         }
         Ok(None)
+    }
+
+    fn push_working(&mut self, before: usize, projection: &ThreadProjection) {
+        if let Some((_, since)) = self.working.filter(|(at, _)| *at == before) {
+            let kind = RowKind::Working(since);
+            let row = headed("working-indicator-row", &projection.thread, kind);
+            self.items.push(row);
+        }
     }
 
     /// The row after the last item's; the next sync drops it with what follows the kept rows.

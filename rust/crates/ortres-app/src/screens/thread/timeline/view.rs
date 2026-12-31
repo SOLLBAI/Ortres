@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 
 use super::clock::{Clock, now_ms};
 use super::images::Images;
-use super::rows::{Edit, Rows, TimelineRow};
+use super::rows::{Edit, RowKind, Rows, TimelineRow};
 use super::texts::Texts;
 use super::tools::detail::{Fetch, Fetched};
 use super::words::I18n;
@@ -84,6 +84,8 @@ pub struct TimelineView {
     pub(super) problem: Option<String>,
     sync_status: Option<DelayedStatusState<String>>,
     sync_wait: Option<Task<()>>,
+    /// Moves the time on the row that says how long the agent works.
+    timer: Option<Task<()>>,
 }
 
 fn setting<'a>(cx: &'a App, key: &str) -> &'a str {
@@ -173,6 +175,7 @@ impl TimelineView {
             problem: None,
             sync_status: None,
             sync_wait: None,
+            timer: None,
         };
         view.read_links(cx);
         view
@@ -232,8 +235,33 @@ impl TimelineView {
         }
         self.follow_sync(false, cx);
         self.sync(cx);
+        self.follow_timer(cx);
         if self.revealing.is_some() {
             self.try_reveal(cx);
+        }
+    }
+
+    fn follow_timer(&mut self, cx: &mut Context<Self>) {
+        if !self.rows.is_working() || self.now.is_some() {
+            self.timer = None;
+        } else if self.timer.is_none() {
+            self.timer = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                    let ticked = this.update(cx, |this, cx| {
+                        let shown = this.rows.items.get(this.visible_rows()).unwrap_or_default();
+                        if shown
+                            .iter()
+                            .any(|row| matches!(row.kind, RowKind::Working(Some(_))))
+                        {
+                            cx.notify();
+                        }
+                    });
+                    if ticked.is_err() {
+                        return;
+                    }
+                }
+            }));
         }
     }
 

@@ -3,13 +3,13 @@
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::strings;
 use crate::screens::thread::timeline::rows::{RowKind, TimelineRow};
 use crate::screens::thread::timeline::view::TimelineView;
+use crate::ui::{ButtonSize, ButtonVariant, IconButton};
 
 /// How many more messages each step back adds.
 const PAGE: usize = 15;
@@ -233,6 +233,10 @@ impl TimelineView {
             .items_start()
             .children(ticks);
         let has_buttons = width >= LEAST_BUTTON_WIDTH;
+        let strip = div().relative().child(rail).when(has_buttons, |this| {
+            this.child(self.turn_button(false, cx))
+                .child(self.turn_button(true, cx))
+        });
         let column = div()
             .absolute()
             .left_0()
@@ -243,50 +247,42 @@ impl TimelineView {
             .flex_col()
             .items_start()
             .justify_center()
-            .gap_1()
-            .group("minimap")
             .when(gutter < PERSISTENT_GUTTER, |this| {
                 this.opacity(0.)
                     .hover(|style| style.opacity(1.))
                     .in_focus(|style| style.opacity(1.))
             })
-            .when(has_buttons, |this| this.child(self.turn_button(false, cx)))
-            .child(rail)
-            .when(has_buttons, |this| this.child(self.turn_button(true, cx)))
+            .child(strip)
             .children(self.preview(spacing));
         Some(column.into_any_element())
     }
 
+    /// Above or below the ticks, and seen only under the pointer or with the keyboard.
     fn turn_button(&self, forward: bool, cx: &mut Context<Self>) -> AnyElement {
         let (name, label, icon) = if forward {
             ("next-turn", strings::NEXT_TURN, IconName::ChevronDown)
         } else {
             ("previous-turn", strings::PREVIOUS_TURN, IconName::ChevronUp)
         };
-        let theme = self.theme();
-        let ring = theme.colors.ring;
-        div()
-            .id(name)
-            .role(Role::Button)
-            .aria_label(label)
-            .tab_index(0)
-            .cursor_pointer()
-            .size_6()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(theme.sizes.radius_sm)
+        let button = IconButton::new(name, icon)
+            .label(label)
+            .tooltip(label)
+            .variant(ButtonVariant::GhostMuted)
+            .size(ButtonSize::IconMicro)
+            .on_click(cx.listener(move |this, _, _, cx| this.step_turn(forward, cx)));
+        let place = div()
+            .id(SharedString::from(format!("{name}-place")))
+            .absolute()
+            .left(px(-6.))
             .opacity(0.)
-            .group_hover("minimap", |style| style.opacity(1.))
-            .focus_visible(move |style| style.opacity(1.).bg(ring.opacity(0.2)))
-            .child(
-                Icon::new(icon)
-                    .size_3p5()
-                    .text_color(theme.colors.muted_foreground),
-            )
-            .tooltip(move |window, cx| crate::ui::Tooltip::new(label).build(window, cx))
-            .on_click(cx.listener(move |this, _, _, cx| this.step_turn(forward, cx)))
-            .into_any_element()
+            .hover(|style| style.opacity(1.))
+            .in_focus(|style| style.opacity(1.));
+        let place = if forward {
+            place.top(relative(1.)).mt(px(6.))
+        } else {
+            place.bottom(relative(1.)).mb(px(6.))
+        };
+        place.child(button).into_any_element()
     }
 
     fn tick(
@@ -360,13 +356,14 @@ impl TimelineView {
             .flex()
             .flex_col()
             .gap_1()
-            .rounded(theme.sizes.radius_lg)
+            .rounded(theme.sizes.radius_xl)
             .border_1()
             .border_color(colors.border)
             .bg(colors.popover)
             .text_color(colors.popover_foreground)
-            .text_xs()
-            .shadow_md()
+            .text_sm()
+            .line_height(px(20.))
+            .shadow_xl()
             .child(
                 div()
                     .truncate()

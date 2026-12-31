@@ -108,6 +108,21 @@ fn a_hidden_step_opens_what_hides_it() {
 }
 
 #[test]
+fn the_time_of_work_stands_below_the_message_it_answers() {
+    let mut rows = Rows::default();
+    sync(&mut rows, &conversation());
+    let places: Vec<usize> = (0..rows.items.len())
+        .filter(|at| matches!(rows.items[*at].kind, RowKind::Working(_)))
+        .collect();
+    let [at] = places[..] else {
+        panic!("{places:?}");
+    };
+    assert_eq!(*rows.items[at - 1].key.item, *"u3");
+    // 09:20:00
+    assert_eq!(rows.items[at].kind, RowKind::Working(Some(NOW - 80_000)));
+}
+
+#[test]
 fn says_who_wrote_a_message() {
     let user = |more: Value| {
         let mut item = json!({"id": "u", "type": "user_message", "text": "Hello"});

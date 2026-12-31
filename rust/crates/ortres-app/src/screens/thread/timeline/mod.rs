@@ -13,8 +13,6 @@ mod status;
 mod strings;
 mod texts;
 pub mod tools;
-mod turn_changes;
-mod turns;
 pub mod view;
 mod words;
 

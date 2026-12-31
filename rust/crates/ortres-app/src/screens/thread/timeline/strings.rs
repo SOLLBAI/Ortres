@@ -30,7 +30,6 @@ pub const IMAGE_UNAVAILABLE: &str = "Image unavailable";
 
 pub const LOADING_WORK: &str = "Loading work history";
 pub const WORK_FAILED: &str = "Couldn't load work. Click to retry.";
-pub const OPEN_DIFF: &str = "Open diff";
 pub const OPEN_CHAT: &str = "Open chat";
 pub const LOADING_OUTPUT: &str = "Loading output…";
 pub const OUTPUT_GONE: &str = "Output is no longer available.";
@@ -59,3 +58,13 @@ pub fn open_thread(title: &str) -> String {
 pub fn link_failed(url: &str) -> String {
     format!("Unable to open link: {url}")
 }
+
+pub const WORKING: &str = "Working...";
+pub const CUT_OFF: &str = "Cut off by a steer";
+pub const OPEN_THREAD: &str = "Open thread";
+
+pub fn working_for(time: &str) -> String {
+    format!("Working for {time}")
+}
+
+pub const FILE: &str = "File";

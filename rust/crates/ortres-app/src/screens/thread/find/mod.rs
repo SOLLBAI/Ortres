@@ -382,11 +382,12 @@ impl Render for FindBar {
             .w(theme.sizes.thread_details_panel_width)
             .max_w(relative(0.95))
             .occlude()
-            .p_1()
+            .p_0p5()
+            .pr_1()
             .flex()
             .items_center()
             .gap_0p5()
-            .rounded(theme.sizes.radius_lg)
+            .rounded(theme.sizes.radius_2xl)
             .border_1()
             .border_color(theme.colors.border)
             .bg(theme.colors.popover)
@@ -395,14 +396,15 @@ impl Render for FindBar {
             .child(
                 div().flex_1().min_w_0().child(
                     InputField::new("find-query", self.input.clone())
-                        .size(InputSize::Sm)
+                        .size(InputSize::Compact)
                         .aria_label(strings::FIND),
                 ),
             )
             .child(
                 div()
-                    .px_1()
+                    .min_w_10()
                     .flex_shrink_0()
+                    .text_center()
                     .text_xs()
                     .text_color(count_color)
                     .child(self.status.label()),

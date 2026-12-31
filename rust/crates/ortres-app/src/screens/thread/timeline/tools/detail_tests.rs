@@ -48,7 +48,7 @@ fn a_change_shows_its_files_and_loads_its_patch() {
         "changes": [{"operation": "rename", "oldPath": "b.rs", "path": "a.rs"}]});
     assert_eq!(
         shown(change.clone()),
-        ["app/a.rs  +1,200 -1", "rename b.rs → app/a.rs"]
+        ["app/a.rs", "rename b.rs → app/a.rs"]
     );
     let ask = |item: &Value| fetch(&"t".into(), &"i".into(), &Row::from(item.clone()));
     assert_eq!(ask(&change).unwrap().revision, "now");

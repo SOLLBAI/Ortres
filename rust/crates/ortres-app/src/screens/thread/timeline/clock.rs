@@ -155,6 +155,15 @@ impl Clock {
     }
 }
 
+/// `formatWorkingTimerNow`, which counts whole seconds.
+pub fn working_for(ms: i64, i18n: &I18n) -> String {
+    let seconds = ms.max(0) / 1_000;
+    if seconds < 60 {
+        return i18n.with("{seconds}s", &[("seconds", &seconds.to_string())]);
+    }
+    duration(seconds * 1_000, i18n)
+}
+
 /// `formatDuration`
 pub fn duration(ms: i64, i18n: &I18n) -> String {
     let ms = ms.max(0);

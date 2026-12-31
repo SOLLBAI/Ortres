@@ -37,6 +37,8 @@ pub struct Block {
     pub name: Option<String>,
     pub text: Arc<str>,
     pub tone: Tone,
+    /// The lines a change added and removed, beside its file.
+    pub counts: Option<(String, String)>,
     /// The lines of a long text.
     pub lines: Arc<[Range<usize>]>,
 }
@@ -68,6 +70,7 @@ impl Block {
             name: None,
             text,
             tone,
+            counts: None,
             lines: lines.into(),
         }
     }
@@ -260,14 +263,15 @@ fn arguments(input: Option<&Value>, blocks: &mut Vec<Block>) {
 }
 
 fn changes(item: &Row, workspace: Option<&str>, blocks: &mut Vec<Block>) {
-    let mut line = shown_path(item.str("fileName").unwrap_or_default(), workspace);
+    let file = shown_path(item.str("fileName").unwrap_or_default(), workspace);
     let count = |key: &str| item.get(key).and_then(Value::as_u64);
     let (added, removed) = (count("additions"), count("deletions"));
-    if added.is_some() || removed.is_some() {
-        let shown = |count: Option<u64>| en_us_integer(count.unwrap_or_default());
-        line = format!("{line}  +{} -{}", shown(added), shown(removed));
-    }
-    blocks.push(Block::new(line, Tone::Muted));
+    let shown = |count: Option<u64>| en_us_integer(count.unwrap_or_default());
+    let is_counted = added.is_some() || removed.is_some();
+    blocks.push(Block {
+        counts: is_counted.then(|| (shown(added), shown(removed))),
+        ..Block::new(file, Tone::Muted)
+    });
     let changed = list(item, "changes").map(|change| {
         let from = string(change, "oldPath").map(|path| format!("{path} → "));
         let kinds = ["fileType", "mimeType"].iter();
@@ -338,10 +342,9 @@ pub fn blocks(item: &Row, tool: &Tool, workspace: Option<&str>, i18n: &I18n) -> 
         }
         "file_change" => {
             changes(item, workspace, &mut blocks);
-            // The patch of a failed edit is the provider's error.
             let failure = item.str("diffStr").filter(|text| !js_trim(text).is_empty());
             if let Some(text) = failure.filter(|_| item.str("status") == Some("failed")) {
-                blocks.push(Block::new(text, Tone::Error));
+                blocks.push(Block::new(text, Tone::Muted));
             }
         }
         "file_search" => {

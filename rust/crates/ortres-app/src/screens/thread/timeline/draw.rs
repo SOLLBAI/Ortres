@@ -10,49 +10,71 @@ use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_client::store::Row;
+use ortres_client::timeline::{Fold, FoldLabel};
 use serde_json::Value;
 
+use super::clock::working_for;
 use super::images::Picture;
 use super::rows::{Author, RowKey, RowKind, TimelineRow};
 use super::status::Instead;
+use super::strings;
 use super::view::{LEAD, TimelineView, WorkLoad};
-use super::{strings, turn_changes::TurnChanges};
-use crate::screens::thread::page::PanelTab;
+use super::words::I18n;
 use crate::theme::Theme;
 use crate::ui::markdown::chat_markdown;
 use crate::ui::{
-    Alert, Badge, BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, IconButton, Spinner,
-    SpinnerSize, Tooltip,
+    Alert, Button, ButtonSize, ButtonVariant, IconButton, InlineButton, InlineButtonTone, Tooltip,
 };
 
 /// How much of a long message of the user shows at first, 11 rem.
 const COLLAPSED_LINES: usize = 8;
 /// The most lines that an opened message of another agent takes before it scrolls, 24 rem.
 const OPENED_HEIGHT: f32 = 24.0;
+/// `leading-relaxed`
+pub(super) const RELAXED: f32 = 1.625;
+/// The width from which the actions of a message fit beside it, 37 rem.
+const FLOATING_ACTIONS: Pixels = px(592.);
+/// The rows of a picture grid, 12 rem for two and 6 for more.
+const PICTURE_HEIGHT: Pixels = px(192.);
+const PICTURES_WIDTH: Pixels = px(320.);
+
+/// What stands next to a row.
+#[derive(Clone, Copy, Default)]
+struct Around {
+    own_before: bool,
+    own_after: bool,
+    work_after: bool,
+}
 
 /// A name for an element of a row, unique in the timeline.
 pub(super) fn id(key: &RowKey, name: &str) -> SharedString {
     format!("{name}-{}-{}", key.part, key.item).into()
 }
 
-/// Text that a click or a key press acts on.
+/// Text that a click or a key press acts on, for what the web app draws with a bare `button`.
 pub(super) fn pressable(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     theme: &Theme,
 ) -> Stateful<Div> {
-    let ring = theme.colors.ring;
+    let ring = BoxShadow {
+        color: theme.colors.ring.opacity(0.7),
+        offset: point(px(0.), px(0.)),
+        blur_radius: px(0.),
+        spread_radius: px(2.),
+        inset: true,
+    };
     div()
         .id(id)
         .role(Role::Button)
         .aria_label(label)
         .tab_index(0)
         .cursor_pointer()
-        .rounded(theme.sizes.radius_sm)
-        .focus_visible(move |style| style.bg(ring.opacity(0.2)))
+        .rounded(theme.sizes.radius_md)
+        .focus_visible(move |style| style.shadow(vec![ring.clone()]))
 }
 
-pub(super) fn chevron(is_open: bool, theme: &Theme) -> Icon {
+fn chevron(is_open: bool, theme: &Theme) -> Icon {
     let name = if is_open {
         IconName::ChevronDown
     } else {
@@ -60,7 +82,8 @@ pub(super) fn chevron(is_open: bool, theme: &Theme) -> Icon {
     };
     Icon::new(name)
         .size_3p5()
-        .text_color(theme.colors.icon_muted)
+        .flex_shrink_0()
+        .text_color(theme.colors.muted_foreground)
 }
 
 fn centered(text: impl Into<SharedString>, color: Hsla) -> Div {
@@ -69,7 +92,6 @@ fn centered(text: impl Into<SharedString>, color: Hsla) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .gap_2()
         .px_6()
         .text_sm()
         .text_color(color)
@@ -84,9 +106,9 @@ impl Render for TimelineView {
         self.texts.next_frame();
         let theme = Rc::clone(&self.theme);
         let body = match self.instead() {
-            Some(Instead::Loading) => centered(strings::LOADING, theme.colors.muted_foreground)
-                .child(Spinner::new("timeline-loading").size(SpinnerSize::Sm))
-                .into_any_element(),
+            Some(Instead::Loading) => {
+                centered(strings::LOADING, theme.colors.muted_foreground).into_any_element()
+            }
             Some(Instead::Empty) => {
                 centered(strings::EMPTY, theme.colors.muted_foreground).into_any_element()
             }
@@ -116,27 +138,71 @@ impl TimelineView {
             self.list.clone(),
             cx.processor(|this, ix: usize, window, cx| this.list_item(ix, window, cx)),
         )
-        .size_full()
-        .pb_6();
+        .size_full();
         div()
-            .relative()
             .size_full()
-            .child(list)
+            .flex()
+            .flex_col()
             .child(
                 div()
-                    .absolute()
-                    .inset_0()
-                    .child(Scrollbar::vertical(&self.list).id("timeline-scrollbar")),
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(list)
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .child(Scrollbar::vertical(&self.list).id("timeline-scrollbar")),
+                    )
+                    .children(self.draw_minimap(cx))
+                    .when(self.is_away_from_end(), |this| {
+                        this.child(self.scroll_to_end_button(cx))
+                    }),
             )
-            .children(self.draw_minimap(cx))
-            .when(self.is_away_from_end(), |this| {
-                this.child(self.scroll_to_end_button(cx))
-            })
+            .children(self.sync_line())
             .into_any_element()
     }
 
+    fn lane(&self, content: impl IntoElement) -> Div {
+        let gutter = if self.list.viewport_bounds().size.width < px(640.) {
+            self.theme.sizes.workspace_gutter
+        } else {
+            self.theme.sizes.workspace_gutter_sm
+        };
+        div().w_full().flex().justify_center().px(gutter).child(
+            div()
+                .w_full()
+                .min_w_0()
+                .max_w(self.theme.sizes.chat_content_max_width)
+                .child(content),
+        )
+    }
+
+    /// `ThreadSyncLine`: the messages are from before.
+    fn sync_line(&self) -> Option<Div> {
+        let text = self.syncing()?;
+        let has_failed = self.shown.error.is_some();
+        let muted = self.theme.colors.muted_foreground;
+        let icon = if has_failed {
+            IconName::CircleAlert
+        } else {
+            IconName::RefreshCw
+        };
+        let line = div()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .px_1()
+            .pb_2()
+            .text_xs()
+            .text_color(muted)
+            .child(Icon::new(icon).size_3p5().flex_shrink_0().text_color(muted))
+            .child(div().min_w_0().truncate().child(text.clone()));
+        Some(self.lane(line))
+    }
+
     fn scroll_to_end_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        let colors = &self.theme.colors;
         div()
             .absolute()
             .bottom_0()
@@ -146,102 +212,53 @@ impl TimelineView {
             .flex()
             .justify_center()
             .child(
-                pressable("scroll-to-end", strings::SCROLL_TO_END, &self.theme)
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .px_3()
-                    .py_1()
-                    .rounded_full()
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(colors.popover)
-                    .text_color(colors.popover_foreground)
-                    .text_xs()
-                    .child(Icon::new(IconName::ChevronDown).size_3p5())
-                    .child(strings::SCROLL_TO_END)
+                Button::new("scroll-to-end")
+                    .icon(IconName::ChevronDown)
+                    .label(strings::SCROLL_TO_END)
+                    .variant(ButtonVariant::Glass)
+                    .size(ButtonSize::Xs)
                     .on_click(cx.listener(|this, _, _, cx| this.scroll_to_end(cx))),
             )
             .into_any_element()
     }
 
-    /// What went wrong, and that the messages are from before.
+    /// What went wrong with something the reader did.
     fn notices(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let colors = &self.theme.colors;
-        let syncing = self.syncing().map(|text| {
-            div()
-                .px_3()
-                .py_1()
-                .rounded_full()
-                .border_1()
-                .border_color(colors.border)
-                .bg(colors.popover)
-                .text_xs()
-                .text_color(colors.muted_foreground)
-                .child(text.clone())
-        });
-        let problem = self.problem.as_ref().map(|problem| {
-            let dismiss = IconButton::new("timeline-dismiss", IconName::X)
-                .label(strings::DISMISS)
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::IconXs)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.problem = None;
-                    cx.notify();
-                }));
-            let alert = Alert::error("timeline-problem")
-                .description(problem.clone())
-                .action(dismiss);
-            div()
-                .w_full()
-                .max_w(self.theme.sizes.chat_content_max_width)
-                .child(alert)
-        });
-        if syncing.is_none() && problem.is_none() {
-            return None;
-        }
-        let notices = div()
-            .absolute()
-            .top_2()
-            .left_0()
-            .right_0()
-            .px_6()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_2();
-        Some(notices.children(syncing).children(problem))
+        let problem = self.problem.as_ref()?;
+        let dismiss = IconButton::new("timeline-dismiss", IconName::X)
+            .label(strings::DISMISS)
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::IconXs)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.problem = None;
+                cx.notify();
+            }));
+        let alert = Alert::error("timeline-problem")
+            .description(problem.clone())
+            .action(dismiss);
+        let notice = self.lane(alert);
+        Some(notice.absolute().top_2().left_0().right_0())
     }
 
     fn list_item(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let gutter = if window.viewport_size().width < px(640.) {
-            self.theme.sizes.workspace_gutter
-        } else {
-            self.theme.sizes.workspace_gutter_sm
-        };
         let content = match ix.checked_sub(LEAD) {
             None => self.lead(cx),
             Some(at) => {
                 let Some(row) = self.rows.items.get(at).cloned() else {
                     return div().into_any_element();
                 };
+                let before = at.checked_sub(1).and_then(|at| self.rows.items.get(at));
+                let after = self.rows.items.get(at + 1);
+                let around = Around {
+                    own_before: before.is_some_and(TimelineRow::is_own),
+                    own_after: after.is_some_and(TimelineRow::is_own),
+                    work_after: after.is_some_and(TimelineRow::is_work),
+                };
                 self.mark_row(at, &row, window, cx);
-                self.row(&row, cx)
+                self.row(&row, around, cx)
             }
         };
-        div()
-            .w_full()
-            .flex()
-            .justify_center()
-            .px(gutter)
-            .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .max_w(self.theme.sizes.chat_content_max_width)
-                    .child(content),
-            )
-            .into_any_element()
+        self.lane(content).into_any_element()
     }
 
     /// The way to the turns before the first one shown.
@@ -257,6 +274,7 @@ impl TimelineView {
         };
         let button = history.has_more.then(|| {
             pressable("load-earlier", strings::LOAD_EARLIER, &self.theme)
+                .w_full()
                 .flex()
                 .items_center()
                 .gap_3()
@@ -280,8 +298,12 @@ impl TimelineView {
                 .child(error.clone())
         });
         div()
-            .pt_4()
-            .pb_2()
+            .pt(px(if button.is_some() || error.is_some() {
+                24.
+            } else {
+                16.
+            }))
+            .when(button.is_some() || error.is_some(), |this| this.pb_2())
             .flex()
             .flex_col()
             .gap_1p5()
@@ -290,44 +312,183 @@ impl TimelineView {
             .into_any_element()
     }
 
-    fn row(&mut self, row: &TimelineRow, cx: &mut Context<Self>) -> AnyElement {
-        match &row.kind {
-            RowKind::User { author, .. } => self.user(row, author, cx),
-            RowKind::Assistant { text } => self.assistant(row, text.is_some(), cx),
-            RowKind::Fold { fold, label } => {
-                let theme = Rc::clone(&self.theme);
-                let key = fold.key.to_string();
-                let (is_open, deferred) = (fold.expanded, fold.deferred.clone());
-                pressable(id(&row.key, "fold"), label.clone(), &theme)
-                    .aria_expanded(is_open)
-                    .mb_3()
-                    .py_1()
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .border_b_1()
-                    .border_color(theme.colors.border)
-                    .text_sm()
-                    .text_color(theme.colors.muted_foreground)
-                    .child(label.clone())
-                    .child(chevron(is_open, &theme))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.toggle(&key, cx);
-                        for item in deferred.iter().filter(|_| !is_open) {
-                            this.load_work(item, cx);
-                        }
-                    }))
-                    .into_any_element()
+    fn row(&mut self, row: &TimelineRow, around: Around, cx: &mut Context<Self>) -> AnyElement {
+        let content = match &row.kind {
+            RowKind::User { author, .. } => return self.user(row, author, around, cx),
+            RowKind::Assistant { text } => return self.assistant(row, text.is_some(), cx),
+            RowKind::Fold { fold, label } if fold.label == FoldLabel::Superseded => {
+                self.attempt(row, fold, label, cx)
             }
+            RowKind::Fold { fold, label } => self.fold(row, fold, label, cx),
             RowKind::MoreWork { count } => self.more_work(row, *count, cx),
-            RowKind::Changes(changes) => self.changes(row, changes, cx),
-            RowKind::Line(line) => self.line(line),
+            RowKind::Working(since) => self.working(*since),
+            RowKind::Line(line) => return self.line(&row.key, line),
             RowKind::Group(group) => self.group(row, group, cx),
             RowKind::Step(step) => self.step(row, step, cx),
             RowKind::Agents(agents) => self.agents(row, agents, cx),
             RowKind::Agent(agent) => self.agent(row, agent, cx),
-            RowKind::Live(label) => self.live(label),
+            RowKind::Live(label) => self.live(&row.key, label),
+        };
+        // The space that `WorkLogBlock` leaves below a part of the log.
+        let is_nested = matches!(&row.kind, RowKind::Step(step) if step.nested);
+        let is_open_group = matches!(&row.kind, RowKind::Group(group) if group.expanded);
+        let space = div();
+        let space = match () {
+            () if !row.is_work() => space,
+            () if around.work_after || is_open_group => space,
+            () if is_nested => space.pb_1(),
+            () => space.pb_2(),
+        };
+        space.child(content).into_any_element()
+    }
+
+    /// The buttons that open a fold load the work that the server left out of it, too.
+    fn open_fold(&mut self, fold: &Fold, cx: &mut Context<Self>) {
+        self.toggle(&fold.key.to_string(), cx);
+        for item in fold.deferred.iter().filter(|_| !fold.expanded) {
+            self.load_work(item, cx);
         }
+    }
+
+    /// `TurnFoldTimelineRow`
+    fn fold(
+        &self,
+        row: &TimelineRow,
+        fold: &Fold,
+        label: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = &self.theme;
+        let foreground = theme.colors.foreground;
+        let group = id(&row.key, "row");
+        let opened = fold.clone();
+        let button = pressable(id(&row.key, "fold"), label.to_owned(), theme)
+            .aria_expanded(fold.expanded)
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_1()
+            .text_sm()
+            .line_height(relative(RELAXED))
+            .text_color(theme.colors.muted_foreground)
+            .hover(move |style| style.text_color(foreground))
+            .child(label.to_owned())
+            .child(chevron(fold.expanded, theme))
+            .on_click(cx.listener(move |this, _, _, cx| this.open_fold(&opened, cx)));
+        div()
+            .pb_1p5()
+            .child(
+                div()
+                    .group(group.clone())
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .pt_1()
+                    .pb_2()
+                    .pr_0p5()
+                    .border_b_1()
+                    .border_color(theme.colors.border.opacity(0.6))
+                    .child(button)
+                    .child(div().flex_1())
+                    .children(self.row_time(row, group)),
+            )
+            .into_any_element()
+    }
+
+    /// `AttemptFoldTimelineRow`
+    fn attempt(
+        &self,
+        row: &TimelineRow,
+        fold: &Fold,
+        label: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = &self.theme;
+        let colors = theme.colors;
+        let opened = fold.clone();
+        div()
+            .pb_2()
+            .child(
+                pressable(id(&row.key, "fold"), label.to_owned(), theme)
+                    .aria_expanded(fold.expanded)
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2p5()
+                    .py_2()
+                    .border_1()
+                    .border_color(colors.border.opacity(0.6))
+                    .bg(colors.muted.opacity(0.2))
+                    .hover(move |style| style.bg(colors.muted.opacity(0.35)))
+                    .child(chevron(fold.expanded, theme))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(colors.foreground.opacity(0.8))
+                            .child(label.to_owned()),
+                    )
+                    .child(
+                        div()
+                            .text_size(theme.typography.text_2xs)
+                            .text_color(colors.muted_foreground)
+                            .child(strings::CUT_OFF),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_fold(&opened, cx))),
+            )
+            .into_any_element()
+    }
+
+    /// `WorkingTimelineRow`
+    fn working(&self, since: Option<i64>) -> AnyElement {
+        let colors = &self.theme.colors;
+        let label = match since {
+            Some(since) => strings::working_for(&working_for(self.now() - since, &I18n)),
+            None => strings::WORKING.to_owned(),
+        };
+        div()
+            .pb_1p5()
+            .child(
+                div()
+                    .pt_1()
+                    .pb_2()
+                    .border_b_1()
+                    .border_color(colors.border.opacity(0.6))
+                    .child(
+                        div()
+                            .h_6()
+                            .px_1()
+                            .text_sm()
+                            .line_height(relative(RELAXED))
+                            .text_color(colors.muted_foreground)
+                            .child(label),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// `TimelineRowTimestamp`: when the row began, over its end while the pointer is on it.
+    pub(super) fn row_time(&self, row: &TimelineRow, group: SharedString) -> Option<Stateful<Div>> {
+        let time = self.time(row, row.began()?, "began");
+        Some(
+            time.flex_shrink_0()
+                .mr_1()
+                .px_1()
+                .bg(self.theme.colors.background)
+                .opacity(0.)
+                .group_hover(group, |style| style.opacity(1.)),
+        )
+    }
+
+    fn time(&self, row: &TimelineRow, time: i64, name: &str) -> Stateful<Div> {
+        let full: SharedString = self.clock.full(time).into();
+        div()
+            .id(id(&row.key, name))
+            .text_xs()
+            .text_color(self.theme.colors.muted_foreground)
+            .child(self.clock.day_aware(time, self.now()))
+            .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
     }
 
     pub(super) fn markdown(
@@ -352,7 +513,7 @@ impl TimelineView {
         IconButton::new(id(&row.key, "copy"), IconName::Copy)
             .label(strings::COPY_MESSAGE)
             .tooltip(strings::COPY_MESSAGE)
-            .variant(ButtonVariant::Ghost)
+            .variant(ButtonVariant::GhostMuted)
             .size(ButtonSize::IconXs)
             .on_click(move |_, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
@@ -360,16 +521,7 @@ impl TimelineView {
     }
 
     fn timestamp(&self, row: &TimelineRow) -> Option<Stateful<Div>> {
-        let time = row.time?;
-        let full: SharedString = self.clock.full(time).into();
-        Some(
-            div()
-                .id(id(&row.key, "time"))
-                .text_xs()
-                .text_color(self.theme.colors.muted_foreground)
-                .child(self.clock.day_aware(time, self.now()))
-                .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx)),
-        )
+        Some(self.time(row, row.time?, "time"))
     }
 
     /// The actions of a message, which show under the pointer and with the keyboard.
@@ -377,7 +529,7 @@ impl TimelineView {
         div()
             .flex()
             .items_center()
-            .gap_1()
+            .gap_2()
             .h_6()
             .opacity(0.)
             .group_hover(group, |style| style.opacity(1.))
@@ -400,9 +552,8 @@ impl TimelineView {
         };
         let group = id(&row.key, "message");
         let has_meta = row.last && row.time.is_some();
-        let badge = (row.last && !sent && !is_streaming && status != "completed")
-            .then(|| self.status_badge(row, status))
-            .flatten();
+        let badge = (row.last && !sent && !is_streaming && !matches!(status, "" | "completed"))
+            .then(|| self.status_mark(status));
         let run = row.item.str("runId");
         let can_fork = has_meta && !sent && self.can_fork(row, cx);
         let fork = can_fork.then(|| {
@@ -421,36 +572,78 @@ impl TimelineView {
             .group(group.clone())
             .px_1()
             .when(row.first, |this| this.pt_0p5())
-            .when(row.last, |this| this.pb_4())
+            .when(row.last && has_meta, |this| this.pb(px(18.)))
+            .when(row.last && !has_meta, |this| this.pb(px(10.)))
             .when(!row.last, |this| this.pb_2())
             .text_sm()
-            .line_height(relative(1.625))
+            .line_height(relative(RELAXED))
             .child(body)
-            .children(badge.map(|badge| div().mt_1p5().flex().child(badge)))
-            .when(has_meta, |this| {
-                this.child(
-                    Self::actions(group)
-                        .mt_1p5()
-                        .child(self.copy_button(row))
-                        .children(fork)
-                        .children(self.timestamp(row)),
-                )
+            .map(|this| {
+                if has_meta {
+                    this.child(
+                        Self::actions(group)
+                            .mt_1p5()
+                            .children(badge)
+                            .child(self.copy_button(row))
+                            .children(fork)
+                            .children(self.timestamp(row)),
+                    )
+                } else {
+                    this.children(badge.map(|badge| div().mt_1p5().flex().child(badge)))
+                }
             })
             .into_any_element()
     }
 
-    fn status_badge(&self, row: &TimelineRow, status: &str) -> Option<Badge> {
-        (!status.is_empty()).then(|| {
-            Badge::new(id(&row.key, "status"), status.to_owned())
-                .variant(BadgeVariant::Error)
-                .size(BadgeSize::Sm)
-        })
+    /// `AssistantStatusBadge`
+    fn status_mark(&self, status: &str) -> Div {
+        let theme = &self.theme;
+        div()
+            .rounded_full()
+            .border_1()
+            .border_color(theme.colors.border.opacity(0.7))
+            .px_1p5()
+            .py_0p5()
+            .text_size(theme.typography.text_3xs)
+            .text_color(theme.colors.muted_foreground)
+            .child(status.to_owned())
     }
 
-    fn user(&mut self, row: &TimelineRow, author: &Author, cx: &mut Context<Self>) -> AnyElement {
+    /// `UserMessageProjectedStatus`
+    fn failed_mark(&self, status: &str) -> Div {
+        let theme = &self.theme;
+        let color = theme.colors.destructive;
+        div()
+            .mr_1()
+            .rounded_full()
+            .border_1()
+            .border_color(color.opacity(0.25))
+            .bg(color.opacity(0.08))
+            .px_1p5()
+            .py_0p5()
+            .text_size(theme.typography.text_3xs)
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(color)
+            .child(status.to_owned())
+    }
+
+    fn user(
+        &mut self,
+        row: &TimelineRow,
+        author: &Author,
+        around: Around,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = Rc::clone(&self.theme);
         let colors = theme.colors;
         let group = id(&row.key, "message");
+        let is_open = self.open_messages.contains(&row.key.item);
+        let is_folded = matches!(author, Author::Agent(_) | Author::Automation);
+        let around = Around {
+            own_before: around.own_before && row.is_own(),
+            own_after: around.own_after && row.is_own(),
+            ..around
+        };
         let above = match author {
             Author::Ortres => Some(strings::SENT_BY_ORTRES.to_owned()),
             Author::Guest(name) => Some(strings::guest(name)),
@@ -458,6 +651,7 @@ impl TimelineView {
         };
         let above = above.map(|text| {
             div()
+                .mr_1()
                 .text_size(theme.typography.text_2xs)
                 .text_color(colors.muted_foreground.opacity(0.7))
                 .child(text)
@@ -472,30 +666,62 @@ impl TimelineView {
                 let sender = strings::AUTOMATION.to_owned();
                 self.sent_bubble(row, sender, IconName::CalendarClock, cx)
             }
-            _ => self.own_bubble(row, cx),
+            _ => self.own_bubble(row, around, cx),
         };
         let status = row.item.str("status").unwrap_or("completed");
         let badge = (!matches!(status, "completed" | "pending" | "waiting"))
-            .then(|| self.status_badge(row, status))
-            .flatten();
+            .then(|| self.failed_mark(status));
+        let sender = match author {
+            Author::Agent(Some(thread)) => Some(thread.clone()),
+            _ => None,
+        };
+        let open = sender.map(|thread| {
+            InlineButton::new(id(&row.key, "sender-thread"), strings::OPEN_THREAD)
+                .tone(InlineButtonTone::Muted)
+                .on_click(cx.listener(move |this, _, _, cx| this.open_thread(None, &thread, cx)))
+        });
+        let actions = Self::actions(group.clone())
+            .children(open)
+            .children(self.timestamp(row))
+            .child(self.copy_button(row));
+        // Between messages of one person the actions stand beside the message, where they fit.
+        let is_floating =
+            around.own_after && self.list.viewport_bounds().size.width >= FLOATING_ACTIONS;
+        let (beside, below) = if is_floating {
+            (Some(actions), None)
+        } else {
+            (None, (!is_folded || is_open).then_some(actions))
+        };
+        let beside = beside.map(|actions| {
+            div()
+                .absolute()
+                .right(relative(1.))
+                .top_0()
+                .bottom_0()
+                .mr_2()
+                .flex()
+                .items_center()
+                .child(actions)
+        });
         div()
             .id(group.clone())
-            .group(group.clone())
-            .pb_3()
+            .group(group)
+            .map(|this| {
+                if around.own_after {
+                    this.pb_1()
+                } else {
+                    this.pb_4()
+                }
+            })
             .flex()
             .flex_col()
             .items_end()
             .gap_1()
             .children(above)
             .children(self.steer(row))
-            .child(bubble)
+            .child(bubble.children(beside))
             .children(badge)
-            .child(
-                Self::actions(group)
-                    .pr_1()
-                    .children(self.timestamp(row))
-                    .child(self.copy_button(row)),
-            )
+            .children(below.map(|below| below.pr_1()))
             .into_any_element()
     }
 
@@ -511,6 +737,7 @@ impl TimelineView {
         Some(
             div()
                 .id(id(&row.key, "steer"))
+                .mr_1()
                 .flex()
                 .items_center()
                 .gap_1()
@@ -528,20 +755,34 @@ impl TimelineView {
 
     fn bubble(&self) -> Div {
         div()
+            .relative()
             .max_w(relative(0.8))
             .min_w_0()
             .rounded(self.theme.sizes.radius_2xl)
             .bg(self.theme.colors.message_surface)
             .text_color(self.theme.colors.message_foreground)
             .text_sm()
-            .line_height(relative(1.625))
+            .line_height(relative(RELAXED))
     }
 
-    fn own_bubble(&mut self, row: &TimelineRow, cx: &mut Context<Self>) -> AnyElement {
+    /// The message in its bubble, below its pictures. Files alone show as cards.
+    fn own_bubble(&mut self, row: &TimelineRow, around: Around, cx: &mut Context<Self>) -> Div {
         let theme = Rc::clone(&self.theme);
         let is_open = self.open_messages.contains(&row.key.item);
-        let files = self.attachments(&row.item, cx);
-        let text = (!row.text().is_empty()).then(|| {
+        let pictures = self.pictures(&row.item, cx);
+        let has_text = !row.text().is_empty();
+        let files = self.files(&row.item, !has_text && pictures.is_none());
+        if !has_text && (pictures.is_some() || files.is_some()) {
+            let shown = div().relative().max_w(relative(0.8)).min_w_0();
+            return shown
+                .flex()
+                .flex_col()
+                .items_end()
+                .gap_1()
+                .children(pictures)
+                .children(files);
+        }
+        let text = has_text.then(|| {
             let lines = (!is_open).then_some(COLLAPSED_LINES);
             self.markdown(&row.key, row.text(), lines, cx)
         });
@@ -557,22 +798,36 @@ impl TimelineView {
                 strings::SHOW_MORE
             };
             let item = Arc::clone(&row.key.item);
-            pressable(id(&row.key, "more"), label, &theme)
-                .mt_1()
-                .text_xs()
-                .text_color(theme.colors.muted_foreground)
-                .child(label)
-                .on_click(cx.listener(move |this, _, _, cx| this.toggle_message(&item, cx)))
+            let button = Button::new(id(&row.key, "more"))
+                .label(label)
+                .variant(ButtonVariant::GhostMuted)
+                .size(ButtonSize::Xs)
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_message(&item, cx)));
+            div().mt_1p5().flex().justify_end().child(button)
         });
-        self.bubble()
+        let tight = theme.sizes.radius_md;
+        let bubble = self
+            .bubble()
             .p_3()
+            .when(pictures.is_some() || around.own_before, |this| {
+                this.rounded_tr(tight)
+            })
+            .when(around.own_after, |this| this.rounded_br(tight))
+            .children(files.map(|files| div().mb_2().child(files)))
+            .children(text)
+            .children(more);
+        let Some(pictures) = pictures else {
+            return bubble;
+        };
+        div()
+            .relative()
+            .w_full()
             .flex()
             .flex_col()
-            .gap_2()
-            .children(files)
-            .children(text)
-            .children(more)
-            .into_any_element()
+            .items_end()
+            .gap_1()
+            .child(div().max_w(relative(0.8)).child(pictures))
+            .child(bubble)
     }
 
     /// Opens or closes a long message of a person, or one that another agent sent.
@@ -591,7 +846,7 @@ impl TimelineView {
         sender: String,
         icon: IconName,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Div {
         let theme = Rc::clone(&self.theme);
         let is_open = self.open_messages.contains(&row.key.item);
         let mut lines = row.text().lines().map(str::trim);
@@ -609,13 +864,15 @@ impl TimelineView {
             .child(
                 Icon::new(icon)
                     .size_4()
+                    .flex_shrink_0()
                     .text_color(theme.colors.muted_foreground),
             )
             .child(
                 div()
                     .flex_none()
-                    .max_w(relative(0.4))
+                    .max_w(relative(0.5))
                     .truncate()
+                    .text_color(theme.colors.muted_foreground)
                     .child(sender),
             )
             .child(
@@ -623,10 +880,18 @@ impl TimelineView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_color(theme.colors.muted_foreground)
                     .child(summary.chars().take(300).collect::<String>()),
             )
-            .child(chevron(is_open, &theme))
+            .child(
+                Icon::new(if is_open {
+                    IconName::ChevronUp
+                } else {
+                    IconName::ChevronDown
+                })
+                .size_3p5()
+                .flex_shrink_0()
+                .text_color(theme.colors.muted_foreground),
+            )
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_message(&item, cx)));
         let body = is_open.then(|| {
             div()
@@ -635,75 +900,157 @@ impl TimelineView {
                 .pb_3()
                 .max_h(rems(OPENED_HEIGHT))
                 .overflow_y_scroll()
-                .children(self.attachments(&row.item, cx))
+                .children(self.pictures(&row.item, cx))
+                .children(self.files(&row.item, false))
                 .child(self.markdown(&row.key, row.text(), None, cx))
         });
         self.bubble()
-            .w(relative(0.8))
+            .when(is_open, |this| this.w_full())
             .child(head)
             .children(body)
-            .into_any_element()
     }
 
-    fn attachments(&mut self, item: &Row, cx: &mut Context<Self>) -> Option<Div> {
-        let files = item.get("attachments").and_then(Value::as_array)?;
-        if files.is_empty() {
+    /// The pictures of a message in one shape, a single one in its own.
+    fn pictures(&mut self, item: &Row, cx: &mut Context<Self>) -> Option<Div> {
+        let files = attached(item).filter(|file| is_picture(file));
+        let names = files.map(|file| (text(file, "id"), text(file, "name")));
+        let pictures: Vec<(&str, &str)> = names.collect();
+        let colors = self.theme.colors;
+        let (count, radius) = (pictures.len(), self.theme.sizes.radius_2xl);
+        let frame = div().rounded(radius).overflow_hidden();
+        if let [(file, name)] = pictures[..] {
+            return Some(match self.picture(file, cx) {
+                Picture::Ready(image) => frame.child(
+                    img(image)
+                        .h(PICTURE_HEIGHT)
+                        .min_w(px(96.))
+                        .max_w_full()
+                        .object_fit(ObjectFit::Contain),
+                ),
+                other => frame.child(self.no_picture(&other, name).h(PICTURE_HEIGHT).w(px(256.))),
+            });
+        }
+        if count == 0 {
             return None;
         }
-        let shown: Vec<AnyElement> = files.iter().map(|file| self.attachment(file, cx)).collect();
-        Some(div().flex().flex_wrap().gap_2().children(shown))
+        let height = if count == 2 {
+            PICTURE_HEIGHT
+        } else {
+            PICTURE_HEIGHT / 2.
+        };
+        let half = (PICTURES_WIDTH - px(1.)) / 2.;
+        let mut cells = Vec::new();
+        for (at, (file, name)) in pictures.into_iter().enumerate() {
+            let is_wide = count % 2 == 1 && at + 1 == count;
+            let cell = div()
+                .w(if is_wide { PICTURES_WIDTH } else { half })
+                .h(height)
+                .overflow_hidden()
+                .bg(colors.background);
+            cells.push(match self.picture(file, cx) {
+                Picture::Ready(image) => {
+                    cell.child(img(image).size_full().object_fit(ObjectFit::Cover))
+                }
+                other => cell.child(self.no_picture(&other, name).size_full()),
+            });
+        }
+        let grid = frame.w(PICTURES_WIDTH).max_w_full().flex().flex_wrap();
+        Some(
+            grid.gap(px(1.))
+                .bg(colors.foreground.opacity(0.1))
+                .children(cells),
+        )
     }
 
-    fn attachment(&mut self, file: &Value, cx: &mut Context<Self>) -> AnyElement {
-        let text = |key: &str| file.get(key).and_then(Value::as_str).unwrap_or_default();
-        let (file_id, name) = (text("id"), text("name").to_owned());
-        let colors = self.theme.colors;
-        let radius = self.theme.sizes.radius_xl;
-        if text("type") == "image" || text("mimeType").starts_with("image/") {
-            let frame = div()
-                .w(px(220.))
-                .h(px(165.))
-                .max_w_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(radius)
-                .overflow_hidden()
-                .bg(colors.muted)
-                .text_xs()
-                .text_color(colors.muted_foreground);
-            return match self.picture(file_id, cx) {
-                Picture::Ready(image) => frame
-                    .child(img(image).size_full().object_fit(ObjectFit::Cover))
-                    .into_any_element(),
-                Picture::Loading => frame.child(name).into_any_element(),
-                Picture::Failed => frame.child(strings::IMAGE_UNAVAILABLE).into_any_element(),
-            };
-        }
-        let size = file.get("sizeBytes").and_then(Value::as_u64);
+    fn no_picture(&self, picture: &Picture, name: &str) -> Div {
+        let text = match picture {
+            Picture::Failed => strings::IMAGE_UNAVAILABLE.to_owned(),
+            _ => name.to_owned(),
+        };
         div()
-            .w(px(256.))
-            .max_w_full()
             .flex()
             .items_center()
-            .gap_3()
-            .p_2()
-            .rounded(radius)
-            .bg(colors.background.opacity(0.6))
-            .child(Icon::new(IconName::FileText).size_5())
-            .child(
+            .justify_center()
+            .px_2()
+            .bg(self.theme.colors.background.opacity(0.7))
+            .text_size(self.theme.typography.text_2xs)
+            .text_color(self.theme.colors.muted_foreground.opacity(0.7))
+            .child(text)
+    }
+
+    /// The other files: lines in the bubble, or cards when nothing else was sent (`UserFileCard`).
+    fn files(&self, item: &Row, as_cards: bool) -> Option<Div> {
+        let theme = &self.theme;
+        let colors = theme.colors;
+        let mut files = attached(item).filter(|file| !is_picture(file)).peekable();
+        files.peek()?;
+        let icon = || Icon::new(IconName::FileText).size_4().flex_shrink_0();
+        let shown: Vec<Div> = files
+            .map(|file| {
+                let name = text(file, "name").to_owned();
+                if !as_cards {
+                    let line = div()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .py_1()
+                        .text_sm();
+                    return line
+                        .child(icon())
+                        .child(div().min_w_0().flex_1().truncate().child(name));
+                }
+                let kind = name.rsplit_once('.').map(|(_, kind)| kind.to_uppercase());
+                let kind = kind.unwrap_or_else(|| strings::FILE.to_owned());
+                let size = file.get("sizeBytes").and_then(Value::as_u64);
+                let about = match size {
+                    Some(size) => format!("{kind} · {}", file_size(size)),
+                    None => kind,
+                };
+                let tile = div()
+                    .size_9()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center();
                 div()
-                    .min_w_0()
-                    .flex_1()
-                    .child(div().truncate().font_weight(FontWeight::MEDIUM).child(name))
-                    .children(size.map(|size| {
+                    .w(px(256.))
+                    .max_w_full()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .py_2()
+                    .pl_2()
+                    .pr_1()
+                    .rounded(theme.sizes.radius_2xl)
+                    .bg(colors.message_surface)
+                    .text_color(colors.message_foreground)
+                    .child(
+                        tile.rounded(theme.sizes.radius_lg)
+                            .bg(colors.background.opacity(0.6))
+                            .child(icon()),
+                    )
+                    .child(
                         div()
-                            .text_xs()
-                            .text_color(colors.muted_foreground)
-                            .child(file_size(size))
-                    })),
-            )
-            .into_any_element()
+                            .min_w_0()
+                            .flex_1()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_sm()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(name),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(colors.muted_foreground)
+                                    .child(about),
+                            ),
+                    )
+            })
+            .collect();
+        Some(div().flex().flex_col().gap_1().children(shown))
     }
 
     fn more_work(&self, row: &TimelineRow, count: u64, cx: &mut Context<Self>) -> AnyElement {
@@ -732,64 +1079,60 @@ impl TimelineView {
             )
             .into_any_element()
     }
-
-    fn changes(
-        &self,
-        row: &TimelineRow,
-        changes: &TurnChanges,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = &self.theme;
-        div()
-            .flex()
-            .pb_4()
-            .child(
-                pressable(id(&row.key, "changes"), strings::OPEN_DIFF, theme)
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_2()
-                    .py_1()
-                    .border_1()
-                    .border_color(theme.colors.border)
-                    .rounded(theme.sizes.radius_lg)
-                    .text_sm()
-                    .hover({
-                        let accent = theme.colors.accent;
-                        move |style| style.bg(accent)
-                    })
-                    .child(
-                        Icon::new(IconName::FileDiff)
-                            .size_4()
-                            .text_color(theme.colors.muted_foreground),
-                    )
-                    .child(changes.label.clone())
-                    .child(
-                        div()
-                            .text_color(theme.diff.addition)
-                            .child(format!("+{}", changes.added)),
-                    )
-                    .child(
-                        div()
-                            .text_color(theme.diff.deletion)
-                            .child(format!("-{}", changes.removed)),
-                    )
-                    .tooltip(|window, cx| Tooltip::new(strings::OPEN_DIFF).build(window, cx))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.open_panel(PanelTab::Changes, cx);
-                    })),
-            )
-            .into_any_element()
-    }
 }
 
+fn attached(item: &Row) -> impl Iterator<Item = &Value> {
+    let files = item.get("attachments").and_then(Value::as_array);
+    files.into_iter().flatten()
+}
+
+fn text<'a>(file: &'a Value, key: &str) -> &'a str {
+    file.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+fn is_picture(file: &Value) -> bool {
+    text(file, "type") == "image" || text(file, "mimeType").starts_with("image/")
+}
+
+/// `formatBytes`
 fn file_size(bytes: u64) -> String {
-    let bytes = bytes as f64;
-    if bytes < 1024. {
-        format!("{bytes} B")
-    } else if bytes < 1024. * 1024. {
-        format!("{:.1} KB", bytes / 1024.)
-    } else {
-        format!("{:.1} MB", bytes / 1024. / 1024.)
+    let scaled = |value: f64| match value {
+        value if value >= 100. => format!("{value:.0}"),
+        value if value >= 10. => format!("{value:.1}"),
+        value => format!("{value:.2}"),
+    };
+    if bytes < 1_024 {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64 / 1_024.;
+    let mut unit = "KB";
+    for next in ["MB", "GB", "TB"] {
+        // Rounded first, so 1023.6 KB reads "1.00 MB".
+        if value.round() < 1_024. {
+            break;
+        }
+        value /= 1_024.;
+        unit = next;
+    }
+    format!("{} {unit}", scaled(value))
+}
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+
+    use super::file_size;
+
+    #[test]
+    fn writes_sizes_as_the_web_app_does() {
+        let cases = [
+            (1_023, "1023 B"),
+            (2_048, "2.00 KB"),
+            (20_480, "20.0 KB"),
+            (1_048_166, "1.00 MB"),
+        ];
+        for (bytes, shown) in cases {
+            assert_eq!(file_size(bytes), shown);
+        }
     }
 }
