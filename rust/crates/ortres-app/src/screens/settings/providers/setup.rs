@@ -1,7 +1,7 @@
 //! Installing a provider's program from the app, and the sign-in of the Codex that Ortres
 //! manages: `ProviderSetupSection.tsx`, `CodexSetupSection.tsx` and `ChatGptAccountPicker.tsx`.
 
-use gpui_kit::component::IconName;
+use gpui_kit::assets::IconName;
 use gpui_kit::*;
 use serde_json::{Map, Value, json};
 
@@ -568,7 +568,7 @@ impl ProvidersScreen {
                 let mut config = row.config().as_object().cloned().unwrap_or_default();
                 config.insert("enabled".to_owned(), json!(true));
                 config.insert("setupMode".to_owned(), json!(mode));
-                let next = rules::with_field(&row.instance, "config", Value::Object(config));
+                let next = rules::with_field(&row.instance, "config", Some(Value::Object(config)));
                 rules::with_field(&next, "enabled", Some(json!(true)))
             },
             cx,
