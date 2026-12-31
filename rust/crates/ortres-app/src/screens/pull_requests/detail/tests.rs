@@ -9,6 +9,7 @@ use super::model::{Primary, readable_message};
 use super::summary::{page, reviewers};
 use super::*;
 use crate::data::{Data, EnvironmentTransport, LOCAL_ENVIRONMENT};
+use crate::screens::pull_requests::comment::editor::EditorEvent;
 use crate::screens::pull_requests::timeline::model::{CommentFilter, Outcome};
 use crate::shell::route::Route;
 
@@ -242,4 +243,28 @@ fn a_failure_shows_the_hosts_words_or_the_hint() {
         ),
         "Branch is protected"
     );
+}
+
+#[gpui_kit::test]
+fn a_review_conversation_can_be_answered(cx: &mut TestAppContext) {
+    for refuse in [None, Some("pullRequests.replyToThread")] {
+        let (_runtime, server, screen) = connect(cx, refuse);
+        let window = cx.add_window(|_, _| gpui_kit::Empty);
+        window
+            .update(cx, |_, window, cx| {
+                screen.update(cx, |screen, cx| screen.open_reply("thread-7", window, cx));
+                let editor = screen.read(cx).editor("reply:thread-7").unwrap();
+                editor.update(cx, |_, cx| cx.emit(EditorEvent::Save(" Done. ".to_owned())));
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let sent = &asked(&server, "pullRequests.replyToThread")[0];
+        assert_eq!(sent["threadId"], "thread-7");
+        assert_eq!(sent["body"], "Done.");
+        screen.read_with(cx, |screen, _| {
+            // What was refused stays, to try again.
+            assert_eq!(screen.editor("reply:thread-7").is_some(), refuse.is_some());
+            assert_eq!(screen.toasts.toasts().len(), usize::from(refuse.is_some()));
+        });
+    }
 }
