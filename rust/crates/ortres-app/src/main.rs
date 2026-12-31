@@ -12,11 +12,11 @@ fn main() -> ExitCode {
     if matches!(&arguments[..], [only] if only == KEEP_ARGUMENT) {
         return local_server::keep();
     }
-    let started = ortres_app::live::Options::from_args(arguments)
+    let started = ortres_app::live::Options::from_args(arguments.iter().cloned())
         .map_err(Into::into)
-        .and_then(ortres_app::app::start);
+        .and_then(|options| ortres_app::app::start(options, &arguments));
     started.unwrap_or_else(|error: Box<dyn std::error::Error>| {
-        eprintln!("{error}");
+        ortres_app::app::report(&error);
         ExitCode::FAILURE
     })
 }
