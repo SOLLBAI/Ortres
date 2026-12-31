@@ -78,7 +78,10 @@ pub(crate) fn run(
         // Also for a start without a window.
         shell::notifications::shared(cx);
         if !options.background {
-            app::window::open(cx);
+            match &options.page {
+                Some(page) => app::window::open_at(page.clone(), cx),
+                None => app::window::open(cx),
+            }
         }
         app::update_offer::begin(plan, options.background, cx);
         cx.spawn(async move |cx| {
