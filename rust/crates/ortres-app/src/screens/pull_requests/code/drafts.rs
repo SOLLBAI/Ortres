@@ -9,6 +9,7 @@ use serde_json::{Map, Value, json};
 use super::model::PendingComment;
 
 pub const FILE: &str = "pull-request-review-drafts.json";
+pub const SUMMARIES: &str = "pull-request-review-summaries.json";
 
 /// `pullRequestReviewKey`
 pub fn key(project: &str, host: Option<&str>, repository: &str, number: u64) -> String {
@@ -54,18 +55,40 @@ pub fn load(path: &Path, key: &str) -> Vec<PendingComment> {
         .collect()
 }
 
+/// The review summary that waits for `key`.
+pub fn load_summary(path: &Path, key: &str) -> String {
+    let held = read(path).and_then(|mut all| all.remove(key));
+    held.as_ref()
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+pub fn store_summary(path: &Path, key: &str, summary: &str) -> std::io::Result<()> {
+    let held = (!summary.is_empty()).then(|| Value::from(summary));
+    change(path, key, held)
+}
+
 /// A file that cannot be read is left as it is.
 pub fn store(path: &Path, key: &str, comments: &[PendingComment]) -> std::io::Result<()> {
+    let entries = comments.iter().map(|comment| {
+        json!({ "place": comment.place, "body": comment.body, "payload": comment.payload })
+    });
+    let held = (!comments.is_empty()).then(|| entries.collect());
+    change(path, key, held)
+}
+
+fn change(path: &Path, key: &str, held: Option<Value>) -> std::io::Result<()> {
     let Some(mut all) = read(path) else {
         return Err(std::io::Error::other("the drafts file could not be read"));
     };
-    if comments.is_empty() {
-        all.remove(key);
-    } else {
-        let entries = comments.iter().map(|comment| {
-            json!({ "place": comment.place, "body": comment.body, "payload": comment.payload })
-        });
-        all.insert(key.to_owned(), entries.collect());
+    match held {
+        Some(held) => {
+            all.insert(key.to_owned(), held);
+        }
+        None => {
+            all.remove(key);
+        }
     }
     write_file_string_atomically(path, &Value::Object(all).to_string())
         .map_err(|error| std::io::Error::other(error.to_string()))

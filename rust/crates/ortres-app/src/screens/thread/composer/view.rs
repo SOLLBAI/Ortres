@@ -472,6 +472,7 @@ impl Composer {
             .child(attach)
             .child(div().flex_1())
             .children(pickers)
+            .children(self.draw_voice(cx))
             .child(actions)
             .into_any_element()
     }
@@ -591,7 +592,11 @@ impl Composer {
             label: status.unwrap_or(label).into(),
             tooltip: tooltip.into(),
             is_busy,
-            is_disabled: is_busy || refusal.is_some() || self.is_loading() || !has_content,
+            is_disabled: is_busy
+                || refusal.is_some()
+                || self.is_loading()
+                || self.voice.is_busy()
+                || !has_content,
         }
     }
 

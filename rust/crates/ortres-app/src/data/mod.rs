@@ -105,6 +105,9 @@ pub enum DataError {
     },
     #[error("The environment refused this call: {reason}")]
     Authorization { method: String, reason: String },
+    /// An HTTP route of the environment failed; its own words.
+    #[error("{0}")]
+    Http(String),
     #[error("The request failed: {error}")]
     Rpc { method: String, error: RpcError },
 }
