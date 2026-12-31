@@ -177,6 +177,42 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         id: "welcome",
         build: crate::screens::welcome,
     },
+    ScreenShot {
+        id: "thread-panel-empty",
+        build: crate::screens::panel_empty,
+    },
+    ScreenShot {
+        id: "thread-panel-diff",
+        build: crate::screens::panel_diff,
+    },
+    ScreenShot {
+        id: "thread-panel-diff-split",
+        build: crate::screens::panel_diff_split,
+    },
+    ScreenShot {
+        id: "thread-panel-files",
+        build: crate::screens::panel_files,
+    },
+    ScreenShot {
+        id: "thread-panel-text",
+        build: crate::screens::panel_text,
+    },
+    ScreenShot {
+        id: "thread-panel-table",
+        build: crate::screens::panel_table,
+    },
+    ScreenShot {
+        id: "thread-panel-notebook",
+        build: crate::screens::panel_notebook,
+    },
+    ScreenShot {
+        id: "thread-panel-picture",
+        build: crate::screens::panel_picture,
+    },
+    ScreenShot {
+        id: "thread-panel-document",
+        build: crate::screens::panel_document,
+    },
 ];
 
 /// Look a screen up by its id, for the Windows child process and the tests.
