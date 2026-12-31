@@ -142,6 +142,10 @@ pub enum QueuedAction {
         target_run_id: String,
     },
     Cancel,
+    /// Put it before that message, or at the end.
+    Reorder {
+        before_run_id: Option<String>,
+    },
 }
 
 /// A rewritten queued message; the attachments replace all it had.
@@ -235,6 +239,11 @@ fn queued_command(action: &QueuedAction, command_id: &str, thread_id: &str, run_
             "type": "queued-message.promote-to-steer",
             "queuedRunId": run_id,
             "targetRunId": target_run_id,
+        }),
+        QueuedAction::Reorder { before_run_id } => json!({
+            "type": "queued-run.reorder",
+            "runId": run_id,
+            "beforeRunId": before_run_id,
         }),
     };
     command["commandId"] = json!(command_id);
@@ -533,6 +542,13 @@ mod tests {
             json!({"type": "queued-run.start", "runId": "r", "commandId": "c", "threadId": "t"})
         );
         assert_eq!(command(QueuedAction::Cancel)["type"], "queued-run.cancel");
+        assert_eq!(
+            command(QueuedAction::Reorder {
+                before_run_id: None
+            }),
+            json!({"type": "queued-run.reorder", "runId": "r", "beforeRunId": null,
+                "commandId": "c", "threadId": "t"})
+        );
         let promote = QueuedAction::Promote {
             target_run_id: "active".to_owned(),
         };

@@ -29,6 +29,7 @@ use crate::data::{ORCHESTRATION_OPERATE, PermissionStatus};
 use crate::live::Live;
 use crate::screens::thread::banners::state::Banners;
 use crate::screens::thread::page::{NewThread, ThreadContext, ThreadEvent};
+use crate::screens::thread::queue::stash;
 use crate::screens::thread::queue::state::Queue;
 use crate::screens::thread::requests::state::Requests;
 
@@ -107,6 +108,13 @@ pub struct Composer {
     pub queue: Queue,
     pub banners: Banners,
     pub recalled: Option<Recalled>,
+    _stash: Subscription,
+}
+
+/// The stash is one list for every thread.
+fn stash_changes(window: &mut Window, cx: &mut Context<Composer>) -> Subscription {
+    stash::ensure(cx);
+    cx.observe_global_in::<stash::Stash>(window, |_, _, cx| cx.notify())
 }
 
 impl Composer {
@@ -136,6 +144,7 @@ impl Composer {
             queue: Queue::default(),
             banners: Banners::default(),
             recalled: None,
+            _stash: stash_changes(window, cx),
         };
         this.draft(&BoxId::Thread, window, cx);
         this
@@ -296,7 +305,6 @@ impl Composer {
 
     fn is_disposable(&self, cx: &App) -> bool {
         self.context.upgrade().is_none()
-            && self.queue.stash.is_empty()
             && self.queue.editing.is_none()
             && self.drafts.values().all(|draft| draft.is_disposable(cx))
     }

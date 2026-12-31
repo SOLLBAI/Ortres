@@ -16,7 +16,6 @@ use ortres_shared::composer_inline_tokens::composer_file_links_to_plain_text;
 use ortres_shared::js_text::js_trim;
 use serde_json::Value;
 
-use super::stash::Stashed;
 use super::strings as copy;
 use crate::screens::thread::composer::draft::{Draft, DraftAttachment, Notice, used_contexts};
 use crate::screens::thread::composer::history::is_mention;
@@ -30,8 +29,6 @@ pub struct Queue {
     /// The run a command is on its way for.
     pub(super) busy: Option<String>,
     pub(super) show_all: bool,
-    pub stash: Vec<Stashed>,
-    pub(super) next_stashed: u64,
 }
 
 /// A queued message open in the box. Its text is a draft of its own, so the thread's stays.
@@ -88,6 +85,21 @@ fn stored_attachment(id: u64, stored: &Value) -> DraftAttachment {
         preview: None,
         stored: Some(stored.clone()),
     }
+}
+
+/// The message `run_id` has to stand before so that it gets the place `to`; `None` for a move
+/// that changes nothing, `Some(None)` for the end.
+pub(super) fn before_after_move<'a>(
+    ids: &[&'a str],
+    run_id: &str,
+    to: usize,
+) -> Option<Option<&'a str>> {
+    let from = ids.iter().position(|id| *id == run_id)?;
+    if to >= ids.len() || to == from {
+        return None;
+    }
+    let others: Vec<&str> = ids.iter().copied().filter(|id| *id != run_id).collect();
+    Some(others.get(to).copied())
 }
 
 /// Without the links to files that stay with the queued message.
@@ -161,6 +173,26 @@ impl Composer {
                 cx.notify();
             },
         );
+    }
+
+    /// Moves a queued message to the place `to` of the list.
+    pub fn move_queued(
+        &mut self,
+        run_id: &str,
+        to: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ids: Vec<&str> = (self.info.queue.runs.iter())
+            .map(|run| &*run.run_id)
+            .collect();
+        let Some(before) = before_after_move(&ids, run_id, to) else {
+            return;
+        };
+        let action = QueuedAction::Reorder {
+            before_run_id: before.map(str::to_owned),
+        };
+        self.act_on_queued(run_id, action, copy::MOVE_FAILED, window, cx);
     }
 
     /// Whether the queue's messages can be opened in the box.
