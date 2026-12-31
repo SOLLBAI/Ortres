@@ -202,7 +202,6 @@ const NOT_NATIVE: &[&str] = &[
     "math-rendering",
     "panel-animations",
     "setting-glass-opacity",
-    "thread-details-items",
     "transcription-test",
     "update-track",
     "wsl-backend",

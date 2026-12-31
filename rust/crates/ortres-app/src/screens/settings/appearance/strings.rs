@@ -18,6 +18,11 @@ pub const EFFORT_DISPLAY_DESCRIPTION: &str =
 pub const RESET_EFFORT_DISPLAY: &str = "Reset effort display to default";
 pub const WORD_DEFAULT: &str = "Word (default)";
 pub const BARS: &str = "Bars";
+pub const THREAD_DETAILS: &str = "Thread details";
+pub const THREAD_DETAILS_DESCRIPTION: &str =
+    "Choose what the thread details card shows. You can also right-click the card.";
+pub const RESET_THREAD_DETAILS: &str = "Reset thread details to default";
+pub const THREAD_DETAILS_ON: &str = "{enabled} of {total} on";
 pub const ADVANCED: &str = "Advanced";
 pub const TYPOGRAPHY: &str = "Typography";
 pub const USE_MONOSPACE_FONT: &str = "Use monospace font";

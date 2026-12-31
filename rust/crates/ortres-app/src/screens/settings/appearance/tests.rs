@@ -58,6 +58,7 @@ fn source_copy_exists_in_the_web_settings() {
         "settings/AppearanceSettingsPanel.tsx",
         "settings/TypographySettings.tsx",
         "settings/AdvancedSettings.tsx",
+        "settings/ThreadDetailsItemsRow.tsx",
         "settings/settingsSearch.ts",
     ] {
         sources.push_str(
@@ -83,6 +84,9 @@ fn source_copy_exists_in_the_web_settings() {
         copy::RESET_EFFORT_DISPLAY,
         copy::WORD_DEFAULT,
         copy::BARS,
+        copy::THREAD_DETAILS,
+        copy::THREAD_DETAILS_DESCRIPTION,
+        copy::RESET_THREAD_DETAILS,
         copy::ADVANCED,
         copy::TYPOGRAPHY,
         copy::USE_MONOSPACE_FONT,
@@ -122,4 +126,27 @@ fn source_copy_exists_in_the_web_settings() {
             "copy is not from the web app: {text}"
         );
     }
+}
+
+#[gpui_kit::test]
+fn thread_details_go_back_to_what_the_card_starts_with(cx: &mut TestAppContext) {
+    use crate::screens::thread::panel::details::items::{self, Item};
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply_to_gpui_kit(&Theme::light(), cx);
+    });
+    let (screen, window) = cx.add_window_view(|_, cx| AppearanceScreen::new(cx));
+    screen.update(window, |screen, cx| {
+        let hidden = json!({ "changes": false, "usage": true });
+        fields::save(screen, Place::Device, "threadDetailsItems", hidden, cx);
+        let card = items::preferences(cx);
+        assert!(!items::is_shown(Item::Changes, &card));
+        assert!(items::is_shown(Item::Usage, &card));
+        screen.reset_thread_details(cx);
+        let card = items::preferences(cx);
+        assert!(items::is_shown(Item::Changes, &card));
+        assert!(!items::is_shown(Item::Usage, &card));
+    });
+    window.run_until_parked();
 }
