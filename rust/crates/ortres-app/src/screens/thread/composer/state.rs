@@ -4,7 +4,7 @@
 //! thread, and every part of the page, or of several pages, gets the same [`Composer`] from
 //! [`for_context`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -92,6 +92,8 @@ pub struct Composer {
     /// The run that is being stopped.
     pub stopping: Option<String>,
     pub picks: Picks,
+    /// Messages to a model whose thread may have started although no answer said so.
+    pub(super) uncertain: HashSet<String>,
     /// The agent profiles of the server, watched once a new thread is on screen.
     pub(super) profiles: Profiles,
     pub popup: Option<Popup>,
@@ -123,6 +125,7 @@ impl Composer {
             new_thread_id: None,
             stopping: None,
             picks: Picks::default(),
+            uncertain: HashSet::new(),
             profiles: Profiles::default(),
             popup: None,
             viewed: Vec::new(),

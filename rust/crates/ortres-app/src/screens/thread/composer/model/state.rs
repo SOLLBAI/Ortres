@@ -10,6 +10,8 @@ use ortres_shared::project_settings::{
 };
 use serde_json::{Value, json};
 
+use ortres_shared::usage_limits::{NewThreadModelInput, resolve_new_thread_model_selection};
+
 use super::catalog::{find_model, starting_selection};
 use super::options::{Control, controls, with_option};
 use super::strings as copy;
@@ -64,6 +66,16 @@ pub struct Picks {
     pub(super) shows_legacy: bool,
 }
 
+/// The default model of a new thread was passed over, its usage window being used up.
+pub struct Fallback {
+    /// The `ModelSelection` it would have been.
+    pub default: Value,
+    pub instance: Value,
+    /// The provider passed over, a `ServerProvider`.
+    pub provider: Value,
+    pub resets_at: Option<String>,
+}
+
 /// The settings a new thread of `project` starts from.
 fn project_settings(config: &Value, project: &Row) -> Option<ResolvedProjectSettings> {
     let settings = config.get("settings")?.as_object()?;
@@ -94,6 +106,11 @@ impl Composer {
         if self.thread_id().is_some() {
             return None;
         }
+        Some(self.new_thread_model(cx)?.0)
+    }
+
+    /// What a new thread starts with while nothing is picked (`draftModelResolution`).
+    pub fn new_thread_model(&self, cx: &App) -> Option<(Value, Option<Fallback>)> {
         let config = self.config(cx)?;
         let settings = self
             .project
@@ -102,7 +119,35 @@ impl Composer {
         let configured = settings
             .as_ref()
             .and_then(|resolved| resolved.settings.get("defaultModelSelection"));
-        starting_selection(&config, configured)
+        let default = starting_selection(&config, configured)?;
+        let server = config["settings"].as_object();
+        let other = server.and_then(|settings| settings.get("fallbackModelSelection"));
+        let providers = config["providers"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        let resolved = resolve_new_thread_model_selection(NewThreadModelInput {
+            default_selection: Some(&default),
+            explicit_selection: None,
+            fallback_selection: other.filter(|other| !other.is_null()),
+            providers,
+            now: now_ms(),
+            settings: server,
+            project_id: self.project.as_ref().map(Row::id),
+        });
+        let fallback =
+            resolved
+                .fallback
+                .zip(resolved.selection)
+                .map(|((provider, resets_at), instead)| Fallback {
+                    default: default.clone(),
+                    instance: instead.clone(),
+                    provider: provider.clone(),
+                    resets_at: resets_at.map(str::to_owned),
+                });
+        match &fallback {
+            Some(held) => Some((held.instance.clone(), fallback)),
+            None => Some((default, None)),
+        }
     }
 
     pub fn runtime_mode(&self, cx: &App) -> String {
