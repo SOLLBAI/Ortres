@@ -1,14 +1,12 @@
-#![allow(dead_code)]
-
 //! Settings → Secrets (S21, #4185), following
 //! `apps/web/src/components/settings/SecretsSettings.tsx`,
 //! `SecretProviderDialog.tsx`, `SecretSourceInput.tsx` and their `.logic.ts` files.
 //!
-//! Data comes from `fixture.json` in this folder (no real names, paths or secret values; provider
-//! entries only hold references). Colours, sizes and fonts come from `crate::theme::Theme` (F2).
-//! Controls follow the F3 `crate::ui` contract; they are private here until F3 lands so the screen
-//! stays testable, like F8. Every server mutation goes through one `SecretAction` callback (F4).
+//! The page reads the server's settings, where stored secrets are already redacted, and keeps
+//! only references from them: a value typed into a setting is dropped while reading.
+//! `fixture.json` is for tests and pictures. Every change is one `SecretAction`.
 
+mod server;
 pub mod strings;
 mod view;
 
@@ -212,9 +210,18 @@ fn titleize_field_key(key: &str) -> String {
     }
 }
 
+/// The form's title of a provider field, or its key in words.
+fn field_label(driver: &str, field: &str) -> String {
+    match (driver, field) {
+        ("antigravity", "apiKey") => "API key".to_owned(),
+        _ => titleize_field_key(field),
+    }
+}
+
 fn provider_client_label(driver: &str) -> Option<&'static str> {
     match driver {
         "antigravity" => Some("Antigravity"),
+        "claudeAgent" => Some("Claude"),
         "codex" => Some("Codex"),
         _ => None,
     }
@@ -260,7 +267,7 @@ pub fn secret_provider_uses(
             if reference_of(value).is_some_and(|reference| reference.provider == provider_id) {
                 uses.push(SecretProviderUse {
                     id: format!("provider:{}:{field}:", instance.instance_id),
-                    label: format!("{owner} · {}", titleize_field_key(field)),
+                    label: format!("{owner} · {}", field_label(&instance.driver, field)),
                 });
             }
         }
@@ -622,7 +629,6 @@ pub struct SecretsModel {
     pub dialog: Option<SecretDialog>,
     pub remove_target: Option<RemoveTarget>,
     pub busy: Option<String>,
-    pub toast_error: Option<String>,
     pub revealed_accounts: HashSet<String>,
 }
 
@@ -665,7 +671,6 @@ impl SecretsModel {
             dialog: None,
             remove_target: None,
             busy: None,
-            toast_error: None,
             revealed_accounts: HashSet::new(),
         }
     }
@@ -916,10 +921,6 @@ impl SecretsModel {
             environment_id: environment.environment_id.clone(),
         });
     }
-
-    pub fn set_error(&mut self, message: String) {
-        self.toast_error = Some(message);
-    }
 }
 
 fn truncate_utf16(text: &str, max_units: usize) -> String {
@@ -1072,9 +1073,6 @@ fn parse_secret_value(value: Option<&Value>) -> SecretValue {
     let Some(value) = value else {
         return SecretValue::Literal(String::new());
     };
-    if let Some(text) = value.as_str() {
-        return SecretValue::Literal(text.to_owned());
-    }
     let Some(object) = value.as_object() else {
         return SecretValue::Literal(String::new());
     };
@@ -1720,16 +1718,18 @@ pub fn open_screen(
     })
 }
 
-/// The screen is written against recorded data. It opens the web app until it reads the server.
 pub const SCREEN_ID: &str = "S21";
-pub const IMPLEMENTED: bool = false;
+pub const IMPLEMENTED: bool = true;
 
 pub fn render(
     shell: &mut crate::shell::Shell,
     window: &mut gpui_kit::Window,
     cx: &mut gpui_kit::Context<crate::shell::Shell>,
 ) -> gpui_kit::AnyElement {
-    crate::shell::render_placeholder(shell, window, cx)
+    let theme = shell.theme().clone();
+    shell.view("main", SCREEN_ID, window, cx, |_, cx| {
+        SecretsScreen::live(theme, cx)
+    })
 }
 
 #[cfg(test)]

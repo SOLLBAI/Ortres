@@ -327,7 +327,14 @@ impl TimelineView {
             RowKind::Fold { fold, label } => self.fold(row, fold, label, cx),
             RowKind::MoreWork { count } => self.more_work(row, *count, cx),
             RowKind::Working(since) => self.working(*since),
-            RowKind::Line(line) => return self.line(&row.key, line),
+            RowKind::Line(line) => {
+                let item = &row.item;
+                if item.str("type") == Some("error") && item.str("status") == Some("failed") {
+                    self.failure(row, cx)
+                } else {
+                    return self.line(&row.key, line);
+                }
+            }
             RowKind::Group(group) => self.group(row, group, cx),
             RowKind::Step(step) => self.step(row, step, cx),
             RowKind::Agents(agents) => self.agents(row, agents, cx),
@@ -492,7 +499,7 @@ impl TimelineView {
         )
     }
 
-    fn time(&self, row: &TimelineRow, time: i64, name: &str) -> Stateful<Div> {
+    pub(super) fn time(&self, row: &TimelineRow, time: i64, name: &str) -> Stateful<Div> {
         let full: SharedString = self.clock.full(time).into();
         div()
             .id(id(&row.key, name))
@@ -579,6 +586,18 @@ impl TimelineView {
                 .disabled(self.forking.is_some())
                 .on_click(cx.listener(move |this, _, _, cx| this.fork(&forked, cx)))
         });
+        let can_reply = has_meta && !is_streaming && !is_blank && self.composer.is_some();
+        let reply = can_reply.then(|| {
+            let answered = row.clone();
+            IconButton::new(id(&row.key, "reply"), IconName::Reply)
+                .label(strings::REPLY)
+                .tooltip(strings::REPLY)
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::IconXs)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.reply(&answered, window, cx);
+                }))
+        });
         div()
             .id(group.clone())
             .group(group.clone())
@@ -598,6 +617,7 @@ impl TimelineView {
                             .children(badge)
                             .child(self.copy_button(row))
                             .children(fork)
+                            .children(reply)
                             .children(self.timestamp(row)),
                     )
                 } else {
@@ -712,11 +732,27 @@ impl TimelineView {
                     cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
                 })
         });
+        let target = matches!(author, Author::You)
+            .then(|| self.rewind_target(&row.item, cx))
+            .flatten();
+        let edit = target.map(|(turns, is_ready)| {
+            let message = row.item.clone();
+            IconButton::new(id(&row.key, "edit"), IconName::Pencil)
+                .label(strings::EDIT_FROM_HERE)
+                .tooltip(strings::EDIT_FROM_HERE)
+                .variant(ButtonVariant::GhostMuted)
+                .size(ButtonSize::IconXs)
+                .disabled(!is_ready)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.ask_rewind(message.clone(), turns, window, cx);
+                }))
+        });
         let actions = Self::actions(group.clone())
             .children(open)
             .children(automation)
             .children(self.timestamp(row))
             .child(self.copy_button(row))
+            .children(edit)
             .children(link);
         // Between messages of one person the actions stand beside the message, where they fit.
         let is_floating = around.own_after && self.width >= FLOATING_ACTIONS;
@@ -804,7 +840,7 @@ impl TimelineView {
         let is_open = self.open_messages.contains(&row.key.item);
         let pictures = self.pictures(&row.item, cx);
         let has_text = !row.text().is_empty();
-        let files = self.files(&row.item, !has_text && pictures.is_none());
+        let files = self.files(&row.item, !has_text && pictures.is_none(), cx);
         if !has_text && (pictures.is_some() || files.is_some()) {
             let shown = div().relative().max_w(relative(0.8)).min_w_0();
             return shown
@@ -934,7 +970,7 @@ impl TimelineView {
                 .max_h(rems(OPENED_HEIGHT))
                 .overflow_y_scroll()
                 .children(self.pictures(&row.item, cx))
-                .children(self.files(&row.item, false))
+                .children(self.files(&row.item, false, cx))
                 .child(self.markdown(&row.key, row.text(), None, cx))
         });
         self.bubble()
@@ -1014,81 +1050,6 @@ impl TimelineView {
             .child(text)
     }
 
-    /// The other files: lines in the bubble, or cards when nothing else was sent (`UserFileCard`).
-    fn files(&self, item: &Row, as_cards: bool) -> Option<Div> {
-        let theme = &self.theme;
-        let colors = theme.colors;
-        let mut files = attached(item).filter(|file| !is_picture(file)).peekable();
-        files.peek()?;
-        let icon = || Icon::new(IconName::FileText).size_4().flex_shrink_0();
-        let shown: Vec<Div> = files
-            .map(|file| {
-                let name = text(file, "name").to_owned();
-                if !as_cards {
-                    let line = div()
-                        .min_w_0()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .py_1()
-                        .text_sm();
-                    return line
-                        .child(icon())
-                        .child(div().min_w_0().flex_1().truncate().child(name));
-                }
-                let kind = name.rsplit_once('.').map(|(_, kind)| kind.to_uppercase());
-                let kind = kind.unwrap_or_else(|| strings::FILE.to_owned());
-                let size = file.get("sizeBytes").and_then(Value::as_u64);
-                let about = match size {
-                    Some(size) => format!("{kind} · {}", file_size(size)),
-                    None => kind,
-                };
-                let tile = div()
-                    .size_9()
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center();
-                div()
-                    .w(px(256.))
-                    .max_w_full()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .py_2()
-                    .pl_2()
-                    .pr_1()
-                    .rounded(theme.sizes.radius_2xl)
-                    .bg(colors.message_surface)
-                    .text_color(colors.message_foreground)
-                    .child(
-                        tile.rounded(theme.sizes.radius_lg)
-                            .bg(colors.background.opacity(0.6))
-                            .child(icon()),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_sm()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(name),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(colors.muted_foreground)
-                                    .child(about),
-                            ),
-                    )
-            })
-            .collect();
-        Some(div().flex().flex_col().gap_1().children(shown))
-    }
-
     fn more_work(&self, row: &TimelineRow, count: u64, cx: &mut Context<Self>) -> AnyElement {
         let item = Arc::clone(&row.key.item);
         let load = self.work.get(&*item);
@@ -1117,40 +1078,17 @@ impl TimelineView {
     }
 }
 
-fn attached(item: &Row) -> impl Iterator<Item = &Value> {
+pub(super) fn attached(item: &Row) -> impl Iterator<Item = &Value> {
     let files = item.get("attachments").and_then(Value::as_array);
     files.into_iter().flatten()
 }
 
-fn text<'a>(file: &'a Value, key: &str) -> &'a str {
+pub(super) fn text<'a>(file: &'a Value, key: &str) -> &'a str {
     file.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-fn is_picture(file: &Value) -> bool {
+pub(super) fn is_picture(file: &Value) -> bool {
     text(file, "type") == "image" || text(file, "mimeType").starts_with("image/")
-}
-
-/// `formatBytes`
-fn file_size(bytes: u64) -> String {
-    let scaled = |value: f64| match value {
-        value if value >= 100. => format!("{value:.0}"),
-        value if value >= 10. => format!("{value:.1}"),
-        value => format!("{value:.2}"),
-    };
-    if bytes < 1_024 {
-        return format!("{bytes} B");
-    }
-    let mut value = bytes as f64 / 1_024.;
-    let mut unit = "KB";
-    for next in ["MB", "GB", "TB"] {
-        // Rounded first, so 1023.6 KB reads "1.00 MB".
-        if value.round() < 1_024. {
-            break;
-        }
-        value /= 1_024.;
-        unit = next;
-    }
-    format!("{} {unit}", scaled(value))
 }
 
 fn files_of(pictures: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -1178,24 +1116,4 @@ fn enlarging(
             this.view_picture(&files, &id, window, cx);
         }))
         .child(picture)
-}
-
-#[cfg(test)]
-mod tests {
-    use core::prelude::v1::test;
-
-    use super::file_size;
-
-    #[test]
-    fn writes_sizes_as_the_web_app_does() {
-        let cases = [
-            (1_023, "1023 B"),
-            (2_048, "2.00 KB"),
-            (20_480, "20.0 KB"),
-            (1_048_166, "1.00 MB"),
-        ];
-        for (bytes, shown) in cases {
-            assert_eq!(file_size(bytes), shown);
-        }
-    }
 }

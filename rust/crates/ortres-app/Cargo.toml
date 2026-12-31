@@ -21,6 +21,8 @@ gpui-kit = { version = "=1.2.0", default-features = false, features = [
 ortres-client = { path = "../ortres-client" }
 ortres-paths = { path = "../ortres-paths" }
 ortres-shared = { path = "../ortres-shared" }
+# What the system trusts, for servers with an https address.
+rustls-native-certs = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "sync", "time"] }

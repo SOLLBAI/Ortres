@@ -56,6 +56,9 @@ pub struct DocumentView {
 
 /// The file itself, when the server runs on this computer.
 fn local_file(place: &Place, cx: &App) -> Option<PathBuf> {
+    if super::load::attachment(&place.path).is_some() {
+        return None;
+    }
     let base = Live::get(cx)?.web_base_url()?;
     let host = base.split("://").nth(1)?.split('/').next()?;
     let host = match host.rsplit_once(':') {

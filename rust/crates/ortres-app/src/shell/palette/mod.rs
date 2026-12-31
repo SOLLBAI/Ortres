@@ -251,6 +251,7 @@ impl Palette {
                 open_thread,
                 scratch_root: held("/scratchWorkspaceRoot").and_then(Value::as_str),
                 issues: capable("issues"),
+                workflows: held("/settings/workflowsEnabled") == Some(&Value::Bool(true)),
                 can_pin: capable("projectOrganization") && self.data.can_operate,
                 now_ms,
             },

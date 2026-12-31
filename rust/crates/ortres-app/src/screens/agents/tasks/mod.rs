@@ -258,8 +258,9 @@ impl TeamTasks {
                             .w(relative(share)),
                     ),
             );
+        // Not `flex_1`: the chips move to their own row before they stack one per row.
         let owners = div()
-            .flex_1()
+            .flex_grow(1.)
             .min_w_0()
             .flex()
             .flex_wrap()

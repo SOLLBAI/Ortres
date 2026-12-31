@@ -410,8 +410,8 @@ async fn connection(
         .append_pair("maxHeight", &target.max_height.to_string())
         .append_pair("wsTicket", &ticket);
     // The URL holds the ticket, so no error that could name it is kept.
-    let mut socket = match tokio_tungstenite::connect_async(url.as_str()).await {
-        Ok((socket, _)) => socket,
+    let mut socket = match super::tls::open_socket(&url, None, false).await {
+        Ok(socket) => socket,
         Err(error) => {
             ended.refused = matches!(
                 error,

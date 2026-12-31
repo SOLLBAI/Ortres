@@ -221,7 +221,35 @@ impl Render for WorkflowTab {
                 board.set_connect(false, cx);
             });
         }
-        pane.child(self.board.clone())
+        // Above the canvas and not over it, so it hides no card and no button.
+        let paused = lock.filter(|_| can_edit).map(|lock| {
+            div()
+                .flex_none()
+                .m_2()
+                .mb_0()
+                .px_2()
+                .py_1()
+                .border_1()
+                .border_color(theme.colors.border)
+                .rounded(theme.sizes.radius_md)
+                .text_color(theme.colors.muted_foreground)
+                .text_size(theme.typography.text_3xs)
+                .line_height(relative(1.625))
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.colors.foreground)
+                        .child(s::PAUSED),
+                )
+                .child(lock)
+        });
+        let canvas = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(self.board.clone())
             .when(!can_edit, |this| {
                 this.child(
                     frosted(&theme)
@@ -232,24 +260,7 @@ impl Render for WorkflowTab {
                         .child(s::READ_ONLY),
                 )
             })
-            .when_some(lock.filter(|_| can_edit), |this, lock| {
-                this.child(
-                    frosted(&theme)
-                        .left_2()
-                        .max_w(px(320.))
-                        .rounded(theme.sizes.radius_md)
-                        .px_2()
-                        .py_1()
-                        .line_height(relative(1.625))
-                        .child(
-                            div()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme.colors.foreground)
-                                .child(s::PAUSED),
-                        )
-                        .child(lock),
-                )
-            })
-            .when(can_edit, |this| this.child(self.tools(locked, &theme, cx)))
+            .when(can_edit, |this| this.child(self.tools(locked, &theme, cx)));
+        pane.children(paused).child(canvas)
     }
 }

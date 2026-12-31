@@ -17,7 +17,8 @@ use crate::live::commands::{from_local, now_ms, offset_minutes};
 use crate::theme::Theme;
 use crate::ui::input::input_state;
 use crate::ui::{
-    Button, ButtonSize, ButtonVariant, Choice, IconButton, InputField, SegmentedTab, SegmentedTabs,
+    Button, ButtonSize, ButtonVariant, Choice, IconButton, InputField, InputSize, SegmentedTab,
+    SegmentedTabs,
 };
 
 const WIDTH: f32 = 448.0;
@@ -343,6 +344,7 @@ impl SnoozeForm {
                             .child(
                                 div().flex_1().child(
                                     InputField::new("snooze-amount", self.amount.clone())
+                                        .size(InputSize::Compact)
                                         .aria_label(strings::SNOOZE_FOR),
                                 ),
                             )
@@ -363,6 +365,7 @@ impl SnoozeForm {
                     .child(self.label(strings::UNIT))
                     .child(
                         Choice::new("snooze-unit", unit)
+                            .tall()
                             .option("minutes", strings::MINUTES)
                             .option("hours", strings::HOURS)
                             .option("days", strings::DAYS)

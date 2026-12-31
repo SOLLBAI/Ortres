@@ -29,6 +29,15 @@ pub enum PanelTab {
     Related,
 }
 
+/// A file change of a step, whose diff the right panel shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolDiff {
+    pub thread: String,
+    pub item: String,
+    /// One for as long as the step runs.
+    pub revision: String,
+}
+
 /// What one part asks of another.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ThreadEvent {
@@ -65,6 +74,8 @@ pub struct ThreadContext {
     thread_id: Option<String>,
     open: Option<OpenThread>,
     new_thread: NewThread,
+    /// The last step diff asked for, and how many were: the diff tab may not exist yet.
+    diff: Option<(u64, ToolDiff)>,
     _live: Subscription,
 }
 
@@ -91,6 +102,7 @@ impl ThreadContext {
                 worktree_path: route.query("worktreePath"),
                 ..NewThread::default()
             },
+            diff: None,
             _live: live,
         }
     }
@@ -113,6 +125,18 @@ impl ThreadContext {
             self.new_thread = new_thread;
             cx.notify();
         }
+    }
+
+    pub fn asked_diff(&self) -> Option<&(u64, ToolDiff)> {
+        self.diff.as_ref()
+    }
+
+    /// Opens the diff tab on one step's change.
+    pub fn show_diff(&mut self, diff: ToolDiff, cx: &mut Context<Self>) {
+        let asked = self.diff.as_ref().map_or(0, |(asked, _)| *asked);
+        self.diff = Some((asked + 1, diff));
+        cx.emit(ThreadEvent::OpenPanel(PanelTab::Changes));
+        cx.notify();
     }
 
     /// The timeline, which stays subscribed while the page is open.

@@ -21,6 +21,7 @@ use super::groups::Group;
 use super::icon::Icon;
 use super::subagents::{Agent, AgentGroup};
 use crate::live;
+use crate::screens::thread::page::ToolDiff;
 use crate::theme::{Appearance, Theme};
 use crate::ui::{Button, ButtonSize, ButtonVariant};
 
@@ -50,6 +51,8 @@ pub struct StepRow {
     pub expands: bool,
     pub body: Option<Arc<[Block]>>,
     pub fetch: Option<Fetch>,
+    /// The change of an opened file step, which the diff tab shows.
+    pub diff: Option<ToolDiff>,
     /// The thread it made.
     pub thread: Option<String>,
     /// The thread it reads, as (title in the label, thread id): the title leads there.
@@ -397,7 +400,7 @@ impl TimelineView {
     ) -> AnyElement {
         let theme = Rc::clone(&self.theme);
         if let Some(body) = step.body.as_ref().filter(|_| step.bare) {
-            return self.details(&row.key, body, None, cx);
+            return self.details(&row.key, body, None, None, cx);
         }
         let line = ToolLine {
             icon: step.icon,
@@ -432,10 +435,10 @@ impl TimelineView {
             .when(step.expands, |this| {
                 this.on_click(cx.listener(move |this, _, _, cx| this.toggle(&key, cx)))
             });
-        let body = step
-            .body
-            .clone()
-            .map(|body| self.details(&row.key, &body, step.fetch.as_ref(), cx));
+        let body = step.body.clone().map(|body| {
+            let diff = step.diff.as_ref();
+            self.details(&row.key, &body, step.fetch.as_ref(), diff, cx)
+        });
         div()
             .group(hover)
             .px_0p5()
@@ -482,6 +485,7 @@ impl TimelineView {
         key: &RowKey,
         body: &[Block],
         fetch: Option<&Fetch>,
+        diff: Option<&ToolDiff>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = Rc::clone(&self.theme);
@@ -501,6 +505,16 @@ impl TimelineView {
                 .overflow_y_scroll()
                 .children(blocks)
                 .into_any_element();
+        }
+        if let Some(diff) = diff.cloned() {
+            let button = Button::new(id(key, "diff"))
+                .label(strings::OPEN_DIFF)
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Xs)
+                .on_click(cx.listener(move |this, _, _, cx| this.open_diff(diff.clone(), cx)));
+            // After the file and its counts, before the list of what moved.
+            let at = blocks.len().min(1);
+            blocks.insert(at, div().flex().child(button).into_any_element());
         }
         if let Some(fetch) = fetch {
             match self.detail(fetch, cx) {
@@ -625,8 +639,6 @@ impl TimelineView {
         let line_height = size * RELAXED;
         let height = (line_height * block.lines.len() as f32).min(LONG_TEXT_HEIGHT);
         let (text, lines) = (Arc::clone(&block.text), Arc::clone(&block.lines));
-        let is_patch = block.tone == Tone::Patch;
-        let (added, removed) = (theme.diff.addition, theme.diff.deletion);
         let shown = uniform_list(name, lines.len(), move |range, _, _| {
             lines
                 .get(range)
@@ -634,11 +646,6 @@ impl TimelineView {
                 .iter()
                 .map(|line| {
                     let line = text.get(line.clone()).unwrap_or_default();
-                    let tint = match line.as_bytes().first() {
-                        Some(b'+') if is_patch => added,
-                        Some(b'-') if is_patch => removed,
-                        _ => tint,
-                    };
                     div()
                         .h(line_height)
                         .whitespace_nowrap()

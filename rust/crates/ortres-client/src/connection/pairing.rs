@@ -3,6 +3,7 @@
 
 use super::endpoint::{Endpoint, EndpointError};
 use super::http::{EnvironmentHttp, HttpError};
+use super::tls::http_client;
 use super::token::AccessToken;
 use serde_json::Value;
 
@@ -38,11 +39,7 @@ pub enum PairingError {
 
 pub async fn pair(request: PairingRequest) -> Result<Paired, PairingError> {
     let endpoint = Endpoint::parse(&request.address)?;
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| EndpointError::Client)?;
+    let client = http_client(&endpoint)?;
     let shown = endpoint.url(&[]).to_string();
     let http = EnvironmentHttp::new(client, endpoint, AccessToken::new(""));
     let descriptor = http.descriptor().await?;

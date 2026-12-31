@@ -42,7 +42,7 @@ fn a_file_that_was_read_shows_where_it_is() {
 }
 
 #[test]
-fn a_change_shows_its_files_and_loads_its_patch() {
+fn a_change_shows_its_files_and_leaves_the_patch_to_the_diff_tab() {
     let change = json!({"type": "file_change", "fileName": "/w/app/a.rs", "status": "completed",
         "updatedAt": "now", "additions": 1200, "deletions": 1,
         "changes": [{"operation": "rename", "oldPath": "b.rs", "path": "a.rs"}]});
@@ -51,12 +51,8 @@ fn a_change_shows_its_files_and_loads_its_patch() {
         ["app/a.rs", "rename b.rs → app/a.rs"]
     );
     let ask = |item: &Value| fetch(&"t".into(), &"i".into(), &Row::from(item.clone()));
-    assert_eq!(ask(&change).unwrap().revision, "now");
-    let patch = output(
-        &Row::from(json!({"type": "file_change", "diffStr": "@@\n-a\n+b\n"})),
-        &Notes::of_loaded(&I18n),
-    );
-    assert_eq!((patch[0].tone, patch[0].lines.len()), (Tone::Patch, 3));
+    assert_eq!(ask(&change), None);
+    assert_eq!(revision(&Row::from(change.clone())), "now");
     let failed = json!({"type": "file_change", "fileName": "a.rs", "status": "failed",
         "diffStr": "no match"});
     assert_eq!(shown(failed.clone()), ["app/a.rs", "no match"]);

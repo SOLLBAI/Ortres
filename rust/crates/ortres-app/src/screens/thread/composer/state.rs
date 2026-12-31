@@ -385,6 +385,7 @@ impl Composer {
                 sending: None,
                 contexts: Vec::new(),
                 fresh_session: false,
+                reply_to: None,
                 notice: None,
                 _typed: typed,
             }

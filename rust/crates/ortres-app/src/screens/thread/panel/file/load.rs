@@ -86,9 +86,25 @@ pub struct Place {
     pub path: String,
 }
 
+/// A file of a message has a tab like any other, under `attachment:<id>/<name>`.
+const ATTACHMENT: &str = "attachment:";
+
+pub fn attachment_path(id: &str, name: &str) -> String {
+    format!("{ATTACHMENT}{id}/{}", name.replace(['/', '\\'], "_"))
+}
+
+/// The attachment's id and name, when `path` names one.
+pub fn attachment(path: &str) -> Option<(&str, &str)> {
+    path.strip_prefix(ATTACHMENT)?.split_once('/')
+}
+
 impl Place {
+    /// The path on the server; an attachment has none, only its name.
     pub fn absolute(&self) -> String {
-        absolute(&self.cwd, &self.path)
+        match attachment(&self.path) {
+            Some((_, name)) => name.to_owned(),
+            None => absolute(&self.cwd, &self.path),
+        }
     }
 }
 
@@ -154,12 +170,16 @@ fn describe(reason: Option<&str>, error: &DataError) -> String {
 
 /// The bytes of a file, through the signed address the web app uses too.
 pub async fn read_bytes(data: &Data, place: &Place) -> Result<Vec<u8>, String> {
-    let payload = json!({ "resource": {
-        "_tag": "media-file",
-        "threadId": place.thread_id,
-        "path": place.absolute(),
-        "disposition": "attachment",
-    }});
+    let resource = match attachment(&place.path) {
+        Some((id, _)) => json!({ "_tag": "attachment", "attachmentId": id }),
+        None => json!({
+            "_tag": "media-file",
+            "threadId": place.thread_id,
+            "path": place.absolute(),
+            "disposition": "attachment",
+        }),
+    };
+    let payload = json!({ "resource": resource });
     let created = data
         .call(None, "assets.createUrl", payload)
         .await
@@ -197,6 +217,14 @@ pub async fn read(data: Arc<Data>, place: Place) -> Result<Content, String> {
             return Ok(Content::Outside(media, bytes));
         }
         Kind::Text | Kind::Table(_) | Kind::Notebook => {}
+    }
+    if attachment(&place.path).is_some() {
+        let bytes = read_bytes(&data, &place).await?;
+        return Ok(match String::from_utf8(bytes) {
+            // Nothing can be saved back, so it is never put into an editor.
+            Ok(contents) => show(kind, contents, true),
+            Err(error) => Content::Outside(Media::Unknown, Some(Arc::new(error.into_bytes()))),
+        });
     }
     let Some(text) = read_text(&data, &place).await? else {
         let bytes = read_bytes(&data, &place).await.ok().map(Arc::new);

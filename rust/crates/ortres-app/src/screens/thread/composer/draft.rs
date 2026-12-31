@@ -84,6 +84,8 @@ pub struct Outgoing {
     pub fresh_session: bool,
     /// A command from the menu or a banner, which the box never held.
     pub command: Option<&'static str>,
+    /// The response it answers, as a `response` context record.
+    pub reply_to: Option<Value>,
 }
 
 pub struct Draft {
@@ -98,6 +100,8 @@ pub struct Draft {
     pub contexts: Vec<Value>,
     /// The next message starts a provider session without the earlier ones.
     pub fresh_session: bool,
+    /// The response the next message replies to.
+    pub reply_to: Option<Value>,
     pub notice: Option<Notice>,
     pub(super) _typed: Subscription,
 }
@@ -146,6 +150,7 @@ impl Draft {
             && self.sending.is_none()
             && self.notice.is_none()
             && !self.fresh_session
+            && self.reply_to.is_none()
             && self.text(cx).is_empty()
     }
 
@@ -169,6 +174,7 @@ impl Draft {
             contexts: std::mem::take(&mut self.contexts),
             fresh_session: std::mem::take(&mut self.fresh_session),
             command: None,
+            reply_to: self.reply_to.take(),
         };
         self.set_text("", window, cx);
         self.sending = Some(outgoing.clone());
@@ -189,6 +195,7 @@ impl Draft {
             self.set_text(format!("{typed}\n\n{}", failed.text), window, cx);
         }
         self.fresh_session |= failed.fresh_session;
+        self.reply_to = self.reply_to.take().or(failed.reply_to);
         for record in failed.contexts {
             self.add_context(record);
         }

@@ -41,6 +41,14 @@ pub const LOADING_COMMIT: &str = "Loading commit...";
 pub const LOADING_CHANGES: &str = "Loading changes...";
 pub const NO_CHANGES: &str = "No net changes in this selection.";
 pub const NO_PATCH: &str = "No patch available for this selection.";
+pub const TOOL_CALL: &str = "Tool call";
+pub const LOADING_TOOL: &str = "Loading tool call diff...";
+pub const NO_DIFF_RECORDED: &str = "The provider recorded file content without a diff.";
+pub const BEFORE: &str = "Recorded content before";
+pub const AFTER: &str = "Recorded content after";
+pub const EMPTY_CONTENT: &str = "Empty content.";
+pub const OMITTED_FILES: &str =
+    "This tool call changed {recorded} files. The recorded patch omits {omitted} of them.";
 pub const TRUNCATED: &str = "This preview exceeds the size limit. Changes shown are incomplete.";
 
 pub const EXPAND_FILE: &str = "Expand {path}";

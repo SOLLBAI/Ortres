@@ -36,7 +36,6 @@ pub mod shell;
 pub mod theme;
 pub mod ui;
 
-use gpui_kit::assets::AllAssets;
 use gpui_kit::*;
 
 use shell::Shell;
@@ -51,11 +50,14 @@ pub fn open_app_window(cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<She
 /// opened, as every foundation screen expects. Closing the window returns from this call cleanly.
 pub fn run(options: live::Options) {
     gpui_kit::application()
-        .with_assets(AllAssets)
+        .with_assets(ui::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
             // What the system files the app's notifications under.
             cx.set_app_identity("com.sollbai.ortres", "Ortres");
+            ortres_client::connection::trust_certificates(|| {
+                rustls_native_certs::load_native_certs().certs
+            });
             live::Live::start(&options, cx);
             cx.activate(true);
             open_app_window(cx).detach_and_log_err(cx);
