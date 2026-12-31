@@ -327,7 +327,7 @@ impl Sizes {
             command_content_inset: px(16.0),
             floating_content_inset: px(12.0),
             floating_content_radius: px(12.0),
-            workspace_topbar_height: px(52.0),
+            workspace_topbar_height: px(40.0),
             app_rail_width: px(56.0),
             titlebar_control_size: px(28.0),
             titlebar_control_gap: px(12.0),

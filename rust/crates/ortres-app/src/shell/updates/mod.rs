@@ -53,6 +53,8 @@ pub struct Updates {
     /// Recorded data is never replaced by the server's.
     fixed: bool,
     hide: Option<(Vec<String>, Task<()>)>,
+    /// The providers are being asked for their versions.
+    checking: bool,
     _live: Option<Subscription>,
 }
 
@@ -74,6 +76,7 @@ impl Updates {
             runs: Vec::new(),
             fixed: false,
             hide: None,
+            checking: false,
             _live: None,
         }
     }
@@ -289,6 +292,36 @@ impl Updates {
             .into_any_element()
     }
 
+    /// `checkProviderUpdates`: the providers' versions are read again.
+    fn check(&mut self, cx: &mut Context<Self>) {
+        self.checking = true;
+        crate::live::call(
+            cx,
+            "server.refreshProviders",
+            json!({}),
+            |this: &mut Self, _, cx| {
+                this.checking = false;
+                cx.notify();
+            },
+        );
+        cx.notify();
+    }
+
+    fn draw_check(&self, cx: &mut Context<Self>) -> IconButton {
+        let label = if self.checking {
+            strings::CHECKING
+        } else {
+            strings::CHECK_FOR_UPDATES
+        };
+        IconButton::new("check-for-updates", IconName::RefreshCw)
+            .label(label)
+            .tooltip(label)
+            .variant(crate::ui::ButtonVariant::GhostMuted)
+            .size(crate::ui::ButtonSize::Icon)
+            .disabled(self.checking || !self.can_manage)
+            .on_click(cx.listener(|this, _, _, cx| this.check(cx)))
+    }
+
     fn draw_offer(&self, candidates: Vec<Candidate>, cx: &mut Context<Self>) -> AnyElement {
         let colors = Theme::installed(cx).colors;
         let label = if candidates.len() == 1 {
@@ -327,9 +360,6 @@ impl Render for Updates {
         } else {
             Vec::new()
         };
-        if pill.is_none() && offered.is_empty() {
-            return div().into_any_element();
-        }
         v_flex()
             .px_2()
             .py_2()
@@ -338,6 +368,7 @@ impl Render for Updates {
             .when(!offered.is_empty(), |column| {
                 column.child(self.draw_offer(offered, cx))
             })
+            .child(h_flex().justify_end().child(self.draw_check(cx)))
             .into_any_element()
     }
 }
