@@ -398,7 +398,8 @@ impl Shell {
         let path = self.route().pathname().to_owned();
         let screen = search::overlay(self.theme.clone(), mode, main, &path, cx);
         // Without a box to type in, the dialog itself takes the keys.
-        window.focus(screen.read(cx).focus(), cx);
+        let focus = screen.read(cx).focus().clone();
+        window.focus(&focus, cx);
         let events = cx.subscribe_in(&screen, window, |shell, _, event, window, cx| {
             shell.search = None;
             window.focus(&shell.focus_handle, cx);
