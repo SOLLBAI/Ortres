@@ -479,6 +479,8 @@ pub struct UsageModel {
     pub limits_known: bool,
     pub contract_version: u64,
     pub window: UsageWindow,
+    /// The clock the "timestampFormat" setting picks, for hourly names.
+    pub twelve_hour: bool,
     pub environment_statuses: Vec<EnvironmentUsageStatus>,
     pub selected_environment_ids: Option<BTreeSet<String>>,
     pub providers: Vec<ProviderTotals>,
@@ -870,6 +872,7 @@ impl UsageModel {
             },
             selected_model_key: None,
             breakdown: "model".into(),
+            twelve_hour: true,
             refresh_pending: false,
             limits_pending: false,
             pending_keys: BTreeSet::new(),
@@ -1604,8 +1607,13 @@ fn group_integer(value: i64) -> String {
     }
 }
 
+/// The web's `formatUsd`: thousands separated, and the sign before the dollar.
 pub fn format_usd(value: f64) -> String {
-    format!("${value:.2}")
+    let text = format!("{:.2}", value.abs());
+    let (whole, cents) = text.split_once('.').unwrap_or((&text, "00"));
+    let sign = if value < 0.0 { "-" } else { "" };
+    let whole = group_integer(whole.parse().unwrap_or_default());
+    format!("{sign}${whole}.{cents}")
 }
 
 pub fn format_usage_cost(cost_usd: f64, estimated_cost_usd: Option<f64>) -> String {
@@ -1630,13 +1638,10 @@ fn trimmed_number(value: f64) -> String {
         2
     };
     let formatted = format!("{value:.digits$}");
-    if formatted.contains('.') {
-        formatted
-            .trim_end_matches('0')
-            .trim_end_matches('.')
-            .to_owned()
-    } else {
-        formatted
+    // Only a whole number loses its zeros: 1.50K stays, as on the web.
+    match formatted.split_once('.') {
+        Some((whole, rest)) if rest.bytes().all(|digit| digit == b'0') => whole.to_owned(),
+        _ => formatted,
     }
 }
 
@@ -1692,8 +1697,9 @@ pub fn format_day_short(day: &str) -> String {
 }
 
 /// The hour that starts at `hour_start` as a clock in `time_zone` shows it.
-pub fn format_hour_short(hour_start: &str, time_zone: &str) -> String {
-    ortres_shared::usage_format::format_hour_short(hour_start, Some(time_zone), Some(false), None)
+pub fn format_hour_short(hour_start: &str, time_zone: &str, twelve_hour: bool) -> String {
+    let hour12 = Some(twelve_hour);
+    ortres_shared::usage_format::format_hour_short(hour_start, Some(time_zone), hour12, None)
         .unwrap_or_else(|_| hour_start.to_owned())
 }
 

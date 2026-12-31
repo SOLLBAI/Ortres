@@ -22,8 +22,9 @@ const PICTURE_TIMEOUT: Duration = Duration::from_secs(30);
 pub struct Account {
     login: Option<String>,
     picture: Option<Arc<Image>>,
-    /// Asked once for each connection.
-    asked: bool,
+    /// The server's host settings when the account was last asked for. Signing in or out
+    /// changes them, and so does a new connection.
+    asked: Option<Value>,
     _live: Option<Subscription>,
 }
 
@@ -54,20 +55,25 @@ impl Account {
     }
 
     fn read(&mut self, cx: &mut Context<Self>) {
-        if Live::get(cx).and_then(Live::server_config).is_none() {
-            self.asked = false;
+        let Some(config) = Live::get(cx).and_then(Live::server_config) else {
+            self.asked = None;
+            return;
+        };
+        let hosts = config["settings"]["sourceControlHosts"].clone();
+        if self.asked.as_ref() == Some(&hosts) {
             return;
         }
-        if self.asked {
-            return;
-        }
-        self.asked = true;
+        self.asked = Some(hosts.clone());
         let payload = json!({});
         crate::live::call(
             cx,
             "server.discoverSourceControl",
             payload,
-            |this: &mut Self, answer, cx| {
+            move |this: &mut Self, answer, cx| {
+                // A newer question owns the picture by now.
+                if this.asked.as_ref() != Some(&hosts) {
+                    return;
+                }
                 let found = answer.ok().as_ref().and_then(github);
                 let (login, picture) = found.unwrap_or_default();
                 this.login = login;
@@ -146,5 +152,69 @@ impl Render for Account {
                 .tooltip(LABEL)
                 .on_click(|_, _, cx| crate::shell::navigate("/settings/source-control", cx)),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::pin::Pin;
+    use std::sync::Mutex;
+
+    use core::prelude::v1::test;
+    use ortres_client::connection::{ConnectionStatus, RpcError, RpcStream};
+
+    use super::*;
+    use crate::data::{Data, EnvironmentTransport, LOCAL_ENVIRONMENT};
+
+    type Reply<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
+
+    /// A server signed in as the login its settings hold.
+    #[derive(Default)]
+    struct Server(Mutex<&'static str>);
+
+    impl EnvironmentTransport for Server {
+        fn status(&self) -> ConnectionStatus {
+            ConnectionStatus::Connected
+        }
+        fn server_config(&self) -> Option<Arc<Value>> {
+            let login = *self.0.lock().ok()?;
+            let hosts = json!({ "github": { "signIns": { "github.com": login } } });
+            Some(Arc::new(
+                json!({ "settings": { "sourceControlHosts": hosts } }),
+            ))
+        }
+        fn call(&self, _: String, _: Value) -> Reply<Value> {
+            let login = self.0.lock().map_or("", |login| *login);
+            let status = if login.is_empty() {
+                "unauthenticated"
+            } else {
+                "authenticated"
+            };
+            let auth = json!({ "status": status, "account": login });
+            let github = json!({ "kind": "github", "auth": auth });
+            Box::pin(async move { Ok(json!({ "sourceControlProviders": [github] })) })
+        }
+        fn subscribe(&self, _: String, _: Value) -> Reply<RpcStream> {
+            Box::pin(async { Err(RpcError::Disconnected) })
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_rail_follows_a_sign_out_and_a_sign_in(cx: &mut TestAppContext) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let server = Arc::new(Server(Mutex::new("octocat")));
+        let data = Data::new(runtime.handle(), || {});
+        data.add_transport(LOCAL_ENVIRONMENT, server.clone(), None);
+        cx.update(|cx| cx.set_global(Live::with_data(Arc::new(data))));
+        let account = cx.update(|cx| cx.new(Account::new));
+        for login in ["octocat", "", "hubot"] {
+            *server.0.lock().unwrap() = login;
+            cx.update(|cx| cx.update_global::<Live, _>(|_, _| {}));
+            cx.run_until_parked();
+            let shown = account.read_with(cx, |account, _| account.login.clone());
+            assert_eq!(shown.as_deref().unwrap_or_default(), login);
+        }
     }
 }
