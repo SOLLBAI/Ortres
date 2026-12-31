@@ -1,303 +1,265 @@
+use std::pin::Pin;
+use std::sync::Mutex;
+
 use core::prelude::v1::test;
+use ortres_client::connection::{ConnectionStatus, RpcError, RpcStream};
 
 use super::*;
+use crate::data::{Data, EnvironmentTransport, LOCAL_ENVIRONMENT};
+use crate::shell::route::Route;
 
-#[derive(Default)]
-struct Calls {
-    log: Vec<String>,
+type Reply<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
+
+struct Recorded {
+    calls: Mutex<Vec<(String, Value)>>,
+    refuse: bool,
 }
 
-impl Callbacks for Calls {
-    fn refresh(&mut self) {
-        self.log.push("refresh".into());
+impl EnvironmentTransport for Recorded {
+    fn status(&self) -> ConnectionStatus {
+        ConnectionStatus::Connected
     }
-    fn load_more(&mut self, cursor: String) {
-        self.log.push(format!("more:{cursor}"));
+    fn server_config(&self) -> Option<Arc<Value>> {
+        None
     }
-    fn retry(&mut self) {
-        self.log.push("retry".into());
-    }
-    fn open(&mut self, key: String) {
-        self.log.push(format!("open:{key}"));
-    }
-    fn add_project(&mut self) {
-        self.log.push("add-project".into());
-    }
-    fn check_access(&mut self) {
-        self.log.push("check-access".into());
-    }
-    fn search_authors(&mut self, query: String) {
-        self.log.push(format!("authors:{query}"));
-    }
-    fn search_labels(&mut self, query: String) {
-        self.log.push(format!("labels:{query}"));
-    }
-    fn save_view(&mut self, label: String, _filters: Filters) {
-        self.log.push(format!("save:{label}"));
-    }
-    fn delete_view(&mut self, id: String) {
-        self.log.push(format!("delete:{id}"));
-    }
-}
-
-#[test]
-fn fixture_lists_groups_and_scoped_rows() {
-    let screen = Screen::new(load_fixture());
-    let groups = screen.groups();
-    assert_eq!(
-        groups.iter().map(|g| g.key).collect::<Vec<_>>(),
-        vec!["reviewRequested", "authored", "others"]
-    );
-    assert_eq!(groups[0].rows[0].number, 12);
-    assert_eq!(
-        groups[0].rows[0].labels[0].color.as_deref(),
-        Some("#0e8a16")
-    );
-    assert_eq!(groups[0].label, "Review requested");
-}
-
-#[test]
-fn filters_and_text_search_narrow_without_dropping_scope() {
-    let mut screen = Screen::new(load_fixture());
-    screen.filters.state = "open".into();
-    assert_eq!(
-        screen.groups().iter().map(|g| g.rows.len()).sum::<usize>(),
-        2
-    );
-    screen.filters.draft = "hide".into();
-    assert_eq!(screen.groups()[0].rows[0].number, 12);
-    screen.set_filters(Filters {
-        checks: "failing".into(),
-        review: "changes-requested".into(),
-        ..Filters::default()
-    });
-    assert_eq!(screen.visible_rows()[0].number, 9);
-    screen.clear_filters();
-    screen.set_query("#4");
-    assert_eq!(screen.visible_rows()[0].number, 4);
-    screen.set_query("label:bug");
-    assert_eq!(screen.visible_rows()[0].number, 9);
-    screen.set_filters(Filters {
-        labels: vec!["feature".into()],
-        ..Filters::default()
-    });
-    assert!(screen.visible_rows().is_empty());
-    screen.clear_search();
-    assert_eq!(screen.groups()[0].rows[0].number, 12);
-}
-
-#[test]
-fn facets_and_choices_rank_and_keep_hosted_author() {
-    let screen = Screen::new(load_fixture());
-    let authors = screen.author_facets();
-    assert_eq!(authors[0].actor.login, "carol");
-    assert_eq!(authors[0].merged_count, 1);
-    assert_eq!(
-        collect_label_facets(&screen.fixture.entries, "all")[0]
-            .label
-            .name,
-        "bug"
-    );
-    let hosted = vec![Actor {
-        login: "dave".into(),
-        name: None,
-        avatar_url: None,
-    }];
-    let choices = author_choices(&authors, &hosted, "da");
-    assert_eq!(choices.len(), 1);
-    assert_eq!(choices[0].count, 0);
-}
-
-#[test]
-fn label_color_is_normalized_or_none() {
-    assert_eq!(
-        pull_request_label_color(Some(" #ABCdef ")).as_deref(),
-        Some("#abcdef")
-    );
-    assert_eq!(pull_request_label_color(Some("#fff")), None);
-    assert_eq!(pull_request_label_color(Some("not-a-color")), None);
-    assert_eq!(pull_request_label_color(None), None);
-}
-
-#[test]
-fn saved_views_and_clear_restore_filters() {
-    let mut screen = Screen::new(load_fixture());
-    screen.apply_view("view-mine");
-    assert_eq!(screen.filters.involvement, "review-requested");
-    assert_eq!(screen.filters.state, "open");
-    screen.set_filters(Filters::default());
-    assert!(screen.active_view.is_none());
-    screen.apply_view("view-mine");
-    screen.clear_filters();
-    assert_eq!(screen.filters.involvement, "");
-}
-
-#[test]
-fn loading_disconnected_no_permission_no_projects_and_failed_states() {
-    for (connection, can_read, has_projects, expected) in [
-        ("loading", true, true, Availability::Loading),
-        ("disconnected", true, true, Availability::Disconnected),
-        ("ready", false, true, Availability::NoPermission),
-        ("ready", true, false, Availability::Empty),
-    ] {
-        let mut fixture = load_fixture();
-        fixture.connection = connection.into();
-        fixture.can_read = can_read;
-        fixture.has_projects = has_projects;
-        let screen = Screen::new(fixture);
-        assert_eq!(screen.availability(), expected);
-    }
-    let mut screen = Screen::new(load_fixture());
-    assert_eq!(screen.availability(), Availability::Ready);
-    screen.fail_refresh("network down");
-    assert_eq!(screen.availability(), Availability::Ready);
-    assert_eq!(screen.held_error.as_deref(), Some("network down"));
-    let mut empty = Screen::new(load_fixture());
-    empty.fixture.entries.clear();
-    empty.fixture.connection = "failed".into();
-    assert!(matches!(empty.availability(), Availability::Failed(_)));
-}
-
-#[test]
-fn empty_copy_distinguishes_filtered_and_unfiltered() {
-    let mut screen = Screen::new(load_fixture());
-    screen.fixture.entries.clear();
-    assert_eq!(screen.empty_copy().unwrap().0, "No open pull requests");
-    screen.set_query("abc");
-    assert_eq!(
-        screen.empty_copy().unwrap().0,
-        "No pull requests match these filters"
-    );
-}
-
-#[test]
-fn repository_access_and_scoped_error_take_priority() {
-    let mut fixture = load_fixture();
-    fixture.errors.push(ProjectError {
-        environment_id: "env-1".into(),
-        project_id: "project-1".into(),
-        project_title: "Example Project".into(),
-        repository: None,
-        reason: "repository-not-authorized".into(),
-        message: String::new(),
-    });
-    let mut screen = Screen::new(fixture);
-    screen.filters.project = "project-1".into();
-    assert_eq!(
-        screen.list_state(),
-        ListState::RepositoryAccessRequired {
-            repository: "Example Project".into()
+    fn call(&self, method: String, payload: Value) -> Reply<Value> {
+        let mut answer = match method.as_str() {
+            LIST => recorded_fixture(),
+            STATS => json!({ "stats": [{
+                "projectId": "project-garden",
+                "repository": "example/garden",
+                "number": 112,
+                "additions": 20,
+                "deletions": 1,
+            }] }),
+            _ => json!({}),
+        };
+        if payload.get("cursors").is_some() {
+            answer["entries"] = json!([answer["entries"][0], {
+                "host": "github.com",
+                "projectId": "project-garden",
+                "repository": "example/garden",
+                "number": 90,
+                "title": "Plant the hedge",
+                "url": "https://github.com/example/garden/pull/90",
+                "state": "open",
+            }]);
+            answer["truncated"] = json!(false);
+            answer["nextCursors"] = json!({});
         }
-    );
-    screen.filters.project = "project-2".into();
+        self.calls.lock().unwrap().push((method, payload));
+        let refuse = self.refuse;
+        Box::pin(async move {
+            if refuse {
+                Err(RpcError::Fail(json!({ "message": "The host is away" })))
+            } else {
+                Ok(answer)
+            }
+        })
+    }
+    fn subscribe(&self, _: String, _: Value) -> Reply<RpcStream> {
+        Box::pin(async { Err(RpcError::Disconnected) })
+    }
+}
+
+fn answer() -> Answer {
+    serde_json::from_value(recorded_fixture()).unwrap()
+}
+
+fn numbers(entries: &[Entry]) -> Vec<u64> {
+    entries.iter().map(|it| it.number).collect()
+}
+
+fn open(
+    cx: &mut TestAppContext,
+    refuse: bool,
+) -> (
+    tokio::runtime::Runtime,
+    Arc<Recorded>,
+    WindowHandle<PullRequestList>,
+) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let server = Arc::new(Recorded {
+        calls: Mutex::new(Vec::new()),
+        refuse,
+    });
+    let data = Data::new(runtime.handle(), || {});
+    data.add_transport(LOCAL_ENVIRONMENT, server.clone(), None);
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply_to_gpui_kit(&Theme::light(), cx);
+        cx.set_global(Live::with_data(Arc::new(data)));
+    });
+    let window = cx.add_window(|window, cx| {
+        PullRequestList::live(Theme::light(), Search::default(), window, cx)
+    });
+    cx.run_until_parked();
+    (runtime, server, window)
+}
+
+fn lists(server: &Recorded) -> Vec<Value> {
+    let calls = server.calls.lock().unwrap();
+    calls
+        .iter()
+        .filter(|(method, _)| method == LIST)
+        .map(|(_, payload)| payload.clone())
+        .collect()
+}
+
+#[gpui_kit::test]
+fn reads_the_list_its_partitions_and_the_missing_counts(cx: &mut TestAppContext) {
+    let (_runtime, server, window) = open(cx, false);
+    let asked: Vec<_> = lists(&server)
+        .iter()
+        .map(|payload| payload["involvement"].clone())
+        .collect();
+    assert_eq!(asked, ["all", "authored", "reviewing"]);
+    window
+        .update(cx, |screen, _, _| {
+            let held = &screen.list.value.as_ref().unwrap().entries;
+            let counted = held.iter().find(|it| it.number == 112).unwrap();
+            assert_eq!((counted.additions, counted.deletions), (20, 1));
+        })
+        .unwrap();
+}
+
+#[gpui_kit::test]
+fn the_next_page_follows_the_rows_already_held(cx: &mut TestAppContext) {
+    let (_runtime, server, window) = open(cx, false);
+    window
+        .update(cx, |screen, _, cx| screen.load_more(cx))
+        .unwrap();
+    cx.run_until_parked();
+    let next = lists(&server)
+        .into_iter()
+        .find(|payload| payload.get("cursors").is_some())
+        .unwrap();
+    assert_eq!(next["cursors"], json!({ "github.com": "page-2" }));
+    window
+        .update(cx, |screen, _, _| {
+            let held = &screen.list.value.as_ref().unwrap().entries;
+            assert_eq!(held.len(), 7);
+            assert_eq!(held.last().unwrap().number, 90);
+        })
+        .unwrap();
+}
+
+#[gpui_kit::test]
+fn a_filter_asks_again_and_an_order_does_not(cx: &mut TestAppContext) {
+    let (_runtime, server, window) = open(cx, false);
+    let before = lists(&server).len();
+    window
+        .update(cx, |screen, _, cx| {
+            screen.change(cx, |search| search.sort = Sort::Newest);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(lists(&server).len(), before);
+    window
+        .update(cx, |screen, _, cx| {
+            screen.change(cx, |search| search.draft = Some("only".to_owned()));
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let asked = lists(&server)[before].clone();
+    assert_eq!(asked["filters"], json!({ "draft": "only" }));
+}
+
+#[gpui_kit::test]
+fn a_failed_read_keeps_no_rows_and_can_be_tried_again(cx: &mut TestAppContext) {
+    let (_runtime, _, window) = open(cx, true);
+    window
+        .update(cx, |screen, _, _| {
+            assert!(screen.list.error.is_some());
+            assert!(!screen.list.pending);
+            assert!(screen.rows.rows.is_empty());
+        })
+        .unwrap();
+}
+
+#[test]
+fn the_viewers_own_lead_then_what_waits_for_them() {
+    let groups = model::group(&answer(), &[], &[]);
+    let shown: Vec<_> = groups
+        .iter()
+        .map(|it| (it.role, numbers(&it.entries)))
+        .collect();
     assert_eq!(
-        screen.list_state(),
-        ListState::ScopedError("Rate limited".into())
+        shown,
+        [
+            (GroupRole::Authored, vec![128, 131]),
+            (GroupRole::ReviewRequested, vec![126]),
+            (GroupRole::Others, vec![119, 117, 112]),
+        ]
     );
 }
 
 #[test]
-fn pagination_dedupes_by_surface_and_keeps_last_rows_on_failure() {
-    let mut screen = Screen::new(load_fixture());
-    screen.fixture.cursors = Cursors {
-        next: Some("c2".into()),
-        loaded: 3,
-        total: 4,
+fn own_pull_requests_outside_the_first_page_are_shown_once() {
+    let mut held = answer();
+    let mine = held.entries.remove(0);
+    let groups = model::group(&held, &[mine], &[]);
+    assert_eq!(numbers(&groups[0].entries), [128, 131]);
+}
+
+#[test]
+fn what_can_merge_comes_first_and_conflicts_last() {
+    let mut groups = vec![model::Group {
+        role: GroupRole::Others,
+        entries: answer().entries,
+    }];
+    model::sort_groups(&mut groups, &Search::default());
+    assert_eq!(numbers(&groups[0].entries), [128, 117, 131, 126, 112, 119]);
+}
+
+#[test]
+fn unmeasured_rows_come_last_in_both_orders_of_size() {
+    for sort in [Sort::Largest, Sort::Smallest] {
+        let mut groups = vec![model::Group {
+            role: GroupRole::Others,
+            entries: answer().entries,
+        }];
+        let search = Search {
+            sort,
+            ..Search::default()
+        };
+        model::sort_groups(&mut groups, &search);
+        assert_eq!(numbers(&groups[0].entries).last(), Some(&112));
+    }
+}
+
+#[test]
+fn typed_qualifiers_become_filters_and_win_over_the_menu() {
+    let search = Search {
+        query: "label:sensors draft:false pump".to_owned(),
+        labels: vec!["feature".to_owned()],
+        ..Search::default()
     };
-    let mut calls = Calls::default();
-    screen.load_more(&mut calls);
-    assert_eq!(calls.log, vec!["more:c2"]);
-    assert_eq!(screen.footer(), Some("Loading more"));
-    let mut page = screen.fixture.entries[0].clone();
-    page.title = "Renamed".into();
-    let mut fresh = screen.fixture.entries[2].clone();
-    fresh.id = "pr-4".into();
-    fresh.number = 15;
-    screen.apply_page(vec![page, fresh], None);
-    assert_eq!(screen.fixture.entries.len(), 4);
-    assert_eq!(screen.fixture.entries[0].title, "Renamed");
-    assert_eq!(screen.footer(), Some("All pull requests loaded"));
-    screen.refresh(&mut calls);
-    assert_eq!(screen.footer(), Some("Updating pull requests"));
-    screen.fail_refresh("timeout");
-    assert_eq!(screen.fixture.entries.len(), 4);
-    assert_eq!(screen.held.len(), 4);
+    let payload = search.payload("all", PAGE, None);
+    assert_eq!(payload["query"], "pump");
+    assert_eq!(payload["filters"]["labels"], json!([["sensors"]]));
+    assert_eq!(payload["filters"]["draft"], "hide");
 }
 
 #[test]
-fn merge_delta_updates_and_appends() {
-    let mut screen = Screen::new(load_fixture());
-    let mut update = screen.fixture.entries[0].clone();
-    update.state = "closed".into();
-    let mut added = update.clone();
-    added.id = "pr-5".into();
-    added.number = 16;
-    screen.merge_delta(vec![update, added]);
-    assert_eq!(screen.fixture.entries.len(), 4);
-    assert_eq!(screen.fixture.entries[0].state, "closed");
+fn the_address_names_the_filters_and_drops_what_it_does_not_know() {
+    let route = Route::parse("/pull-requests?state=merged&sort=newest&projectId=p1&review=maybe");
+    let search = Search::from_route(&route);
+    assert_eq!(search.state, "merged");
+    assert_eq!(search.sort, Sort::Newest);
+    assert_eq!(search.project.as_deref(), Some("p1"));
+    assert_eq!(search.review, None);
+    let cleared = search.cleared();
+    assert_eq!(cleared.state, "open");
+    assert_eq!(cleared.project.as_deref(), Some("p1"));
 }
 
 #[test]
-fn long_list_only_draws_visible_window() {
-    let mut fixture = load_fixture();
-    let base = fixture.entries[0].clone();
-    for n in 0..2000u64 {
-        let mut entry = base.clone();
-        entry.id = format!("pr-{n}");
-        entry.number = 1000 + n;
-        fixture.entries.push(entry);
-    }
-    let screen = Screen::new(fixture);
-    assert_eq!(screen.visible_rows().len(), FIRST_PAGE);
-}
-
-#[test]
-fn strings_match_web_sources() {
-    let checks = [
-        (
-            "SEARCH_PLACEHOLDER",
-            "PullRequestsPage.tsx",
-            "Search pull requests, or label:bug",
-        ),
-        (
-            "LOADING_PULL_REQUESTS",
-            "PullRequestsPage.tsx",
-            "Loading pull requests…",
-        ),
-        (
-            "NO_OPEN_PULL_REQUESTS",
-            "PullRequestListEmptyState.tsx",
-            "No open pull requests",
-        ),
-        (
-            "CLEAR_ALL_FILTERS",
-            "PullRequestListEmptyState.tsx",
-            "Clear all filters",
-        ),
-        (
-            "REVIEW_REQUESTED",
-            "pullRequestList.logic.ts",
-            "Review requested",
-        ),
-        ("DRAFTS_ONLY", "PullRequestListFilters.tsx", "Drafts only"),
-        (
-            "CHANGES_REQUESTED",
-            "PullRequestListFilters.tsx",
-            "Changes requested",
-        ),
-        (
-            "REPOSITORY_ACCESS_REQUIRED",
-            "PullRequestListEmptyState.tsx",
-            "Repository access required",
-        ),
-    ];
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../../apps/web/src/components/pullRequest");
-    if !root.join("pullRequestList.logic.ts").exists() {
-        return;
-    }
-    for (name, file, text) in checks {
-        let source = std::fs::read_to_string(root.join(file)).unwrap();
-        assert!(source.contains(text), "{name} no longer matches {file}");
-    }
+fn a_number_outranks_a_title_and_a_hidden_match_says_so() {
+    let entries = answer().entries;
+    assert_eq!(model::match_score(&entries[0], "#128"), 100);
+    assert_eq!(model::match_score(&entries[0], "rain barrel"), 80);
+    assert!(model::matched_elsewhere(&entries[0], "tomatoes"));
 }

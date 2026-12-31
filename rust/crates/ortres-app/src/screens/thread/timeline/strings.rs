@@ -62,6 +62,8 @@ pub fn link_failed(url: &str) -> String {
 pub const WORKING: &str = "Working...";
 pub const CUT_OFF: &str = "Cut off by a steer";
 pub const OPEN_THREAD: &str = "Open thread";
+pub const OPEN_AUTOMATION: &str = "Open automation";
+pub const COPY_PROMPT_LINK: &str = "Copy prompt link";
 
 pub fn working_for(time: &str) -> String {
     format!("Working for {time}")

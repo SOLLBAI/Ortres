@@ -33,7 +33,7 @@ pub use permissions::{
     PROVIDERS_MANAGE, SETTINGS_WRITE, SOURCE_CONTROL_WRITE, TERMINAL_OPERATE, has_required_scopes,
     required_scopes,
 };
-pub use subscriptions::{StreamWatch, StreamWatchState};
+pub use subscriptions::{DataStream, StreamWatch, StreamWatchState};
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -45,12 +45,13 @@ use ortres_client::connection::{
     RpcStream, Session,
 };
 use ortres_client::store::{ClientStore, OpenThread, ShellState, ShellStatus};
+use ortres_client::thread_commands::ThreadCommands;
 use serde_json::{Value, json};
 
 /// The name of a server on this computer before it has told its own id.
 pub const LOCAL_ENVIRONMENT: &str = "local";
 
-type RpcFuture<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
+pub(crate) type RpcFuture<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
 
 /// One environment's transport. [`Data::connect`] uses the direct HTTP/WebSocket transport;
 /// tests and a future relay transport implement this instead.
@@ -67,6 +68,13 @@ pub trait EnvironmentTransport: Send + Sync {
     }
     /// The session, for requests over HTTP such as attachments. `None` while not connected.
     fn session(&self) -> Option<Arc<Session>> {
+        None
+    }
+    /// Takes in what `orchestration.getOlderSettledThreads` answered for the cut `before`:
+    /// a page of `scope`, or the counts without one.
+    fn add_older_settled(&self, _before: &str, _scope: Option<(&str, usize)>, _page: Value) {}
+    /// Uploads files and sends a thread's commands again when the connection drops.
+    fn thread_commands(&self) -> Option<ThreadCommands> {
         None
     }
     fn call(&self, method: String, payload: Value) -> RpcFuture<Value>;
@@ -183,6 +191,10 @@ impl Environment {
         self.transport.session()
     }
 
+    pub fn add_older_settled(&self, before: &str, scope: Option<(&str, usize)>, page: Value) {
+        self.transport.add_older_settled(before, scope, page);
+    }
+
     fn cache_for(&self, key: String) -> Arc<Mutex<subscriptions::StreamWatchState>> {
         let mut cache = lock(&self.watch_cache);
         Arc::clone(
@@ -217,8 +229,24 @@ impl EnvironmentTransport for ConnectedEnvironment {
         self.connection.session()
     }
 
+    fn thread_commands(&self) -> Option<ThreadCommands> {
+        Some(ThreadCommands::new(&self.connection))
+    }
+
     fn open_thread(&self, thread_id: &str) -> Option<OpenThread> {
         Some(self.store.open_thread(thread_id))
+    }
+
+    fn add_older_settled(&self, before: &str, scope: Option<(&str, usize)>, page: Value) {
+        match scope {
+            Some((scope, limit)) => {
+                self.store
+                    .add_older_settled_page(before, scope, limit, page);
+            }
+            None => {
+                self.store.set_older_settled_counts(before, &page);
+            }
+        }
     }
 
     fn call(&self, method: String, payload: Value) -> RpcFuture<Value> {
@@ -381,6 +409,27 @@ impl Data {
             .call(method.to_owned(), payload)
             .await
             .map_err(|error| map_rpc_error(method, error))
+    }
+
+    /// Every value of a streaming method, for screens that need more than the latest one.
+    pub async fn subscribe(
+        &self,
+        environment_id: Option<&str>,
+        method: &str,
+        payload: Value,
+    ) -> Result<DataStream, DataError> {
+        subscriptions::subscribe(self, environment_id, method, payload).await
+    }
+
+    /// The commands of the active environment's threads, after the same scope check as
+    /// [`Data::call`].
+    pub fn thread_commands(&self) -> Result<ThreadCommands, DataError> {
+        let environment = self.environment(None)?;
+        environment.check_permission("orchestration.dispatchCommand", &Value::Null)?;
+        environment
+            .transport
+            .thread_commands()
+            .ok_or(DataError::NotConnected)
     }
 
     /// Server configuration, currently held by the session's `subscribeServerConfig` stream.

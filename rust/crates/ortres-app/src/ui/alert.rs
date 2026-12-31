@@ -37,6 +37,7 @@ pub struct Alert {
     description: Option<SharedString>,
     icon: Option<IconName>,
     action: Option<AnyElement>,
+    below: Option<AnyElement>,
 }
 
 impl Alert {
@@ -49,6 +50,7 @@ impl Alert {
             description: None,
             icon: None,
             action: None,
+            below: None,
         }
     }
 
@@ -83,6 +85,12 @@ impl Alert {
 
     pub fn action(mut self, action: impl IntoElement) -> Self {
         self.action = Some(action.into_any_element());
+        self
+    }
+
+    /// Actions that go under the description instead of beside it.
+    pub fn below(mut self, below: impl IntoElement) -> Self {
+        self.below = Some(below.into_any_element());
         self
     }
 
@@ -156,25 +164,22 @@ impl RenderOnce for Alert {
             .flex()
             .flex_row()
             .items_start()
-            .gap_3()
+            .gap_2()
             .w_full()
-            .p_3()
-            .rounded(px(8.))
+            .px(px(14.))
+            .py_3()
+            .rounded(Theme::installed(cx).sizes.radius_xl)
             .border_1()
             .border_color(colors.border)
             .bg(background)
             .text_color(colors.title);
         if let Some(icon) = self.default_icon() {
-            row = row.child(Icon::new(icon).text_color(colors.icon));
+            let icon = Icon::new(icon).size(px(16.)).text_color(colors.icon);
+            row = row.child(div().h_5().flex().flex_none().items_center().child(icon));
         }
-        let mut content = div().flex().flex_col().gap_1().flex_1().min_w_0();
+        let mut content = div().flex().flex_col().gap(px(2.)).flex_1().min_w_0();
         if let Some(title) = self.title {
-            content = content.child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
-            );
+            content = content.child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title));
         }
         if let Some(description) = self.description {
             content = content.child(
@@ -183,6 +188,9 @@ impl RenderOnce for Alert {
                     .text_color(colors.description)
                     .child(description),
             );
+        }
+        if let Some(below) = self.below {
+            content = content.child(div().pt_2().child(below));
         }
         row = row.child(content);
         if let Some(action) = self.action {

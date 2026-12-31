@@ -14,10 +14,12 @@ mod strings;
 mod texts;
 pub mod tools;
 pub mod view;
+mod visits;
 mod words;
 
 use gpui_kit::*;
 
+use super::composer;
 use super::page::ThreadContext;
 use view::TimelineView;
 
@@ -34,8 +36,13 @@ pub fn render(
 
 /// The messages of the thread. It follows any [`ThreadContext`], so a page other than the
 /// thread's own can hold it too.
-pub fn part(context: &Entity<ThreadContext>, _: &mut Window, cx: &mut App) -> Option<AnyView> {
+pub fn part(context: &Entity<ThreadContext>, window: &mut Window, cx: &mut App) -> Option<AnyView> {
     let view = cx.new(|cx| TimelineView::for_thread(context, cx));
+    let composer = composer::state::for_context(context, window, cx);
+    view.update(cx, |view, cx| {
+        view.answer_with(composer, cx);
+        view.follow_window(window, cx);
+    });
     Some(view.into())
 }
 

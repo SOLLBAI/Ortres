@@ -94,6 +94,7 @@ pub mod preview_viewport;
 pub mod product_name;
 pub mod project_scripts;
 pub mod project_settings;
+pub mod prompt_links;
 pub mod proposed_plan_text;
 pub mod provider_auth_return_url;
 pub mod pty_adapter;

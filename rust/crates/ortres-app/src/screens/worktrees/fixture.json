@@ -1,0 +1,22 @@
+{
+  "project": { "id": "project-1", "title": "Weather", "workspaceRoot": "/work/weather" },
+  "thread": {
+    "id": "thread-1", "projectId": "project-1", "branch": "main",
+    "modelSelection": { "instanceId": "codex", "model": "gpt-5" },
+    "runtimeMode": "full-access", "interactionMode": "default"
+  },
+  "brief": "Add wind speed\n\n  Add rain amount  \nAdd wind speed\nFix the flaky login test",
+  "folders": [
+    { "name": "api", "path": "/work/weather/api", "state": "git", "discovered": true },
+    { "name": "notes", "path": "/work/weather/notes", "state": "plain" },
+    { "name": "web", "path": "/work/weather/apps/web", "state": "git", "discovered": true },
+    { "name": "shared", "path": "/work/shared", "state": "git" }
+  ],
+  "refs": {
+    "refs": [
+      { "name": "main", "current": true, "isDefault": true, "worktreePath": null },
+      { "name": "origin/main", "isRemote": true, "remoteName": "origin", "current": false, "isDefault": false, "worktreePath": null }
+    ],
+    "isRepo": true, "hasPrimaryRemote": true, "nextCursor": null, "totalCount": 2
+  }
+}

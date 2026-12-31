@@ -1,79 +1,224 @@
 {
-  "recordedFrom": "IssuesPage.tsx + IssueListFilterPickers.tsx + AssignedToSelect.tsx + issuesSearch.logic.ts (P9, issue #4207)",
-  "recordedAt": "2026-12-30",
-  "viewer": "demo-viewer",
-  "search": {
-    "who": "all",
-    "status": "open",
-    "hideProjects": [],
-    "labels": [],
-    "order": "updated"
-  },
-  "environments": [
-    { "id": "env-demo", "label": "Demo" }
-  ],
-  "projects": [
-    { "id": "project-demo", "environmentId": "env-demo", "title": "Demo Project", "isScratch": false }
-  ],
+  "viewers": {},
   "trackers": [
     {
       "tracker": "github",
-      "providerName": "GitHub",
-      "host": "github.example.test",
+      "host": "github.com",
+      "projectCount": 1,
+      "capabilities": {
+        "create": true,
+        "edit": true,
+        "comment": true,
+        "labels": true,
+        "assignees": true,
+        "reactions": true,
+        "templates": true,
+        "linkedPullRequests": true,
+        "events": true,
+        "search": true
+      },
       "configured": true,
-      "detail": null,
-      "projectCount": 1
+      "detail": null
+    },
+    {
+      "tracker": "linear",
+      "host": "linear.app",
+      "projectCount": 1,
+      "capabilities": {
+        "create": true,
+        "edit": true,
+        "comment": true,
+        "labels": true,
+        "assignees": true,
+        "reactions": true,
+        "templates": true,
+        "linkedPullRequests": true,
+        "events": true,
+        "search": false
+      },
+      "configured": true,
+      "detail": null
     }
   ],
   "entries": [
     {
-      "environmentId": "env-demo",
-      "projectId": "project-demo",
-      "projectTitle": "Demo Project",
       "tracker": "github",
-      "providerName": "GitHub",
-      "host": "github.example.test",
-      "scope": "demo/repo",
-      "key": "12",
-      "displayKey": "#12",
-      "title": "Demo issue: list filters",
-      "state": "open",
-      "url": "https://github.example.test/demo/repo/issues/12",
-      "author": { "login": "demo-owner", "name": "Demo Owner" },
-      "assignees": [{ "login": "demo-reviewer", "name": "Demo Reviewer" }],
-      "mentions": ["demo-viewer"],
-      "labels": [{ "name": "bug", "color": "d73a4a" }, { "name": "docs", "color": "0075ca" }],
-      "commentCount": 2,
-      "updatedAt": "2026-12-30T10:00:00Z",
-      "createdAt": "2026-12-29T09:00:00Z"
+      "host": "github.com",
+      "scope": "example/garden",
+      "key": "97",
+      "displayKey": "#97",
+      "title": "The greenhouse vents close too early on warm evenings",
+      "url": "https://github.com/example/garden/issues/97",
+      "author": {
+        "login": "willow"
+      },
+      "state": {
+        "category": "open",
+        "name": "Open"
+      },
+      "createdAt": "2026-02-20T08:00:00Z",
+      "updatedAt": "2026-03-04T11:00:00Z",
+      "closedAt": null,
+      "assignees": [
+        {
+          "login": "maple"
+        }
+      ],
+      "labels": [
+        {
+          "name": "bug",
+          "color": "d73a4a"
+        },
+        {
+          "name": "greenhouse",
+          "color": "0e8a16"
+        }
+      ],
+      "commentCount": 4,
+      "projectId": "project-garden",
+      "projectTitle": "garden"
     },
     {
-      "environmentId": "env-demo",
-      "projectId": "project-demo",
-      "projectTitle": "Demo Project",
       "tracker": "github",
-      "providerName": "GitHub",
-      "host": "github.example.test",
-      "scope": "demo/repo",
-      "key": "9",
-      "displayKey": "#9",
-      "title": "Demo issue: closed item",
-      "state": "closed",
-      "url": "https://github.example.test/demo/repo/issues/9",
-      "author": { "login": "demo-viewer", "name": "Demo Viewer" },
+      "host": "github.com",
+      "scope": "example/garden",
+      "key": "94",
+      "displayKey": "#94",
+      "title": "Show how much water each bed used this week",
+      "url": "https://github.com/example/garden/issues/94",
+      "author": {
+        "login": "fern"
+      },
+      "state": {
+        "category": "open",
+        "name": "Open"
+      },
+      "createdAt": "2026-02-20T08:00:00Z",
+      "updatedAt": "2026-03-04T07:30:00Z",
+      "closedAt": null,
       "assignees": [],
-      "mentions": [],
-      "labels": [{ "name": "docs", "color": "0075ca" }],
+      "labels": [
+        {
+          "name": "feature",
+          "color": "1d76db"
+        },
+        {
+          "name": "reports",
+          "color": "fbca04"
+        },
+        {
+          "name": "good first issue",
+          "color": "7057ff"
+        },
+        {
+          "name": "water",
+          "color": "0366d6"
+        }
+      ],
+      "commentCount": 1,
+      "projectId": "project-garden",
+      "projectTitle": "garden"
+    },
+    {
+      "tracker": "github",
+      "host": "github.com",
+      "scope": "example/garden",
+      "key": "88",
+      "displayKey": "#88",
+      "title": "The pump starts twice when two timers end together, and the second start is never written down anywhere",
+      "url": "https://github.com/example/garden/issues/88",
+      "author": {
+        "login": "maple"
+      },
+      "state": {
+        "category": "open",
+        "name": "Open"
+      },
+      "createdAt": "2026-02-20T08:00:00Z",
+      "updatedAt": "2026-03-02T15:00:00Z",
+      "closedAt": null,
+      "assignees": [
+        {
+          "login": "fern"
+        },
+        {
+          "login": "willow"
+        }
+      ],
+      "labels": [],
       "commentCount": 0,
-      "updatedAt": "2026-12-28T10:00:00Z",
-      "createdAt": "2026-12-27T09:00:00Z"
+      "projectId": "project-garden",
+      "projectTitle": "garden"
+    },
+    {
+      "tracker": "github",
+      "host": "github.com",
+      "scope": "example/garden",
+      "key": "81",
+      "displayKey": "#81",
+      "title": "Keep the old seed list",
+      "url": "https://github.com/example/garden/issues/81",
+      "author": {
+        "login": "willow"
+      },
+      "state": {
+        "category": "closed",
+        "name": "Closed",
+        "closeReason": "not-planned"
+      },
+      "createdAt": "2026-02-20T08:00:00Z",
+      "updatedAt": "2026-02-24T09:00:00Z",
+      "closedAt": null,
+      "assignees": [],
+      "labels": [],
+      "commentCount": 0,
+      "projectId": "project-garden",
+      "projectTitle": "garden"
+    },
+    {
+      "tracker": "linear",
+      "host": "linear.app",
+      "scope": "GAR",
+      "key": "GAR-12",
+      "displayKey": "GAR-12",
+      "title": "Plan the summer beds",
+      "url": "https://linear.app/example/issue/GAR-12",
+      "author": {
+        "login": "fern"
+      },
+      "state": {
+        "category": "open",
+        "name": "In Review"
+      },
+      "createdAt": "2026-02-20T08:00:00Z",
+      "updatedAt": "2026-03-03T09:00:00Z",
+      "closedAt": null,
+      "assignees": [],
+      "labels": [],
+      "commentCount": 0,
+      "projectId": "project-garden",
+      "projectTitle": "garden"
     }
   ],
-  "candidates": {
-    "labels": [{ "name": "bug", "color": "d73a4a" }, { "name": "docs", "color": "0075ca" }],
-    "assignees": [{ "login": "demo-owner", "name": "Demo Owner" }, { "login": "demo-reviewer", "name": "Demo Reviewer" }]
+  "errors": [],
+  "nextCursors": {
+    "github.com example/garden": "page-2"
   },
-  "candidateScopes": [
-    { "environmentId": "env-demo", "tracker": "github", "host": "github.example.test", "scope": "demo/repo" }
-  ]
+  "scopes": [
+    {
+      "projectId": "project-garden",
+      "tracker": "github",
+      "host": "github.com",
+      "scope": "example/garden"
+    },
+    {
+      "projectId": "project-beds",
+      "tracker": "linear",
+      "host": "linear.app",
+      "scope": "GAR"
+    }
+  ],
+  "poll": {
+    "intervalMs": 60000
+  }
 }

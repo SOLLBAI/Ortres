@@ -400,13 +400,13 @@ impl SettingsRow {
         self
     }
 
-    /// Rows that belong to this setting, set off under it by a line.
     /// Content under the row across its width, such as a list the row manages.
     pub fn child(mut self, child: impl IntoElement) -> Self {
         self.below.push(child.into_any_element());
         self
     }
 
+    /// Rows that belong to this setting, set off under it by a line.
     pub fn nested(mut self, child: impl IntoElement) -> Self {
         self.nested.push(child.into_any_element());
         self
