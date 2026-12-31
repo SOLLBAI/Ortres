@@ -1,669 +1,171 @@
 //! Settings → Keybindings: search, record a shortcut, conflicts, conditions and reset.
-//! Follows `KeybindingsSettings.tsx` and `KeybindingsSettings.logic.ts`. Colours, sizes and fonts
-//! come from `crate::theme::Theme` (F2). Controls are private to this screen until the F3
-//! `crate::ui` controls land, matching the F8 General screen.
+//! Follows `KeybindingsSettings.tsx` and `KeybindingsSettings.logic.ts`. The server resolves
+//! `keybindings.json` and keeps it; this page sends one rule at a time and shows the answer.
+//! This app's own shortcuts (`shell::shortcuts`) are still the defaults.
 
+mod defaults;
+mod rules;
 pub mod strings;
 mod view;
 
+pub use rules::*;
 pub use view::KeybindingsScreen;
 
-use std::collections::BTreeSet;
-use std::ops::Range;
 use std::sync::Arc;
 
 use gpui_kit::*;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
+use super::connected::{ServerState, holds_scope, ready_config};
+use crate::data::{ORCHESTRATION_OPERATE, SETTINGS_WRITE};
+use crate::live::Live;
 use crate::theme::Theme;
 
 pub use strings as copy;
 
+/// Gets each request as its method and input.
 pub type OnMutation = Arc<dyn Fn(&[(&str, Value)]) + Send + Sync>;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ConnectionPhase {
-    Connected,
-    Disconnected,
-}
+const UPSERT: &str = "server.upsertKeybinding";
+const REMOVE: &str = "server.removeKeybinding";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ScreenState {
-    Loading,
-    Disconnected,
-    Failed,
-    NoPermission,
-    Empty,
-    Ready,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum KeybindingSource {
-    Default,
-    Custom,
-    Project,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Shortcut {
-    pub mod_key: bool,
-    pub meta_key: bool,
-    pub ctrl_key: bool,
-    pub alt_key: bool,
-    pub shift_key: bool,
-    pub key: String,
-}
-
-impl Shortcut {
-    pub fn parse(input: &str) -> Self {
-        let mut shortcut = Self {
-            mod_key: false,
-            meta_key: false,
-            ctrl_key: false,
-            alt_key: false,
-            shift_key: false,
-            key: String::new(),
-        };
-        for part in input
-            .split('+')
-            .map(str::trim)
-            .filter(|part| !part.is_empty())
-        {
-            match part.to_ascii_lowercase().as_str() {
-                "mod" => shortcut.mod_key = true,
-                "meta" | "cmd" | "command" => shortcut.meta_key = true,
-                "ctrl" | "control" => shortcut.ctrl_key = true,
-                "alt" | "option" => shortcut.alt_key = true,
-                "shift" => shortcut.shift_key = true,
-                _ => shortcut.key = part.to_ascii_lowercase(),
-            }
-        }
-        shortcut
-    }
-
-    pub fn to_input(&self) -> String {
-        let mut parts = Vec::new();
-        for (pressed, name) in [
-            (self.mod_key, "mod"),
-            (self.meta_key, "meta"),
-            (self.ctrl_key, "ctrl"),
-            (self.alt_key, "alt"),
-            (self.shift_key, "shift"),
-        ] {
-            if pressed {
-                parts.push(name.to_owned());
-            }
-        }
-        if !self.key.is_empty() {
-            parts.push(match self.key.as_str() {
-                " " => "space".to_owned(),
-                "escape" => "esc".to_owned(),
-                other => other.to_owned(),
-            });
-        }
-        parts.join("+")
-    }
-
-    pub fn label(&self, mac: bool) -> String {
-        let mut parts = Vec::new();
-        for (pressed, mac_name, other) in [
-            (self.mod_key, "⌘", "Ctrl"),
-            (self.meta_key, "⌘", "Meta"),
-            (self.ctrl_key, "⌃", "Ctrl"),
-            (self.alt_key, "⌥", "Alt"),
-            (self.shift_key, "⇧", "Shift"),
-        ] {
-            if pressed {
-                parts.push(if mac { mac_name } else { other }.to_owned());
-            }
-        }
-        if !self.key.is_empty() {
-            parts.push(self.key.clone());
-        }
-        parts.join("+")
-    }
-
-    pub fn conflict_key(&self, mac: bool) -> String {
-        let mut parts = Vec::new();
-        if self.mod_key || self.ctrl_key || (mac && self.meta_key) {
-            parts.push("mod".to_owned());
-        }
-        if self.meta_key && !mac {
-            parts.push("meta".to_owned());
-        }
-        if self.alt_key {
-            parts.push("alt".to_owned());
-        }
-        if self.shift_key {
-            parts.push("shift".to_owned());
-        }
-        parts.push(self.key.clone());
-        parts.join("+")
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Binding {
-    pub command: String,
-    pub key: String,
-    pub when: String,
-}
-
+/// One change to send to the server.
 #[derive(Clone, Debug, PartialEq)]
-pub struct KeybindingRow {
-    pub id: String,
-    pub command: String,
-    pub key: String,
-    pub when: String,
-    pub source: KeybindingSource,
-    pub is_unassigned: bool,
-    pub default_key: Option<String>,
-    pub default_when: String,
-    pub conflicts: Vec<String>,
-    pub preview_labels: Vec<String>,
+pub struct Request {
+    pub method: &'static str,
+    pub input: Value,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct KeybindingGroup {
-    pub id: &'static str,
-    pub title: &'static str,
-    pub prefixes: &'static [&'static str],
+/// What the server says, at one moment.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Server {
+    pub state: ServerState,
+    pub can_write: bool,
+    pub can_open: bool,
+    pub config_path: Option<String>,
+    /// `availableEditors`.
+    pub editors: Vec<String>,
+    pub bindings: Vec<Binding>,
 }
 
-pub const KEYBINDING_GROUPS: [KeybindingGroup; 8] = [
-    KeybindingGroup {
-        id: "navigation",
-        title: copy::NAVIGATION,
-        prefixes: &[
-            "sidebar",
-            "rightPanel",
-            "commandPalette",
-            "filePicker",
-            "projectSearch",
-            "editor",
-            "issues",
-        ],
-    },
-    KeybindingGroup {
-        id: "threads",
-        title: copy::THREADS,
-        prefixes: &["thread", "chat", "pullRequest"],
-    },
-    KeybindingGroup {
-        id: "composer",
-        title: copy::COMPOSER,
-        prefixes: &["composer", "modelPicker"],
-    },
-    KeybindingGroup {
-        id: "terminal",
-        title: copy::TERMINAL,
-        prefixes: &["terminal"],
-    },
-    KeybindingGroup {
-        id: "preview",
-        title: copy::PREVIEW_DIFF,
-        prefixes: &["preview", "diff"],
-    },
-    KeybindingGroup {
-        id: "appearance",
-        title: copy::APPEARANCE,
-        prefixes: &["theme", "appearance", "themeEditor"],
-    },
-    KeybindingGroup {
-        id: "scripts",
-        title: copy::PROJECT_SCRIPTS,
-        prefixes: &["script"],
-    },
-    KeybindingGroup {
-        id: "other",
-        title: copy::OTHER,
-        prefixes: &[],
-    },
-];
-
-pub fn shortcut_to_keybinding_parts(shortcut: &Shortcut) -> Vec<String> {
-    let mut parts = Vec::new();
-    if shortcut.mod_key {
-        parts.push("mod".to_owned());
-    }
-    if shortcut.meta_key {
-        parts.push("meta".to_owned());
-    }
-    if shortcut.ctrl_key {
-        parts.push("ctrl".to_owned());
-    }
-    if shortcut.alt_key {
-        parts.push("alt".to_owned());
-    }
-    if shortcut.shift_key {
-        parts.push("shift".to_owned());
-    }
-    parts.push(match shortcut.key.as_str() {
-        " " => "space".to_owned(),
-        "escape" => "esc".to_owned(),
-        key => key.to_owned(),
-    });
-    parts
-}
-
-pub fn shortcut_to_keybinding_input(shortcut: &Shortcut) -> String {
-    shortcut_to_keybinding_parts(shortcut).join("+")
-}
-
-pub fn parse_when_expression_draft(expression: &str) -> Result<Option<String>, String> {
-    let trimmed = expression.trim();
-    if trimmed.is_empty() {
-        return Ok(None);
-    }
-    let normalized = trimmed
-        .chars()
-        .filter(|ch| !ch.is_whitespace())
-        .collect::<String>();
-    if !is_when_expression(trimmed) {
-        return Err(copy::INVALID_WHEN.to_owned());
-    }
-    Ok(Some(normalized))
-}
-
-/// The grammar of `parseKeybindingWhenExpression`: names joined by `&&` and `||`, with `!` and
-/// parentheses.
-fn is_when_expression(expression: &str) -> bool {
-    let mut rest = expression.trim_start();
-    let mut needs_value = true;
-    let mut depth = 0_usize;
-    while let Some(first) = rest.chars().next() {
-        let taken = if needs_value {
-            match first {
-                '!' => 1,
-                '(' => {
-                    depth += 1;
-                    1
-                }
-                _ if first.is_ascii_alphabetic() || first == '_' => {
-                    needs_value = false;
-                    rest.find(|ch: char| {
-                        !(ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-'))
-                    })
-                    .unwrap_or(rest.len())
-                }
-                _ => return false,
-            }
-        } else if rest.starts_with("&&") || rest.starts_with("||") {
-            needs_value = true;
-            2
-        } else if first == ')' && depth > 0 {
-            depth -= 1;
-            1
-        } else {
-            return false;
-        };
-        rest = rest[taken..].trim_start();
-    }
-    !needs_value && depth == 0
-}
-
-pub fn conflicts_with_when(left: &str, right: &str) -> bool {
-    if left == "false" || right == "false" {
-        return false;
-    }
-    left.is_empty() || right.is_empty() || left == right
-}
-
-pub fn keybinding_conflict_labels(
-    rows: &[KeybindingRow],
-    row_id: &str,
-    key: &str,
-    when: &str,
-    mac: bool,
-) -> Vec<String> {
-    if key.trim().is_empty() {
-        return Vec::new();
-    }
-    let shortcut = Shortcut::parse(key);
-    if shortcut.key.is_empty() {
-        return Vec::new();
-    }
-    let conflict_key = shortcut.conflict_key(mac);
-    let mut labels: BTreeSet<String> = BTreeSet::new();
-    for candidate in rows {
-        if candidate.id != row_id
-            && Shortcut::parse(&candidate.key).conflict_key(mac) == conflict_key
-            && conflicts_with_when(&candidate.when, when)
-        {
-            labels.insert(command_label(&candidate.command));
+impl Server {
+    pub fn from_config(
+        state: ServerState,
+        can_write: bool,
+        can_open: bool,
+        config: &Value,
+    ) -> Self {
+        Self {
+            state,
+            can_write,
+            can_open,
+            config_path: config["keybindingsConfigPath"].as_str().map(str::to_owned),
+            editors: config["availableEditors"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|id| id.as_str().map(str::to_owned))
+                .collect(),
+            bindings: bindings_from_json(&config["keybindings"]),
         }
     }
-    labels.into_iter().collect()
-}
 
-/// `commandLabel` for commands without a name of their own in the web app.
-pub fn command_label(command: &str) -> String {
-    if let Some(name) = command
-        .strip_prefix("script.")
-        .and_then(|rest| rest.strip_suffix(".run"))
-    {
-        return copy::RUN_SCRIPT.replace("{name}", &title_case(name));
+    pub fn read(cx: &App) -> Self {
+        let config = ready_config(cx);
+        Self::from_config(
+            ServerState::read(cx),
+            holds_scope(SETTINGS_WRITE, cx),
+            holds_scope(ORCHESTRATION_OPERATE, cx),
+            config.as_deref().unwrap_or(&Value::Null),
+        )
     }
-    command
-        .split('.')
-        .map(title_case)
-        .collect::<Vec<_>>()
-        .join(": ")
-}
-
-fn title_case(segment: &str) -> String {
-    let mut words = String::new();
-    let mut previous: Option<char> = None;
-    for ch in segment.chars() {
-        if matches!(ch, '-' | '_' | ' ') {
-            previous = Some(' ');
-            continue;
-        }
-        let starts = previous.is_none_or(|before| {
-            before == ' '
-                || ((before.is_ascii_lowercase() || before.is_ascii_digit())
-                    && ch.is_ascii_uppercase())
-        });
-        if starts {
-            if !words.is_empty() {
-                words.push(' ');
-            }
-            words.extend(ch.to_uppercase());
-        } else {
-            words.push(ch);
-        }
-        previous = Some(ch);
-    }
-    words
-}
-
-/// What a key press records, spelled as `keybindings.json` spells it. A bare Escape records
-/// nothing: it leaves the editor.
-pub fn recorded_input(
-    control: bool,
-    alt: bool,
-    shift: bool,
-    platform: bool,
-    key: &str,
-    mac: bool,
-) -> Option<String> {
-    if key == "escape" && !(control || alt || shift || platform) {
-        return None;
-    }
-    let shortcut = Shortcut {
-        mod_key: if mac { platform } else { control },
-        meta_key: !mac && platform,
-        ctrl_key: mac && control,
-        alt_key: alt,
-        shift_key: shift,
-        key: key.to_ascii_lowercase(),
-    };
-    Some(shortcut_to_keybinding_input(&shortcut))
-}
-
-pub fn group_for_command(command: &str) -> &'static KeybindingGroup {
-    let prefix = command.split('.').next().unwrap_or("");
-    KEYBINDING_GROUPS
-        .iter()
-        .find(|group| group.prefixes.contains(&prefix))
-        .unwrap_or(&KEYBINDING_GROUPS[7])
-}
-
-pub fn group_keybinding_rows(rows: &[KeybindingRow]) -> Vec<KeybindingGroup> {
-    let mut used: BTreeSet<&'static str> = BTreeSet::new();
-    for row in rows {
-        used.insert(group_for_command(&row.command).id);
-    }
-    KEYBINDING_GROUPS
-        .iter()
-        .filter(|group| used.contains(group.id))
-        .cloned()
-        .collect()
-}
-
-pub fn filter_keybinding_rows(rows: &[KeybindingRow], query: &str) -> Vec<KeybindingRow> {
-    let query = query.trim().to_lowercase();
-    if query.is_empty() {
-        return rows.to_vec();
-    }
-    rows.iter()
-        .filter(|row| {
-            command_label(&row.command).to_lowercase().contains(&query)
-                || row.command.to_lowercase().contains(&query)
-                || row.key.to_lowercase().contains(&query)
-                || row.when.to_lowercase().contains(&query)
-        })
-        .cloned()
-        .collect()
-}
-
-pub fn row_source(command: &str, is_default: bool) -> KeybindingSource {
-    if command.starts_with("script.") {
-        KeybindingSource::Project
-    } else if is_default {
-        KeybindingSource::Default
-    } else {
-        KeybindingSource::Custom
-    }
-}
-
-pub fn build_keybinding_rows(
-    bindings: &[Binding],
-    defaults: &[Binding],
-    mac: bool,
-) -> Vec<KeybindingRow> {
-    let mut rows: Vec<KeybindingRow> = bindings
-        .iter()
-        .map(|binding| {
-            let parsed = Shortcut::parse(&binding.key);
-            let default = defaults
-                .iter()
-                .find(|entry| entry.command == binding.command);
-            let is_default = defaults.iter().any(|entry| {
-                entry.command == binding.command
-                    && shortcut_to_keybinding_input(&Shortcut::parse(&entry.key))
-                        == shortcut_to_keybinding_input(&parsed)
-                    && entry.when == binding.when
-            });
-            KeybindingRow {
-                id: format!(
-                    "{}\u{0}{}\u{0}{}",
-                    binding.command, binding.key, binding.when
-                ),
-                command: binding.command.clone(),
-                key: shortcut_to_keybinding_input(&parsed),
-                when: binding.when.clone(),
-                source: row_source(&binding.command, is_default),
-                is_unassigned: binding.when == "false"
-                    && default.is_some_and(|entry| {
-                        shortcut_to_keybinding_input(&Shortcut::parse(&entry.key))
-                            == shortcut_to_keybinding_input(&parsed)
-                    }),
-                default_key: default
-                    .map(|entry| shortcut_to_keybinding_input(&Shortcut::parse(&entry.key))),
-                default_when: default.map(|entry| entry.when.clone()).unwrap_or_default(),
-                conflicts: Vec::new(),
-                preview_labels: if binding.when == "false" {
-                    Vec::new()
-                } else {
-                    vec![parsed.label(mac)]
-                },
-            }
-        })
-        .collect();
-    let snapshot = rows.clone();
-    for row in &mut rows {
-        row.conflicts = keybinding_conflict_labels(&snapshot, &row.id, &row.key, &row.when, mac);
-    }
-    rows
-}
-
-fn default_bindings() -> Vec<Binding> {
-    vec![
-        Binding {
-            command: "sidebar.toggle".into(),
-            key: "mod+b".into(),
-            when: String::new(),
-        },
-        Binding {
-            command: "terminal.toggle".into(),
-            key: "ctrl+`".into(),
-            when: "terminalFocus".into(),
-        },
-        Binding {
-            command: "terminal.close".into(),
-            key: "ctrl+shift+w".into(),
-            when: "terminalFocus".into(),
-        },
-    ]
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct KeybindingsModel {
-    pub environment_label: String,
-    pub connection: ConnectionPhase,
-    pub can_write: bool,
-    pub loading: bool,
-    pub failed: bool,
-    pub query: String,
-    pub bindings: Vec<Binding>,
+    server: Server,
     pub rows: Vec<KeybindingRow>,
-    pub selected: Option<String>,
+    pub query: String,
     pub editing: Option<String>,
     pub new_row_open: bool,
     pub command_draft: Option<String>,
     pub key_draft: String,
     pub when_draft: String,
-    pub recording: bool,
     pub saving: bool,
     pub notice: Option<String>,
-    pub config_path: Option<String>,
 }
 
 impl KeybindingsModel {
-    pub fn from_fixture(value: &Value) -> Self {
-        let environment = value
-            .get("environment")
-            .cloned()
-            .unwrap_or_else(|| json!({}));
-        let bindings: Vec<Binding> = value
-            .get("keybindings")
-            .and_then(Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .map(|item| Binding {
-                        command: item
-                            .get("command")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned(),
-                        key: item
-                            .get("key")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned(),
-                        when: item
-                            .get("when")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned(),
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let rows = build_keybinding_rows(&bindings, &default_bindings(), cfg!(target_os = "macos"));
-        Self {
-            environment_label: environment
-                .get("label")
-                .and_then(Value::as_str)
-                .unwrap_or("This machine")
-                .to_owned(),
-            connection: if environment
-                .get("connected")
-                .and_then(Value::as_bool)
-                .unwrap_or(true)
-            {
-                ConnectionPhase::Connected
-            } else {
-                ConnectionPhase::Disconnected
-            },
-            can_write: environment
-                .get("canWrite")
-                .and_then(Value::as_bool)
-                .unwrap_or(true),
-            loading: value
-                .get("loading")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            failed: value
-                .get("failed")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
+    pub fn new(server: Server) -> Self {
+        let mut model = Self {
+            server,
+            rows: Vec::new(),
             query: String::new(),
-            bindings,
-            rows,
-            selected: None,
             editing: None,
             new_row_open: false,
             command_draft: None,
             key_draft: String::new(),
             when_draft: String::new(),
-            recording: false,
             saving: false,
             notice: None,
-            config_path: None,
-        }
+        };
+        model.rebuild();
+        model
     }
 
+    /// A connected server with the rules of `fixture.json`, for tests and pictures.
     pub fn recorded() -> Self {
-        Self::from_fixture(&serde_json::from_str(include_str!("fixture.json")).unwrap_or(json!({})))
+        let config: Value = serde_json::from_str(include_str!("fixture.json")).unwrap_or_default();
+        Self::new(Server::from_config(ServerState::Ready, true, true, &config))
     }
 
-    pub fn page_state(&self) -> ScreenState {
-        if self.loading {
-            ScreenState::Loading
-        } else if self.connection == ConnectionPhase::Disconnected {
-            ScreenState::Disconnected
-        } else if self.failed {
-            ScreenState::Failed
-        } else if !self.can_write {
-            ScreenState::NoPermission
-        } else if self.rows.is_empty() {
-            ScreenState::Empty
-        } else {
-            ScreenState::Ready
+    pub fn server(&self) -> &Server {
+        &self.server
+    }
+
+    /// Takes over what the server says now; the open editor stays.
+    pub fn follow(&mut self, server: Server) -> bool {
+        if self.server == server {
+            return false;
         }
+        self.server = server;
+        self.rebuild();
+        true
+    }
+
+    fn rebuild(&mut self) {
+        self.rows = if self.server.state == ServerState::Ready {
+            let merged = merge_with_defaults(self.server.bindings.clone());
+            build_keybinding_rows(&merged, cfg!(target_os = "macos"))
+        } else {
+            Vec::new()
+        };
+    }
+
+    pub fn can_write(&self) -> bool {
+        self.server.can_write && !self.saving
     }
 
     pub fn set_query(&mut self, query: &str) {
         self.query = query.to_owned();
-        self.selected = None;
     }
 
     pub fn filtered_rows(&self) -> Vec<KeybindingRow> {
         filter_keybinding_rows(&self.rows, &self.query)
     }
 
-    pub fn visible_rows(&self, scroll_top: f32, viewport_height: f32) -> Range<usize> {
-        visible_range(
-            scroll_top,
-            viewport_height,
-            48.0,
-            self.filtered_rows().len(),
-        )
+    fn row(&self, id: &str) -> Option<&KeybindingRow> {
+        self.rows.iter().find(|row| row.id == id)
     }
 
     pub fn edit(&mut self, id: &str) {
-        let Some(row) = self.rows.iter().find(|row| row.id == id) else {
+        let Some(row) = self.row(id).cloned() else {
             return;
         };
-        self.editing = Some(id.to_owned());
-        self.new_row_open = false;
-        self.key_draft = row.key.clone();
-        self.when_draft = row.when.clone();
-        self.recording = false;
-        self.notice = None;
+        self.close_editor();
+        self.editing = Some(row.id);
+        self.key_draft = row.key;
+        self.when_draft = row.when;
     }
 
     pub fn close_editor(&mut self) {
@@ -673,38 +175,20 @@ impl KeybindingsModel {
         self.notice = None;
         self.key_draft.clear();
         self.when_draft.clear();
-        self.recording = false;
     }
 
     pub fn start_new(&mut self) {
-        self.editing = None;
+        self.close_editor();
         self.new_row_open = true;
-        self.command_draft = None;
-        self.notice = None;
-        self.key_draft.clear();
-        self.when_draft.clear();
-        self.recording = true;
     }
 
     pub fn record_shortcut(&mut self, input: &str) {
-        let parsed = Shortcut::parse(input);
-        self.key_draft = shortcut_to_keybinding_input(&parsed);
-        self.recording = false;
-    }
-
-    /// Commands a new keybinding can be for, in the order the rows list them.
-    pub fn command_options(&self) -> Vec<String> {
-        let mut commands: Vec<String> = Vec::new();
-        for row in &self.rows {
-            if !commands.contains(&row.command) {
-                commands.push(row.command.clone());
-            }
-        }
-        commands
+        self.key_draft = Shortcut::parse(input).to_input();
+        self.notice = None;
     }
 
     pub fn editor_conflicts(&self) -> Vec<String> {
-        let row_id = self.editing.as_deref().unwrap_or("");
+        let row_id = self.editing.as_deref().unwrap_or("new");
         keybinding_conflict_labels(
             &self.rows,
             row_id,
@@ -714,180 +198,94 @@ impl KeybindingsModel {
         )
     }
 
-    pub fn validate_editor(&self) -> Result<(), String> {
-        if self.key_draft.trim().is_empty() {
-            return Err(copy::UNASSIGNED.to_owned());
-        }
-        parse_when_expression_draft(&self.when_draft)?;
-        Ok(())
+    /// Whether a new keybinding has all it needs.
+    pub fn can_save(&self) -> bool {
+        self.can_write()
+            && !self.key_draft.trim().is_empty()
+            && (self.editing.is_some() || self.command_draft.is_some())
     }
 
-    /// The one mutation path for saving a row.
-    pub fn save_editor(&mut self, on_mutation: &OnMutation) -> Result<(), String> {
-        self.validate_editor()?;
-        if !self.can_write {
-            return Ok(());
+    fn send(&mut self, method: &'static str, input: Value) -> Request {
+        self.saving = true;
+        Request { method, input }
+    }
+
+    fn upsert(&mut self, command: &str, key: &str, when: &str, replace: Option<Value>) -> Request {
+        let mut input = target(command, key.trim(), when.trim());
+        if let Some(replace) = replace {
+            input["replace"] = replace;
         }
-        let when = self.when_draft.trim().to_owned();
-        let new_binding = if let Some(id) = &self.editing {
-            let Some(row) = self.rows.iter().find(|row| &row.id == id).cloned() else {
-                return Err(copy::SAVE_ERROR.to_owned());
-            };
-            Binding {
-                command: row.command,
-                key: self.key_draft.clone(),
-                when,
-            }
-        } else {
-            let Some(command) = self.command_draft.clone() else {
-                return Err(copy::SAVE_ERROR.to_owned());
-            };
-            Binding {
-                command,
-                key: self.key_draft.clone(),
-                when,
+        self.send(UPSERT, input)
+    }
+
+    /// The request that saves the open editor; `None` when it cannot be saved.
+    pub fn save_editor(&mut self) -> Option<Request> {
+        if !self.can_save() {
+            return None;
+        }
+        let when = match parse_when_expression_draft(&self.when_draft) {
+            Ok(when) => when.unwrap_or_default(),
+            Err(error) => {
+                self.notice = Some(error);
+                return None;
             }
         };
-        let previous = self
-            .editing
-            .as_deref()
-            .and_then(|id| self.rows.iter().find(|row| row.id == id))
-            .cloned();
-        let mut patch = Map::new();
-        let id = format!(
-            "{}\u{0}{}\u{0}{}",
-            new_binding.command, new_binding.key, new_binding.when
-        );
-        patch.insert(
-            new_binding.command.clone(),
-            json!({
-                "key": new_binding.key,
-                "when": new_binding.when.clone(),
-                "source": "Custom",
-            }),
-        );
-        if let Some(previous) = &previous
-            && previous.id != id
-            && previous.command != new_binding.command
-        {
-            patch.insert(previous.command.clone(), Value::Null);
-        }
-        if let Some(previous) = &previous {
-            if let Some(row) = self.rows.iter_mut().find(|row| row.id == previous.id) {
-                row.id = id;
-                row.key = new_binding.key.clone();
-                row.when = new_binding.when.clone();
-                row.source = KeybindingSource::Custom;
-            }
-        } else {
-            self.rows.push(KeybindingRow {
-                id,
-                command: new_binding.command.clone(),
-                key: new_binding.key.clone(),
-                when: new_binding.when.clone(),
-                source: KeybindingSource::Custom,
-                is_unassigned: false,
-                default_key: None,
-                default_when: String::new(),
-                conflicts: Vec::new(),
-                preview_labels: Vec::new(),
-            });
-        }
-        self.close_editor();
-        on_mutation(&[("keybindings", Value::Object(patch))]);
-        Ok(())
+        let previous = self.editing.as_deref().and_then(|id| self.row(id));
+        let command = previous
+            .map(|row| row.command.clone())
+            .or_else(|| self.command_draft.clone())?;
+        let replace = previous.map(|row| target(&row.command, &row.key, &row.when));
+        let key = self.key_draft.clone();
+        Some(self.upsert(&command, &key, &when, replace))
     }
 
-    pub fn remove_row(&mut self, id: &str, on_mutation: &OnMutation) {
-        if !self.can_write {
-            return;
-        }
-        let Some(row) = self.rows.iter().find(|row| row.id == id).cloned() else {
-            return;
-        };
-        self.rows.retain(|row| row.id != id);
-        on_mutation(&[("keybindings", json!({ row.command: null }))]);
+    fn writable_row(&self, id: &str) -> Option<KeybindingRow> {
+        self.row(id).filter(|_| self.can_write()).cloned()
     }
 
-    pub fn unassign_row(&mut self, id: &str, on_mutation: &OnMutation) {
-        if !self.can_write {
-            return;
-        }
-        let Some(row) = self.rows.iter_mut().find(|row| row.id == id) else {
-            return;
-        };
-        row.when = "false".to_owned();
-        row.is_unassigned = true;
-        let command = row.command.clone();
-        let key = row.key.clone();
-        row.id = format!("{command}\u{0}{key}\u{0}false");
-        on_mutation(&[(
-            "keybindings",
-            json!({ command: { "key": key, "when": "false" } }),
-        )]);
+    pub fn remove_row(&mut self, id: &str) -> Option<Request> {
+        let row = self.writable_row(id)?;
+        let input = target(&row.command, &row.key, &row.when);
+        Some(self.send(REMOVE, input))
     }
 
-    pub fn reset_row(&mut self, id: &str, on_mutation: &OnMutation) {
-        if !self.can_write {
-            return;
+    pub fn unassign_row(&mut self, id: &str) -> Option<Request> {
+        let row = self.writable_row(id)?;
+        if row.source != KeybindingSource::Default {
+            return None;
         }
-        let Some(row) = self.rows.iter_mut().find(|row| row.id == id) else {
-            return;
-        };
-        if row.source != KeybindingSource::Custom {
-            return;
-        }
-        let Some(default_key) = row.default_key.clone() else {
-            return;
-        };
-        row.key = default_key.clone();
-        row.when = row.default_when.clone();
-        row.source = KeybindingSource::Default;
-        let command = row.command.clone();
-        let when = row.when.clone();
-        row.id = format!("{command}\u{0}{default_key}\u{0}{when}");
-        on_mutation(&[("keybindings", json!({ command: null }))]);
+        let replace = target(&row.command, &row.key, &row.when);
+        Some(self.upsert(&row.command, &row.key, "false", Some(replace)))
     }
 
-    pub fn move_selection(&mut self, delta: i32) {
-        let rows = self.filtered_rows();
-        if rows.is_empty() {
-            self.selected = None;
-            return;
-        }
-        let current = rows
-            .iter()
-            .position(|row| Some(&row.id) == self.selected.as_ref())
-            .map(|index| index as i32)
-            .unwrap_or(0);
-        let next = (current + delta).clamp(0, rows.len() as i32 - 1) as usize;
-        self.selected = Some(rows[next].id.clone());
+    pub fn reset_row(&mut self, id: &str) -> Option<Request> {
+        let row = self.writable_row(id)?;
+        let key = row.default_key.as_deref()?;
+        let replace = target(&row.command, &row.key, &row.when);
+        Some(self.upsert(&row.command, key, &row.default_when, Some(replace)))
     }
 
-    pub fn escape(&mut self) {
-        if self.editing.is_some() || self.new_row_open {
+    /// Takes the answer to a request: the rules as they are now, or why nothing changed.
+    pub fn answered(&mut self, answer: Result<&Value, ()>) {
+        self.saving = false;
+        if let Ok(answer) = answer {
+            self.server.bindings = bindings_from_json(&answer["keybindings"]);
+            self.rebuild();
             self.close_editor();
-        } else if !self.query.is_empty() {
-            self.set_query("");
         }
     }
 }
 
-pub fn visible_range(
-    scroll_top: f32,
-    viewport_height: f32,
-    row_height: f32,
-    total: usize,
-) -> Range<usize> {
-    if total == 0 || viewport_height <= 0.0 || row_height <= 0.0 {
-        return 0..0;
+/// A rule as `server.upsertKeybinding` and `server.removeKeybinding` name it.
+fn target(command: &str, key: &str, when: &str) -> Value {
+    let mut target = json!({ "command": command, "key": key });
+    if !when.trim().is_empty() {
+        target["when"] = json!(when);
     }
-    let first = ((scroll_top / row_height).floor().max(0.0) as usize).min(total);
-    let visible = (viewport_height / row_height).ceil().max(1.0) as usize;
-    first..(first + visible).min(total)
+    target
 }
 
-/// Opens a window showing the screen with the recorded fixture; returns the window and screen.
+/// Opens a window showing the screen; returns the window and screen.
 pub fn open_screen(
     cx: &mut App,
     theme: Theme,
@@ -902,16 +300,24 @@ pub fn open_screen(
     })
 }
 
-/// The screen is written against recorded data. It opens the web app until it reads the server.
 pub const SCREEN_ID: &str = "S16";
-pub const IMPLEMENTED: bool = false;
+pub const IMPLEMENTED: bool = true;
 
 pub fn render(
     shell: &mut crate::shell::Shell,
     window: &mut gpui_kit::Window,
     cx: &mut gpui_kit::Context<crate::shell::Shell>,
 ) -> gpui_kit::AnyElement {
-    crate::shell::render_placeholder(shell, window, cx)
+    let theme = shell.theme().clone();
+    shell.view("main", SCREEN_ID, window, cx, |_, cx| {
+        let mut screen = KeybindingsScreen::new(
+            theme,
+            KeybindingsModel::new(Server::read(cx)),
+            Arc::new(|_| {}),
+        );
+        screen.live = Some(cx.observe_global::<Live>(|screen, cx| screen.follow(cx)));
+        screen
+    })
 }
 
 #[cfg(test)]

@@ -1,19 +1,33 @@
 //! The Keybindings page, built from the shared settings controls.
 
+use gpui_kit::assets::IconName as Asset;
 use gpui_kit::component::IconName;
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::searchable_list::SearchableVec;
+use gpui_kit::component::select::{Select as KitSelect, SelectEvent, SelectState};
+use gpui_kit::component::{Sizable as _, Size};
 use gpui_kit::*;
+use serde_json::json;
 
+use super::super::connected::{Notice, ServerState};
 use super::{
-    KeybindingRow, KeybindingSource, KeybindingsModel, OnMutation, ScreenState, Shortcut,
-    command_label, copy, group_for_command, group_keybinding_rows, recorded_input,
+    KeybindingRow, KeybindingSource, KeybindingsModel, OnMutation, REMOVE, Request, Server,
+    Shortcut, command_label, command_options, copy, group_for_command, group_keybinding_rows,
+    recorded_input, unknown_when_variables,
 };
+use crate::live::{self, Live};
 use crate::theme::Theme;
 use crate::ui::{
-    ActionMenu, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Choice, IconButton,
-    InputField, InputSize, SettingsPageContainer, SettingsRow, SettingsSection,
+    ActionMenu, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, IconButton, InputField,
+    InputSize, SelectOption, SettingsPageContainer, SettingsRow, SettingsSection,
     SettingsSectionVariant,
 };
+
+/// The web app keeps this choice in the browser, outside its settings.
+const LAST_EDITOR: &str = "lastEditor";
+
+/// The searchable list of commands for a new keybinding.
+type Commands = Entity<SelectState<SearchableVec<SelectOption>>>;
 
 /// The controls of the row being edited.
 #[derive(Clone)]
@@ -28,6 +42,9 @@ pub struct KeybindingsScreen {
     on_mutation: OnMutation,
     search: Option<(Entity<InputState>, Subscription)>,
     editor: Option<(Editor, Subscription)>,
+    commands: Option<(Commands, Subscription)>,
+    alert: Option<Notice>,
+    pub(super) live: Option<Subscription>,
 }
 
 impl KeybindingsScreen {
@@ -38,6 +55,15 @@ impl KeybindingsScreen {
             on_mutation,
             search: None,
             editor: None,
+            commands: None,
+            alert: None,
+            live: None,
+        }
+    }
+
+    pub(super) fn follow(&mut self, cx: &mut Context<Self>) {
+        if self.model.follow(Server::read(cx)) {
+            cx.notify();
         }
     }
 
@@ -88,14 +114,108 @@ impl KeybindingsScreen {
     fn close_editor(&mut self) {
         self.model.close_editor();
         self.editor = None;
+        self.commands = None;
     }
 
-    fn save(&mut self) {
-        let on_mutation = self.on_mutation.clone();
-        match self.model.save_editor(&on_mutation) {
-            Ok(()) => self.editor = None,
-            Err(error) => self.model.notice = Some(error),
+    fn send(&mut self, request: Option<Request>, cx: &mut Context<Self>) {
+        let Some(request) = request else {
+            return;
+        };
+        self.alert = None;
+        (self.on_mutation)(&[(request.method, request.input.clone())]);
+        if self.live.is_none() {
+            return;
         }
+        let title = if request.method == REMOVE {
+            copy::UNABLE_TO_REMOVE
+        } else {
+            copy::UNABLE_TO_SAVE
+        };
+        live::call(
+            cx,
+            request.method,
+            request.input,
+            move |this, answer, cx| {
+                this.model.answered(answer.as_ref().map_err(|_| ()));
+                match answer {
+                    Ok(_) if this.model.editing.is_none() && !this.model.new_row_open => {
+                        this.editor = None;
+                        this.commands = None;
+                    }
+                    Ok(_) => {}
+                    Err(error) => this.alert = Some(Notice::error(title, error)),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let request = self.model.save_editor();
+        self.send(request, cx);
+    }
+
+    /// Opens `keybindings.json` in the editor used last, else the first one the server found.
+    fn open_file(&mut self, cx: &mut Context<Self>) {
+        let server = self.model.server();
+        let Some(path) = server.config_path.clone().filter(|_| server.can_open) else {
+            return;
+        };
+        let last = Live::get(cx)
+            .and_then(|live| live.preferences().values()[LAST_EDITOR].as_str())
+            .map(str::to_owned);
+        let editor = last
+            .filter(|last| server.editors.contains(last))
+            .or_else(|| server.editors.first().cloned());
+        let Some(editor) = editor else {
+            self.alert = Some(Notice::error(copy::UNABLE_TO_OPEN, copy::NOT_OPENED));
+            return;
+        };
+        let input = json!({ "cwd": path, "editor": editor });
+        live::call(cx, "shell.openInEditor", input, |this, answer, cx| {
+            if let Err(error) = answer {
+                this.alert = Some(Notice::error(copy::UNABLE_TO_OPEN, error));
+                cx.notify();
+            }
+        });
+    }
+
+    /// The warning for names in a condition that nothing provides.
+    fn unknown_warning(&self, id: String, when: &str) -> Option<IconButton> {
+        let unknown = unknown_when_variables(when);
+        let label = match unknown.as_slice() {
+            [] => return None,
+            [one] => copy::UNKNOWN_CONDITION.replace("{condition}", one),
+            many => copy::UNKNOWN_CONDITIONS.replace("{conditions}", &many.join(", ")),
+        };
+        Some(
+            IconButton::new(id, IconName::TriangleAlert)
+                .label(label.clone())
+                .tooltip(format!("{label}. {}", copy::UNKNOWN_DETAIL))
+                .variant(ButtonVariant::GhostMuted)
+                .size(ButtonSize::Xs),
+        )
+    }
+
+    fn command_list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Commands {
+        if let Some((state, _)) = &self.commands {
+            return state.clone();
+        }
+        let options: Vec<SelectOption> = command_options(&self.model.rows)
+            .into_iter()
+            .map(|command| SelectOption::new(command.clone(), command_label(&command)))
+            .collect();
+        let state = cx.new(|cx| {
+            SelectState::new(SearchableVec::new(options), None, window, cx).searchable(true)
+        });
+        let subscription = cx.subscribe(&state, |this, _, event, cx| {
+            let SelectEvent::Confirm(picked): &SelectEvent<SearchableVec<SelectOption>> = event;
+            this.model.command_draft = picked.as_ref().map(ToString::to_string);
+            this.model.notice = None;
+            cx.notify();
+        });
+        self.commands = Some((state.clone(), subscription));
+        state
     }
 
     fn key_recorder(&self, keys: &FocusHandle, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -166,11 +286,15 @@ impl KeybindingsScreen {
 
     fn save_controls(&self, cx: &mut Context<Self>) -> [Button; 2] {
         let save = Button::new("keybindings-save")
-            .label(copy::SAVE)
+            .label(if self.model.saving {
+                copy::SAVING
+            } else {
+                copy::SAVE
+            })
             .size(ButtonSize::Sm)
-            .disabled(!self.model.can_write)
+            .disabled(!self.model.can_save())
             .on_click(cx.listener(|this, _: &ClickEvent, _: &mut Window, cx| {
-                this.save();
+                this.save(cx);
                 cx.notify();
             }));
         let cancel = Button::new("keybindings-cancel")
@@ -191,7 +315,12 @@ impl KeybindingsScreen {
                 .size(InputSize::Sm)
                 .aria_label(copy::WHEN_EXPRESSION),
         );
-        let mut column = div().flex().flex_col().gap_1().child(self.when_line(field));
+        let warning = self.unknown_warning("keybindings-unknown".into(), &self.model.when_draft);
+        let mut column = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(self.when_line(field).children(warning));
         if let Some(notice) = &self.model.notice {
             column = column.child(
                 div()
@@ -214,8 +343,8 @@ impl KeybindingsScreen {
             format!("keybindings-menu-{}", row.id),
             copy::ACTIONS_FOR.replace("{command}", &command_label(&row.command)),
         )
-        .disabled(!self.model.can_write);
-        type Act = fn(&mut KeybindingsModel, &str, &OnMutation);
+        .disabled(!self.model.can_write());
+        type Act = fn(&mut KeybindingsModel, &str) -> Option<Request>;
         let actions: [(bool, &'static str, Act); 3] = [
             (
                 can_reset,
@@ -231,8 +360,8 @@ impl KeybindingsScreen {
                 let id = row.id.clone();
                 menu = menu.item(label, move |_, cx| {
                     screen.update(cx, |this, cx| {
-                        let on_mutation = this.on_mutation.clone();
-                        act(&mut this.model, &id, &on_mutation);
+                        let request = act(&mut this.model, &id);
+                        this.send(request, cx);
                         cx.notify();
                     });
                 });
@@ -309,7 +438,7 @@ impl KeybindingsScreen {
                 .aria_label(aria)
                 .variant(variant)
                 .size(ButtonSize::Xs)
-                .disabled(!self.model.can_write)
+                .disabled(!self.model.can_write())
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.model.edit(&row_id);
                     this.open_editor(window, cx);
@@ -337,29 +466,23 @@ impl KeybindingsScreen {
             ButtonVariant::GhostMuted,
             cx,
         );
-        settings_row.child(self.when_line(condition))
+        let warning = self.unknown_warning(format!("keybindings-unknown-{}", row.id), &row.when);
+        settings_row.child(self.when_line(condition).children(warning))
     }
 
-    fn new_row(&self, editor: &Editor, cx: &mut Context<Self>) -> SettingsSection {
-        let command = Choice::new(
-            "keybindings-command",
-            self.model.command_draft.clone().unwrap_or_default(),
-        )
-        .options(
-            std::iter::once((String::new(), copy::COMMAND.to_owned())).chain(
-                self.model
-                    .command_options()
-                    .into_iter()
-                    .map(|command| (command.clone(), command_label(&command))),
-            ),
-        )
-        .aria_label(copy::COMMAND)
-        .on_pick(
-            cx.listener(|this, value: &SharedString, _: &mut Window, cx| {
-                this.model.command_draft = (!value.is_empty()).then(|| value.to_string());
-                this.model.notice = None;
-                cx.notify();
-            }),
+    fn new_row(
+        &mut self,
+        editor: &Editor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> SettingsSection {
+        let commands = self.command_list(window, cx);
+        let command = div().w(rems(14.0)).child(
+            KitSelect::new(&commands)
+                .with_size(Size::Small)
+                .placeholder(copy::COMMAND)
+                .search_placeholder(copy::SEARCH)
+                .empty(|_, _| div().p_2().text_xs().child(copy::NO_RESULTS)),
         );
         let mut control = div()
             .flex()
@@ -395,10 +518,20 @@ impl KeybindingsScreen {
             .label(copy::ADD_KEYBINDING)
             .icon(IconName::Plus)
             .variant(ButtonVariant::Outline)
-            .disabled(self.model.new_row_open || !self.model.can_write)
+            .disabled(self.model.new_row_open || !self.model.can_write())
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.model.start_new();
                 this.open_editor(window, cx);
+                cx.notify();
+            }));
+        let server = self.model.server();
+        let open = IconButton::new("keybindings-open-file", Asset::FileBraces)
+            .label(copy::OPEN_FILE)
+            .tooltip(copy::OPEN_FILE)
+            .variant(ButtonVariant::Outline)
+            .disabled(server.config_path.is_none() || !server.can_open)
+            .on_click(cx.listener(|this, _: &ClickEvent, _: &mut Window, cx| {
+                this.open_file(cx);
                 cx.notify();
             }));
         SettingsSection::new("keybindings", copy::KEYBINDINGS).child(
@@ -416,7 +549,8 @@ impl KeybindingsScreen {
                             .aria_label(copy::SEARCH_KEYBINDINGS),
                     ),
                 )
-                .child(add),
+                .child(add)
+                .child(open),
         )
     }
 
@@ -455,39 +589,41 @@ fn conflict_words(labels: &[String]) -> String {
 impl Render for KeybindingsScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut page = SettingsPageContainer::new("settings-keybindings-page");
-        let state = self.model.page_state();
-        match state {
-            ScreenState::Loading => page = page.child(self.message(copy::LOADING)),
-            ScreenState::Failed => page = page.child(self.message(copy::FAILED)),
-            ScreenState::Disconnected => page = page.child(self.message(copy::CONNECT_ENV)),
-            ScreenState::Ready | ScreenState::Empty | ScreenState::NoPermission => {
-                page = page.child(self.toolbar(window, cx));
-                if state == ScreenState::NoPermission {
-                    page = page.child(self.message(copy::READ_ONLY));
-                }
-                if self.model.new_row_open
-                    && let Some((editor, _)) = &self.editor
+        if let Some(alert) = &self.alert {
+            page = page.child(alert.alert(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.alert = None;
+                cx.notify();
+            })));
+        }
+        if let Some(notice) = self.model.server().state.notice() {
+            page = page.child(notice);
+        } else {
+            page = page.child(self.toolbar(window, cx));
+            if !self.model.server().can_write {
+                page = page.child(self.message(copy::READ_ONLY));
+            }
+            if self.model.new_row_open
+                && let Some((editor, _)) = &self.editor
+            {
+                let editor = editor.clone();
+                page = page.child(self.new_row(&editor, window, cx));
+            }
+            let rows = self.model.filtered_rows();
+            for group in group_keybinding_rows(&rows) {
+                let mut section = SettingsSection::new(
+                    SharedString::from(format!("keybindings-{}", group.id)),
+                    group.title,
+                );
+                for row in rows
+                    .iter()
+                    .filter(|row| group_for_command(&row.command).id == group.id)
                 {
-                    let editor = editor.clone();
-                    page = page.child(self.new_row(&editor, cx));
+                    section = section.child(self.row(row, cx));
                 }
-                let rows = self.model.filtered_rows();
-                for group in group_keybinding_rows(&rows) {
-                    let mut section = SettingsSection::new(
-                        SharedString::from(format!("keybindings-{}", group.id)),
-                        group.title,
-                    );
-                    for row in rows
-                        .iter()
-                        .filter(|row| group_for_command(&row.command).id == group.id)
-                    {
-                        section = section.child(self.row(row, cx));
-                    }
-                    page = page.child(section);
-                }
-                if rows.is_empty() {
-                    page = page.child(self.message(copy::NO_MATCHING));
-                }
+                page = page.child(section);
+            }
+            if rows.is_empty() {
+                page = page.child(self.message(copy::NO_MATCHING));
             }
         }
         div()
