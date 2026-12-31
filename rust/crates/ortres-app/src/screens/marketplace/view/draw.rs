@@ -578,8 +578,8 @@ impl MarketplaceView {
                     .overflow_y_scroll()
                     .child(h_flex().w_full().justify_center().child(content)),
             )
-            .children(self.detail(window, cx))
-            .children(self.install_dialog(window, cx))
+            .children(self.detail(window, cx).map(cover))
+            .children(self.install_dialog(window, cx).map(cover))
     }
 
     /// A dialog with its header, a body that scrolls, and a footer.
@@ -1437,6 +1437,11 @@ impl MarketplaceView {
             .child(heading)
             .child(self.boxed(cx).child(v_flex().gap_2().children(rows)))
     }
+}
+
+/// Keeps clicks around a dialog from reaching the page behind.
+fn cover(dialog: Dialog) -> Div {
+    div().absolute().inset_0().occlude().child(dialog)
 }
 
 /// The day of an instant, as the server writes it.
