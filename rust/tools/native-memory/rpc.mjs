@@ -1,8 +1,10 @@
 /**
- * The peak memory of ortresd for each call that opening a large team makes, on Windows. Every call
- * gets a server started anew on the same home, so the peak of one does not hide the next.
+ * The memory of ortresd for the calls that opening a large team makes, on Windows: the peak, what
+ * stays while the client is connected, after it left, and with a second small client. Every case
+ * gets a server started anew on the same home. With --umdh it instead prints which call stacks hold
+ * the memory, idle and after an opening; the program then has to be marked with `gflags +ust`.
  *
- *   node rust/tools/native-memory/rpc.mjs --ortresd <exe> [--out <folder>]
+ *   node rust/tools/native-memory/rpc.mjs --ortresd <exe> [--umdh <umdh.exe>] [--out <folder>]
  */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -11,14 +13,64 @@ import { parseArgs } from "node:util";
 
 import { isolate, INSTANCE, MODEL } from "../scenarios/codex-flow.mjs";
 import { createProject, launchThread, makeIds, waitForRun } from "../scenarios/flows.mjs";
-import { makeGitRepository, sleep, startBackend, unwrapExit } from "../scenarios/harness.mjs";
+import {
+  createRpcClient,
+  makeGitRepository,
+  sleep,
+  startBackend,
+  unwrapExit,
+} from "../scenarios/harness.mjs";
 
 const MEMBERS = 7;
 const TASKS = 243;
 const TURNS = 30;
 
-const { values } = parseArgs({ options: { ortresd: { type: "string" }, out: { type: "string" } } });
+const { values } = parseArgs({
+  options: { ortresd: { type: "string" }, umdh: { type: "string" }, out: { type: "string" } },
+});
 const repoRoot = NodePath.resolve(import.meta.dirname, "../../..");
+
+/** The web and native app ask for large answers in parts, which the harness's client cannot join. */
+let inParts = true;
+globalThis.WebSocket = class extends globalThis.WebSocket {
+  addEventListener(type, listener, options) {
+    if (type !== "message") return super.addEventListener(type, listener, options);
+    let held = "";
+    super.addEventListener(
+      type,
+      ({ data }) => {
+        if (data.startsWith("\u001e")) {
+          held += data.slice(1);
+          return;
+        }
+        const whole = held + data;
+        held = "";
+        listener({ data: whole });
+      },
+      options,
+    );
+  }
+};
+
+async function connect(origin, token) {
+  const response = await fetch(`${origin}/api/auth/websocket-ticket/rpc`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}` },
+  });
+  const { ticket } = await response.json();
+  const url = new URL("/ws", origin.replace(/^http/, "ws"));
+  url.search = `?orchestrationProtocol=2&wsTicket=${encodeURIComponent(ticket)}`;
+  if (inParts) url.search += "&frameParts=1";
+  const client = createRpcClient(url.toString());
+  await client.ready;
+  return client;
+}
+
+const disconnect = async (client) => {
+  const closed = new Promise((resolve) => client.ws.addEventListener("close", resolve));
+  client.close();
+  await closed;
+};
 
 let codex;
 const start = (options) =>
@@ -185,45 +237,113 @@ const claim = call("teamWorkspace.claimRequest", {
 });
 const opening = [get(1), get(40), claim, save, get(40)];
 
-const scenarios = {
-  nothing: [],
-  "team read, last message each": [get(1)],
-  "team read, 40 messages each": [get(40)],
-  "team read, whole": [get(undefined)],
-  "team save": [save],
-  "claim a request": [claim],
-  "open a member's chat": [openThread],
-  "the opening of a team": opening,
-  "the opening, ten times": Array.from({ length: 10 }, () => opening).flat(),
-};
+const powershell = (args) =>
+  NodeChildProcess.execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", ...args], {
+    encoding: "utf8",
+  });
+const heapOf = (pid) =>
+  powershell(["-File", NodePath.join(import.meta.dirname, "heap.ps1"), "-Id", String(pid)]).trim();
 
-const lines = [
-  `Team document: ${mebibytes(document.length)} MiB. ortresd, private MiB:`,
-  "",
-  "| Calls | Before | Peak | 5 s after |",
-  "| --- | --- | --- | --- |",
-];
-for (const [name, calls] of Object.entries(scenarios)) {
+async function measureMemory() {
+  const cases = {
+    nothing: [[], true],
+    "team read, 40 messages each": [[get(40)], true],
+    "team save": [[save], true],
+    "the opening of a team": [opening, true],
+    "the opening, without frame parts": [opening, false],
+  };
+  const lines = [
+    `Team document: ${mebibytes(document.length)} MiB. ortresd, private MiB:`,
+    "",
+    "| Calls | Before | Peak | Connected | Client gone | Second small client |",
+    "| --- | --- | --- | --- | --- | --- |",
+  ];
+  const heaps = [];
+  for (const [name, [calls, parts]] of Object.entries(cases)) {
+    inParts = parts;
+    backend = await start({ tmp, token });
+    try {
+      const { pid } = backend.child;
+      await disconnect(backend.client);
+      let client = await connect(backend.origin, token);
+      await sleep(3000);
+      const before = counters(pid);
+      for (const one of calls) await one(client);
+      await sleep(5000);
+      const connected = counters(pid);
+      heaps.push(`${name}, connected\n${heapOf(pid)}`);
+      await disconnect(client);
+      await sleep(5000);
+      const gone = counters(pid);
+      heaps.push(`${name}, client gone\n${heapOf(pid)}`);
+      client = await connect(backend.origin, token);
+      await claim(client);
+      await sleep(5000);
+      const second = counters(pid);
+      client.close();
+      const row = [before.now, connected.peak, connected.now, gone.now, second.now].map(mebibytes);
+      lines.push(`| ${[name, ...row].join(" | ")} |`);
+    } finally {
+      await backend.stop({ keep: true });
+    }
+  }
+  return `${lines.join("\n")}\n\n\`\`\`\n${heaps.join("\n\n")}\n\`\`\`\n`;
+}
+
+/** The stacks of a `umdh` log, those holding the most first. */
+function largestStacks(log, count) {
+  const stacks = [];
+  for (const block of log.split(/\r?\n\r?\n/)) {
+    const [head, ...frames] = block.trim().split(/\r?\n/);
+    const bytes = /^([0-9A-Fa-f]+) bytes (?:\+ [0-9A-Fa-f]+ at [0-9A-Fa-f]+ by|in (?:0x)?[0-9A-Fa-f]+ allocations)/.exec(head);
+    if (bytes === null) continue;
+    stacks.push({ bytes: Number.parseInt(bytes[1], 16), frames });
+  }
+  return { total: stacks.reduce((sum, { bytes }) => sum + bytes, 0), top: stacks.sort((a, b) => b.bytes - a.bytes).slice(0, count) };
+}
+
+/** Frames that say who asked, not how the memory was made. */
+const telling = (frames) =>
+  frames
+    .map((frame) => frame.trim().replace(/^[0-9A-Fa-f`]+\s*:\s*/, ""))
+    .filter((frame) => !/^(ntdll!|ortresd!(alloc::|__rdl_|__rust_|std::alloc|realloc|malloc))/i.test(frame))
+    .slice(0, 9);
+
+async function heldByStacks() {
+  const out = values.out ?? tmp;
+  NodeFS.mkdirSync(out, { recursive: true });
+  const dump = (name) => {
+    const file = NodePath.join(out, `${name}.umdh.txt`);
+    NodeChildProcess.execFileSync(values.umdh, [`-p:${backend.child.pid}`, `-f:${file}`], {
+      env: { ...process.env, _NT_SYMBOL_PATH: NodePath.dirname(NodePath.resolve(values.ortresd)) },
+      stdio: "inherit",
+    });
+    const log = NodeFS.readFileSync(file, "utf8");
+    const { total, top } = largestStacks(log, 30);
+    const text = top.map(({ bytes, frames }) => `${(bytes / 1024).toFixed(0)} KiB\n  ${telling(frames).join("\n  ")}`);
+    const sample = top.length === 0 ? [log.slice(0, 4000)] : [];
+    return `## ${name}: ${mebibytes(total)} MiB in the stacks read\n\`\`\`\n${[...text, ...sample].join("\n")}\n\`\`\`\n`;
+  };
   backend = await start({ tmp, token });
   try {
-    await sleep(3000);
-    const before = counters(backend.child.pid);
-    for (const one of calls) await one(backend.client);
+    await disconnect(backend.client);
+    await sleep(10_000);
+    const idle = dump("idle");
+    const client = await connect(backend.origin, token);
+    for (const one of opening) await one(client);
+    await disconnect(client);
     await sleep(5000);
-    const after = counters(backend.child.pid);
-    const row = [name, mebibytes(before.now), mebibytes(after.peak), mebibytes(after.now)];
-    lines.push(`| ${row.join(" | ")} |`);
-    console.log(row.join("  "));
+    return `${idle}\n${dump("after an opening, client gone")}`;
   } finally {
     await backend.stop({ keep: true });
   }
 }
-codex.check();
 
-const report = `${lines.join("\n")}\n`;
+const report = values.umdh === undefined ? await measureMemory() : await heldByStacks();
+codex.check();
 console.log(report);
 if (process.env.GITHUB_STEP_SUMMARY) NodeFS.appendFileSync(process.env.GITHUB_STEP_SUMMARY, report);
 if (values.out) {
   NodeFS.mkdirSync(values.out, { recursive: true });
-  NodeFS.writeFileSync(NodePath.join(values.out, "rpc.md"), report);
+  NodeFS.writeFileSync(NodePath.join(values.out, values.umdh ? "stacks.md" : "rpc.md"), report);
 }
