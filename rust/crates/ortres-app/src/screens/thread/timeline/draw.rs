@@ -99,11 +99,15 @@ fn centered(text: impl Into<SharedString>, color: Hsla) -> Div {
 }
 
 impl Render for TimelineView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if *self.theme != *Theme::installed(cx) {
             self.theme = Rc::new(Theme::installed(cx).clone());
         }
         self.texts.next_frame();
+        let window = window.viewport_size().width;
+        self.is_narrow = window < px(640.);
+        let width = self.list.viewport_bounds().size.width;
+        self.width = if width > px(0.) { width } else { window };
         let theme = Rc::clone(&self.theme);
         let body = match self.instead() {
             Some(Instead::Loading) => {
@@ -165,7 +169,7 @@ impl TimelineView {
     }
 
     fn lane(&self, content: impl IntoElement) -> Div {
-        let gutter = if self.list.viewport_bounds().size.width < px(640.) {
+        let gutter = if self.is_narrow {
             self.theme.sizes.workspace_gutter
         } else {
             self.theme.sizes.workspace_gutter_sm
@@ -344,7 +348,7 @@ impl TimelineView {
 
     /// The buttons that open a fold load the work that the server left out of it, too.
     fn open_fold(&mut self, fold: &Fold, cx: &mut Context<Self>) {
-        self.toggle(&fold.key.to_string(), cx);
+        self.toggle(&fold.key, cx);
         for item in fold.deferred.iter().filter(|_| !fold.expanded) {
             self.load_work(item, cx);
         }
@@ -685,8 +689,7 @@ impl TimelineView {
             .children(self.timestamp(row))
             .child(self.copy_button(row));
         // Between messages of one person the actions stand beside the message, where they fit.
-        let is_floating =
-            around.own_after && self.list.viewport_bounds().size.width >= FLOATING_ACTIONS;
+        let is_floating = around.own_after && self.width >= FLOATING_ACTIONS;
         let (beside, below) = if is_floating {
             (Some(actions), None)
         } else {

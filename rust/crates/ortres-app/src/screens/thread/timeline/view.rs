@@ -60,6 +60,9 @@ pub struct TimelineView {
     pub(super) focus: FocusHandle,
     pub(in crate::screens::thread) rows: Rows,
     pub(in crate::screens::thread) list: ListState,
+    /// Of the list when it was drawn last; the rows cannot ask the list while it draws them.
+    pub(super) width: Pixels,
+    pub(super) is_narrow: bool,
     pub(super) shown: Arc<ThreadState>,
     visibility: ToolCallVisibility,
     workspace: Option<String>,
@@ -151,6 +154,8 @@ impl TimelineView {
             focus: cx.focus_handle(),
             rows: Rows::default(),
             list,
+            width: px(0.),
+            is_narrow: false,
             shown: Arc::default(),
             visibility: ToolCallVisibility::default(),
             workspace: None,
