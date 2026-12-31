@@ -12,23 +12,36 @@ pub struct ServerTarget {
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
-#[error("Usage: ortres-app [--server <address> --token-file <path>]")]
+#[error(
+    "Usage: ortres-app [--server <address> --token-file <path>]\n       \
+     ortres-app [--home <folder>] [--quit]"
+)]
 pub struct Usage;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Options {
+    /// A server that runs already. Without one the app starts its own.
     pub target: Option<ServerTarget>,
+    /// The data folder of its own server.
+    pub home: Option<PathBuf>,
+    /// Has the running app of the data folder quit, and starts none.
+    pub quit: bool,
 }
 
 impl Options {
     pub fn from_args(args: impl IntoIterator<Item = String>) -> Result<Self, Usage> {
         let (mut address, mut token_file) = (None, None);
+        let (mut home, mut quit, mut without_node) = (None, false, false);
         let mut args = args.into_iter();
         while let Some(name) = args.next() {
-            let value = args.next().ok_or(Usage)?;
+            let mut value = || args.next().ok_or(Usage);
             match name.as_str() {
-                "--server" => address = Some(value),
-                "--token-file" => token_file = Some(PathBuf::from(value)),
+                "--server" => address = Some(value()?),
+                "--token-file" => token_file = Some(PathBuf::from(value()?)),
+                "--home" => home = Some(PathBuf::from(value()?)),
+                // Every server is ortresd alone; installed shortcuts still say so.
+                "--without-node" => without_node = true,
+                "--quit" => quit = true,
                 _ => return Err(Usage),
             }
         }
@@ -40,6 +53,9 @@ impl Options {
             }),
             _ => return Err(Usage),
         };
-        Ok(Self { target })
+        if target.is_some() && (home.is_some() || quit || without_node) {
+            return Err(Usage);
+        }
+        Ok(Self { target, home, quit })
     }
 }

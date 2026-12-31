@@ -5207,6 +5207,7 @@ dependencies = [
  "ortres-client",
  "ortres-paths",
  "ortres-shared",
+ "ortres-winfd",
  "rustls-native-certs",
  "serde",
  "serde_json",
@@ -5268,6 +5269,13 @@ dependencies = [
  "tracing",
  "url",
  "urlencoding",
+]
+
+[[package]]
+name = "ortres-winfd"
+version = "0.1.0"
+dependencies = [
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
