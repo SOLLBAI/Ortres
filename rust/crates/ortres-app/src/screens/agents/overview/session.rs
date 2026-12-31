@@ -190,7 +190,7 @@ impl MemberSession {
         let menu = KitButton::new("member-sessions")
             .ghost()
             .with_size(Size::XSmall)
-            .icon(IconName::History)
+            .icon(IconName::RotateCcwClock)
             .label(if self.past.is_none() {
                 s::CURRENT_SESSION
             } else {
@@ -446,7 +446,7 @@ impl MemberSession {
             let words = with(&with(s::EARLIER_ENDED, "name", name), "time", &ended(past));
             return lane(
                 dashed().child(
-                    note(IconName::History, words).child(
+                    note(IconName::RotateCcwClock, words).child(
                         Button::new("session-current")
                             .label(s::CURRENT_SESSION)
                             .variant(ButtonVariant::Outline)
