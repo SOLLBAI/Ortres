@@ -252,6 +252,8 @@ impl RenderOnce for Dialog {
         let _ = window;
         div()
             .id(ElementId::Name(backdrop_id.into()))
+            // Nothing behind the backdrop takes the pointer.
+            .occlude()
             .absolute()
             .inset_0()
             .flex()
@@ -647,6 +649,8 @@ impl RenderOnce for AlertDialog {
         );
         div()
             .id(ElementId::Name(format!("{}-backdrop", self.id).into()))
+            // Nothing behind the backdrop takes the pointer.
+            .occlude()
             .absolute()
             .inset_0()
             .flex()
@@ -711,5 +715,43 @@ mod tests {
         assert_eq!(AlertDialog::new("x").confirm_label, "Continue");
         assert!(DialogTitleSize::Default == DialogTitleSize::Default);
         assert!(DialogFooterVariant::Bare != DialogFooterVariant::Default);
+    }
+
+    struct Behind {
+        clicks: std::rc::Rc<std::cell::Cell<u32>>,
+        alert: bool,
+    }
+
+    impl Render for Behind {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let clicks = self.clicks.clone();
+            let page = div()
+                .id("page-behind")
+                .absolute()
+                .inset_0()
+                .on_click(move |_, _, _| clicks.set(clicks.get() + 1));
+            let root = div().relative().size_full().child(page);
+            if self.alert {
+                root.child(AlertDialog::new("alert").open(true).title("Delete?"))
+            } else {
+                root.child(Dialog::new("dialog").open(true).title("Settings"))
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_click_on_the_backdrop_stays_off_the_page(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(gpui_kit::init);
+        for alert in [false, true] {
+            let clicks = std::rc::Rc::new(std::cell::Cell::new(0));
+            let counted = clicks.clone();
+            let (_, window) = cx.add_window_view(move |_, _| Behind {
+                clicks: counted,
+                alert,
+            });
+            window.run_until_parked();
+            window.simulate_click(point(px(4.), px(4.)), Modifiers::default());
+            assert_eq!(clicks.get(), 0);
+        }
     }
 }

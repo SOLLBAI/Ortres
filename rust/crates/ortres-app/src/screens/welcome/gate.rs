@@ -1,25 +1,121 @@
 //! Opens the welcome page on a fresh install, as `FirstRunGate.tsx` does: once, when the
 //! server's welcome and lists show that nothing was set up yet.
 
+use std::time::Duration;
+
+use gpui_kit::component::notification::Notification;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 use serde_json::{Value, json};
 
-use super::{FirstRunDecision, FirstRunDecisionInput};
+use super::{FirstRunDecision, FirstRunDecisionInput, strings};
+use crate::live::commands::notify;
 use crate::live::{self, Live};
+use crate::theme::Theme;
+use crate::ui::{Button, ButtonSize, ButtonVariant};
+
+/// `FIRST_RUN_DECISION_TIMEOUT_MS`
+const DECISION_TIMEOUT: Duration = Duration::from_millis(4_000);
 
 /// The client setting that says setup is done, as the web app stores it.
 pub const COMPLETED: &str = "onboardingCompletedAt";
 
 struct Watcher {
-    _gate: Entity<Gate>,
+    gate: Entity<Gate>,
 }
 
 impl Global for Watcher {}
+
+/// The window of an import that leaving would drop.
+struct Hold(AnyWindowHandle);
+
+impl Global for Hold {}
+
+pub fn hold(window: AnyWindowHandle, cx: &mut App) {
+    cx.set_global(Hold(window));
+}
+
+pub fn release(cx: &mut App) {
+    if cx.has_global::<Hold>() {
+        cx.remove_global::<Hold>();
+    }
+}
+
+/// Whether the page must stay, saying why when it must.
+pub fn held(cx: &mut App) -> bool {
+    let Some(window) = cx.try_global::<Hold>().map(|hold| hold.0) else {
+        return false;
+    };
+    cx.defer(move |cx| {
+        let note = Notification::info(strings::ONE_MOMENT).title(strings::FINISHING_SETUP);
+        notify(window, note, cx);
+    });
+    true
+}
+
+/// The home page is shown, the one setup opens over by itself.
+pub fn arrived(cx: &mut App) {
+    let Some(gate) = cx.try_global::<Watcher>().map(|it| it.gate.clone()) else {
+        return;
+    };
+    if gate.read(cx).wizard {
+        cx.defer(move |cx| {
+            gate.update(cx, Gate::open_if_home);
+        });
+    }
+}
+
+/// What covers the app while it cannot be told whether this install is new.
+pub fn recovery(theme: &Theme, cx: &App) -> Option<AnyElement> {
+    let gate = cx.try_global::<Watcher>()?.gate.clone();
+    if !gate.read(cx).stalled {
+        return None;
+    }
+    let reload = Button::new("first-run-reload")
+        .label(strings::RELOAD)
+        .icon(gpui_kit::component::Icon::new(
+            gpui_kit::assets::IconName::RefreshCw,
+        ))
+        .variant(ButtonVariant::Outline)
+        .size(ButtonSize::Sm)
+        .on_click(move |_, _, cx| gate.update(cx, Gate::reload));
+    let message = v_flex()
+        .items_center()
+        .max_w(px(384.))
+        .child(
+            div()
+                .text_lg()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(strings::STILL_CONNECTING),
+        )
+        .child(
+            div()
+                .mt_2()
+                .text_sm()
+                .text_center()
+                .text_color(theme.colors.muted_foreground)
+                .child(strings::COULD_NOT_CONFIRM),
+        )
+        .child(div().mt_5().child(reload));
+    Some(
+        h_flex()
+            .flex_1()
+            .size_full()
+            .justify_center()
+            .px_6()
+            .child(message)
+            .into_any_element(),
+    )
+}
 
 struct Gate {
     welcome: Option<Value>,
     following: Option<Task<()>>,
     decided: bool,
+    /// Setup should open, once the home page is shown.
+    wizard: bool,
+    stalled: bool,
+    timer: Option<Task<()>>,
     _live: Subscription,
 }
 
@@ -33,12 +129,15 @@ pub fn watch(cx: &mut App) {
             welcome: None,
             following: None,
             decided: false,
+            wizard: false,
+            stalled: false,
+            timer: None,
             _live: live,
         };
         gate.check(cx);
         gate
     });
-    cx.set_global(Watcher { _gate: gate });
+    cx.set_global(Watcher { gate });
 }
 
 pub fn complete(cx: &mut App) -> Result<(), crate::live::PreferencesError> {
@@ -47,6 +146,48 @@ pub fn complete(cx: &mut App) -> Result<(), crate::live::PreferencesError> {
 }
 
 impl Gate {
+    fn settle(&mut self, cx: &mut Context<Self>) {
+        self.decided = true;
+        self.following = None;
+        self.timer = None;
+        if std::mem::take(&mut self.stalled) {
+            cx.refresh_windows();
+        }
+    }
+
+    fn open_if_home(&mut self, cx: &mut Context<Self>) {
+        if self.wizard && crate::shell::at_home(cx) {
+            self.wizard = false;
+            crate::shell::navigate("/welcome", cx);
+        }
+    }
+
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        if let Some(data) = Live::get(cx).and_then(Live::data) {
+            data.retry(None);
+        }
+        self.following = None;
+        self.timer = None;
+        self.stalled = false;
+        cx.refresh_windows();
+        self.check(cx);
+    }
+
+    fn start_timer(&mut self, cx: &mut Context<Self>) {
+        if self.timer.is_some() {
+            return;
+        }
+        self.timer = Some(cx.spawn(async move |gate, cx| {
+            cx.background_executor().timer(DECISION_TIMEOUT).await;
+            let _ = gate.update(cx, |gate: &mut Self, cx| {
+                if !gate.decided {
+                    gate.stalled = true;
+                    cx.refresh_windows();
+                }
+            });
+        }));
+    }
+
     fn check(&mut self, cx: &mut Context<Self>) {
         if self.decided {
             return;
@@ -55,10 +196,10 @@ impl Gate {
             return;
         };
         if !live.preferences().values()[COMPLETED].is_null() {
-            self.decided = true;
-            self.following = None;
+            self.settle(cx);
             return;
         }
+        self.start_timer(cx);
         let (Some(config), Some(shell)) = (live.server_config(), live.shell()) else {
             return;
         };
@@ -136,10 +277,12 @@ impl Gate {
         if decision == FirstRunDecision::Pending {
             return;
         }
-        self.decided = true;
-        self.following = None;
+        self.settle(cx);
         if decision == FirstRunDecision::Wizard {
-            cx.defer(|cx| crate::shell::navigate("/welcome", cx));
+            self.wizard = true;
+            // Deferred: the shell may be in the middle of being built.
+            let gate = cx.entity();
+            cx.defer(move |cx| gate.update(cx, Gate::open_if_home));
         } else if persist {
             // Deferred: saving notifies the observers, this one among them.
             cx.defer(|cx| {

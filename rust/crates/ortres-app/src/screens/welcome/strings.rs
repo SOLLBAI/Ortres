@@ -55,6 +55,10 @@ pub const IMPORT_PROJECT_AND_START: &str = "Import {count} project and start";
 pub const IMPORT_PROJECTS_AND_START: &str = "Import {count} projects and start";
 
 pub const STILL_CONNECTING: &str = "Still connecting";
+pub const COULD_NOT_CONFIRM: &str = "Ortres could not confirm this workspace.";
+pub const RELOAD: &str = "Reload";
+pub const FINISHING_SETUP: &str = "Finishing setup";
+pub const ONE_MOMENT: &str = "One moment.";
 pub const READY: &str = "Ready";
 pub const DISABLED: &str = "Disabled";
 pub const NOT_FOUND: &str = "Not found";

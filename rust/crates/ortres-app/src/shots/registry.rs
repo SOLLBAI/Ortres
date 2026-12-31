@@ -266,6 +266,10 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::usage,
     },
     ScreenShot {
+        id: "usage.tokens",
+        build: crate::screens::usage_tokens,
+    },
+    ScreenShot {
         id: "welcome",
         build: crate::screens::welcome,
     },

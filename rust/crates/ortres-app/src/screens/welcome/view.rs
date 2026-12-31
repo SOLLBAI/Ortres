@@ -438,6 +438,7 @@ impl WelcomeView {
             Vec::new()
         };
         self.importing = true;
+        super::gate::hold(window.window_handle(), cx);
         self.imported = 0;
         self.failed = 0;
         self.landing = None;
@@ -521,6 +522,7 @@ impl WelcomeView {
 
     fn finish(&mut self, window: AnyWindowHandle, cx: &mut Context<Self>) {
         self.importing = false;
+        super::gate::release(cx);
         cx.notify();
         if super::gate::complete(cx).is_err() {
             let note =

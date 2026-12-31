@@ -77,6 +77,8 @@ pub trait EnvironmentTransport: Send + Sync {
     fn thread_commands(&self) -> Option<ThreadCommands> {
         None
     }
+    /// Tries the connection again now.
+    fn retry(&self) {}
     fn call(&self, method: String, payload: Value) -> RpcFuture<Value>;
     fn subscribe(&self, method: String, payload: Value) -> RpcFuture<RpcStream>;
 }
@@ -211,6 +213,10 @@ struct ConnectedEnvironment {
 }
 
 impl EnvironmentTransport for ConnectedEnvironment {
+    fn retry(&self) {
+        self.connection.retry_now();
+    }
+
     fn status(&self) -> ConnectionStatus {
         self.connection.status()
     }
@@ -453,6 +459,13 @@ impl Data {
     ) -> Result<Option<OpenThread>, DataError> {
         let environment = self.environment(environment_id)?;
         Ok(environment.open_thread(thread_id))
+    }
+
+    /// Tries the environment's connection again now.
+    pub fn retry(&self, environment_id: Option<&str>) {
+        if let Ok(environment) = self.environment(environment_id) {
+            environment.transport.retry();
+        }
     }
 
     pub fn status(&self, environment_id: Option<&str>) -> Result<DataStatus, DataError> {
