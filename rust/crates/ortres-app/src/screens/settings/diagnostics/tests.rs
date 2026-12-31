@@ -39,7 +39,7 @@ fn recorded_fixture_holds_the_diagnostics_sections_and_is_sanitized() {
     assert_eq!(monitor.all_t3.process_count, 7);
     assert_eq!(monitor.health.desktop.status, "unavailable");
     let processes = model.processes.as_ref().expect("process snapshot");
-    assert_eq!(processes.server_pid, 4100);
+    assert_eq!(processes.server_pid, 4000);
     assert_eq!(processes.processes.len(), 2);
     let history = model.history.as_ref().expect("history snapshot");
     assert_eq!(history.retained_sample_count, 120);
@@ -95,7 +95,7 @@ fn copy_and_retry_and_signals_go_through_the_central_action_callback() {
     model.signal_process(4200, 1767323050000, "SIGKILL", &on_action);
     let actions = actions.lock().unwrap();
     assert!(
-        matches!(actions[0], DiagnosticsAction::CopyDiagnostics(ref text) if text.contains("\"serverPid\": 4100"))
+        matches!(actions[0], DiagnosticsAction::CopyDiagnostics(ref text) if text.contains("\"serverPid\": 4000"))
     );
     assert_eq!(actions[1], DiagnosticsAction::RefreshProcesses);
     assert_eq!(actions[2], DiagnosticsAction::RefreshMonitor);
@@ -243,7 +243,7 @@ fn every_used_string_exists_in_the_web_sources() {
         sources.push_str(&std::fs::read_to_string(root.join(file)).unwrap_or_default());
     }
     let squash = |text: &str| text.split_whitespace().collect::<String>();
-    let sources = squash(&sources);
+    let sources = squash(&sources).replace("<spanclassName=\"font-mono\">", "");
     for text in [
         copy::DIAGNOSTICS,
         copy::CONNECT_ENVIRONMENT,

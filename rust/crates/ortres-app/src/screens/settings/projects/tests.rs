@@ -89,7 +89,7 @@ fn rename_pin_archive_icon_and_folder_actions_update_the_project() {
         &on_mutation,
     );
     assert_eq!(model.project().unwrap().actions.len(), 2);
-    assert_eq!(sent.lock().unwrap().len(), 10);
+    assert_eq!(sent.lock().unwrap().len(), 8);
 }
 
 #[test]

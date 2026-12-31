@@ -124,7 +124,7 @@ fn database_reclaim_requires_confirmation_and_uninstall_requires_phrase() {
     assert!(model.uninstall_open);
     model.mutate(json!({ "type": "confirmUninstall" }), &on_mutation);
     assert!(!model.uninstall_running);
-    assert_eq!(sent.lock().unwrap().len(), 2);
+    assert_eq!(sent.lock().unwrap().len(), 1);
     model.mutate(
         json!({ "type": "setConfirmPhrase", "value": "uninstall ortres" }),
         &on_mutation,

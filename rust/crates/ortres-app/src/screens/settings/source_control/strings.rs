@@ -1,4 +1,4 @@
-//! Copy for Settings â†’ Source control, copied verbatim from the web app:
+//! Copy for Settings → Source control, copied verbatim from the web app:
 //! `SourceControlSettings.tsx`, `SourceControlAccountSettings.tsx`,
 //! `SourceControlTokenSettings.tsx`, `SourceControlWritingSettings.tsx`,
 //! `PullRequestRoutingSettings.tsx`, `RedactedSensitiveText.tsx` and

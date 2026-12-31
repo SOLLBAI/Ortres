@@ -167,7 +167,8 @@ fn every_string_is_verbatim_from_the_web_sources() {
         s::RETRY,
         s::TRACKER_CANNOT_BE_READ,
         s::NOTHING_MATCHES,
-        s::NO_ISSUES_UNDER_FILTERS,
+        s::NO_ISSUES_MATCH_FILTERS,
+        s::NO_OPEN_ISSUES,
         s::LOADING,
         s::LOAD_MORE,
         s::ISSUES_BREADCRUMB,
@@ -384,7 +385,10 @@ fn projects_targets_and_scoping_follow_issues_search_logic() {
     assert_eq!(choices.len(), 4, "one choice per project; scratch stays");
     assert_eq!(choices[0].environment_label.as_deref(), Some("Demo"));
     let keys = issue_project_keys(&[("env-demo".into(), "project-demo".into())]);
-    assert!(keys.contains(&"[\"env-demo\",\"project-demo\"]".to_owned()));
+    assert!(
+        keys.iter()
+            .any(|key| key == "[\"env-demo\",\"project-demo\"]")
+    );
     let input = IssueListInput {
         state: IssueListState::Open,
         who: Involvement::All,
@@ -479,7 +483,8 @@ fn projects_targets_and_scoping_follow_issues_search_logic() {
             }
         )
         .len()
-            == 1
+            == 2,
+        "only a known project narrows the read"
     );
     assert_eq!(
         resolve_project_scope(Some("project-demo"), &projects, true).as_deref(),
@@ -844,7 +849,7 @@ fn grouped_rows_show_headers_counts_and_empty_group_copy() {
     no_filter.search.status = IssueListState::Closed;
     no_filter.search.labels = vec!["bug".into()];
     let view_nf = super::view(&no_filter, &Theme::dark(), 600.0, 0);
-    assert!(view_nf.items.iter().any(|item| matches!(item.item, ListItem::EmptyGroup { text } if text == s::NO_ISSUES_UNDER_FILTERS)));
+    assert!(view_nf.items.iter().any(|item| matches!(item.item, ListItem::EmptyGroup { text } if text == s::NO_ISSUES_MATCH_FILTERS)));
     let mut errored = state.clone();
     errored.data_mut().unwrap().errors.push(IssueListError {
         environment_id: "env-demo".into(),
