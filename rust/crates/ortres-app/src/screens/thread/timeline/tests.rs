@@ -168,8 +168,7 @@ fn says_why_there_are_no_messages() {
 }
 
 fn open(state: ThreadState, cx: &mut TestAppContext) -> (Entity<TimelineView>, AnyWindowHandle) {
-    let mut view = None;
-    let window = cx.update(|cx| {
+    let (view, opening) = cx.update(|cx| {
         gpui_kit::init(cx);
         crate::theme::apply_to_gpui_kit(&Theme::dark(), cx);
         let bounds = Bounds::new(point(px(0.), px(0.)), size(px(900.), px(700.)));
@@ -177,15 +176,20 @@ fn open(state: ThreadState, cx: &mut TestAppContext) -> (Entity<TimelineView>, A
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             ..WindowOptions::default()
         };
-        cx.open_window(options, |window, cx| {
-            let timeline = cx.new(|cx| TimelineView::recorded(state, NOW, cx));
-            view = Some(timeline.clone());
+        let view = cx.new(|cx| TimelineView::recorded(state, NOW, cx));
+        let timeline = view.clone();
+        let opening = cx.open_window(options, |window, cx| {
             cx.new(|cx| component::Root::new(timeline, window, cx))
-        })
-        .expect("window opens")
+        });
+        (view, opening)
     });
     cx.run_until_parked();
-    (view.expect("view"), window.into())
+    let mut opening = std::pin::pin!(opening);
+    let mut waker = std::task::Context::from_waker(std::task::Waker::noop());
+    let std::task::Poll::Ready(window) = opening.as_mut().poll(&mut waker) else {
+        panic!("the window has not opened");
+    };
+    (view, window.expect("window opens").into())
 }
 
 fn draw(window: AnyWindowHandle, cx: &mut TestAppContext) {

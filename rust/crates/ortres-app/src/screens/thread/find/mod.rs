@@ -14,9 +14,8 @@ use serde_json::{Value, json};
 use super::page::{ThreadContext, ThreadEvent};
 use crate::live::{self, Live};
 use crate::theme::{Appearance, Theme};
-use crate::ui::{
-    Button, ButtonSize, ButtonVariant, IconButton, InputField, InputSize, input_state,
-};
+use crate::ui::input::input_state;
+use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, InputField, InputSize};
 
 pub const SCREEN_ID: &str = "C13";
 pub const IMPLEMENTED: bool = true;
