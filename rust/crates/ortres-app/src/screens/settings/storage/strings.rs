@@ -56,11 +56,6 @@ pub const OLD_LOGS_DESCRIPTION: &str =
     "Delete inactive rotated log files after this many days. Current logs are kept.";
 pub const DAYS: &str = "days";
 pub const OFF: &str = "Off";
-pub const CREATION: &str = "Creation";
-pub const WORKTREE_LOCATION: &str = "Worktree location";
-pub const WORKTREE_LOCATION_DESCRIPTION: &str = "Folder where new worktrees are created, on any drive, such as D:\\worktrees or ~/worktrees. Existing worktrees stay where they are. Leave empty to use the T3 home folder.";
-pub const DEFAULT: &str = "Default";
-pub const RESET_WORKTREE_LOCATION: &str = "Reset worktree location to default";
 pub const ON_DELETE: &str = "Delete worktrees with deleted threads";
 pub const ON_DELETE_DESCRIPTION: &str = "Remove unused worktrees when active or archived threads are deleted. Worktrees with local changes are kept.";
 pub const ON_MERGE: &str = "Delete merged worktrees";

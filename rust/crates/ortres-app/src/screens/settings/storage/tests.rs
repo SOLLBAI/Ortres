@@ -74,7 +74,6 @@ fn defaults_are_those_of_the_contract() {
     assert!(model.enable_provider_update_checks);
     assert!(!model.continue_threads_after_server_update);
     assert!(model.keep_awake_while_agents_work);
-    assert_eq!(model.worktrees_directory, "");
     assert_eq!(model.rules.keep_when, "uncommitted-changes");
     assert_eq!(model.browser_artifacts_after_days, None);
     assert_eq!(model.logs_after_days, None);
@@ -90,7 +89,6 @@ fn settings_send_the_patch_that_the_web_sends() {
     let (sent, on_mutation) = sink();
     let patches = [
         json!({ "enableAgentHistoryImport": true }),
-        json!({ "worktreesDirectory": "/srv/worktrees" }),
         json!({ "storageCleanup": { "worktreeOnMerge": true } }),
         json!({ "storageCleanup": { "worktreeKeepWhen": "tracked-changes" } }),
         json!({ "backgroundActivity": { "schemaVersion": 1, "profile": "performance", "overrides": {} } }),
@@ -99,7 +97,6 @@ fn settings_send_the_patch_that_the_web_sends() {
         model.update(patch.clone(), &on_mutation);
     }
     assert!(model.enable_agent_history_import);
-    assert_eq!(model.worktrees_directory, "/srv/worktrees");
     assert!(model.rules.on_merge);
     assert_eq!(model.background_profile, "performance");
     assert_eq!(
@@ -113,7 +110,7 @@ fn settings_send_the_patch_that_the_web_sends() {
             &json!({ "type": "updateSettings", "patch": patch })
         );
     }
-    assert_eq!(sent.len(), 5);
+    assert_eq!(sent.len(), 4);
 }
 
 #[test]
@@ -281,11 +278,6 @@ fn source_copy_exists_in_the_web_storage_files() {
         copy::OLD_LOGS_DESCRIPTION,
         copy::DAYS,
         copy::OFF,
-        copy::CREATION,
-        copy::WORKTREE_LOCATION,
-        copy::WORKTREE_LOCATION_DESCRIPTION,
-        copy::DEFAULT,
-        copy::RESET_WORKTREE_LOCATION,
         copy::ON_DELETE,
         copy::ON_DELETE_DESCRIPTION,
         copy::ON_MERGE,

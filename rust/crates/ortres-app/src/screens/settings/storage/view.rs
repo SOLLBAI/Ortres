@@ -26,7 +26,6 @@ use crate::ui::{
     Spinner, Switch,
 };
 
-const LOCATION: &str = "worktreesDirectory";
 /// The age a rule starts from when it is switched on, as in the web app.
 const FIRST_AGE: &str = "8";
 
@@ -42,6 +41,8 @@ pub struct StorageScreen {
     /// Present in the running app, which reads the server; the pictures have none.
     server: Option<Server>,
     notice: Option<Notice>,
+    /// Only the rules that delete worktrees, for the Worktrees page.
+    is_rules_only: bool,
 }
 
 struct Server {
@@ -65,7 +66,13 @@ impl StorageScreen {
             last_run_open: false,
             server: None,
             notice: None,
+            is_rules_only: false,
         }
+    }
+
+    pub fn rules_only(mut self) -> Self {
+        self.is_rules_only = true;
+        self
     }
 
     /// The page of the server this app is connected to.
@@ -246,11 +253,12 @@ impl StorageScreen {
         }
         let input = cx.new(|cx| {
             let state = InputState::new(window, cx).default_value(value);
-            match key {
-                LOCATION => state.placeholder(copy::DEFAULT),
-                "worktreeSettledAfterDays" => state.min(0.).max(3650.).step(1.),
-                _ => state.min(1.).max(3650.).step(1.),
-            }
+            let least = if key == "worktreeSettledAfterDays" {
+                0.
+            } else {
+                1.
+            };
+            state.min(least).max(3650.).step(1.)
         });
         let subscription = cx.subscribe_in(&input, window, move |this, input, event, _, cx| {
             if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
@@ -263,18 +271,11 @@ impl StorageScreen {
     }
 
     fn commit(&mut self, key: &'static str, text: &str, cx: &mut Context<Self>) {
-        if key == LOCATION {
-            let folder = text.trim();
-            if folder != self.model.worktrees_directory {
-                self.update(json!({ "worktreesDirectory": folder }), cx);
-            }
-        } else {
-            self.model.commit_retention(key, text, &self.on_mutation);
-            if self.enabling == Some(key) {
-                self.enabling = None;
-            }
-            self.flush(cx);
+        self.model.commit_retention(key, text, &self.on_mutation);
+        if self.enabling == Some(key) {
+            self.enabling = None;
         }
+        self.flush(cx);
         cx.notify();
     }
 
@@ -311,7 +312,6 @@ impl StorageScreen {
         row.reset_action(
             SettingResetButton::new(format!("storage-reset-{id}"), label).on_click(cx.listener(
                 move |this, _: &ClickEvent, _: &mut Window, cx| {
-                    this.inputs.remove(LOCATION);
                     this.update(patch.clone(), cx);
                 },
             )),
@@ -571,28 +571,6 @@ impl StorageScreen {
             ))
     }
 
-    fn creation(&mut self, window: &mut Window, cx: &mut Context<Self>) -> SettingsSection {
-        let folder = self.model.worktrees_directory.clone();
-        let input = self.input(LOCATION, folder.clone(), window, cx);
-        let location = SettingsRow::new("storage-worktree-location", copy::WORKTREE_LOCATION)
-            .description(copy::WORKTREE_LOCATION_DESCRIPTION)
-            .control(
-                div().w(px(256.)).child(
-                    InputField::new("storage-worktree-location-input", input)
-                        .disabled(!self.model.can_mutate())
-                        .aria_label(copy::WORKTREE_LOCATION),
-                ),
-            );
-        SettingsSection::new("storage-creation", copy::CREATION).child(self.resettable(
-            location,
-            "worktree-location",
-            copy::RESET_WORKTREE_LOCATION,
-            folder.is_empty(),
-            json!({ "worktreesDirectory": "" }),
-            cx,
-        ))
-    }
-
     fn rules(&mut self, window: &mut Window, cx: &mut Context<Self>) -> SettingsGroup {
         let rules = self.model.rules.clone();
         let mut group = SettingsGroup::new("storage-rules")
@@ -790,8 +768,23 @@ impl StorageScreen {
             })
     }
 
-    fn cleanup(&mut self, window: &mut Window, cx: &mut Context<Self>) -> SettingsSection {
+    /// The rules alone, as the Worktrees page of the web app has them.
+    fn rules_section(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let rules = self.rules(window, cx);
+        let section = SettingsSection::new("storage-worktrees", copy::CLEANUP)
+            .variant(SettingsSectionVariant::Plain)
+            .child(rules);
+        let mut page = div().flex().flex_col().gap_4().child(section);
+        if let Some(notice) = &self.notice {
+            page = page.child(notice.alert(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.notice = None;
+                cx.notify();
+            })));
+        }
+        page
+    }
+
+    fn cleanup(&mut self, window: &mut Window, cx: &mut Context<Self>) -> SettingsSection {
         let running = self.model.cleanup_state == CleanupState::Running;
         let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -816,7 +809,6 @@ impl StorageScreen {
         );
         let mut section = SettingsSection::new("storage-cleanup", copy::CLEANUP)
             .variant(SettingsSectionVariant::Plain)
-            .child(rules)
             .child(delete_now);
         if let Some(report) = &self.model.report {
             let header = self.fold(
@@ -933,7 +925,6 @@ impl StorageScreen {
                 ),
         );
         page.child(self.artifacts(window, cx))
-            .child(self.creation(window, cx))
             .child(self.cleanup(window, cx))
             .child(diagnostics)
     }
@@ -948,6 +939,9 @@ impl Render for StorageScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.server.is_some() {
             self.theme = Theme::installed(cx).clone();
+        }
+        if self.is_rules_only {
+            return self.rules_section(window, cx).into_any_element();
         }
         let blocked = ServerState::read(cx)
             .notice()
@@ -976,5 +970,6 @@ impl Render for StorageScreen {
                     .child(page),
             )
             .children(dialog)
+            .into_any_element()
     }
 }

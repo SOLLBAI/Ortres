@@ -263,10 +263,92 @@ fn shorthand_url(input: &str) -> Option<String> {
     Some(format!("https://github.com/{input}{end}"))
 }
 
-/// `normalizePastedCloneUrl`, without turning a web page's address into its repository's.
+/// `normalizePastedCloneUrl`
 pub fn pasted_clone_url(input: &str) -> String {
     let trimmed = input.trim();
-    shorthand_url(trimmed).unwrap_or_else(|| trimmed.to_owned())
+    shorthand_url(trimmed)
+        .or_else(|| page_repository_url(trimmed))
+        .unwrap_or_else(|| trimmed.to_owned())
+}
+
+/// The repository of a web page's address, such as a file or branch page (`repositoryUrlFromPage`
+/// of the built-in source control definitions). `None` when the address is not such a page.
+fn page_repository_url(input: &str) -> Option<String> {
+    let (scheme, rest) = input.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("https") && !scheme.eq_ignore_ascii_case("http") {
+        return None;
+    }
+    let rest = rest.split(['?', '#']).next()?;
+    let (authority, path) = rest.split_once('/')?;
+    let host = authority.rsplit('@').next()?.split(':').next()?;
+    let host = host.to_ascii_lowercase();
+    let labelled = |name: &str| host.split('.').any(|label| label == name);
+    let parts: Vec<&str> = path.split('/').collect();
+    let filled = |at: usize| parts.get(at).is_some_and(|part| !part.is_empty());
+    // `owner/name/<tree|blob|src>/something`
+    let two_below = |markers: &[&str]| {
+        let found = parts.get(2).is_some_and(|part| markers.contains(part));
+        (filled(0) && filled(1) && found && filled(3)).then_some(2)
+    };
+    let gitlab = || {
+        let at = parts.iter().position(|part| *part == "-")?;
+        (at >= 2 && parts.len() > at + 1 && (0..at).all(filled)).then_some(at)
+    };
+    let forgejo = || {
+        let at = parts
+            .windows(2)
+            .position(|pair| pair[0] == "src" && matches!(pair[1], "branch" | "tag" | "commit"))?;
+        (at >= 2 && filled(at + 2) && (0..at).all(filled)).then_some(at)
+    };
+    let clone_path = path.trim_end_matches('/').ends_with(".git");
+    let length = if host == "github.com" || host.ends_with(".ghe.com") || labelled("github") {
+        two_below(&["tree", "blob"])
+    } else if host == "bitbucket.org" || host.ends_with(".bitbucket.org") || labelled("bitbucket") {
+        two_below(&["src"])
+    } else if host == "git.cafe" || host == "staging.git.cafe" {
+        two_below(&["tree", "blob"])
+    } else if host == "source.tanstack.com" {
+        two_below(&["tree", "blob"]).filter(|_| parts[0].starts_with('@'))
+    } else if labelled("gitlab") {
+        gitlab()
+    } else if host == "codeberg.org" || labelled("forgejo") || labelled("gitea") {
+        forgejo().filter(|_| !clone_path)
+    } else if clone_path || forgejo().is_some() {
+        // On an unknown host a `src/branch` page may as well be a nested GitLab group.
+        None
+    } else {
+        gitlab()
+    }?;
+    Some(format!(
+        "{scheme}://{authority}/{}",
+        parts[..length].join("/")
+    ))
+}
+
+/// `getFilesystemBrowseTabCompletion`: the only match of what is typed, or as far as all the
+/// matches agree. The flag says the name is a whole folder.
+pub fn tab_completion(names: &[&str], typed: &str) -> Option<(String, bool)> {
+    let query = typed.to_lowercase();
+    let matching: Vec<&str> = names
+        .iter()
+        .copied()
+        .filter(|name| name.to_lowercase().starts_with(&query))
+        .collect();
+    let (first, others) = matching.split_first()?;
+    if others.is_empty() {
+        return Some(((*first).to_owned(), true));
+    }
+    let mut prefix: Vec<char> = first.chars().collect();
+    for name in others {
+        let shared = prefix
+            .iter()
+            .zip(name.chars())
+            .take_while(|(left, right)| left.to_lowercase().eq(right.to_lowercase()))
+            .count();
+        prefix.truncate(shared);
+    }
+    let name: String = prefix.into_iter().collect();
+    (name.to_lowercase().len() > query.len()).then_some((name, false))
 }
 
 /// An `owner/` with no repository, which GitHub would answer with a plain failure.

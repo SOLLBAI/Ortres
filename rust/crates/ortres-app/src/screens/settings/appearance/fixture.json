@@ -1,21 +1,5 @@
 {
-  "settings": {
-    "appearanceMode": "system",
-    "themeId": "default",
-    "darkStyle": "gray",
-    "appearanceContrast": 100,
-    "diffColorScheme": "red-green",
-    "glassOpacity": 80,
-    "chatWidth": "comfortable",
-    "fontFamilySans": "",
-    "fontFamilyComposer": "",
-    "fontFamilyCode": "",
-    "fontFamilyTerminal": "",
-    "fontSizeInterface": 16,
-    "fontSizePrompt": 14,
-    "fontSizeCode": 13,
-    "fontSizeTerminal": 12
-  },
-  "palette": {},
-  "canWrite": true
+  "appearanceContrast": 120,
+  "fontSizeCode": 14,
+  "fontSizeInterface": 16
 }

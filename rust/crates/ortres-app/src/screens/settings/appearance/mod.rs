@@ -1,322 +1,359 @@
-//! Settings → Appearance (F8 pattern, #4170). State lives in recorded fixture data; every change
-//! is one settings patch through the mutation callback (`server.updateSettings` in F4) and the
-//! preview theme is resolved with F2's `Theme`, never colours of its own.
+//! Settings → Appearance (S6, #4170): the Interface and Typography rows of
+//! `AppearanceSettingsPanel.tsx` and `TypographySettings.tsx`, under the themes of the same page.
+//! They are preferences of this device. The web's rows that nothing here follows are left out.
 
 pub mod strings;
-mod view;
+#[cfg(test)]
+mod tests;
 
-pub use view::AppearanceScreen;
-
-use std::sync::Arc;
-
+use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::*;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
-use crate::theme::{
-    Appearance, Contrast, DarkStyle, DiffColorScheme, FontPreferences, MAX_CONTRAST, MIN_CONTRAST,
-    Theme, Typography,
+use super::connected::{Form, Notice, TextField, reset_button, row_input};
+use super::fields::{self, Page, Place, Setting, Stored};
+use crate::live::Live;
+use crate::shell::Shell;
+use crate::theme::{MAX_CONTRAST, MIN_CONTRAST, Theme};
+use crate::ui::{Choice, SettingsRow, SettingsSection, Switch};
+
+use strings as copy;
+
+const CONTRAST: &str = "appearanceContrast";
+
+/// A font: the preferences of its family and size, and its words. The app follows only the
+/// size of the prompt, so that one has no family.
+struct Font {
+    family: Option<&'static str>,
+    size: &'static str,
+    default_size: u16,
+    sizes: (u16, u16),
+    title: &'static str,
+    description: &'static str,
+    reset: &'static str,
+    size_label: &'static str,
+    placeholder: &'static str,
+}
+
+const INTERFACE_FONT: Font = Font {
+    family: Some("fontFamilySans"),
+    size: "fontSizeInterface",
+    default_size: 16,
+    sizes: (12, 20),
+    title: copy::INTERFACE_FONT,
+    description: copy::INTERFACE_FONT_DESCRIPTION,
+    reset: copy::RESET_INTERFACE_FONT,
+    size_label: copy::INTERFACE_FONT_SIZE,
+    placeholder: copy::SYSTEM_DEFAULT,
 };
 
-pub use strings as copy;
+const PROMPT_FONT: Font = Font {
+    family: None,
+    size: "fontSizePrompt",
+    default_size: 14,
+    sizes: (12, 20),
+    title: copy::PROMPT_FONT,
+    description: copy::PROMPT_FONT_DESCRIPTION,
+    reset: copy::RESET_PROMPT_FONT,
+    size_label: copy::PROMPT_FONT_SIZE,
+    placeholder: copy::SYSTEM_DEFAULT,
+};
 
-pub const MIN_GLASS_OPACITY: u16 = 40;
-pub const MAX_GLASS_OPACITY: u16 = 100;
-pub const MAX_PANEL_ANIMATION_DURATION_MS: u16 = 400;
-pub const INTERFACE_SIZES: (u16, u16) = (12, 20);
-pub const PROMPT_SIZES: (u16, u16) = (12, 20);
-pub const CODE_SIZES: (u16, u16) = (10, 18);
-pub const TERMINAL_SIZES: (u16, u16) = (8, 20);
+const CODE_FONT: Font = Font {
+    family: Some("fontFamilyCode"),
+    size: "fontSizeCode",
+    default_size: 13,
+    sizes: (10, 18),
+    title: copy::CODE_FONT,
+    description: copy::CODE_FONT_DESCRIPTION,
+    reset: copy::RESET_CODE_FONT,
+    size_label: copy::CODE_FONT_SIZE,
+    placeholder: copy::SYSTEM_MONOSPACE,
+};
 
-type OnMutation = Arc<dyn Fn(&[(&str, Value)]) + Send + Sync>;
+/// The code font as the one monospace font, while fonts are not set separately.
+const MONOSPACE_FONT: Font = Font {
+    title: copy::MONOSPACE_FONT,
+    description: copy::MONOSPACE_FONT_DESCRIPTION,
+    reset: copy::RESET_MONOSPACE_FONT,
+    ..CODE_FONT
+};
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct AppearanceSettings {
-    pub appearance_mode: String,
-    pub theme_id: String,
-    pub dark_style: String,
-    pub appearance_contrast: u16,
-    pub diff_color_scheme: String,
-    pub glass_opacity: u16,
-    pub chat_width: String,
-    pub html_preview_width: String,
-    pub effort_display: String,
-    pub math_rendering_enabled: bool,
-    pub panel_animation_duration_ms: u16,
-    pub environment_identification_mode: String,
-    pub persist_composer_context_strip: bool,
-    pub font_monospace: bool,
-    pub font_smoothing: bool,
-    pub word_wrap: bool,
-    pub font_family_interface: String,
-    pub font_family_prompt: String,
-    pub font_family_code: String,
-    pub font_family_terminal: String,
-    pub font_size_interface: f32,
-    pub font_size_prompt: f32,
-    pub font_size_code: f32,
-    pub font_size_terminal: f32,
+pub struct AppearanceScreen {
+    recorded: Option<Stored>,
+    form: Form,
+    notice: Option<Notice>,
+    contrast: Option<(Entity<SliderState>, Subscription)>,
+    has_separate_fonts: bool,
+    is_advanced_open: bool,
+    _live: Subscription,
 }
 
-impl Default for AppearanceSettings {
-    fn default() -> Self {
+impl Page for AppearanceScreen {
+    fn form(&mut self) -> &mut Form {
+        &mut self.form
+    }
+    fn tell(&mut self, notice: Notice) {
+        self.notice = Some(notice);
+    }
+}
+
+fn setting(
+    key: &'static str,
+    title: &'static str,
+    description: &'static str,
+    default: Value,
+    reset: &'static str,
+) -> Setting {
+    Setting {
+        key,
+        title,
+        description: description.into(),
+        place: Place::Device,
+        default,
+        reset: Some(reset),
+    }
+}
+
+fn size_of(stored: &Stored, font: &Font) -> u64 {
+    let size = stored.device[font.size].as_u64();
+    size.unwrap_or(u64::from(font.default_size))
+}
+
+fn family_of(stored: &Stored, key: &str) -> String {
+    stored.device[key].as_str().unwrap_or_default().to_owned()
+}
+
+impl AppearanceScreen {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
-            appearance_mode: "system".to_owned(),
-            theme_id: "default".to_owned(),
-            dark_style: "gray".to_owned(),
-            appearance_contrast: 100,
-            diff_color_scheme: "red-green".to_owned(),
-            glass_opacity: 80,
-            chat_width: "comfortable".to_owned(),
-            html_preview_width: "chat".to_owned(),
-            effort_display: "label".to_owned(),
-            math_rendering_enabled: false,
-            panel_animation_duration_ms: 0,
-            environment_identification_mode: "artwork".to_owned(),
-            persist_composer_context_strip: false,
-            font_monospace: false,
-            font_smoothing: true,
-            word_wrap: true,
-            font_family_interface: String::new(),
-            font_family_prompt: String::new(),
-            font_family_code: String::new(),
-            font_family_terminal: String::new(),
-            font_size_interface: 16.0,
-            font_size_prompt: 14.0,
-            font_size_code: 13.0,
-            font_size_terminal: 12.0,
+            recorded: None,
+            form: Form::default(),
+            notice: None,
+            contrast: None,
+            has_separate_fonts: false,
+            is_advanced_open: false,
+            _live: cx.observe_global::<Live>(|_, cx| cx.notify()),
         }
     }
-}
 
-impl AppearanceSettings {
-    fn from_json(value: &Value) -> Self {
-        let mut settings = Self::default();
-        for (key, value) in value.as_object().into_iter().flatten() {
-            // A value the setting cannot hold keeps its default.
-            let _ = apply(&mut settings, key, value);
-        }
-        settings
-    }
-
-    /// The stored value of one setting key.
-    pub fn value(&self, key: &str) -> Option<Value> {
-        Some(match key {
-            "appearanceMode" => json!(self.appearance_mode),
-            "themeId" => json!(self.theme_id),
-            "darkStyle" => json!(self.dark_style),
-            "appearanceContrast" => json!(self.appearance_contrast),
-            "diffColorScheme" => json!(self.diff_color_scheme),
-            "glassOpacity" => json!(self.glass_opacity),
-            "chatWidth" => json!(self.chat_width),
-            "htmlPreviewWidth" => json!(self.html_preview_width),
-            "effortDisplay" => json!(self.effort_display),
-            "mathRenderingEnabled" => json!(self.math_rendering_enabled),
-            "panelAnimationDurationMs" => json!(self.panel_animation_duration_ms),
-            "environmentIdentificationMode" => json!(self.environment_identification_mode),
-            "persistComposerContextStrip" => json!(self.persist_composer_context_strip),
-            "fontMonospace" => json!(self.font_monospace),
-            "fontSmoothing" => json!(self.font_smoothing),
-            "wordWrap" => json!(self.word_wrap),
-            "fontFamilySans" => json!(self.font_family_interface),
-            "fontFamilyComposer" => json!(self.font_family_prompt),
-            "fontFamilyCode" => json!(self.font_family_code),
-            "fontFamilyTerminal" => json!(self.font_family_terminal),
-            "fontSizeInterface" => json!(self.font_size_interface),
-            "fontSizePrompt" => json!(self.font_size_prompt),
-            "fontSizeCode" => json!(self.font_size_code),
-            "fontSizeTerminal" => json!(self.font_size_terminal),
-            _ => return None,
-        })
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct AppearanceModel {
-    pub settings: AppearanceSettings,
-    pub defaults: AppearanceSettings,
-    pub system_dark: bool,
-    pub palette: Map<String, Value>,
-    pub can_write: bool,
-}
-
-impl AppearanceModel {
-    pub fn from_fixture(value: &Value) -> Self {
+    pub fn recorded(cx: &mut Context<Self>) -> Self {
         Self {
-            settings: AppearanceSettings::from_json(
-                &value.get("settings").cloned().unwrap_or_else(|| json!({})),
-            ),
-            defaults: AppearanceSettings::default(),
-            system_dark: value
-                .get("systemDark")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            palette: value
-                .get("palette")
-                .and_then(Value::as_object)
-                .cloned()
-                .unwrap_or_default(),
-            can_write: value
-                .get("canWrite")
-                .and_then(Value::as_bool)
-                .unwrap_or(true),
+            recorded: Some(Stored {
+                device: serde_json::from_str(include_str!("fixture.json")).unwrap_or_default(),
+                config: None,
+                can_write: true,
+            }),
+            ..Self::new(cx)
         }
     }
 
-    pub fn recorded() -> Self {
-        Self::from_fixture(&serde_json::from_str(include_str!("fixture.json")).unwrap_or(json!({})))
-    }
-
-    /// The resolved appearance and contrast preview, built through F2 tokens.
-    pub fn resolved_theme(&self) -> Theme {
-        let appearance = match self.settings.appearance_mode.as_str() {
-            "light" => Appearance::Light,
-            "dark" => Appearance::Dark,
-            _ if self.system_dark => Appearance::Dark,
-            _ => Appearance::Light,
+    fn contrast_row(
+        &mut self,
+        stored: &Stored,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> SettingsRow {
+        let setting = setting(
+            CONTRAST,
+            copy::CONTRAST,
+            copy::CONTRAST_DESCRIPTION,
+            json!(100),
+            copy::RESET_CONTRAST,
+        );
+        let value = stored.value(&setting).as_u64().unwrap_or(100);
+        let position = value as f32;
+        let state = match &self.contrast {
+            Some((state, _)) => state.clone(),
+            None => {
+                let state = cx.new(|_| {
+                    SliderState::new()
+                        .min(f32::from(MIN_CONTRAST))
+                        .max(f32::from(MAX_CONTRAST))
+                        .step(5.)
+                        .default_value(position)
+                });
+                let changed = cx.subscribe(&state, move |this, _, event: &SliderEvent, cx| {
+                    let SliderEvent::Change(next) = event else {
+                        return;
+                    };
+                    let next = next.start().round() as u64;
+                    let stored = this.stored(cx);
+                    if stored.device[CONTRAST].as_u64().unwrap_or(100) != next {
+                        fields::save(this, Place::Device, CONTRAST, json!(next), cx);
+                    }
+                });
+                self.contrast = Some((state.clone(), changed));
+                state
+            }
         };
-        let dark_style = if self.settings.dark_style == "oled" {
-            DarkStyle::Oled
-        } else {
-            DarkStyle::Gray
-        };
-        let diff = if self.settings.diff_color_scheme == "blue-orange" {
-            DiffColorScheme::BlueOrange
-        } else {
-            DiffColorScheme::Default
-        };
-        let preferences = FontPreferences {
-            interface_font_size: self.settings.font_size_interface,
-            prompt_font_size: self.settings.font_size_prompt,
-            code_font_size: self.settings.font_size_code,
-            terminal_font_size: self.settings.font_size_terminal,
-            interface_font_family: Some(self.settings.font_family_interface.clone()),
-            code_font_family: Some(self.settings.font_family_code.clone()),
-        };
-        Theme::resolve(
-            appearance,
-            dark_style,
-            Contrast::clamped(self.settings.appearance_contrast),
-            diff,
-            &preferences,
+        if state.read(cx).value().start() != position {
+            state.update(cx, |state, cx| state.set_value(position, window, cx));
+        }
+        let shown = div()
+            .min_w_12()
+            .px_2()
+            .py_1()
+            .flex()
+            .justify_center()
+            .rounded(theme.sizes.radius_md)
+            .bg(theme.colors.muted)
+            .text_xs()
+            .child(format!("{value}%"));
+        let slider = Slider::new(&state).accessibility_label(copy::CONTRAST);
+        fields::row(&setting, stored, cx).control(
+            div()
+                .w(rems(13.))
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(shown)
+                .child(div().flex_1().min_w_0().child(slider)),
         )
     }
 
-    pub fn typography(&self) -> Typography {
-        self.resolved_theme().typography
-    }
-
-    pub fn mutate(&mut self, changes: &[(&str, Value)], on_mutation: &OnMutation) {
-        if !self.can_write {
-            return;
+    fn font_row(
+        &mut self,
+        font: &'static Font,
+        stored: &Stored,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> SettingsRow {
+        let size = size_of(stored, font);
+        let screen = cx.weak_entity();
+        let sizes = Choice::new(font.size, size.to_string())
+            .options(
+                (font.sizes.0..=font.sizes.1)
+                    .map(|size| (size.to_string(), format!("{size} px")))
+                    .collect::<Vec<_>>(),
+            )
+            .aria_label(font.size_label)
+            .on_pick(move |value, _, cx| {
+                if let Ok(size) = value.parse::<u16>() {
+                    let _ = screen.update(cx, |this, cx| {
+                        fields::save(this, Place::Device, font.size, json!(size), cx);
+                    });
+                }
+            });
+        let mut control = div().flex().items_center().gap_2();
+        let mut is_changed = size != u64::from(font.default_size);
+        if let Some(key) = font.family {
+            let family = family_of(stored, key);
+            is_changed |= !family.is_empty();
+            let field = TextField::new(family, font.placeholder);
+            let state = self
+                .form
+                .text(key, field, window, cx, move |this, typed, _, cx| {
+                    fields::save(this, Place::Device, key, json!(typed.trim()), cx);
+                });
+            let label = copy::FONT_FAMILY.replace("{title}", font.title);
+            control = control.child(row_input(key, state, label, false));
         }
-        for (key, value) in changes {
-            let _ = apply(&mut self.settings, key, value);
+        let row = SettingsRow::new(font.size, font.title)
+            .description(SharedString::from(font.description));
+        let row = row.control(control.child(sizes));
+        if !is_changed {
+            return row;
         }
-        on_mutation(changes);
+        row.reset_action(reset_button(
+            format!("reset-{}", font.size),
+            font.reset,
+            cx.listener(move |this, _: &ClickEvent, _, cx| this.reset_font(font, cx)),
+        ))
     }
 
-    pub fn reset_value(&self, key: &str) -> Option<Value> {
-        self.defaults.value(key)
-    }
-
-    pub fn is_default(&self, key: &str) -> bool {
-        self.settings.value(key) == self.reset_value(key)
-    }
-}
-
-fn apply(settings: &mut AppearanceSettings, key: &str, value: &Value) -> Result<(), ()> {
-    let text = || value.as_str().map(str::to_owned).ok_or(());
-    let flag = || value.as_bool().ok_or(());
-    let int = |min: u16, max: u16| {
-        value
-            .as_u64()
-            .and_then(|number| u16::try_from(number).ok())
-            .filter(|number| (min..=max).contains(number))
-            .ok_or(())
-    };
-    match key {
-        "appearanceMode" => settings.appearance_mode = text()?,
-        "themeId" => settings.theme_id = text()?,
-        "darkStyle" => settings.dark_style = text()?,
-        "appearanceContrast" => settings.appearance_contrast = int(MIN_CONTRAST, MAX_CONTRAST)?,
-        "diffColorScheme" => settings.diff_color_scheme = text()?,
-        "glassOpacity" => settings.glass_opacity = int(MIN_GLASS_OPACITY, MAX_GLASS_OPACITY)?,
-        "chatWidth" => settings.chat_width = text()?,
-        "htmlPreviewWidth" => settings.html_preview_width = text()?,
-        "effortDisplay" => settings.effort_display = text()?,
-        "mathRenderingEnabled" => settings.math_rendering_enabled = flag()?,
-        "panelAnimationDurationMs" => {
-            settings.panel_animation_duration_ms = int(0, MAX_PANEL_ANIMATION_DURATION_MS)?
+    fn reset_font(&mut self, font: &Font, cx: &mut Context<Self>) {
+        if let Some(key) = font.family {
+            self.form.forget(key);
+            fields::save(self, Place::Device, key, json!(""), cx);
         }
-        "environmentIdentificationMode" => settings.environment_identification_mode = text()?,
-        "persistComposerContextStrip" => settings.persist_composer_context_strip = flag()?,
-        "fontMonospace" => settings.font_monospace = flag()?,
-        "fontSmoothing" => settings.font_smoothing = flag()?,
-        "wordWrap" => settings.word_wrap = flag()?,
-        "fontFamilySans" => settings.font_family_interface = text()?,
-        "fontFamilyComposer" => settings.font_family_prompt = text()?,
-        "fontFamilyCode" => settings.font_family_code = text()?,
-        "fontFamilyTerminal" => settings.font_family_terminal = text()?,
-        "fontSizeInterface" => settings.font_size_interface = clamp_size(value, INTERFACE_SIZES)?,
-        "fontSizePrompt" => settings.font_size_prompt = clamp_size(value, PROMPT_SIZES)?,
-        "fontSizeCode" => settings.font_size_code = clamp_size(value, CODE_SIZES)?,
-        "fontSizeTerminal" => settings.font_size_terminal = clamp_size(value, TERMINAL_SIZES)?,
-        _ => return Err(()),
+        let size = json!(font.default_size);
+        fields::save(self, Place::Device, font.size, size, cx);
     }
-    Ok(())
-}
 
-fn clamp_size(value: &Value, (min, max): (u16, u16)) -> Result<f32, ()> {
-    let size = value.as_f64().ok_or(())? as f32;
-    if !size.is_finite() {
-        return Err(());
+    fn stored(&self, cx: &App) -> Stored {
+        self.recorded.clone().unwrap_or_else(|| Stored::read(cx))
     }
-    Ok(size.clamp(f32::from(min), f32::from(max)))
-}
 
-/// What the Appearance tiles store. Dark and OLED are one mode with two dark styles.
-pub const APPEARANCE_TILES: [(&str, &str, Option<&str>); 4] = [
-    (copy::SYSTEM, "system", None),
-    (copy::LIGHT, "light", None),
-    (copy::DARK, "dark", Some("gray")),
-    (copy::OLED, "dark", Some("oled")),
-];
-
-pub fn open_screen(
-    cx: &mut App,
-    theme: Theme,
-    model: AppearanceModel,
-    on_mutation: OnMutation,
-) -> Task<Result<(AnyWindowHandle, Entity<AppearanceScreen>)>> {
-    gpui_kit::open_window(WindowOptions::default(), cx, move |_, cx| {
-        let theme = theme.clone();
-        let model = model.clone();
-        let on_mutation = Arc::clone(&on_mutation);
-        cx.new(move |_| AppearanceScreen::new(theme, model, on_mutation))
-    })
-}
-
-pub fn patch_value(changes: &[(&str, Value)]) -> Value {
-    let mut map = Map::new();
-    for (key, value) in changes {
-        map.insert((*key).to_owned(), value.clone());
+    fn typography(
+        &mut self,
+        stored: &Stored,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> SettingsSection {
+        let monospace = setting(
+            "fontMonospace",
+            copy::USE_MONOSPACE_FONT,
+            copy::USE_MONOSPACE_FONT_DESCRIPTION,
+            json!(false),
+            copy::RESET_USE_MONOSPACE_FONT,
+        );
+        let wrap = setting(
+            "wordWrap",
+            copy::WORD_WRAP,
+            copy::WORD_WRAP_DESCRIPTION,
+            json!(true),
+            copy::RESET_WORD_WRAP,
+        );
+        let fonts: &[&'static Font] = if self.has_separate_fonts {
+            &[&INTERFACE_FONT, &PROMPT_FONT, &CODE_FONT]
+        } else {
+            &[&INTERFACE_FONT, &MONOSPACE_FONT]
+        };
+        let mut section = SettingsSection::new("appearance-typography", copy::TYPOGRAPHY)
+            .child(fields::switch(&monospace, stored, cx));
+        for &font in fonts {
+            section = section.child(self.font_row(font, stored, window, cx));
+        }
+        let separate = Switch::new("appearance-separate-fonts")
+            .checked(self.has_separate_fonts)
+            .aria_label(copy::SEPARATE_FONTS)
+            .on_change(cx.listener(|this, next: &bool, _, cx| {
+                this.has_separate_fonts = *next;
+                cx.notify();
+            }));
+        let separate = SettingsRow::new("appearance-separate-fonts-row", copy::SEPARATE_FONTS)
+            .description(copy::SEPARATE_FONTS_DESCRIPTION)
+            .control(separate);
+        let rows = if self.is_advanced_open {
+            vec![separate.into_any_element()]
+        } else {
+            Vec::new()
+        };
+        section
+            .child(fields::switch(&wrap, stored, cx))
+            .child(fields::advanced(
+                "appearance-advanced-typography",
+                rows,
+                self.is_advanced_open,
+                cx,
+                |this| this.is_advanced_open = !this.is_advanced_open,
+            ))
     }
-    Value::Object(map)
 }
 
-/// The screen is written against recorded data. It opens the web app until it reads the server.
+impl Render for AppearanceScreen {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let stored = self.stored(cx);
+        let theme = Theme::installed(cx).clone();
+        let contrast = self.contrast_row(&stored, &theme, window, cx);
+        let mut page = div().flex().flex_col().gap_8().pt_8();
+        if let Some(notice) = &self.notice {
+            page = page.child(notice.alert(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.notice = None;
+                cx.notify();
+            })));
+        }
+        page.child(SettingsSection::new("appearance-interface", copy::INTERFACE).child(contrast))
+            .child(self.typography(&stored, window, cx))
+    }
+}
+
 pub const SCREEN_ID: &str = "S6";
-pub const IMPLEMENTED: bool = false;
+pub const IMPLEMENTED: bool = true;
 
-pub fn render(
-    shell: &mut crate::shell::Shell,
-    window: &mut gpui_kit::Window,
-    cx: &mut gpui_kit::Context<crate::shell::Shell>,
-) -> gpui_kit::AnyElement {
-    crate::shell::render_placeholder(shell, window, cx)
+/// The page is the themes with these rows under them.
+pub fn render(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyElement {
+    super::themes::render(shell, window, cx)
 }
-
-#[cfg(test)]
-#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
-#[path = "tests.rs"]
-mod tests;

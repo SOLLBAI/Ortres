@@ -246,13 +246,6 @@ recorded!(
     Arc::new(|_| {})
 );
 recorded!(
-    settings_appearance,
-    settings::appearance,
-    AppearanceScreen,
-    AppearanceModel,
-    Arc::new(|_| {})
-);
-recorded!(
     settings_browser,
     settings::browser,
     BrowserScreen,
@@ -323,13 +316,27 @@ recorded!(
     Arc::new(|_| {}),
     Arc::new(|_, _| {})
 );
-recorded!(
-    usage,
-    usage,
-    UsageScreen,
-    UsageModel,
-    Arc::new(|_| screens::usage::ActionOutcome::Success)
-);
+fn usage_picture(metric: screens::usage::UsageMetric, theme: &Theme, cx: &mut App) -> AnyView {
+    ortres_app::theme::apply_to_gpui_kit(theme, cx);
+    let theme = theme.clone();
+    let run: screens::usage::OnUsageCommand = Arc::new(|_| screens::usage::ActionOutcome::Success);
+    let mut model = screens::usage::UsageModel::recorded();
+    model.select_metric(metric, &run);
+    cx.new(|_| screens::usage::UsageScreen::new(theme, model, run))
+        .into()
+}
+
+pub fn usage(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    usage_picture(screens::usage::UsageMetric::Cost, theme, cx)
+}
+
+pub fn usage_limits_tab(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    usage_picture(screens::usage::UsageMetric::Limits, theme, cx)
+}
+
+pub fn usage_tokens(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    usage_picture(screens::usage::UsageMetric::Tokens, theme, cx)
+}
 fn welcome_picture(
     picture: screens::welcome::Picture,
     theme: &Theme,
@@ -497,6 +504,13 @@ pub fn settings_connections_link(_: &Theme, window: &mut Window, cx: &mut App) -
 
 pub fn settings_themes(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
     cx.new(screens::settings::themes::ThemesScreen::recorded)
+        .into()
+}
+
+pub fn settings_appearance(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    use screens::settings::appearance::AppearanceScreen;
+    let rows = cx.new(AppearanceScreen::recorded);
+    cx.new(|cx| screens::settings::themes::ThemesScreen::recorded(cx).with_rows(rows))
         .into()
 }
 

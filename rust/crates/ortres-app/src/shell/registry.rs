@@ -1309,10 +1309,6 @@ pub fn screen_for_route(route: &Route) -> Option<&'static ScreenSpec> {
                 "T8"
             });
         }
-        // The themes stand alone until the page around them is connected.
-        "/settings/appearance" if !crate::screens::settings::appearance::IMPLEMENTED => {
-            return screen_by_id("S7");
-        }
         _ => {}
     }
     if route.is_chat_pathname() {

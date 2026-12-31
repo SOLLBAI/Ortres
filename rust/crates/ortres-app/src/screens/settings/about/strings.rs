@@ -83,3 +83,6 @@ pub const TYPE_TO_CONFIRM: &str = "Type {phrase} to confirm:";
 pub const CANCEL: &str = "Cancel";
 pub const UNINSTALL_COMPLETELY: &str = "Uninstall completely";
 pub const UNINSTALLING: &str = "Uninstalling…";
+/// As `apps/web/src/legalLinks.ts` has it.
+pub const PRIVACY_POLICY_URL: &str =
+    "https://github.com/SOLLBAI/Ortres/blob/main/docs/user/network-calls.md";

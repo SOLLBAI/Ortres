@@ -322,6 +322,14 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::usage,
     },
     ScreenShot {
+        id: "usage.tokens",
+        build: crate::screens::usage_tokens,
+    },
+    ScreenShot {
+        id: "usage.limits",
+        build: crate::screens::usage_limits_tab,
+    },
+    ScreenShot {
         id: "usage-limits",
         build: crate::screens::usage_limits,
     },

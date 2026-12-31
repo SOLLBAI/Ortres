@@ -1,5 +1,5 @@
-//! The notices of running clones (`ProjectCloneToastCoordinator.tsx`). They are followed from
-//! the first time the dialog opens.
+//! The notices of running clones (`ProjectCloneToastCoordinator.tsx`). They are followed once
+//! the server is connected.
 
 use std::collections::HashMap;
 
@@ -92,7 +92,7 @@ impl Watcher {
             "subscribeProjectClones",
             json!({}),
             |this, clones, cx| this.show(&clones, cx),
-            // The next opening of the dialog starts it again.
+            // The next connection or opening of the dialog starts it again.
             |this, _, _| this.follow = None,
         ));
     }

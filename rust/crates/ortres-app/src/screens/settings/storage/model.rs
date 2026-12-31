@@ -192,7 +192,6 @@ pub struct StorageModel {
     pub background_profile: String,
     /// The preset that a `custom` profile starts from.
     pub background_base_profile: String,
-    pub worktrees_directory: String,
     pub rules: WorktreeRules,
     pub browser_artifacts_after_days: Option<u64>,
     pub logs_after_days: Option<u64>,
@@ -218,7 +217,6 @@ impl Default for StorageModel {
             keep_awake_while_agents_work: true,
             background_profile: "balanced".to_owned(),
             background_base_profile: "balanced".to_owned(),
-            worktrees_directory: String::new(),
             rules: WorktreeRules::default(),
             browser_artifacts_after_days: None,
             logs_after_days: None,
@@ -335,7 +333,6 @@ impl StorageModel {
             "keepAwakeWhileAgentsWork",
             &mut self.keep_awake_while_agents_work,
         );
-        text(patch, "worktreesDirectory", &mut self.worktrees_directory);
         if let Some(activity) = patch.get("backgroundActivity") {
             text(activity, "profile", &mut self.background_profile);
             text(activity, "baseProfile", &mut self.background_base_profile);

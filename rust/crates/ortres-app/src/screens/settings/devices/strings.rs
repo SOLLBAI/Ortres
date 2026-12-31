@@ -4,6 +4,7 @@ pub const DEVICES: &str = "Devices";
 pub const DEVICE_SOURCES: &str = "Device sources";
 pub const LOCAL_SIMULATORS: &str = "Local simulators";
 pub const REMOVE: &str = "Remove";
+pub const NOT_SAVED: &str = "Could not save the setting";
 pub const LOADING: &str = "Loading";
 pub const FAILED: &str = "Failed";
 pub const NOT_AVAILABLE: &str = "Not available";
