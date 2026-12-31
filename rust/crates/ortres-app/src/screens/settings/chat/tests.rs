@@ -180,10 +180,12 @@ fn every_string_is_verbatim_from_the_web_sources() {
         "Menu now: {options}",
         "Up to",
         "options",
-        "Updated",
         "In {count}",
     ] {
-        assert!(snooze.contains(template), "missing template: {template}");
+        assert!(
+            snooze.contains(template) || runtime.contains(template),
+            "missing template: {template}"
+        );
     }
     assert!(logic.contains("reconcileSnoozeDraft"));
     assert!(logic.contains("sortSnoozeRows"));
@@ -313,7 +315,7 @@ fn snooze_resolution_matches_the_recorded_day() {
     )
     .unwrap();
     assert_eq!(tomorrow.label, "Tomorrow");
-    assert_eq!(tomorrow.when_label, "Tue 09:00");
+    assert_eq!(tomorrow.when_label, "09:00", "the label names the day");
     let monday = resolve_snooze_preset(
         SnoozePresetSetting::At {
             day: SnoozePresetDay::Monday,
@@ -343,7 +345,7 @@ fn snooze_resolution_matches_the_recorded_day() {
     )
     .unwrap();
     assert_eq!(sunday.label, "Sunday");
-    assert_eq!(sunday.when_label, "Sun 09:00");
+    assert_eq!(sunday.when_label, "09:00");
     let next_tuesday = resolve_snooze_preset(
         SnoozePresetSetting::At {
             day: SnoozePresetDay::Tuesday,

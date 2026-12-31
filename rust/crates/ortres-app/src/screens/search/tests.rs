@@ -362,10 +362,9 @@ fn content_grouping_paths_and_window_follow_the_web_dialog() {
     searched.can_read_files = true;
     searched.has_query = true;
     assert_eq!(searched.empty_message(), copy::NO_RESULTS_FOUND);
-    assert_eq!(
-        ContentSearchState::default().empty_message(),
-        copy::TYPE_TO_SEARCH
-    );
+    searched.has_query = false;
+    assert_eq!(searched.empty_message(), copy::TYPE_TO_SEARCH);
+    searched.has_query = true;
     searched.is_pending = true;
     assert_eq!(searched.empty_message(), copy::TYPE_TO_SEARCH);
 

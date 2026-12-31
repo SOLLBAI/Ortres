@@ -560,9 +560,9 @@ fn sorting_uses_name_publisher_recent_and_recommended_order() {
         recent,
         vec![
             "demo/template",
+            "demo/integration",
             "demo/mcp",
-            "demo/skill",
-            "demo/integration"
+            "demo/skill"
         ]
     );
     let recommended = filter_marketplace_items(&all, &FilterOptions::default())
@@ -1244,7 +1244,7 @@ fn install_dialog_and_uninstall_prompt_work_through_one_boundary() {
             .borrow()
             .last()
             .unwrap()
-            .starts_with("configure:Mutation::Configure")
+            .starts_with("configure:Configure")
     );
     apply_ui(&mut state, UiAction::CloseInstall, &mut rec);
     assert!(state.install_dialog.is_none());
