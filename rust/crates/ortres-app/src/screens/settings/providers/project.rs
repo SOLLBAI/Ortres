@@ -1,9 +1,10 @@
 //! One project's own choice of which providers are on (`ProjectOverrideControl`): the sentence
 //! that picks the project and what a row says about an override.
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::{Icon, IconName, Sizable as _};
+use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_shared::server_settings::resolve_project_provider_instance_enabled;
@@ -20,10 +21,8 @@ const ALL_PROJECTS: &str = "all";
 
 /// The machine's projects as `(id, title)`.
 pub fn projects(cx: &App) -> Vec<(String, String)> {
-    let Some(snapshot) = Live::get(cx)
-        .and_then(Live::shell)
-        .and_then(|shell| shell.snapshot.as_ref())
-    else {
+    let shell = Live::get(cx).and_then(Live::shell);
+    let Some(snapshot) = shell.as_ref().and_then(|shell| shell.snapshot.as_ref()) else {
         return Vec::new();
     };
     snapshot
