@@ -111,14 +111,40 @@ try {
   );
   const tokenFile = NodePath.join(profile, "token");
   NodeFS.writeFileSync(tokenFile, backend.token);
-  app = NodeChildProcess.spawn(
+  const open = (page) =>
+    NodeChildProcess.spawn(
     NodePath.resolve(values.app),
-    ["--server", backend.origin, "--token-file", tokenFile, "--page", `/local/${ids.threadId}`],
-    {
-      env: { ...process.env, APPDATA: profile, LOCALAPPDATA: profile, USERPROFILE: profile },
-      stdio: "inherit",
-    },
-  );
+      ["--server", backend.origin, "--token-file", tokenFile, "--page", page],
+      {
+        env: { ...process.env, APPDATA: profile, LOCALAPPDATA: profile, USERPROFILE: profile },
+        stdio: "inherit",
+      },
+    );
+  const mapOf = (id) =>
+    JSON.parse(
+      NodeChildProcess.execFileSync(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          NodePath.join(import.meta.dirname, "map.ps1"),
+          "-Id",
+          String(id),
+        ],
+        { encoding: "utf8" },
+      ),
+    );
+  // The window as it first opens, before the chat.
+  app = open("/new");
+  await sleep(SETTLED_MS);
+  if (app.exitCode !== null) throw new Error(`The app ended with code ${app.exitCode}`);
+  const newThread = mapOf(app.pid);
+  const ended = new Promise((resolve) => app.once("exit", resolve));
+  killTree(app);
+  await ended;
+  app = open(`/local/${ids.threadId}`);
   await sleep(SETTLED_MS);
   // Nothing is touched for a minute, so what is asked now is asked again and again.
   const idleFrom = Date.now();
@@ -143,6 +169,7 @@ try {
       { encoding: "utf8" },
     ),
   );
+  const chat = mapOf(app.pid);
   const server = measure(backend);
   const mebibytes = (bytes) => Math.round((bytes / 1024 / 1024) * 10) / 10;
   const report = {
@@ -151,13 +178,22 @@ try {
     app: mebibytes(shown.privateBytes),
     server: server.total,
     together: Math.round((mebibytes(shown.privateBytes) + server.total) * 10) / 10,
+    newThread,
+    chat,
     requestsInAnIdleMinute: idle,
   };
   NodeFS.writeFileSync(NodePath.join(out, "memory.json"), `${JSON.stringify(report, null, 2)}\n`);
   const line = `App ${report.app} MiB + server ${report.server} MiB = ${report.together} MiB (window ${report.window}, ${TURNS} turns)`;
   const requests = Object.entries(idle).map(([method, count]) => `| ${method} | ${count} |`);
+  const row = (name, map) =>
+    `| ${name} | ${map.privateMiB} | ${map.stacksMiB} | ${map.threads} | ${map.largestMiB.join(", ")} |`;
   const text = [
     line,
+    "",
+    "| Window | Private MiB | Stacks MiB | Threads | Largest allocations, MiB |",
+    "| --- | --- | --- | --- | --- |",
+    row("New thread", newThread),
+    row("Chat", chat),
     "",
     requests.length === 0 ? "No request in an idle minute." : "| Method, idle minute | Requests |",
     ...(requests.length === 0 ? [] : ["| --- | --- |", ...requests]),
