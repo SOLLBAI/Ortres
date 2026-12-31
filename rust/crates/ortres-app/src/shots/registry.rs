@@ -170,6 +170,18 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::settings_source_control,
     },
     ScreenShot {
+        id: "settings-source-control-hosts",
+        build: crate::screens::settings_source_control_hosts,
+    },
+    ScreenShot {
+        id: "settings-source-control-trackers",
+        build: crate::screens::settings_source_control_trackers,
+    },
+    ScreenShot {
+        id: "settings-source-control-writing",
+        build: crate::screens::settings_source_control_writing,
+    },
+    ScreenShot {
         id: "settings-storage",
         build: crate::screens::settings_storage,
     },

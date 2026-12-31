@@ -59,6 +59,7 @@ pub struct SourceControlScreen {
     tracker_errors: HashMap<String, String>,
     adding_account: HashSet<String>,
     is_advanced_open: bool,
+    scroll: ScrollHandle,
     _live: Subscription,
     _window: Subscription,
 }
@@ -102,6 +103,7 @@ impl SourceControlScreen {
             tracker_errors: HashMap::new(),
             adding_account: HashSet::new(),
             is_advanced_open: false,
+            scroll: ScrollHandle::new(),
             _live: cx.observe_global::<Live>(|this, cx| {
                 this.sync(cx);
                 cx.notify();
@@ -137,6 +139,14 @@ impl SourceControlScreen {
             }),
             ..Self::new(window, cx)
         }
+    }
+
+    /// The recorded page scrolled down, for a picture of its lower parts.
+    pub fn recorded_at(top: f32, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::recorded(window, cx);
+        this.is_advanced_open = true;
+        this.scroll.set_offset(point(px(0.), px(-top)));
+        this
     }
 
     fn stored(&self, cx: &App) -> Stored {
@@ -630,6 +640,7 @@ impl Render for SourceControlScreen {
                 .id("settings-source-control")
                 .size_full()
                 .overflow_y_scroll()
+                .track_scroll(&self.scroll)
                 .child(page),
         )
     }

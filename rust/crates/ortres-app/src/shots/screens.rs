@@ -238,6 +238,24 @@ recorded!(
     Arc::new(|_| screens::welcome::ActionOutcome::Success)
 );
 
+pub fn settings_source_control_hosts(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::settings::source_control::SourceControlScreen;
+    cx.new(|cx| SourceControlScreen::recorded_at(560., window, cx))
+        .into()
+}
+
+pub fn settings_source_control_trackers(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::settings::source_control::SourceControlScreen;
+    cx.new(|cx| SourceControlScreen::recorded_at(1300., window, cx))
+        .into()
+}
+
+pub fn settings_source_control_writing(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::settings::source_control::SourceControlScreen;
+    cx.new(|cx| SourceControlScreen::recorded_at(2050., window, cx))
+        .into()
+}
+
 pub fn settings_labs(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
     cx.new(|cx| screens::settings::labs::LabsScreen::recorded(window, cx))
         .into()
