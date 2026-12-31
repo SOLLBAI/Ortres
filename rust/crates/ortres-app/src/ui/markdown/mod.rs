@@ -6,16 +6,18 @@
 pub mod chips;
 pub mod code_block;
 pub mod links;
+pub mod syntax;
+pub mod syntax;
 
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::base::Theme;
 use gpui_kit::base::markdown_ast::Node as MdastNode;
 use gpui_kit::base::text::{
     MarkdownExtensions, MarkdownNode, MarkdownParseContext, MarkdownPlugin, TextView,
     TextViewDefaults, TextViewStyle,
 };
+use gpui_kit::base::{Theme, ThemeAppearance};
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::*;
 
@@ -210,13 +212,24 @@ pub fn install_defaults(cx: &mut App) {
             background_color: Some(colors.foreground.opacity(0.1)),
             ..Default::default()
         });
-    TextViewDefaults::new()
+    // In place of the kit's own highlighter, whose colours are not the web's.
+    let dark = theme.appearance == ThemeAppearance::Dark;
+    let colours = syntax::Syntax::installed(cx, |cx| {
+        // The views keep their colours until the highlighter is a new one.
+        install_defaults(cx);
+        cx.refresh_windows();
+    });
+    TextViewDefaults::global(cx)
         .with_style(style)
+        .with_code_block_highlighter(move |block| {
+            let language = block.lang().unwrap_or_default();
+            colours.spans(&language, &block.code(), dark).to_vec()
+        })
         .with_inherit_text_color(true)
         .install(cx);
 }
 
-/// A chat Markdown view with plain fenced code blocks (Mermaid shows its source).
+/// A chat Markdown view. Mermaid shows its source.
 pub fn markdown_view(
     id: impl Into<ElementId>,
     source: impl Into<SharedString>,
