@@ -7,6 +7,7 @@
 use ortres_shared::composer_context_legacy::upgrade_legacy_context_message::format_composer_context_reference;
 use ortres_shared::composer_context_references::collect_composer_context_references;
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -196,6 +197,79 @@ pub enum BoxId {
     },
 }
 
+/// A new thread's message while it is not sent.
+pub struct NewDraft {
+    /// The environment its address names; empty for the app's own.
+    pub environment: String,
+    /// The id and name of its project.
+    pub project: Option<(String, String)>,
+    /// The first line of the text.
+    pub preview: String,
+    pub attachments: usize,
+}
+
+/// The threads of this window with something written and not sent, and the new threads' messages.
+pub fn unsent(window: &Window, cx: &App) -> (HashSet<String>, Vec<NewDraft>) {
+    let window = window.window_handle().window_id();
+    let (mut threads, mut new) = (HashSet::new(), Vec::new());
+    let held = cx.try_global::<Composers>().into_iter();
+    for ((owner, key), composer) in held.flat_map(|held| &held.0) {
+        let composer = composer.read(cx);
+        let Some(draft) = composer.drafts.get(&BoxId::Thread) else {
+            continue;
+        };
+        let text = draft.text(cx);
+        if *owner != window || (text.trim().is_empty() && draft.attachments.is_empty()) {
+            continue;
+        }
+        if !key.1.is_empty() {
+            threads.insert(key.1.clone());
+            continue;
+        }
+        let project = composer.project.as_ref().and_then(|project| {
+            let title = project.str("title").unwrap_or_default();
+            Some((project.str("id")?.to_owned(), title.to_owned()))
+        });
+        new.push(NewDraft {
+            environment: key.0.clone(),
+            project,
+            preview: text.trim().lines().next().unwrap_or_default().to_owned(),
+            attachments: draft.attachments.len(),
+        });
+    }
+    new.sort_by(|a, b| a.environment.cmp(&b.environment));
+    (threads, new)
+}
+
+/// Empties the new thread's message of one environment.
+pub fn discard_new(environment: &str, window: &mut Window, cx: &mut App) {
+    let key = (environment.to_owned(), String::new());
+    let id = (window.window_handle().window_id(), key);
+    let held = cx.try_global::<Composers>();
+    let Some(composer) = held.and_then(|held| held.0.get(&id).cloned()) else {
+        return;
+    };
+    composer.update(cx, |composer, cx| {
+        if let Some(draft) = composer.drafts.get_mut(&BoxId::Thread) {
+            draft.attachments.clear();
+            draft.contexts.clear();
+            let input = draft.input.clone();
+            input.update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        cx.notify();
+    });
+}
+
+/// Files dropped on a thread's row, until the composer of that thread takes them.
+#[derive(Default)]
+struct Dropped(Option<(String, Vec<PathBuf>)>);
+
+impl Global for Dropped {}
+
+pub fn drop_on_thread(thread: &str, paths: Vec<PathBuf>, cx: &mut App) {
+    cx.set_global(Dropped(Some((thread.to_owned(), paths))));
+}
+
 /// The composer of the thread that `context` shows, made when there is none yet.
 pub fn for_context(
     context: &Entity<ThreadContext>,
@@ -213,7 +287,10 @@ pub fn for_context(
         .unwrap_or_else(|| cx.new(|cx| Composer::new(key, window, cx)));
     held.insert(id, composer.clone());
     cx.set_global(Composers(held));
-    composer.update(cx, |composer, cx| composer.attach(context, window, cx));
+    composer.update(cx, |composer, cx| {
+        composer.attach(context, window, cx);
+        composer.take_dropped(window, cx);
+    });
     composer
 }
 
@@ -256,6 +333,7 @@ pub struct Composer {
     pub banners: Banners,
     pub recalled: Option<Recalled>,
     _stash: Subscription,
+    _dropped: Subscription,
 }
 
 /// The stash is one list for every thread.
@@ -295,9 +373,21 @@ impl Composer {
             banners: Banners::default(),
             recalled: None,
             _stash: stash_changes(window, cx),
+            _dropped: cx.observe_global_in::<Dropped>(window, Self::take_dropped),
         };
         this.draft(&BoxId::Thread, window, cx);
         this
+    }
+
+    fn take_dropped(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dropped = cx.try_global::<Dropped>().and_then(|held| held.0.as_ref());
+        let own = dropped.is_some_and(|(thread, _)| Some(thread.as_str()) == self.thread_id());
+        if !own || self.context.upgrade().is_none() {
+            return;
+        }
+        if let Some((_, paths)) = cx.default_global::<Dropped>().0.take() {
+            self.drop_files(&paths, window, cx);
+        }
     }
 
     /// A composer without a page, for the tests and the pictures.

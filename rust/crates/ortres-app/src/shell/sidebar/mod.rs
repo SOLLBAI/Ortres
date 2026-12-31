@@ -4,8 +4,11 @@
 //! here changed, and drawn by a `uniform_list`, so only the visible ones cost anything.
 
 mod actions;
+mod card;
 pub(crate) mod commands;
+mod drafts;
 mod groups;
+mod icon;
 mod list;
 pub(crate) mod menu;
 mod merge;
@@ -38,6 +41,7 @@ use crate::data::{LOCAL_ENVIRONMENT, ORCHESTRATION_READ};
 use crate::live::commands::{holds, now_ms};
 use crate::live::{Live, save_preferences};
 use crate::screens::add_project;
+use crate::screens::thread::composer;
 use crate::shell::{navigate, shortcuts};
 use crate::theme::Theme;
 use crate::ui::input::input_state;
@@ -136,6 +140,9 @@ pub struct SidebarView {
     /// Where a Shift+click starts from.
     anchor: Option<String>,
     older: older::Older,
+    pictures: icon::Pictures,
+    /// Threads with something written and not sent.
+    unsent: HashSet<String>,
     undo: Option<Undo>,
     picker: Option<(Entity<Picker>, Subscription)>,
     scroll: UniformListScrollHandle,
@@ -182,6 +189,8 @@ impl SidebarView {
             selected: Vec::new(),
             anchor: None,
             older: older::Older::default(),
+            pictures: icon::Pictures::default(),
+            unsent: HashSet::new(),
             undo: None,
             picker: None,
             scroll: UniformListScrollHandle::new(),
@@ -692,7 +701,13 @@ impl SidebarView {
 }
 
 impl Render for SidebarView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (unsent, drafts) = composer::state::unsent(window, cx);
+        self.unsent = unsent;
+        let drafts: Vec<AnyElement> = drafts
+            .into_iter()
+            .map(|draft| self.render_draft(draft, cx))
+            .collect();
         let body = match self.vacant(cx) {
             Some(vacant) => vacant,
             None => uniform_list(
@@ -715,6 +730,7 @@ impl Render for SidebarView {
             .text_color(self.theme.colors.sidebar_foreground)
             .text_sm()
             .child(self.render_header(cx))
+            .children(drafts)
             .child(
                 div()
                     .id("sidebar-list")
