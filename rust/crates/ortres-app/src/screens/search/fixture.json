@@ -1,0 +1,65 @@
+{
+  "open": true,
+  "mode": "content",
+  "target": {
+    "environmentId": "local",
+    "cwd": "demo-project",
+    "projectName": "demo-project",
+    "filesystemRead": true
+  },
+  "content": {
+    "query": "search",
+    "caseSensitive": false,
+    "wholeWord": false,
+    "useRegex": false,
+    "canReadFiles": true,
+    "isCheckingAccess": false,
+    "hasQuery": true,
+    "isPending": false,
+    "error": null,
+    "invalidRegex": false,
+    "truncated": false,
+    "matches": [
+      {
+        "path": "src/useSearch.ts",
+        "lineNumber": 12,
+        "lineContent": "export function useSearch(query: string) {",
+        "matchRanges": [{ "start": 16, "end": 25 }]
+      },
+      {
+        "path": "src/useSearch.ts",
+        "lineNumber": 40,
+        "lineContent": "  const search = useSearchState();",
+        "matchRanges": [
+          { "start": 8, "end": 14 },
+          { "start": 17, "end": 31 }
+        ]
+      },
+      {
+        "path": "src/search/SearchDialog.tsx",
+        "lineNumber": 8,
+        "lineContent": "  placeholder=\"Search files\"",
+        "matchRanges": [{ "start": 15, "end": 21 }]
+      },
+      {
+        "path": "docs/search-notes.md",
+        "lineNumber": 3,
+        "lineContent": "Search is instant when the index is warm.",
+        "matchRanges": [{ "start": 0, "end": 6 }]
+      }
+    ]
+  },
+  "files": {
+    "query": "testf",
+    "matchedQuery": "testf",
+    "isPending": false,
+    "error": null,
+    "entries": [
+      { "kind": "directory", "path": "src" },
+      { "kind": "file", "path": "src/TestFlags.tsx" },
+      { "kind": "file", "path": "src/SubtestFlow.tsx" },
+      { "kind": "file", "path": "src/useSubtestFlags.ts" },
+      { "kind": "file", "path": "src/useSubtestFlags/useTabActivity.ts" }
+    ]
+  }
+}

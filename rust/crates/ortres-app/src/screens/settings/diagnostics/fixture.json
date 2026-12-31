@@ -1,0 +1,180 @@
+{
+  "access": "ready",
+  "accessError": null,
+  "canMaintain": true,
+  "monitor": {
+    "readAt": "2026-01-02T03:04:05.000Z",
+    "sampleIntervalMs": 2000,
+    "error": null,
+    "windowMs": 900000,
+    "snapshot": {
+      "sampleIntervalMs": 2000,
+      "groups": {
+        "allT3": {
+          "currentCpuPercent": 4.2,
+          "cpuTimeMs": 125000,
+          "currentRssBytes": 268435456,
+          "peakRssBytes": 402653184,
+          "processCount": 7,
+          "processStarts": 12,
+          "processExits": 5,
+          "ioReadBytesPerSecond": 1048576,
+          "ioReadBytes": 8388608,
+          "ioWriteBytesPerSecond": 524288,
+          "ioWriteBytes": 4194304
+        },
+        "backend": {
+          "currentCpuPercent": 2.4,
+          "currentRssBytes": 134217728,
+          "ioReadBytesPerSecond": 524288,
+          "ioWriteBytesPerSecond": 262144
+        },
+        "electron": {
+          "currentCpuPercent": 1.1,
+          "currentRssBytes": 67108864,
+          "ioReadBytesPerSecond": 262144,
+          "ioWriteBytesPerSecond": 131072
+        },
+        "monitor": {
+          "currentCpuPercent": 0.7,
+          "currentRssBytes": 16777216,
+          "ioReadBytesPerSecond": 0,
+          "ioWriteBytesPerSecond": 0
+        }
+      },
+      "power": {
+        "onBattery": "false",
+        "lowPowerMode": "false",
+        "idle": "false",
+        "idleSeconds": null,
+        "locked": "false",
+        "suspended": false,
+        "thermalState": "nominal",
+        "speedLimitPercent": 100,
+        "memoryPressure": "normal",
+        "freeMemoryBytes": 8589934592,
+        "totalMemoryBytes": 17179869184,
+        "desktopAppMemoryBytes": 134217728
+      },
+      "health": {
+        "native": { "status": "healthy", "message": null },
+        "desktop": { "status": "unavailable", "message": null },
+        "collectionDurationMicros": 12500,
+        "retainedProcessCount": 7,
+        "scannedProcessCount": 10,
+        "inaccessibleProcessCount": 0,
+        "sidecarVersion": null,
+        "sidecarPid": null,
+        "restartCount": 0
+      }
+    },
+    "processes": [
+      {
+        "identity": { "pid": 4100, "startTimeMs": 1767323045000 },
+        "ppid": 4000,
+        "depth": 0,
+        "category": "server",
+        "name": "server",
+        "command": "example-server --port 0",
+        "cpuPercent": 2.4,
+        "cpuTimeMs": 90000,
+        "rssBytes": 134217728,
+        "ioReadBytes": 4194304,
+        "ioWriteBytes": 2097152,
+        "ioReadBytesPerSecond": 524288,
+        "ioWriteBytesPerSecond": 262144
+      },
+      {
+        "identity": { "pid": 4200, "startTimeMs": 1767323050000 },
+        "ppid": 4100,
+        "depth": 1,
+        "category": "provider-root",
+        "name": "example-agent",
+        "command": "example-agent --model demo",
+        "cpuPercent": 1.2,
+        "cpuTimeMs": 30000,
+        "rssBytes": 33554432,
+        "ioReadBytes": 1048576,
+        "ioWriteBytes": 524288,
+        "ioReadBytesPerSecond": 131072,
+        "ioWriteBytesPerSecond": 65536
+      }
+    ]
+  },
+  "processes": {
+    "readAt": "2026-01-02T03:04:05.000Z",
+    "serverPid": 4000,
+    "processCount": 3,
+    "totalCpuPercent": 12.5,
+    "totalRssBytes": 157286400,
+    "error": null,
+    "processes": [
+      {
+        "pid": 4100,
+        "ppid": 4000,
+        "depth": 0,
+        "startTimeMs": 1767323045000,
+        "command": "example-server --port 0",
+        "childPids": [4200],
+        "cpuPercent": 2.4,
+        "rssBytes": 134217728
+      },
+      {
+        "pid": 4200,
+        "ppid": 4100,
+        "depth": 1,
+        "startTimeMs": 1767323050000,
+        "command": "example-agent --model demo",
+        "childPids": [],
+        "cpuPercent": 1.2,
+        "rssBytes": 33554432
+      }
+    ]
+  },
+  "history": {
+    "readAt": "2026-01-02T03:04:05.000Z",
+    "windowMs": 900000,
+    "sampleIntervalMs": 1000,
+    "totalCpuSecondsApprox": 42.5,
+    "retainedSampleCount": 120,
+    "error": null,
+    "buckets": [
+      {
+        "startedAt": "2026-01-02T03:00:00.000Z",
+        "avgCpuPercent": 4.2,
+        "maxCpuPercent": 12.5,
+        "ioReadBytes": 1048576,
+        "ioWriteBytes": 524288
+      }
+    ],
+    "topProcesses": [
+      {
+        "processKey": "4100:1767323045000",
+        "pid": 4100,
+        "depth": 0,
+        "isServerRoot": true,
+        "command": "example-server --port 0",
+        "cpuSecondsApprox": 40.5,
+        "currentCpuPercent": 2.4,
+        "avgCpuPercent": 1.9,
+        "maxCpuPercent": 8.2,
+        "maxRssBytes": 201326592
+      }
+    ]
+  },
+  "warm": {
+    "atomCount": 12,
+    "warmCount": 3,
+    "groups": [
+      { "kind": "threads", "count": 2, "oldestIdleMs": 45000, "nextExpiryMs": 120000 }
+    ]
+  },
+  "background": {
+    "profile": "balanced",
+    "mixed": false,
+    "gitFetchSeconds": 300,
+    "providerHealthSeconds": 60,
+    "activeHostPowerSeconds": 30,
+    "idleHostPowerSeconds": 120
+  }
+}

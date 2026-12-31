@@ -1,0 +1,79 @@
+{
+  "recordedFrom": "IssuesPage.tsx + IssueListFilterPickers.tsx + AssignedToSelect.tsx + issuesSearch.logic.ts (P9, issue #4207)",
+  "recordedAt": "2026-12-30",
+  "viewer": "demo-viewer",
+  "search": {
+    "who": "all",
+    "status": "open",
+    "hideProjects": [],
+    "labels": [],
+    "order": "updated"
+  },
+  "environments": [
+    { "id": "env-demo", "label": "Demo" }
+  ],
+  "projects": [
+    { "id": "project-demo", "environmentId": "env-demo", "title": "Demo Project", "isScratch": false }
+  ],
+  "trackers": [
+    {
+      "tracker": "github",
+      "providerName": "GitHub",
+      "host": "github.example.test",
+      "configured": true,
+      "detail": null,
+      "projectCount": 1
+    }
+  ],
+  "entries": [
+    {
+      "environmentId": "env-demo",
+      "projectId": "project-demo",
+      "projectTitle": "Demo Project",
+      "tracker": "github",
+      "providerName": "GitHub",
+      "host": "github.example.test",
+      "scope": "demo/repo",
+      "key": "12",
+      "displayKey": "#12",
+      "title": "Demo issue: list filters",
+      "state": "open",
+      "url": "https://github.example.test/demo/repo/issues/12",
+      "author": { "login": "demo-owner", "name": "Demo Owner" },
+      "assignees": [{ "login": "demo-reviewer", "name": "Demo Reviewer" }],
+      "mentions": ["demo-viewer"],
+      "labels": [{ "name": "bug", "color": "d73a4a" }, { "name": "docs", "color": "0075ca" }],
+      "commentCount": 2,
+      "updatedAt": "2026-12-30T10:00:00Z",
+      "createdAt": "2026-12-29T09:00:00Z"
+    },
+    {
+      "environmentId": "env-demo",
+      "projectId": "project-demo",
+      "projectTitle": "Demo Project",
+      "tracker": "github",
+      "providerName": "GitHub",
+      "host": "github.example.test",
+      "scope": "demo/repo",
+      "key": "9",
+      "displayKey": "#9",
+      "title": "Demo issue: closed item",
+      "state": "closed",
+      "url": "https://github.example.test/demo/repo/issues/9",
+      "author": { "login": "demo-viewer", "name": "Demo Viewer" },
+      "assignees": [],
+      "mentions": [],
+      "labels": [{ "name": "docs", "color": "0075ca" }],
+      "commentCount": 0,
+      "updatedAt": "2026-12-28T10:00:00Z",
+      "createdAt": "2026-12-27T09:00:00Z"
+    }
+  ],
+  "candidates": {
+    "labels": [{ "name": "bug", "color": "d73a4a" }, { "name": "docs", "color": "0075ca" }],
+    "assignees": [{ "login": "demo-owner", "name": "Demo Owner" }, { "login": "demo-reviewer", "name": "Demo Reviewer" }]
+  },
+  "candidateScopes": [
+    { "environmentId": "env-demo", "tracker": "github", "host": "github.example.test", "scope": "demo/repo" }
+  ]
+}

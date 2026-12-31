@@ -1,0 +1,26 @@
+{
+  "environment": {
+    "label": "This machine",
+    "connected": true,
+    "canWrite": true
+  },
+  "loading": false,
+  "failed": false,
+  "cloudConfigured": false,
+  "signedIn": null,
+  "scopeKind": "environment",
+  "allMacs": false,
+  "mixedSkippedRuns": false,
+  "managedDenial": null,
+  "settings": {
+    "boringSidebarEnabled": false,
+    "boringSidebarMultilineRows": false,
+    "guestSharingEnabled": false,
+    "linkedEnvironmentsEnabled": false,
+    "workflowsEnabled": false,
+    "workflowSkippedRunsKept": 500,
+    "promptSuggestionsEnabled": false,
+    "simlockDeviceHostsEnabled": false,
+    "fastWorktreeCheckout": false
+  }
+}

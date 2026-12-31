@@ -1,0 +1,59 @@
+{
+  "environment": {
+    "label": "This machine",
+    "connected": true,
+    "lacksInference": false
+  },
+  "canWrite": true,
+  "canDiscover": true,
+  "canRefresh": true,
+  "projectScoped": false,
+  "loading": false,
+  "inferenceServers": {
+    "local-engine": {
+      "displayName": "Local Engine",
+      "baseUrl": "http://localhost:11434/v1",
+      "enabled": true,
+      "maxConcurrency": 2
+    }
+  },
+  "snapshots": [
+    {
+      "id": "local-engine",
+      "status": "ready",
+      "message": null,
+      "checkedAt": 1700000000000,
+      "models": [
+        { "id": "local-model", "contextWindow": 32768 }
+      ]
+    }
+  ],
+  "engines": [
+    {
+      "kind": "ollama",
+      "displayName": "Local Engine One",
+      "installed": true,
+      "running": true,
+      "gatewayLinked": true,
+      "version": "1.0.0",
+      "recentLogs": ["engine ready"],
+      "localModels": [{ "id": "local-model", "loaded": true }]
+    },
+    {
+      "kind": "llama-cpp",
+      "displayName": "Local Engine Two",
+      "installed": false,
+      "running": false,
+      "gatewayLinked": false,
+      "installHint": "install local engine two",
+      "localModels": []
+    }
+  ],
+  "hardware": {
+    "cpuCores": 8,
+    "totalMemoryBytes": 17179869184,
+    "freeMemoryBytes": 8589934592,
+    "cpuModel": "Example CPU",
+    "gpuName": null
+  }
+}

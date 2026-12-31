@@ -1,0 +1,70 @@
+{
+  "nowMs": 1737036000000,
+  "scope": {
+    "kind": "all",
+    "members": [],
+    "environmentIds": ["env-local", "env-remote"]
+  },
+  "environments": [
+    { "environmentId": "env-local", "label": "This device", "displayUrl": "" },
+    { "environmentId": "env-remote", "label": "This device", "displayUrl": "https://remote.example.invalid" }
+  ],
+  "projectGroups": [
+    {
+      "projectKey": "group-shop",
+      "displayName": "Shop",
+      "memberProjectRefs": [
+        { "environmentId": "env-local", "projectId": "project-shop" },
+        { "environmentId": "env-remote", "projectId": "project-shop-remote" }
+      ]
+    }
+  ],
+  "snapshots": [
+    {
+      "environmentId": "env-local",
+      "snapshot": {
+        "projects": [
+          { "id": "project-shop", "title": "Shop" },
+          { "id": "project-docs", "title": "Docs" }
+        ],
+        "threads": [
+          {
+            "id": "thread-1",
+            "projectId": "project-shop",
+            "title": "Tidy the cart total",
+            "archivedAt": "2025-01-16T08:00:00.000Z",
+            "createdAt": "2025-01-14T09:00:00.000Z"
+          },
+          {
+            "id": "thread-2",
+            "projectId": "project-docs",
+            "title": "Rewrite the setup steps",
+            "archivedAt": "2025-01-15T12:00:00.000Z",
+            "createdAt": "2025-01-13T10:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "environmentId": "env-remote",
+      "snapshot": {
+        "projects": [
+          { "id": "project-shop-remote", "title": "Shop (remote)" }
+        ],
+        "threads": [
+          {
+            "id": "thread-3",
+            "projectId": "project-shop-remote",
+            "title": "Fix the receipt layout",
+            "archivedAt": "2025-01-16T09:00:00.000Z",
+            "createdAt": "2025-01-15T11:00:00.000Z"
+          }
+        ]
+      }
+    }
+  ],
+  "isLoading": false,
+  "error": null,
+  "canWrite": true,
+  "disconnected": false
+}

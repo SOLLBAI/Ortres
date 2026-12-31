@@ -1,0 +1,32 @@
+{
+  "recordedFrom": "SnoozePresetsSettings.tsx + SettingsPanels.tsx + threadSettled.ts (S10, issue #4174)",
+  "recordedAt": "2026-12-30",
+  "now": { "year": 2024, "month": 1, "day": 1, "weekday": 1, "minuteOfDay": 600 },
+  "environmentId": "env-fixture",
+  "settings": {
+    "composerRichTextEnabled": true,
+    "sendShortcut": "enter",
+    "showSkillsInSlashMenu": true,
+    "followUpBehavior": "queue",
+    "sideThreadOpenTarget": "panel",
+    "toolCallVisibility": "showAll",
+    "screenReaderAnnouncements": "status",
+    "screenReaderWindowTitle": true,
+    "addProjectBaseDirectory": "",
+    "ghqCloneLayout": false,
+    "sidebarAutoSettleOnMerge": true,
+    "sidebarAutoSettleAfterDays": 7,
+    "sidebarAutoSettleKeepPullRequests": true,
+    "autoResumeLimitedThreads": false,
+    "snoozeLimitedThreads": true,
+    "textGenerationFallback": "local",
+    "responseStreamingMode": "turn",
+    "snoozePresets": [
+      { "kind": "after", "minutes": 60 },
+      { "kind": "after", "minutes": 180 },
+      { "kind": "at", "day": "today", "time": "18:00" },
+      { "kind": "at", "day": "tomorrow", "time": "09:00" },
+      { "kind": "at", "day": "monday", "time": "09:00" }
+    ]
+  }
+}
