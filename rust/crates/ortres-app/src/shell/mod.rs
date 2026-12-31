@@ -262,6 +262,12 @@ impl Shell {
         cx.notify();
     }
 
+    /// Drops the query and the hash of the current route, which may hold a pairing code.
+    pub fn forget_query(&mut self) {
+        let path = Route::parse(self.route().pathname());
+        self.navigator.replace(path);
+    }
+
     pub fn navigate_to_screen(&mut self, screen_id: &str, cx: &mut Context<Self>) {
         let Some(spec) = registry::screen_by_id(screen_id) else {
             return;
@@ -966,7 +972,10 @@ impl Render for Shell {
         let shell_less = route.is_shell_less();
         let titlebar = self.render_titlebar(&theme, cx);
         let content = if shell_less {
-            self.render_placeholder_view(window, cx)
+            match registry::screen_for_route(&route) {
+                Some(spec) => (spec.render)(self, window, cx),
+                None => self.render_placeholder_view(window, cx),
+            }
         } else {
             let show_rail_sidebar = true;
             let show_sidebar = self.sidebar_open;

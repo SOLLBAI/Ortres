@@ -65,7 +65,7 @@ impl LinkDialog {
         let address = input_state(window, cx, copy::ADDRESS_HINT);
         let code = input_state(window, cx, copy::CODE_HINT);
         let redraw =
-            |_: &mut Self, _: &Entity<InputState>, event: &InputEvent, cx: &mut Context<Self>| {
+            |_: &mut Self, _: Entity<InputState>, event: &InputEvent, cx: &mut Context<Self>| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();
                 }

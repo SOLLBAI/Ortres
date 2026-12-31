@@ -234,6 +234,11 @@ pub fn settings_providers(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyVie
         .into()
 }
 
+pub fn pair(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(|cx| screens::connect::PairScreen::recorded(window, cx))
+        .into()
+}
+
 pub fn settings_connections(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
     cx.new(screens::settings::connections::ConnectionsScreen::recorded)
         .into()
