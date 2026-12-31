@@ -2,7 +2,7 @@ use core::prelude::v1::test;
 use serde_json::json;
 
 use super::catalog::{find_model, models, starting_selection};
-use super::options::{controls, summary, with_option};
+use super::options::{Control, Level, controls, effort_bars, summary, with_option};
 use super::view::{Line, lines};
 use crate::screens::thread::composer::recorded::config;
 
@@ -72,4 +72,30 @@ fn an_effort_shows_its_default_until_one_is_picked() {
     // A level the model does not offer counts as none.
     let stale = with_option(&selection, &held, "effort", json!("ultra"));
     assert_eq!(summary(&controls(model, &stale)).as_deref(), Some("Medium"));
+}
+
+#[test]
+fn the_effort_shows_as_bars_when_settings_ask_for_them() {
+    let effort = |ids: &[&str], current: &str| Control {
+        id: "effort".to_owned(),
+        label: "Effort".to_owned(),
+        levels: ids
+            .iter()
+            .map(|id| Level {
+                id: (*id).to_owned(),
+                label: (*id).to_owned(),
+                description: None,
+                is_default: false,
+            })
+            .collect(),
+        is_reasoning: true,
+        value: Some(json!(current)),
+    };
+    let (bars, word) = (json!({ "effortDisplay": "bars" }), json!({}));
+    let ladder = ["low", "medium", "high", "max"];
+    assert_eq!(effort_bars(&effort(&ladder, "medium"), &bars), Some((3, 2)));
+    assert_eq!(effort_bars(&effort(&ladder, "medium"), &word), None);
+    assert_eq!(effort_bars(&effort(&ladder, "max"), &bars), None);
+    let from_off = ["off", "low", "high"];
+    assert_eq!(effort_bars(&effort(&from_off, "off"), &bars), Some((2, 0)));
 }

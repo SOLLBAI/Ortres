@@ -209,6 +209,32 @@ impl Availability {
     }
 }
 
+/// Entries of `search.json` the search here leaves out, each with why the page has no such row.
+/// A result must not lead to a page without its setting.
+pub const NOT_BUILT: &[(&str, &str)] = &[
+    ("cli-command", "the app installs no `t3` command"),
+    (
+        "font-smoothing",
+        "the toolkit offers no choice of text smoothing",
+    ),
+    ("html-preview-width", "no HTML preview is drawn in the chat"),
+    ("math-rendering", "Markdown here typesets no math"),
+    ("panel-animations", "panels open at once, without animation"),
+    (
+        "setting-glass-opacity",
+        "nothing here is drawn as blurred glass",
+    ),
+    (
+        "transcription-test",
+        "the voice page has no trial of a model",
+    ),
+    (
+        "update-track",
+        "an installed copy follows the track of its own version",
+    ),
+    ("wsl-backend", "the app has no WSL backend"),
+];
+
 static ITEMS: LazyLock<Vec<Value>> = LazyLock::new(|| {
     let mut items: Vec<Value> =
         serde_json::from_str(include_str!("search.json")).unwrap_or_default();
@@ -268,7 +294,7 @@ pub fn search(query: &str, available: Availability) -> Vec<Found> {
         let (Some(name), Some(path)) = (item["title"].as_str(), item["to"].as_str()) else {
             continue;
         };
-        if !available.offers(item) {
+        if !available.offers(item) || NOT_BUILT.iter().any(|(id, _)| item["id"] == *id) {
             continue;
         }
         let title = normalize(name);

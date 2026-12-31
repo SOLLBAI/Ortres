@@ -5,6 +5,28 @@ pub const CONTRAST: &str = "Contrast";
 pub const CONTRAST_DESCRIPTION: &str =
     "Adjust the contrast of colors and borders across the interface.";
 pub const RESET_CONTRAST: &str = "Reset contrast to default";
+pub const CHAT_WIDTH: &str = "Chat width";
+pub const CHAT_WIDTH_DESCRIPTION: &str =
+    "Set how wide messages and the composer can grow on large screens.";
+pub const RESET_CHAT_WIDTH: &str = "Reset chat width to default";
+pub const COMFORTABLE_DEFAULT: &str = "Comfortable (default)";
+pub const WIDE: &str = "Wide";
+pub const FULL: &str = "Full";
+pub const EFFORT_DISPLAY: &str = "Effort display";
+pub const EFFORT_DISPLAY_DESCRIPTION: &str =
+    "Show reasoning effort in the composer as its name, such as High, or as bars.";
+pub const RESET_EFFORT_DISPLAY: &str = "Reset effort display to default";
+pub const WORD_DEFAULT: &str = "Word (default)";
+pub const BARS: &str = "Bars";
+pub const THREAD_DETAILS: &str = "Thread details";
+pub const THREAD_DETAILS_DESCRIPTION: &str =
+    "Choose what the thread details card shows. You can also right-click the card.";
+pub const RESET_THREAD_DETAILS: &str = "Reset thread details to default";
+pub const THREAD_DETAILS_ON: &str = "{enabled} of {total} on";
+pub const COMPOSER_CONTEXT: &str = "Composer context";
+pub const COMPOSER_CONTEXT_DESCRIPTION: &str =
+    "Keep branch and worktree controls below the composer after a thread starts.";
+pub const RESET_COMPOSER_CONTEXT: &str = "Reset composer context to default";
 pub const ADVANCED: &str = "Advanced";
 pub const TYPOGRAPHY: &str = "Typography";
 pub const USE_MONOSPACE_FONT: &str = "Use monospace font";

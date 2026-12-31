@@ -29,12 +29,20 @@ fn closed(cx: &mut App) {
     if !cx.windows().is_empty() {
         return;
     }
-    if !tray::is_shown(cx) {
+    let preferences = crate::live::Live::get(cx).map(|live| live.preferences().values());
+    let chosen = preferences.and_then(|held| held["keepRunningInBackground"].as_bool());
+    if !stays(tray::is_shown(cx), chosen, cfg!(target_os = "macos")) {
         cx.quit();
         return;
     }
     release(cx);
     rest(cx);
+}
+
+/// Whether the app goes on with no window: with an icon to come back by, and unless "Keep running
+/// in the background" is off. macOS keeps an app whose windows are closed, as the web app does.
+fn stays(tray_shown: bool, chosen: Option<bool>, is_mac: bool) -> bool {
+    tray_shown && (is_mac || chosen.unwrap_or(true))
 }
 
 /// Gives the graphics devices back while only the tray icon shows. Windows only: elsewhere the
@@ -124,4 +132,19 @@ fn opened_window(window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App) {
         // The shell starts this on a new connection, which a reopened window does not see.
         add_project::clones::watch(window, cx);
     });
+}
+
+#[cfg(test)]
+mod close_tests {
+    use core::prelude::v1::test;
+
+    use super::stays;
+
+    #[test]
+    fn closing_quits_when_keeping_in_the_background_is_off() {
+        assert!(stays(true, None, false));
+        assert!(!stays(true, Some(false), false));
+        assert!(stays(true, Some(false), true));
+        assert!(!stays(false, Some(true), false));
+    }
 }
