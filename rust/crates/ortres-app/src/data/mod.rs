@@ -33,7 +33,7 @@ pub use permissions::{
     PROVIDERS_MANAGE, SETTINGS_WRITE, SOURCE_CONTROL_WRITE, TERMINAL_OPERATE, has_required_scopes,
     required_scopes,
 };
-pub use subscriptions::{StreamWatch, StreamWatchState};
+pub use subscriptions::{DataStream, StreamWatch, StreamWatchState};
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -400,6 +400,16 @@ impl Data {
             .call(method.to_owned(), payload)
             .await
             .map_err(|error| map_rpc_error(method, error))
+    }
+
+    /// Every value of a streaming method, for screens that need more than the latest one.
+    pub async fn subscribe(
+        &self,
+        environment_id: Option<&str>,
+        method: &str,
+        payload: Value,
+    ) -> Result<DataStream, DataError> {
+        subscriptions::subscribe(self, environment_id, method, payload).await
     }
 
     /// Server configuration, currently held by the session's `subscribeServerConfig` stream.

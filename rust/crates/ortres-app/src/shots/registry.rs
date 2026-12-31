@@ -26,6 +26,10 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::sidebar,
     },
     ScreenShot {
+        id: "thread-git",
+        build: crate::screens::thread_git,
+    },
+    ScreenShot {
         id: "controls",
         build: crate::foundation::controls,
     },

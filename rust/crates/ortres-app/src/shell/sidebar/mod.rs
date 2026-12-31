@@ -4,10 +4,10 @@
 //! here changed, and drawn by a `uniform_list`, so only the visible ones cost anything.
 
 mod actions;
-mod commands;
+pub(crate) mod commands;
 mod groups;
 mod list;
-mod menu;
+pub(crate) mod menu;
 mod model;
 mod older;
 pub(crate) mod picker;
@@ -40,6 +40,7 @@ use crate::shell::navigate;
 use crate::theme::Theme;
 use crate::ui::input::input_state;
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, InputField, InputSize, Spinner};
+pub(crate) use actions::{encode, worktree_name};
 use list::{Entry, List, Settings, View};
 use picker::{Item, Picker, PickerEvent};
 
@@ -50,6 +51,31 @@ pub fn render(
     cx: &mut Context<crate::shell::Shell>,
 ) -> AnyElement {
     crate::shell::render_placeholder(shell, window, cx)
+}
+
+struct Shared(Entity<SidebarView>);
+
+impl Global for Shared {}
+
+/// The one sidebar. The header of a thread uses its menu too, also while the list is hidden.
+pub fn shared(theme: &Theme, window: &mut Window, cx: &mut App) -> Entity<SidebarView> {
+    if let Some(Shared(sidebar)) = cx.try_global::<Shared>() {
+        return sidebar.clone();
+    }
+    let theme = theme.clone();
+    let sidebar = cx.new(|cx| SidebarView::live(theme, window, cx));
+    cx.set_global(Shared(sidebar.clone()));
+    sidebar
+}
+
+pub fn set_theme(theme: &Theme, cx: &mut App) {
+    if let Some(Shared(sidebar)) = cx.try_global::<Shared>() {
+        let theme = theme.clone();
+        sidebar.clone().update(cx, |sidebar, cx| {
+            sidebar.theme = theme;
+            cx.notify();
+        });
+    }
 }
 
 pub const SCREEN_ID: &str = "C3";

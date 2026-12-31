@@ -21,7 +21,8 @@ use super::{Rename, SidebarView, Undo, groups, snooze, strings};
 use crate::data::{DataError, ORCHESTRATION_OPERATE, SOURCE_CONTROL_WRITE};
 use crate::live::call;
 use crate::live::commands::{
-    Question, ask, ask_either, dispatch, holds, notify, notify_failure, reason, twelve_hour,
+    Question, ask, ask_either, detach_sessions, dispatch, holds, notify, notify_failure, reason,
+    twelve_hour,
 };
 use crate::screens::snooze::iso_from_ms;
 use crate::shell::navigate;
@@ -166,22 +167,43 @@ impl SidebarView {
                 presets,
             });
         }
-        let Some(thread) = self.thread(id) else {
+        self.menu_of(id, false, presets, cx)
+    }
+
+    /// The menu in the header of the thread's own page, which can search it.
+    pub fn header_menu(&self, id: &str, cx: &App) -> Vec<Entry> {
+        let presets = snooze::presets(
+            self.config.as_deref(),
+            self.now_ms,
+            twelve_hour(&self.preferences),
+        );
+        self.menu_of(id, true, presets, cx)
+    }
+
+    fn menu_of(
+        &self,
+        id: &str,
+        can_find: bool,
+        presets: Vec<snooze::Preset>,
+        cx: &App,
+    ) -> Vec<Entry> {
+        let (Some(snapshot), Some(thread)) = (self.snapshot(), self.thread(id)) else {
             return Vec::new();
         };
+        let requests = model::subagent_requests(&snapshot.threads);
         let running = !model::can_archive(thread);
         let project = self.folder_of(thread);
         thread_entries(&ThreadMenu {
             can_operate: self.can_operate(cx),
-            can_find: false,
-            can_rename: self.query(cx).is_empty(),
+            can_find,
+            can_rename: can_find || self.query(cx).is_empty(),
             branch: thread.str("branch").map(str::to_owned),
             project: project.map(|(key, title)| (title, self.scope == [key])),
             config_loaded: self.settings.loaded,
             pinned: thread.str("pinnedAt").is_some(),
             settled: thread.str("settledOverride") == Some("settled"),
             snoozed: model::snoozed_until(thread, requests.get(id).copied(), self.now_ms).is_some(),
-            can_snooze: can_snooze(thread),
+            can_snooze: model::can_snooze(thread, requests.get(id).copied(), self.now_ms),
             auto_settle: self
                 .capability("threadAutoSettleOptOut")
                 .then(|| thread.str("autoSettleDisabledAt").is_none()),
@@ -230,7 +252,8 @@ impl SidebarView {
         }
     }
 
-    fn pick_one(&mut self, id: &str, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
+    /// Changes only `id`, whatever else is chosen in the list.
+    pub fn pick_one(&mut self, id: &str, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
         let Some(thread) = self.thread(id).cloned() else {
             return;
         };
@@ -407,13 +430,7 @@ impl SidebarView {
     }
 
     /// Sends one change, and offers to take it back once the server has it.
-    pub(super) fn send(
-        &mut self,
-        id: &str,
-        op: Op,
-        window: AnyWindowHandle,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn send(&mut self, id: &str, op: Op, window: AnyWindowHandle, cx: &mut Context<Self>) {
         let undo = self.thread(id).and_then(|thread| op.undo(thread));
         let id = id.to_owned();
         dispatch(cx, op.payload(&id), move |this, answer, cx| match answer {
@@ -660,29 +677,9 @@ impl SidebarView {
             self.delete_now(id, worktree, window, cx);
             return;
         }
-        let request = json!({ "threadId": id });
-        call(
-            cx,
-            "orchestration.getThreadProjection",
-            request,
-            move |this, answer, cx| {
-                let sessions = answer.ok().and_then(|answer| {
-                    let sessions = answer.get("providerSessions")?.as_array()?;
-                    let ids = sessions.iter().filter_map(|it| field(it, "id"));
-                    Some(ids.map(str::to_owned).collect::<Vec<_>>())
-                });
-                for session in sessions.unwrap_or_default() {
-                    let command = json!({
-                        "type": "provider-session.detach",
-                        "threadId": id,
-                        "providerSessionId": session,
-                        "reason": "client-requested",
-                    });
-                    dispatch(cx, command, |_, _, _| {});
-                }
-                this.delete_now(id, worktree, window, cx);
-            },
-        );
+        detach_sessions(cx, id.clone(), move |this, cx| {
+            this.delete_now(id, worktree, window, cx);
+        });
     }
 
     /// `getFallbackThreadIdAfterDelete`: the thread to show in the place of `id`.

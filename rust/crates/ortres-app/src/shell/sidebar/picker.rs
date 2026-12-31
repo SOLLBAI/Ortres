@@ -1,8 +1,6 @@
 //! A searchable list in a popup, as the web app's `Combobox` with a search field: type to
 //! narrow, arrows to move, Enter to choose. The popover around it closes with Escape.
 
-#![allow(dead_code)] // TEMP
-
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
@@ -72,8 +70,13 @@ impl Item {
 }
 
 pub enum PickerEvent {
-    Picked { value: SharedString, shift: bool },
+    Picked {
+        value: SharedString,
+        shift: bool,
+    },
     QueryChanged(SharedString),
+    /// The last row came into view, so a list that has more can load it.
+    EndReached,
 }
 
 pub struct Picker {
@@ -137,10 +140,6 @@ impl Picker {
             self.items = Rc::new(items);
             self.filter(cx);
         }
-    }
-
-    pub fn query(&self, cx: &App) -> SharedString {
-        self.input.read(cx).value()
     }
 
     fn filter(&mut self, cx: &mut Context<Self>) {
@@ -234,6 +233,9 @@ impl Render for Picker {
                 "picker-rows",
                 count,
                 cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                    if range.end == this.shown.len() {
+                        cx.emit(PickerEvent::EndReached);
+                    }
                     range
                         .filter_map(|position| this.row(position, &theme, cx))
                         .collect::<Vec<_>>()

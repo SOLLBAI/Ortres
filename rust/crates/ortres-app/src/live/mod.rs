@@ -189,6 +189,38 @@ pub fn call<V: 'static>(
     );
 }
 
+/// Follows a streaming method of the active server: `each` gets every value, `ended` the reason
+/// once it stops. The request ends when the task is dropped or the screen is gone.
+pub fn follow<V: 'static>(
+    cx: &mut Context<V>,
+    method: &'static str,
+    payload: Value,
+    mut each: impl FnMut(&mut V, Value, &mut Context<V>) + 'static,
+    ended: impl FnOnce(&mut V, Option<DataError>, &mut Context<V>) + 'static,
+) -> Task<()> {
+    let data = Live::get(cx).and_then(|live| live.data.clone());
+    cx.spawn(async move |this, cx| {
+        let end = async {
+            let data = data.ok_or(DataError::NoActiveEnvironment)?;
+            let mut stream = data.subscribe(None, method, payload).await?;
+            while let Some(values) = stream.next().await {
+                let values = values?;
+                let shown = this.update(cx, |this, cx| {
+                    for value in values {
+                        each(this, value, cx);
+                    }
+                });
+                if shown.is_err() {
+                    break;
+                }
+            }
+            Ok(())
+        }
+        .await;
+        let _ = this.update(cx, |this, cx| ended(this, end.err(), cx));
+    })
+}
+
 /// Applies and saves preferences under the web app's `ClientSettings` names. Every screen that
 /// follows [`Live`] sees them at once, also when the file could not be written.
 pub fn save_preferences(cx: &mut App, changes: &[(&str, Value)]) -> Result<(), PreferencesError> {

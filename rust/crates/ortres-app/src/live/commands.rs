@@ -8,8 +8,9 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
+use ortres_client::connection::RpcError;
 use ortres_shared::date_parse::date_parse;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{Live, call};
 use crate::data::{DataError, PermissionStatus};
@@ -56,6 +57,35 @@ pub fn dispatch<V: 'static>(
     call(cx, DISPATCH_COMMAND, command, done);
 }
 
+/// Lets go of a thread's running agent, then goes on; a failure there does not hold `then` up
+/// (`stopThreadSession`).
+pub fn detach_sessions<V: 'static>(
+    cx: &mut Context<V>,
+    thread_id: String,
+    then: impl FnOnce(&mut V, &mut Context<V>) + 'static,
+) {
+    let request = json!({ "threadId": thread_id });
+    call(
+        cx,
+        "orchestration.getThreadProjection",
+        request,
+        move |this, answer, cx| {
+            let answer = answer.unwrap_or_default();
+            let sessions = answer.get("providerSessions").and_then(Value::as_array);
+            for session in sessions.into_iter().flatten() {
+                let command = json!({
+                    "type": "provider-session.detach",
+                    "threadId": thread_id,
+                    "providerSessionId": session.get("id"),
+                    "reason": "client-requested",
+                });
+                dispatch(cx, command, |_, _, _| {});
+            }
+            then(this, cx);
+        },
+    );
+}
+
 /// Whether this connection holds `scope`. A local connection does not say, and the server decides.
 pub fn holds(cx: &App, scope: &str) -> bool {
     let environment = Live::get(cx)
@@ -71,7 +101,22 @@ pub fn holds(cx: &App, scope: &str) -> bool {
 /// The server's own text for a failure, or what this app knows about it.
 pub fn reason(error: &DataError) -> String {
     match error {
-        DataError::Rpc { error, .. } => error.to_string(),
+        DataError::Rpc {
+            error: RpcError::Fail(failure),
+            ..
+        } if failure["_tag"] == "GitCommandError" => {
+            // Its message starts with the command and the folder, which a notice has no room for.
+            let text = |key: &str| failure.get(key).and_then(Value::as_str);
+            let detail = text("detail").unwrap_or_default();
+            match text("reason") {
+                Some(reason) => format!("{detail} ({reason})"),
+                None => detail.to_owned(),
+            }
+        }
+        DataError::Rpc { error, .. } => match error.message() {
+            Some(message) => message.to_owned(),
+            None => error.to_string(),
+        },
         DataError::Authorization { reason, .. } => reason.clone(),
         other => other.to_string(),
     }

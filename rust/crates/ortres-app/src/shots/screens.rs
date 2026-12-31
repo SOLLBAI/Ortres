@@ -34,6 +34,11 @@ pub fn sidebar(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
     part(theme, 288., view.into(), cx)
 }
 
+pub fn thread_git(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    let view = cx.new(|cx| screens::thread::git::GitBar::recorded(window, cx));
+    part(theme, 1100., view.into(), cx)
+}
+
 macro_rules! recorded {
     ($name:ident, $($path:ident)::+, $screen:ident, $model:ident $(, $more:expr)+) => {
         pub fn $name(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {

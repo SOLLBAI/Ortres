@@ -65,7 +65,6 @@ pub struct Shell {
     /// The view shown in each place (`main`, `sidebar`, `panel` and so on), with its key.
     views: HashMap<&'static str, (String, AnyView)>,
     connection: Option<ConnectionStatus>,
-    sidebar: Option<Entity<sidebar::SidebarView>>,
     _live: Subscription,
 }
 
@@ -115,7 +114,6 @@ impl Shell {
             focus_handle,
             views: HashMap::new(),
             connection: Live::get(cx).and_then(Live::connection),
-            sidebar: None,
             _live: live,
         }
     }
@@ -147,9 +145,9 @@ impl Shell {
 
     pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
         crate::theme::apply_to_gpui_kit(&theme, cx);
+        sidebar::set_theme(&theme, cx);
         self.theme = theme;
         self.views.clear();
-        self.sidebar = None;
         cx.notify();
     }
 
@@ -684,14 +682,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let threads = match &self.sidebar {
-            Some(sidebar) => sidebar.clone(),
-            None => {
-                let theme = theme.clone();
-                let sidebar = cx.new(|cx| sidebar::SidebarView::live(theme, window, cx));
-                self.sidebar.insert(sidebar).clone()
-            }
-        };
+        let threads = sidebar::shared(theme, window, cx);
         // Behind Settings and the like, the thread underneath stays the open one.
         let behind = self.navigator.modal_return_thread_target().cloned();
         let open = match self.route().thread_target().or(behind) {

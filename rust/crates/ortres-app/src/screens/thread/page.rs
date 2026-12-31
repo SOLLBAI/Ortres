@@ -41,11 +41,25 @@ pub enum ThreadEvent {
     Find,
 }
 
+/// What a thread that was not sent yet starts with. The address says it first
+/// (`/new?project=&branch=&worktreePath=`), the branch bar changes it, and the message box
+/// sends it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NewThread {
+    pub project_id: Option<String>,
+    pub branch: Option<String>,
+    pub worktree_path: Option<String>,
+    /// Whether it gets a worktree of its own; `None` until the server's settings are here.
+    pub new_worktree: Option<bool>,
+    pub start_from_origin: bool,
+}
+
 /// The thread that every part of the page shows.
 pub struct ThreadContext {
     environment_id: Option<String>,
     thread_id: Option<String>,
     open: Option<OpenThread>,
+    new_thread: NewThread,
     _live: Subscription,
 }
 
@@ -66,6 +80,12 @@ impl ThreadContext {
             environment_id,
             thread_id,
             open,
+            new_thread: NewThread {
+                project_id: route.query("project"),
+                branch: route.query("branch"),
+                worktree_path: route.query("worktreePath"),
+                ..NewThread::default()
+            },
             _live: live,
         }
     }
@@ -77,6 +97,17 @@ impl ThreadContext {
     /// `None` for a new thread that was not sent yet.
     pub fn thread_id(&self) -> Option<&str> {
         self.thread_id.as_deref()
+    }
+
+    pub fn new_thread(&self) -> &NewThread {
+        &self.new_thread
+    }
+
+    pub fn set_new_thread(&mut self, new_thread: NewThread, cx: &mut Context<Self>) {
+        if self.new_thread != new_thread {
+            self.new_thread = new_thread;
+            cx.notify();
+        }
     }
 
     /// The timeline, which stays subscribed while the page is open.
@@ -168,7 +199,8 @@ impl Render for ThreadPage {
 pub fn render(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyElement {
     let route = shell.route().clone();
     let theme = shell.theme().clone();
-    let key = format!("thread {}", route.pathname());
+    // Two new threads can differ only in the project or branch of their address.
+    let key = format!("thread {}?{}", route.pathname(), route.search());
     shell.view("main", key, window, cx, move |window, cx| {
         ThreadPage::new(&route, theme, window, cx)
     })
