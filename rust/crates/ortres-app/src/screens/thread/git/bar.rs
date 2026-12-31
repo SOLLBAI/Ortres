@@ -1150,6 +1150,10 @@ impl BranchBar {
             .when(self.shows == Shows::BranchRow, |area| area.w_full())
             .child(
                 Popover::new("thread-branch")
+                    // A row of the details is as wide as the others, its arrow at the end.
+                    .when(self.shows == Shows::BranchRow, |popover| {
+                        popover.trigger_style(StyleRefinement::default().w_full())
+                    })
                     .trigger(trigger)
                     .open(picker.is_some())
                     .on_open_change(cx.listener(|this, open: &bool, window, cx| {

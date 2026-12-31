@@ -126,7 +126,7 @@ impl Composer {
                     // The room that the web leaves under the box of a new thread.
                     lane.pb_5()
                 } else if strip.is_some() {
-                    lane.pb_2()
+                    lane.pb_3()
                 } else {
                     lane.pb_4()
                 }
@@ -169,7 +169,8 @@ impl Composer {
             .gap_1()
             .min_h_8()
             .pt_2()
-            .pr_2();
+            // A sent thread has one centred line there.
+            .when(is_new, |row| row.pr_2());
         let row = row
             .child(div().flex_1().min_w_0().child(bar))
             .children(mode);
