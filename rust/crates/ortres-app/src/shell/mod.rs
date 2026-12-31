@@ -36,6 +36,7 @@ pub mod sidebar;
 pub mod titlebar;
 pub mod updates;
 pub mod window;
+mod window_buttons;
 
 pub use kept::Kept;
 
@@ -946,7 +947,7 @@ impl Shell {
                 } else {
                     ButtonVariant::GhostMuted
                 })
-                .size(ButtonSize::Compact)
+                .size(ButtonSize::Menubar)
                 .on_click(cx.listener(
                     move |shell: &mut Shell,
                           _: &ClickEvent,
@@ -1016,17 +1017,13 @@ impl Shell {
             ));
 
         let buttons = self.layout_buttons(cx);
-        let bar = self
-            .window_bar(theme)
-            .child(
-                h_flex()
-                    .items_center()
-                    .h_full()
-                    .gap_2()
-                    .child(wordmark::mark().size_7().flex_none())
-                    .child(nav),
-            )
-            .children(buttons);
+        let menus = h_flex()
+            .items_center()
+            .h_full()
+            .gap_2()
+            .child(wordmark::mark().size_7().flex_none())
+            .child(nav);
+        let bar = self.window_bar(theme, Some(menus), buttons);
         div()
             .relative()
             .flex_shrink_0()
@@ -1124,8 +1121,18 @@ impl Shell {
 
     /// The window's own title bar: it moves the window, and on Windows and Linux holds its
     /// buttons.
-    fn window_bar(&self, theme: &Theme) -> TitleBar {
+    fn window_bar(&self, theme: &Theme, start: Option<Div>, end: Option<Div>) -> TitleBar {
+        let end = h_flex()
+            .h_full()
+            .ml_auto()
+            .children(end)
+            .when(window_buttons::OWN, |this| {
+                this.child(window_buttons::WindowButtons)
+            });
         TitleBar::new()
+            .children(start)
+            .child(end)
+            .window_controls(!window_buttons::OWN)
             .h(px(layout::TITLEBAR_HEIGHT))
             // Room for the traffic lights of macOS.
             .pl(px(if cfg!(target_os = "macos") { 80. } else { 8. }))
@@ -1767,14 +1774,16 @@ impl Render for Shell {
                 voice::modifiers_changed(event.modifiers, cx);
             }));
         if let Some(recovery) = crate::screens::welcome::recovery(&theme, cx) {
-            return root.child(self.window_bar(&theme)).child(recovery);
+            return root
+                .child(self.window_bar(&theme, None, None))
+                .child(recovery);
         }
         let search = self
             .search
             .as_ref()
             .map(|(screen, _)| div().absolute().inset_0().child(screen.clone()));
         let root = if shell_less {
-            root.child(self.window_bar(&theme))
+            root.child(self.window_bar(&theme, None, None))
                 .child(div().flex_1().min_h_0().w_full().child(content))
         } else {
             root.child(titlebar)
