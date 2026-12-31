@@ -658,14 +658,17 @@ impl Render for SkillsScreen {
             );
         }
         if self.embedded {
-            return root.flex().flex_col().gap_6().children(parts);
+            return root.flex().flex_col().gap_8().children(parts);
         }
         root.child(
             div()
                 .id("settings-skills")
                 .size_full()
                 .overflow_y_scroll()
-                .child(SettingsPageContainer::new("skills-page").children(parts)),
+                .child(parts.into_iter().fold(
+                    SettingsPageContainer::new("skills-page"),
+                    SettingsPageContainer::child,
+                )),
         )
     }
 }
