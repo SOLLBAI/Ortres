@@ -21,7 +21,6 @@ use crate::live::{self, Live};
 use crate::screens::thread::git::checkout::Checkout;
 use crate::screens::thread::git::place::Place;
 use crate::screens::thread::git::rules::Term;
-use crate::screens::thread::page::ThreadEvent;
 use crate::screens::thread::page::{ThreadContext, ThreadEvent};
 use crate::screens::thread::panel::tabs::pull_request_tab;
 use crate::theme::{self, Theme};
