@@ -331,7 +331,7 @@ impl TerminalView {
         }
     }
 
-    fn on_scroll(&mut self, event: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_wheel(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let height = self.cells.height;
         if height <= px(0.) {
             return;
@@ -369,7 +369,7 @@ impl TerminalView {
     ) {
         window.focus(&self.focus, cx);
         let at = self.cell_at(event.position);
-        if event.modifiers.secondary()
+        if event.modifiers.secondary(cx)
             && let Some(link) = self.screen.link_at(at)
         {
             cx.open_url(&link);
@@ -528,7 +528,7 @@ impl Render for TerminalView {
             .cursor_text()
             .bg(theme.colors.terminal_background)
             .on_key_down(cx.listener(Self::on_key))
-            .on_scroll_wheel(cx.listener(Self::on_scroll))
+            .on_scroll(cx.listener(Self::on_wheel))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))

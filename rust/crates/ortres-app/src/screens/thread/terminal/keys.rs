@@ -111,7 +111,7 @@ mod tests {
 
     use super::*;
 
-    fn sent(keys: &str, application_cursor: bool) -> Option<String> {
+    fn sent(keys: &'static str, application_cursor: bool) -> Option<String> {
         let key = Keystroke::parse(keys).unwrap();
         bytes(&key, application_cursor)
     }
