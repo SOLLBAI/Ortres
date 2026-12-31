@@ -6,7 +6,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
-import { isSignInTaken, SignInShut, sleep, startBackend } from "../scenarios/harness.mjs";
+import { SignInShut, sleep, startBackend } from "../scenarios/harness.mjs";
 import { headOf } from "../scenarios/old-database.mjs";
 import { measure } from "../scenarios/memory.mjs";
 import { afterwards, backupDatabase, holdBack, inventory } from "./database.mjs";
@@ -107,7 +107,6 @@ async function tryServer({ backend, folder, database, options, source, sample, n
     const read = await readAll(running.client, source, new Set(sample));
     report.memory.loaded = measure(running);
     Object.assign(report, read.report);
-    report.signsInItself = isSignInTaken(home);
     await stop();
     report.byItself = afterwards(file, nowhere, since);
     report.ok =
