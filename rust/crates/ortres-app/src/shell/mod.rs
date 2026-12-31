@@ -575,6 +575,7 @@ impl Shell {
         }
         if let Some(route) = self.navigator.step(&step) {
             self.open_menu = None;
+            settings_nav::lead_to(&route, cx);
             self.open_placeholder_if_needed(&route, cx);
             cx.notify();
         }

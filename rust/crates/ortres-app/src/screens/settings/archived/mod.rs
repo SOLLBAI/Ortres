@@ -367,6 +367,7 @@ impl ArchivedScreen {
     /// The rows of one group near the visible part, with the room of the others.
     fn section(
         &self,
+        id: &str,
         group: &Group,
         top: f32,
         view: &std::ops::Range<f32>,
@@ -379,7 +380,7 @@ impl ArchivedScreen {
             .enumerate()
             .map(|(at, thread)| self.row(thread, near.start + at == 0, theme, cx));
         let room = |rows: usize| div().h(px(rows as f32 * ROW_HEIGHT));
-        SettingsSection::new(group.id.clone(), group.title.clone())
+        SettingsSection::new(id.to_owned(), group.title.clone())
             .icon(gpui_kit::component::IconName::Folder)
             .child(
                 div()
@@ -447,8 +448,14 @@ impl Render for ArchivedScreen {
         let height = f32::from(window.viewport_size().height);
         let view = scrolled - OVERSCAN..scrolled + height + OVERSCAN;
         let mut top = TITLE_HEIGHT;
-        for group in &self.groups {
-            page = page.child(self.section(group, top, &view, &theme, cx));
+        for (at, group) in self.groups.iter().enumerate() {
+            // A search for the archive leads to the first group, as in the web app.
+            let id = if at == 0 {
+                "archive"
+            } else {
+                group.id.as_str()
+            };
+            page = page.child(self.section(id, group, top, &view, &theme, cx));
             top += group.threads.len() as f32 * ROW_HEIGHT + TITLE_HEIGHT;
         }
         let question = self.asked.as_ref().map(|thread| {

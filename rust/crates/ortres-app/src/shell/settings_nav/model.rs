@@ -237,6 +237,12 @@ static ITEMS: LazyLock<Vec<Value>> = LazyLock::new(|| {
     items
 });
 
+/// What the search calls the entry `id`.
+pub fn title(id: &str) -> Option<&'static str> {
+    let item = ITEMS.iter().find(|item| item["id"] == id)?;
+    item["title"].as_str()
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
     pub title: &'static str,
