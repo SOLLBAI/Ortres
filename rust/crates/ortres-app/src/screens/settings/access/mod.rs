@@ -1,331 +1,200 @@
-//! Settings → Access (S4, #4168): signed-in devices, pairing codes/links and guest links,
-//! following `_chat.settings.access.tsx`, `AuthorizedClientsSettings.tsx` and
-//! `ConnectDeviceApprovalSettings.tsx`. State comes from recorded fixture data, every action is
-//! one central mutation callback (F4 `authEnvironment` commands), and colours/sizes come from
-//! F2 `Theme`.
+//! Settings → Access: this machine, the pairing links and clients that may use it, and Ortres
+//! Connect devices (`ConnectionsSettings.tsx` with `view="access"`,
+//! `AuthorizedClientsSettings.tsx` and `ConnectDeviceApprovalSettings.tsx`). The server streams
+//! the lists; changes go to its `/api/auth` routes.
+//!
+//! The value of a pairing link is kept only in memory, is shown only when the person asks, and
+//! is never put into an error or a log.
 
 pub mod strings;
 mod view;
 
 pub use view::AccessScreen;
 
-use std::sync::Arc;
-
 use gpui_kit::*;
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use crate::theme::Theme;
+use crate::live::commands::{from_local, offset_minutes};
+use crate::screens::settings::connected::{flag, list, text};
+use crate::screens::snooze::iso_from_ms;
 
 pub use strings as copy;
 
-type OnAction = Arc<dyn Fn(&Value) + Send + Sync>;
+const CLOUD_CONNECT: &str = "cloud-connect";
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct ClientSession {
-    pub id: String,
-    pub label: String,
-    pub connected: bool,
-    pub current: bool,
-    pub scopes: Vec<String>,
+/// `access:read`
+pub const ACCESS_READ: &str = "access:read";
+
+/// The "Read only" preset of a new link.
+pub const READ_ONLY_SCOPES: [&str; 4] = [
+    "orchestration:read",
+    "filesystem:read",
+    "diagnostics:read",
+    "terminal:read",
+];
+
+/// The lists as the stream of access changes leaves them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Access {
+    pub links: Vec<Value>,
+    pub sessions: Vec<Value>,
+    pub devices: Vec<Value>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct SharingLink {
-    pub id: String,
-    pub label: String,
-    pub code: String,
-    pub url: String,
-    pub endpoint: Option<String>,
-    pub scopes: Vec<String>,
-    pub created_at: String,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct ConnectRequest {
-    pub id: String,
-    pub verification_code: String,
-    pub client: String,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct ConnectDevice {
-    pub id: String,
-    pub verification_code: String,
-    pub client: String,
-    pub approved_at: String,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum LoadState {
-    Loading,
-    Failed,
-    Disconnected,
-    NoPermission,
-    Ready,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct AccessModel {
-    pub state: LoadState,
-    pub can_write: bool,
-    pub can_manage_access: bool,
-    pub sessions: Vec<ClientSession>,
-    pub pairing_links: Vec<SharingLink>,
-    pub guest_links: Vec<SharingLink>,
-    pub connect_requests: Vec<ConnectRequest>,
-    pub connect_devices: Vec<ConnectDevice>,
-    /// Form for the pairing link dialog (`create link`).
-    pub draft_label: String,
-    pub draft_read_only: bool,
-    pub busy: Option<String>,
-}
-
-impl Default for AccessModel {
-    fn default() -> Self {
-        Self {
-            state: LoadState::Ready,
-            can_write: true,
-            can_manage_access: false,
-            sessions: Vec::new(),
-            pairing_links: Vec::new(),
-            guest_links: Vec::new(),
-            connect_requests: Vec::new(),
-            connect_devices: Vec::new(),
-            draft_label: String::new(),
-            draft_read_only: false,
-            busy: None,
-        }
+fn upsert(rows: &mut Vec<Value>, row: &Value, key: &str) {
+    match rows.iter_mut().find(|held| held[key] == row[key]) {
+        Some(held) => held.clone_from(row),
+        None => rows.push(row.clone()),
     }
 }
 
-impl AccessModel {
-    pub fn from_fixture(value: &Value) -> Self {
-        let text = |value: &Value, key: &str| {
-            value
-                .get(key)
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned()
-        };
-        let strings = |value: &Value, key: &str| {
-            value
-                .get(key)
-                .and_then(Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
-        let link = |value: &Value| SharingLink {
-            id: text(value, "id"),
-            label: text(value, "label"),
-            code: text(value, "code"),
-            url: text(value, "url"),
-            endpoint: value
-                .get("endpoint")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            scopes: strings(value, "scopes"),
-            created_at: text(value, "createdAt"),
-        };
-        let state = match value.get("connection").and_then(Value::as_str) {
-            Some("disconnected") => LoadState::Disconnected,
-            Some("failed") => LoadState::Failed,
-            _ if value.get("canManageAccess").and_then(Value::as_bool) == Some(false) => {
-                LoadState::NoPermission
+impl Access {
+    /// One event of `subscribeAuthAccess`.
+    pub fn apply(&mut self, event: &Value) {
+        let payload = &event["payload"];
+        match text(event, "type") {
+            Some("snapshot") => {
+                self.links = list(payload, "pairingLinks").to_vec();
+                self.sessions = list(payload, "clientSessions").to_vec();
+                self.devices = list(payload, "connectDevices").to_vec();
             }
-            Some("loading") => LoadState::Loading,
-            _ => LoadState::Ready,
-        };
-        Self {
-            state,
-            can_write: value
-                .get("canWrite")
-                .and_then(Value::as_bool)
-                .unwrap_or(true),
-            can_manage_access: value
-                .get("canManageAccess")
-                .and_then(Value::as_bool)
-                .unwrap_or(true),
-            sessions: value
-                .get("sessions")
-                .and_then(Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .map(|item| ClientSession {
-                            id: text(item, "id"),
-                            label: text(item, "label"),
-                            connected: item
-                                .get("connected")
-                                .and_then(Value::as_bool)
-                                .unwrap_or(false),
-                            current: item
-                                .get("current")
-                                .and_then(Value::as_bool)
-                                .unwrap_or(false),
-                            scopes: strings(item, "scopes"),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
-            pairing_links: value
-                .get("pairingLinks")
-                .and_then(Value::as_array)
-                .map(|items| items.iter().map(link).collect())
-                .unwrap_or_default(),
-            guest_links: value
-                .get("guestLinks")
-                .and_then(Value::as_array)
-                .map(|items| items.iter().map(link).collect())
-                .unwrap_or_default(),
-            connect_requests: value
-                .get("connectRequests")
-                .and_then(Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .map(|item| ConnectRequest {
-                            id: text(item, "id"),
-                            verification_code: text(item, "verificationCode"),
-                            client: text(item, "client"),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
-            connect_devices: value
-                .get("connectDevices")
-                .and_then(Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .map(|item| ConnectDevice {
-                            id: text(item, "id"),
-                            verification_code: text(item, "verificationCode"),
-                            client: text(item, "client"),
-                            approved_at: text(item, "approvedAt"),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
-            ..Self::default()
+            Some("pairingLinkUpserted") => upsert(&mut self.links, payload, "id"),
+            Some("pairingLinkRemoved") => self.links.retain(|link| link["id"] != payload["id"]),
+            Some("clientUpserted") => upsert(&mut self.sessions, payload, "sessionId"),
+            Some("clientRemoved") => self
+                .sessions
+                .retain(|session| session["sessionId"] != payload["sessionId"]),
+            _ => {}
         }
     }
 
-    pub fn recorded() -> Self {
-        Self::from_fixture(&serde_json::from_str(include_str!("fixture.json")).unwrap_or(json!({})))
+    /// The links a person can hand on; a Connect device that waits is listed apart.
+    pub fn pairing_links(&self, now: i64) -> impl Iterator<Item = &Value> {
+        self.links.iter().filter(move |link| {
+            link.get("connectDeviceRequest").is_none()
+                && text(link, "expiresAt")
+                    .and_then(from_local)
+                    .is_none_or(|expires| expires > now)
+        })
     }
 
-    pub fn can_mutate(&self) -> bool {
-        self.state == LoadState::Ready && self.can_write && self.can_manage_access
+    pub fn requests(&self) -> impl Iterator<Item = &Value> {
+        self.links
+            .iter()
+            .filter(|link| link.get("connectDeviceRequest").is_some())
     }
 
-    /// The one mutation path; the F4 layer turns the action object into the authEnvironment call.
-    pub fn mutate(&mut self, action: Value, on_action: &OnAction) {
-        if !self.can_mutate() {
-            return;
-        }
-        match action.get("type").and_then(Value::as_str) {
-            Some("revokeClientSession") | Some("revokeOtherClients") => {
-                if action["type"] == "revokeOtherClients" {
-                    self.sessions.retain(|session| session.current);
-                } else if let Some(id) = action.get("id").and_then(Value::as_str) {
-                    self.sessions.retain(|session| session.id != id);
-                }
-            }
-            Some("revokePairingLink") => {
-                if let Some(id) = action.get("id").and_then(Value::as_str) {
-                    self.pairing_links.retain(|link| link.id != id);
-                }
-            }
-            Some("revokeGuestLink") => {
-                if let Some(id) = action.get("id").and_then(Value::as_str) {
-                    self.guest_links.retain(|link| link.id != id);
-                }
-            }
-            Some("approveConnectDevice") => {
-                if let Some(id) = action.get("id").and_then(Value::as_str)
-                    && let Some(index) = self.connect_requests.iter().position(|r| r.id == id)
-                {
-                    let request = self.connect_requests.remove(index);
-                    self.connect_devices.push(ConnectDevice {
-                        id: request.id,
-                        verification_code: request.verification_code,
-                        client: request.client,
-                        approved_at: "2026-01-01T11:00:00Z".to_owned(),
-                    });
-                }
-            }
-            Some("denyConnectDevice") | Some("revokeConnectDevice") => {
-                if let Some(id) = action.get("id").and_then(Value::as_str) {
-                    self.connect_requests.retain(|request| request.id != id);
-                    self.connect_devices.retain(|device| device.id != id);
-                }
-            }
-            Some("createPairingLink") => {
-                let count = self.pairing_links.len() + 1;
-                let label = action
-                    .get("label")
-                    .and_then(Value::as_str)
-                    .filter(|label| !label.trim().is_empty())
-                    .unwrap_or(copy::PAIRING_LINK)
-                    .to_owned();
-                let scopes = if action.get("readOnly").and_then(Value::as_bool) == Some(true) {
-                    vec!["orchestration:read".to_owned()]
-                } else {
-                    vec![
-                        "orchestration:read".to_owned(),
-                        "orchestration:operate".to_owned(),
-                    ]
-                };
-                self.pairing_links.push(SharingLink {
-                    id: format!("link-{count}"),
-                    label,
-                    code: "NEW-CODE".to_owned(),
-                    url: "http://localhost:3773/pair?code=NEW-CODE".to_owned(),
-                    endpoint: self
-                        .pairing_links
-                        .first()
-                        .and_then(|link| link.endpoint.clone()),
-                    scopes,
-                    created_at: "2026-01-01T11:05:00Z".to_owned(),
-                });
-                self.draft_label.clear();
-            }
-            _ => return,
-        }
-        on_action(&action);
+    /// Whether revoking every other client revokes a Connect device with it.
+    pub fn revokes_devices(&self) -> bool {
+        self.sessions
+            .iter()
+            .any(|session| flag(session, "current") != Some(true) && is_connect(session))
     }
 }
 
-pub fn open_screen(
-    cx: &mut App,
-    theme: Theme,
-    model: AccessModel,
-    on_action: OnAction,
-) -> Task<Result<(AnyWindowHandle, Entity<AccessScreen>)>> {
-    gpui_kit::open_window(WindowOptions::default(), cx, move |_, cx| {
-        let theme = theme.clone();
-        let model = model.clone();
-        let on_action = Arc::clone(&on_action);
-        cx.new(move |_| AccessScreen::new(theme, model, on_action))
-    })
+pub fn is_connect(session: &Value) -> bool {
+    text(session, "subject") == Some(CLOUD_CONNECT)
 }
 
-/// The screen is written against recorded data. It opens the web app until it reads the server.
+/// What a client or device is called.
+pub fn client_name(client: &Value) -> String {
+    if let Some(label) = text(client, "label") {
+        return label.to_owned();
+    }
+    let known: Vec<&str> = [text(client, "browser"), text(client, "os")]
+        .into_iter()
+        .flatten()
+        .collect();
+    if known.is_empty() {
+        copy::UNKNOWN_CLIENT.to_owned()
+    } else {
+        known.join(" on ")
+    }
+}
+
+fn counted(count: usize, noun: &str) -> String {
+    format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
+}
+
+pub fn scope_count(row: &Value) -> String {
+    counted(list(row, "scopes").len(), "scope")
+}
+
+/// The header's words for who has access, as `summarizeAuthorizedClients` puts them.
+pub fn summary(clients: usize, links: usize) -> String {
+    let mut words = counted(clients, "client");
+    if links > 0 {
+        words = format!("{words} · {}", counted(links, "pairing link"));
+    }
+    words
+}
+
+/// `formatExpiresInLabel`
+pub fn expires_in(expires_at: &str, now: i64) -> String {
+    let Some(expires) = from_local(expires_at) else {
+        return String::new();
+    };
+    let seconds = (expires - now) / 1000;
+    if expires <= now {
+        return copy::EXPIRED.to_owned();
+    }
+    if seconds < 5 {
+        return copy::EXPIRES_SOON.to_owned();
+    }
+    let parts = [
+        (seconds / 86_400, "d"),
+        (seconds % 86_400 / 3600, "h"),
+        (seconds % 3600 / 60, "m"),
+        (seconds % 60, "s"),
+    ];
+    let parts: Vec<String> = parts
+        .iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, unit)| format!("{count}{unit}"))
+        .collect();
+    format!("Expires in {}", parts.join(" "))
+}
+
+/// An ISO timestamp down to the minute, on this computer's clock.
+pub fn minute(timestamp: &str) -> String {
+    let Some(instant) = from_local(timestamp) else {
+        return String::new();
+    };
+    let wall = iso_from_ms(instant + offset_minutes(instant) * 60_000);
+    wall.get(..16).unwrap_or_default().replace('T', " ")
+}
+
+/// The address another device opens: the server's page with the code after `#`.
+pub fn pairing_url(address: &str, credential: &str) -> String {
+    let address = address.trim_end_matches('/');
+    let address = address
+        .strip_prefix("ws://")
+        .map(|rest| format!("http://{rest}"))
+        .or_else(|| {
+            let rest = address.strip_prefix("wss://")?;
+            Some(format!("https://{rest}"))
+        })
+        .unwrap_or_else(|| address.to_owned());
+    format!("{address}/pair#token={credential}")
+}
+
+/// An address that only this computer can open makes no link for another one.
+pub fn is_loopback(address: &str) -> bool {
+    let host = address.split("://").nth(1).unwrap_or(address);
+    ["localhost", "127.0.0.1", "[::1]"]
+        .iter()
+        .any(|local| host.starts_with(local))
+}
+
 pub const SCREEN_ID: &str = "S4";
-pub const IMPLEMENTED: bool = false;
+pub const IMPLEMENTED: bool = true;
 
 pub fn render(
     shell: &mut crate::shell::Shell,
-    window: &mut gpui_kit::Window,
-    cx: &mut gpui_kit::Context<crate::shell::Shell>,
-) -> gpui_kit::AnyElement {
-    crate::shell::render_placeholder(shell, window, cx)
+    window: &mut Window,
+    cx: &mut Context<crate::shell::Shell>,
+) -> AnyElement {
+    shell.view("main", SCREEN_ID, window, cx, |_, cx| AccessScreen::new(cx))
 }
 
 #[cfg(test)]

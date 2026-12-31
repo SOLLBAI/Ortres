@@ -110,13 +110,6 @@ recorded!(
     Arc::new(|_| {})
 );
 recorded!(
-    settings_access,
-    settings::access,
-    AccessScreen,
-    AccessModel,
-    Arc::new(|_| {})
-);
-recorded!(
     settings_agent_profiles,
     settings::agent_profiles,
     AgentProfilesScreen,
@@ -496,5 +489,10 @@ pub fn settings_projects(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
 
 pub fn settings_scheduled_tasks(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
     cx.new(screens::settings::scheduled_tasks::ScheduledTasksScreen::recorded)
+        .into()
+}
+
+pub fn settings_access(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(screens::settings::access::AccessScreen::recorded)
         .into()
 }
