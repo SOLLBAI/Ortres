@@ -4,11 +4,14 @@
 mod support;
 
 use ortres_client::connection::{
-    AccessToken, ConnectionStatus, PairingError, PairingRequest, RpcError, pair,
+    AccessToken, Connection, ConnectionOptions, ConnectionStatus, PairingError, PairingRequest,
+    RpcError, StandbyRoute, pair,
 };
 use ortres_client::supervisor::reducer::{ConnectionWakeup, NetworkStatus};
 use serde_json::json;
-use support::{Changes, FakeServer, TOKEN, connect, descriptor, recording, within};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use support::{Changes, ENVIRONMENT, FakeServer, TOKEN, connect, descriptor, recording, within};
 
 const TICKET: &str = "/api/auth/websocket-ticket/rpc";
 
@@ -383,4 +386,80 @@ async fn a_refused_code_is_not_in_the_error() {
     .await;
     let error = pair(pairing(&server.address, None)).await.unwrap_err();
     assert!(!error.to_string().contains("ONE-TIME"));
+}
+
+const DESCRIPTOR: &str = "/.well-known/t3/environment";
+
+fn with_standby(first: &str, standby: &str, changes: &Changes) -> Connection {
+    Connection::open_with_standby(
+        &tokio::runtime::Handle::current(),
+        ConnectionOptions {
+            address: first.to_owned(),
+            token: AccessToken::new(TOKEN),
+            environment_id: Some(ENVIRONMENT.to_owned()),
+            on_change: changes.callback(),
+        },
+        vec![StandbyRoute {
+            address: standby.to_owned(),
+            token: AccessToken::new(TOKEN),
+        }],
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_standby_route_is_used_until_the_first_one_answers_again() {
+    let is_up = Arc::new(AtomicBool::new(false));
+    let up = Arc::clone(&is_up);
+    let mut first = FakeServer::start(move |request| {
+        (request.path() == DESCRIPTOR && !up.load(Ordering::Relaxed)).then(|| (503, json!(null)))
+    })
+    .await;
+    let mut standby = FakeServer::start(|_| None).await;
+    let changes = Changes::new();
+    let connection = with_standby(&first.address, &standby.address, &changes);
+    let mut socket = standby.socket().await;
+    socket.configure(json!({})).await;
+    changes
+        .until(|| connection.status() == ConnectionStatus::Connected)
+        .await;
+    assert_eq!(connection.address(), standby.address);
+    assert!(first.requests(TICKET).is_empty());
+
+    is_up.store(true, Ordering::Relaxed);
+    drop(socket);
+    let mut socket = first.socket().await;
+    socket.configure(json!({})).await;
+    changes
+        .until(|| connection.status() == ConnectionStatus::Connected)
+        .await;
+    assert_eq!(connection.address(), first.address);
+}
+
+#[tokio::test]
+async fn a_route_to_another_machine_never_gets_the_token() {
+    let first =
+        FakeServer::start(|request| (request.path() == DESCRIPTOR).then(|| (503, json!(null))))
+            .await;
+    let other = FakeServer::start(|request| {
+        (request.path() == DESCRIPTOR).then(|| {
+            let mut other = descriptor();
+            other["environmentId"] = json!("another");
+            (200, other)
+        })
+    })
+    .await;
+    let changes = Changes::new();
+    let connection = with_standby(&first.address, &other.address, &changes);
+    changes
+        .until(|| matches!(connection.status(), ConnectionStatus::Offline { .. }))
+        .await;
+    assert!(!other.requests(DESCRIPTOR).is_empty());
+    assert!(other.requests(TICKET).is_empty());
+    assert!(
+        other
+            .requests(DESCRIPTOR)
+            .iter()
+            .all(|request| request.authorization.is_none())
+    );
 }

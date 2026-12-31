@@ -26,7 +26,8 @@ pub use device_stream::{
     DeviceEvent, DeviceStream, DeviceStreamTarget, Frames, Orientation, ScreenConfig,
 };
 pub use endpoint::EndpointError;
-pub use handle::{ChangeCallback, Connection, ConnectionOptions};
+pub use endpoint::route_kind;
+pub use handle::{ChangeCallback, Connection, ConnectionOptions, StandbyRoute};
 pub use http::{EnvironmentHttp, HttpError};
 pub use pairing::{Paired, PairingError, PairingRequest, pair};
 pub use preview_stream::{

@@ -51,7 +51,7 @@ impl Endpoint {
         http_base.set_path("/");
         let _ = http_base.set_username("");
         let _ = http_base.set_password(None);
-        let route = route_kind(&http_base);
+        let route = url_route_kind(&http_base);
         let mut ws_base = http_base.clone();
         ws_base
             .set_scheme(socket_scheme)
@@ -111,8 +111,13 @@ impl Endpoint {
     }
 }
 
+/// The kind of route an address is, or `None` when it is not a server address.
+pub fn route_kind(address: &str) -> Option<ConnectionRouteKind> {
+    Endpoint::parse(address).ok().map(|endpoint| endpoint.route)
+}
+
 /// `directAddressKind`
-fn route_kind(url: &Url) -> ConnectionRouteKind {
+fn url_route_kind(url: &Url) -> ConnectionRouteKind {
     let host = url.host_str().unwrap_or_default();
     if is_local_loopback_host(host) {
         ConnectionRouteKind::Loopback
