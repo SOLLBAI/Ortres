@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, Icon};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -23,6 +24,7 @@ use super::super::file::document::save_as;
 use super::super::shared::{failure, is_connected, may, menu_button, message, tool_button};
 use super::model::{self, Device, State};
 use super::strings;
+use super::tools::Tools;
 use super::turn::decode_held;
 use crate::data::{DataError, SETTINGS_WRITE};
 use crate::live::{self, Live};
@@ -103,6 +105,10 @@ pub struct Settings {
     pub(super) of: (String, String),
     pub(super) appearance: Option<String>,
     pub(super) text_size: Option<String>,
+    /// Every setting as the server sent it.
+    pub(super) all: Value,
+    pub(super) foreground: Option<String>,
+    pub(super) loaded: bool,
 }
 
 impl Settings {
@@ -115,6 +121,9 @@ impl Settings {
             of,
             appearance: held("appearance"),
             text_size: held("textSize"),
+            all: detail["settings"].clone(),
+            foreground: detail["foregroundApp"]["id"].as_str().map(str::to_owned),
+            loaded: true,
         }
     }
 }
@@ -140,9 +149,11 @@ pub struct DeviceView {
     pending: Option<Device>,
     pub(super) settings: Settings,
     /// Whether a setting is being changed.
-    acting: bool,
+    pub(super) acting: bool,
+    /// The panel of device tools, while it is open.
+    pub(super) tools: Option<Tools>,
     capturing: bool,
-    error: Option<String>,
+    pub(super) error: Option<String>,
     /// The setup step.
     step: usize,
     saving: Option<&'static str>,
@@ -174,6 +185,7 @@ impl DeviceView {
             pending: None,
             settings: Settings::default(),
             acting: false,
+            tools: None,
             capturing: false,
             error: None,
             step: 0,
@@ -279,21 +291,35 @@ impl DeviceView {
         cx.notify();
     }
 
-    fn act(&mut self, kind: &'static str, value: &str, cx: &mut Context<Self>) {
+    pub(super) fn act(&mut self, kind: &'static str, value: &str, cx: &mut Context<Self>) {
+        self.run(json!({ "type": kind, "value": value }), None, cx);
+    }
+
+    /// Runs one `device.action`; `sent` is emptied once the server has taken it.
+    pub(super) fn run(
+        &mut self,
+        mut action: Value,
+        sent: Option<(Entity<InputState>, AnyWindowHandle)>,
+        cx: &mut Context<Self>,
+    ) {
         if self.acting {
             return;
         }
         let of = self.settings.of.clone();
-        let payload = json!({
-            "hostId": of.0,
-            "deviceId": of.1,
-            "type": kind,
-            "value": value,
-        });
+        action["hostId"] = of.0.clone().into();
+        action["deviceId"] = of.1.clone().into();
         self.acting = true;
+        self.error = None;
         cx.notify();
-        live::call(cx, "device.action", payload, move |this, result, cx| {
+        live::call(cx, "device.action", action, move |this, result, cx| {
             this.acting = false;
+            if result.is_ok()
+                && let Some((input, window)) = sent
+            {
+                let _ = window.update(cx, |_, window, cx| {
+                    input.update(cx, |input, cx| input.set_value("", window, cx));
+                });
+            }
             this.take_settings(of, result, cx);
         });
     }
@@ -874,6 +900,19 @@ impl DeviceView {
                     .when(self.runs_commands(device), |rail| {
                         rail.child(self.render_appearance(cx))
                             .child(self.render_text_size(cx))
+                            .child(
+                                tool_button(
+                                    "device-tools-toggle",
+                                    AssetIcon::SlidersHorizontal,
+                                    strings::DEVICE_TOOLS,
+                                    self.tools.is_some(),
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| {
+                                        this.toggle_tools(window, cx);
+                                    },
+                                )),
+                            )
                     })
                     .when(kind != "simlock", |rail| {
                         let device = device.clone();
@@ -1503,12 +1542,18 @@ impl Render for DeviceView {
         let notices = self.render_notices(&state, active.is_none(), &theme, cx);
         let (_, busy) = state.readiness();
         let body = if let Some(device) = active {
+            let tools = self
+                .runs_commands(&device)
+                .then(|| self.render_tools(&device, &theme, cx))
+                .flatten();
             div()
+                .relative()
                 .flex()
                 .flex_1()
                 .min_h_0()
                 .child(self.render_stage(&device, &theme, cx))
                 .child(self.render_rail(&device, &theme, cx))
+                .children(tools)
                 .into_any_element()
         } else if let Some(device) = &self.pending {
             let host = state

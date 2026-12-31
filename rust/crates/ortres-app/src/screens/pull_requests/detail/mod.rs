@@ -568,6 +568,15 @@ impl PullRequestScreen {
         }));
     }
 
+    pub fn run_command(&mut self, command: &str, cx: &mut Context<Self>) {
+        if command == "pullRequest.copyNumber"
+            && let Some(reference) = &self.reference
+        {
+            let number = format!("#{}", reference.number);
+            self.copy(number, cx);
+        }
+    }
+
     pub(super) fn copy(&mut self, value: String, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(value.clone()));
         let clear = cx.spawn(async move |this, cx| {

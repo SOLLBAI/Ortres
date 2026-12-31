@@ -4,6 +4,7 @@ mod model;
 #[cfg(any(test, feature = "shots"))]
 pub mod recorded;
 mod strings;
+mod tools;
 mod turn;
 mod view;
 

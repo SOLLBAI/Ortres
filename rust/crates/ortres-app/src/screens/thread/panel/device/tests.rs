@@ -10,6 +10,7 @@ use tokio::sync::{mpsc, watch};
 
 use super::model::{self, State};
 use super::recorded::state;
+use super::tools::coordinates;
 use super::turn::turn;
 use super::view::{DeviceView, Wire};
 use crate::theme::{Theme, apply_to_gpui_kit};
@@ -193,4 +194,13 @@ fn the_picture_stays_inside_the_window(cx: &mut TestAppContext) {
         stage > gpui_kit::px(0.) && stage < height,
         "{stage} in {height}"
     );
+}
+
+#[test]
+fn a_location_is_on_the_globe() {
+    assert_eq!(coordinates(" 10.5", "-20 "), Some((10.5, -20.)));
+    assert_eq!(coordinates("91", "0"), None);
+    assert_eq!(coordinates("0", "181"), None);
+    assert_eq!(coordinates("", "0"), None);
+    assert_eq!(coordinates("NaN", "0"), None);
 }
