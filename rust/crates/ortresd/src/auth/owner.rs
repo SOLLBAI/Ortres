@@ -1,12 +1,8 @@
-//! Which process signs clients in, writes the auth tables, the signing key and the DPoP replay
-//! markers, and runs Ortres Connect (`ORTRES_RUST_AUTH`, off by default).
+//! Signs clients in, writes the auth tables, the signing key and the DPoP replay markers, and runs
+//! Ortres Connect.
 //!
-//! Settled once per run, before either process serves a request: Node asks `takeOver` before it
-//! builds its own sign-in, stops its own writes, and confirms with `begin`; only then does ortresd
-//! write. Until the answer is known nobody signs in. Both sides use the same rows, files and token
-//! formats, so without the variable Node simply goes on from what ortresd left.
-//!
-//! A server without Node opens sign-in by the same lock and the same [`OPENER`], but asks nobody.
+//! Settled once per run, before a request is served: [`own_alone`] takes the lock, then [`OPENER`]
+//! opens sign-in. A release with the Node server uses the same lock, rows, files and token formats.
 
 use std::fmt;
 use std::path::{Path, PathBuf};

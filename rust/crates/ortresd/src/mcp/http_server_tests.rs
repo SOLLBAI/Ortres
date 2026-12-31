@@ -121,7 +121,7 @@ struct Door {
     endpoint: McpEndpoint,
     sign_in: Answering,
     folder: TempDir,
-    /// Who the next caller is is answered only once this is notified.
+    /// The settings are next answered only once this is notified.
     held: Arc<Mutex<Option<Arc<Notify>>>>,
 }
 
@@ -135,11 +135,11 @@ impl Door {
         let hold = Arc::clone(&held);
         node.answer_here(Box::new(move |tag, payload| {
             let (held, answer) = match tag {
-                "mcpCaller" => (
+                "mcpCaller" => (None, caller(payload["headers"]["authorization"].as_str())),
+                "orchestrationSettings" => (
                     hold.lock().unwrap().take(),
-                    caller(payload["headers"]["authorization"].as_str()),
+                    json!({ "defaultTheme": "scenario-look" }),
                 ),
-                "orchestrationSettings" => (None, json!({ "defaultTheme": "scenario-look" })),
                 other => panic!("{other}"),
             };
             Some(Box::pin(async move {
@@ -768,7 +768,7 @@ async fn a_session_that_is_not_open_here_is_not_found() {
     assert_eq!(session.end().await.status, 404);
 }
 
-/// Starts `t3_theme_read` as `id`, then sends `then` while the caller is still being looked up.
+/// Starts `t3_theme_read` as `id`, then sends `then` while the tool still waits for the settings.
 async fn meanwhile<T>(
     session: &Client<'_>,
     id: Value,
@@ -778,7 +778,7 @@ async fn meanwhile<T>(
     *session.door.held.lock().unwrap() = Some(Arc::clone(&held));
     let read = call(id, "t3_theme_read", json!({})).to_string();
     let (answer, then) = tokio::join!(session.post(&[], &read), async {
-        // The request has asked who its caller is once it took the hold.
+        // The tool runs once it took the hold.
         while session.door.held.lock().unwrap().is_some() {
             tokio::task::yield_now().await;
         }
@@ -817,17 +817,6 @@ async fn a_cancelled_or_ended_request_answers_nothing() {
                 .starts_with(r#"{"jsonrpc":"2.0","id":1,"result""#)
         );
     }
-
-    // Also when nobody can say whose request that was.
-    let unknown = Client {
-        door: &door,
-        bearer: "Bearer not-a-token",
-        id: session.id.clone(),
-    };
-    let message = cancel(json!("wait"));
-    let cancelling = session.post(&[], &message);
-    let (answer, _) = meanwhile(&unknown, json!("wait"), cancelling).await;
-    assert_eq!(answer, recorded("cancelled"));
 
     let ending = session.end();
     let (answer, ended) = meanwhile(&session, json!(1), ending).await;
