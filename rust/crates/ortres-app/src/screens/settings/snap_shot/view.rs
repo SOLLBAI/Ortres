@@ -32,7 +32,8 @@ fn shortcut_text(keys: &Keystroke) -> Option<String> {
         (held.platform, "Meta"),
     ]
     .into_iter()
-    .filter_map(|(is_held, name)| is_held.then(|| name.to_owned()))
+    .filter(|(is_held, _)| *is_held)
+    .map(|(_, name)| name.to_owned())
     .collect();
     parts.push(keys.key.to_uppercase());
     Some(parts.join("+"))

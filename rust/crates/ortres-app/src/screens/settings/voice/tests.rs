@@ -35,7 +35,7 @@ fn recorded_fixture_has_microphones_models_and_language() {
     let model = VoiceModel::recorded();
     assert_eq!(model.state, LoadState::Ready);
     assert!(model.can_mutate());
-    assert_eq!(model.language, "auto");
+    assert_eq!(model.language, "en");
     assert_eq!(model.destination, "environment");
     assert_eq!(model.microphone_order, ["mic-1", "mic-2", "default"]);
     assert_eq!(model.microphone_in_use(), Some("mic-1"));
@@ -56,7 +56,7 @@ fn recorded_fixture_has_microphones_models_and_language() {
 #[test]
 fn defaults_are_those_of_the_contract() {
     let model = VoiceModel::from_fixture(&json!({}));
-    assert_eq!(model.language, "auto");
+    assert_eq!(model.language, "en");
     assert_eq!(model.shortcut_mode, "auto");
     assert_eq!(model.microphone_order, ["default"]);
     assert!(model.streaming && model.silence_filtering && model.remove_filler_words);
