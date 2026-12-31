@@ -69,7 +69,10 @@ pub fn request(start: Start, cx: &mut App) {
 /// The steps the picture run draws.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Picture {
+    Machine,
     Folder,
+    Browse,
+    Repository,
     Sources,
     Destination,
     New,
@@ -85,7 +88,10 @@ pub fn recorded(picture: Picture, window: &mut Window, cx: &mut App) -> AnyView 
         dialog.config = data.get("config").cloned().map(Arc::new);
         dialog.discovery = data.get("discovery").cloned();
         let step = match picture {
+            Picture::Machine => Step::Machine,
             Picture::Folder => Step::Folder,
+            Picture::Browse => Step::Browse,
+            Picture::Repository => Step::Repository(Some("github")),
             Picture::Sources => Step::Sources,
             Picture::New => Step::New,
             Picture::Destination => {
@@ -118,8 +124,11 @@ pub fn recorded(picture: Picture, window: &mut Window, cx: &mut App) -> AnyView 
 #[derive(Clone, PartialEq)]
 enum Step {
     Machine,
+    /// The dialog's folder list.
     Folder,
     Sources,
+    /// The palette's "Local folder".
+    Browse,
     /// Naming the repository to clone; `None` takes a URL.
     Repository(Option<&'static str>),
     Destination(Box<Picked>),
@@ -161,7 +170,7 @@ pub struct AddProjectDialog {
     publish: bool,
     publish_kind: Option<&'static str>,
     busy: bool,
-    /// Recorded data for pictures and tests, which asks no server.
+    /// Recorded data for pictures, which asks no server.
     recorded: bool,
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
@@ -302,9 +311,11 @@ impl AddProjectDialog {
                     model::clone_destination(&self.start_path(), &picked.url, repository, ghq);
                 (String::new(), destination)
             }
+            Step::Browse => (strings::ENTER_PATH.to_owned(), self.start_path()),
             Step::Repository(kind) => (placeholder_for(*kind), String::new()),
             Step::New => (strings::PROJECT_NAME.to_owned(), String::new()),
-            Step::Machine | Step::Sources => (String::new(), String::new()),
+            Step::Sources => (strings::SEARCH.to_owned(), String::new()),
+            Step::Machine => (String::new(), String::new()),
         };
         self.step = step;
         self.highlight = None;
@@ -315,7 +326,7 @@ impl AddProjectDialog {
             input.set_placeholder(placeholder, window, cx);
             input.set_value(value, window, cx);
         });
-        if matches!(self.step, Step::Machine | Step::Sources) {
+        if self.step == Step::Machine {
             self.focus.focus(window, cx);
         } else {
             self.input.update(cx, |input, cx| input.focus(window, cx));
@@ -335,7 +346,7 @@ impl AddProjectDialog {
         let value = self.value(cx);
         let directory = match self.step {
             Step::Folder => model::directory_path(&value),
-            Step::Destination(_) => model::browse_directory(&value),
+            Step::Browse | Step::Destination(_) => model::browse_directory(&value),
             _ => return None,
         };
         (!directory.is_empty()).then_some(directory)
@@ -388,7 +399,18 @@ impl AddProjectDialog {
             .into_iter()
             .collect();
         if let Some(listing) = &self.listing {
-            rows.extend(listing.entries.iter().cloned());
+            let typed = match self.step {
+                Step::Browse => value
+                    .strip_prefix(&listing.directory)
+                    .unwrap_or_default()
+                    .to_lowercase(),
+                _ => String::new(),
+            };
+            let matching = listing
+                .entries
+                .iter()
+                .filter(|(name, _)| name.to_lowercase().starts_with(&typed));
+            rows.extend(matching.cloned());
         }
         rows
     }
@@ -419,8 +441,8 @@ impl AddProjectDialog {
 
     fn step_highlight(&mut self, down: bool, cx: &mut Context<Self>) -> bool {
         let count = match self.step {
-            Step::Folder | Step::Destination(_) => self.rows(cx).len(),
-            Step::Sources => self.sources().len(),
+            Step::Folder | Step::Browse | Step::Destination(_) => self.rows(cx).len(),
+            Step::Sources => self.shown_sources(cx).len(),
             Step::Machine => 1,
             Step::Repository(_) | Step::New => return false,
         };
@@ -439,15 +461,13 @@ impl AddProjectDialog {
 
     fn enter(&mut self, submit: bool, window: &mut Window, cx: &mut Context<Self>) {
         match (&self.step, self.highlight.filter(|_| !submit)) {
-            (Step::Folder | Step::Destination(_), Some(at)) => self.open_folder(at, window, cx),
-            (Step::Sources, _) => {
-                if let Some(at) = self.highlight {
-                    self.pick_source(at, window, cx);
-                }
+            (Step::Folder | Step::Browse | Step::Destination(_), Some(at)) => {
+                self.open_folder(at, window, cx)
             }
+            (Step::Sources, _) => self.pick_source(self.highlight.unwrap_or_default(), window, cx),
             (Step::Machine, Some(_)) => self.show(Step::Folder, window, cx),
             (Step::Machine, None) => {}
-            (Step::Folder, None) => self.add_folder(cx),
+            (Step::Folder | Step::Browse, None) => self.add_folder(cx),
             (Step::Repository(_), _) => self.lookup(window, cx),
             (Step::Destination(_), None) => self.clone_repository(cx),
             (Step::New, _) => self.create(cx),
@@ -458,7 +478,7 @@ impl AddProjectDialog {
     fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let step = match &self.step {
             Step::Folder => Step::Machine,
-            Step::Repository(_) | Step::New => Step::Sources,
+            Step::Browse | Step::Repository(_) | Step::New => Step::Sources,
             Step::Destination(picked) => Step::Repository(picked.host),
             Step::Machine | Step::Sources => return,
         };
@@ -762,10 +782,31 @@ impl AddProjectDialog {
         sources
     }
 
+    /// The sources whose title has what is typed.
+    fn shown_sources(&self, cx: &App) -> Vec<Source> {
+        let query = self.value(cx).trim().to_lowercase();
+        self.sources()
+            .into_iter()
+            .filter(|source| source.title().to_lowercase().contains(&query))
+            .collect()
+    }
+
+    /// Whether submitting would make the typed folder.
+    fn will_create(&self, cx: &App) -> bool {
+        let value = self.value(cx);
+        let Some(listing) = &self.listing else {
+            return false;
+        };
+        let leaf = value.trim().strip_prefix(&listing.directory);
+        leaf.is_some_and(|leaf| {
+            !leaf.is_empty() && !listing.entries.iter().any(|(name, _)| name == leaf)
+        })
+    }
+
     fn pick_source(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let step = match self.sources().into_iter().nth(at) {
+        let step = match self.shown_sources(cx).into_iter().nth(at) {
             Some(Source::New) => Step::New,
-            Some(Source::Folder) => Step::Folder,
+            Some(Source::Folder) => Step::Browse,
             Some(Source::Url) => Step::Repository(None),
             Some(Source::Host(host, None)) => Step::Repository(Some(host.kind)),
             Some(Source::Host(_, Some(_))) | None => return,
@@ -780,6 +821,19 @@ enum Source {
     Url,
     /// With what is missing before it can be used.
     Host(&'static Host, Option<String>),
+}
+
+impl Source {
+    fn title(&self) -> String {
+        match self {
+            Self::New => strings::NEW_PROJECT.to_owned(),
+            Self::Folder => strings::LOCAL_FOLDER.to_owned(),
+            Self::Url => strings::GIT_URL.to_owned(),
+            Self::Host(host, _) => {
+                strings::SOURCE_REPOSITORY.replace("{source}", host.picker_label)
+            }
+        }
+    }
 }
 
 fn placeholder_for(kind: Option<&str>) -> String {
