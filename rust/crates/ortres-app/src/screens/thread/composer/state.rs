@@ -37,6 +37,7 @@ use crate::screens::thread::page::{NewThread, ThreadContext, ThreadEvent};
 use crate::screens::thread::queue::stash;
 use crate::screens::thread::queue::state::Queue;
 use crate::screens::thread::requests::state::Requests;
+use crate::screens::thread::voice::Voice;
 
 /// `(environment id, thread id)`; both are empty for the new thread.
 type Key = (String, String);
@@ -355,6 +356,7 @@ pub struct Composer {
     pub recalled: Option<Recalled>,
     _stash: Subscription,
     _dropped: Subscription,
+    pub voice: Voice,
 }
 
 /// The stash is one list for every thread.
@@ -396,6 +398,7 @@ impl Composer {
             recalled: None,
             _stash: stash_changes(window, cx),
             _dropped: cx.observe_global_in::<Dropped>(window, Self::take_dropped),
+            voice: Voice::default(),
         };
         this.draft(&BoxId::Thread, window, cx);
         this
@@ -759,6 +762,7 @@ impl Composer {
                 self.close_popup(window, cx);
             }
             "modelPicker.toggle" => self.open_models(window, cx),
+            "composer.dictation" => self.toggle_voice(cx),
             "composer.focus" => {
                 let id = self.active_box();
                 let input = self.draft(&id, window, cx).input.clone();
