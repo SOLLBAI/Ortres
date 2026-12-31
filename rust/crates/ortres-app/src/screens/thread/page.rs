@@ -54,11 +54,11 @@ impl EventEmitter<ThreadEvent> for ThreadContext {}
 impl ThreadContext {
     pub fn new(route: &Route, cx: &mut Context<Self>) -> Self {
         let (environment_id, thread_id) = thread_of(route);
-        let open = open(thread_id.as_deref(), cx);
+        let open = open_timeline(thread_id.as_deref(), cx);
         let live = cx.observe_global::<Live>(|this, cx| {
             // The timeline can be opened only once there is a connection.
             if this.open.is_none() {
-                this.open = open(this.thread_id.as_deref(), cx);
+                this.open = open_timeline(this.thread_id.as_deref(), cx);
             }
             cx.notify();
         });
@@ -85,7 +85,7 @@ impl ThreadContext {
     }
 }
 
-fn open(thread_id: Option<&str>, cx: &App) -> Option<OpenThread> {
+fn open_timeline(thread_id: Option<&str>, cx: &App) -> Option<OpenThread> {
     Live::get(cx)?.open_thread(thread_id?)
 }
 
