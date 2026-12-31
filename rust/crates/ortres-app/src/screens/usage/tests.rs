@@ -239,6 +239,8 @@ fn formatting_matches_the_rust_usage_format() {
     assert_eq!(format_usage_cost(2.0, None), "$2.00");
     assert_eq!(format_tokens(999.0), "999");
     assert_eq!(format_tokens(1_250.0), "1.25K");
+    assert_eq!(format_tokens(1_500.0), "1.50K");
+    assert_eq!(format_tokens(120_000.0), "120K");
     assert_eq!(format_tokens(2_000_000.0), "2M");
     assert_eq!(format_percent(0.1234, 1), "12.3%");
     assert_eq!(format_percent(0.00001, 1), "<0.1%");
