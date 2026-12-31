@@ -169,7 +169,7 @@ pub fn markdown_view(
             let language = block.lang();
             let meta = block.meta();
             let heading = code_block_heading(language.as_deref(), meta.as_deref());
-            let copied = code_block_copy_payload(&block.code(), language.as_deref());
+            let copied = code_block_copy_payload(&block.code()).to_owned();
             div()
                 .flex()
                 .items_center()

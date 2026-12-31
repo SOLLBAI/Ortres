@@ -130,15 +130,9 @@ pub fn serialize_code_block_to_markdown(source: &str, language: Option<&str>) ->
     )
 }
 
-/// What the copy button puts on the clipboard for a fenced code block: Markdown when the block
-/// has a language, otherwise the plain source without the trailing newline.
-pub fn code_block_copy_payload(source: &str, language: Option<&str>) -> String {
-    match language {
-        Some(language) if !language.is_empty() => {
-            serialize_code_block_to_markdown(source, Some(language))
-        }
-        _ => source.strip_suffix('\n').unwrap_or(source).to_owned(),
-    }
+/// What the copy button puts on the clipboard: the code without its last line break.
+pub fn code_block_copy_payload(source: &str) -> &str {
+    source.strip_suffix('\n').unwrap_or(source)
 }
 
 /// `wrapInlineCode`
@@ -221,13 +215,9 @@ mod tests {
     }
 
     #[test]
-    fn copies_language_blocks_as_markdown_and_plain_blocks_as_source() {
-        assert_eq!(
-            code_block_copy_payload("let x = 1;\n", Some("rust")),
-            "```rust\nlet x = 1;\n```\n\n"
-        );
-        assert_eq!(code_block_copy_payload("plain\n", None), "plain");
-        assert_eq!(code_block_copy_payload("plain\n", Some("")), "plain");
+    fn copies_the_code_without_its_last_line_break() {
+        assert_eq!(code_block_copy_payload("let x = 1;\n"), "let x = 1;");
+        assert_eq!(code_block_copy_payload("plain"), "plain");
     }
 
     #[test]
