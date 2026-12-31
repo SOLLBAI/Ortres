@@ -131,6 +131,8 @@ pub struct Composer {
     pub next_attachment: u64,
     /// The id a new thread gets, kept when its message has to be sent again.
     pub new_thread_id: Option<String>,
+    /// Set for a send after which a new thread opens (`composer.sendAndNewThread`).
+    pub then_new: bool,
     /// The run that is being stopped.
     pub stopping: Option<String>,
     pub picks: Picks,
@@ -174,6 +176,7 @@ impl Composer {
             drafts: HashMap::new(),
             next_attachment: 0,
             new_thread_id: None,
+            then_new: false,
             stopping: None,
             picks: Picks::default(),
             uncertain: HashSet::new(),
@@ -513,6 +516,11 @@ impl Composer {
                 self.close_popup(window, cx);
             }
             "modelPicker.toggle" => self.open_models(window, cx),
+            "composer.focus" => {
+                let id = self.active_box();
+                let input = self.draft(&id, window, cx).input.clone();
+                input.update(cx, |input, cx| input.focus(window, cx));
+            }
             _ => {}
         }
     }
