@@ -15,6 +15,7 @@ mod tool_call;
 mod turns;
 pub mod view;
 
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -75,6 +76,12 @@ enum State {
     Ready,
     Failed(String),
 }
+
+/// The repository each thread's diff tab was last set to, for as long as the app runs.
+#[derive(Default)]
+struct Chosen(HashMap<String, String>);
+
+impl Global for Chosen {}
 
 pub struct DiffPanel {
     context: Entity<ThreadContext>,
@@ -219,6 +226,10 @@ impl DiffPanel {
             )
         });
         let follow = cx.observe(&context, |this: &mut Self, _, cx| this.follow(cx));
+        let repository = context.read(cx).thread_id().and_then(|thread| {
+            let chosen = cx.try_global::<Chosen>()?;
+            chosen.0.get(thread).cloned()
+        });
         let mut this = Self {
             context,
             selection: Selection::default(),
@@ -228,7 +239,7 @@ impl DiffPanel {
             commits: None,
             refs: Vec::new(),
             listed: None,
-            repository: None,
+            repository,
             part: None,
             reached: Reached::default(),
             asked_folders: None,
@@ -437,6 +448,13 @@ impl DiffPanel {
     }
 
     fn choose_repository(&mut self, path: Option<String>, cx: &mut Context<Self>) {
+        if let Some(thread) = self.context.read(cx).thread_id().map(str::to_owned) {
+            let chosen = &mut cx.default_global::<Chosen>().0;
+            match &path {
+                Some(path) => chosen.insert(thread, path.clone()),
+                None => chosen.remove(&thread),
+            };
+        }
         self.repository = path;
         // A commit or a base of the repository being left means nothing in the next one.
         self.base = None;
@@ -534,7 +552,7 @@ impl DiffPanel {
     fn load(&mut self, cx: &mut Context<Self>) {
         self.request += 1;
         cx.notify();
-        let thread_id = self.context.read(cx).thread_id().map(str::to_owned);
+        let thread_id = self.context.read(cx).work_id().map(str::to_owned);
         let (Some(target), Some(thread_id)) = (self.target.clone(), thread_id) else {
             self.state = State::Idle;
             self.show(Loaded::default(), cx);
@@ -914,7 +932,8 @@ impl DiffPanel {
                 .child(self.base_menu(cx))
             });
         toolbar(theme, window)
-            .px_4()
+            .px_2()
+            .gap_2()
             .child(refs)
             .when(!document.files.is_empty(), |bar| {
                 bar.child(stat(document.added, document.removed, code_font(cx), theme))
@@ -1024,7 +1043,7 @@ impl DiffPanel {
     fn render_body(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let has_files = !self.diff.read(cx).document().files.is_empty();
         let missing = self.turn().is_some_and(|turn| turn.missing);
-        if self.context.read(cx).thread_id().is_none() {
+        if self.context.read(cx).work_id().is_none() {
             return message("diff-empty", strings::NO_THREAD, theme);
         }
         if !has_files && !matches!(self.state, State::Failed(_)) {
@@ -1069,7 +1088,10 @@ impl DiffPanel {
                     body.child(
                         div()
                             .flex_none()
-                            .w(px(200.))
+                            // `FileExplorerPane` with `defaultWidthFraction={0.4}`.
+                            .w(relative(0.4))
+                            .min_w(px(160.))
+                            .max_w(px(256.))
                             .h_full()
                             .border_l_1()
                             .border_color(theme.colors.border.opacity(0.6))

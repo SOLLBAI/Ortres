@@ -25,6 +25,7 @@ pub fn keep(cx: &mut App) {
 
 /// Without an icon nothing could bring the window back, so closing it quits.
 fn closed(cx: &mut App) {
+    thread::voice::window_closed(cx);
     if !cx.windows().is_empty() {
         return;
     }
@@ -33,6 +34,26 @@ fn closed(cx: &mut App) {
         return;
     }
     release(cx);
+    rest(cx);
+}
+
+/// Gives the graphics devices back while only the tray icon shows. Windows only: elsewhere the
+/// switch also takes the app out of the Dock. Call with no window open.
+pub(crate) fn rest(cx: &mut App) {
+    if cfg!(windows) && cx.windows().is_empty() {
+        // Windows has switched by the time the task exists.
+        cx.request_windowing(WindowingRequest::Headless)
+            .detach_and_log_err(cx);
+    }
+}
+
+/// Undoes `rest`, which a window needs.
+fn wake(cx: &mut App) {
+    if cfg!(windows) && cx.graphical_environment().is_none() {
+        let environment = GraphicalEnvironment::detect();
+        cx.request_windowing(WindowingRequest::Windowed(environment))
+            .detach_and_log_err(cx);
+    }
 }
 
 /// Drops what holds views of the closed window.
@@ -57,6 +78,7 @@ pub fn open(cx: &mut App) {
     if std::mem::replace(&mut state.opening, true) {
         return;
     }
+    wake(cx);
     let opening = crate::open_app_window(cx);
     cx.spawn(async move |cx| {
         let opened = opening.await;

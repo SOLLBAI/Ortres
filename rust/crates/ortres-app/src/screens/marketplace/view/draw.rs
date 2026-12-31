@@ -3,8 +3,10 @@
 use super::*;
 
 /// The icon the catalog names; brands without one get the catalog's plain box.
-fn item_icon(name: &str) -> IconName {
-    match name {
+fn item_icon(name: &str) -> Icon {
+    Icon::new(match name {
+        "gitlab" => return gitlab_icon(),
+        "slack" => return slack_icon(),
         "github" => IconName::Github,
         "send" => IconName::Send,
         "notebook" => IconName::NotebookText,
@@ -25,7 +27,7 @@ fn item_icon(name: &str) -> IconName {
         "blocks" => IconName::Blocks,
         "bot" => IconName::Bot,
         _ => IconName::Boxes,
-    }
+    })
 }
 
 fn install_label(category: Category) -> &'static str {
@@ -67,12 +69,13 @@ impl MarketplaceView {
             .size(px(side))
             .flex_shrink_0()
             .justify_center()
-            .rounded(Theme::installed(cx).sizes.radius_md)
+            .rounded(px(if side < 32. { 6. } else { 12. }))
             .border_1()
             .border_color(white().opacity(0.08))
+            .shadow_xs()
             .bg(accent.opacity(0.14))
             .text_color(accent)
-            .child(Icon::new(item_icon(&item.icon)).size(px(glyph)))
+            .child(item_icon(&item.icon).size(px(glyph)))
     }
 
     fn section_count(&self, section: Section) -> Option<usize> {
@@ -203,16 +206,24 @@ impl MarketplaceView {
     }
 
     fn heading(&self, narrow: bool, cx: &mut Context<Self>) -> Div {
-        let machine = match self.environment_label() {
-            // One server, so there is nothing else to choose.
-            Some(label) => div()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(Theme::installed(cx).colors.foreground)
-                .child(label),
+        let machine = match self.state.environment_id() {
+            // The page shows one server, so a pick has nothing to change.
+            Some(id) => Choice::new("marketplace-environment", id)
+                .options(
+                    self.state
+                        .machines
+                        .iter()
+                        .map(|machine| (machine.id.clone(), machine.label.clone())),
+                )
+                .aria_label(s::INSTALLING_ON)
+                .xs()
+                .width(208.)
+                .into_any_element(),
             None => div()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(Theme::installed(cx).colors.foreground)
-                .child(s::NO_MACHINES),
+                .child(s::NO_MACHINES)
+                .into_any_element(),
         };
         let title = v_flex()
             .flex_1()
@@ -231,6 +242,7 @@ impl MarketplaceView {
             .child(
                 h_flex()
                     .flex_wrap()
+                    .items_center()
                     .gap_2()
                     .pt_1()
                     .text_xs()
@@ -308,29 +320,23 @@ impl MarketplaceView {
     fn filters(&self, cx: &mut Context<Self>) -> Div {
         let view = cx.weak_entity();
         let chosen = self.state.sort;
-        let sort = KitButton::new("marketplace-sort")
-            .outline()
-            .small()
-            .label(chosen.label())
-            .dropdown_menu(move |mut menu, _, _| {
-                for sort in Sort::ALL {
-                    let view = view.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(sort.label())
-                            .checked(sort == chosen)
-                            .on_click(move |_, window, cx| {
-                                let _ = view.update(cx, |this, cx| {
-                                    this.act(UiAction::SetSort(sort), window, cx);
-                                });
-                            }),
-                    );
-                }
-                menu
+        // The web's trigger shows the value itself, its list the labels.
+        let sort = Choice::new("marketplace-sort", chosen.value())
+            .options(Sort::ALL.map(|sort| (sort.value(), sort.label())))
+            .several(chosen.value(), [chosen.value()])
+            .tall()
+            .on_pick(move |value, window, cx| {
+                let Some(sort) = Sort::ALL
+                    .into_iter()
+                    .find(|sort| sort.value() == value.as_ref())
+                else {
+                    return;
+                };
+                let _ = view.update(cx, |this, cx| {
+                    this.act(UiAction::SetSort(sort), window, cx);
+                });
             });
-        let mut row = h_flex()
-            .flex_wrap()
-            .gap_2()
-            .child(div().w(px(160.)).child(sort));
+        let mut row = h_flex().flex_wrap().items_center().gap_2().child(sort);
         for tag in all_tags(&self.state.items).into_iter().take(12) {
             let active = self.state.tag.as_ref() == Some(&tag);
             let chosen = (!active).then(|| tag.clone());
@@ -451,7 +457,7 @@ impl MarketplaceView {
                     .min_w_0()
                     .truncate()
                     .text_size(px(11.))
-                    .text_color(colors.muted_foreground)
+                    .text_color(colors.muted_foreground.opacity(0.8))
                     .child(reach),
             )
             .child(
@@ -558,6 +564,7 @@ impl MarketplaceView {
             .w_full()
             .max_w(px(1152.))
             .p_6()
+            .pb_12()
             .gap_5()
             .when(narrow, |page| page.child(self.section_pills(cx)))
             .child(self.heading(narrow, cx))
@@ -1397,33 +1404,23 @@ impl MarketplaceView {
 
     fn scope(&self, chosen: InstallScope, cx: &mut Context<Self>) -> Div {
         let view = cx.weak_entity();
-        let label = |scope: InstallScope| match scope {
-            InstallScope::Global => s::GLOBAL,
-            InstallScope::Project => s::PROJECT,
-            InstallScope::Agent => s::AGENT_SPECIFIC,
-        };
-        let select = KitButton::new("marketplace-scope")
-            .outline()
-            .small()
-            .label(label(chosen))
-            .dropdown_menu(move |mut menu, _, _| {
-                for scope in [
-                    InstallScope::Global,
-                    InstallScope::Project,
-                    InstallScope::Agent,
-                ] {
-                    let view = view.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(label(scope))
-                            .checked(scope == chosen)
-                            .on_click(move |_, window, cx| {
-                                let _ = view.update(cx, |this, cx| {
-                                    this.act(UiAction::SetDialogScope(scope), window, cx);
-                                });
-                            }),
-                    );
-                }
-                menu
+        // As the sort list: the value on the trigger, the labels in the list.
+        let select = Choice::new("marketplace-scope", chosen.value())
+            .options(InstallScope::ALL.map(|scope| (scope.value(), scope.label())))
+            .several(chosen.value(), [chosen.value()])
+            .aria_label(s::SCOPE)
+            .tall()
+            .fill()
+            .on_pick(move |value, window, cx| {
+                let Some(scope) = InstallScope::ALL
+                    .into_iter()
+                    .find(|scope| scope.value() == value.as_ref())
+                else {
+                    return;
+                };
+                let _ = view.update(cx, |this, cx| {
+                    this.act(UiAction::SetDialogScope(scope), window, cx);
+                });
             });
         v_flex()
             .gap_2()
@@ -1433,7 +1430,7 @@ impl MarketplaceView {
                     .font_weight(FontWeight::MEDIUM)
                     .child(s::SCOPE),
             )
-            .child(h_flex().child(select))
+            .child(select)
     }
 
     fn choices(

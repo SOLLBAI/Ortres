@@ -33,6 +33,8 @@ two-face = { version = "0.4.5", default-features = false, features = ["syntect-f
 rustls-native-certs = "0.8"
 # The screen of a terminal: what the shell wrote, as cells with colours.
 vt100 = "0.18.1"
+# The microphone of voice input. On Linux it needs ALSA.
+cpal = "0.18"
 # Looks for updates of an installed copy, and checks what it downloaded.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
 sha2 = "0.10"
@@ -52,6 +54,11 @@ tray-icon = { version = "0.28", default-features = false }
 # It plays the server itself, with arguments a test harness would take for its own.
 [[test]]
 name = "local_server"
+harness = false
+
+# It runs the app's own loop, which needs the main thread.
+[[test]]
+name = "tray"
 harness = false
 
 [features]
@@ -76,6 +83,8 @@ gpui-kit = { version = "=1.2.0", default-features = false, features = [
   "test-support",
 ] }
 tokio = { version = "1", default-features = false, features = ["macros", "rt", "sync", "time"] }
+# The version `ortres-client` has; the start test plays the server with it.
+tokio-tungstenite = "=0.27.0"
 
 [lints.rust]
 unsafe_code = "forbid"

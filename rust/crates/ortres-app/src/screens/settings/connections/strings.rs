@@ -399,3 +399,61 @@ pub fn back_no_codes(source: &str, target: &str) -> String {
 pub fn back_no_address(source: &str, target: &str) -> String {
     format!("{target} cannot link back: this app has no address for {source} it can reach.")
 }
+
+pub const THIS_APP: &str = "This app";
+pub const LOCAL_ENVIRONMENT: &str = "Local environment";
+pub const LOCAL_ON_NOTE: &str =
+    "Run agents on this computer. Turn off to use Ortres only with remote environments.";
+pub const LOCAL_OFF_NOTE: &str = "Turned off. Agents only run in remote environments.";
+pub const TURN_OFF_QUESTION: &str = "Turn off local environment?";
+pub const TURN_ON_QUESTION: &str = "Turn on local environment?";
+pub const TURN_OFF_NOTE: &str = "Ortres will restart without running a server on this computer. Any agents and terminals running here will stop, and other devices will no longer be able to connect to this computer. Your projects, history, and remote environments are unaffected.";
+pub const TURN_ON_NOTE: &str =
+    "Ortres will restart and start running a server on this computer again.";
+pub const TURN_OFF: &str = "Restart and turn off";
+pub const TURN_ON: &str = "Restart and turn on";
+pub const LOCAL_FAILED: &str = "Couldn't change this setting.";
+pub const THIS_DEVICE: &str = "This device";
+pub const LAN: &str = "LAN";
+pub const TAILSCALE_HTTPS: &str = "Tailscale HTTPS";
+pub const TAILSCALE: &str = "Tailscale";
+pub const VPN: &str = "VPN";
+pub const SIGN_IN_REFUSED: &str = "Sign-in refused";
+pub const SIGN_IN_REFUSED_NOTE: &str =
+    "The host refused this device's sign-in. Pair this address again with Add route.";
+pub const ADD_ROUTE: &str = "Add route";
+pub const REMOVE_ROUTE: &str = "Remove route";
+pub const ROUTE_ADDED: &str = "Route added";
+
+pub fn remove_route_label(route: &str) -> String {
+    format!("Remove {route} route")
+}
+
+pub fn remove_route_question(route: &str) -> String {
+    format!("Remove {route} route?")
+}
+
+pub fn route_added_note(environment: &str) -> String {
+    format!("{environment} now has another way to connect.")
+}
+pub const SHARING: &str = "Pull request sharing";
+pub const SHARING_NOTE: &str = "Machines you trust here can read PR data through each other's source control access. Enable both machines. Read and act may use broader permissions than the machine that owns them. This applies only to this device.";
+pub const SHARING_FAILED: &str = "Could not save pull request routing permission";
+/// The values are those of `PullRequestRoutingPermission`.
+pub const SHARING_CHOICES: [(&str, &str); 3] = [
+    ("off", "Off"),
+    ("read", "Read PRs"),
+    ("read-write", "Read and act"),
+];
+
+pub fn sharing_label(environment: &str) -> String {
+    format!("{environment} pull request routing")
+}
+
+pub fn read_and_act(machines: &str) -> String {
+    format!("{machines} read and act")
+}
+
+pub fn read_prs(machines: &str) -> String {
+    format!("{machines} read PRs")
+}

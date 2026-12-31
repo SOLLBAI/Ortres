@@ -19,7 +19,7 @@ const FAILED: &str = "Retry update";
 
 static RESTART: AtomicBool = AtomicBool::new(false);
 
-/// Whether the app quit to start again as the new version.
+/// Whether the app quit to start again.
 pub fn restart_asked() -> bool {
     RESTART.load(Ordering::Relaxed)
 }
@@ -59,14 +59,19 @@ pub fn label(cx: &App) -> Option<Label> {
     label_of(&cx.try_global::<Offer>()?.phase)
 }
 
+/// Quits to start again.
+pub fn restart(cx: &mut App) {
+    RESTART.store(true, Ordering::Relaxed);
+    cx.quit();
+}
+
 /// Goes on with the update; once it is installed, the app starts again.
 pub fn click(cx: &mut App) {
     let updates = cx
         .try_global::<Offer>()
         .and_then(|offer| offer.updates.clone());
     if updates.is_some_and(|updates| updates.click()) {
-        RESTART.store(true, Ordering::Relaxed);
-        cx.quit();
+        restart(cx);
     }
 }
 

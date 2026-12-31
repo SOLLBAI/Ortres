@@ -1,16 +1,26 @@
 //! A comment on lines of an open file (`buildFileReviewComment`), which goes into the message
-//! box. It is about the selected lines, or the one with the caret.
+//! box. It is about the selected lines, or the one with the caret, and is shown on the file
+//! for as long as the box holds it.
 
-use gpui_kit::component::input::{InputEvent, TextareaState};
+use std::cell::RefCell;
+use std::ops::Range;
+use std::rc::Rc;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
+use gpui_kit::component::input::{
+    InputEvent, LineDecoration, LineDecorationProvider, TextareaState,
+};
 use gpui_kit::*;
 
-use super::{Body, FileView};
+use super::{Body, FileView, strings};
+use crate::screens::thread::composer::state::box_holds;
 use crate::screens::thread::page::ThreadEvent;
 use crate::screens::thread::panel::diff::comment::{Comment, to_message};
-use crate::screens::thread::panel::diff::strings;
+use crate::screens::thread::panel::diff::strings as strings_of_diff;
 use crate::theme::Theme;
 use crate::ui::input::textarea_state;
-use crate::ui::{Button, ButtonSize, ButtonVariant, TextareaField};
+use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, TextareaField};
 
 /// A comment being written.
 pub struct FileDraft {
@@ -18,6 +28,46 @@ pub struct FileDraft {
     last: usize,
     input: Entity<TextareaState>,
     _submit: Subscription,
+}
+
+/// A comment that went into the message box.
+pub struct Sent {
+    first: usize,
+    last: usize,
+    text: String,
+    /// What it wrote into the box.
+    message: String,
+}
+
+/// The lines, from 0, that the comments still in the box are about.
+pub(super) type Marked = Rc<RefCell<Vec<(usize, usize)>>>;
+
+/// Marks the commented lines of an editor.
+pub(super) struct Marks(pub Marked);
+
+impl LineDecorationProvider for Marks {
+    fn line_decorations(&self, rows: Range<usize>, cx: &App) -> Vec<LineDecoration> {
+        let color = Theme::installed(cx).colors.primary;
+        let marked = self.0.borrow();
+        rows.filter_map(|row| {
+            let mut over = marked
+                .iter()
+                .filter(|(first, last)| (*first..=*last).contains(&row))
+                .peekable();
+            over.peek()?;
+            let line = LineDecoration::new(row).with_background(color.opacity(0.07));
+            Some(if over.any(|(_, last)| *last == row) {
+                line.with_gutter_icon(IconName::MessageCircle.path(), color)
+            } else {
+                line
+            })
+        })
+        .collect()
+    }
+
+    fn has_gutter_icons(&self) -> bool {
+        !self.0.borrow().is_empty()
+    }
 }
 
 /// `formatFileCommentRange`, lines counted from 0.
@@ -92,8 +142,24 @@ impl FileView {
     }
 
     pub(super) fn write_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (first, last) = self.selected_lines(cx).unwrap_or_default();
-        let input = textarea_state(window, cx, strings::COMMENT_PLACEHOLDER);
+        let lines = self.selected_lines(cx).unwrap_or_default();
+        self.write_comment_on(lines, window, cx);
+    }
+
+    /// The gutter button of a line: about the selected lines when the line is one of them.
+    fn comment_at(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let selected = self.selected_lines(cx);
+        let lines = selected.filter(|(first, last)| (*first..=*last).contains(&row));
+        self.write_comment_on(lines.unwrap_or((row, row)), window, cx);
+    }
+
+    fn write_comment_on(
+        &mut self,
+        (first, last): (usize, usize),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = textarea_state(window, cx, strings_of_diff::COMMENT_PLACEHOLDER);
         input.update(cx, |input, cx| input.focus(window, cx));
         let submit = cx.subscribe_in(&input, window, |this, _, event, window, cx| {
             if let InputEvent::PressEnter {
@@ -122,10 +188,147 @@ impl FileView {
             return;
         };
         let message = file_comment(&self.path, draft.first, draft.last, &text, &contents);
+        self.sent.push(Sent {
+            first: draft.first,
+            last: draft.last,
+            text: text.trim().to_owned(),
+            message: message.clone(),
+        });
         self.comment = None;
         self.context
             .update(cx, |_, cx| cx.emit(ThreadEvent::InsertText(message)));
         cx.notify();
+    }
+
+    /// The row of the editor under the pointer, for its gutter button.
+    pub(super) fn point_at(&mut self, at: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+        let row = match (&self.body, at) {
+            (Body::Text(editor), Some(at)) if !self.other_mode => {
+                let editor = editor.read(cx);
+                editor.visible_row_range().and_then(|mut rows| {
+                    rows.find(|row| {
+                        editor
+                            .row_bounds(*row)
+                            .is_some_and(|line| at.y >= line.top() && at.y < line.bottom())
+                    })
+                })
+            }
+            _ => None,
+        };
+        if row != self.pointed {
+            self.pointed = row;
+            cx.notify();
+        }
+    }
+
+    /// The `+` in the gutter of the pointed row.
+    pub(super) fn gutter_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (Body::Text(editor), Some(row), None) = (&self.body, self.pointed, &self.comment)
+        else {
+            return None;
+        };
+        let line = editor.read(cx).row_bounds(row)?;
+        let top = line.top() - self.editor_bounds.get().top();
+        let label = strings_of_diff::COMMENT_ON_LINE.replace("{line}", &(row + 1).to_string());
+        Some(
+            div()
+                .absolute()
+                .top(top)
+                .left(px(2.))
+                .occlude()
+                .child(
+                    IconButton::new("file-gutter-comment", IconName::Plus)
+                        .label(label)
+                        .size(ButtonSize::IconMicro)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.comment_at(row, window, cx);
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// A gutter of the long-text view asked for a comment.
+    pub(super) fn comment_on_row(
+        &mut self,
+        row: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.comment_at(row, window, cx);
+    }
+
+    /// The comments the box still holds, and the marks on their lines.
+    pub(super) fn sent_comments(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let context = self.context.read(cx);
+        let held: Vec<(usize, &Sent)> = self
+            .sent
+            .iter()
+            .enumerate()
+            .filter(|(_, sent)| box_holds(context, &sent.message, cx))
+            .collect();
+        *self.marked.borrow_mut() = held.iter().map(|(_, it)| (it.first, it.last)).collect();
+        if held.is_empty() {
+            return None;
+        }
+        let theme = Theme::installed(cx).clone();
+        let primary = theme.colors.primary;
+        let held: Vec<(usize, String, String)> = held
+            .into_iter()
+            .map(|(index, it)| (index, range_label(it.first, it.last), it.text.clone()))
+            .collect();
+        let rows = held.into_iter().map(|(index, range, text)| {
+            div()
+                .flex()
+                .items_start()
+                .gap_2p5()
+                .px_3()
+                .py_1p5()
+                .border_l_2()
+                .border_color(primary.opacity(0.55))
+                .bg(primary.opacity(0.045))
+                .text_sm()
+                .child(
+                    Icon::new(IconName::MessageCircle)
+                        .size_3p5()
+                        .text_color(primary.opacity(0.7)),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(theme.colors.muted_foreground)
+                        .child(range),
+                )
+                .child(div().flex_1().min_w_0().child(text))
+                .child(
+                    IconButton::new(format!("file-comment-delete-{index}"), IconName::Trash)
+                        .label(strings::DELETE_COMMENT)
+                        .size(ButtonSize::IconMicro)
+                        .variant(ButtonVariant::GhostMuted)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if index >= this.sent.len() {
+                                return;
+                            }
+                            let sent = this.sent.remove(index);
+                            this.context
+                                .update(cx, |_, cx| cx.emit(ThreadEvent::RemoveText(sent.message)));
+                            cx.notify();
+                        })),
+                )
+        });
+        Some(
+            div()
+                .id("file-comments")
+                .flex_none()
+                .max_h(px(120.))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .py_1()
+                .children(rows.collect::<Vec<_>>())
+                .into_any_element(),
+        )
     }
 
     pub(super) fn comment_box(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -155,7 +358,7 @@ impl FileView {
                 .child(
                     TextareaField::new("file-comment-text", draft.input.clone())
                         .height(px(72.))
-                        .aria_label(strings::COMMENT),
+                        .aria_label(strings_of_diff::COMMENT),
                 )
                 .child(
                     div()
@@ -169,11 +372,11 @@ impl FileView {
                                 .truncate()
                                 .text_size(small)
                                 .text_color(muted)
-                                .child(format!("{range} · {}", strings::COMMENT_HINT)),
+                                .child(format!("{range} · {}", strings_of_diff::COMMENT_HINT)),
                         )
                         .child(
                             Button::new("file-comment-cancel")
-                                .label(strings::CANCEL)
+                                .label(strings_of_diff::CANCEL)
                                 .size(ButtonSize::Xs)
                                 .variant(ButtonVariant::GhostMuted)
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -183,7 +386,7 @@ impl FileView {
                         )
                         .child(
                             Button::new("file-comment-send")
-                                .label(strings::COMMENT)
+                                .label(strings_of_diff::COMMENT)
                                 .size(ButtonSize::Xs)
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.send_comment(window, cx);

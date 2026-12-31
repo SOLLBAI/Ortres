@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::text::TextView;
 use gpui_kit::component::Icon;
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -20,7 +21,9 @@ use crate::screens::thread::composer::banner::{Banner, Tone};
 use crate::screens::thread::composer::control::mark;
 use crate::screens::thread::composer::popup::{Choice, Edge, PopupKind, anchored};
 use crate::screens::thread::composer::state::Composer;
+use crate::screens::thread::timeline::split::with_line_breaks;
 use crate::theme::Theme;
+use crate::ui::markdown::{MarkdownOptions, markdown_view};
 use crate::ui::{ButtonSize, ButtonVariant, IconButton, InlineButton, InlineButtonTone, Tooltip};
 
 /// `max-h-80`
@@ -291,7 +294,7 @@ impl Composer {
                 approval.request_id
             )))
             .role(Role::Group)
-            .aria_label(heading.clone())
+            .aria_label(format!("Approval from {from}"))
             .flex_none()
             .flex()
             .flex_col()
@@ -304,6 +307,7 @@ impl Composer {
             .text_xs()
             .child(div().font_weight(FontWeight::MEDIUM).child(heading))
             .child(self.approval_detail(approval, words, cx))
+            .children(approval.app_name.clone().map(muted))
             .children(gone)
             .children(approval.reason.clone().map(muted))
             .children(explanation)
@@ -518,7 +522,10 @@ impl Composer {
                     div()
                         .pt(px(2.))
                         .text_color(colors.foreground.opacity(0.85))
-                        .child(asked.text.clone()),
+                        .child(self.prose(
+                            format!("question-text-{}-{}", request.request_id, open.index),
+                            &asked.text,
+                        )),
                 )
                 .child(div().ml(px(-6.)).mt(px(6.)).children(options))
         });
@@ -546,6 +553,17 @@ impl Composer {
             .child(header)
             .children(body);
         Banner::new("question", Tone::Neutral, panel)
+    }
+
+    /// The agent's words as Markdown, with its line breaks kept.
+    fn prose(&self, id: String, text: &str) -> TextView {
+        let options = MarkdownOptions {
+            cwd: self.cwd(),
+            thread_id: self.thread_id().map(str::to_owned),
+            ..MarkdownOptions::default()
+        };
+        let source = with_line_breaks(text).unwrap_or_else(|| text.to_owned());
+        markdown_view(SharedString::from(id), source, options)
     }
 
     fn question_option(
@@ -634,8 +652,16 @@ impl Composer {
                     .pl_8()
                     .pr_2()
                     .pb(px(6.))
+                    .text_xs()
                     .text_color(colors.foreground.opacity(0.7))
-                    .child(preview)
+                    .child(self.prose(
+                        format!(
+                            "question-preview-{}-{}-{index}",
+                            open.request().request_id,
+                            open.index
+                        ),
+                        &preview,
+                    ))
             }))
             .into_any_element()
     }

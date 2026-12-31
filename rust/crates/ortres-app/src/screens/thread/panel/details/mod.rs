@@ -1,12 +1,12 @@
 //! The thread details: the folder and branch a thread works in, its pull requests and issues,
 //! its servers, automations and related threads, and what it has used.
 
-mod issues;
+pub(super) mod issues;
 pub mod items;
 mod open_in;
 pub use open_in::open_favorite;
-mod pull_requests;
-mod request_rules;
+pub(super) mod pull_requests;
+pub(super) mod request_rules;
 pub mod row;
 mod strings;
 #[cfg(test)]
@@ -341,7 +341,7 @@ impl DetailsView {
         );
         Some(
             row::button("details-changes", name, content)
-                .disabled(self.context.read(cx).thread_id().is_none())
+                .disabled(self.context.read(cx).work_id().is_none())
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.context.update(cx, |_, cx| {
                         cx.emit(ThreadEvent::OpenPanel(PanelTab::Changes));
