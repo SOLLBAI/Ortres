@@ -1013,11 +1013,7 @@ impl Render for IssueList {
             .children(chips)
             .children(alert);
         parts::page(&self.theme)
-            .child(parts::header(
-                &self.theme,
-                parts::ISSUES,
-                self.search.project.as_deref(),
-            ))
+            .child(parts::header(parts::ISSUES, self.search.project.as_deref()))
             .child(parts::column(head))
             .child(div().flex_1().min_h_0().child(self.body(cx)))
     }
