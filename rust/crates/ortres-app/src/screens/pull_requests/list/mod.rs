@@ -1071,7 +1071,6 @@ impl Render for PullRequestList {
             .children(self.alert(cx));
         parts::page(&self.theme)
             .child(parts::header(
-                &self.theme,
                 parts::PULL_REQUESTS,
                 self.search.project.as_deref(),
             ))
