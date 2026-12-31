@@ -1759,6 +1759,181 @@ impl BrowserView {
             )
             .into_any_element()
     }
+
+    /// A load that failed, or a file that came instead of a page.
+    fn render_failed(&self, nav: &Nav, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let Nav::Failed {
+            url,
+            code,
+            description,
+            download,
+        } = nav
+        else {
+            return div().into_any_element();
+        };
+        let host = model::host_of(url).to_owned();
+        let has_control = self.has_control();
+        let button = |id: &'static str, label: &'static str| {
+            Button::new(id)
+                .label(label)
+                .size(ButtonSize::Sm)
+                .variant(ButtonVariant::Outline)
+        };
+        let reload = button("browser-reload", strings::RELOAD)
+            .disabled(!has_control)
+            .on_click(cx.listener(|this, _, _, _| this.send(json!({ "type": "reload" }))));
+        let page = div()
+            .id("browser-failed")
+            .role(Role::Alert)
+            .size_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .justify_center()
+            .gap_3()
+            .px_8()
+            .text_sm();
+        let title = |text: &'static str| {
+            div()
+                .text_base()
+                .font_weight(FontWeight::MEDIUM)
+                .child(text)
+        };
+        if let Some((id, file_name)) = download {
+            let text = strings::NOT_SHOWN_TEXT
+                .replace("{fileName}", file_name)
+                .replace("{host}", &host);
+            let (open, id, file_name) = (url.clone(), id.clone(), file_name.clone());
+            return page
+                .child(title(strings::NOT_SHOWN))
+                .child(div().text_color(theme.colors.muted_foreground).child(text))
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            button("browser-open-external", strings::OPEN_IN_BROWSER)
+                                .on_click(move |_, _, cx| cx.open_url(&open)),
+                        )
+                        .child(button("browser-download", strings::DOWNLOAD).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.save_download(id.clone(), file_name.clone(), cx);
+                            }),
+                        )),
+                )
+                .into_any_element();
+        }
+        let reason = strings::UNREACHABLE_HOST
+            .replace("{host}", &host)
+            .replace("{reason}", model::friendly_reason(description));
+        let error = if description.is_empty() {
+            let code = code.unsigned_abs();
+            if code == 0 {
+                "ERR_FAILED".to_owned()
+            } else {
+                format!("ERR_{code}")
+            }
+        } else {
+            description.clone()
+        };
+        let checks = [
+            strings::CHECK_CONNECTION,
+            strings::CHECK_SERVER,
+            strings::CHECK_PROXY,
+        ];
+        page.child(title(strings::UNREACHABLE))
+            .child(
+                div()
+                    .text_color(theme.colors.muted_foreground)
+                    .child(reason),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .text_color(theme.colors.muted_foreground)
+                    .child(strings::TRY)
+                    .children(checks.map(|check| div().pl_3().child(format!("• {check}")))),
+            )
+            .when(self.details, |page| {
+                page.child(
+                    div()
+                        .text_xs()
+                        .font_family(super::super::shared::code_font(cx))
+                        .text_color(theme.colors.muted_foreground)
+                        .child(error),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(
+                        button(
+                            "browser-details",
+                            if self.details {
+                                strings::HIDE_DETAILS
+                            } else {
+                                strings::DETAILS
+                            },
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.details = !this.details;
+                            cx.notify();
+                        })),
+                    )
+                    .child(reload),
+            )
+            .into_any_element()
+    }
+
+    fn render_notices(&self, theme: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut notices = Vec::new();
+        if let Some((title, detail)) = &self.error {
+            notices.push(
+                notice(format!("{title}: {detail}"), theme)
+                    .id("browser-error")
+                    .role(Role::Alert)
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.error = None;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if let Some((id, file_name)) = self.page.download.clone() {
+            let words = strings::DOWNLOADED.replace("{fileName}", &file_name);
+            notices.push(
+                notice(words, theme)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        Button::new("browser-save")
+                            .label(strings::SAVE)
+                            .size(ButtonSize::Xs)
+                            .variant(ButtonVariant::Outline)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.save_download(id.clone(), file_name.clone(), cx);
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        }
+        notices
+    }
+}
+
+/// What the menu of the tab shows.
+struct Menu {
+    view: Entity<BrowserView>,
+    fills: bool,
+    color_scheme: String,
+    zoom: f64,
+    profile: String,
 }
 
 impl Menu {
