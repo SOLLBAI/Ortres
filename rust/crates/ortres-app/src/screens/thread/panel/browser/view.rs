@@ -2,7 +2,7 @@
 //! (`PreviewView.tsx` and `ServerBrowserSurface.tsx`).
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::input::{InputEvent, InputState, SelectAll};
@@ -21,6 +21,7 @@ use tokio::sync::mpsc;
 use super::super::file::document::save_as;
 use super::super::shared::{failure, is_connected, may, menu_button, message, notice, tool_button};
 use super::frame::{Picture, decode};
+use super::history::{self, Visit};
 use super::keys::DomKey;
 use super::model::{self, LocalServer, Nav, Session, Sessions};
 use super::{strings, wire};
@@ -117,6 +118,10 @@ pub struct BrowserView {
     pub(super) recorded: bool,
     pub(super) sessions: Sessions,
     pub(super) servers: Vec<LocalServer>,
+    /// The addresses of the project's scripts that the servers were last asked for.
+    server_urls: Vec<String>,
+    /// The project's visits, the newest first.
+    pub(super) visits: Vec<Visit>,
     events: Option<Task<()>>,
     server_events: Option<Task<()>>,
     connect: Connect,
@@ -140,6 +145,32 @@ pub struct BrowserView {
     grow: Option<Task<()>>,
     resize: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// The thread's project and the addresses its scripts name.
+fn project(thread_id: &str, cx: &App) -> (Option<String>, Vec<String>) {
+    let found = Live::get(cx).and_then(Live::shell).and_then(|shell| {
+        let snapshot = shell.snapshot.as_ref()?;
+        let thread = snapshot.threads.iter().find(|row| row.id() == thread_id)?;
+        let id = thread.str("projectId")?;
+        let row = snapshot.projects.iter().find(|row| row.id() == id)?;
+        let scripts = row.value().get("scripts").and_then(Value::as_array);
+        let urls = scripts
+            .into_iter()
+            .flatten()
+            .filter_map(|script| script.get("previewUrl")?.as_str());
+        Some((id.to_owned(), model::bounded_urls(urls)))
+    });
+    match found {
+        Some((id, urls)) => (Some(id), urls),
+        None => (None, Vec::new()),
+    }
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |time| time.as_millis() as i64)
 }
 
 impl BrowserView {
@@ -188,6 +219,8 @@ impl BrowserView {
             recorded: false,
             sessions: Sessions::default(),
             servers: Vec::new(),
+            server_urls: Vec::new(),
+            visits: Vec::new(),
             events: None,
             server_events: None,
             connect: Box::new(connect_live),
@@ -289,6 +322,7 @@ impl BrowserView {
                     json!({}),
                     |this: &mut Self, event, cx| {
                         this.sessions.apply(&event, &this.thread_id);
+                        this.name_visit(cx);
                         this.sync(cx);
                     },
                     cx,
@@ -299,14 +333,24 @@ impl BrowserView {
                 .sessions
                 .active()
                 .is_none_or(|session| session.nav == Nav::Idle);
+            let (project, urls) = project(&self.thread_id, cx);
+            if let Some(project) = project {
+                self.read_history(&project, cx);
+            }
             if !empty {
                 self.server_events = None;
-            } else if self.server_events.is_none() {
+            } else if self.server_events.is_none() || urls != self.server_urls {
+                self.server_urls = urls;
+                let payload = if self.server_urls.is_empty() {
+                    json!({})
+                } else {
+                    json!({ "configuredUrls": self.server_urls })
+                };
                 self.server_events = wire::follow(
                     "subscribeDiscoveredLocalServers",
-                    json!({}),
+                    payload,
                     |this: &mut Self, list, cx| {
-                        this.servers = model::local_servers(&list);
+                        this.servers = model::local_servers(&list, &this.server_urls);
                         cx.notify();
                     },
                     cx,
@@ -585,6 +629,7 @@ impl BrowserView {
     /// Loads `url` in the tab, or in a new one.
     pub(super) fn navigate(&mut self, url: String, cx: &mut Context<Self>) {
         self.error = None;
+        self.change_history(|visits| history::record(visits, &url, now_ms()), cx);
         if self.sessions.active().is_some() {
             self.send(json!({ "type": "navigate", "url": url }));
             return;
@@ -607,6 +652,44 @@ impl BrowserView {
         live::call(cx, "preview.open", payload, |this, result, cx| {
             this.changed(strings::OPEN_FAILED, result, cx);
         });
+    }
+
+    /// Names the visit after the page that was loaded.
+    fn name_visit(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.sessions.active() else {
+            return;
+        };
+        let (url, title) = (session.nav.url().to_owned(), session.title.clone());
+        self.change_history(
+            |visits| {
+                history::name(visits, &url, &title);
+            },
+            cx,
+        );
+    }
+
+    fn read_history(&mut self, project: &str, cx: &App) {
+        let stored = Live::get(cx).map(|live| live.preferences().values());
+        let stored = stored.and_then(|values| values.get(history::PREFERENCE));
+        self.visits = history::read(stored, project);
+    }
+
+    /// Changes the project's visits and keeps them.
+    fn change_history(&mut self, change: impl FnOnce(&mut Vec<Visit>), cx: &mut Context<Self>) {
+        let held = self.visits.clone();
+        change(&mut self.visits);
+        let (Some(project), _) = project(&self.thread_id, cx) else {
+            return;
+        };
+        if self.visits == held {
+            return;
+        }
+        let stored = Live::get(cx).map(|live| live.preferences().values());
+        let stored = stored.and_then(|values| values.get(history::PREFERENCE));
+        let value = history::write(stored, &project, &self.visits);
+        // The list still holds here; only the next start would miss it.
+        let _ = live::save_preferences(cx, &[(history::PREFERENCE, value)]);
+        cx.notify();
     }
 
     /// Takes the session a call returned, or says why there is none.
@@ -1020,7 +1103,12 @@ impl BrowserView {
         }
     }
 
-    fn render_address_bar(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn render_address_bar(
+        &self,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let session = self.sessions.active();
         // A tab on the server moves only for the viewer who has control.
         let locked = session.is_some() && !self.has_control();
@@ -1028,6 +1116,7 @@ impl BrowserView {
         let url = session
             .map(|it| it.nav.url().to_owned())
             .unwrap_or_default();
+        let typing = self.address.focus_handle(cx).is_focused(window);
         let view = cx.entity();
         let menu = session.map(|session| Menu {
             view: view.clone(),
@@ -1046,10 +1135,10 @@ impl BrowserView {
             .flex_none()
             .items_center()
             .gap_1()
+            .h(px(40.))
             .px_2()
-            .py_1()
             .border_b_1()
-            .border_color(theme.colors.border)
+            .border_color(theme.colors.border.opacity(0.6))
             .child(
                 tool_button("browser-back", AssetIcon::ArrowLeft, strings::BACK, false)
                     .disabled(locked || !session.is_some_and(|it| it.can_go_back))
@@ -1083,8 +1172,20 @@ impl BrowserView {
             })
             .child(
                 div()
+                    .flex()
+                    .flex_col()
+                    .justify_center()
                     .flex_1()
                     .min_w_0()
+                    .h(px(28.))
+                    .rounded(theme.sizes.radius_md)
+                    .border_1()
+                    .border_color(if typing {
+                        theme.colors.ring
+                    } else {
+                        transparent_black()
+                    })
+                    .hover(|field| field.bg(theme.colors.accent.opacity(0.4)))
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                         if event.keystroke.key == "escape" {
                             // Filled again from the page's address at the next draw.
@@ -1096,6 +1197,7 @@ impl BrowserView {
                     .child(
                         InputField::new("browser-address", self.address.clone())
                             .size(InputSize::Sm)
+                            .borderless()
                             .disabled(locked)
                             .aria_label(strings::ADDRESS),
                     ),
@@ -1399,7 +1501,13 @@ impl BrowserView {
                 .children(children)
                 .into_any_element()
         };
-        let line = |text: SharedString| div().max_w(px(384.)).child(text).into_any_element();
+        let line = |text: SharedString| {
+            div()
+                .w_full()
+                .max_w(px(384.))
+                .child(text)
+                .into_any_element()
+        };
         if let Some(ended) = &self.page.ended {
             let (words, command, label) = match ended {
                 Ended::HostSetup { need, command } => (
@@ -1532,7 +1640,7 @@ impl BrowserView {
     }
 
     fn render_empty(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        if self.servers.is_empty() {
+        if self.servers.is_empty() && self.visits.is_empty() {
             return Empty::new("browser-empty")
                 .icon(Icon::new(AssetIcon::Globe), EmptyMediaVariant::Icon)
                 .title(strings::EMPTY_TITLE)
@@ -1541,17 +1649,79 @@ impl BrowserView {
         }
         // A tab on the server moves only for the viewer who has control.
         let locked = self.sessions.active().is_some() && !self.has_control();
-        let rows = self.servers.iter().map(|server| {
-            let url = server.url.clone();
-            ListRow::new(
-                format!("browser-server-{}", server.address),
-                server.title.clone(),
-            )
-            .icon(IconName::Globe)
-            .description(server.address.clone())
-            .disabled(locked)
-            .on_click(cx.listener(move |this, _, _, cx| this.navigate(url.clone(), cx)))
-        });
+        let rows = self
+            .servers
+            .iter()
+            .map(|server| {
+                let url = server.url.clone();
+                ListRow::new(
+                    format!("browser-server-{}", server.address),
+                    server.title.clone(),
+                )
+                .icon(IconName::Globe)
+                .description(server.address.clone())
+                .disabled(locked)
+                .on_click(cx.listener(move |this, _, _, cx| this.navigate(url.clone(), cx)))
+            })
+            .collect::<Vec<_>>();
+        let now = now_ms();
+        let recent = self
+            .visits
+            .iter()
+            .take(8)
+            .enumerate()
+            .map(|(index, visit)| {
+                let label = history::label(&visit.url);
+                let ago = model::ago(visit.at, now);
+                let (title, detail) = match &visit.title {
+                    Some(title) => (title.clone(), format!("{label} · {ago}")),
+                    None => (label.clone(), ago),
+                };
+                let url = visit.url.clone();
+                let removed = visit.url.clone();
+                ListRow::new(format!("browser-recent-{index}"), title)
+                    .icon(IconName::Globe)
+                    .description(detail)
+                    .disabled(locked)
+                    .on_click(cx.listener(move |this, _, _, cx| this.navigate(url.clone(), cx)))
+                    .action(
+                        tool_button(
+                            format!("browser-forget-{index}"),
+                            AssetIcon::X,
+                            strings::REMOVE_RECENT.replace("{url}", &label),
+                            false,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            // The row under the button would open the address.
+                            cx.stop_propagation();
+                            this.change_history(
+                                |visits| visits.retain(|visit| visit.url != removed),
+                                cx,
+                            );
+                        })),
+                    )
+            })
+            .collect::<Vec<_>>();
+        let heading = |icon: AssetIcon, words: &'static str| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.colors.muted_foreground)
+                .child(Icon::new(icon).size(px(16.)))
+                .child(words)
+        };
+        let group = || {
+            div()
+                .flex()
+                .flex_col()
+                .border_1()
+                .border_color(theme.colors.border)
+                .rounded(theme.sizes.radius_md)
+        };
+        let section = || div().flex().flex_col().gap_3();
         div()
             .id("browser-servers")
             .size_full()
@@ -1564,34 +1734,28 @@ impl BrowserView {
                     .max_w(px(576.))
                     .flex()
                     .flex_col()
-                    .gap_3()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme.colors.muted_foreground)
-                            .child(Icon::new(AssetIcon::RadioTower).size(px(16.)))
-                            .child(strings::LOCAL_SERVERS),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .border_1()
-                            .border_color(theme.colors.border)
-                            .rounded(theme.sizes.radius_md)
-                            .children(rows),
-                    )
-                    .child(
-                        div()
-                            .px_1()
-                            .text_xs()
-                            .text_color(theme.colors.muted_foreground)
-                            .child(strings::SELECT_SERVER),
-                    ),
+                    .gap_6()
+                    .when(!recent.is_empty(), |column| {
+                        column.child(
+                            section()
+                                .child(heading(AssetIcon::RotateCcwClock, strings::RECENTLY_USED))
+                                .child(group().children(recent)),
+                        )
+                    })
+                    .when(!self.servers.is_empty(), |column| {
+                        column.child(
+                            section()
+                                .child(heading(AssetIcon::RadioTower, strings::LOCAL_SERVERS))
+                                .child(group().children(rows))
+                                .child(
+                                    div()
+                                        .px_1()
+                                        .text_xs()
+                                        .text_color(theme.colors.muted_foreground)
+                                        .child(strings::SELECT_SERVER),
+                                ),
+                        )
+                    }),
             )
             .into_any_element()
     }
@@ -1919,7 +2083,7 @@ impl Render for BrowserView {
             Nav::Failed { .. } => Some(self.render_failed(&nav, &theme, cx)),
             _ => None,
         };
-        root.child(self.render_address_bar(&theme, cx))
+        root.child(self.render_address_bar(&theme, window, cx))
             .child(
                 div()
                     .h(px(2.))
