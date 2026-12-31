@@ -155,14 +155,14 @@ mod tests {
         cx.run_until_parked();
         let window = cx.update(|cx| shell::window(cx)).expect("a window");
         for id in ["menubar-View", "menu-View-row-5"] {
-            let focused = window.update(cx, |_, window, cx| {
+            let keeps = window.update(cx, |_, window, cx| {
+                let field = cx.focus_handle();
+                window.focus(&field, cx);
                 window.render_frame(cx);
-                let before = window.focused(cx);
                 window.click(id, cx);
-                (before, window.focused(cx))
+                field.is_focused(window)
             });
-            let (before, after) = focused.expect("the window is open");
-            assert!(before.is_some() && before == after, "Edit needs the field");
+            assert!(keeps.expect("the window is open"), "Edit needs the field");
             cx.run_until_parked();
         }
         let em = window.update(cx, |_, window, cx| {

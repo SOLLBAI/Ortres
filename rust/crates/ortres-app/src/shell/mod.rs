@@ -791,8 +791,12 @@ impl Shell {
 
     fn render_titlebar(&mut self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let is_mac = self.is_mac;
-        // Keeps the presses on the menus from moving the window.
-        let mut nav = h_flex().items_center().gap_0p5().occlude();
+        // Keeps the presses on the menus from moving the window, and the focus where Edit needs it.
+        let mut nav = h_flex()
+            .items_center()
+            .gap_0p5()
+            .occlude()
+            .capture_any_mouse_down(|_, window, _| window.prevent_default());
 
         for menu in titlebar::MENUS {
             let active = self.open_menu == Some(menu.id);
@@ -1064,6 +1068,7 @@ impl Shell {
             .bg(theme.colors.popover)
             .text_color(theme.colors.popover_foreground)
             .occlude()
+            .capture_any_mouse_down(|_, window, _| window.prevent_default())
             .on_mouse_down_out(cx.listener(|shell, event: &MouseDownEvent, _, cx| {
                 // The menus' own buttons close and switch.
                 if event.position.y > px(layout::TITLEBAR_HEIGHT) {
