@@ -245,10 +245,9 @@ fn formatting_matches_the_rust_usage_format() {
     assert_eq!(format_percent(0.1234, 1), "12.3%");
     assert_eq!(format_percent(0.00001, 1), "<0.1%");
     assert_eq!(format_day_short("2026-12-30"), "Dec 30");
-    assert_eq!(
-        format_hour_short("2026-12-30T10:00:00.000Z", "UTC"),
-        "10:00"
-    );
+    let hour = "2026-12-30T14:00:00.000Z";
+    assert_eq!(format_hour_short(hour, "UTC", true), "2 PM");
+    assert_eq!(format_hour_short(hour, "UTC", false), "14:00");
     assert_eq!(format_measured_seconds(Some(320.0)), "0.3 s");
     assert_eq!(format_measured_seconds(Some(1_200.0)), "1.2 s");
     assert_eq!(format_measured_seconds(None), MISSING_MEASUREMENT);
@@ -757,4 +756,26 @@ fn a_directory_two_environments_read_counts_once() {
     assert_eq!(combined["buckets"], new["buckets"]);
     assert_eq!(combined["sources"], new["sources"]);
     assert_eq!(duplicates, ["Laptop: /a"]);
+}
+
+#[gpui_kit::test]
+fn hours_are_named_by_the_clock_the_settings_pick(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::AppContext as _;
+
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::light());
+        cx.set_global(crate::live::Live::offline());
+    });
+    let screen = cx.update(|cx| cx.new(super::UsageScreen::connected));
+    let twelve_hour = |cx: &mut gpui_kit::TestAppContext| {
+        cx.run_until_parked();
+        screen.read_with(cx, |screen, _| screen.model().twelve_hour)
+    };
+    assert!(twelve_hour(cx));
+    cx.update(|cx| {
+        let format = [("timestampFormat", serde_json::json!("24-hour"))];
+        // There is no file to write, and the choice holds all the same.
+        let _ = crate::live::save_preferences(cx, &format);
+    });
+    assert!(!twelve_hour(cx));
 }

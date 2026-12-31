@@ -479,6 +479,8 @@ pub struct UsageModel {
     pub limits_known: bool,
     pub contract_version: u64,
     pub window: UsageWindow,
+    /// The clock the "timestampFormat" setting picks, for hourly names.
+    pub twelve_hour: bool,
     pub environment_statuses: Vec<EnvironmentUsageStatus>,
     pub selected_environment_ids: Option<BTreeSet<String>>,
     pub providers: Vec<ProviderTotals>,
@@ -870,6 +872,7 @@ impl UsageModel {
             },
             selected_model_key: None,
             breakdown: "model".into(),
+            twelve_hour: true,
             refresh_pending: false,
             limits_pending: false,
             pending_keys: BTreeSet::new(),
@@ -1694,8 +1697,9 @@ pub fn format_day_short(day: &str) -> String {
 }
 
 /// The hour that starts at `hour_start` as a clock in `time_zone` shows it.
-pub fn format_hour_short(hour_start: &str, time_zone: &str) -> String {
-    ortres_shared::usage_format::format_hour_short(hour_start, Some(time_zone), Some(false), None)
+pub fn format_hour_short(hour_start: &str, time_zone: &str, twelve_hour: bool) -> String {
+    let hour12 = Some(twelve_hour);
+    ortres_shared::usage_format::format_hour_short(hour_start, Some(time_zone), hour12, None)
         .unwrap_or_else(|_| hour_start.to_owned())
 }
 
