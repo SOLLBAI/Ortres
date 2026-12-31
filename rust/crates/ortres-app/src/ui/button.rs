@@ -36,6 +36,8 @@ pub enum ButtonSize {
     #[default]
     Default,
     Compact,
+    /// The words of the title bar's menus: `compact` with larger text and the web's 8 px sides.
+    Menubar,
     Lg,
     Xl,
     Multiline,
@@ -80,9 +82,12 @@ impl ButtonSize {
             Self::Xs | Self::Micro | Self::IconXs | Self::IconMicro | Self::IconTiny => {
                 Size::XSmall
             }
-            Self::Sm | Self::Compact | Self::SmMultiline | Self::IconSm | Self::IconSmPill => {
-                Size::Small
-            }
+            Self::Sm
+            | Self::Compact
+            | Self::Menubar
+            | Self::SmMultiline
+            | Self::IconSm
+            | Self::IconSmPill => Size::Small,
             Self::Lg | Self::Multiline => Size::Large,
             Self::Xl | Self::IconLg | Self::IconXl => Size::Size(px(40.)),
             _ => Size::Medium,
@@ -240,21 +245,28 @@ impl RenderOnce for Button {
         }
         let mut label = self.label;
         let mut icon = self.icon;
-        if self.size == ButtonSize::Compact && !self.loading && label.is_some() {
+        let is_menu = self.size == ButtonSize::Menubar;
+        let is_compact = is_menu || self.size == ButtonSize::Compact;
+        if is_compact && !self.loading && label.is_some() {
             // The web's `compact`: 28 px high, small text and a 14 px icon.
             let text = label.take().unwrap_or_default();
             if self.aria_label.is_none() {
                 button = button.accessibility_label(text.clone());
             }
-            button = button.compact().h_7().child(
+            button = button.compact().h_7();
+            if is_menu {
+                button = button.px_2();
+            }
+            button = button.child(
                 h_flex()
                     .gap_1()
                     .text_xs()
+                    .when(is_menu, |this| this.text_size(rems(0.8125)))
                     .font_weight(FontWeight::MEDIUM)
                     .children(icon.take().map(|icon| icon.size_3p5()))
                     .child(text),
             );
-        } else if self.size == ButtonSize::Compact {
+        } else if is_compact {
             button = button.compact();
         }
         if self.own_icon_size && !self.loading && label.is_none() {
