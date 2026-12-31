@@ -8,6 +8,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_client::store::OpenThread;
 
+use super::find::{self, FindMatch};
 use super::{banners, composer, git, panel, queue, requests, timeline};
 use crate::live::Live;
 use crate::shell::Shell;
@@ -39,6 +40,8 @@ pub enum ThreadEvent {
     Reveal(String),
     /// For the timeline: open the search in the thread.
     Find,
+    /// For the timeline: show this match of the search, or none any more.
+    Match(Option<FindMatch>),
 }
 
 /// What a thread that was not sent yet starts with. The address says it first
@@ -139,6 +142,7 @@ pub struct ThreadPage {
     git: Option<AnyView>,
     banners: Option<AnyView>,
     timeline: Option<AnyView>,
+    find: Option<AnyView>,
     requests: Option<AnyView>,
     queue: Option<AnyView>,
     composer: Option<AnyView>,
@@ -153,6 +157,7 @@ impl ThreadPage {
             git: git::part(&context, window, cx),
             banners: banners::part(&context, window, cx),
             timeline: timeline::part(&context, window, cx),
+            find: find::part(&context, window, cx),
             requests: requests::part(&context, window, cx),
             queue: queue::part(&context, window, cx),
             composer: composer::part(&context, window, cx),
@@ -181,7 +186,9 @@ impl Render for ThreadPage {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .children(self.timeline.clone()),
+                    .relative()
+                    .children(self.timeline.clone())
+                    .children(self.find.clone()),
             )
             .children(self.requests.clone())
             .children(self.queue.clone())

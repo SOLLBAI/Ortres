@@ -28,14 +28,14 @@ pub const SUGGEST_NEXT_PROMPT: &str = "Suggest next prompt";
 pub const PROMPT_SUGGESTIONS_DESCRIPTION: &str = "Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it. Each is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart.";
 pub const SIMLOCK_HOSTS: &str = "Simlock device hosts";
 pub const SIMLOCK: &str = "Simlock";
+pub const SIMLOCK_DESCRIPTION_1: &str =
+    "Let the Device panel lease simulators and emulators from your own";
+pub const SIMLOCK_POOL: &str = "pool, added in";
 pub const DEVICES: &str = "Devices";
 pub const SIMLOCK_DESCRIPTION_2: &str =
     "An alpha that may change or break. Ortres never installs Simlock.";
 pub const FAST_WORKTREE: &str = "Fast worktree checkout";
 pub const FAST_WORKTREE_DESCRIPTION: &str = "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.";
-pub const ON: &str = "On";
-pub const OFF: &str = "Off";
-pub const RESET: &str = "Reset";
 pub const LOADING: &str = "Loading labs settings...";
 pub const FAILED: &str = "Unable to load labs settings.";
 pub const NO_PERMISSION: &str = "This connection can view labs settings but cannot change them.";
