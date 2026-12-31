@@ -2,6 +2,7 @@
 
 pub mod terminal;
 mod tokens;
+pub mod usage;
 pub mod wordmark;
 
 pub use tokens::*;
