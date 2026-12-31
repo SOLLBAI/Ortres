@@ -1,0 +1,20 @@
+{
+  "config": {
+    "environment": { "environmentId": "env-local", "label": "Studio machine", "platform": { "os": "windows" } },
+    "settings": { "enableAgentHistoryImport": false },
+    "providers": [
+      { "instanceId": "codex", "driver": "codex", "enabled": false, "installed": false, "status": "disabled", "auth": { "status": "unknown" } },
+      { "instanceId": "claudeAgent", "driver": "claudeAgent", "enabled": false, "installed": false, "status": "disabled", "auth": { "status": "unknown" } },
+      { "instanceId": "cursor", "driver": "cursor", "enabled": false, "installed": false, "status": "disabled", "auth": { "status": "unknown" } },
+      { "instanceId": "grok", "driver": "grok", "enabled": false, "installed": false, "status": "disabled", "auth": { "status": "unknown" } },
+      { "instanceId": "opencode", "driver": "opencode", "enabled": false, "installed": false, "status": "disabled", "auth": { "status": "unknown" } },
+      { "instanceId": "antigravity", "driver": "antigravity", "enabled": false, "installed": false, "status": "disabled", "auth": { "status": "unknown" } },
+      { "instanceId": "kiro", "driver": "kiro", "enabled": false, "installed": false, "status": "disabled", "auth": { "status": "unknown" } },
+      { "instanceId": "pi", "driver": "pi", "enabled": false, "installed": false, "status": "disabled", "auth": { "status": "unknown" } },
+      { "instanceId": "muse", "driver": "muse", "enabled": false, "installed": false, "status": "disabled", "auth": { "status": "unknown" } },
+      { "instanceId": "fx", "driver": "fx", "enabled": false, "installed": false, "status": "disabled", "auth": { "status": "unknown" } },
+      { "instanceId": "omp", "driver": "omp", "enabled": false, "installed": false, "status": "disabled", "auth": { "status": "unknown" } },
+      { "instanceId": "noname", "driver": "noname", "enabled": false, "installed": false, "status": "disabled", "auth": { "status": "unknown" } }
+    ]
+  }
+}

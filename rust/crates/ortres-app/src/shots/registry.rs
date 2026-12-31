@@ -346,6 +346,14 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::usage_limits_prices,
     },
     ScreenShot {
+        id: "welcome.first",
+        build: crate::screens::welcome_first,
+    },
+    ScreenShot {
+        id: "no-projects",
+        build: crate::screens::first_start,
+    },
+    ScreenShot {
         id: "welcome",
         build: crate::screens::welcome,
     },

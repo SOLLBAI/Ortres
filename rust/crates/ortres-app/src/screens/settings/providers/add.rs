@@ -105,6 +105,16 @@ impl ProvidersScreen {
         cx.notify();
     }
 
+    pub(super) fn show_more(&mut self, cx: &mut Context<Self>) {
+        let Some(add) = &mut self.add else {
+            return;
+        };
+        add.more = true;
+        if add.agents.is_none() {
+            self.search_agents(cx);
+        }
+    }
+
     pub(super) fn close_add(&mut self, cx: &mut Context<Self>) {
         self.add = None;
         self.form.forget("add-");
@@ -519,11 +529,9 @@ impl ProvidersScreen {
                         .variant(ButtonVariant::Ghost)
                         .size(ButtonSize::Xs)
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            if let Some(add) = &mut this.add {
-                                add.more = !add.more;
-                                if add.more && add.agents.is_none() {
-                                    this.search_agents(cx);
-                                }
+                            match this.add.as_mut().filter(|add| add.more) {
+                                Some(add) => add.more = false,
+                                None => this.show_more(cx),
                             }
                             cx.notify();
                         })),

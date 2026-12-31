@@ -18,6 +18,11 @@ fn can(method: &str, cx: &App) -> bool {
         .all(|scope| holds_scope(scope, cx))
 }
 
+/// Whether "Use a local model" is offered to this connection.
+pub(crate) fn can_discover(cx: &App) -> bool {
+    can("server.discoverInferenceServers", cx)
+}
+
 /// The model the configuration describes; engines come from their own call.
 pub fn server_model(config: &Value) -> InferenceModel {
     let snapshots: Vec<Value> = config["inferenceServers"]

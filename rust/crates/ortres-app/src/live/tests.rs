@@ -130,7 +130,7 @@ fn a_first_start_takes_the_look_of_the_electron_app() {
     std::fs::create_dir_all(&theirs).unwrap();
     std::fs::write(
         theirs.join("client-settings.json"),
-        r#"{"darkStyle":"oled","sidebarProjectGroupingMode":"separate"}"#,
+        r#"{"darkStyle":"oled","sidebarProjectGroupingMode":"separate","onboardingCompletedAt":"2026-01-01T00:00:00Z"}"#,
     )
     .unwrap();
     let look = || super::preferences::of_electron_app(&folder).unwrap();
@@ -139,6 +139,8 @@ fn a_first_start_takes_the_look_of_the_electron_app() {
     let (mut first, _) = Preferences::load(own.clone());
     first.begin_with(look());
     assert_eq!(first.values()["ortres:theme-appearance-mode"], "dark");
+    // A fresh install of this app still opens Welcome.
+    assert!(first.values()["onboardingCompletedAt"].is_null());
     first.set(&[("darkStyle", json!("gray"))]).unwrap();
 
     let (mut later, _) = Preferences::load(own);

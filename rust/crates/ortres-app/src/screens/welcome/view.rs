@@ -18,6 +18,8 @@ use super::{
 use crate::data::{LOCAL_ENVIRONMENT, ORCHESTRATION_OPERATE, PROVIDERS_MANAGE};
 use crate::live::commands::{holds, new_id, notify, notify_failure, now_ms, reason};
 use crate::live::{self, Live};
+use crate::screens::settings::inference;
+use crate::screens::settings::providers::{self, ProvidersScreen, driver_label};
 use crate::shell::navigate;
 use crate::theme::Theme;
 use crate::ui::{BrandIcon, Button, ButtonSize, ButtonVariant};
@@ -103,29 +105,13 @@ impl Snapshot {
     }
 }
 
-pub(super) fn driver_name(driver: &str) -> &str {
-    match driver {
-        "claudeAgent" => "Claude Code",
-        "codex" => "Codex",
-        "cursor" => "Cursor",
-        "grok" => "Grok",
-        "opencode" => "OpenCode",
-        "antigravity" => "Antigravity",
-        "kiro" => "Kiro",
-        "pi" => "Pi",
-        "museCode" => "Muse Code",
-        "fx" => "fx",
-        other => other,
-    }
-}
-
-fn provider_info(value: &Value) -> Option<ProviderInfo> {
+pub(super) fn provider_info(value: &Value) -> Option<ProviderInfo> {
     let driver = value["driver"].as_str()?;
     let text = |value: &Value| value.as_str().map(str::to_owned);
     Some(ProviderInfo {
         instance_id: text(&value["instanceId"])?,
         driver: driver.to_owned(),
-        name: text(&value["displayName"]).unwrap_or_else(|| driver_name(driver).to_owned()),
+        name: text(&value["displayName"]).unwrap_or_else(|| driver_label(driver).to_owned()),
         enabled: value["enabled"] != false,
         installed: value["installed"] == true,
         status: text(&value["status"]).unwrap_or_default(),
@@ -257,18 +243,26 @@ pub struct WelcomeView {
     imported: u64,
     failed: u64,
     landing: Option<String>,
+    local: Option<(Entity<inference::LocalSetup>, Subscription)>,
+    registry: Option<(Entity<ProvidersScreen>, Subscription)>,
     _live: Subscription,
 }
 
 #[derive(Clone, Copy)]
 pub enum Picture {
+    /// A new install on a computer without agents.
+    First,
     Start,
     Review,
 }
 
 /// Recorded data for pictures, which asks no server.
 pub fn recorded(picture: Picture, window: &mut Window, cx: &mut App) -> AnyView {
-    let data: Value = serde_json::from_str(include_str!("fixture.json")).unwrap_or_default();
+    let recorded = match picture {
+        Picture::First => include_str!("first.json"),
+        Picture::Start | Picture::Review => include_str!("fixture.json"),
+    };
+    let data: Value = serde_json::from_str(recorded).unwrap_or_default();
     cx.new(|cx| {
         let mut view = WelcomeView::new(window, cx);
         view.fixed = Some(Snapshot {
@@ -276,6 +270,7 @@ pub fn recorded(picture: Picture, window: &mut Window, cx: &mut App) -> AnyView 
             projects: Vec::new(),
         });
         view.seen = view.fixed.clone().unwrap_or_default();
+        view.open_when_none_found();
         if matches!(picture, Picture::Review) {
             view.scanned(&data["scan"]);
             view.reviewing = true;
@@ -304,6 +299,8 @@ impl WelcomeView {
             imported: 0,
             failed: 0,
             landing: None,
+            local: None,
+            registry: None,
             _live: live,
         };
         view.read(cx);
@@ -315,10 +312,49 @@ impl WelcomeView {
             return;
         }
         self.seen = Snapshot::read(cx);
+        self.open_when_none_found();
         if !self.refreshed && self.seen.config.is_some() {
             self.refreshed = true;
             self.refresh(None, cx);
         }
+    }
+
+    /// Opens the list once the checks find nothing, and never closes it again by itself.
+    fn open_when_none_found(&mut self) {
+        let agents = group_welcome_agents(&self.seen.providers());
+        if self.more.is_none()
+            && !agents.checking
+            && agents.found.is_empty()
+            && !agents.available.is_empty()
+        {
+            self.more = Some(true);
+        }
+    }
+
+    fn use_local_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let theme = Theme::installed(cx).clone();
+        let dialog = cx.new(|cx| inference::LocalSetup::new(theme, window, cx));
+        let closed = cx.subscribe(&dialog, |this, _, _: &inference::Closed, cx| {
+            this.local = None;
+            this.refresh(None, cx);
+            cx.notify();
+        });
+        self.local = Some((dialog, closed));
+        cx.notify();
+    }
+
+    fn browse_registry(&mut self, cx: &mut Context<Self>) {
+        let theme = Theme::installed(cx).clone();
+        let dialog = cx.new(|cx| ProvidersScreen::browse_registry(theme, cx));
+        let watched = cx.observe(&dialog, |this, dialog, cx| {
+            if !dialog.read(cx).is_adding() {
+                this.registry = None;
+                this.refresh(None, cx);
+                cx.notify();
+            }
+        });
+        self.registry = Some((dialog, watched));
+        cx.notify();
     }
 
     fn refresh(&mut self, instance: Option<String>, cx: &mut Context<Self>) {
@@ -744,7 +780,9 @@ impl WelcomeView {
         let agents = group_welcome_agents(&self.seen.providers());
         let can_manage = self.fixed.is_some() || holds(cx, PROVIDERS_MANAGE);
         let none = agents.found.is_empty();
-        let open = self.more.unwrap_or(none && !agents.checking);
+        let open = self.more.unwrap_or(false);
+        let can_discover = self.fixed.is_some() || inference::can_discover(cx);
+        let acp = providers::allows_registry(self.seen.value());
         let found: Vec<Div> = agents
             .found
             .iter()
@@ -754,14 +792,23 @@ impl WelcomeView {
             agents
                 .available
                 .iter()
-                .map(|provider| {
-                    self.agent_row(theme, provider, true, can_manage, cx)
-                        .w(relative(if narrow { 1. } else { 0.46 }))
-                })
+                .map(|provider| self.agent_row(theme, provider, true, can_manage, cx))
                 .collect()
         } else {
             Vec::new()
         };
+        // A quiet preview of what the closed list holds.
+        let logos = (!open).then(|| {
+            let marks = agents.available.iter().take(6);
+            let registry = acp.then_some("acpRegistry");
+            h_flex().gap_2().opacity(0.6).children(
+                marks
+                    .map(|provider| provider.driver.as_str())
+                    .chain(registry)
+                    .filter_map(BrandIcon::of)
+                    .map(|mark| mark.size(px(14.))),
+            )
+        });
         let trigger = h_flex()
             .id("welcome-more-agents")
             .w_full()
@@ -772,7 +819,6 @@ impl WelcomeView {
             .child(row_icon(theme).child(Icon::new(IconName::Plus).size(px(16.))))
             .child(
                 div()
-                    .flex_1()
                     .text_sm()
                     .when(!none, |label| {
                         label.text_color(theme.colors.muted_foreground)
@@ -783,6 +829,8 @@ impl WelcomeView {
                         strings::ADD_MORE_AGENTS
                     }),
             )
+            .children(logos)
+            .child(div().flex_1())
             .child(
                 Icon::new(if open {
                     IconName::ChevronUp
@@ -796,7 +844,60 @@ impl WelcomeView {
                 this.more = Some(!open);
                 cx.notify();
             }));
+        let local = can_discover.then(|| {
+            h_flex()
+                .min_h(px(36.))
+                .gap_3()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_sm()
+                        .text_color(theme.colors.muted_foreground)
+                        .child(strings::LOCAL_MODELS_LEAD),
+                )
+                .child(
+                    Button::new("welcome-local-model")
+                        .label(strings::USE_LOCAL_MODEL)
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Xs)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.use_local_model(window, cx);
+                        })),
+                )
+        });
+        let registry = (open && acp).then(|| {
+            h_flex()
+                .min_h(px(36.))
+                .gap_3()
+                .child(
+                    row_icon(theme)
+                        .children(BrandIcon::of("acpRegistry").map(|mark| mark.size(px(16.)))),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_sm()
+                        .text_color(theme.colors.muted_foreground)
+                        .child(strings::MORE_IN_REGISTRY),
+                )
+                .child(
+                    Button::new("welcome-registry")
+                        .label(strings::BROWSE)
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Xs)
+                        .disabled(!can_manage)
+                        .on_click(cx.listener(|this, _, _, cx| this.browse_registry(cx))),
+                )
+        });
+        let grid = if narrow {
+            v_flex()
+        } else {
+            div().grid().grid_cols(2).gap_x_8()
+        };
         let body = v_flex()
+            .children(local)
             .children(found)
             .when(agents.checking && none, |body| {
                 body.child(
@@ -811,7 +912,8 @@ impl WelcomeView {
                 body.child(note(theme, strings::CANNOT_MANAGE_AGENTS).pl_8())
             })
             .child(trigger)
-            .child(h_flex().flex_wrap().items_start().gap_x_8().children(more));
+            .child(grid.children(more))
+            .children(registry);
         section(theme, strings::AGENTS, narrow, body)
     }
 
@@ -1218,14 +1320,24 @@ impl Render for WelcomeView {
                     .child(strings::WELCOME_TO_ORTES),
             )
             .child(
-                div()
+                h_flex()
                     .mt_1p5()
                     .text_sm()
                     .text_color(theme.colors.muted_foreground)
-                    .child(if self.seen.config.is_some() {
-                        strings::SETTING_UP.replace("{label}", self.seen.label())
-                    } else {
-                        strings::STILL_CONNECTING.to_owned()
+                    .map(|line| match self.seen.config {
+                        Some(_) => {
+                            let (before, after) = strings::SETTING_UP
+                                .split_once("{label}")
+                                .unwrap_or((strings::SETTING_UP, ""));
+                            let name = div()
+                                .text_color(theme.colors.foreground)
+                                .child(self.seen.label().to_owned());
+                            // A flex row drops the space at the end of a text.
+                            line.child(before.trim_end())
+                                .child(name.ml_1())
+                                .child(after)
+                        }
+                        None => line.child(strings::STILL_CONNECTING),
                     }),
             );
         let mut page = v_flex()
@@ -1251,5 +1363,7 @@ impl Render for WelcomeView {
             .bg(theme.colors.background)
             .text_color(theme.colors.foreground)
             .child(h_flex().w_full().justify_center().items_start().child(page))
+            .children(self.local.as_ref().map(|(dialog, _)| dialog.clone()))
+            .children(self.registry.as_ref().map(|(dialog, _)| dialog.clone()))
     }
 }

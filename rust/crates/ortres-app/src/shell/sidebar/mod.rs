@@ -297,6 +297,30 @@ impl SidebarView {
         this
     }
 
+    /// A connected workspace with nothing in it yet, for pictures and tests.
+    pub fn without_projects(theme: Theme, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::empty(theme, window, cx);
+        this.shell = Some(Arc::new(ShellState {
+            snapshot: Some(ShellSnapshot::default()),
+            status: ShellStatus::Live,
+            error: None,
+        }));
+        this.connection = Some(ConnectionStatus::Connected);
+        this.fixed_time = true;
+        this.read_settings();
+        this.rebuild(cx);
+        this
+    }
+
+    /// Whether any project exists; New thread is off until then.
+    pub fn has_projects(&self) -> bool {
+        let snapshot = self
+            .shell
+            .as_ref()
+            .and_then(|shell| shell.snapshot.as_ref());
+        snapshot.is_some_and(|snapshot| !snapshot.projects.is_empty())
+    }
+
     /// Reads what [`Live`] has now; nothing is worked out again when none of it is new.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let Some(live) = Live::get(cx) else {
@@ -711,33 +735,35 @@ impl SidebarView {
                         })),
                 )
             });
+        let has_projects = self.has_projects();
+        let scope = has_projects.then(|| {
+            Popover::new("sidebar-projects")
+                .anchor(Anchor::TopRight)
+                .trigger(
+                    gpui_kit::component::button::Button::new("sidebar-projects-button")
+                        .icon(IconName::Folder)
+                        .ghost()
+                        .size_7()
+                        .accessibility_label(projects.clone())
+                        .tooltip(projects),
+                )
+                .open(picker.is_some())
+                .on_open_change(cx.listener(|this, open: &bool, window, cx| {
+                    this.open_picker(*open, window, cx);
+                }))
+                .content(move |_, _, _| div().children(picker.clone()))
+        });
         let buttons = h_flex()
             .flex_shrink_0()
             .text_color(self.theme.colors.sidebar_icon_color)
-            .child(
-                Popover::new("sidebar-projects")
-                    .anchor(Anchor::TopRight)
-                    .trigger(
-                        gpui_kit::component::button::Button::new("sidebar-projects-button")
-                            .icon(IconName::Folder)
-                            .ghost()
-                            .size_7()
-                            .accessibility_label(projects.clone())
-                            .tooltip(projects),
-                    )
-                    .open(picker.is_some())
-                    .on_open_change(cx.listener(|this, open: &bool, window, cx| {
-                        this.open_picker(*open, window, cx);
-                    }))
-                    .content(move |_, _, _| div().children(picker.clone())),
-            )
+            .children(scope)
             .child(
                 IconButton::new("sidebar-new-thread-icon", IconName::SquarePen)
                     .label(strings::NEW_THREAD)
                     .tooltip(shortcuts::hint(strings::NEW_THREAD, "chat.new", cx))
                     .variant(ButtonVariant::GhostMuted)
                     .size(ButtonSize::IconSm)
-                    .disabled(self.list.projects.is_empty())
+                    .disabled(!has_projects)
                     .on_click(cx.listener(|this, _, _, cx| this.new_thread(None, cx))),
             );
         h_flex().px_2().pb_2().gap_1().child(search).child(buttons)
@@ -784,12 +810,38 @@ impl SidebarView {
             return text(strings::NO_THREADS_FOUND);
         }
         if snapshot.projects.is_empty() {
-            let add = Button::new("sidebar-add-project")
-                .label(strings::ADD_PROJECT)
-                .variant(ButtonVariant::Outline)
-                .size(ButtonSize::Sm)
+            let hover = self.theme.colors.sidebar_row_hover;
+            let over = self.theme.colors.sidebar_foreground;
+            // The web's own small bordered button, not one of its sizes.
+            let add = h_flex()
+                .id("sidebar-add-project")
+                .role(Role::Button)
+                .aria_label(strings::ADD_PROJECT)
+                .tab_index(0)
+                .gap_1p5()
+                .px_2p5()
+                .py_1()
+                .rounded(self.theme.sizes.radius_md)
+                .border_1()
+                .border_color(self.theme.colors.sidebar_border)
+                .text_size(self.theme.typography.text_2xs)
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .hover(move |button| button.bg(hover).text_color(over))
+                .child(Icon::new(IconName::Plus).size(px(12.)))
+                .child(strings::ADD_PROJECT)
                 .on_click(|_, _, cx| add_project::request(add_project::Start::Sources, cx));
-            let empty = note(strings::NO_PROJECTS_YET.to_owned()).child(add);
+            let empty = v_flex()
+                .w_full()
+                .px_2()
+                .py_6()
+                .gap_2()
+                .items_center()
+                .text_center()
+                .text_xs()
+                .text_color(muted)
+                .child(strings::NO_PROJECTS_YET)
+                .child(add);
             return Some(empty.into_any_element());
         }
         let names = self.scope_names();

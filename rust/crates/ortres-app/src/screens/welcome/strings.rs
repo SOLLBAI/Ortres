@@ -18,6 +18,11 @@ pub const IMPORT_THREADS_AND_START: &str = "Import threads and start";
 pub const ADD_MORE_AGENTS: &str = "Add more agents";
 pub const SET_UP_AN_AGENT: &str = "Set up an agent";
 pub const TURN_ON: &str = "Turn on";
+pub const LOCAL_MODELS_LEAD: &str =
+    "Run models on your own hardware. Cloud agents remain available.";
+pub const USE_LOCAL_MODEL: &str = "Use a local model";
+pub const MORE_IN_REGISTRY: &str = "More agents in the ACP Registry";
+pub const BROWSE: &str = "Browse";
 pub const SET_UP: &str = "Set up";
 pub const SIGN_IN: &str = "Sign in";
 pub const DETAILS: &str = "Details";

@@ -9,6 +9,9 @@ mod setup;
 pub mod strings;
 mod view;
 
+pub(crate) use live::can_discover;
+pub(crate) use setup::{Closed, LocalSetup};
+
 pub use view::InferenceScreen;
 
 use std::ops::Range;
