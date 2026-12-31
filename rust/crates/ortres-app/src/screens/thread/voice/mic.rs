@@ -62,7 +62,10 @@ fn failure(error: &cpal::Error) -> OpenError {
 /// Opens a microphone.
 pub fn open(sink: &Sink, id: &str) -> Result<Recording, OpenError> {
     let host = cpal::default_host();
-    let chosen = id.parse().ok().and_then(|id| host.device_by_id(&id));
+    let chosen = id
+        .parse::<cpal::DeviceId>()
+        .ok()
+        .and_then(|id| host.device_by_id(&id));
     let device = chosen
         .or_else(|| host.default_input_device())
         .ok_or(OpenError::Failed)?;
