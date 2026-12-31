@@ -21,6 +21,15 @@ pub const NO_LONGER_QUEUED: &str = "Queued message is no longer queued";
 pub const EDIT_KEPT: &str = "Your unsaved edit was kept in the composer.";
 pub const EDIT_DISCARDED: &str = "Your unsaved edit was discarded.";
 
+pub const MOVE_FAILED: &str = "Could not move the queued message.";
+pub const MOVE_HINT: &str = "Drag, or press Alt with an arrow key, to move";
+
+pub const STASH_FAILED: &str = "Could not stash this prompt";
+pub const STASH_EVICTED: &str = "Oldest stashed prompt discarded";
+pub const NOT_RESTORED: &str = "Some attachments were not restored";
+pub const MAY_REAPPEAR: &str = "Restored prompt may reappear in the stash";
+pub const MAY_COME_BACK: &str = "Stash entry may come back";
+
 pub const STASH: &str = "Stash";
 pub const CLOSE_STASH: &str = "Close stash";
 pub const STASH_EMPTY: &str = "Nothing stashed yet.";

@@ -785,7 +785,7 @@ impl StorageScreen {
         page
     }
 
-    fn cleanup(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> SettingsSection {
+    fn cleanup(&mut self, cx: &mut Context<Self>) -> SettingsSection {
         let running = self.model.cleanup_state == CleanupState::Running;
         let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -926,7 +926,7 @@ impl StorageScreen {
                 ),
         );
         page.child(self.artifacts(window, cx))
-            .child(self.cleanup(window, cx))
+            .child(self.cleanup(cx))
             .child(diagnostics)
     }
 }
