@@ -68,8 +68,27 @@ pub struct Shell {
     _live: Subscription,
 }
 
+/// The shell of the window, for the screens inside it.
+struct OpenShell(WeakEntity<Shell>);
+
+impl Global for OpenShell {}
+
+/// Opens the page at `path`, an address of the web app. It happens after the current update, so
+/// a screen may call it from its own handlers.
+pub fn navigate(path: impl Into<String>, cx: &mut App) {
+    let path = path.into();
+    cx.defer(move |cx| {
+        let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
+        if let Some(shell) = shell {
+            let _ = shell.update(cx, |shell, cx| shell.navigate_to_path(&path, cx));
+        }
+    });
+}
+
 impl Shell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let this = cx.weak_entity();
+        cx.set_global(OpenShell(this));
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         let live = cx.observe_global::<Live>(|shell, cx| {
@@ -137,8 +156,9 @@ impl Shell {
         &mut self,
         place: &'static str,
         key: impl Into<String>,
+        window: &mut Window,
         cx: &mut Context<Self>,
-        build: impl FnOnce(&mut Context<V>) -> V,
+        build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
     ) -> AnyElement {
         let key = key.into();
         if let Some((shown, view)) = self.views.get(place)
@@ -146,7 +166,7 @@ impl Shell {
         {
             return view.clone().into_any_element();
         }
-        let view: AnyView = cx.new(build).into();
+        let view: AnyView = cx.new(|cx| build(window, cx)).into();
         self.views.insert(place, (key, view.clone()));
         view.into_any_element()
     }

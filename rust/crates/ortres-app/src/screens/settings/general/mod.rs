@@ -783,11 +783,13 @@ pub const IMPLEMENTED: bool = true;
 
 pub fn render(
     shell: &mut crate::shell::Shell,
-    _: &mut gpui_kit::Window,
+    window: &mut gpui_kit::Window,
     cx: &mut gpui_kit::Context<crate::shell::Shell>,
 ) -> gpui_kit::AnyElement {
     let theme = shell.theme().clone();
-    shell.view("main", SCREEN_ID, cx, |cx| GeneralScreen::live(theme, cx))
+    shell.view("main", SCREEN_ID, window, cx, |_, cx| {
+        GeneralScreen::live(theme, cx)
+    })
 }
 
 #[cfg(test)]

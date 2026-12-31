@@ -4,6 +4,7 @@ pub mod composer;
 pub mod find;
 pub mod git;
 pub mod mcp_view;
+pub mod page;
 pub mod panel;
 pub mod queue;
 pub mod requests;
