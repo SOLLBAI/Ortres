@@ -160,7 +160,7 @@ impl DiagnosticsScreen {
             .flex()
             .flex_col()
             .flex_1()
-            .min_w(rems(16.0))
+            .min_w_0()
             .children(pairs.into_iter().map(|(label, value)| {
                 div()
                     .flex()
@@ -211,7 +211,8 @@ impl DiagnosticsScreen {
             .collect();
         div().id(id).overflow_x_scroll().text_xs().child(
             div()
-                .w(rems(width + 2.0))
+                .w_full()
+                .min_w(rems(width + 2.0))
                 .child(line(headings).text_color(self.theme.colors.muted_foreground))
                 .children(rows.into_iter().map(line)),
         )
@@ -392,8 +393,8 @@ impl DiagnosticsScreen {
                 .flex()
                 .flex_wrap()
                 .py_2()
-                .child(host)
-                .child(collection),
+                .child(host.min_w(rems(16.0)))
+                .child(collection.min_w(rems(16.0))),
         )
     }
 
@@ -649,14 +650,14 @@ impl DiagnosticsScreen {
         section.child(self.table(
             "diagnostics-history-table",
             &[
-                (copy::COLUMN_PROCESS, 13.0),
-                (copy::CPU_TIME, 5.0),
-                (copy::CURRENT, 4.0),
-                (copy::AVERAGE, 4.0),
-                (copy::PEAK, 4.0),
-                (copy::MAX_MEM, 5.0),
-                (copy::COMMAND, 12.0),
-                (copy::PID, 4.0),
+                (copy::COLUMN_PROCESS, 12.0),
+                (copy::CPU_TIME, 4.5),
+                (copy::CURRENT, 3.5),
+                (copy::AVERAGE, 3.5),
+                (copy::PEAK, 3.5),
+                (copy::MAX_MEM, 4.5),
+                (copy::COMMAND, 10.0),
+                (copy::PID, 3.5),
             ],
             rows,
         ))
