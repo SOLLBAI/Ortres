@@ -173,13 +173,6 @@ recorded!(
     Arc::new(|_| {})
 );
 recorded!(
-    settings_projects,
-    settings::projects,
-    ProjectsScreen,
-    ProjectsModel,
-    Arc::new(|_| {})
-);
-recorded!(
     settings_scheduled_tasks,
     settings::scheduled_tasks,
     ScheduledTasksScreen,
@@ -501,4 +494,9 @@ pub fn thread_find(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView 
         find,
     })
     .into()
+}
+
+pub fn settings_projects(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(screens::settings::projects::ProjectsScreen::recorded)
+        .into()
 }
