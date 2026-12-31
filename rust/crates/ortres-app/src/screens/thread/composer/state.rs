@@ -132,7 +132,7 @@ pub(super) fn handed_text(existing: &str, prompt: &str, records: &[Value]) -> St
     for record in records {
         let referenced = collect_composer_context_references(&text)
             .iter()
-            .any(|reference| record["contextId"] == &*reference.context_id);
+            .any(|reference| record["contextId"] == *reference.context_id);
         if referenced {
             continue;
         }
