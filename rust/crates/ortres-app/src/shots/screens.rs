@@ -236,6 +236,18 @@ pub fn settings_archived(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
         .into()
 }
 
+pub fn settings_chat(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::settings::chat::{ChatScreen, Panel};
+    cx.new(|cx| ChatScreen::recorded(Panel::Chat, window, cx))
+        .into()
+}
+
+pub fn settings_threads(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::settings::chat::{ChatScreen, Panel};
+    cx.new(|cx| ChatScreen::recorded(Panel::Threads, window, cx))
+        .into()
+}
+
 pub fn settings_connections(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
     cx.new(screens::settings::connections::ConnectionsScreen::recorded)
         .into()

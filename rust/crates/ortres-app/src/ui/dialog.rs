@@ -218,6 +218,7 @@ impl RenderOnce for Dialog {
                     .border_t_1()
                     .border_color(theme.border)
                     .bg(theme.muted.opacity(0.72))
+                    .rounded_b(px(13.))
                     .child(footer),
             );
         }

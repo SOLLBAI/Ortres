@@ -24,6 +24,7 @@ use crate::ui::{
 
 use rules::{Group, Page, Thread, filterable, groups, hidden_tags};
 use strings as copy;
+pub use strings::ago;
 
 /// Every row has this height, so the ones out of sight need not be drawn to know their place.
 const ROW_HEIGHT: f32 = 67.;

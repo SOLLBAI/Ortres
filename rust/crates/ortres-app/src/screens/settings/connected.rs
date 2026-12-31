@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::component::IconName;
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::select::SelectEvent;
 use gpui_kit::*;
 use ortres_client::connection::ConnectionStatus;
@@ -182,10 +182,18 @@ struct Input {
     _events: Subscription,
 }
 
+struct Area {
+    state: Entity<TextareaState>,
+    stored: SharedString,
+    _events: Subscription,
+}
+
 struct Choice {
     state: Entity<SelectState>,
     options: Vec<SelectOption>,
     stored: SharedString,
+    /// The value given to the screen last, so that picking it again changes nothing.
+    sent: Rc<RefCell<SharedString>>,
     _events: Subscription,
 }
 
@@ -221,6 +229,7 @@ impl TextField {
 #[derive(Default)]
 pub struct Form {
     inputs: HashMap<String, Input>,
+    areas: HashMap<String, Area>,
     choices: HashMap<String, Choice>,
 }
 
@@ -272,6 +281,50 @@ impl Form {
                 state: state.clone(),
                 stored: field.stored,
                 sent,
+                _events: events,
+            },
+        );
+        state
+    }
+
+    /// A text area that hands its value over when it is left, and only when it changed.
+    pub fn area<V: 'static>(
+        &mut self,
+        key: impl Into<String>,
+        field: TextField,
+        window: &mut Window,
+        cx: &mut Context<V>,
+        commit: impl Fn(&mut V, String, &mut Context<V>) + 'static,
+    ) -> Entity<TextareaState> {
+        let key = key.into();
+        if let Some(area) = self.areas.get_mut(&key) {
+            if area.stored != field.stored {
+                area.stored = field.stored.clone();
+                if !area.state.focus_handle(cx).is_focused(window) {
+                    area.state
+                        .update(cx, |state, cx| state.set_value(field.stored, window, cx));
+                }
+            }
+            return area.state.clone();
+        }
+        let state = cx.new(|cx| {
+            let mut state = TextareaState::new(window, cx).placeholder(field.placeholder);
+            state.set_value(field.stored.clone(), window, cx);
+            state
+        });
+        let mut last = field.stored.clone();
+        let events = cx.subscribe(&state, move |this, state, event: &InputEvent, cx| {
+            let value = state.read(cx).value();
+            if matches!(event, InputEvent::Blur) && value != last {
+                last = value.clone();
+                commit(this, value.to_string(), cx);
+            }
+        });
+        self.areas.insert(
+            key,
+            Area {
+                state: state.clone(),
+                stored: field.stored,
                 _events: events,
             },
         );
@@ -343,6 +396,7 @@ impl Form {
             let changed_options = choice.options != options;
             if changed_options || choice.stored != selected {
                 choice.stored = selected.clone();
+                *choice.sent.borrow_mut() = selected.clone();
                 choice.options = options.clone();
                 choice.state.update(cx, |state, cx| {
                     if changed_options {
@@ -357,6 +411,8 @@ impl Form {
             .iter()
             .position(|option| *option.value() == selected);
         let state = select_state(options.clone(), index, window, cx);
+        let sent = Rc::new(RefCell::new(selected.clone()));
+        let last = Rc::clone(&sent);
         let events = cx.subscribe_in(
             &state,
             window,
@@ -364,7 +420,9 @@ impl Form {
                 let SelectEvent::Confirm(Some(value)) = event else {
                     return;
                 };
-                commit(this, value.to_string(), window, cx);
+                if last.replace(value.clone()) != *value {
+                    commit(this, value.to_string(), window, cx);
+                }
             },
         );
         self.choices.insert(
@@ -373,6 +431,7 @@ impl Form {
                 state: state.clone(),
                 options,
                 stored: selected,
+                sent,
                 _events: events,
             },
         );
@@ -383,6 +442,7 @@ impl Form {
     /// stored. For a closed dialog, and after a change the server refused.
     pub fn forget(&mut self, prefix: &str) {
         self.inputs.retain(|key, _| !key.starts_with(prefix));
+        self.areas.retain(|key, _| !key.starts_with(prefix));
         self.choices.retain(|key, _| !key.starts_with(prefix));
     }
 }

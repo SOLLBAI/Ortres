@@ -2,7 +2,7 @@
 
 pub mod catalog;
 mod column;
-mod options;
+pub mod options;
 mod state;
 mod strings;
 #[cfg(test)]

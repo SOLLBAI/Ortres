@@ -10,8 +10,7 @@ use ortres_client::thread_workflows::QueuedRun;
 use super::stash::snippet;
 use super::state::plain_words;
 use super::strings as copy;
-use crate::screens::settings::archived::relative_label;
-use crate::screens::snooze::iso_from_ms;
+use crate::screens::settings::archived::ago;
 use crate::screens::thread::composer::banner::{drawer, icon};
 use crate::screens::thread::composer::popup::{PopupKind, step};
 use crate::screens::thread::composer::state::{Composer, now_ms};
@@ -280,7 +279,7 @@ impl Composer {
         let row = || div().w_full().min_h(px(24.)).flex().items_center().gap_1();
         let rows = self.queue.stash.iter().enumerate().map(|(index, entry)| {
             let files = entry.attachments.len();
-            let when = relative_label(&iso_from_ms(entry.at), now.unsigned_abs());
+            let when = ago(now - entry.at);
             row()
                 .id(("stashed", entry.id as usize))
                 .role(Role::ListItem)
@@ -312,7 +311,7 @@ impl Composer {
                             row.child(Icon::new(IconName::File).size(px(12.)))
                                 .child(files.to_string())
                         })
-                        .children(when)
+                        .child(when)
                         .child(
                             IconButton::new(format!("stash-delete-{}", entry.id), IconName::X)
                                 .label(copy::DELETE_STASHED)
