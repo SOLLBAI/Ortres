@@ -100,3 +100,99 @@ pub const SCREENSHOT_CUT: &str = "The device returned an incomplete screenshot. 
 pub const SCREENSHOT_FAILED: &str = "Screenshot capture failed. Try again.";
 
 pub const NOT_CONNECTED: &str = "This environment is not connected.";
+
+pub const TOOLS: &str = "Tools";
+pub const DEVICE_TOOLS: &str = "Device tools";
+pub const CLOSE_TOOLS: &str = "Close tools";
+pub const READING: &str = "Reading device settings…";
+pub const APP: &str = "App";
+pub const FOREGROUND: &str = "Foreground";
+pub const TERMINATE: &str = "Terminate";
+pub const RELAUNCH: &str = "Relaunch";
+pub const URL_HINT: &str = "https://… or myapp://";
+pub const BUNDLE_HINT: &str = "Bundle ID or package name to launch";
+pub const LAUNCH: &str = "Launch";
+pub const SIMULATOR: &str = "Simulator";
+pub const EMULATOR: &str = "Emulator";
+pub const APPEARANCE: &str = "Appearance";
+pub const LIGHT: &str = "Light";
+pub const DARK: &str = "Dark";
+pub const TEXT_SIZE_ROW: &str = "Text size";
+pub const LIQUID_GLASS: &str = "Liquid Glass";
+pub const GLASS_CLEAR: &str = "Clear";
+pub const TINTED: &str = "Tinted";
+pub const COLOR_FILTER: &str = "Color filter";
+pub const COLOR_FILTERS: [(&str, &str); 5] = [
+    ("none", "None"),
+    ("grayscale", "Grayscale"),
+    ("red-green", "Red / green (protanopia)"),
+    ("green-red", "Green / red (deuteranopia)"),
+    ("blue-yellow", "Blue / yellow (tritanopia)"),
+];
+pub const ORIENTATION_ROW: &str = "Orientation";
+pub const ROTATE_TO: &str = "Rotate to…";
+pub const ORIENTATIONS: [(&str, &str); 4] = [
+    ("portrait", "Portrait"),
+    ("landscape_left", "Landscape left"),
+    ("portrait_upside_down", "Upside down"),
+    ("landscape_right", "Landscape right"),
+];
+pub const IOS_SWITCHES: [(&str, &str); 5] = [
+    ("reduceMotion", "Reduce Motion"),
+    ("increaseContrast", "Increase Contrast"),
+    ("reduceTransparency", "Reduce Transparency"),
+    ("showBorders", "Show Borders"),
+    ("voiceOver", "VoiceOver"),
+];
+pub const ANDROID_SWITCHES: [(&str, &str); 2] = [
+    ("reduceMotion", "Reduce Motion"),
+    ("networkEnabled", "Network"),
+];
+pub const UNKNOWN: &str = "Unknown";
+pub const LOCATION: &str = "Location";
+pub const LATITUDE: &str = "Latitude";
+pub const LONGITUDE: &str = "Longitude";
+pub const LOCATION_PRESET: &str = "Location preset";
+pub const PRESET: &str = "Preset…";
+pub const PLACES: [(&str, f64, f64); 5] = [
+    ("San Francisco", 37.7749, -122.4194),
+    ("New York", 40.7128, -74.006),
+    ("London", 51.5074, -0.1278),
+    ("Stockholm", 59.3293, 18.0686),
+    ("Tokyo", 35.6762, 139.6503),
+];
+pub const SET: &str = "Set";
+pub const CLEAR: &str = "Clear";
+pub const PERMISSIONS: &str = "Permissions";
+pub const PERMISSION: &str = "Permission";
+pub const APP_ID: &str = "App ID";
+pub const IOS_PERMISSIONS: &[(&str, &str)] = &[
+    ("camera", "Camera"),
+    ("microphone", "Microphone"),
+    ("photos", "Photos"),
+    ("contacts", "Contacts"),
+    ("calendar", "Calendar"),
+    ("reminders", "Reminders"),
+    ("location", "Location"),
+    ("notifications", "Notifications"),
+    ("motion", "Motion"),
+    ("media-library", "Media library"),
+    ("faceid", "Face ID"),
+];
+pub const ANDROID_PERMISSIONS: &[(&str, &str)] = &[
+    ("camera", "Camera"),
+    ("microphone", "Microphone"),
+    ("photos", "Photos"),
+    ("contacts", "Contacts"),
+    ("calendar", "Calendar"),
+    ("location", "Location"),
+    ("notifications", "Notifications"),
+    ("motion", "Physical activity"),
+];
+pub const GRANT: &str = "Grant";
+pub const REVOKE: &str = "Revoke";
+pub const RESET: &str = "Reset";
+pub const PUSH: &str = "Push notification";
+pub const ALERT_HINT: &str = "Alert text";
+pub const SEND: &str = "Send";
+pub const OPEN_APP_FIRST: &str = "Open an app first.";
