@@ -857,7 +857,6 @@ impl BranchBar {
                 .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
                 .into_any_element();
         }
-        let view = cx.entity();
         let trigger = if self.shows == Shows::WorkspaceRow {
             let content = row::content(row::icon(icon, theme), label.clone(), theme)
                 .child(row::icon(IconName::ChevronDown, theme));
