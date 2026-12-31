@@ -726,3 +726,30 @@ fn a_servers_summary_is_merged_as_the_web_merges_it() {
     assert_eq!(without["totals"]["costUsd"], 1.0);
     assert_eq!(without["totals"]["sessions"], 2);
 }
+
+#[test]
+fn a_directory_two_environments_read_counts_once() {
+    let summary = |read_at: &str, sessions: u64| {
+        json!({
+            "readAt": read_at,
+            "sources": [{
+                "status": "ok",
+                "distinctSessions": sessions,
+                "fingerprint": { "hostId": "h", "provider": "codex", "resolvedHomePath": "/a" },
+            }],
+            "buckets": [{ "provider": "codex", "sourcePath": "/a", "costUsd": sessions }],
+        })
+    };
+    let (old, new) = (
+        summary("2026-03-01T00:00:00Z", 1),
+        summary("2026-03-02T00:00:00Z", 2),
+    );
+    let reported = |id, label, summary| server::Reported { id, label, summary };
+    let (combined, duplicates) = server::combined(vec![
+        reported("a", "Laptop", &old),
+        reported("b", "Desk", &new),
+    ]);
+    assert_eq!(combined["buckets"], new["buckets"]);
+    assert_eq!(combined["sources"], new["sources"]);
+    assert_eq!(duplicates, ["Laptop: /a"]);
+}
