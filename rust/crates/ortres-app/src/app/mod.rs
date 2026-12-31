@@ -8,6 +8,7 @@
 pub mod instance;
 pub mod local_server;
 pub mod own_server;
+pub mod quit_hold;
 mod start;
 pub mod tray;
 pub mod update;
