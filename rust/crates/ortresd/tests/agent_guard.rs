@@ -97,7 +97,8 @@ async fn an_agent_and_its_job_end_when_the_pipe_to_the_guard_does() {
             tokio::task::yield_now().await;
         }
     };
-    if tokio::time::timeout(Duration::from_secs(5), ending)
+    // The first start of a new binary can alone take seconds.
+    if tokio::time::timeout(Duration::from_secs(60), ending)
         .await
         .is_err()
     {

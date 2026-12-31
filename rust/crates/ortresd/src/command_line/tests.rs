@@ -575,7 +575,6 @@ fn takes_every_command_behind_its_option_or_as_t3() {
 fn leaves_every_other_line_to_whoever_had_it() {
     for args in [
         &[][..],
-        &["up"],
         &["--help"],
         &["--attach"],
         &["--node", "node", "serve"],

@@ -121,7 +121,7 @@ struct Door {
     endpoint: McpEndpoint,
     sign_in: Answering,
     folder: TempDir,
-    /// Who a caller is is answered once per permit, while there is one of these.
+    /// Who the next caller is is answered only once this is notified.
     held: Arc<Mutex<Option<Arc<Notify>>>>,
 }
 
@@ -136,7 +136,7 @@ impl Door {
         node.answer_here(Box::new(move |tag, payload| {
             let (held, answer) = match tag {
                 "mcpCaller" => (
-                    hold.lock().unwrap().clone(),
+                    hold.lock().unwrap().take(),
                     caller(payload["headers"]["authorization"].as_str()),
                 ),
                 "orchestrationSettings" => (None, json!({ "defaultTheme": "scenario-look" })),
@@ -778,8 +778,10 @@ async fn meanwhile<T>(
     *session.door.held.lock().unwrap() = Some(Arc::clone(&held));
     let read = call(id, "t3_theme_read", json!({})).to_string();
     let (answer, then) = tokio::join!(session.post(&[], &read), async {
-        tokio::task::yield_now().await;
-        *session.door.held.lock().unwrap() = None;
+        // The request has asked who its caller is once it took the hold.
+        while session.door.held.lock().unwrap().is_some() {
+            tokio::task::yield_now().await;
+        }
         let then = then.await;
         held.notify_one();
         then
