@@ -39,6 +39,7 @@ use crate::vcs_project_config::VcsProjectConfigResolveInput;
 use crate::vcs_status::local;
 use crate::vcs_write::{WriteLease, WriteLock, share_branch_base};
 use crate::workspace::task_folders::TaskFolderGit;
+use crate::worktree_checkout_cache::WorktreeCheckoutCache;
 use crate::{git_branch_run, git_worktree_base_run, git_worktree_run};
 
 #[cfg(test)]
@@ -124,6 +125,8 @@ struct CreationSettings {
     worktrees_directory: String,
     /// `worktreeSubmodules` of the project at the repository's folder.
     submodules: Option<String>,
+    /// `fastWorktreeCheckout`.
+    fast_checkout: bool,
 }
 
 impl ServerGitWorkflow {
@@ -168,9 +171,7 @@ impl ServerGitWorkflow {
         written
     }
 
-    /// The defaults when the settings or the projects cannot be read. `fastWorktreeCheckout` is
-    /// not read: the clone cache behind it has no Rust version, and a stock checkout leaves the
-    /// same files.
+    /// The defaults when the settings or the projects cannot be read.
     async fn creation_settings(&self, cwd: &str) -> CreationSettings {
         let Ok(Value::Object(mut settings)) = self.server_settings.get_settings().await else {
             return CreationSettings::default();
@@ -188,7 +189,14 @@ impl ServerGitWorkflow {
         CreationSettings {
             worktrees_directory: text("worktreesDirectory").unwrap_or_default(),
             submodules: text("worktreeSubmodules"),
+            fast_checkout: settings.get("fastWorktreeCheckout") == Some(&Value::Bool(true)),
         }
+    }
+
+    /// The clone cache, where `fastWorktreeCheckout` is on.
+    pub async fn checkout_cache(&self, cwd: &str) -> Option<Arc<WorktreeCheckoutCache>> {
+        let fast = self.creation_settings(cwd).await.fast_checkout;
+        self.vcs.checkout_cache().filter(|_| fast).cloned()
     }
 
     /// `resolveWorktreeBaseRemote`: the remote and the branch on it.
@@ -345,7 +353,7 @@ impl GitWorkflow for ServerGitWorkflow {
                 default_worktrees_dir: &self.worktrees_dir,
                 home: &self.home_directory,
                 submodules: settings.submodules.as_deref(),
-                fast_checkout: false,
+                checkout_cache: self.vcs.checkout_cache().filter(|_| settings.fast_checkout),
                 on_checked_out: None,
                 progress,
                 attempt,

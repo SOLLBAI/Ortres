@@ -42,6 +42,7 @@ use crate::workspace::restore_missing_worktree::{
 use crate::workspace::task_folders::TaskFolderService;
 use crate::workspace::workspace_folders::TaskFolder;
 use crate::workspace::workspace_lease;
+use crate::worktree_checkout_cache::WorktreeCheckoutCache;
 
 #[cfg(test)]
 mod tests;
@@ -51,16 +52,18 @@ mod tests;
 pub type ProjectSubmodules =
     Arc<dyn Fn(String) -> BoxFuture<'static, Option<String>> + Send + Sync>;
 
+/// The clone cache for a repository's folder, where `fastWorktreeCheckout` is on.
+pub type CheckoutCacheFor =
+    Arc<dyn Fn(String) -> BoxFuture<'static, Option<Arc<WorktreeCheckoutCache>>> + Send + Sync>;
+
 /// `createWorktree` and `pruneWorktrees` of `GitWorkflowService.ts`, for a worktree of a branch
 /// that exists, at a path of the caller's.
-///
-/// `fastWorktreeCheckout` is not read: the clone cache behind it has no Rust version, and a stock
-/// checkout leaves the same files.
 pub struct RollbackGitWorkflow {
     pub registry: Arc<VcsDriverRegistry>,
     /// The Git executable.
     pub git: String,
     pub project_submodules: ProjectSubmodules,
+    pub checkout_cache: CheckoutCacheFor,
 }
 
 fn vcs_error(error: &VcsError) -> Value {
@@ -228,6 +231,7 @@ impl RollbackGit for RollbackGitWorkflow {
             // Before Git, so that a drop ends Git first.
             let half_made = HalfMade::at(Path::new(&cwd).join(&path));
             let submodules = (self.project_submodules)(cwd.clone()).await;
+            let checkout_cache = (self.checkout_cache)(cwd.clone()).await;
             let input = CreateWorktreeInput {
                 cwd: &cwd,
                 ref_name: &ref_name,
@@ -242,7 +246,7 @@ impl RollbackGit for RollbackGitWorkflow {
                 default_worktrees_dir: "",
                 home: "",
                 submodules: submodules.as_deref(),
-                fast_checkout: false,
+                checkout_cache: checkout_cache.as_ref(),
                 // From then on someone can work in it. Submodules and the index refresh follow.
                 on_checked_out: Some(&keep),
                 progress: None,
