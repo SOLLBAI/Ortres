@@ -127,7 +127,7 @@ async fn transcribe(
     let answer = session.http().post_bytes(&route, body, TRANSCRIBE_TIMEOUT);
     answer
         .await
-        .map_err(|error| DataError::Failed(error.to_string()))
+        .map_err(|error| DataError::Http(error.to_string()))
 }
 
 impl Composer {
@@ -298,14 +298,10 @@ impl Composer {
         let preferences = Live::get(cx)
             .map(|live| live.preferences().values().clone())
             .unwrap_or_default();
-        let preferences = Value::Object(preferences.into_iter().collect());
         let settings = crate::screens::settings::connected::ready_config(cx)
             .map(|config| config["settings"].clone())
             .unwrap_or_default();
-        let project = self
-            .project
-            .as_ref()
-            .and_then(|row| row.json()["title"].as_str());
+        let project = self.project.as_ref().and_then(|row| row.str("title"));
         let options = pcm::options(&preferences, &settings, project);
         self.voice.language = if options["speechTranslateToEnglish"] == true {
             "en".to_owned()

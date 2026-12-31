@@ -27,5 +27,5 @@ pub async fn ask(
         Some(body) => session.http().post(&route, &body, timeout).await,
         None => session.http().get(&route, &[], timeout).await,
     };
-    answer.map_err(|error| DataError::Failed(error.to_string()))
+    answer.map_err(|error| DataError::Http(error.to_string()))
 }
