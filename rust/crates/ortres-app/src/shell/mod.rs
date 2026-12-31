@@ -38,6 +38,7 @@ use std::collections::HashMap;
 use ortres_client::connection::ConnectionStatus;
 
 use crate::live::Live;
+use crate::screens::search::{self, SearchEvent, SearchMode, SearchScreen};
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, Empty, IconButton};
 
@@ -64,8 +65,13 @@ pub struct Shell {
     focus_handle: FocusHandle,
     /// The view shown in each place (`main`, `sidebar`, `panel` and so on), with its key.
     views: HashMap<&'static str, (String, AnyView)>,
+    /// The file picker or content search over the page.
+    search: Option<(Entity<SearchScreen>, Subscription)>,
     connection: Option<ConnectionStatus>,
     _live: Subscription,
+    _notifications: Entity<notifications::Coordinator>,
+    /// Provider updates, at the foot of the sidebar.
+    updates: Entity<updates::Updates>,
 }
 
 /// The shell of the window, for the screens inside it.
@@ -108,6 +114,8 @@ impl Shell {
                 cx.notify();
             }
         });
+        let notifications = notifications::start(window, cx);
+        let updates = cx.new(updates::Updates::new);
         Self {
             navigator: Navigator::new(Route::parse("/")),
             sidebar_open: true,
@@ -123,8 +131,11 @@ impl Shell {
             theme: Theme::light(),
             focus_handle,
             views: HashMap::new(),
+            search: None,
             connection: Live::get(cx).and_then(Live::connection),
             _live: live,
+            _notifications: notifications,
+            updates,
         }
     }
 
@@ -340,8 +351,10 @@ impl Shell {
             self.shortcut_context(),
             self.is_mac,
         ) {
-            let action = shortcuts::command_action(command);
-            self.perform_action(action, window, cx);
+            match search::mode_of(command) {
+                Some(mode) => self.toggle_search(mode, window, cx),
+                None => self.perform_action(shortcuts::command_action(command), window, cx),
+            }
         }
     }
 
@@ -354,8 +367,15 @@ impl Shell {
         match action {
             CommandAction::OpenScreen(screen_id) => self.navigate_to_screen(screen_id, cx),
             CommandAction::OpenOverlay(screen_id) => {
-                if screen_id == "U7" {
+                if screen_id == "D8" {
+                    self.toggle_search(SearchMode::Files, window, cx);
+                } else if screen_id == "U7" {
                     self.navigate_to_screen("U7", cx);
+                } else if screen_id == palette::SCREEN_ID {
+                    self.open_menu = None;
+                    let route = self.route().clone();
+                    palette::open(&self.theme, &route, window, cx);
+                    cx.notify();
                 } else {
                     // Panels and overlays share the page they belong to; the web
                     // app opens the same page until that screen is written.
@@ -388,6 +408,33 @@ impl Shell {
             CommandAction::CloseWindow => window.remove_window(),
             CommandAction::Noop => {}
         }
+    }
+
+    fn toggle_search(&mut self, mode: SearchMode, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.search.take();
+        if open.is_some_and(|(screen, _)| screen.read(cx).model().mode == mode) {
+            window.focus(&self.focus_handle, cx);
+            cx.notify();
+            return;
+        }
+        let main = self.views.get("main").map(|(_, view)| view.clone());
+        let path = self.route().pathname().to_owned();
+        let screen = search::overlay(self.theme.clone(), mode, main, &path, cx);
+        // Without a box to type in, the dialog itself takes the keys.
+        let focus = screen.read(cx).focus().clone();
+        window.focus(&focus, cx);
+        let events = cx.subscribe_in(&screen, window, |shell, _, event, window, cx| {
+            shell.search = None;
+            window.focus(&shell.focus_handle, cx);
+            if let SearchEvent::Open { path, line } = event {
+                let main = shell.views.get("main").map(|(_, view)| view.clone());
+                let at = shell.route().pathname().to_owned();
+                search::open_file(main, &at, path.clone(), *line, cx);
+            }
+            cx.notify();
+        });
+        self.search = Some((screen, events));
+        cx.notify();
     }
 
     fn open_web_overlay(&mut self, screen_id: &str, cx: &mut Context<Self>) {
@@ -782,6 +829,7 @@ impl Shell {
                     .child(new_project),
             )
             .child(div().flex_1().min_h_0().w_full().child(threads))
+            .child(self.updates.clone())
             .into_any_element()
     }
 
@@ -928,12 +976,17 @@ impl Render for Shell {
             .text_color(theme.colors.foreground)
             .text_size(theme.typography.interface_size)
             .id("shell-root")
+            .relative()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down));
+        let search = self
+            .search
+            .as_ref()
+            .map(|(screen, _)| div().absolute().inset_0().child(screen.clone()));
         if shell_less {
             root.child(content)
         } else {
-            root.child(titlebar).child(content)
+            root.child(titlebar).child(content).children(search)
         }
     }
 }

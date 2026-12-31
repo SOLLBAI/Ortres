@@ -198,7 +198,7 @@ impl Render for Confirm {
             .items_center()
             .justify_center()
             .p_4()
-            .bg(theme.colors.foreground.opacity(0.28))
+            .bg(theme.dialog_backdrop())
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
                     cx.stop_propagation();

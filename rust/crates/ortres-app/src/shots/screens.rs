@@ -7,6 +7,26 @@ use gpui_kit::*;
 use ortres_app::screens;
 use ortres_app::theme::Theme;
 
+/// The workflows page on a recorded run; `selected` picks what an address would.
+fn workflows_page(theme: &Theme, open: bool, cx: &mut App) -> AnyView {
+    let theme = theme.clone();
+    cx.new(|cx| {
+        let recorded = screens::workflows::run::recorded();
+        let mut page = screens::workflows::list::WorkflowsPage::new(theme, cx);
+        let selected = open.then_some(recorded.selected.as_str());
+        page.record(
+            recorded.snapshot,
+            selected,
+            recorded.detail,
+            recorded.threads,
+            recorded.now,
+            cx,
+        );
+        page
+    })
+    .into()
+}
+
 /// A part of a page at its own width, on the page's background.
 struct Part {
     theme: Theme,
@@ -55,6 +75,20 @@ fn on_background(
     .into()
 }
 
+pub fn workflows(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    workflows_page(theme, false, cx)
+}
+
+pub fn workflows_run(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    workflows_page(theme, true, cx)
+}
+
+pub fn workflows_definitions(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    let theme = theme.clone();
+    cx.new(|_| screens::workflows::list::Definitions::recorded(theme))
+        .into()
+}
+
 pub fn sidebar(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
     let own = theme.clone();
     let view = cx.new(|cx| ortres_app::shell::sidebar::SidebarView::recorded(own, window, cx));
@@ -86,6 +120,77 @@ pub fn script_editor(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyVie
     on_background(theme, theme.colors.popover, Some(512.), view, cx)
 }
 
+fn palette(theme: &Theme, typed: &str, window: &mut Window, cx: &mut App) -> AnyView {
+    let own = theme.clone();
+    let view = cx.new(|cx| ortres_app::shell::palette::Palette::recorded(own, typed, window, cx));
+    on_background(theme, theme.colors.popover, Some(576.), view.into(), cx)
+}
+
+pub fn command_palette(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    palette(theme, "", window, cx)
+}
+
+pub fn command_palette_search(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    palette(theme, "re", window, cx)
+}
+
+struct Toasts(Vec<AnyView>);
+
+impl Render for Toasts {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap_3()
+            .p_4()
+            .children(self.0.clone())
+    }
+}
+
+pub fn notifications(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    use ortres_app::shell::notifications::{rules::Kind, strings, toast};
+
+    let shown = [
+        (Kind::Completion, false, strings::THREAD_COMPLETED),
+        (Kind::Input, false, strings::APPROVAL_NEEDED),
+        (Kind::Input, true, strings::THREAD_FAILED),
+    ];
+    let toasts = shown
+        .into_iter()
+        .map(|(kind, failed, title)| {
+            let (body, tag) = ("Draw the chat composer".to_owned(), title.to_owned());
+            cx.new(|_| toast(kind, failed, title, body, tag, "/".to_owned()))
+                .into()
+        })
+        .collect();
+    let view = cx.new(|_| Toasts(toasts));
+    part(theme, Some(416.), view.into(), cx)
+}
+
+pub fn updates(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    let view = cx.new(ortres_app::shell::updates::Updates::recorded);
+    on_background(theme, theme.colors.sidebar, Some(288.), view.into(), cx)
+}
+
+fn snooze_form(
+    theme: &Theme,
+    mode: screens::snooze::Mode,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let view = cx.new(|cx| screens::snooze::SnoozeForm::recorded(mode, window, cx));
+    on_background(theme, theme.colors.popover, Some(448.), view.into(), cx)
+}
+
+pub fn snooze_date(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    snooze_form(theme, screens::snooze::Mode::Date, window, cx)
+}
+
+pub fn snooze_duration(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    snooze_form(theme, screens::snooze::Mode::Duration, window, cx)
+}
+
 macro_rules! recorded {
     ($name:ident, $($path:ident)::+, $screen:ident, $model:ident $(, $more:expr)+) => {
         pub fn $name(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
@@ -107,13 +212,6 @@ recorded!(
     settings::about,
     AboutScreen,
     AboutModel,
-    Arc::new(|_| {})
-);
-recorded!(
-    settings_access,
-    settings::access,
-    AccessScreen,
-    AccessModel,
     Arc::new(|_| {})
 );
 recorded!(
@@ -170,20 +268,6 @@ recorded!(
     settings::keybindings,
     KeybindingsScreen,
     KeybindingsModel,
-    Arc::new(|_| {})
-);
-recorded!(
-    settings_projects,
-    settings::projects,
-    ProjectsScreen,
-    ProjectsModel,
-    Arc::new(|_| {})
-);
-recorded!(
-    settings_scheduled_tasks,
-    settings::scheduled_tasks,
-    ScheduledTasksScreen,
-    ScheduledTasksModel,
     Arc::new(|_| {})
 );
 recorded!(
@@ -375,6 +459,35 @@ panel!(panel_notebook, Notebook);
 panel!(panel_picture, Picture);
 panel!(panel_document, Document);
 
+macro_rules! browser {
+    ($name:ident, $scene:ident) => {
+        pub fn $name(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+            use screens::thread::panel::browser::recorded::{Scene, panel};
+            panel(Scene::$scene, window, cx)
+        }
+    };
+}
+
+browser!(browser_connected, Connected);
+browser!(browser_connecting, Connecting);
+browser!(browser_failed, Failed);
+browser!(browser_empty, Empty);
+
+macro_rules! device {
+    ($name:ident, $scene:ident) => {
+        pub fn $name(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+            use screens::thread::panel::device::recorded::{Scene, panel};
+            panel(Scene::$scene, window, cx)
+        }
+    };
+}
+
+device!(device_connected, Connected);
+device!(device_connecting, Connecting);
+device!(device_failed, Failed);
+device!(device_list, List);
+device!(device_setup, Setup);
+
 pub fn thread_new(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
     use screens::thread::composer::recorded::{Scene, scene};
     scene(Scene::NewThread, window, cx)
@@ -501,6 +614,21 @@ pub fn thread_find(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView 
         find,
     })
     .into()
+}
+
+pub fn settings_projects(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(screens::settings::projects::ProjectsScreen::recorded)
+        .into()
+}
+
+pub fn settings_scheduled_tasks(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(screens::settings::scheduled_tasks::ScheduledTasksScreen::recorded)
+        .into()
+}
+
+pub fn settings_access(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(screens::settings::access::AccessScreen::recorded)
+        .into()
 }
 
 fn agents_page(

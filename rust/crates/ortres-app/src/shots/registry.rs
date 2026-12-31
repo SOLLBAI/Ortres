@@ -46,6 +46,30 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::script_editor,
     },
     ScreenShot {
+        id: "command-palette",
+        build: crate::screens::command_palette,
+    },
+    ScreenShot {
+        id: "command-palette-search",
+        build: crate::screens::command_palette_search,
+    },
+    ScreenShot {
+        id: "notifications",
+        build: crate::screens::notifications,
+    },
+    ScreenShot {
+        id: "updates",
+        build: crate::screens::updates,
+    },
+    ScreenShot {
+        id: "snooze-date",
+        build: crate::screens::snooze_date,
+    },
+    ScreenShot {
+        id: "snooze-duration",
+        build: crate::screens::snooze_duration,
+    },
+    ScreenShot {
         id: "controls",
         build: crate::foundation::controls,
     },
@@ -350,6 +374,42 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::panel_empty,
     },
     ScreenShot {
+        id: "thread-browser-connected",
+        build: crate::screens::browser_connected,
+    },
+    ScreenShot {
+        id: "thread-browser-connecting",
+        build: crate::screens::browser_connecting,
+    },
+    ScreenShot {
+        id: "thread-browser-failed",
+        build: crate::screens::browser_failed,
+    },
+    ScreenShot {
+        id: "thread-browser-empty",
+        build: crate::screens::browser_empty,
+    },
+    ScreenShot {
+        id: "thread-device-connected",
+        build: crate::screens::device_connected,
+    },
+    ScreenShot {
+        id: "thread-device-connecting",
+        build: crate::screens::device_connecting,
+    },
+    ScreenShot {
+        id: "thread-device-failed",
+        build: crate::screens::device_failed,
+    },
+    ScreenShot {
+        id: "thread-device-list",
+        build: crate::screens::device_list,
+    },
+    ScreenShot {
+        id: "thread-device-setup",
+        build: crate::screens::device_setup,
+    },
+    ScreenShot {
         id: "thread-panel-diff",
         build: crate::screens::panel_diff,
     },
@@ -380,6 +440,18 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
     ScreenShot {
         id: "thread-panel-document",
         build: crate::screens::panel_document,
+    },
+    ScreenShot {
+        id: "workflows",
+        build: crate::screens::workflows,
+    },
+    ScreenShot {
+        id: "workflows-run",
+        build: crate::screens::workflows_run,
+    },
+    ScreenShot {
+        id: "workflows-definitions",
+        build: crate::screens::workflows_definitions,
     },
 ];
 

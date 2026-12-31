@@ -2,13 +2,14 @@ use std::future::Future as _;
 use std::sync::{Arc, Mutex};
 use std::task::{Context as TaskContext, Poll};
 
-use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::*;
 use serde_json::json;
 
 use core::prelude::v1::test;
 
 use super::*;
+use crate::theme::Theme;
 
 fn ready<T: 'static>(task: Task<T>) -> T {
     let mut task = std::pin::pin!(task);

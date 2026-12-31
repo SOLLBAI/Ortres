@@ -24,7 +24,7 @@ use crate::live::commands::{
     Question, ask, ask_either, detach_sessions, dispatch, holds, notify, notify_failure, reason,
     twelve_hour,
 };
-use crate::screens::snooze::iso_from_ms;
+use crate::screens::snooze::{SnoozeForm, iso_from_ms};
 use crate::shell::navigate;
 use crate::ui::input::input_state;
 
@@ -239,6 +239,10 @@ impl SidebarView {
         cx: &mut Context<Self>,
     ) {
         let targets = self.targets(id);
+        if pick == Pick::SnoozeCustom {
+            self.ask_snooze_time(targets, window, cx);
+            return;
+        }
         if targets.len() > 1 {
             self.selected.clear();
             cx.notify();
@@ -250,6 +254,35 @@ impl SidebarView {
         for id in targets {
             self.pick_one(&id, pick.clone(), window, cx);
         }
+    }
+
+    /// Opens the custom snooze dialog for these threads.
+    fn ask_snooze_time(
+        &mut self,
+        targets: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = cx.weak_entity();
+        SnoozeForm::open(
+            move |until, window, cx| {
+                let handle = window.window_handle();
+                let _ = view.update(cx, |this, cx| {
+                    if targets.len() > 1 {
+                        this.selected.clear();
+                        cx.notify();
+                    }
+                    for id in &targets {
+                        let op = Op::Snooze {
+                            until: until.clone(),
+                        };
+                        this.send(id, op, handle, cx);
+                    }
+                });
+            },
+            window,
+            cx,
+        );
     }
 
     /// Changes only `id`, whatever else is chosen in the list.
@@ -356,6 +389,7 @@ impl SidebarView {
             }
             Pick::NewThreadOnBranch => self.new_thread(Some(&thread), cx),
             Pick::Find | Pick::NewThread | Pick::PinProject(_) => {}
+            Pick::SnoozeCustom => self.ask_snooze_time(vec![id.to_owned()], window, cx),
         }
     }
 
