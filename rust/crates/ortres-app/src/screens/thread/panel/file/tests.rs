@@ -142,3 +142,44 @@ fn a_missing_file_says_so(cx: &mut TestAppContext) {
         assert!(matches!(&view.body, Body::Failed(error) if error == strings::UNREADABLE));
     });
 }
+
+fn quits(cx: &mut TestAppContext) -> usize {
+    cx.update(|cx| {
+        cx.try_global::<crate::app::quit::tests::Quits>()
+            .map_or(0, |quits| quits.0)
+    })
+}
+
+/// Asks the app to quit; how often it has so far.
+fn quit(cx: &mut TestAppContext) -> usize {
+    cx.update(crate::app::quit::request);
+    cx.run_until_parked();
+    quits(cx)
+}
+
+#[gpui_kit::test]
+fn quitting_writes_the_last_edit_first(cx: &mut TestAppContext) {
+    let (opened, view) = open_file("a.rs", None, cx);
+    type_text(&opened, &view, "x", cx);
+    assert!(writes(&opened).is_empty());
+    let quits = quit(cx);
+    assert_eq!(writes(&opened), [json!("one\nxtwo\n")]);
+    assert_eq!(quits, 1);
+}
+
+#[gpui_kit::test]
+fn quitting_asks_when_a_file_could_not_be_written(cx: &mut TestAppContext) {
+    let (opened, view) = open_file("locked.rs", None, cx);
+    type_text(&opened, &view, "x", cx);
+    assert_eq!(quit(cx), 0);
+    assert!(cx.has_pending_prompt());
+    assert_eq!(quit(cx), 0);
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt(), "one question for two presses");
+
+    assert_eq!(quit(cx), 0);
+    cx.simulate_prompt_answer("Confirm");
+    cx.run_until_parked();
+    assert_eq!(quits(cx), 1);
+}

@@ -2,9 +2,12 @@
 //! with a draft is asked first, as when it is left. A quit that the system asks for (the Dock's
 //! menu, logging out, shutting down) does not come through here and nothing holds it up.
 
+use std::time::Duration;
+
 use gpui_kit::*;
 
 use super::tray;
+use crate::screens::thread::panel::file;
 use crate::shell;
 
 /// Quits, once a page with a draft has had its say.
@@ -43,8 +46,10 @@ pub fn close_window(window: AnyWindowHandle, cx: &mut App) {
 /// Whether the window may go now. If not, the page asks and then does what was wanted: without
 /// the tray icon closing the window is quitting.
 pub fn should_close(window: &mut Window, cx: &mut App) -> bool {
-    if !shell::has_draft(cx) {
-        return true;
+    let has_draft = shell::has_draft(cx);
+    // With the tray icon the app stays, and a closed file writes itself.
+    if !has_draft && (tray::is_shown(cx) || !file::pending(cx)) {
+        return !cx.try_global::<Leaving>().is_some_and(|it| it.0);
     }
     let handle = window.window_handle();
     if tray::is_shown(cx) {
@@ -71,7 +76,71 @@ fn ask_about_draft(go: shell::Proceed, window: AnyWindowHandle, cx: &mut App) ->
     asked
 }
 
+/// A quit is waiting for files to be written, or asks what to do as one could not be.
+#[derive(Default)]
+struct Leaving(bool);
+
+impl Global for Leaving {}
+
+const NOT_SAVED: &str = "A file could not be saved";
+const NOT_SAVED_DETAIL: &str = "Quitting now loses the last edits.";
+
+/// Quits, once the edited files are on their servers.
 fn quit(cx: &mut App) {
+    if !file::pending(cx) {
+        return now(cx);
+    }
+    if std::mem::replace(&mut cx.default_global::<Leaving>().0, true) {
+        return;
+    }
+    let written = file::flush(cx);
+    cx.spawn(async move |cx| {
+        let quits = written.await || anyway(cx).await;
+        cx.update(|cx| {
+            cx.default_global::<Leaving>().0 = false;
+            if quits {
+                now(cx);
+            }
+        });
+    })
+    .detach();
+}
+
+/// Asks on the window, which is opened when the quit came from the tray without one.
+async fn anyway(cx: &mut AsyncApp) -> bool {
+    if cx.update(|cx| cx.windows().is_empty()) {
+        cx.update(super::window::open);
+    }
+    let mut waited = 0;
+    let window = loop {
+        match cx.update(|cx| cx.windows().first().copied()) {
+            Some(window) => break window,
+            None if waited < 100 => waited += 1,
+            None => return false,
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(50))
+            .await;
+    };
+    let answer = cx.update_window(window, |_, window, cx| {
+        cx.activate(true);
+        window.activate_window();
+        let answers = ["Cancel", "Confirm"];
+        window.prompt(
+            PromptLevel::Warning,
+            NOT_SAVED,
+            Some(NOT_SAVED_DETAIL),
+            &answers,
+            cx,
+        )
+    });
+    match answer {
+        Ok(answer) => matches!(answer.await, Ok(1)),
+        Err(_) => false,
+    }
+}
+
+fn now(cx: &mut App) {
     #[cfg(test)]
     tests::count(cx);
     cx.quit();
