@@ -266,7 +266,7 @@ fn the_recorded_bar_draws(cx: &mut TestAppContext) {
 /// A server with one Git project and no thread.
 mod new_thread {
     use std::pin::Pin;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
 
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{AppContext as _, TestAppContext, px, size};
@@ -277,13 +277,15 @@ mod new_thread {
     use crate::data::{Data, EnvironmentTransport, LOCAL_ENVIRONMENT};
     use crate::live::Live;
     use crate::screens::thread::git::checkout::Checkout;
+    use crate::screens::thread::git::commit::CommitDialog;
     use crate::screens::thread::page::ThreadPage;
     use crate::shell::route::Route;
     use crate::theme::{Theme, apply_to_gpui_kit};
 
     type Reply<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
 
-    struct Server;
+    #[derive(Default)]
+    struct Server(Mutex<Vec<(String, Value)>>);
 
     impl EnvironmentTransport for Server {
         fn status(&self) -> ConnectionStatus {
@@ -292,7 +294,7 @@ mod new_thread {
         fn server_config(&self) -> Option<Arc<Value>> {
             Some(Arc::new(json!({
                 "environment": {"label": "Work laptop"},
-                "availableEditors": ["vscode"],
+                "availableEditors": ["vscode", "zed"],
                 "settings": {},
             })))
         }
@@ -309,7 +311,8 @@ mod new_thread {
                 ..ShellState::default()
             }))
         }
-        fn call(&self, method: String, _: Value) -> Reply<Value> {
+        fn call(&self, method: String, payload: Value) -> Reply<Value> {
+            self.0.lock().unwrap().push((method.clone(), payload));
             Box::pin(async move { Err(RpcError::Fail(json!({ "message": method }))) })
         }
         fn subscribe(&self, _: String, _: Value) -> Reply<RpcStream> {
@@ -323,7 +326,7 @@ mod new_thread {
             .build()
             .unwrap();
         let data = Data::new(runtime.handle(), || {});
-        data.add_transport(LOCAL_ENVIRONMENT, Arc::new(Server), None);
+        data.add_transport(LOCAL_ENVIRONMENT, Arc::new(Server::default()), None);
         cx.update(|cx| {
             gpui_kit::init(cx);
             apply_to_gpui_kit(&Theme::dark(), cx);
@@ -367,5 +370,59 @@ mod new_thread {
             assert_eq!(label("details-changes"), "Changes Uncommitted +3 -1");
         })
         .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn a_file_of_the_commit_opens_in_the_editor_used_last(cx: &mut TestAppContext) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let data = Data::new(runtime.handle(), || {});
+        let server = Arc::new(Server::default());
+        data.add_transport(LOCAL_ENVIRONMENT, server.clone(), None);
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            apply_to_gpui_kit(&Theme::dark(), cx);
+            cx.set_global(Live::with_data(Arc::new(data)));
+            crate::live::save_preferences(cx, &[("lastEditor", json!("zed"))]).unwrap();
+        });
+        let checkout = cx.update(|cx| Checkout::of("/work", cx));
+        checkout.update(cx, |checkout, cx| {
+            checkout.take_in(json!({
+                "_tag": "snapshot",
+                "local": {
+                    "isRepo": true,
+                    "hasPrimaryRemote": true,
+                    "isDefaultRef": false,
+                    "refName": "feature/wind",
+                    "hasWorkingTreeChanges": true,
+                    "workingTree": {"files": [], "insertions": 0, "deletions": 0,
+                        "rootPath": "/work"},
+                },
+                "remote": {"hasUpstream": true, "aheadCount": 0, "behindCount": 0},
+            }));
+            cx.notify();
+        });
+        let mut held = None;
+        let window = cx.add_window(|window, cx| {
+            let none = gpui_kit::WeakEntity::new_invalid();
+            let dialog = cx.new(|cx| CommitDialog::new(none, checkout.clone(), false, window, cx));
+            held = Some(dialog.clone());
+            gpui_kit::component::Root::new(dialog, window, cx)
+        });
+        let dialog = held.unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            dialog.update(cx, |dialog, cx| dialog.open_file("a.rs", window, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let calls = server.0.lock().unwrap();
+        let opened = calls
+            .iter()
+            .find(|(method, _)| method == "shell.openInEditor");
+        assert_eq!(
+            opened.map(|(_, payload)| payload.clone()),
+            Some(json!({"cwd": "/work/a.rs", "editor": "zed"}))
+        );
     }
 }
