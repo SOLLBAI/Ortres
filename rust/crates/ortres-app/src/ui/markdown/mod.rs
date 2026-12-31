@@ -17,6 +17,8 @@ use gpui_kit::base::text::{
 use gpui_kit::component::IconName;
 use gpui_kit::*;
 
+use ortres_shared::markdown_file_links::is_markdown_file_link_label;
+
 use crate::ui::{Button, ButtonSize, ButtonVariant};
 
 pub use code_block::{
@@ -44,6 +46,8 @@ pub struct MarkdownOptions {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ChipData {
+    /// The author's own words, when they say something else than the file's name.
+    written: Option<String>,
     label: String,
     href: String,
     action: MarkdownLinkKind,
@@ -75,18 +79,31 @@ impl MarkdownPlugin for LinkChipPlugin {
             | MarkdownLinkKind::Citation(_) => {}
             _ => return None,
         }
-        let label = action.label();
+        let written = link
+            .children
+            .iter()
+            .map(ToString::to_string)
+            .collect::<String>();
+        let label = action.label(&written);
         let href = link.url.clone();
-        let markdown = format!("[{label}]({href})");
+        let markdown = format!("[{written}]({href})");
+        let written = (matches!(action, MarkdownLinkKind::File(_))
+            && !is_markdown_file_link_label(&written, &href))
+        .then_some(written);
+        let text = match &written {
+            Some(written) => format!("{written} {label}"),
+            None => label.clone(),
+        };
         let data = ChipData {
-            label: label.clone(),
+            written,
+            label,
             href,
             action,
             id: cx.offset(),
         };
         Some(
             MarkdownNode::new(self.name(), data)
-                .text(label)
+                .text(text)
                 .markdown(markdown),
         )
     }
@@ -101,7 +118,7 @@ impl MarkdownPlugin for LinkChipPlugin {
         let label = data.label.clone();
         let id = data.id;
         let href = data.href.clone();
-        div()
+        let chip = div()
             .id(gpui_kit::ElementId::Name(
                 format!("ortres-markdown-chip-{id}").into(),
             ))
@@ -117,7 +134,12 @@ impl MarkdownPlugin for LinkChipPlugin {
                 }
             })
             .child(label)
-            .tooltip(move |window, cx| crate::ui::Tooltip::new(href.clone()).build(window, cx))
+            .tooltip(move |window, cx| crate::ui::Tooltip::new(href.clone()).build(window, cx));
+        div()
+            .flex()
+            .gap_1()
+            .children(data.written.clone())
+            .child(chip)
             .into_any_element()
     }
 }

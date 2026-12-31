@@ -105,7 +105,7 @@ mod tests {
                 prefix: String::new(),
                 suffix: String::new(),
                 start: 0,
-                end: 0,
+                end: 20,
             },
         )
     }

@@ -1,31 +1,28 @@
 //! File, thread and citation links in chat Markdown, from `apps/web/src/markdown-links.ts` and
 //! `apps/web/src/components/chat/MarkdownFileLink.logic.ts`.
 
+use std::collections::HashMap;
+
 use ortres_shared::assistant_citations::{
     AssistantCitation, assistant_citation_label, parse_assistant_citation_href,
 };
-use ortres_shared::file_links::{parse_file_url_href, split_file_path_position};
-use ortres_shared::markdown_file_links::resolve_markdown_file_link;
+use ortres_shared::file_links::{
+    FilePathPosition, file_link_label, parse_file_url_href, split_file_path_position,
+};
+use ortres_shared::markdown_file_links::markdown_file_link_position;
 use ortres_shared::thread_links::{ThreadLink, parse_thread_link_href};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileLinkMeta {
     pub href: String,
-    pub file_path: String,
-    pub target_path: String,
+    pub position: FilePathPosition,
     pub workspace_relative_path: Option<String>,
-    pub line: Option<u32>,
-    pub column: Option<u32>,
 }
 
 impl FileLinkMeta {
-    /// `filePath:line:column`, or the target path when it has no position.
+    /// The file's name and position, such as `main.rs · L12:C4`.
     pub fn label(&self) -> String {
-        match (self.line, self.column) {
-            (Some(line), Some(column)) => format!("{}:{line}:{column}", self.file_path),
-            (Some(line), None) => format!("{}:{line}", self.file_path),
-            _ => self.file_path.clone(),
-        }
+        file_link_label(&self.position, &HashMap::new())
     }
 }
 
@@ -39,23 +36,16 @@ pub enum MarkdownLinkKind {
 }
 
 impl MarkdownLinkKind {
-    pub fn label(&self) -> String {
+    /// What the link shows, given the text its author wrote.
+    pub fn label(&self, written: &str) -> String {
         match self {
-            MarkdownLinkKind::File(meta) => meta.label(),
-            MarkdownLinkKind::Thread(thread) => format!("Thread {}", thread.thread_id),
-            MarkdownLinkKind::Citation(citation) => assistant_citation_label(citation),
-            MarkdownLinkKind::External(href) | MarkdownLinkKind::Other(href) => href.clone(),
-        }
-    }
-
-    pub fn href(&self) -> String {
-        match self {
-            MarkdownLinkKind::File(meta) => meta.href.clone(),
-            MarkdownLinkKind::Thread(thread) => format!("t3-thread://v1/{}", thread.thread_id),
-            MarkdownLinkKind::Citation(citation) => {
-                ortres_shared::assistant_citations::format_assistant_citation_href(citation)
+            Self::File(meta) => meta.label(),
+            // An autolink's text is its own URL, which is no label.
+            Self::Thread(_) if written.is_empty() || parse_thread_link_href(written).is_some() => {
+                "Thread".to_owned()
             }
-            MarkdownLinkKind::External(href) | MarkdownLinkKind::Other(href) => href.clone(),
+            Self::Citation(citation) => assistant_citation_label(citation),
+            Self::Thread(_) | Self::External(_) | Self::Other(_) => written.to_owned(),
         }
     }
 }
@@ -68,26 +58,17 @@ pub fn resolve_file_link_meta(
     local_hostname: Option<&str>,
 ) -> Option<FileLinkMeta> {
     let workspace = base_dir.or(cwd);
-    let (href, path) = if let Some(file_url) = parse_file_url_href(href, local_hostname) {
-        let combined = format!("{}{}", file_url.path, file_url.hash);
-        let position = resolve_markdown_file_link(&combined, workspace)
-            .or_else(|| resolve_markdown_file_link(&file_url.path, workspace))?;
-        (combined, position)
-    } else {
-        (
-            href.to_owned(),
-            resolve_markdown_file_link(href, workspace)?,
-        )
-    };
-    let relative =
-        cwd.and_then(|cwd| ortres_paths::workspace_relative_file_path(&path.path, Some(cwd)));
+    let position = match parse_file_url_href(href, local_hostname) {
+        Some(file_url) => {
+            markdown_file_link_position(&format!("{}{}", file_url.path, file_url.hash), workspace)
+        }
+        None => markdown_file_link_position(href, workspace),
+    }?;
+    let workspace_relative_path = ortres_paths::workspace_relative_file_path(&position.path, cwd);
     Some(FileLinkMeta {
-        href,
-        file_path: path.path.clone(),
-        target_path: path.path,
-        workspace_relative_path: relative,
-        line: path.line,
-        column: path.column,
+        href: href.to_owned(),
+        position,
+        workspace_relative_path,
     })
 }
 
@@ -98,14 +79,14 @@ pub fn classify_markdown_link(
     base_dir: Option<&str>,
     local_hostname: Option<&str>,
 ) -> MarkdownLinkKind {
-    if let Some(file) = resolve_file_link_meta(href, cwd, base_dir, local_hostname) {
-        return MarkdownLinkKind::File(file);
+    if let Some(citation) = parse_assistant_citation_href(href) {
+        return MarkdownLinkKind::Citation(citation);
     }
     if let Some(thread) = parse_thread_link_href(href) {
         return MarkdownLinkKind::Thread(thread);
     }
-    if let Some(citation) = parse_assistant_citation_href(href) {
-        return MarkdownLinkKind::Citation(citation);
+    if let Some(file) = resolve_file_link_meta(href, cwd, base_dir, local_hostname) {
+        return MarkdownLinkKind::File(file);
     }
     if href.starts_with("http://") || href.starts_with("https://") || href.starts_with("mailto:") {
         return MarkdownLinkKind::External(href.to_owned());
@@ -186,7 +167,7 @@ mod tests {
         let meta = resolve_file_link_meta("src/main.rs:12:4", Some("/repo"), None, None);
         assert_eq!(
             meta.as_ref().map(|meta| meta.label()),
-            Some("src/main.rs:12:4".to_owned())
+            Some("main.rs · L12:C4".to_owned())
         );
         assert_eq!(
             meta.as_ref()
@@ -205,8 +186,12 @@ mod tests {
             classify_markdown_link("t3-thread://v1/thread-1", None, None, None),
             MarkdownLinkKind::Thread(ThreadLink { thread_id, .. }) if thread_id == "thread-1"
         ));
-        let href =
-            "t3-citation://v1?environmentId=env-1&threadId=thread-1&messageId=msg-1&text=Note";
+        assert_eq!(
+            classify_markdown_link("t3-thread://v1/thread-1", None, None, None)
+                .label("t3-thread://v1/thread-1"),
+            "Thread"
+        );
+        let href = "t3-citation://v1/env-1/thread-1/msg-1?text=Note&start=0&end=4&prefix=&suffix=";
         assert!(matches!(
             classify_markdown_link(href, None, None, None),
             MarkdownLinkKind::Citation(_)
