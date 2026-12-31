@@ -3,6 +3,7 @@
 
 use super::endpoint::{Endpoint, EndpointError};
 use reqwest::Url;
+use rustls::crypto::CryptoProvider;
 use rustls::pki_types::CertificateDer;
 use rustls::{ClientConfig, RootCertStore};
 use std::sync::{Arc, OnceLock};
@@ -25,11 +26,19 @@ fn config() -> Option<Arc<ClientConfig>> {
     CONFIG.get_or_init(|| client_config(load())).clone()
 }
 
+#[expect(
+    deprecated,
+    reason = "ring is the approved provider; it has no post-quantum key exchange"
+)]
+fn tls_provider() -> CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 /// Without protocols to negotiate, both the requests and the socket stay with HTTP/1.1.
 fn client_config(certificates: Vec<CertificateDer<'static>>) -> Option<Arc<ClientConfig>> {
     let mut roots = RootCertStore::empty();
     roots.add_parsable_certificates(certificates);
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(tls_provider());
     let config = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .ok()?
