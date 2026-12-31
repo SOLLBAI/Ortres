@@ -122,3 +122,13 @@ pub fn usage_limit(reset: Option<&str>) -> String {
         None => "Usage limit reached.".to_owned(),
     }
 }
+
+/// The card of a proposed plan.
+pub const PLAN_BADGE: &str = "Plan";
+pub const PROPOSED_PLAN: &str = "Proposed plan";
+pub const PLAN_ACTIONS: &str = "Plan actions";
+pub const COPY_PLAN: &str = "Copy to clipboard";
+pub const DOWNLOAD_PLAN: &str = "Download as markdown";
+pub const EXPAND_PLAN: &str = "Expand plan";
+pub const COLLAPSE_PLAN: &str = "Collapse plan";
+pub const PLAN_PREVIEW_UNAVAILABLE: &str = "Plan preview unavailable.";

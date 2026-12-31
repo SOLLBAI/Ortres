@@ -324,6 +324,12 @@ pub fn asking_page() -> Value {
             "text": "I will look at what is outdated first, then update the lock file." })
         ),
         step(
+            "p",
+            "proposed_plan",
+            json!({
+            "markdown": "# Update the workspace\n\n1. List what is outdated\n2. Update the lock file\n3. Run the tests" })
+        ),
+        step(
             "c",
             "command_execution",
             json!({ "input": "cargo tree --depth 1" })
