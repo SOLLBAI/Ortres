@@ -161,3 +161,7 @@ pub const PROJECT_SETTINGS: &str = "Project settings";
 pub const SEARCH_PROJECTS: &str = "Search projects...";
 pub const NO_MATCHING_PROJECTS: &str = "No matching projects.";
 pub const ADD_PROJECT: &str = "Add project";
+
+pub const RUN_ON: &str = "Run on";
+pub const THIS_DEVICE: &str = "This device";
+pub const MACHINE_FAILED: &str = "Could not switch machine";

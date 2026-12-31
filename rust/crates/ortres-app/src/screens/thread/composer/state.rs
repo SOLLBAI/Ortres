@@ -133,6 +133,8 @@ pub struct Composer {
     /// The run that is being stopped.
     pub stopping: Option<String>,
     pub picks: Picks,
+    /// The environment the new thread's picks were made on.
+    machine: Option<String>,
     /// Messages to a model whose thread may have started although no answer said so.
     pub(super) uncertain: HashSet<String>,
     /// The agent profiles of the server, watched once a new thread is on screen.
@@ -173,6 +175,7 @@ impl Composer {
             new_thread_id: None,
             stopping: None,
             picks: Picks::default(),
+            machine: None,
             uncertain: HashSet::new(),
             profiles: Profiles::default(),
             popup: None,
@@ -230,9 +233,26 @@ impl Composer {
             let context = context.read(cx);
             context.timeline().map(|timeline| timeline.state())
         });
+        self.follow_machine(cx);
         let shell = Live::get(cx).and_then(Live::shell);
         self.read(state, shell, window, cx);
         self.follow_project(cx);
+    }
+
+    /// The model, the profiles and the thread id of a new thread belong to one machine.
+    fn follow_machine(&mut self, cx: &App) {
+        let data = Live::get(cx).and_then(Live::data);
+        let active = data.and_then(|data| data.active_id());
+        if self.thread_id().is_some() || active == self.machine {
+            return;
+        }
+        if self.machine.is_some() {
+            self.picks = Picks::default();
+            self.profiles = Profiles::default();
+            self.new_thread_id = None;
+            self.project = None;
+        }
+        self.machine = active;
     }
 
     /// A new thread is about one project, which the branch bar and the header can change too.

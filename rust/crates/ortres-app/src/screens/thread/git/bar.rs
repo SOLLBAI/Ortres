@@ -4,7 +4,7 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
-use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
@@ -14,6 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::checkout::Checkout;
+use super::machine::{self, Machine, Machines};
 use super::place::{Place, new_thread_defaults, previous_worktree, target};
 use super::strings;
 use crate::data::{DataError, ORCHESTRATION_OPERATE, SOURCE_CONTROL_WRITE};
@@ -23,6 +24,7 @@ use crate::screens::thread::page::{NewThread, ThreadContext};
 use crate::screens::thread::panel::details::row;
 use crate::screens::worktrees::repositories::{self, Repositories};
 use crate::screens::worktrees::strings as words;
+use crate::shell::sidebar::encode;
 use crate::shell::sidebar::picker::{Item, Picker, PickerEvent};
 use crate::theme::Theme;
 use crate::ui::{Switch, SwitchSize, Tooltip};
@@ -109,6 +111,7 @@ pub struct BranchBar {
     busy: bool,
     looking_for_base: bool,
     recorded: bool,
+    machines: Machines,
     /// For a project that tracks repositories, before its thread is sent.
     repositories: Option<Entity<Repositories>>,
     _checkout: Option<Subscription>,
@@ -129,6 +132,7 @@ impl BranchBar {
             busy: false,
             looking_for_base: false,
             recorded: false,
+            machines: Machines::default(),
             repositories: None,
             _checkout: None,
             _context: changed,
@@ -156,8 +160,14 @@ impl BranchBar {
             return;
         }
         let place = Place::read(self.context.read(cx), cx);
-        if place != self.place {
-            let moved = place.cwd() != self.place.cwd();
+        let machines = Machines::read(place.project.as_ref(), place.thread.is_none(), cx);
+        let switched = machines.active != self.machines.active;
+        if machines != self.machines {
+            self.machines = machines;
+            cx.notify();
+        }
+        if place != self.place || switched {
+            let moved = switched || place.cwd() != self.place.cwd();
             let other_project = self.repositories_of(&place) != self.repositories_of(&self.place);
             self.place = place;
             if other_project {
@@ -656,6 +666,157 @@ impl BranchBar {
         }
     }
 
+    /// Moves the thread that is not sent yet to another machine, which the page then reads.
+    fn choose_machine(&mut self, chosen: Machine, window: &mut Window, cx: &mut Context<Self>) {
+        if self.place.thread.is_some() || chosen.id == self.machines.active || self.busy {
+            return;
+        }
+        let handle = window.window_handle();
+        if let Some(project_id) = chosen.project_id {
+            self.move_to(&chosen.id, project_id, cx);
+            return;
+        }
+        self.busy = true;
+        cx.notify();
+        let environment = chosen.id.clone();
+        live::run(
+            cx,
+            move |data| async move {
+                data.call(Some(&environment), "projects.ensureScratch", json!({}))
+                    .await
+            },
+            move |this, answer, cx| {
+                this.busy = false;
+                cx.notify();
+                match answer {
+                    Ok(answer) => {
+                        if let Some(id) = answer["projectId"].as_str() {
+                            this.move_to(&chosen.id, id.to_owned(), cx);
+                        }
+                    }
+                    Err(error) => notify_failure(handle, strings::MACHINE_FAILED, &error, cx),
+                }
+            },
+        );
+    }
+
+    fn move_to(&mut self, environment: &str, project_id: String, cx: &mut Context<Self>) {
+        crate::shell::navigate(
+            format!(
+                "/new?project={}&environment={}",
+                encode(&project_id),
+                encode(environment)
+            ),
+            cx,
+        );
+        self.looking_for_base = false;
+        // The branch and folder belong to the machine that was left.
+        self.change_new_thread(cx, |next| {
+            *next = NewThread {
+                project_id: Some(project_id),
+                new_worktree: next.new_worktree,
+                start_from_origin: next.start_from_origin,
+                ..NewThread::default()
+            };
+        });
+    }
+
+    /// The "Run on" rows of a menu.
+    fn machine_items(mut menu: PopupMenu, machines: &Machines, view: &Entity<Self>) -> PopupMenu {
+        menu = menu.label(strings::RUN_ON);
+        for choice in &machines.list {
+            let (view, chosen) = (view.clone(), choice.clone());
+            menu = menu.item(
+                PopupMenuItem::new(choice.label.clone())
+                    .icon(machine::icon(&choice.kind))
+                    .checked(choice.id == machines.active)
+                    .on_click(move |_, window, cx| {
+                        view.update(cx, |this, cx| {
+                            this.choose_machine(chosen.clone(), window, cx);
+                        });
+                    }),
+            );
+        }
+        menu
+    }
+
+    /// Whether the machine of an unsent thread can be changed here.
+    fn picks_machine(&self) -> bool {
+        self.place.thread.is_none() && self.machines.list.len() > 1
+    }
+
+    /// The machine the thread runs on: a choice for a new thread, its name otherwise.
+    fn render_machine(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.machines.is_shown() {
+            return None;
+        }
+        let current = self.machines.current()?;
+        let (label, icon) = (current.label.clone(), machine::icon(&current.kind));
+        if !self.picks_machine() {
+            let full = label.clone();
+            let locked = h_flex()
+                .id("thread-machine")
+                .min_w_0()
+                .max_w(px(180.))
+                .gap_1()
+                .px_1()
+                .text_xs()
+                .text_color(theme.colors.muted_foreground)
+                .child(Icon::new(icon).size(px(14.)))
+                .child(div().min_w_0().truncate().child(label))
+                .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx));
+            return Some(locked.into_any_element());
+        }
+        let (view, machines) = (cx.entity(), self.machines.clone());
+        let picker = KitButton::new("thread-machine-button")
+            .icon(icon)
+            .label(label.clone())
+            .tooltip(label)
+            .ghost()
+            .xsmall()
+            .max_w(px(180.))
+            .disabled(self.busy)
+            .dropdown_menu(move |menu, _, _| Self::machine_items(menu, &machines, &view));
+        Some(picker.into_any_element())
+    }
+
+    /// The details have one row for the machine and the workspace.
+    fn render_run_row(
+        &self,
+        theme: &Theme,
+        has_workspace: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(current) = self.machines.current().filter(|_| self.machines.is_shown()) else {
+            return self.render_workspace(theme, cx);
+        };
+        let (label, icon) = (current.label.clone(), machine::icon(&current.kind));
+        let content = row::content(row::icon(icon, theme), label.clone(), theme);
+        let has_menu = self.place.thread.is_none() && (has_workspace || self.picks_machine());
+        if !has_menu {
+            return row::plain("thread-workspace-row", content)
+                .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+                .into_any_element();
+        }
+        let content = content.child(row::icon(IconName::ChevronDown, theme));
+        let (view, machines) = (cx.entity(), self.machines.clone());
+        let picks = self.picks_machine();
+        row::button("thread-workspace-row", label, content)
+            .dropdown_menu(move |mut menu, _, cx| {
+                if picks {
+                    menu = Self::machine_items(menu, &machines, &view);
+                    if has_workspace {
+                        menu = menu.separator();
+                    }
+                }
+                if has_workspace {
+                    menu = Self::workspace_items(menu, &view, cx);
+                }
+                menu
+            })
+            .into_any_element()
+    }
+
     fn render_workspace(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let label = self.workspace_label();
         let icon = if self.place.new_worktree {
@@ -699,57 +860,58 @@ impl BranchBar {
                 .xsmall()
         };
         trigger
-            .dropdown_menu(move |menu, _, cx| {
-                let this = view.read(cx);
-                let choice = |label: String, icon: IconName, checked: bool, next: Choice| {
-                    let view = view.clone();
-                    PopupMenuItem::new(label)
-                        .icon(icon)
-                        .checked(checked)
-                        .on_click(move |_, _, cx| {
-                            view.update(cx, |this, cx| this.choose(next.clone(), cx));
-                        })
-                };
-                let current = if this.place.worktree_path.is_some() {
-                    choice(
-                        strings::CURRENT_WORKTREE.to_owned(),
-                        IconName::FolderGit,
-                        true,
-                        Choice::Stay,
-                    )
-                } else {
-                    choice(
-                        strings::CURRENT_CHECKOUT.to_owned(),
-                        IconName::Folder,
-                        !this.place.new_worktree,
-                        Choice::Checkout,
-                    )
-                };
-                let menu = menu.label(strings::WORKSPACE).item(current).item(choice(
-                    strings::NEW_WORKTREE.to_owned(),
-                    IconName::FolderGit2,
-                    this.place.new_worktree,
-                    Choice::NewWorktree,
-                ));
-                match this.previous(cx) {
-                    None => menu,
-                    Some((path, branch)) => {
-                        let label = match &branch {
-                            Some(branch) => {
-                                strings::PREVIOUS_WORKTREE_ON.replace("{branch}", branch)
-                            }
-                            None => strings::PREVIOUS_WORKTREE.to_owned(),
-                        };
-                        menu.item(choice(
-                            label,
-                            IconName::FolderGit,
-                            false,
-                            Choice::Previous(path, branch),
-                        ))
-                    }
-                }
-            })
+            .dropdown_menu(move |menu, _, cx| Self::workspace_items(menu, &view, cx))
             .into_any_element()
+    }
+
+    /// The "Workspace" rows of a menu.
+    fn workspace_items(menu: PopupMenu, view: &Entity<Self>, cx: &App) -> PopupMenu {
+        let this = view.read(cx);
+        let choice = |label: String, icon: IconName, checked: bool, next: Choice| {
+            let view = view.clone();
+            PopupMenuItem::new(label)
+                .icon(icon)
+                .checked(checked)
+                .on_click(move |_, _, cx| {
+                    view.update(cx, |this, cx| this.choose(next.clone(), cx));
+                })
+        };
+        let current = if this.place.worktree_path.is_some() {
+            choice(
+                strings::CURRENT_WORKTREE.to_owned(),
+                IconName::FolderGit,
+                true,
+                Choice::Stay,
+            )
+        } else {
+            choice(
+                strings::CURRENT_CHECKOUT.to_owned(),
+                IconName::Folder,
+                !this.place.new_worktree,
+                Choice::Checkout,
+            )
+        };
+        let menu = menu.label(strings::WORKSPACE).item(current).item(choice(
+            strings::NEW_WORKTREE.to_owned(),
+            IconName::FolderGit2,
+            this.place.new_worktree,
+            Choice::NewWorktree,
+        ));
+        match this.previous(cx) {
+            None => menu,
+            Some((path, branch)) => {
+                let label = match &branch {
+                    Some(branch) => strings::PREVIOUS_WORKTREE_ON.replace("{branch}", branch),
+                    None => strings::PREVIOUS_WORKTREE.to_owned(),
+                };
+                menu.item(choice(
+                    label,
+                    IconName::FolderGit,
+                    false,
+                    Choice::Previous(path, branch),
+                ))
+            }
+        }
     }
 
     fn choose(&mut self, choice: Choice, cx: &mut Context<Self>) {
@@ -929,6 +1091,11 @@ impl Render for BranchBar {
         let shown = !self.place.is_scratch() && (is_repo || self.has_repositories(cx));
         let workspace = shown && self.shows != Shows::BranchRow;
         let branch = shown && is_repo && self.shows != Shows::WorkspaceRow;
+        // The details put the machine into the workspace's row.
+        let in_row = self.shows == Shows::WorkspaceRow && self.machines.is_shown();
+        let machine = (self.shows == Shows::Bar)
+            .then(|| self.render_machine(&theme, cx))
+            .flatten();
         let repositories = self.repositories.clone();
         let repositories = repositories.filter(|_| shown && self.place.new_worktree);
         if let Some(repositories) = &repositories {
@@ -948,8 +1115,13 @@ impl Render for BranchBar {
             .when(self.shows != Shows::Bar, |bar| bar.w_full())
             .gap_1()
             .text_sm()
-            .when(workspace, |bar| {
-                bar.child(self.render_workspace(&theme, cx))
+            .children(machine)
+            .when(workspace || in_row, |bar| {
+                bar.child(if self.shows == Shows::WorkspaceRow {
+                    self.render_run_row(&theme, workspace, cx)
+                } else {
+                    self.render_workspace(&theme, cx)
+                })
             })
             .children(repositories)
             .children(base.map(|base| {
