@@ -40,6 +40,9 @@ pub enum HttpError {
     Internal { reason: String },
     #[error("Pull request operation {operation} failed: {detail}")]
     PullRequest { operation: String, detail: String },
+    /// `CloudSpeechError`, in the words the web shows for it.
+    #[error("{message}")]
+    CloudSpeech { message: String },
     #[error("This device is waiting for approval on the host.")]
     ApprovalPending,
     #[error("Remote environment endpoint {url} timed out after {timeout_ms}ms.")]
@@ -71,6 +74,9 @@ impl HttpError {
                 detail: text("detail")?,
             },
             "EnvironmentConnectApprovalPendingError" => Self::ApprovalPending,
+            "CloudSpeechError" => Self::CloudSpeech {
+                message: cloud_speech_message(&text("provider")?, &reason()?),
+            },
             _ => return None,
         })
     }
@@ -112,10 +118,39 @@ impl HttpError {
             Self::Timeout { .. } => transient(Transient::Timeout, &own),
             Self::Fetch { .. } => transient(Transient::Network, &own),
             Self::ApprovalPending => transient(Transient::ApprovalPending, &own),
-            Self::PullRequest { .. } | Self::InvalidJson { .. } | Self::UndeclaredStatus { .. } => {
-                transient(Transient::RemoteUnavailable, &own)
-            }
+            Self::PullRequest { .. }
+            | Self::CloudSpeech { .. }
+            | Self::InvalidJson { .. }
+            | Self::UndeclaredStatus { .. } => transient(Transient::RemoteUnavailable, &own),
         }
+    }
+}
+
+/// `CloudSpeechError.message`.
+fn cloud_speech_message(provider: &str, reason: &str) -> String {
+    let name = match provider {
+        "openai" => "OpenAI",
+        "xai" => "xAI",
+        _ => "OpenRouter",
+    };
+    match reason {
+        "missing-key" => format!("Add your {name} API key in Settings → Voice."),
+        "key-changed" => {
+            format!("The {name} key changed before your recording was sent. Try again.")
+        }
+        "unreadable-key" => format!(
+            "Couldn’t read the {name} API key. Unlock the vault on the selected environment or update the key in Settings → Voice. No audio was sent to {name}."
+        ),
+        "rejected-key" => format!(
+            "{name} rejected this API key. Check its permissions and billing in Settings → Voice."
+        ),
+        "rate-limit" => {
+            format!("{name} reached a usage limit. Check the account's quota or try again later.")
+        }
+        "model-unavailable" => format!(
+            "The chosen model isn’t available on {name}. Choose another model in Settings → Voice."
+        ),
+        _ => format!("{name} couldn’t transcribe this recording. Try again later."),
     }
 }
 
@@ -213,6 +248,10 @@ impl EnvironmentHttp {
                 url: shown.clone(),
                 cause: root_cause(&error.without_url()),
             })?;
+        // A route that only does something answers without a body.
+        if status == reqwest::StatusCode::NO_CONTENT {
+            return Ok(Value::Null);
+        }
         let json = serde_json::from_slice::<Value>(&body);
         if status.is_success() {
             return json.map_err(|_| HttpError::InvalidJson { url: shown });
@@ -255,11 +294,15 @@ impl EnvironmentHttp {
     pub async fn post_bytes(
         &self,
         segments: &[&str],
+        query: &[(&str, &str)],
         bytes: Vec<u8>,
         timeout: Duration,
     ) -> Result<Value, HttpError> {
-        let url = self.endpoint.url(segments);
+        let mut url = self.endpoint.url(segments);
         let shown = url.to_string();
+        if !query.is_empty() {
+            url.query_pairs_mut().extend_pairs(query);
+        }
         let request = self
             .client
             .post(url)

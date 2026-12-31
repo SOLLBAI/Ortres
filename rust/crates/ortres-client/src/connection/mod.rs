@@ -18,6 +18,7 @@ mod session;
 mod status;
 mod tls;
 mod token;
+mod voice_stream;
 mod wake;
 
 pub use device_hub::{DeviceEventLog, LogBatch, LogEntry};
@@ -37,6 +38,7 @@ pub use session::Session;
 pub use status::ConnectionStatus;
 pub use tls::trust_certificates;
 pub use token::AccessToken;
+pub use voice_stream::{SpeechEvent, SpeechInput};
 
 pub(crate) use handle::{Link, now_ms};
 

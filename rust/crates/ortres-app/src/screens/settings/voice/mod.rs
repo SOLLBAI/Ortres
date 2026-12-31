@@ -1,9 +1,11 @@
 //! Settings → Voice: microphones, transcription, dictionary and cleanup from
-//! `VoiceSettingsPanel.tsx`. The microphone test waits for the native voice input and says so.
+//! `VoiceSettingsPanel.tsx`.
 //! The running app reads preferences and the server; `fixture.json` is for tests and pictures.
 
 mod catalog;
+mod cloud;
 mod live;
+mod mic_test;
 pub mod strings;
 mod view;
 
@@ -452,6 +454,10 @@ impl VoiceModel {
             "speechCustomWords"
         };
         let patch = match text("type") {
+            Some("forgetMicrophone") if !id.is_empty() && id != DEFAULT_MICROPHONE => {
+                self.microphone_order.retain(|held| *held != id);
+                self.microphone_patch()
+            }
             Some("selectModel") => {
                 if !self
                     .models
