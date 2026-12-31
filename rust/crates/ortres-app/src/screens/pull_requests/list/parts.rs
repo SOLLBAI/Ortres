@@ -335,7 +335,7 @@ pub fn list_row(
     lines: RowLines,
     open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let colors = theme.colors.clone();
+    let colors = theme.colors;
     let small = theme.typography.text_2xs;
     div()
         .id(SharedString::from(id))

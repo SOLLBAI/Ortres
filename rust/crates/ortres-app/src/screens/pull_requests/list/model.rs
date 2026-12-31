@@ -551,6 +551,6 @@ fn counted_names<'a>(names: impl Iterator<Item = &'a String>) -> Vec<String> {
             .0 += 1;
     }
     let mut held: Vec<_> = held.into_values().collect();
-    held.sort_by(|left, right| right.0.cmp(&left.0));
+    held.sort_by_key(|left| std::cmp::Reverse(left.0));
     held.into_iter().map(|(_, name)| name.clone()).collect()
 }

@@ -447,7 +447,7 @@ impl IssueScreen {
     }
 
     fn linked_row(&self, link: &LinkedPullRequest, scope: &str) -> AnyElement {
-        let colors = self.theme.colors.clone();
+        let colors = self.theme.colors;
         let look = state_look(&self.theme, &link.state, link.is_draft);
         let number = if link.repository.eq_ignore_ascii_case(scope) {
             format!("#{}", link.number)
