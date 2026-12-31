@@ -81,7 +81,7 @@ fn filters_and_text_search_narrow_without_dropping_scope() {
         labels: vec!["feature".into()],
         ..Filters::default()
     });
-    assert!(screen.groups()[0].rows.is_empty());
+    assert!(screen.visible_rows().is_empty());
     screen.clear_search();
     assert_eq!(screen.groups()[0].rows[0].number, 12);
 }
