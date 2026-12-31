@@ -52,7 +52,6 @@ fn defaults() -> Vec<(&'static str, &'static str, Value)> {
         ("Diff layout", "diffLayout", json!("stacked")),
         ("Open pull requests and changes panels proactively", "proactivePanelsEnabled", json!(false)),
         ("Show skills in slash menu", "showSkillsInSlashMenu", json!(true)),
-        ("Rich text composer", "composerRichTextEnabled", json!(true)),
         ("Send shortcut", "sendShortcut", json!("enter")),
         ("Follow-up behavior", "followUpBehavior", json!("steer")),
         ("Open subagents and side chats in", "sideThreadOpenTarget", json!("panel")),
