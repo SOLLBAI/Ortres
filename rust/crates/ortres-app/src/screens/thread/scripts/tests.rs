@@ -1,6 +1,12 @@
 use core::prelude::v1::test;
 
+use gpui_kit::{AppContext as _, TestAppContext};
+
+use super::rules::Draft;
 use super::*;
+use crate::screens::thread::page::ThreadContext;
+use crate::shell::route::Route;
+use crate::ui::test_server::Desk;
 
 fn list(name: &str) -> Vec<Value> {
     fixture()[name].as_array().cloned().unwrap_or_default()
@@ -114,4 +120,41 @@ fn a_shortcut_is_replaced_and_goes_away_with_its_last_script() {
     assert_eq!(deleted[1], ("server.removeKeybinding", held));
     let other = [("project-2".to_owned(), scripts.clone())];
     assert_eq!(requests(&config, kept, Some(""), &other).len(), 1);
+}
+
+/// The open dialog that adds a script, with `name` typed and focused, on a server that answers
+/// the save with `answers`.
+fn adding(answers: fn(&str, &Value) -> Option<Value>, cx: &mut TestAppContext) -> Desk {
+    let desk = Desk::open(&[], answers, cx);
+    let script = json!({"id": "check", "name": "Check", "command": "bun test"});
+    desk.on(cx, |window, cx| {
+        let route = Route::parse("/new?project=p");
+        let context = cx.new(|cx| ThreadContext::new(&route, cx));
+        let owner = cx.new(|cx| ScriptsRow::new(context, cx));
+        editor::Editor::open(owner, None, Draft::of(&script, None), window, cx);
+    });
+    desk.settle(cx);
+    desk
+}
+
+fn saves(desk: &Desk) -> usize {
+    desk.sent("server.updateSettings").len() + desk.sent("projects.mutate").len()
+}
+
+#[gpui_kit::test]
+fn enter_in_the_name_saves_the_script(cx: &mut TestAppContext) {
+    let desk = adding(|_, _| Some(json!({})), cx);
+    desk.press("enter", cx);
+    assert_eq!(saves(&desk), 1);
+    assert!(!desk.has_dialog(cx), "the saved dialog closes");
+}
+
+#[gpui_kit::test]
+fn a_script_that_was_not_saved_stays_in_its_dialog(cx: &mut TestAppContext) {
+    let desk = adding(|_, _| None, cx);
+    desk.press("enter", cx);
+    assert!(desk.has_dialog(cx), "Enter closed the dialog");
+    assert_eq!(saves(&desk), 1);
+    desk.press("enter", cx);
+    assert_eq!(saves(&desk), 2, "the field still has the focus");
 }

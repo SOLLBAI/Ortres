@@ -17,6 +17,7 @@ use crate::live::commands::{holds, notify};
 use crate::screens::thread::git::place::Place;
 use crate::screens::thread::page::ThreadContext;
 use crate::theme::Theme;
+use crate::ui::dialog::open_with_content;
 use crate::ui::input::textarea_state;
 use crate::ui::{Alert, Button, ButtonVariant, TextareaField};
 
@@ -43,7 +44,7 @@ impl ParallelWorktrees {
         let environment = environment.to_owned();
         let body = cx.new(|cx| Self::new(environment, origin, window, cx));
         let text = body.read(cx).text.clone();
-        window.open_dialog(cx, move |dialog, _, cx| {
+        open_with_content(window, cx, move |dialog, _, cx| {
             let idle = !body.read(cx).starting;
             dialog
                 .title(

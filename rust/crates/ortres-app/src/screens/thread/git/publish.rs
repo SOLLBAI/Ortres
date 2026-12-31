@@ -16,6 +16,7 @@ use crate::live::commands::reason;
 use crate::live::{self, Live};
 use crate::shell::navigate;
 use crate::theme::Theme;
+use crate::ui::dialog::open_with_content;
 use crate::ui::input::input_state;
 use crate::ui::{
     Alert, AlertVariant, Button, ButtonSize, ButtonVariant, InputField, SegmentedTab,
@@ -130,7 +131,7 @@ impl PublishDialog {
                 },
             );
         });
-        window.open_dialog(cx, move |dialog, _, _| {
+        open_with_content(window, cx, move |dialog, _, _| {
             dialog
                 .title(strings::PUBLISH)
                 .w(px(560.))

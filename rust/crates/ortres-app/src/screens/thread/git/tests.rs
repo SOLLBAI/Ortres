@@ -1,15 +1,18 @@
 use core::prelude::v1::test;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::bar::{Ref, RefPage, badge, local_name, new_ref_name, read_page};
+use super::checkout::Checkout;
 use super::checkout::{Progress, step};
 use super::header::{Renamed, parent_id, renamed};
 use super::place::{previous_worktree, target};
+use super::publish::PublishDialog;
 use super::publish::{Ready, is_repository, offered, readiness};
 use super::rules::{Action, Quick, Status, default_branch_copy, elapsed, menu_items};
 use super::rules::{no_feature_branch, quick_action};
 use super::*;
+use crate::ui::test_server::Desk;
 
 fn status(change: impl FnOnce(&mut Status)) -> Status {
     let mut status: Status = serde_json::from_value(recorded()["status"].clone()).unwrap();
@@ -368,4 +371,31 @@ mod new_thread {
         })
         .unwrap();
     }
+}
+
+/// GitHub, signed in; publishing is refused.
+fn signed_in(method: &str, _: &Value) -> Option<Value> {
+    (method == "server.discoverSourceControl").then(|| {
+        json!({"sourceControlProviders": [
+            {"kind": "github", "status": "available", "auth": {"status": "authenticated"}},
+        ]})
+    })
+}
+
+#[gpui_kit::test]
+fn enter_publishes_and_a_refusal_keeps_the_dialog(cx: &mut TestAppContext) {
+    let desk = Desk::open(&[], signed_in, cx);
+    desk.on(cx, |window, cx| {
+        let checkout = Checkout::of("/work", cx);
+        PublishDialog::open(checkout, window, cx);
+    });
+    desk.settle(cx);
+    desk.click("publish-next", cx);
+    desk.input("octo/shop", cx);
+    desk.press("enter", cx);
+
+    assert!(desk.has_dialog(cx), "Enter closed the dialog");
+    let sent = desk.sent("sourceControl.publishRepository");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["repository"], "octo/shop");
 }

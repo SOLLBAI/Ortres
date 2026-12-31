@@ -19,6 +19,7 @@ use crate::live::{self, Live};
 use crate::screens::thread::voice::destination::{self, Destination, Provider};
 use crate::screens::thread::voice::{DESTINATION, api};
 use crate::theme::Theme;
+use crate::ui::dialog::open_with_content;
 use crate::ui::input::input_state;
 use crate::ui::{Button, ButtonSize, ButtonVariant, InputField};
 
@@ -64,11 +65,15 @@ pub fn open(environment: String, provider: Provider, window: &mut Window, cx: &m
     key.update(cx, |state, cx| state.set_masked(true, window, cx));
     let search = input_state(window, cx, copy::SEARCH_TRANSCRIPTION_MODELS);
     let body = cx.new(|cx| {
-        let typed = cx.subscribe(&key, |_, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                cx.notify();
-            }
-        });
+        let typed = cx.subscribe_in(
+            &key,
+            window,
+            |this: &mut Setup, _, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => cx.notify(),
+                InputEvent::PressEnter { .. } => this.submit(window, cx),
+                InputEvent::Focus | InputEvent::Blur => {}
+            },
+        );
         let searched = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
@@ -97,7 +102,7 @@ pub fn open(environment: String, provider: Provider, window: &mut Window, cx: &m
         setup.load_models(cx);
         setup
     });
-    window.open_dialog(cx, move |dialog, _, cx| {
+    open_with_content(window, cx, move |dialog, _, cx| {
         let theme = Theme::installed(cx);
         dialog
             .w(px(448.))
@@ -238,6 +243,51 @@ impl Setup {
         }
     }
 
+    /// The key in the field, if it can be one (`CloudSpeechApiKey`: printable ASCII that is not
+    /// an address).
+    fn typed_key(&self, cx: &App) -> (String, bool) {
+        let typed = self.key.read(cx).value().trim().to_owned();
+        let valid = !typed.is_empty()
+            && typed.len() <= 4096
+            && typed.chars().all(|c| c.is_ascii_graphic())
+            && !typed.contains("://");
+        (typed, valid)
+    }
+
+    /// Whether the form of the dialog can be sent.
+    fn can_submit(&self, cx: &App) -> bool {
+        let Some(saved) = self.saved.filter(|_| !self.busy && !self.remove) else {
+            return false;
+        };
+        let may = self.can_manage(cx);
+        let (typed, valid) = self.typed_key(cx);
+        if self.provider != Provider::OpenRouter {
+            return may && (self.active || !saved) && valid;
+        }
+        let listed = self.models.as_ref();
+        let chosen = listed.is_some_and(|it| it.iter().any(|(id, _)| *id == self.model));
+        let changed = self.model != self.current_model;
+        let ready = if typed.is_empty() { saved } else { valid };
+        chosen && ready && (!self.active || changed || valid) && (saved || may)
+    }
+
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_submit(cx) {
+            return;
+        }
+        let (key, _) = self.typed_key(cx);
+        let routed = self.provider == Provider::OpenRouter;
+        let grants = !self.active || (routed && self.model != self.current_model);
+        if !key.is_empty() {
+            return self.save_key(json!(key), grants, cx);
+        }
+        // A new model alone writes nothing to the environment.
+        if grants {
+            self.enable(cx);
+        }
+        window.close_dialog(cx);
+    }
+
     /// Saves or removes the key on the environment, then closes.
     fn save_key(&mut self, key: Value, then_enable: bool, cx: &mut Context<Self>) {
         if self.busy {
@@ -317,12 +367,7 @@ impl Render for Setup {
         };
         let saved = self.saved == Some(true);
         let editing = may && self.saved.is_some() && (routed || self.active || !saved);
-        let typed = self.key.read(cx).value().trim().to_owned();
-        // `CloudSpeechApiKey`: printable ASCII that is not an address.
-        let valid = !typed.is_empty()
-            && typed.len() <= 4096
-            && typed.chars().all(|c| c.is_ascii_graphic())
-            && !typed.contains("://");
+        let (typed, valid) = self.typed_key(cx);
         let mut panel = v_flex().gap_2();
         if !self.remove {
             if self.key_failed && self.saved.is_none() {
@@ -416,11 +461,6 @@ impl Render for Setup {
                 })),
             );
         } else if routed {
-            let listed = self.models.as_ref();
-            let chosen = listed.is_some_and(|it| it.iter().any(|(id, _)| *id == self.model));
-            let changed = self.model != self.current_model;
-            let ready = if typed.is_empty() { saved } else { valid };
-            let can = chosen && ready && (!self.active || changed || valid);
             if self.saved.is_some() && (saved || may) {
                 let label = if self.active {
                     copy::SAVE
@@ -429,18 +469,9 @@ impl Render for Setup {
                 };
                 actions = actions.child(
                     footer_button("voice-key-save", label, ButtonVariant::Default)
-                        .disabled(self.busy || !can)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            let grants = !this.active || this.model != this.current_model;
-                            let key = this.key.read(cx).value().trim().to_owned();
-                            if !key.is_empty() {
-                                return this.save_key(json!(key), grants, cx);
-                            }
-                            // A new model alone writes nothing to the environment.
-                            if grants {
-                                this.enable(cx);
-                            }
-                            window.close_dialog(cx);
+                        .disabled(!self.can_submit(cx))
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.submit(window, cx);
                         })),
                 );
             }
@@ -453,10 +484,8 @@ impl Render for Setup {
             actions = actions.child(
                 footer_button("voice-key-save", label, ButtonVariant::Default)
                     .disabled(self.busy || !valid)
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        let key = this.key.read(cx).value().trim().to_owned();
-                        let grants = !this.active;
-                        this.save_key(json!(key), grants, cx);
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.submit(window, cx);
                     })),
             );
         } else if saved && !self.active {
