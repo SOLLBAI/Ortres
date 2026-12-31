@@ -1,0 +1,32 @@
+{
+  "pullRequests": [
+    { "host": "github.com", "repository": "example/weather", "number": 41, "url": "https://github.com/example/weather/pull/41", "linkedAt": "2026-05-04T08:00:00.000Z", "source": "agent", "snapshot": { "title": "Read the wind sensor", "state": "merged", "isDraft": false, "headBranch": "feature/sensor", "baseBranch": "main", "updatedAt": "2026-05-04T08:30:00.000Z" } },
+    { "host": "github.com", "repository": "example/weather", "number": 42, "url": "https://github.com/example/weather/pull/42", "linkedAt": "2026-05-04T09:00:00.000Z", "source": "agent", "watch": { "since": "2026-05-04T09:00:00.000Z" }, "snapshot": { "title": "Show wind speed on the dashboard", "state": "open", "isDraft": false, "headBranch": "feature/wind-speed", "baseBranch": "main", "updatedAt": "2026-05-04T10:00:00.000Z" } }
+  ],
+  "details": [
+    {
+      "provider": "github", "host": "github.com", "repository": "example/weather", "number": 42, "url": "https://github.com/example/weather/pull/42",
+      "title": "Show wind speed on the dashboard, in knots or in metres per second as the user prefers", "state": "open", "isDraft": false, "mergeability": "mergeable",
+      "headBranch": "feature/wind-speed", "baseBranch": "main", "changedFiles": 2, "additions": 50, "deletions": 4,
+      "checks": [
+        { "name": "Build", "status": "success", "url": "https://github.com/example/weather/actions/runs/1" },
+        { "name": "Unit tests", "status": "failure", "description": "2 tests failed", "url": "https://github.com/example/weather/actions/runs/2" },
+        { "name": "Preview", "status": "pending" }
+      ],
+      "capabilities": { "actions": ["merge", "ready"], "mergeMethods": ["squash", "rebase"] },
+      "viewerPermissions": { "actions": ["merge", "ready"] },
+      "mergeCapabilities": { "merge": false, "squash": true, "rebase": true }
+    }
+  ],
+  "issues": [
+    { "tracker": "github", "host": "github.com", "scope": "example/weather", "key": "17", "displayKey": "#17", "title": "The dashboard has no wind speed", "url": "https://github.com/example/weather/issues/17" }
+  ],
+  "limits": {
+    "windows": [
+      { "id": "five-hour", "label": "Session", "usedPercent": 38 },
+      { "id": "weekly", "label": "Weekly", "usedPercent": 84 }
+    ]
+  },
+  "usage": { "usedTokens": 164200, "maxTokens": 200000, "autoCompactThreshold": 180000, "updatedAt": "2026-05-04T10:00:00.000Z" },
+  "lastRequest": { "model": "local-coder", "serverId": "studio", "fallbackFrom": null, "promptTokens": 48210, "cachedPromptTokens": 45000, "ttftMs": 840, "decodeTokensPerSecond": 62.4, "queueWaitMs": 20, "staticPrefixChanged": false, "serverChanged": false }
+}
