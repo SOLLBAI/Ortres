@@ -303,6 +303,8 @@ impl Composer {
         };
         let context = ShortcutContext {
             composer_focus: true,
+            draft_thread_route: self.thread_id().is_none(),
+            turn_running: self.info.running,
             ..ShortcutContext::default()
         };
         let is_mac = cfg!(target_os = "macos");
@@ -327,6 +329,12 @@ impl Composer {
                     self.edit_queued(&run_id, window, cx);
                 }
             }
+            // Under their default keys these are what Enter does with a modifier; here they
+            // answer to any other key.
+            Some("composer.sendAlternate" | "composer.sendBackground") => {
+                self.submit(true, window, cx);
+            }
+            Some("composer.sendAndNewThread") => self.send_and_start_new(window, cx),
             None if keys.key == "v" && held.secondary(cx) && held.shift && !held.alt => {
                 let text = cx.read_from_clipboard().and_then(|item| item.text());
                 match text {

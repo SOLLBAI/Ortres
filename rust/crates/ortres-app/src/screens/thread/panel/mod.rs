@@ -285,11 +285,21 @@ impl PanelView {
                     cx,
                 );
             }
-            Some(command @ ("terminal.toggle" | "preview.toggle")) => {
-                let tab = if command == "terminal.toggle" {
-                    PanelTab::Terminal
+            // Two places take the keys here: the panel and the message box.
+            Some("workspace.focusNext" | "workspace.focusPrevious") => {
+                if self.tabs.open && !self.focus.contains_focused(window, cx) {
+                    window.focus(&self.focus, cx);
                 } else {
-                    PanelTab::Browser
+                    self.context.update(cx, |_, cx| {
+                        cx.emit(ThreadEvent::Command("composer.focus"));
+                    });
+                }
+            }
+            Some(command @ ("terminal.toggle" | "preview.toggle" | "threadPanel.toggle")) => {
+                let tab = match command {
+                    "terminal.toggle" => PanelTab::Terminal,
+                    "preview.toggle" => PanelTab::Browser,
+                    _ => PanelTab::Details,
                 };
                 if self.tabs.open && self.tabs.current() == Some(&tab) {
                     self.edit(|tabs| tabs.open = false, cx);
