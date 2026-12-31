@@ -60,3 +60,4 @@ pub const ONE_PASSWORD_REFERENCE_PLACEHOLDER: &str = "op://vault/item/field";
 pub const LOADING: &str = "Loading";
 pub const RETRY: &str = "Retry";
 pub const SECRET_PROVIDERS: &str = "Secret providers";
+pub const NOT_SAVED: &str = "Could not save the settings";
