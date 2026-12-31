@@ -11,6 +11,7 @@ mod list;
 pub mod member;
 mod menus;
 pub mod overview;
+mod requests;
 mod rows;
 pub mod rules;
 mod strings;
@@ -439,6 +440,18 @@ impl AgentsPage {
                 let why = Some(why.clone()).filter(|why| !why.is_empty());
                 toast.fail(title.clone(), why, cx);
             }),
+            PageEvent::Done(title, detail) => self.toast.update(cx, |toast, cx| {
+                toast.done(title.clone(), detail.clone(), cx);
+            }),
+            PageEvent::StopBeforeMove(team) => {
+                let (workspace, team) = (self.workspace.clone(), team.clone());
+                self.toast.update(cx, |toast, cx| {
+                    let stop = move |cx: &mut App| {
+                        workspace.update(cx, |workspace, cx| workspace.stop_team(&team, cx));
+                    };
+                    toast.refuse(s::STOP_BEFORE_MOVE, s::STOP_ALL, stop, cx);
+                });
+            }
             PageEvent::Delete(conversation) => self.ask_delete(
                 matches!(conversation, Conversation::Team(_)),
                 conversation.id(),
