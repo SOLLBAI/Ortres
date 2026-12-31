@@ -1165,6 +1165,7 @@ impl Shell {
             .size_5()
             .text_color(theme.colors.sidebar_muted_foreground);
         let button = IconButton::new("rail-plugins", icon)
+            .own_icon_size()
             .label(plugins::PLUGINS)
             .tooltip(plugins::PLUGINS)
             .variant(ButtonVariant::Ghost)
@@ -1205,6 +1206,7 @@ impl Shell {
             let screen = item.screen;
             let button =
                 IconButton::new(format!("rail-{}", item.id), rail_icon(theme, item, active))
+                    .own_icon_size()
                     .label(label)
                     .tooltip(label)
                     .variant(if active {
@@ -1245,6 +1247,7 @@ impl Shell {
             }
             let button =
                 IconButton::new(format!("rail-{}", item.id), rail_icon(theme, item, active))
+                    .own_icon_size()
                     .label(label)
                     .tooltip(label)
                     .variant(if active {

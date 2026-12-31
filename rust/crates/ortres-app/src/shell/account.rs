@@ -140,6 +140,7 @@ impl Render for Account {
             Button::new("rail-account")
                 .ghost()
                 .size_8()
+                .p_0()
                 .child(mark)
                 .accessibility_label(LABEL)
                 .tooltip(LABEL)
