@@ -6,6 +6,7 @@ pub const ACTIONS: &str = "Actions";
 pub const RECENT_THREADS: &str = "Recent Threads";
 pub const THREADS: &str = "Threads";
 pub const PROJECTS: &str = "Projects";
+pub const NO_PROJECT: &str = "No project";
 pub const SUGGESTIONS: &str = "Suggestions";
 pub const UNTITLED_THREAD: &str = "Untitled thread";
 pub const CURRENT_THREAD: &str = "Current thread";

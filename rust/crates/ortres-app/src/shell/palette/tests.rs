@@ -158,6 +158,18 @@ fn lists_every_project_for_a_new_thread() {
     );
 }
 
+#[test]
+fn offers_a_thread_without_a_project_where_the_server_has_a_folder_for_one() {
+    let mut without = source(&[], &[], None);
+    without.scratch_root = Some("/work/none");
+    let shown = groups(without, Page::NewThreadIn, "", false);
+    assert_eq!(
+        values(&shown),
+        [("Projects", vec!["new-thread-in:no-project"])]
+    );
+    assert_eq!(shown[0].items[0].run, Run::StartScratch);
+}
+
 #[gpui_kit::test]
 fn moves_with_the_keyboard_and_opens_the_next_page(cx: &mut TestAppContext) {
     cx.update(|cx| {

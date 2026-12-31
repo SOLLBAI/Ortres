@@ -59,11 +59,26 @@ const TYPING_REST: Duration = Duration::from_millis(200);
 
 /// Opens the palette over the page at `route`.
 pub fn open(theme: &Theme, route: &Route, window: &mut Window, cx: &mut App) {
+    open_on(Page::Root, theme, route, window, cx);
+}
+
+/// Opens it on the list of projects a new thread can start in.
+pub fn open_new_thread_in(theme: &Theme, route: &Route, window: &mut Window, cx: &mut App) {
+    open_on(Page::NewThreadIn, theme, route, window, cx);
+}
+
+fn open_on(page: Page, theme: &Theme, route: &Route, window: &mut Window, cx: &mut App) {
     if window.has_active_dialog(cx) {
         return;
     }
     let (theme, route) = (theme.clone(), route.clone());
-    let palette = cx.new(|cx| Palette::new(theme, route, window, cx));
+    let palette = cx.new(|cx| {
+        let mut palette = Palette::new(theme, route, window, cx);
+        if page != Page::Root {
+            palette.show_page(page, window, cx);
+        }
+        palette
+    });
     let input = palette.read(cx).input.clone();
     window.open_dialog(cx, move |dialog, window, _| {
         dialog
@@ -430,6 +445,10 @@ impl Palette {
         };
         match run {
             Run::OpenPage(page) => self.show_page(page, window, cx),
+            Run::StartScratch => {
+                window.close_dialog(cx);
+                crate::shell::start_scratch(window, cx);
+            }
             Run::ToggleActions => {
                 self.expanded = !self.expanded;
                 self.rebuild(cx);

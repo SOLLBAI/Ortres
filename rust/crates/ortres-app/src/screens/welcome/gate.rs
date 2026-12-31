@@ -53,6 +53,14 @@ pub fn held(cx: &mut App) -> bool {
     true
 }
 
+/// Whether it is known that setup is not about to open over the home page.
+pub fn passed(cx: &App) -> bool {
+    cx.try_global::<Watcher>().is_none_or(|watcher| {
+        let gate = watcher.gate.read(cx);
+        gate.decided && !gate.wizard
+    })
+}
+
 /// The home page is shown, the one setup opens over by itself.
 pub fn arrived(cx: &mut App) {
     let Some(gate) = cx.try_global::<Watcher>().map(|it| it.gate.clone()) else {
@@ -153,6 +161,8 @@ impl Gate {
         if std::mem::take(&mut self.stalled) {
             cx.refresh_windows();
         }
+        // Deferred, so a decision to open setup is in place by then.
+        crate::shell::open_home(cx);
     }
 
     fn open_if_home(&mut self, cx: &mut Context<Self>) {

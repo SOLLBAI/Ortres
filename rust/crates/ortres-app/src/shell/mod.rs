@@ -16,6 +16,7 @@
 //! base URL.
 
 mod account;
+mod home;
 mod kept;
 pub mod layout;
 pub mod modal;
@@ -203,6 +204,28 @@ fn read_bare(cx: &App) -> Option<no_projects::Bare> {
     no_projects::state(&Live::get(cx)?.environments())
 }
 
+/// Opens a draft in place of the home page, once there is a project to open it in.
+pub fn open_home(cx: &mut App) {
+    cx.defer(|cx| {
+        let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
+        if let Some(shell) = shell {
+            let _ = shell.update(cx, |shell, cx| shell.open_draft_at_home(cx));
+        }
+    });
+}
+
+/// Creates the folder for a thread without a project and opens a new thread in it.
+pub fn start_scratch(window: &mut Window, cx: &mut App) {
+    let handle = window.window_handle();
+    window.defer(cx, move |_, cx| {
+        let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
+        if let Some(shell) = shell {
+            let own = no_projects::Scratch { environment: None };
+            let _ = shell.update(cx, |shell, cx| shell.start_without_project(own, handle, cx));
+        }
+    });
+}
+
 /// Whether the window's shell shows the home page.
 pub fn at_home(cx: &App) -> bool {
     let shell = cx.try_global::<OpenShell>().and_then(|it| it.0.upgrade());
@@ -264,6 +287,7 @@ impl Shell {
                 cx.notify();
             }
             shell.follow_environment(cx);
+            shell.open_draft_at_home(cx);
             if !same {
                 themes::apply(cx);
             }
@@ -360,10 +384,9 @@ impl Shell {
     fn start_without_project(
         &mut self,
         scratch: no_projects::Scratch,
-        window: &mut Window,
+        handle: AnyWindowHandle,
         cx: &mut Context<Self>,
     ) {
-        let handle = window.window_handle();
         let environment = scratch.environment.clone();
         crate::live::run(
             cx,
@@ -632,6 +655,7 @@ impl Shell {
     fn open_placeholder_if_needed(&mut self, route: &Route, cx: &mut App) {
         if route.pathname() == "/" {
             crate::screens::welcome::arrived(cx);
+            open_home(cx);
         }
         let Some(screen) = registry::screen_for_route(route) else {
             return;
@@ -646,6 +670,22 @@ impl Shell {
             return;
         }
         cx.open_url(&placeholder::web_url(base, route));
+    }
+
+    fn open_draft_at_home(&mut self, cx: &mut Context<Self>) {
+        let route = self.route();
+        // Setup opens over home, so home stays until it is known not to be needed.
+        if route.pathname() != "/"
+            || route.query("project").is_some()
+            || !crate::screens::welcome::passed(cx)
+        {
+            return;
+        }
+        let path = Live::get(cx).and_then(|live| home::draft_path(&live.environments()));
+        if let Some(path) = path {
+            self.navigator.replace(Route::parse(&path));
+            cx.notify();
+        }
     }
 
     fn shortcut_context(&self, editable_focus: bool) -> shortcuts::ShortcutContext {
@@ -821,7 +861,22 @@ impl Shell {
                 self.sidebar_open = !self.sidebar_open;
                 cx.notify();
             }
+            // Without a project there is nothing to start in: the picker asks.
+            CommandAction::NewThread if self.bare.is_some() => {
+                self.open_menu = None;
+                let route = self.route().clone();
+                palette::open_new_thread_in(&self.theme, &route, window, cx);
+                cx.notify();
+            }
             CommandAction::NewThread => self.navigate_to_path("/new", cx),
+            CommandAction::NewThreadWithoutProject => {
+                match self.bare.as_ref().and_then(|bare| bare.scratch.clone()) {
+                    Some(scratch) => {
+                        self.start_without_project(scratch, window.window_handle(), cx);
+                    }
+                    None => self.navigate_to_path("/new", cx),
+                }
+            }
             CommandAction::Back | CommandAction::Forward if crate::screens::welcome::held(cx) => {}
             CommandAction::Back => {
                 if let Some(route) = self.navigator.back() {

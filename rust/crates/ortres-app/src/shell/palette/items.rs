@@ -73,6 +73,8 @@ pub enum Run {
     OpenPage(Page),
     ParallelWorktrees,
     ToggleActions,
+    /// A new thread without a project.
+    StartScratch,
     Pin {
         project_id: String,
         pinned: bool,
@@ -895,6 +897,15 @@ pub fn groups(source: Source<'_>, page: Page, typed: &str, expanded: bool) -> Ve
 
     if page == Page::NewThreadIn {
         let mut projects = source.projects_for_new_thread();
+        if source.scratch_root.is_some() {
+            projects.push(item(
+                "new-thread-in:no-project",
+                strings::NO_PROJECT,
+                IconName::MessageSquareDashed,
+                Run::StartScratch,
+                &["no project", "without project", "none"],
+            ));
+        }
         if !query.is_empty() {
             projects.retain(|entry| score_search_terms(&query, &entry.terms, true).is_some());
         }

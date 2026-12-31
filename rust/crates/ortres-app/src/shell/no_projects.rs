@@ -110,7 +110,7 @@ pub(super) fn draw(theme: &Theme, bare: &Bare, cx: &mut Context<Shell>) -> AnyEl
         .border_color(colors.input)
         .bg(fill)
         .on_click(cx.listener(move |shell, _, window, cx| {
-            shell.start_without_project(scratch.clone(), window, cx);
+            shell.start_without_project(scratch.clone(), window.window_handle(), cx);
         }))
     });
     let words = if bare.scratch.is_some() {
