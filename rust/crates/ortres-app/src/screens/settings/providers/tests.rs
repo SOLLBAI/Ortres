@@ -383,7 +383,10 @@ fn the_page_draws_with_every_dialog_open(cx: &mut TestAppContext) {
         .build()
         .unwrap();
     let server = server(cx, &runtime);
-    cx.update(gpui_kit::init);
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply_to_gpui_kit(&Theme::light(), cx);
+    });
     let (screen, window) = cx.add_window_view(|_, cx| ProvidersScreen::live(Theme::light(), cx));
     window.run_until_parked();
     screen.update(window, |screen, cx| screen.open_add(cx));

@@ -719,7 +719,7 @@ impl ProvidersScreen {
             });
         let color = self.form.draft(
             "add-color",
-            TextField::new("", copy::COLOR_PLACEHOLDER),
+            TextField::default(),
             window,
             cx,
             |this, _, cx| this.next_step(cx),

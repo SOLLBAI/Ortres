@@ -329,7 +329,7 @@ impl ProvidersScreen {
         let color = text(&row.instance, "accentColor").unwrap_or_default();
         let color = self.form.text(
             format!("instance-{id}-color"),
-            TextField::new(color.to_owned(), copy::COLOR_PLACEHOLDER),
+            TextField::new(color.to_owned(), ""),
             window,
             cx,
             move |this, value, _, cx| {
