@@ -291,7 +291,7 @@ impl Composer {
                 approval.request_id
             )))
             .role(Role::Group)
-            .aria_label(heading.clone())
+            .aria_label(format!("Approval from {from}"))
             .flex_none()
             .flex()
             .flex_col()
@@ -304,6 +304,7 @@ impl Composer {
             .text_xs()
             .child(div().font_weight(FontWeight::MEDIUM).child(heading))
             .child(self.approval_detail(approval, words, cx))
+            .children(approval.app_name.clone().map(muted))
             .children(gone)
             .children(approval.reason.clone().map(muted))
             .children(explanation)
