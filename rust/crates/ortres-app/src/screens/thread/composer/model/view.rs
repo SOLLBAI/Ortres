@@ -236,12 +236,20 @@ impl Composer {
             cx,
         )
         .aria_label(said)
+        // The one button of the row that gives way (`max-w-56`, and its padding).
+        .flex_shrink_1()
+        .min_w_0()
+        .max_w(px(242.))
         .when(!is_loading, |button| {
             button.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.open_models(window, cx);
             }))
         });
-        anchored(button, Edge::Right, popup).into_any_element()
+        anchored(button, Edge::Right, popup)
+            .flex()
+            .flex_shrink_1()
+            .min_w_0()
+            .into_any_element()
     }
 
     /// `ThinkingEffortPicker`
