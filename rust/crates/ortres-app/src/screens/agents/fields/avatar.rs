@@ -1,0 +1,329 @@
+//! Choosing an avatar and a colour (`AvatarPicker.tsx`, `ColorField.tsx`).
+
+use std::path::Path;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::super::kit::{AvatarSize, avatar, pressable, stored_color};
+use super::super::strings as page;
+use super::super::workspace::form::ROLE_COLORS;
+use super::strings as s;
+use crate::theme::Theme;
+use crate::ui::{Button, ButtonSize, ButtonVariant};
+
+const EMOJIS: [&str; 12] = [
+    "🤖", "🦊", "🐙", "🦉", "🐝", "🌱", "🎨", "🛠️", "🧪", "📊", "🚀", "🧠",
+];
+const SIDE: usize = 64;
+/// The header of a bitmap with an alpha channel (`BITMAPV4HEADER`).
+const HEADER: usize = 14 + 108;
+
+/// The chosen avatar, or `None` for the initials.
+pub struct Picked(pub Option<String>);
+
+pub struct AvatarPicker {
+    name: String,
+    color: String,
+    value: Option<String>,
+    failed: bool,
+}
+
+impl EventEmitter<Picked> for AvatarPicker {}
+
+impl AvatarPicker {
+    pub fn new() -> Self {
+        Self {
+            name: String::new(),
+            color: String::new(),
+            value: None,
+            failed: false,
+        }
+    }
+
+    pub fn follow(&mut self, name: &str, color: &str, value: Option<&str>) {
+        self.name = name.to_owned();
+        self.color = color.to_owned();
+        self.value = value.map(str::to_owned);
+    }
+
+    fn pick(&mut self, value: Option<String>, cx: &mut Context<Self>) {
+        self.failed = false;
+        self.value.clone_from(&value);
+        cx.emit(Picked(value));
+        cx.notify();
+    }
+
+    fn upload(&mut self, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(s::UPLOAD_IMAGE.into()),
+        });
+        let renderer = cx.svg_renderer();
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let picture = cx
+                .background_spawn(async move { small_picture(&path, renderer) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if picture.is_some() {
+                    this.pick(picture, cx);
+                } else {
+                    this.failed = true;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+}
+
+impl Render for AvatarPicker {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::installed(cx).clone();
+        let hover = theme.colors.accent;
+        let emojis = EMOJIS.map(|emoji| {
+            let picked = self.value.as_deref() == Some(emoji);
+            pressable(SharedString::from(format!("avatar-{emoji}")), &theme)
+                .aria_label(page::with(s::USE_EMOJI, "emoji", emoji))
+                .aria_selected(picked)
+                .size(px(28.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .text_base()
+                .border_color(if picked {
+                    theme.colors.primary.opacity(0.6)
+                } else {
+                    theme.colors.border
+                })
+                .when(picked, |this| this.bg(theme.colors.primary.opacity(0.05)))
+                .hover(move |style| style.bg(hover))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.pick(Some(emoji.to_owned()), cx);
+                }))
+                .child(emoji)
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(avatar(
+                        &self.name,
+                        &self.color,
+                        self.value.as_deref(),
+                        AvatarSize::Lg,
+                        false,
+                        &theme,
+                    ))
+                    .child(div().flex().flex_wrap().gap_1().children(emojis)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(
+                        Button::new("avatar-upload")
+                            .label(s::UPLOAD_IMAGE)
+                            .icon(IconName::ImagePlus)
+                            .variant(ButtonVariant::Outline)
+                            .size(ButtonSize::Xs)
+                            .on_click(cx.listener(|this, _, _, cx| this.upload(cx))),
+                    )
+                    .when(self.value.is_some(), |this| {
+                        this.child(
+                            Button::new("avatar-clear")
+                                .label(s::CLEAR)
+                                .variant(ButtonVariant::Ghost)
+                                .size(ButtonSize::Xs)
+                                .on_click(cx.listener(|this, _, _, cx| this.pick(None, cx))),
+                        )
+                    }),
+            )
+            .when(self.failed, |this| {
+                this.child(super::controls::problem(s::IMAGE_UNREADABLE, &theme))
+            })
+    }
+}
+
+/// The picture of a file as a 64 px bitmap address, so it stays small in the saved workspace.
+fn small_picture(path: &Path, renderer: SvgRenderer) -> Option<String> {
+    let kind = match path.extension()?.to_str()?.to_lowercase().as_str() {
+        "jpg" | "jpeg" => "image/jpeg".to_owned(),
+        "svg" => "image/svg+xml".to_owned(),
+        other => format!("image/{other}"),
+    };
+    let format = ImageFormat::from_mime_type(&kind)?;
+    let picture = Image::from_bytes(format, std::fs::read(path).ok()?)
+        .to_image_data(renderer)
+        .ok()?;
+    let size = picture.size(0);
+    let pixels = shrink(
+        picture.as_bytes(0)?,
+        usize::try_from(i32::from(size.width)).ok()?,
+        usize::try_from(i32::from(size.height)).ok()?,
+    )?;
+    Some(format!(
+        "data:image/bmp;base64,{}",
+        encode_base64(&bitmap(&pixels))
+    ))
+}
+
+/// Fills a square with the middle of a picture. Each point is the mean of the pixels under it.
+fn shrink(pixels: &[u8], width: usize, height: usize) -> Option<Vec<u8>> {
+    let edge = width.min(height);
+    if edge == 0 {
+        return None;
+    }
+    let (left, top) = ((width - edge) / 2, (height - edge) / 2);
+    let span = |at: usize| {
+        let from = at * edge / SIDE;
+        from..((at + 1) * edge / SIDE).max(from + 1)
+    };
+    let mut small = Vec::with_capacity(SIDE * SIDE * 4);
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            let mut sum = [0usize; 4];
+            let mut count = 0;
+            for row in span(y) {
+                for column in span(x) {
+                    let start = ((top + row) * width + left + column) * 4;
+                    for (sum, value) in sum.iter_mut().zip(pixels.get(start..start + 4)?) {
+                        *sum += usize::from(*value);
+                    }
+                    count += 1;
+                }
+            }
+            small.extend(sum.map(|sum| (sum / count) as u8));
+        }
+    }
+    Some(small)
+}
+
+/// A bitmap file of `SIDE` × `SIDE` blue-green-red-alpha pixels, top row first.
+fn bitmap(pixels: &[u8]) -> Vec<u8> {
+    let side = SIDE as i32;
+    let mut file = Vec::with_capacity(HEADER + pixels.len());
+    file.extend(b"BM");
+    for word in [(HEADER + pixels.len()) as u32, 0, HEADER as u32, 108] {
+        file.extend(word.to_le_bytes());
+    }
+    file.extend(side.to_le_bytes());
+    file.extend((-side).to_le_bytes());
+    file.extend(1u16.to_le_bytes());
+    file.extend(32u16.to_le_bytes());
+    // Compression 3 reads the channels through the masks after the sizes.
+    for word in [3, pixels.len() as u32, 2835, 2835, 0, 0] {
+        file.extend(word.to_le_bytes());
+    }
+    for mask in [0x00ff_0000u32, 0x0000_ff00, 0x0000_00ff, 0xff00_0000] {
+        file.extend(mask.to_le_bytes());
+    }
+    file.extend(b"BGRs");
+    file.resize(HEADER, 0);
+    file.extend(pixels);
+    file
+}
+
+fn encode_base64(bytes: &[u8]) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let mut held = [0u8; 3];
+        for (held, byte) in held.iter_mut().zip(chunk) {
+            *held = *byte;
+        }
+        let word = u32::from_be_bytes([0, held[0], held[1], held[2]]);
+        for at in 0..4 {
+            if at > chunk.len() {
+                text.push('=');
+            } else {
+                let index = word >> (18 - 6 * at) & 63;
+                text.push(char::from(LETTERS[index as usize]));
+            }
+        }
+    }
+    text
+}
+
+/// A row of the agent colours. `label` names each one with its colour in `{color}`.
+pub fn swatches(
+    id: &'static str,
+    label: &'static str,
+    value: &str,
+    theme: &Theme,
+    on_pick: impl Fn(&'static str, &mut Window, &mut App) + 'static,
+) -> Div {
+    let on_pick = std::rc::Rc::new(on_pick);
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.))
+        .children(ROLE_COLORS.map(|color| {
+            let picked = value == color;
+            let on_pick = on_pick.clone();
+            pressable(SharedString::from(format!("{id}-{color}")), theme)
+                .aria_label(page::with(label, "color", color))
+                .aria_selected(picked)
+                .size(px(24.))
+                .rounded_full()
+                .border_2()
+                .bg(stored_color(color, theme))
+                .when(picked, |this| this.border_color(theme.colors.foreground))
+                .on_click(move |_, window, cx| on_pick(color, window, cx))
+        }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn base64_matches_the_standard() {
+        assert_eq!(encode_base64(b""), "");
+        assert_eq!(encode_base64(b"f"), "Zg==");
+        assert_eq!(encode_base64(b"fo"), "Zm8=");
+        assert_eq!(encode_base64(b"foobar"), "Zm9vYmFy");
+    }
+
+    #[test]
+    fn a_picture_becomes_a_small_square_that_can_be_read_again() {
+        let (width, height) = (200, 100);
+        let pixels: Vec<u8> = (0..width * height)
+            .flat_map(|at| {
+                let left = at % width < 100;
+                if left { [10, 20, 30, 255] } else { [200, 100, 50, 255] }
+            })
+            .collect();
+        let small = shrink(&pixels, width, height).unwrap_or_default();
+        assert_eq!(small.len(), SIDE * SIDE * 4);
+        assert_eq!(small.first_chunk::<4>(), Some(&[10, 20, 30, 255]));
+        assert_eq!(small.last_chunk::<4>(), Some(&[200, 100, 50, 255]));
+
+        let file = bitmap(&small);
+        assert_eq!(file.len(), HEADER + small.len());
+        let renderer = SvgRenderer::new(std::sync::Arc::new(()));
+        let read = Image::from_bytes(ImageFormat::Bmp, file)
+            .to_image_data(renderer)
+            .ok();
+        let read = read.as_ref().and_then(|read| read.as_bytes(0));
+        assert_eq!(read, Some(small.as_slice()));
+    }
+}

@@ -9,6 +9,8 @@ use super::document::{flag, list, model_slug_name, some_text, text};
 pub struct Model {
     pub slug: String,
     pub name: String,
+    pub short_name: Option<String>,
+    pub aliases: Vec<String>,
     pub sub_provider: Option<String>,
     pub unavailable: Option<String>,
     /// `optionDescriptors` of its capabilities, such as the effort levels.
@@ -31,6 +33,7 @@ pub fn from_config(config: &Value, project_id: &str) -> Vec<Provider> {
         settings
             .get("projectSettingsOverrides")
             .and_then(|all| all.get(project_id)?.get("providerInstances")?.get(id))
+            .or_else(|| settings.get("providerInstances")?.get(id))
             .and_then(|instance| instance.get("enabled")?.as_bool())
     };
     let shown: Vec<&Value> = list(config, "providers")
@@ -96,6 +99,8 @@ fn provider_of(provider: &Value, settings: &Value) -> Provider {
             .map(|model| Model {
                 slug: text(model, "slug").to_owned(),
                 name: display_name(model),
+                short_name: some_text(model, "shortName").map(str::to_owned),
+                aliases: super::document::texts(model, "aliases"),
                 sub_provider: some_text(model, "subProvider").map(str::to_owned),
                 unavailable: some_text(model, "unavailableReason").map(str::to_owned),
                 options: model

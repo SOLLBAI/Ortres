@@ -5,9 +5,12 @@
 //! the server has it: when another client saved first, it runs again on the newer document.
 
 pub mod cards;
+pub mod catalog;
 pub mod document;
 pub mod edits;
+pub mod form;
 pub mod providers;
+pub mod team_form;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests;
@@ -167,6 +170,7 @@ pub struct Workspace {
     threads_seen: u64,
     providers: Arc<Vec<providers::Provider>>,
     config: Option<Arc<Value>>,
+    catalog: catalog::Catalog,
     selection: Option<Conversation>,
     can_operate: bool,
     connected: bool,
@@ -240,6 +244,7 @@ impl Workspace {
             threads_seen: 0,
             providers: Arc::default(),
             config: None,
+            catalog: catalog::Catalog::default(),
             selection: None,
             can_operate: true,
             connected: false,
@@ -290,6 +295,7 @@ impl Workspace {
         );
         this.providers = Arc::new(providers::from_config(&recorded["config"], &id));
         this.config = Some(Arc::new(recorded["config"].clone()));
+        this.catalog = catalog::Catalog::recorded(list(&recorded["marketplace"], "items"));
         this.threads = Arc::new(
             list(recorded, "threads")
                 .iter()
@@ -339,6 +345,35 @@ impl Workspace {
 
     pub fn config(&self) -> Option<&Value> {
         self.config.as_deref()
+    }
+
+    pub fn catalog(&self) -> &catalog::Catalog {
+        &self.catalog
+    }
+
+    /// Reads the Marketplace items once.
+    pub fn load_catalog(&mut self, cx: &mut Context<Self>) {
+        if !self.catalog.was_asked() {
+            self.reload_catalog(cx);
+        }
+    }
+
+    pub fn reload_catalog(&mut self, cx: &mut Context<Self>) {
+        if self._live.is_none() || self.catalog.is_loading() {
+            return;
+        }
+        self.catalog.start();
+        live::call(cx, "marketplace.list", json!({}), |this, answer, cx| {
+            this.catalog
+                .finish(answer.map_err(|error| error.to_string().into()));
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    /// Whether an edit is still on its way to the server.
+    pub fn is_saving(&self) -> bool {
+        self.saving
     }
 
     pub fn other(&self, project_id: &str) -> Option<&Value> {

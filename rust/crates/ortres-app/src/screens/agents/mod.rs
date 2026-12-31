@@ -5,6 +5,7 @@ pub mod canvas;
 pub mod chat;
 mod confirm;
 pub mod edit;
+mod fields;
 mod kit;
 mod list;
 pub mod member;
@@ -38,12 +39,12 @@ use self::kit::{AvatarSize, Notice};
 use self::list::Filter;
 use self::strings as s;
 use self::workspace::document::{self as document, Status, flag, list as items, some_text, text};
-use self::workspace::{Conversation, PageEvent, Phase, Workspace, cards, edits};
+use self::workspace::{Conversation, PageEvent, Workspace, cards, edits};
 use crate::live::Live;
 use crate::shell::Shell;
 use crate::theme::Theme;
 use crate::ui::{
-    Button, ButtonSize, ButtonVariant, IconButton, SegmentedTab, SegmentedTabs, Spinner, input,
+    Button, ButtonSize, ButtonVariant, IconButton, SegmentedTab, SegmentedTabs, input,
 };
 
 pub const SCREEN_ID: &str = "A1";
@@ -450,17 +451,7 @@ impl AgentsPage {
         let locked = workspace.locked().cloned();
         let mut notices = Vec::new();
         if read_only {
-            notices.push(
-                kit::notice(
-                    Notice::Warning,
-                    IconName::Lock,
-                    s::READ_ONLY,
-                    Some(s::READ_ONLY_DETAIL.into()),
-                    None,
-                    theme,
-                )
-                .into_any_element(),
-            );
+            notices.push(kit::read_only(theme));
         }
         if let Some(reason) = locked {
             let action = Button::new("agents-locked-dismiss")
@@ -773,52 +764,6 @@ impl AgentsPage {
     }
 
     /// What the page is without a workspace to show.
-    fn state(&self, phase: &Phase, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let centered = |icon, title: &'static str, detail: SharedString| {
-            kit::centered(icon, title, Some(detail), theme)
-        };
-        match phase {
-            Phase::Disconnected => {
-                let reason = Live::get(cx).and_then(|live| live.error().cloned());
-                centered(
-                    IconName::Unplug,
-                    s::NOT_CONNECTED,
-                    reason.unwrap_or_else(|| s::NOT_CONNECTED_DETAIL.into()),
-                )
-                .into_any_element()
-            }
-            Phase::Loading => div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(Spinner::new("agents-loading").label(s::LOADING))
-                .into_any_element(),
-            Phase::NoPermission => centered(
-                IconName::Lock,
-                s::NO_PERMISSION,
-                s::NO_PERMISSION_DETAIL.into(),
-            )
-            .into_any_element(),
-            Phase::Failed(error) => centered(IconName::CircleAlert, s::LOAD_FAILED, error.clone())
-                .child(
-                    Button::new("agents-reload")
-                        .label(s::TRY_AGAIN)
-                        .variant(ButtonVariant::Outline)
-                        .size(ButtonSize::Sm)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.workspace
-                                .update(cx, |workspace, cx| workspace.reload(cx));
-                        })),
-                )
-                .into_any_element(),
-            Phase::NoProject => {
-                centered(IconName::Bot, s::AGENT_WORKSPACE, s::ADD_A_PROJECT.into())
-                    .into_any_element()
-            }
-            Phase::Ready => div().into_any_element(),
-        }
-    }
 }
 
 fn agent_menu(
@@ -881,7 +826,6 @@ fn agent_menu(
 impl Render for AgentsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::installed(cx).clone();
-        let phase = self.workspace.read(cx).phase().clone();
         let page = div()
             .relative()
             .size_full()
@@ -889,8 +833,8 @@ impl Render for AgentsPage {
             .overflow_hidden()
             .bg(theme.colors.background)
             .text_color(theme.colors.foreground);
-        if phase != Phase::Ready {
-            return page.child(self.state(&phase, &theme, cx));
+        if let Some(state) = kit::without_workspace(&self.workspace, &theme, cx) {
+            return page.child(state);
         }
         let conversation = self.selection.clone();
         if let Some(shown) = &conversation

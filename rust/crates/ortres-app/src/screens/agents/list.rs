@@ -91,7 +91,7 @@ fn fill_menu(
         }
         let (page, act) = (page.clone(), Rc::clone(&entry.act));
         let item = PopupMenuItem::new(entry.label)
-            .icon(entry.icon.clone())
+            .icon(entry.icon)
             .disabled(entry.disabled)
             .on_click(move |_, window, cx| {
                 let _ = page.update(cx, |page, cx| act(page, window, cx));

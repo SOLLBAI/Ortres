@@ -686,5 +686,80 @@
       "zoom": 1
     },
     "updatedAt": "2026-12-30T09:22:00.000Z"
+  },
+  "marketplace": {
+    "items": [
+      {
+        "id": "skill-release",
+        "name": "Release notes",
+        "category": "skill",
+        "installation": {
+          "enabled": true,
+          "scope": "global"
+        }
+      },
+      {
+        "id": "skill-a11y",
+        "name": "Accessibility review",
+        "category": "skill",
+        "installation": {
+          "enabled": true,
+          "scope": "project",
+          "projectIds": [
+            "project-app"
+          ]
+        }
+      },
+      {
+        "id": "mcp-docs",
+        "name": "Docs search",
+        "category": "mcp",
+        "installation": {
+          "enabled": true,
+          "scope": "global",
+          "tools": [
+            {
+              "name": "search",
+              "enabled": true
+            },
+            {
+              "name": "read_page",
+              "enabled": true
+            }
+          ]
+        }
+      },
+      {
+        "id": "int-tracker",
+        "name": "Issue tracker",
+        "category": "integration",
+        "installation": {
+          "enabled": true,
+          "scope": "global"
+        }
+      },
+      {
+        "id": "tpl-writer",
+        "name": "Docs writer",
+        "category": "agent-template",
+        "installation": {
+          "enabled": true,
+          "scope": "global"
+        },
+        "agentTemplate": {
+          "role": "Writer",
+          "instructions": "Write short, correct pages.",
+          "recommendedTools": [
+            "read-files"
+          ],
+          "recommendedSkillIds": [
+            "skill-release"
+          ],
+          "suggestedMcpServerIds": [
+            "mcp-docs"
+          ]
+        }
+      }
+    ]
   }
 }

@@ -6,10 +6,11 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::strings as s;
-use super::workspace::Activity;
+use super::workspace::{Activity, Phase, Workspace};
 use super::workspace::document::Status;
+use crate::live::Live;
 use crate::theme::{Theme, mix_srgb};
-use crate::ui::Tooltip;
+use crate::ui::{Button, ButtonSize, ButtonVariant, Spinner, Tooltip};
 
 /// A stored `#rrggbb` colour; the primary colour when it is something else.
 pub fn stored_color(color: &str, theme: &Theme) -> Hsla {
@@ -306,4 +307,64 @@ pub fn notice(
                 }),
         )
         .children(action)
+}
+
+/// The notice of a client that may read the workspace but not change it.
+pub fn read_only(theme: &Theme) -> AnyElement {
+    notice(
+        Notice::Warning,
+        IconName::Lock,
+        s::READ_ONLY,
+        Some(s::READ_ONLY_DETAIL.into()),
+        None,
+        theme,
+    )
+    .into_any_element()
+}
+
+/// What stands in place of a page while there is no workspace to show.
+pub fn without_workspace(
+    workspace: &Entity<Workspace>,
+    theme: &Theme,
+    cx: &App,
+) -> Option<AnyElement> {
+    let centered = |icon, title: &'static str, detail: SharedString| {
+        centered(icon, title, Some(detail), theme)
+    };
+    let shown = match workspace.read(cx).phase() {
+        Phase::Ready => return None,
+        Phase::Disconnected => {
+            let reason = Live::get(cx).and_then(|live| live.error().cloned());
+            centered(
+                IconName::Unplug,
+                s::NOT_CONNECTED,
+                reason.unwrap_or_else(|| s::NOT_CONNECTED_DETAIL.into()),
+            )
+        }
+        Phase::Loading => div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(Spinner::new("agents-loading").label(s::LOADING)),
+        Phase::NoPermission => centered(
+            IconName::Lock,
+            s::NO_PERMISSION,
+            s::NO_PERMISSION_DETAIL.into(),
+        ),
+        Phase::Failed(error) => {
+            let workspace = workspace.downgrade();
+            centered(IconName::CircleAlert, s::LOAD_FAILED, error.clone()).child(
+                Button::new("agents-reload")
+                    .label(s::TRY_AGAIN)
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Sm)
+                    .on_click(move |_, _, cx| {
+                        let _ = workspace.update(cx, |workspace, cx| workspace.reload(cx));
+                    }),
+            )
+        }
+        Phase::NoProject => centered(IconName::Bot, s::AGENT_WORKSPACE, s::ADD_A_PROJECT.into()),
+    };
+    Some(shown.into_any_element())
 }
