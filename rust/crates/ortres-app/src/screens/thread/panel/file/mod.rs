@@ -503,6 +503,8 @@ impl FileView {
             return;
         }
         self.saves.edited(text);
+        // A read that is under way holds the file as it was before this text.
+        self.request += 1;
         self.save = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_AFTER).await;
             let _ = this.update(cx, |this, cx| {

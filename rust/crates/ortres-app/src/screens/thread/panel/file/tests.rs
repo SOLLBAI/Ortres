@@ -112,6 +112,20 @@ fn an_edit_that_could_not_be_written_is_there_when_the_file_is_opened_again(
 }
 
 #[gpui_kit::test]
+fn a_read_from_before_an_edit_does_not_replace_it(cx: &mut TestAppContext) {
+    let (opened, view) = open_file("a.rs", None, cx);
+    view.update(cx, |view, cx| {
+        view.load(cx);
+        view.edited("newer".to_owned(), cx);
+        // The write of it ends before the read does.
+        view.saves = Saves::default();
+        view.saved = "newer".to_owned();
+    });
+    opened.draw(cx);
+    view.read_with(cx, |view, _| assert_eq!(view.saved, "newer"));
+}
+
+#[gpui_kit::test]
 fn without_the_permission_nothing_is_edited(cx: &mut TestAppContext) {
     let scopes = Some(vec!["filesystem:read".to_owned()]);
     let (opened, view) = open_file("a.rs", scopes, cx);
