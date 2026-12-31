@@ -422,10 +422,12 @@ impl Render for SettingsNav {
     }
 }
 
-/// The sheet Settings lies on, over `behind`. A click beside it closes it.
+/// The sheet Settings and Usage lie on, over the app. A click beside it closes it. Settings
+/// brings its sidebar and gets a breadcrumb; other pages draw their own header.
 pub fn sheet(
     theme: &Theme,
-    nav: Entity<SettingsNav>,
+    label: &'static str,
+    nav: Option<Entity<SettingsNav>>,
     pathname: &str,
     page: AnyElement,
     focus: &FocusHandle,
@@ -480,7 +482,7 @@ pub fn sheet(
     let card = h_flex()
         .id("settings-sheet")
         .role(Role::Dialog)
-        .aria_label(s::SETTINGS)
+        .aria_label(label)
         .track_focus(focus)
         .occlude()
         .relative()
@@ -497,14 +499,14 @@ pub fn sheet(
                 .shadow_lg()
         })
         // The narrow sidebar opened to search lies over the page, not beside it.
-        .child(nav)
+        .children(nav.clone())
         .child(
             v_flex()
                 .flex_1()
                 .min_w_0()
                 .min_h_0()
                 .when(narrow, |column| column.overflow_hidden())
-                .child(header)
+                .when(nav.is_some(), |column| column.child(header))
                 .child(v_flex().flex_1().min_h_0().w_full().child(page)),
         )
         .focus_trap("settings-trap", focus);

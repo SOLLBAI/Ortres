@@ -16,6 +16,7 @@ use super::*;
 use crate::live::commands::{holds, now_ms, reason};
 use crate::live::{self, Live};
 use crate::shell::Kept;
+use crate::shell::settings_nav::strings as frame;
 use crate::ui::Control as _;
 use crate::ui::{
     ButtonSize, ButtonVariant, IconButton, SegmentedTab, SegmentedTabs, Skeleton, SkeletonShape,
@@ -437,7 +438,15 @@ impl UsageScreen {
                     .gap_2()
                     .children(periods)
                     .child(metric)
-                    .child(refresh),
+                    .child(refresh)
+                    .child(
+                        IconButton::new("usage-close", IconName::X)
+                            .label(frame::CLOSE)
+                            .tooltip(frame::CLOSE_ESC)
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::IconSm)
+                            .on_click(|_, _, cx| crate::shell::close_modal(cx)),
+                    ),
             )
     }
 

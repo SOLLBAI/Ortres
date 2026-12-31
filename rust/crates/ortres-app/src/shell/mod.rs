@@ -87,7 +87,7 @@ pub struct Shell {
     settings_nav: Option<Entity<settings_nav::SettingsNav>>,
     /// Holds the keyboard inside the settings sheet.
     settings_focus: FocusHandle,
-    in_settings: bool,
+    in_sheet: bool,
 }
 
 /// The shell of the window, for the screens inside it.
@@ -234,7 +234,7 @@ impl Shell {
             updates,
             settings_nav: None,
             settings_focus: cx.focus_handle(),
-            in_settings: false,
+            in_sheet: false,
         }
     }
 
@@ -484,7 +484,9 @@ impl Shell {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.in_settings && self.settings_shortcut(event, window, cx) {
+        if self.route().pathname().starts_with("/settings/")
+            && self.settings_shortcut(event, window, cx)
+        {
             return;
         }
         if event.keystroke.key == "escape" {
@@ -913,23 +915,36 @@ impl Shell {
         true
     }
 
-    /// The thread sidebar and, over everything, the settings sheet with `page` on it.
-    fn render_settings(
+    /// The sheet over the app with `page` on it.
+    fn render_sheet(
         &mut self,
         theme: &Theme,
         page: AnyElement,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let nav = self.settings_nav.clone().unwrap_or_else(|| {
-            let nav = cx.new(|cx| settings_nav::SettingsNav::new(theme.clone(), window, cx));
-            self.settings_nav = Some(nav.clone());
-            nav
-        });
         let pathname = self.route().pathname().to_owned();
-        let config = self.config.clone();
-        nav.update(cx, |nav, _| nav.show(theme, &pathname, config));
-        settings_nav::sheet(theme, nav, &pathname, page, &self.settings_focus, window)
+        let (label, nav) = if pathname == "/usage" {
+            (crate::screens::usage::strings::USAGE, None)
+        } else {
+            let nav = self.settings_nav.clone().unwrap_or_else(|| {
+                let nav = cx.new(|cx| settings_nav::SettingsNav::new(theme.clone(), window, cx));
+                self.settings_nav = Some(nav.clone());
+                nav
+            });
+            let config = self.config.clone();
+            nav.update(cx, |nav, _| nav.show(theme, &pathname, config));
+            (settings_nav::strings::SETTINGS, Some(nav))
+        };
+        settings_nav::sheet(
+            theme,
+            label,
+            nav,
+            &pathname,
+            page,
+            &self.settings_focus,
+            window,
+        )
     }
 
     fn render_sidebar(
@@ -1144,11 +1159,12 @@ impl Render for Shell {
         let theme = self.theme.clone();
         let route = self.route().clone();
         let shell_less = route.is_shell_less();
-        let settings = route.pathname().starts_with("/settings/");
-        if settings != self.in_settings {
-            self.in_settings = settings;
+        // Settings and Usage lie on a sheet over the app.
+        let on_sheet = route.pathname().starts_with("/settings/") || route.pathname() == "/usage";
+        if on_sheet != self.in_sheet {
+            self.in_sheet = on_sheet;
             // The keyboard goes onto the sheet, and back off it when it closes.
-            let focus = if settings {
+            let focus = if on_sheet {
                 self.settings_focus.clone()
             } else {
                 self.focus_handle.clone()
@@ -1181,8 +1197,8 @@ impl Render for Shell {
                 body = body.child(sidebar);
             }
             let column = v_flex().flex_1().min_w_0().min_h_0().w_full();
-            if settings {
-                let sheet = self.render_settings(&theme, main, window, cx);
+            if on_sheet {
+                let sheet = self.render_sheet(&theme, main, window, cx);
                 (body.child(column).into_any_element(), Some(sheet))
             } else {
                 (body.child(column.child(main)).into_any_element(), None)
