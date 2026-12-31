@@ -99,6 +99,7 @@ type Reply<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
 struct Server {
     doc: Mutex<(Value, u64)>,
     raced: Mutex<bool>,
+    listed: Mutex<usize>,
 }
 
 impl EnvironmentTransport for Server {
@@ -110,6 +111,7 @@ impl EnvironmentTransport for Server {
     }
     fn call(&self, method: String, payload: Value) -> Reply<Value> {
         let mut doc = self.doc.lock().unwrap();
+        *self.listed.lock().unwrap() += usize::from(method == "marketplace.list");
         let answer = if method == "teamWorkspace.save" {
             let mut raced = self.raced.lock().unwrap();
             if !*raced {
@@ -144,6 +146,7 @@ fn an_edit_is_saved_on_top_of_a_newer_document(cx: &mut TestAppContext) {
     let server = Arc::new(Server {
         doc: Mutex::new((doc(), 1)),
         raced: Mutex::new(false),
+        listed: Mutex::new(0),
     });
     let data = Data::new(runtime.handle(), || {});
     data.add_transport(LOCAL_ENVIRONMENT, server.clone(), None);
@@ -177,4 +180,32 @@ fn an_edit_is_saved_on_top_of_a_newer_document(cx: &mut TestAppContext) {
         assert!(workspace.save_error().is_none());
         assert!(!workspace.is_saving(cx));
     });
+}
+
+#[gpui_kit::test]
+fn coming_back_reads_the_installed_skills_again(cx: &mut TestAppContext) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let server = Arc::new(Server {
+        doc: Mutex::new((doc(), 1)),
+        raced: Mutex::new(false),
+        listed: Mutex::new(0),
+    });
+    let data = Data::new(runtime.handle(), || {});
+    data.add_transport(LOCAL_ENVIRONMENT, server.clone(), None);
+    cx.update(|cx| cx.set_global(Live::with_data(Arc::new(data))));
+    let workspace = cx.update(Workspace::shared);
+    let listed = || *server.listed.lock().unwrap();
+
+    // A page that never showed them does not ask for them.
+    workspace.update(cx, Workspace::refresh);
+    cx.run_until_parked();
+    assert_eq!(listed(), 0);
+
+    workspace.update(cx, Workspace::load_catalog);
+    cx.run_until_parked();
+    workspace.update(cx, Workspace::refresh);
+    cx.run_until_parked();
+    assert_eq!(listed(), 2);
 }

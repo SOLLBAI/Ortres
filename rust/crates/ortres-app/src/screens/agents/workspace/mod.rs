@@ -685,6 +685,10 @@ impl Workspace {
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.read(cx);
         self.read_others(cx);
+        // Skills and MCP servers may have been installed from the Marketplace meanwhile.
+        if self.catalog.was_asked() {
+            self.reload_catalog(cx);
+        }
     }
 
     fn read(&mut self, cx: &mut Context<Self>) {
