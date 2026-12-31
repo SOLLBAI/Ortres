@@ -140,7 +140,7 @@ impl ConnectionsScreen {
         map: &Entity<FleetMap>,
         theme: &Theme,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> Stateful<Div> {
         let (graph, picked, stack) = {
             let map = map.read(cx);
             let stack = match &map.picked {
@@ -176,6 +176,9 @@ impl ConnectionsScreen {
             _ => summary(&graph, theme),
         };
         div()
+            .id("map-details")
+            .role(Role::Group)
+            .aria_label(s::DETAILS)
             .min_h(px(80.))
             .border_t_1()
             .border_color(theme.colors.border.opacity(0.6))

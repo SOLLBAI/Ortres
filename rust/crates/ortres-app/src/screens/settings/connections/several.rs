@@ -163,10 +163,11 @@ impl SeveralDialog {
                     this.outcomes.insert(key, outcome);
                     this.link_next(cx);
                     if !this.is_busy() {
-                        let back = this.outcomes.iter().filter_map(|(key, outcome)| {
-                            matches!(outcome, Outcome::Linked(Some(Ok(())))).then(|| key.clone())
+                        let back = this.outcomes.iter().filter(|(_, outcome)| {
+                            matches!(outcome, Outcome::Linked(Some(Ok(()))))
                         });
-                        cx.emit(Finished(back.collect()));
+                        let back = back.map(|(key, _)| key.clone()).collect();
+                        cx.emit(Finished(back));
                     }
                     cx.notify();
                 },

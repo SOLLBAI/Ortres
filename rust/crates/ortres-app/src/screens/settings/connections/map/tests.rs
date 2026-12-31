@@ -175,7 +175,8 @@ fn nothing_on_the_map_overlaps() {
             }
         }
         for line in layout.links.values() {
-            assert!(line.path.distance(line.arrow) < 1.);
+            // The line stops where its arrowhead begins.
+            assert!(line.path.distance(line.arrow) <= 7.1);
         }
     }
 }

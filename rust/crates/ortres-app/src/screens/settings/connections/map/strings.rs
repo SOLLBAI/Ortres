@@ -141,16 +141,6 @@ pub fn link_from(label: &str) -> String {
     format!("Link {label} to another machine")
 }
 
-pub fn link_name(source: &str, target: &str, access: &str, health: &str) -> String {
-    format!("Link from {source} to {target}: {access}, {health}")
-}
-
-pub fn two_way_name(source: &str, target: &str, access: &str, forward: &str, back: &str) -> String {
-    format!(
-        "Two-way link between {source} and {target}, {access}. {source} to {target}: {forward}. {target} to {source}: {back}"
-    )
-}
-
 pub fn summary(machines: usize, links: Option<usize>) -> String {
     let machines = self::machines(machines);
     match links {
