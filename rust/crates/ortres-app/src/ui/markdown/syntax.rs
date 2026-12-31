@@ -2,16 +2,20 @@
 //! darkened `pierre-light` (`apps/web/src/lib/readableSyntaxTheme.ts`) in the light one.
 //!
 //! The kit asks for colours while it draws, so this answers from a cache and hands what it does
-//! not have to one background task, which loads syntect's languages on the first code of a run.
+//! not have to one background task, which loads syntect's languages when there is code to colour
+//! and lets them go again when no more comes.
 //! When the worker is done the views are drawn again. Code that is asked for while it grows
 //! keeps the colours of its start meanwhile.
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::pin::pin;
 use std::str::FromStr as _;
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::task::Poll;
+use std::time::Duration;
 
-use gpui_kit::{App, BackgroundExecutor, FontStyle, Global, HighlightStyle};
+use gpui_kit::{App, BackgroundExecutor, FontStyle, Global, HighlightStyle, Task};
 use syntect::highlighting::{
     Color, FontStyle as SyntectFont, HighlightIterator, HighlightState, Highlighter,
     ScopeSelectors, StyleModifier, Theme, ThemeItem, ThemeSettings,
@@ -29,6 +33,9 @@ const LONGEST_LINE: usize = 1_000;
 /// What the cache holds before it starts over.
 const MOST_ENTRIES: usize = 2_000;
 const MOST_BYTES: usize = 1_000_000;
+/// How long the languages stay loaded after the last code. With their compiled patterns they
+/// take some 50 MiB once TypeScript was coloured; the colours themselves stay in the cache.
+const LANGUAGES_KEPT: Duration = Duration::from_secs(30);
 
 pub type Spans = Arc<[(Range<usize>, HighlightStyle)]>;
 
@@ -205,7 +212,10 @@ impl Syntax {
         let (jobs, asked) = unbounded_channel();
         let cache = Arc::clone(&self.cache);
         let ready = self.ready.clone();
-        self.executor.spawn(work(asked, cache, ready)).detach();
+        let executor = self.executor.clone();
+        self.executor
+            .spawn(work(asked, cache, ready, executor))
+            .detach();
         jobs
     }
 }
@@ -226,18 +236,18 @@ fn start_of(cache: &Cache, key: &Key) -> Spans {
         .unwrap_or_default()
 }
 
-static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(two_face::syntax::extra_newlines);
-
 async fn work(
     mut asked: UnboundedReceiver<Key>,
     cache: Arc<Mutex<Cache>>,
     ready: UnboundedSender<()>,
+    executor: BackgroundExecutor,
 ) {
     let themes = [theme(false), theme(true)];
+    let mut syntaxes = None;
     let mut next = asked.recv().await;
     while let Some(key) = next {
         let spans = colour(
-            &SYNTAXES,
+            syntaxes.get_or_insert_with(languages),
             &themes[usize::from(key.dark)],
             &key.language,
             &key.code,
@@ -254,10 +264,30 @@ async fn work(
                 if ready.send(()).is_err() {
                     return;
                 }
-                next = asked.recv().await;
+                next = match within(&mut asked, executor.timer(LANGUAGES_KEPT)).await {
+                    Some(next) => next,
+                    None => {
+                        syntaxes = None;
+                        asked.recv().await
+                    }
+                };
             }
         }
     }
+}
+
+/// What is asked next, or `None` when `time` ran out first.
+async fn within(asked: &mut UnboundedReceiver<Key>, time: Task<()>) -> Option<Option<Key>> {
+    let mut time = pin!(time);
+    std::future::poll_fn(|context| match asked.poll_recv(context) {
+        Poll::Ready(key) => Poll::Ready(Some(key)),
+        Poll::Pending => time.as_mut().poll(context).map(|()| None),
+    })
+    .await
+}
+
+fn languages() -> SyntaxSet {
+    two_face::syntax::extra_newlines()
 }
 
 fn theme(dark: bool) -> Theme {
@@ -372,7 +402,7 @@ mod tests {
             (true, 0x737373, 0xff678d, 0x5ecc71),
             (false, 0x5c5c5c, 0xb12251, 0x106a2b),
         ] {
-            let spans = colour(&SYNTAXES, &theme(dark), "ts", code);
+            let spans = colour(&languages(), &theme(dark), "ts", code);
             let at = |text: &str| code.find(text).and_then(|at| colour_at(&spans, at));
             assert_eq!(at("// note"), Some(comment));
             assert_eq!(at("let"), Some(keyword));
@@ -382,6 +412,26 @@ mod tests {
 
     #[test]
     fn an_unknown_language_stays_plain() {
-        assert!(colour(&SYNTAXES, &theme(true), "nothing-knows-this", "let a = 1;").is_empty());
+        assert!(
+            colour(
+                &languages(),
+                &theme(true),
+                "nothing-knows-this",
+                "let a = 1;"
+            )
+            .is_empty()
+        );
+    }
+
+    #[gpui_kit::test]
+    fn code_is_coloured_again_after_the_languages_were_let_go(cx: &mut gpui_kit::TestAppContext) {
+        let syntax = cx.update(|cx| Syntax::installed(cx, |_| {}));
+        for code in ["let a = 1;\n", "let b = 2;\n"] {
+            assert!(syntax.spans("ts", code, true).is_empty());
+            cx.run_until_parked();
+            assert!(!syntax.spans("ts", code, true).is_empty());
+            cx.executor().advance_clock(LANGUAGES_KEPT * 2);
+            cx.run_until_parked();
+        }
     }
 }

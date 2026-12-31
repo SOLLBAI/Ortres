@@ -13,7 +13,7 @@ import { parseArgs } from "node:util";
 import { isolate, MODEL, INSTANCE } from "../scenarios/codex-flow.mjs";
 import { createProject, launchThread, makeIds, waitForRun } from "../scenarios/flows.mjs";
 import { killTree, makeGitRepository, sleep, startBackend, unwrapExit } from "../scenarios/harness.mjs";
-import { measure } from "../scenarios/memory.mjs";
+import { measure, withoutAgents } from "../scenarios/memory.mjs";
 
 const TURNS = 60;
 const SETTLED_MS = 30_000;
@@ -64,8 +64,27 @@ function requestsSince(since) {
   return Object.fromEntries(Object.entries(counts).sort(([, a], [, b]) => b - a));
 }
 
+const mebibytes = (bytes) => Math.round((bytes / 1024 / 1024) * 10) / 10;
+
+/** Every process of the server's tree on its own, and whether it is counted as the server's. */
+function processes(when) {
+  const measured = backend.memory();
+  const counted = new Set(withoutAgents(measured, backend.tmp).map(({ pid }) => pid));
+  return measured.processes.map(({ pid, parent, name, memory }) => ({
+    when,
+    pid,
+    parent,
+    // Windows gives the name of the program before its command line.
+    program: /^(?:\S*[\\/])?([^\s\\/:]+)/.exec(name)?.[1] ?? name,
+    mebibytes: mebibytes(memory),
+    server: pid === measured.root,
+    counted: counted.has(pid),
+  }));
+}
+
 let app;
 try {
+  const bySplit = processes("fresh server");
   const ids = makeIds();
   const workspace = makeGitRepository(NodePath.join(backend.tmp, "workspace"));
   await createProject(backend.client, ids, workspace, "Memory project");
@@ -98,6 +117,7 @@ try {
     await waitForRun(backend.client, ids.threadId, turn);
   }
   codex.check();
+  bySplit.push(...processes(`after ${TURNS} turns`));
   // Only the app is a client while it is measured.
   backend.client.close();
 
@@ -111,14 +131,40 @@ try {
   );
   const tokenFile = NodePath.join(profile, "token");
   NodeFS.writeFileSync(tokenFile, backend.token);
-  app = NodeChildProcess.spawn(
+  const open = (page) =>
+    NodeChildProcess.spawn(
     NodePath.resolve(values.app),
-    ["--server", backend.origin, "--token-file", tokenFile, "--page", `/local/${ids.threadId}`],
-    {
-      env: { ...process.env, APPDATA: profile, LOCALAPPDATA: profile, USERPROFILE: profile },
-      stdio: "inherit",
-    },
-  );
+      ["--server", backend.origin, "--token-file", tokenFile, "--page", page],
+      {
+        env: { ...process.env, APPDATA: profile, LOCALAPPDATA: profile, USERPROFILE: profile },
+        stdio: "inherit",
+      },
+    );
+  const mapOf = (id) =>
+    JSON.parse(
+      NodeChildProcess.execFileSync(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          NodePath.join(import.meta.dirname, "map.ps1"),
+          "-Id",
+          String(id),
+        ],
+        { encoding: "utf8" },
+      ),
+    );
+  // The window as it first opens, before the chat.
+  app = open("/new");
+  await sleep(SETTLED_MS);
+  if (app.exitCode !== null) throw new Error(`The app ended with code ${app.exitCode}`);
+  const newThread = mapOf(app.pid);
+  const ended = new Promise((resolve) => app.once("exit", resolve));
+  killTree(app);
+  await ended;
+  app = open(`/local/${ids.threadId}`);
   await sleep(SETTLED_MS);
   // Nothing is touched for a minute, so what is asked now is asked again and again.
   const idleFrom = Date.now();
@@ -143,21 +189,42 @@ try {
       { encoding: "utf8" },
     ),
   );
+  const chat = mapOf(app.pid);
+  bySplit.push(...processes("chat open and idle"));
   const server = measure(backend);
-  const mebibytes = (bytes) => Math.round((bytes / 1024 / 1024) * 10) / 10;
+  const serverMap = mapOf(bySplit.find((one) => one.server).pid);
   const report = {
     turns: TURNS,
     window: `${shown.width}x${shown.height}`,
     app: mebibytes(shown.privateBytes),
     server: server.total,
     together: Math.round((mebibytes(shown.privateBytes) + server.total) * 10) / 10,
+    newThread,
+    chat,
+    serverMap,
+    processes: bySplit,
     requestsInAnIdleMinute: idle,
   };
   NodeFS.writeFileSync(NodePath.join(out, "memory.json"), `${JSON.stringify(report, null, 2)}\n`);
   const line = `App ${report.app} MiB + server ${report.server} MiB = ${report.together} MiB (window ${report.window}, ${TURNS} turns)`;
   const requests = Object.entries(idle).map(([method, count]) => `| ${method} | ${count} |`);
+  const row = (name, map) =>
+    `| ${name} | ${map.privateMiB} | ${map.stacksMiB} | ${map.threads} | ${map.largestMiB.join(", ")} |`;
   const text = [
     line,
+    "",
+    "| Window | Private MiB | Stacks MiB | Threads | Largest allocations, MiB |",
+    "| --- | --- | --- | --- | --- |",
+    row("New thread", newThread),
+    row("Chat", chat),
+    row("ortresd", serverMap),
+    "",
+    "| When | Process | pid | parent | Private MiB | Counted |",
+    "| --- | --- | --- | --- | --- | --- |",
+    ...bySplit.map(
+      (one) =>
+        `| ${one.when} | ${one.server ? "the server" : one.program} | ${one.pid} | ${one.parent} | ${one.mebibytes} | ${one.counted ? "yes" : "no, agent"} |`,
+    ),
     "",
     requests.length === 0 ? "No request in an idle minute." : "| Method, idle minute | Requests |",
     ...(requests.length === 0 ? [] : ["| --- | --- |", ...requests]),

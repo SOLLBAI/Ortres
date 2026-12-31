@@ -170,6 +170,17 @@ jobs:
           cargo build --locked --release -p ortres-app \
             --config 'profile.release.lto="off"' \
             --config 'profile.release.codegen-units=16'
+          cargo build --locked --release -p ortres-app --example memory_stages \
+            --config 'profile.release.lto="off"' \
+            --config 'profile.release.codegen-units=16'
+
+      - name: Memory of each step from an empty window
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          rust/tools/native-memory/stages.ps1 `
+            -Program rust/crates/ortres-app/target/release/examples/memory_stages.exe `
+            -Out "$env:RUNNER_TEMP/native-memory"
 
       - name: Build ortresd
         working-directory: rust
