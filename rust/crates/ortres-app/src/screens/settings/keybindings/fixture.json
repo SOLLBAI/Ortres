@@ -1,0 +1,31 @@
+{
+  "environment": {
+    "label": "This machine",
+    "connected": true,
+    "canWrite": true
+  },
+  "loading": false,
+  "failed": false,
+  "keybindings": [
+    {
+      "command": "sidebar.toggle",
+      "key": "mod+b",
+      "when": ""
+    },
+    {
+      "command": "terminal.toggle",
+      "key": "ctrl+`",
+      "when": "terminalFocus"
+    },
+    {
+      "command": "terminal.close",
+      "key": "ctrl+shift+w",
+      "when": "terminalFocus"
+    },
+    {
+      "command": "script.run",
+      "key": "mod+shift+r",
+      "when": "true"
+    }
+  ]
+}

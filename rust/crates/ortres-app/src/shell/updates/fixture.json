@@ -1,0 +1,99 @@
+{
+  "connection": "ready",
+  "canMaintain": true,
+  "desktop": {
+    "enabled": true,
+    "status": "available",
+    "currentVersion": "0.2.10",
+    "availableVersion": "0.2.11",
+    "downloadedVersion": null,
+    "downloading": false,
+    "downloadPercent": null,
+    "message": null,
+    "errorContext": null,
+    "notAppliedVersion": null,
+    "channel": "stable",
+    "hostArch": "arm64",
+    "appArch": "arm64",
+    "managedDenial": null
+  },
+  "releaseNotes": {
+    "version": "0.2.11",
+    "publishedAt": "2026-01-01T10:00:00Z",
+    "daysAgo": 2,
+    "changes": ["Saved views in pull requests", "Faster first launch"],
+    "url": "https://github.example/example/repo/releases/tag/v0.2.11"
+  },
+  "machines": [
+    {
+      "environmentId": "env-1",
+      "label": "This machine",
+      "connected": true,
+      "turnedOff": false,
+      "hostedByThisApp": false,
+      "canMaintain": true,
+      "serverVersion": "0.2.10",
+      "selfUpdate": "boot-service",
+      "serverInstallation": "service",
+      "desktopAppUpdate": false,
+      "desktopAppChannelSwitch": true,
+      "platformOs": "linux",
+      "updateStatus": "idle",
+      "databaseMigration": 10
+    },
+    {
+      "environmentId": "env-2",
+      "label": "Remote box",
+      "connected": false,
+      "turnedOff": false,
+      "hostedByThisApp": false,
+      "canMaintain": true,
+      "serverVersion": "0.2.9",
+      "selfUpdate": "boot-service",
+      "serverInstallation": "service",
+      "desktopAppUpdate": false,
+      "desktopAppChannelSwitch": true,
+      "platformOs": "linux",
+      "updateStatus": "idle",
+      "databaseMigration": 9
+    },
+    {
+      "environmentId": "env-3",
+      "label": "Hosted",
+      "connected": true,
+      "turnedOff": false,
+      "hostedByThisApp": true,
+      "canMaintain": true,
+      "serverVersion": "0.2.10",
+      "selfUpdate": "boot-service",
+      "serverInstallation": "service",
+      "desktopAppUpdate": true,
+      "desktopAppChannelSwitch": true,
+      "platformOs": "darwin",
+      "updateStatus": "idle",
+      "databaseMigration": 10
+    }
+  ],
+  "targetVersion": "0.2.11",
+  "providerMachines": [
+    { "environmentId": "env-1", "label": "This machine", "providers": ["codex", "claude"] }
+  ],
+  "run": {
+    "localVersion": null,
+    "phase": "servers",
+    "restartAt": null,
+    "machines": [
+      {
+        "environmentId": "env-1",
+        "label": "This machine",
+        "updatesProviders": false,
+        "handedOffVersion": "0.2.11",
+        "startedAt": 1000,
+        "result": null,
+        "failure": null,
+        "providerFailure": null
+      }
+    ]
+  },
+  "now": 2000
+}

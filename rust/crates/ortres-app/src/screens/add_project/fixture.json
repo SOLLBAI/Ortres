@@ -1,0 +1,32 @@
+﻿{
+  "environments": [
+    { "environmentId": "env-local", "label": "Studio machine", "phase": "connected", "platform": "linux", "canCreate": true, "canBrowse": true, "projectCount": 2 },
+    { "environmentId": "env-office", "label": "Office PC", "phase": "connected", "platform": "windows", "canCreate": true, "canBrowse": true, "projectCount": 1 },
+    { "environmentId": "env-remote", "label": "Lab machine", "phase": "disconnected", "platform": "linux", "canCreate": true, "canBrowse": true, "projectCount": 0 }
+  ],
+  "initialEnvironmentId": null,
+  "baseDirectory": "/work",
+  "listing": {
+    "partialPath": "/work",
+    "parentPath": "/work",
+    "entries": [
+      { "name": "alpha", "fullPath": "/work/alpha", "isDirectory": true },
+      { "name": "beta", "fullPath": "/work/beta", "isDirectory": true }
+    ]
+  },
+  "clone": {
+    "repositoryUrl": "https://example.invalid/demo/app.git",
+    "protocol": "https",
+    "targetMachine": "Studio machine",
+    "targetDirectory": "/work/app",
+    "defaultProtocol": "https",
+    "availableProtocols": ["https", "ssh"],
+    "canSilenceToasts": true,
+    "ignoredFiles": [
+      { "path": ".env.local", "sizeBytes": 120, "overLimit": false, "selected": true },
+      { "path": "fixtures/large.bin", "sizeBytes": 2000000, "overLimit": true, "selected": false }
+    ],
+    "toast": null,
+    "error": null
+  }
+}

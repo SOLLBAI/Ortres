@@ -1,0 +1,92 @@
+{
+  "environmentId": "env-local",
+  "projectScope": false,
+  "canWrite": true,
+  "canRead": true,
+  "disconnected": false,
+  "isLoading": false,
+  "error": null,
+  "desktop": true,
+  "browser": {
+    "enableAgentBrowserAccess": true,
+    "browserDefaultViewport": { "_tag": "fill" },
+    "browserDefaultZoomFactor": 1.0,
+    "browserDefaultAppearance": "system",
+    "browserRecordingFrameRate": 30,
+    "browserRecordingShowKeyPresses": false,
+    "browserRecordingShowMousePresses": true,
+    "browserLinkTarget": "system",
+    "browserSearchEngine": "duckduckgo",
+    "browserCustomSearchUrl": "",
+    "browserAutoShowFloatingPreview": true,
+    "browserSleepAfterMinutes": 10,
+    "pullRequestLinksOpenInApp": true
+  },
+  "device": {
+    "enableDeviceSupport": false,
+    "enableAgentDeviceAccess": false,
+    "canConfigure": true,
+    "supportsToolUpdate": true,
+    "supportsToolInspection": true,
+    "hubNeedsUpdate": false,
+    "agentNeedsUpdate": false
+  },
+  "issueTracker": {
+    "canEdit": true,
+    "canAddAccounts": true,
+    "isLoading": false,
+    "error": null,
+    "disconnected": false,
+    "canRead": true,
+    "projects": [
+      { "id": "project-shop", "title": "Shop", "environmentId": "env-local" },
+      { "id": "project-docs", "title": "Docs", "environmentId": "env-local" }
+    ],
+    "trackers": [
+      {
+        "tracker": "linear",
+        "displayName": "Linear",
+        "workspace": "Shop workspace",
+        "connected": true,
+        "account": "shop@example.invalid",
+        "accountId": null,
+        "baseUrl": null,
+        "baseUrlPlaceholder": "https://example.com",
+        "requiresBaseUrl": false,
+        "credentialLabel": "API key",
+        "credentialHelpUrl": null,
+        "scopeNoun": "team",
+        "scopes": [
+          { "key": "ENG", "name": "Engineering" },
+          { "key": "OPS", "name": "Operations" }
+        ],
+        "detail": null
+      },
+      {
+        "tracker": "vikunja",
+        "displayName": "Vikunja",
+        "workspace": null,
+        "connected": false,
+        "account": null,
+        "accountId": null,
+        "baseUrl": null,
+        "baseUrlPlaceholder": "https://tasks.example.invalid",
+        "requiresBaseUrl": true,
+        "credentialLabel": "API token",
+        "credentialHelpUrl": null,
+        "scopeNoun": "project",
+        "scopes": [],
+        "detail": null
+      }
+    ],
+    "accounts": [],
+    "bindings": {
+      "project-shop": {
+        "tracker": "linear",
+        "scope": "ENG",
+        "additionalScopes": ["OPS"]
+      }
+    },
+    "accountBindings": {}
+  }
+}

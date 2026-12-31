@@ -1,0 +1,119 @@
+//! Copy for Settings → Integrations, copied verbatim from the web app:
+//! `IntegrationsSettings.tsx`, `IssueTrackerSettings.tsx`, `settingsSearch.ts` and
+//! `packages/client-runtime/src/state/issueTrackers.ts`.
+
+pub const AGENT_ACCESS: &str = "Agent access";
+pub const AGENT_BROWSER_ACCESS: &str = "Agent browser access";
+pub const AGENT_BROWSER_ACCESS_DESCRIPTION: &str =
+    "Allow agents to use the shared browser. Projects can override it.";
+pub const AGENT_BROWSER_ACCESS_PROJECT_DESCRIPTION: &str = "Allow agents in this project to use the shared browser. Applies when the agent session next starts.";
+pub const RESET_AGENT_BROWSER_ACCESS: &str = "Reset default browser access to default";
+pub const BROWSING: &str = "Browsing";
+pub const ONLY_DESKTOP: &str = "Only available in the desktop app.";
+pub const OPEN_LINKS_IN: &str = "Open links in";
+pub const YOUR_DEFAULT_BROWSER: &str = "Your default browser";
+pub const LINK_TARGET_DESCRIPTION: &str = "Where links in the chat and terminal open. Hold ⌘ or Ctrl while clicking a link to open it in your default browser either way.";
+pub const RESET_LINK_TARGET: &str = "Reset link target to default";
+pub const SEARCH_ENGINE: &str = "Search engine";
+pub const SEARCH_ENGINE_DESCRIPTION: &str =
+    "What the address bar searches when you type something that isn't a URL.";
+pub const RESET_SEARCH_ENGINE: &str = "Reset search engine to default";
+pub const CUSTOM: &str = "Custom";
+pub const CUSTOM_SEARCH_URL: &str = "Custom search URL";
+pub const CUSTOM_SEARCH_HELP: &str = "Use %s where the search terms go.";
+pub const CUSTOM_SEARCH_INVALID: &str =
+    "Enter an http or https URL containing %s. Searches use DuckDuckGo until then.";
+pub const DUCK_DUCK_GO: &str = "DuckDuckGo";
+pub const GOOGLE: &str = "Google";
+pub const BING: &str = "Bing";
+pub const BRAVE_SEARCH: &str = "Brave Search";
+pub const KAGI: &str = "Kagi";
+pub const ECOSIA: &str = "Ecosia";
+pub const DEFAULT_VIEWPORT: &str = "Default browser viewport";
+pub const VIEWPORT_DESCRIPTION: &str =
+    "Tab size for you and agents. Fill fits the panel; other sizes show the device toolbar.";
+pub const RESET_VIEWPORT: &str = "Reset default browser viewport to default";
+pub const FILL_PANEL: &str = "Fill panel";
+pub const RESPONSIVE: &str = "Responsive";
+pub const STANDARD: &str = "Standard";
+pub const DEFAULT_VIEWPORT_WIDTH: &str = "Default viewport width";
+pub const DEFAULT_VIEWPORT_HEIGHT: &str = "Default viewport height";
+pub const ROTATE: &str = "Rotate";
+pub const ROTATE_LANDSCAPE: &str = "Rotate to landscape";
+pub const ROTATE_PORTRAIT: &str = "Rotate to portrait";
+pub const DEFAULT_ZOOM: &str = "Default browser zoom";
+pub const ZOOM_DESCRIPTION: &str = "Page zoom applied to new browser tabs.";
+pub const RESET_ZOOM: &str = "Reset default browser zoom to default";
+pub const DEFAULT_APPEARANCE: &str = "Default browser appearance";
+pub const APPEARANCE_DESCRIPTION: &str =
+    "The color scheme pages are told to prefer. System follows your OS setting.";
+pub const RESET_APPEARANCE: &str = "Reset default browser appearance to default";
+pub const SYSTEM: &str = "System";
+pub const LIGHT: &str = "Light";
+pub const DARK: &str = "Dark";
+pub const AUTO_SHOW_PREVIEW: &str = "Auto-show floating preview";
+pub const AUTO_SHOW_PREVIEW_DESCRIPTION: &str = "Show the floating preview when an agent opens a browser or device unless the agent says otherwise.";
+pub const RESET_AUTO_SHOW_PREVIEW: &str = "Reset auto-show floating preview to default";
+pub const SLEEP_HIDDEN_TABS: &str = "Sleep hidden tabs";
+pub const SLEEP_DESCRIPTION: &str = "Hidden browser tabs stop their page to save memory and reload it when shown again. Tabs playing audio, recording or being driven stay awake.";
+pub const RESET_SLEEP: &str = "Reset sleeping tabs to default";
+pub const NEVER: &str = "Never";
+pub const AFTER_5_MINUTES: &str = "After 5 minutes";
+pub const AFTER_10_MINUTES: &str = "After 10 minutes";
+pub const AFTER_30_MINUTES: &str = "After 30 minutes";
+pub const AFTER_1_HOUR: &str = "After 1 hour";
+pub const RECORDINGS: &str = "Recordings";
+pub const FRAME_RATE: &str = "Browser recording frame rate";
+pub const FRAME_RATE_DESCRIPTION: &str =
+    "Maximum recording rate. 30 fps saves CPU and storage; 60 fps is smoother.";
+pub const RESET_FRAME_RATE: &str = "Reset browser recording frame rate to default";
+pub const SHOW_KEY_PRESSES: &str = "Show key presses in recordings";
+pub const SHOW_MOUSE_PRESSES: &str = "Show mouse presses in recordings";
+pub const MOUSE_PRESSES_DESCRIPTION: &str =
+    "Highlight mouse presses and held buttons in new recordings.";
+pub const OPEN_PR_LINKS: &str = "Open pull requests in Ortres";
+pub const OPEN_PR_LINKS_DESCRIPTION: &str = "Clicking a pull request link opens it in Ortres. Turn off to open pull request links like any other link, on your git host.";
+pub const RESET_OPEN_PR_LINKS: &str = "Reset open pull requests in Ortres to default";
+pub const DEVICES: &str = "Devices";
+pub const DEVICE_HUB: &str = "Device hub";
+pub const AGENT_DEVICE_ACCESS: &str = "Agent device access";
+pub const UPDATE: &str = "Update";
+pub const UPDATING: &str = "Updating…";
+pub const CHECK_VERSIONS: &str = "Check versions";
+pub const CHECKING: &str = "Checking…";
+pub const DEVICE_SETTINGS_NOT_SAVED: &str = "Device settings not saved on all environments";
+pub const COULD_NOT_UPDATE: &str = "Could not update {environments}.";
+pub const ISSUE_TRACKERS: &str = "Issue trackers";
+pub const COULD_NOT_LOAD_ISSUE_TRACKERS: &str = "Could not load issue trackers";
+pub const RETRY: &str = "Retry";
+pub const SERVER_URL: &str = "Server URL";
+pub const SERVER_URL_DESCRIPTION: &str = "Base URL of your self-hosted {tracker} instance.";
+pub const ENTER_SERVER_URL_FIRST: &str = "Enter your {tracker} server URL first.";
+pub const TOGGLE_DETAILS: &str = "Toggle {tracker} details";
+pub const DISCONNECT: &str = "Disconnect {tracker}";
+pub const CREDENTIAL_REJECTED: &str = "Credential rejected";
+pub const STORED_ON_SERVER: &str = "Stored on the server.";
+pub const CREATE_ONE: &str = "Create one";
+pub const PROJECTS: &str = "Projects";
+pub const BIND_DESCRIPTION: &str = "Pick one or more {tracker} {scope}s for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.";
+pub const NOT_BOUND: &str = "Not bound";
+pub const SCOPE_LABEL: &str = "{tracker} {scope} for {project}";
+pub const ANOTHER_ACCOUNT: &str = "Another account";
+pub const ADD_ACCOUNT: &str = "Add account";
+pub const ADD_ACCOUNT_DESCRIPTION: &str = "Connect a second {tracker} workspace or user.";
+pub const FOR_NEW_ACCOUNT: &str = "For the new {tracker} account.";
+pub const REQUEST_FAILED: &str = "The request failed.";
+pub const NOT_CONNECTED: &str = "Not connected. Add a personal api key to list its issues.";
+pub const REJECTED_CREDENTIAL: &str = "The saved credential was rejected.";
+pub const CONNECTED_NO_PROJECTS: &str = "Connected as {account} · no projects linked yet. Pick a team for a project to list its issues.";
+pub const CONNECTED_ONE_PROJECT: &str = "Connected as {account} · 1 project linked";
+pub const CONNECTED_PROJECTS: &str = "Connected as {account} · {count} projects linked";
+pub const SEARCH_ISSUE_TRACKERS: &str = "issue-trackers";
+pub const SEARCH_AGENT_BROWSER_ACCESS: &str = "agent-browser-access";
+pub const SEARCH_BROWSER: &str = "browser";
+pub const SEARCH_BROWSER_RECORDINGS: &str = "browser-recordings";
+pub const SEARCH_BROWSER_VIEWPORT: &str = "browser-default-viewport";
+pub const SEARCH_BROWSER_ZOOM: &str = "browser-default-zoom";
+pub const SEARCH_BROWSER_APPEARANCE: &str = "browser-default-appearance";
+pub const SEARCH_BROWSER_SLEEP: &str = "browser-sleep-after";
+pub const SEARCH_PULL_REQUEST_LINKS: &str = "pull-request-links-open-in-app";

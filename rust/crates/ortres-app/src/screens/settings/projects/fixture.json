@@ -1,0 +1,33 @@
+{
+  "connection": "ready",
+  "canWrite": true,
+  "canWriteAll": true,
+  "projects": [
+    {
+      "id": "project-1",
+      "environmentId": "env-1",
+      "environmentLabel": "This machine",
+      "title": "Example Project",
+      "isScratch": false,
+      "hasCustomTitle": true,
+      "faviconPath": null,
+      "projectIcon": null,
+      "pinned": false,
+      "archived": false,
+      "workspaceRoot": "/workspace/example",
+      "workspace": "new-worktree",
+      "model": null,
+      "fallbackModel": null,
+      "defaultEnvironment": "automatic",
+      "permissions": "default",
+      "autoPull": false,
+      "folders": [
+        { "name": "app", "path": "app", "state": "git" },
+        { "name": "notes", "path": "notes", "state": "plain" }
+      ],
+      "actions": [
+        { "name": "Test", "script": "vp test run" }
+      ]
+    }
+  ]
+}

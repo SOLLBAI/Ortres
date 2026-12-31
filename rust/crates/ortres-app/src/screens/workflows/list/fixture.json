@@ -1,0 +1,65 @@
+{
+  "connection": "ready",
+  "workflowsEnabled": true,
+  "canEdit": true,
+  "environments": [
+    { "id": "env-1", "label": "Local", "connected": true, "primary": true },
+    { "id": "env-2", "label": "Remote", "connected": false, "primary": false }
+  ],
+  "files": [
+    { "path": "workflows/release.ts", "name": "release.ts", "loads": true, "workflows": ["release", "release-hotfix"] },
+    { "path": "workflows/broken.ts", "name": "broken.ts", "loads": false, "workflows": [] },
+    { "path": "workflows/empty.ts", "name": "empty.ts", "loads": true, "workflows": [] }
+  ],
+  "definitions": [
+    { "id": "release", "name": "Release", "file": "workflows/release.ts", "questionKinds": ["approval", "input"] },
+    { "id": "release-hotfix", "name": "Release hotfix", "file": "workflows/release.ts", "questionKinds": ["approval"] }
+  ],
+  "runs": [
+    {
+      "id": "run-1",
+      "workflowId": "release",
+      "workflowName": "Release",
+      "status": "needs-you",
+      "question": { "kind": "approval", "label": "Approve release?" },
+      "startedAt": "2026-01-01T12:00:00Z",
+      "skipped": 0,
+      "studios": []
+    },
+    {
+      "id": "run-2",
+      "workflowId": "release-hotfix",
+      "workflowName": "Release hotfix",
+      "status": "running",
+      "question": null,
+      "startedAt": "2026-01-01T11:00:00Z",
+      "skipped": 2,
+      "studios": []
+    },
+    {
+      "id": "run-3",
+      "workflowId": "release",
+      "workflowName": "Release",
+      "status": "done",
+      "question": null,
+      "startedAt": "2026-01-01T10:00:00Z",
+      "skipped": 0,
+      "studios": []
+    }
+  ],
+  "editor": {
+    "file": "workflows/release.ts",
+    "baseline": "export default workflow('release', async () => {});\n",
+    "source": "export default workflow('release', async () => {});\n",
+    "dirty": false,
+    "saving": null,
+    "diskSource": "export default workflow('release', async () => {});\n",
+    "stale": false,
+    "failure": null,
+    "problems": []
+  },
+  "references": [
+    { "kind": "thread", "key": "thread-1", "label": "Release notes" },
+    { "kind": "file", "key": "README.md", "label": "README.md" }
+  ]
+}
