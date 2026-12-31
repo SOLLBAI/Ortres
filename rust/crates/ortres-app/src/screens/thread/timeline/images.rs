@@ -7,7 +7,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::view::TimelineView;
-use crate::data::DataError;
+use crate::data::{Data, DataError};
 use crate::live;
 
 const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
@@ -25,6 +25,21 @@ pub enum Picture {
 /// By attachment, the one used last at the end.
 #[derive(Default)]
 pub struct Images(Vec<(String, Picture)>);
+
+/// The bytes of an attachment, through the signed address the server gives for it.
+pub(super) async fn attachment_bytes(
+    data: &Data,
+    id: &str,
+    most: usize,
+) -> Result<Vec<u8>, DataError> {
+    let payload = json!({"resource": {"_tag": "attachment", "attachmentId": id}});
+    let reply = data.call(None, "assets.createUrl", payload).await?;
+    let session = data.environment(None)?.session();
+    let session = session.ok_or(DataError::NotConnected)?;
+    let url = reply.get("relativeUrl").and_then(Value::as_str);
+    let url = url.unwrap_or_default();
+    Ok(session.http().asset(url, most, FETCH_TIMEOUT).await?)
+}
 
 /// The format by the file's first bytes: the name and type sent with it can be wrong.
 fn format(bytes: &[u8]) -> Option<ImageFormat> {
@@ -86,20 +101,11 @@ impl TimelineView {
         {
             image.remove_asset(cx);
         }
-        let payload = json!({"resource": {"_tag": "attachment", "attachmentId": id}});
         let id = id.to_owned();
+        let asked = id.clone();
         live::run(
             cx,
-            move |data| async move {
-                let reply = data.call(None, "assets.createUrl", payload).await?;
-                let session = data.environment(None)?.session();
-                let session = session.ok_or(DataError::NotConnected)?;
-                let Some(url) = reply.get("relativeUrl").and_then(Value::as_str) else {
-                    return Ok(None);
-                };
-                let file = session.http().asset(url, MAX_FILE_BYTES, FETCH_TIMEOUT);
-                Ok(file.await.ok())
-            },
+            move |data| async move { Ok(attachment_bytes(&data, &asked, MAX_FILE_BYTES).await.ok()) },
             move |this, file, cx| {
                 let image = file.ok().flatten().and_then(|bytes| {
                     let format = format(&bytes)?;

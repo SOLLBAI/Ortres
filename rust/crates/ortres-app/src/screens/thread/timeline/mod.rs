@@ -3,6 +3,7 @@
 
 pub(in crate::screens) mod clock;
 mod draw;
+mod files;
 mod images;
 mod lines;
 mod marks;

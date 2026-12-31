@@ -71,3 +71,17 @@ pub fn working_for(time: &str) -> String {
 
 pub const FILE: &str = "File";
 pub const OPEN_DIFF: &str = "Open diff";
+
+pub fn preview(label: &str) -> String {
+    format!("Preview {label}")
+}
+
+pub fn download(label: &str) -> String {
+    format!("Download {label}")
+}
+
+pub fn download_failed(name: &str) -> String {
+    format!("Could not download {name}")
+}
+
+pub const ATTACHMENT_UNAVAILABLE: &str = "The attachment is unavailable.";
