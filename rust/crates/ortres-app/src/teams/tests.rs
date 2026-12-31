@@ -10,6 +10,8 @@ use ortres_shared::team_runtime::state::iso;
 use super::*;
 use crate::data::{Data, EnvironmentTransport, LOCAL_ENVIRONMENT};
 use crate::live::commands::DISPATCH_COMMAND;
+use crate::screens::agents::workspace::Workspace;
+use crate::screens::agents::workspace::queue::Change;
 
 const PROJECT: &str = "p1";
 const LAUNCH: &str = "orchestration.launchThread";
@@ -355,4 +357,46 @@ fn the_worktrees_of_a_team_that_is_gone_are_removed(cx: &mut TestAppContext) {
     assert!(held.commands.iter().any(|(_, command)| {
         text(command, "type") == "thread.metadata.update" && text(command, "threadId") == "leo"
     }));
+}
+
+#[gpui_kit::test]
+fn a_page_adds_and_removes_a_card_and_asks_the_manager(cx: &mut TestAppContext) {
+    let server = Server::start(team(), cx);
+    server.0.lock().unwrap().has_shell = true;
+    let workspace = cx.update(Workspace::shared);
+    cx.run_until_parked();
+    let tasks = |cx: &mut TestAppContext| {
+        workspace.read_with(cx, |workspace, _| list(workspace.doc(), "tasks").to_vec())
+    };
+    let change = |change: Change, cx: &mut TestAppContext| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.change_queue("shop", &change, cx);
+            workspace.save_now(cx);
+        });
+        cx.run_until_parked();
+    };
+    let add = Change::Add {
+        task: "Write the help page".into(),
+        member: None,
+        urgent: true,
+    };
+    change(add, cx);
+    let added = tasks(cx);
+    assert_eq!(added.len(), 1);
+    assert_eq!(added[0]["queue"]["urgent"], true);
+    assert_eq!(list(&server.0.lock().unwrap().doc, "tasks").len(), 1);
+    let remove = Change::Remove {
+        task: text(&added[0], "id").into(),
+    };
+    change(remove, cx);
+    assert!(tasks(cx).is_empty());
+
+    workspace.update(cx, |workspace, cx| {
+        assert!(workspace.ask_for_design("shop", cx));
+    });
+    cx.run_until_parked();
+    let launches = server.launches();
+    assert_eq!(launches.len(), 1);
+    let asked = text(&launches[0]["initialMessage"], "text");
+    assert!(asked.contains("Members: Mia, Leo."));
 }
