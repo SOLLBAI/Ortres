@@ -213,6 +213,28 @@ impl EnvironmentHttp {
             .await
     }
 
+    /// A POST of raw bytes on an authenticated route, such as a recording to transcribe.
+    pub async fn post_bytes(
+        &self,
+        segments: &[&str],
+        bytes: Vec<u8>,
+        timeout: Duration,
+    ) -> Result<Value, HttpError> {
+        let url = self.endpoint.url(segments);
+        let shown = url.to_string();
+        let request = self
+            .client
+            .post(url)
+            .bearer_auth(self.token.expose())
+            .header(
+                ORCHESTRATION_PROTOCOL_HEADER,
+                ORCHESTRATION_PROTOCOL_VERSION_TEXT,
+            )
+            .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+            .body(bytes);
+        Self::exchange(request, shown, timeout).await
+    }
+
     /// An authenticated request to a route that words its own failures, such as the plugins': the
     /// status with whatever JSON came back.
     pub async fn answered(
