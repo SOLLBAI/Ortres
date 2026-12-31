@@ -91,6 +91,7 @@ impl Shell {
         cx.set_global(OpenShell(this));
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
+        crate::screens::welcome::watch(cx);
         let live = cx.observe_global::<Live>(|shell, cx| {
             let connection = Live::get(cx).and_then(Live::connection);
             if shell.connection != connection {

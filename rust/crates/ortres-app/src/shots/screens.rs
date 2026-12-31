@@ -246,13 +246,23 @@ recorded!(
     Arc::new(|_| screens::usage::ActionOutcome::Success),
     Arc::new(|| {})
 );
-recorded!(
-    welcome,
-    welcome,
-    WelcomeScreen,
-    WelcomeModel,
-    Arc::new(|_| screens::welcome::ActionOutcome::Success)
-);
+fn welcome_picture(
+    picture: screens::welcome::Picture,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    crate::theme::apply_to_gpui_kit(theme, cx);
+    screens::welcome::recorded(picture, window, cx)
+}
+
+pub fn welcome(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    welcome_picture(screens::welcome::Picture::Start, theme, window, cx)
+}
+
+pub fn welcome_review(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    welcome_picture(screens::welcome::Picture::Review, theme, window, cx)
+}
 
 fn add_project_picture(
     picture: screens::add_project::Picture,
