@@ -400,7 +400,7 @@ impl SearchScreen {
             .flex()
             .items_center()
             .rounded(theme.sizes.radius_md)
-            .font_family(theme.typography.mono_stack.clone())
+            .font_family(theme.typography.code_font_family.clone())
             .text_xs()
             .font_weight(FontWeight::MEDIUM)
             .when(active, |it| {
@@ -660,7 +660,7 @@ impl SearchScreen {
                     .items_center()
                     .gap_3()
                     .px_3()
-                    .font_family(theme.typography.mono_stack.clone())
+                    .font_family(theme.typography.code_font_family.clone())
                     .text_xs()
                     .when(selected, |row| {
                         row.bg(colors.accent).text_color(colors.accent_foreground)

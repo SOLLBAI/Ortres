@@ -107,6 +107,7 @@ pub struct Shell {
     /// The capsule of a recording whose box is off screen, by the box it belongs to.
     voice_indicator: Option<(EntityId, AnyView)>,
     _voice: [Subscription; 2],
+    _focus_lost: Subscription,
     /// The settings sidebar, made when Settings first opens.
     settings_nav: Option<Entity<settings_nav::SettingsNav>>,
     /// Holds the keyboard inside the sheet.
@@ -260,6 +261,16 @@ impl Shell {
             }
         });
         let _voice = [voice_owner, activation];
+        // Such as the button that stopped the agent: without a place for the keyboard, no
+        // shortcut works until the next click.
+        let focus_lost = cx.on_focus_lost(window, |shell, window, cx| {
+            let focus = if shell.in_sheet {
+                &shell.sheet_focus
+            } else {
+                &shell.focus_handle
+            };
+            window.focus(focus, cx);
+        });
         // The title bar's layout buttons show what is open.
         cx.observe_global::<Layout>(|_, cx| cx.notify()).detach();
         let own_server = cx.observe_global::<OwnServer>(|_, cx| cx.notify());
@@ -300,6 +311,7 @@ impl Shell {
             settings_nav: None,
             voice_indicator: None,
             _voice,
+            _focus_lost: focus_lost,
             sheet_focus: cx.focus_handle(),
             in_sheet: false,
             under: None,
@@ -1773,7 +1785,7 @@ fn render_off(theme: &Theme) -> AnyElement {
 /// Applies the shell's `Theme` to GPUI Kit so the `crate::ui` controls in the
 /// title bar, rail and sidebar share the same tokens as the screens.
 pub fn open_shell_window(cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<Shell>)>> {
-    let theme = themes::Library::read(cx).theme();
+    let theme = themes::Library::read(cx).theme().with_installed_fonts(cx);
     let options = window::options(cx);
     gpui_kit::open_window(options, cx, move |window, cx| {
         crate::theme::apply_to_gpui_kit(&theme, cx);

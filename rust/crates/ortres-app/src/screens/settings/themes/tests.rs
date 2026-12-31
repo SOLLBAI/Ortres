@@ -5,6 +5,7 @@ use super::definition::{opposite, set_family, vivid};
 use super::draft::Draft;
 use super::vscode::parse_import;
 use super::*;
+use crate::theme::{platform_code_font, platform_interface_font};
 
 fn golden() -> Value {
     serde_json::from_str(include_str!("golden.json")).unwrap()
@@ -158,6 +159,27 @@ fn themes_this_version_cannot_read_stay_stored() {
     let library = after(&library, &[library.install(&[theme])]);
     assert!(library.is_installed("later") && library.is_installed("mine"));
     assert_eq!(library.custom.len(), 1);
+}
+
+#[test]
+fn the_fonts_of_the_platform_stand_in_for_the_users_own() {
+    let fonts = |values| {
+        let typography = Library::new(values, None, Appearance::Light)
+            .theme()
+            .typography;
+        [
+            typography.interface_font_family,
+            typography.code_font_family,
+        ]
+    };
+    let (sans, code) = (platform_interface_font(), platform_code_font());
+    assert_eq!(fonts(json!({})), [sans, code]);
+    let own = json!({ "fontFamilySans": " Avenir ", "fontFamilyCode": "Fira Code" });
+    assert_eq!(
+        fonts(own),
+        [format!("Avenir, {sans}"), format!("Fira Code, {code}")]
+    );
+    assert_eq!(fonts(json!({ "fontMonospace": true })), [code, code]);
 }
 
 #[test]

@@ -100,7 +100,7 @@ impl SidebarView {
                     .rounded(px(4.))
                     .bg(color.opacity(0.14))
                     .text_color(color)
-                    .font_family(self.theme.typography.mono_stack.clone())
+                    .font_family(self.theme.typography.code_font_family.clone())
                     .text_size(self.theme.typography.text_3xs)
                     .line_height(relative(1.))
                     .font_weight(FontWeight::BOLD)
