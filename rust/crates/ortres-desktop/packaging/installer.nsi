@@ -1,6 +1,6 @@
 ; The Windows installer of the native app, compiled by scripts/build-native-installer.ts.
 ; It puts a version in $INSTDIR\versions\<version> and leaves the rest to the launcher
-; (src/update), which decides what starts. The updater runs it with /S /UNPACK, which fills that
+; (rust/crates/ortres-app/src/app/update), which decides what starts. The updater runs it with /S /UNPACK, which fills that
 ; folder and names the version in Windows' list of apps. It closes no program: what is in use stops it instead.
 
 Unicode true
@@ -188,6 +188,8 @@ Section "Uninstall"
   Delete "$INSTDIR\started-*"
   Delete "$SMPROGRAMS\${PRODUCT_NAME}.lnk"
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
+  ; Windows got it from the app, for its notifications.
+  DeleteRegKey HKCU "Software\Classes\AppUserModelId\${APP_ID}"
   Delete "$INSTDIR\${UNINSTALLER}"
   Delete "$INSTDIR\${MARKER}"
   ; Only when nothing else is in it.

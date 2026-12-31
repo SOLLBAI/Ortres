@@ -64,7 +64,7 @@ pub(crate) fn run(
         gpui_kit::init(cx);
         theme::load_fonts(cx);
         // What the system files the app's notifications under.
-        cx.set_app_identity("com.sollbai.ortres", "Ortres");
+        cx.set_app_identity("com.sollbai.ortres.native", "Ortres Native");
         ortres_client::connection::trust_certificates(|| {
             rustls_native_certs::load_native_certs().certs
         });
