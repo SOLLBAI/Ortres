@@ -9,9 +9,8 @@
 //! from `packages/contracts/src/clientRpcPermissions.ts` are checked in one place before the
 //! server (which still authorizes every request) is asked.
 //!
-//! Relay transport is not in `ortres-client` yet. [`Data::add_transport`] takes any
-//! [`EnvironmentTransport`], so a relay transport can be plugged in without changing screens or
-//! this API. Relay is blocked on the user's decision to extend `ortres-client`.
+//! There is no relay transport: signing in to Ortres Connect was removed from the web app of this
+//! fork (`apps/web/src/cloud/managedAuth.tsx`), so no client has an account to ask the relay with.
 //!
 //! Cache and invalidation:
 //! - server config: the session's `subscribeServerConfig` stream replaces the cached `Value`
@@ -45,6 +44,7 @@ use ortres_client::connection::{
     RpcStream, Session,
 };
 use ortres_client::store::{ClientStore, OpenThread, ShellState, ShellStatus};
+use ortres_client::supervisor::reducer::SupervisorConnectionState;
 use ortres_client::thread_commands::ThreadCommands;
 use serde_json::{Value, json};
 
@@ -54,9 +54,13 @@ pub const LOCAL_ENVIRONMENT: &str = "local";
 pub(crate) type RpcFuture<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
 
 /// One environment's transport. [`Data::connect`] uses the direct HTTP/WebSocket transport;
-/// tests and a future relay transport implement this instead.
+/// tests implement this instead.
 pub trait EnvironmentTransport: Send + Sync {
     fn status(&self) -> ConnectionStatus;
+    /// The attempts behind [`Self::status`], for a page that says what failed.
+    fn connection_state(&self) -> Option<SupervisorConnectionState> {
+        None
+    }
     fn server_config(&self) -> Option<Arc<Value>> {
         None
     }
@@ -145,6 +149,10 @@ impl Environment {
         self.transport.status()
     }
 
+    pub fn connection_state(&self) -> Option<SupervisorConnectionState> {
+        self.transport.connection_state()
+    }
+
     /// Sets the scopes this client holds for the environment. `None` means the server's own
     /// authorization is the only check (a local connection), matching `CLIENT_GUARDED_RPC_SCOPES`.
     pub fn set_scopes(&self, scopes: Option<Vec<String>>) {
@@ -226,6 +234,10 @@ impl EnvironmentTransport for ConnectedEnvironment {
 
     fn status(&self) -> ConnectionStatus {
         self.connection.status()
+    }
+
+    fn connection_state(&self) -> Option<SupervisorConnectionState> {
+        Some(self.connection.state())
     }
 
     fn server_config(&self) -> Option<Arc<Value>> {
@@ -377,7 +389,7 @@ impl Data {
         Ok(self.add_transport(environment_id, transport, None))
     }
 
-    /// Adds an environment backed by an explicit transport (tests, relay later).
+    /// Adds an environment backed by an explicit transport (tests).
     pub fn add_transport(
         &self,
         environment_id: &str,

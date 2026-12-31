@@ -105,6 +105,74 @@ fn the_chosen_icon_wins_over_the_detected_one() {
 }
 
 #[test]
+fn a_failure_names_the_part_that_failed_and_what_to_try() {
+    let state = |phase, last_failure| SupervisorConnectionState {
+        desired: true,
+        network: NetworkStatus::Unknown,
+        phase,
+        stage: None,
+        attempt: 2,
+        generation: 0,
+        last_failure,
+        retry_at: None,
+        refused_route_ids: Vec::new(),
+    };
+    let refused = ConnectionAttemptError::Transient {
+        reason: ConnectionTransientReason::Network,
+        detail: "Connection refused".to_owned(),
+    };
+    let waiting = state(SupervisorConnectionPhase::Backoff, Some(refused.clone()));
+    let found = diagnose("Lab", &waiting, Some("1.2.3")).unwrap();
+    assert_eq!(found.headline, "Ortres on Lab did not answer");
+    assert_eq!(
+        found.hops.map(|(_, hop)| hop),
+        [Hop::Unchecked, Hop::Failed]
+    );
+    let text = diagnose("Lab", &waiting, None).unwrap().text("Lab");
+    assert!(text.starts_with("Ortres connection to Lab: Ortres on Lab did not answer\n"));
+    assert!(text.contains("Cause: network\nAttempts: 2\nRoute: Direct\n"));
+    assert!(text.ends_with("Error: Connection refused"));
+
+    let offline = state(SupervisorConnectionPhase::Offline, Some(refused));
+    let found = diagnose("Lab", &offline, None).unwrap();
+    assert_eq!(found.headline, copy::DEVICE_OFFLINE);
+
+    let blocked = |reason| {
+        let detail = "No.".to_owned();
+        let failure = ConnectionAttemptError::Blocked { reason, detail };
+        state(SupervisorConnectionPhase::Blocked, Some(failure))
+    };
+    use ortres_client::supervisor::reducer::ConnectionBlockedReason as Reason;
+    let found = diagnose("Lab", &blocked(Reason::Authentication), None).unwrap();
+    assert_eq!(found.steps, [copy::pair_again("Lab")]);
+    assert!(is_unsupported(&blocked(Reason::Unsupported)));
+    assert!(diagnose("Lab", &blocked(Reason::Unsupported), None).is_none());
+    let first = state(SupervisorConnectionPhase::Connecting, None);
+    assert!(diagnose("Lab", &first, None).is_none());
+}
+
+#[test]
+fn the_row_counts_down_and_says_how_the_route_is_protected() {
+    assert_eq!(retrying(5_001, 0), "retrying in 6s");
+    assert_eq!(retrying(5_000, 5_000), "retrying");
+    let kinds = [
+        "http://127.0.0.1:3773",
+        "http://100.64.0.7:3773",
+        "https://backend.example.com",
+        "http://192.168.1.20:3773",
+    ];
+    assert_eq!(
+        kinds.map(security),
+        [
+            Some("Local"),
+            Some("E2EE (Tailscale / SSH)"),
+            Some("TLS only"),
+            Some("Unencrypted")
+        ]
+    );
+}
+
+#[test]
 fn weights_read_as_the_four_preferences() {
     let weights = json!({ "a": 100, "b": 10, "c": 0, "d": 50 });
     let words = ["a", "b", "c", "d", "e"].map(|id| load_preference(&weights, id));
