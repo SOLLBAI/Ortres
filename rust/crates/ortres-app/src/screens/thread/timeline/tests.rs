@@ -1,8 +1,12 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use core::prelude::v1::test;
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::*;
 use ortres_client::connection::ConnectionStatus;
 use ortres_client::store::{HistoryReach, ThreadState, ThreadStatus};
@@ -192,20 +196,31 @@ fn open_sized(
     room: gpui_kit::Size<gpui_kit::Pixels>,
     cx: &mut TestAppContext,
 ) -> (Entity<TimelineView>, AnyWindowHandle) {
-    let (view, opening) = cx.update(|cx| {
+    let view = cx.update(|cx| {
         gpui_kit::init(cx);
         crate::theme::apply_to_gpui_kit(&Theme::dark(), cx);
+        cx.new(|cx| TimelineView::recorded(state, NOW, cx))
+    });
+    let timeline = view.clone();
+    let window = open_window(room, move |_, _| timeline.into(), cx);
+    (view, window)
+}
+
+fn open_window(
+    room: gpui_kit::Size<gpui_kit::Pixels>,
+    content: impl FnOnce(&mut Window, &mut App) -> AnyView + 'static,
+    cx: &mut TestAppContext,
+) -> AnyWindowHandle {
+    let opening = cx.update(|cx| {
         let bounds = Bounds::new(point(px(0.), px(0.)), room);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             ..WindowOptions::default()
         };
-        let view = cx.new(|cx| TimelineView::recorded(state, NOW, cx));
-        let timeline = view.clone();
-        let opening = cx.open_window(options, |window, cx| {
-            cx.new(|cx| component::Root::new(timeline, window, cx))
-        });
-        (view, opening)
+        cx.open_window(options, |window, cx| {
+            let content = content(window, cx);
+            cx.new(|cx| component::Root::new(content, window, cx))
+        })
     });
     cx.run_until_parked();
     let mut opening = std::pin::pin!(opening);
@@ -213,7 +228,7 @@ fn open_sized(
     let std::task::Poll::Ready(window) = opening.as_mut().poll(&mut waker) else {
         panic!("the window has not opened");
     };
-    (view, window.expect("window opens").into())
+    window.expect("window opens").into()
 }
 
 fn draw(window: AnyWindowHandle, cx: &mut TestAppContext) {
@@ -499,4 +514,135 @@ fn the_keys_work_after_the_focused_row_left_the_screen(cx: &mut TestAppContext) 
     cx.simulate_keystrokes(window, "end");
     draw(window, cx);
     view.read_with(cx, |view, _| assert!(view.list.is_following_tail()));
+}
+
+/// A plain click into the last row's text, which focuses it and selects nothing.
+fn click_last_row(view: &Entity<TimelineView>, window: AnyWindowHandle, cx: &mut TestAppContext) {
+    let bounds = view.update(cx, |view, cx| {
+        let row = view.rows.items.last().unwrap().clone();
+        view.texts.state(&row.key, row.text(), cx).read(cx).bounds()
+    });
+    let at = bounds.origin + point(px(5.), px(8.));
+    VisualTestContext::from_window(window, cx).simulate_click(at, Modifiers::default());
+    draw(window, cx);
+}
+
+/// Lets go of the text that a click focused, so that nothing owns its focus handle.
+fn drop_the_row_texts(
+    view: &Entity<TimelineView>,
+    window: AnyWindowHandle,
+    cx: &mut TestAppContext,
+) {
+    view.update(cx, |view, cx| {
+        view.list.scroll_to(ListOffset {
+            item_ix: view.rows.items.len() / 2,
+            offset_in_item: px(0.),
+        });
+        view.texts.retain(&HashSet::new());
+        cx.notify();
+    });
+    cx.run_until_parked();
+    draw(window, cx);
+}
+
+fn press(window: AnyWindowHandle, key: &str, cx: &mut TestAppContext) {
+    cx.simulate_keystrokes(window, key);
+    for _ in 0..3 {
+        draw(window, cx);
+    }
+}
+
+fn top(view: &Entity<TimelineView>, cx: &mut TestAppContext) -> (usize, gpui_kit::Pixels) {
+    view.read_with(cx, |view, _| {
+        let at = view.list.logical_scroll_top();
+        (at.item_ix, at.offset_in_item)
+    })
+}
+
+#[gpui_kit::test]
+fn the_keys_load_page_after_page_after_a_click(cx: &mut TestAppContext) {
+    let paged = |from: usize| {
+        let mut state = messages(from..600);
+        state.history.has_more = from > 0;
+        state
+    };
+    let (view, window) = open(paged(300), cx);
+    draw(window, cx);
+    click_last_row(&view, window, cx);
+    drop_the_row_texts(&view, window, cx);
+
+    for (older, oldest) in [(150, "i300"), (0, "i150")] {
+        press(window, "home", cx);
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.list.logical_scroll_top().item_ix, 0);
+            assert!(view.rows.items[0].is_entry(oldest));
+        });
+        // The page that this asked for arrives.
+        show(&view, paged(older), cx);
+        draw(window, cx);
+    }
+    press(window, "home", cx);
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.list.logical_scroll_top().item_ix, 0);
+        assert!(view.rows.items[0].is_entry("i0"));
+    });
+
+    press(window, "end", cx);
+    for _ in 0..4 {
+        let before = top(&view, cx);
+        press(window, "pageup", cx);
+        assert!(top(&view, cx) < before);
+    }
+    press(window, "end", cx);
+    view.read_with(cx, |view, _| assert!(view.list.is_following_tail()));
+}
+
+/// The timeline with a message box below it.
+struct Beside {
+    timeline: Entity<TimelineView>,
+    message: Entity<InputState>,
+}
+
+impl Render for Beside {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(div().h(px(600.)).child(self.timeline.clone()))
+            .child(Input::new(&self.message))
+    }
+}
+
+#[gpui_kit::test]
+fn the_message_box_keeps_the_keyboard_when_rows_leave(cx: &mut TestAppContext) {
+    let (view, _) = open(messages(0..300), cx);
+    let message = Rc::new(RefCell::new(None));
+    let window = open_window(
+        size(px(900.), px(700.)),
+        {
+            let (timeline, message) = (view.clone(), message.clone());
+            move |window, cx| {
+                let input = cx.new(|cx| InputState::new(window, cx));
+                *message.borrow_mut() = Some(input.clone());
+                cx.new(|_| Beside {
+                    timeline,
+                    message: input,
+                })
+                .into()
+            }
+        },
+        cx,
+    );
+    let message = message.borrow_mut().take().unwrap();
+    draw(window, cx);
+    click_last_row(&view, window, cx);
+    cx.update_window(window, |_, window, cx| {
+        message.update(cx, |message, cx| message.focus(window, cx));
+    })
+    .unwrap();
+    draw(window, cx);
+    drop_the_row_texts(&view, window, cx);
+    cx.simulate_input(window, "hello");
+    message.read_with(cx, |message, _| assert_eq!(message.value(), "hello"));
 }

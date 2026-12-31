@@ -516,7 +516,8 @@ impl TimelineView {
     pub(super) fn keep_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focused = window.focused(cx);
         let is_drawn = focused.is_some_and(|focused| focused.is_rendered(window));
-        if self.had_focus && !is_drawn && window.focused(cx).is_some() {
+        // No focused handle counts too: a row that was dropped took its handle with it.
+        if self.had_focus && !is_drawn {
             self.focus.focus(window, cx);
         }
         self.had_focus = self.focus.contains_focused(window, cx);
