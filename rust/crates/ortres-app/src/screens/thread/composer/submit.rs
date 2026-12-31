@@ -238,6 +238,7 @@ impl Composer {
         cx.notify();
     }
 
+    #[expect(clippy::too_many_arguments, reason = "all of it is one message")]
     fn launch(
         &mut self,
         text: String,
