@@ -180,7 +180,8 @@ impl Composer {
     /// Subagents and side chats that wait on the user, unless this thread itself does
     /// (`childInputNowItem`).
     pub(super) fn child_row(&self, cx: &mut Context<Self>) -> Option<NoticeCard> {
-        let own = self.thread_shell()?.get("pendingRuntimeRequest");
+        let shell = self.thread_shell()?;
+        let own = shell.get("pendingRuntimeRequest");
         if own.is_some_and(|request| !request.is_null()) {
             return None;
         }
