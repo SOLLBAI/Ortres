@@ -226,6 +226,12 @@ impl Shell {
     }
 
     pub fn navigate_to_screen(&mut self, screen_id: &str, cx: &mut Context<Self>) {
+        // Adding a project is a dialog over the page, as the web app's "New project".
+        if screen_id == "U7" {
+            self.close_menu(cx);
+            let start = crate::screens::add_project::Start::Folder;
+            return crate::screens::add_project::request(start, cx);
+        }
         let Some(spec) = registry::screen_by_id(screen_id) else {
             return;
         };

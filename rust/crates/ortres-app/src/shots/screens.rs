@@ -247,19 +247,43 @@ recorded!(
     Arc::new(|| {})
 );
 recorded!(
-    add_project,
-    add_project,
-    AddProjectScreen,
-    AddProjectModel,
-    Arc::new(|_| screens::add_project::ActionOutcome::Success)
-);
-recorded!(
     welcome,
     welcome,
     WelcomeScreen,
     WelcomeModel,
     Arc::new(|_| screens::welcome::ActionOutcome::Success)
 );
+
+fn add_project_picture(
+    picture: screens::add_project::Picture,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let view = screens::add_project::recorded(picture, window, cx);
+    on_background(theme, theme.colors.background, Some(576.), view, cx)
+}
+
+pub fn add_project(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    add_project_picture(screens::add_project::Picture::Folder, theme, window, cx)
+}
+
+pub fn add_project_sources(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    add_project_picture(screens::add_project::Picture::Sources, theme, window, cx)
+}
+
+pub fn add_project_clone(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    add_project_picture(
+        screens::add_project::Picture::Destination,
+        theme,
+        window,
+        cx,
+    )
+}
+
+pub fn add_project_new(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    add_project_picture(screens::add_project::Picture::New, theme, window, cx)
+}
 
 pub fn settings_labs(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
     use screens::settings::labs::{LabsModel, LabsScreen, Page};

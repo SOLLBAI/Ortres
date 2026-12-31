@@ -36,6 +36,7 @@ use serde_json::Value;
 use crate::data::{LOCAL_ENVIRONMENT, ORCHESTRATION_READ};
 use crate::live::commands::{holds, now_ms};
 use crate::live::{Live, save_preferences};
+use crate::screens::add_project;
 use crate::shell::navigate;
 use crate::theme::Theme;
 use crate::ui::input::input_state;
@@ -455,7 +456,7 @@ impl SidebarView {
             let key = value.to_string();
             match (key.as_str(), *shift) {
                 (ALL, _) => this.set_scope(Vec::new(), cx),
-                (ADD, _) => navigate("/settings/projects", cx),
+                (ADD, _) => add_project::request(add_project::Start::Sources, cx),
                 (_, false) => this.set_scope(vec![key], cx),
                 (_, true) => {
                     let mut scope = this.scope.clone();
@@ -612,7 +613,7 @@ impl SidebarView {
                 .label(strings::ADD_PROJECT)
                 .variant(ButtonVariant::Outline)
                 .size(ButtonSize::Sm)
-                .on_click(|_, _, cx| navigate("/settings/projects", cx));
+                .on_click(|_, _, cx| add_project::request(add_project::Start::Sources, cx));
             let empty = note(strings::NO_PROJECTS_YET.to_owned()).child(add);
             return Some(empty.into_any_element());
         }
