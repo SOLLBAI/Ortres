@@ -3,6 +3,7 @@
 
 mod add;
 mod auth;
+mod detected;
 mod drivers;
 mod editor;
 mod models;
@@ -67,6 +68,7 @@ pub struct ProvidersScreen {
     auth: Option<AuthPanel>,
     add: Option<AddProvider>,
     add_source: Option<AddSource>,
+    detected: detected::Detected,
     live: Option<Subscription>,
 }
 
@@ -92,6 +94,7 @@ impl ProvidersScreen {
             auth: None,
             add: None,
             add_source: None,
+            detected: detected::Detected::default(),
             live: None,
         }
     }
@@ -117,6 +120,16 @@ impl ProvidersScreen {
             let auth_changed = this.auth.as_mut().is_some_and(AuthPanel::changed);
             if state == this.state && same && !auth_changed {
                 return;
+            }
+            // A scan belongs to the machine it ran on.
+            let machine = |it: &Option<Arc<Value>>| {
+                let id = it
+                    .as_deref()
+                    .map(|it| it["environment"]["environmentId"].clone());
+                id.unwrap_or(Value::Null)
+            };
+            if machine(&this.config) != machine(&config) {
+                this.detected = detected::Detected::default();
             }
             this.state = state;
             if !same {
@@ -190,6 +203,16 @@ impl ProvidersScreen {
     /// Stores `next` and shows it at once, so that a second change before the server has answered
     /// builds on the first one.
     fn save_instance(&mut self, row: &Row, next: Value, cx: &mut Context<Self>) {
+        self.save_titled(row, next, copy::UPDATE_FAILED.into(), cx);
+    }
+
+    fn save_titled(
+        &mut self,
+        row: &Row,
+        next: Value,
+        failure: SharedString,
+        cx: &mut Context<Self>,
+    ) {
         if !self.can_manage || next == row.instance {
             return;
         }
@@ -215,7 +238,8 @@ impl ProvidersScreen {
                 if let Err(error) = result {
                     this.config = ready_config(cx);
                     this.form.forget(&format!("instance-{id}-"));
-                    this.report(copy::UPDATE_FAILED, Some(error), cx);
+                    this.notice = Some(Notice::error(failure, error));
+                    cx.notify();
                 }
             },
         );
@@ -771,6 +795,11 @@ impl ProvidersScreen {
                 cx.notify();
             }))
         });
+        // A scan asks the server, so it waits until the page is looked at.
+        if self.live.is_some() && self.can_manage && self.detected.scan.is_none() {
+            self.scan(false, cx);
+        }
+        let detected = self.can_manage.then(|| self.detected_section(window, cx));
         div()
             .flex()
             .flex_col()
@@ -780,6 +809,7 @@ impl ProvidersScreen {
             .mx_auto()
             .p_6()
             .children(notice)
+            .children(detected)
             .child(
                 div()
                     .flex()

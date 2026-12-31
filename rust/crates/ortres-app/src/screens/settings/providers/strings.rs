@@ -220,3 +220,27 @@ pub const HEX_COLOR: &str = "Custom hex accent color";
 pub const USE_A_HEX_COLOR: &str = "Use a color of six hex digits.";
 pub const VARIABLE_NAME_ERROR: &str = "Use letters, digits and '_', and do not start with a digit.";
 pub const VARIABLE_TAKEN: &str = "This instance already has a variable of this name.";
+
+pub const NOT_SAVED: &str = "Could not save the settings";
+pub const DETECTED: &str = "Detected on this machine";
+pub const RESCAN: &str = "Rescan";
+pub const LOOKING: &str = "Looking for agent harnesses…";
+pub const NOTHING_DETECTED: &str =
+    "No agent CLIs or VS Code extensions were found on this machine. Install one, then rescan.";
+pub const SCANNED: &str = "Scanned PATH, npm, bun and scoop folders, VS Code-family extension folders, desktop apps, and config folders.";
+pub const ENABLE: &str = "Enable";
+pub const ENABLED: &str = "Enabled";
+pub const CONNECT_ACP: &str = "Connect ACP";
+pub const CONNECTED: &str = "Connected";
+pub const NO_ADAPTER: &str = "No adapter yet";
+pub const CHOOSE_EXECUTABLE: &str = "Choose executable…";
+pub const HIDE: &str = "Hide";
+pub const HIDE_HIDDEN: &str = "Hide hidden harnesses";
+pub const UPDATE_PATH: &str = "Update path";
+pub const DISABLE: &str = "Disable";
+pub const SAVE: &str = "Save";
+pub const SAVED_PROGRAM_MOVED: &str = "Saved program not found here";
+pub const NOT_FOUND_HERE: &str = "Not found on this machine";
+pub const ONLY_SETTINGS_FOUND: &str = "Only its settings folder was found; the program itself was not. Install it, or choose its executable.";
+pub const EXECUTABLE_PLACEHOLDER: &str =
+    "Full path, e.g. C:\\Users\\you\\AppData\\Roaming\\npm\\opencode.cmd";
