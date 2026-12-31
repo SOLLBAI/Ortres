@@ -100,6 +100,8 @@ pub struct PanelView {
     focus: FocusHandle,
     /// The row the arrow keys are on while no tab is open.
     chosen: usize,
+    /// The tabs closed in this thread, the latest last, so a shortcut can bring one back.
+    closed: Vec<PanelTab>,
     save: Option<Task<()>>,
     _events: Subscription,
     _keys: Subscription,
@@ -149,6 +151,7 @@ impl PanelView {
             open_files: Vec::new(),
             focus: cx.focus_handle(),
             chosen: 0,
+            closed: Vec::new(),
             save: None,
             _events: events,
             _keys: keys,
@@ -231,7 +234,13 @@ impl PanelView {
     }
 
     fn edit(&mut self, change: impl FnOnce(&mut Tabs), cx: &mut Context<Self>) {
+        let before = self.tabs.tabs.clone();
         change(&mut self.tabs);
+        let held = &self.tabs.tabs;
+        let gone = before
+            .into_iter()
+            .filter(|tab| !held.iter().any(|it| same_tab(it, tab)));
+        self.closed.extend(gone);
         self.changed(cx);
     }
 
@@ -288,6 +297,15 @@ impl PanelView {
                     self.show(tab, window, cx);
                 }
             }
+            Some("rightPanel.toggleMaximized") if self.tabs.open => {
+                self.edit(|tabs| tabs.maximized = !tabs.maximized, cx);
+            }
+            Some("view.reopenClosed") => self.reopen(window, cx),
+            Some("editor.openFavorite") => {
+                if let Some(folder) = shared::folder(self.context.read(cx), cx) {
+                    details::open_favorite(&folder.cwd, window, cx);
+                }
+            }
             Some("diff.toggle") => {
                 if self.tabs.open && self.tabs.current() == Some(&PanelTab::Changes) {
                     self.edit(|tabs| tabs.open = false, cx);
@@ -296,6 +314,15 @@ impl PanelView {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn reopen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        while let Some(tab) = self.closed.pop() {
+            if !self.tabs.tabs.iter().any(|held| same_tab(held, &tab)) {
+                self.show(tab, window, cx);
+                return;
+            }
         }
     }
 

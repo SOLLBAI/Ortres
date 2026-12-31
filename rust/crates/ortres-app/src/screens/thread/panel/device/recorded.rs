@@ -89,6 +89,7 @@ impl DeviceView {
             of: ("local".to_owned(), "phone".to_owned()),
             appearance: Some("light".to_owned()),
             text_size: Some("default".to_owned()),
+            ..Settings::default()
         };
         let connected = vec![
             DeviceEvent::Screen(ScreenConfig {

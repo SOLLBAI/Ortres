@@ -28,6 +28,7 @@ use super::{strings, wire};
 use crate::data::{DataError, PREVIEW_OPERATE};
 use crate::live::{self, Live};
 use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent};
+use crate::shell::shortcuts::{self, ModifierState, ShortcutContext};
 use crate::theme::Theme;
 use crate::ui::input::input_state;
 use crate::ui::{
@@ -980,6 +981,47 @@ impl BrowserView {
         self.send(input);
     }
 
+    /// The keys that are about the browser itself and so do not reach the page.
+    fn shortcut(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let held = &keystroke.modifiers;
+        let pressed = ModifierState {
+            control: held.control,
+            alt: held.alt,
+            shift: held.shift,
+            platform: held.platform,
+        };
+        let context = ShortcutContext {
+            preview_focus: true,
+            right_panel_open: true,
+            ..ShortcutContext::default()
+        };
+        let keymap = shortcuts::keymap(cx);
+        let command =
+            keymap.command_for(&keystroke.key, pressed, context, cfg!(target_os = "macos"));
+        let zoom = self.sessions.active().map_or(1., |session| session.zoom);
+        let zoom = match command {
+            Some("preview.refresh") => {
+                self.send(json!({ "type": "reload" }));
+                return true;
+            }
+            Some("preview.focusUrl") => {
+                self.address.update(cx, |input, cx| input.focus(window, cx));
+                return true;
+            }
+            Some("preview.zoomIn") => model::step_zoom(zoom, true),
+            Some("preview.zoomOut") => model::step_zoom(zoom, false),
+            Some("preview.resetZoom") => 1.,
+            _ => return false,
+        };
+        self.adjust("zoomFactor", zoom.into(), cx);
+        true
+    }
+
     fn choose_files(&mut self, id: String, multiple: bool, cx: &mut Context<Self>) {
         let chosen = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -1448,6 +1490,10 @@ impl BrowserView {
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_scroll(cx.listener(Self::wheel))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.shortcut(&event.keystroke, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 this.key("down", &event.keystroke, window, cx);
             }))
             .on_key_up(cx.listener(|this, event: &KeyUpEvent, window, cx| {
