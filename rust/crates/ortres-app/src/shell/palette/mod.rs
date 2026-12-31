@@ -5,10 +5,12 @@ pub mod items;
 pub mod strings;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::input::{Backspace, Enter, InputEvent, InputState, MoveDown, MoveUp};
+use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Icon, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -17,9 +19,11 @@ use serde_json::{Value, json};
 
 use self::items::{Group, Item, Page, Run, Source};
 use crate::data::ORCHESTRATION_OPERATE;
-use crate::live::Live;
 use crate::live::commands::{holds, new_id, notify_failure, now_ms};
-use crate::screens::thread::page::ThreadContext;
+use crate::live::{self, Live};
+use crate::screens::add_project;
+use crate::screens::thread::find;
+use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent};
 use crate::screens::worktrees::parallel::ParallelWorktrees;
 use crate::shell::route::Route;
 use crate::shell::shortcuts::{self, ModifierState, ShortcutContext};
@@ -46,6 +50,11 @@ const LIST_PADDING: f32 = 8.0;
 const LABEL_HEIGHT: f32 = 28.0;
 const ROW_HEIGHT: f32 = 32.0;
 const TALL_ROW_HEIGHT: f32 = 48.0;
+
+const SEARCH_THREADS: &str = "orchestration.searchThreads";
+const MAX_QUERY: usize = 200;
+/// How long typing rests before the server searches the messages.
+const TYPING_REST: Duration = Duration::from_millis(200);
 
 /// Opens the palette over the page at `route`.
 pub fn open(theme: &Theme, route: &Route, window: &mut Window, cx: &mut App) {
@@ -96,6 +105,9 @@ pub struct Palette {
     /// The chosen item, counted over all groups.
     highlighted: usize,
     list: ListState,
+    /// The last query the server searched the messages for, with what it found.
+    messages: Option<(String, Vec<Value>)>,
+    search: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -111,6 +123,12 @@ fn thread_of(route: &Route) -> Option<&str> {
     }
 }
 
+/// The part of the typed text that messages are searched for.
+fn message_query(typed: &str) -> String {
+    let cut: String = typed.trim().chars().take(MAX_QUERY).collect();
+    cut.trim().to_owned()
+}
+
 impl Palette {
     fn empty(theme: Theme, route: Route, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = input_state(window, cx, strings::PLACEHOLDER);
@@ -118,6 +136,7 @@ impl Palette {
             if matches!(event, InputEvent::Change) {
                 this.highlighted = 0;
                 this.rebuild(cx);
+                this.search_messages(cx);
             }
         });
         Self {
@@ -132,6 +151,8 @@ impl Palette {
             lines: Vec::new(),
             highlighted: 0,
             list: ListState::new(0, ListAlignment::Top, px(200.)),
+            messages: None,
+            search: None,
             _subscriptions: vec![typed],
         }
     }
@@ -243,22 +264,53 @@ impl Palette {
                 thread_of(&self.route),
             ),
         };
-        items::groups(
-            Source {
-                projects: snapshot.map_or(&[], |snapshot| snapshot.projects.as_slice()),
-                threads: snapshot.map_or(&[], |snapshot| snapshot.threads.as_slice()),
-                environment_id,
-                open_thread,
-                scratch_root: held("/scratchWorkspaceRoot").and_then(Value::as_str),
-                issues: capable("issues"),
-                workflows: held("/settings/workflowsEnabled") == Some(&Value::Bool(true)),
-                can_pin: capable("projectOrganization") && self.data.can_operate,
-                now_ms,
-            },
-            self.page,
-            typed,
-            self.expanded,
-        )
+        let source = Source {
+            projects: snapshot.map_or(&[], |snapshot| snapshot.projects.as_slice()),
+            threads: snapshot.map_or(&[], |snapshot| snapshot.threads.as_slice()),
+            environment_id,
+            open_thread,
+            scratch_root: held("/scratchWorkspaceRoot").and_then(Value::as_str),
+            issues: capable("issues"),
+            workflows: held("/settings/workflowsEnabled") == Some(&Value::Bool(true)),
+            thread_find: held("/threadFind") == Some(&Value::Bool(true)),
+            can_pin: capable("projectOrganization") && self.data.can_operate,
+            now_ms,
+        };
+        let mut groups = items::groups(source, self.page, typed, self.expanded);
+        if let Some((query, matches)) = &self.messages
+            && self.page == Page::Root
+            && *query == message_query(typed)
+        {
+            let found = items::message_group(source, query, matches, &groups);
+            groups.extend(found);
+        }
+        groups
+    }
+
+    /// Asks the server for matches in messages, once typing rests.
+    fn search_messages(&mut self, cx: &mut Context<Self>) {
+        let query = message_query(&self.input.read(cx).value());
+        let is_word = query
+            .split_whitespace()
+            .any(|word| word.chars().count() >= 3);
+        self.search = None;
+        if self.fixed.is_some() || self.page != Page::Root || !is_word {
+            return;
+        }
+        self.search = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TYPING_REST).await;
+            let _ = this.update(cx, |_, cx| {
+                let payload = json!({ "query": query, "limit": 50 });
+                live::call(cx, SEARCH_THREADS, payload, move |this, reply, cx| {
+                    let matches = reply.ok().and_then(|mut reply| {
+                        let matches = reply.get_mut("matches")?.take();
+                        serde_json::from_value::<Vec<Value>>(matches).ok()
+                    });
+                    this.messages = matches.map(|matches| (query, matches));
+                    this.rebuild(cx);
+                });
+            });
+        }));
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
@@ -360,6 +412,43 @@ impl Palette {
                     context.update(cx, |context, cx| {
                         ParallelWorktrees::open(context, window, cx)
                     });
+                });
+            }
+            Run::Copy { text, done } => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                window.close_dialog(cx);
+                window.push_notification(Notification::success(done), cx);
+            }
+            Run::FindInThread => {
+                window.close_dialog(cx);
+                crate::shell::tell_thread(ThreadEvent::Find, window, cx);
+            }
+            Run::FindMessage {
+                path,
+                thread,
+                query,
+                entry,
+            } => {
+                window.close_dialog(cx);
+                // After the palette has given the focus back, or it would take it again.
+                window.defer(cx, move |_, cx| {
+                    find::ask(thread, query, entry, cx);
+                    crate::shell::navigate(path, cx);
+                });
+            }
+            Run::OpenChanges => {
+                window.close_dialog(cx);
+                let event = ThreadEvent::OpenPanel(PanelTab::Changes);
+                crate::shell::tell_thread(event, window, cx);
+            }
+            Run::Search(mode) => {
+                window.close_dialog(cx);
+                crate::shell::open_search(mode, window, cx);
+            }
+            Run::NewProject => {
+                window.close_dialog(cx);
+                window.defer(cx, |window, cx| {
+                    add_project::open(add_project::Start::Folder, window, cx);
                 });
             }
             Run::Pin { project_id, pinned } => {
@@ -701,7 +790,8 @@ impl Render for Palette {
                     .child(
                         list(self.list.clone(), cx.processor(Self::draw_line))
                             .w_full()
-                            .h(height),
+                            .h(height)
+                            .min_h(crate::ui::LEAST_LIST_HEIGHT),
                     )
                     .into_any_element()
             })

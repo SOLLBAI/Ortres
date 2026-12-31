@@ -27,6 +27,16 @@ const TYPING_REST: Duration = Duration::from_millis(100);
 /// How long the thread rests before the count is brought up to date.
 const REFRESH_REST: Duration = Duration::from_millis(300);
 
+/// A search to open with the thread, asked for before its page may exist.
+struct Asked(Option<(String, String, Option<String>)>);
+
+impl Global for Asked {}
+
+/// Opens the search of `thread` on `query`, at the message `entry` when the server named one.
+pub fn ask(thread: String, query: String, entry: Option<String>, cx: &mut App) {
+    cx.set_global(Asked(Some((thread, query, entry))));
+}
+
 pub fn render(
     shell: &mut crate::shell::Shell,
     window: &mut Window,
@@ -178,6 +188,8 @@ impl FindBar {
                 }),
             );
             subscriptions.push(cx.observe(context, |this, _, cx| this.refresh(cx)));
+            subscriptions.push(cx.observe_global_in::<Asked>(window, Self::take_asked));
+            cx.defer_in(window, Self::take_asked);
         }
         Self {
             context,
@@ -190,6 +202,35 @@ impl FindBar {
             searched: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Runs the search asked for with [`ask`], if it is for this thread.
+    fn take_asked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let thread = self
+            .context
+            .as_ref()
+            .and_then(|context| context.read(cx).thread_id().map(str::to_owned));
+        let is_ours = cx
+            .try_global::<Asked>()
+            .and_then(|asked| asked.0.as_ref())
+            .is_some_and(|(asked, ..)| Some(asked) == thread.as_ref());
+        if !is_ours {
+            return;
+        }
+        let Some((_, query, entry)) = cx.global_mut::<Asked>().0.take() else {
+            return;
+        };
+        self.open(window, cx);
+        self.input
+            .update(cx, |input, cx| input.set_value(query, window, cx));
+        // After the input has reported the change, which would drop the place to start at.
+        cx.defer_in(window, move |this, _, cx| {
+            this.wait = None;
+            this.at = entry.map(|entry| (entry, 0));
+            this.status = Status::Searching;
+            this.search(0, true, cx);
+            cx.notify();
+        });
     }
 
     /// The open bar with a count, for pictures.

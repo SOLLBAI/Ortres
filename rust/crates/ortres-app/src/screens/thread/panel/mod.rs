@@ -153,6 +153,21 @@ impl PanelView {
             _events: events,
             _keys: keys,
         };
+        for (_, view) in &panel.others {
+            if let Ok(device) = view.clone().downcast::<device::DeviceView>() {
+                cx.subscribe(&device, |this: &mut Self, _, _: &device::CloseTab, cx| {
+                    let held = this
+                        .tabs
+                        .tabs
+                        .iter()
+                        .position(|tab| *tab == PanelTab::Device);
+                    if let Some(index) = held {
+                        this.edit(|tabs| tabs.close(index), cx);
+                    }
+                })
+                .detach();
+            }
+        }
         panel.sync_streams(cx);
         panel
     }

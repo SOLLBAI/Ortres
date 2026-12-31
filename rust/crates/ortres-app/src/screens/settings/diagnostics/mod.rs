@@ -1,10 +1,9 @@
 //! Settings → Diagnostics (S12, #4176), following the web panels
 //! `DiagnosticsSettings.tsx`, `ResourceMonitorDiagnostics.tsx`, `WarmDataDiagnostics.tsx` and
-//! `BackgroundActivitySettings.tsx`. State is recorded in `fixture.json` in this folder; every
-//! interaction goes through one `DiagnosticsAction` callback (the F4 server calls); colours,
-//! text sizes and radii come from `crate::theme::Theme` (F2). Controls follow the F3 `crate::ui`
-//! contract; until F3 lands they are private here so the screen stays testable, like F8.
+//! `BackgroundActivitySettings.tsx`. The running app reads the server; `fixture.json` is for
+//! tests and pictures. Every interaction is one `DiagnosticsAction`.
 
+mod server;
 pub mod strings;
 mod view;
 
@@ -241,6 +240,7 @@ pub const DEFAULT_BACKGROUND_ACTIVITY: BackgroundActivity = BackgroundActivity {
 pub struct DiagnosticsModel {
     pub access: AccessState,
     pub can_maintain: bool,
+    pub can_write_settings: bool,
     pub monitor_loading: bool,
     pub monitor: Option<MonitorSnapshot>,
     pub monitor_error: Option<String>,
@@ -297,10 +297,8 @@ impl DiagnosticsModel {
         };
         Self {
             access,
-            can_maintain: value
-                .get("canMaintain")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
+            can_maintain: value["canMaintain"] == true,
+            can_write_settings: value["canMaintain"] == true,
             monitor_loading: monitor_value
                 .get("loading")
                 .and_then(Value::as_bool)
@@ -433,7 +431,7 @@ impl DiagnosticsModel {
     }
 
     pub fn set_background(&mut self, changes: &[(&str, Value)], on_action: &OnAction) {
-        if !self.can_maintain {
+        if !self.can_write_settings {
             return;
         }
         let mut pairs = Vec::new();
@@ -475,7 +473,7 @@ impl DiagnosticsModel {
     }
 
     pub fn reset_background(&mut self, on_action: &OnAction) {
-        if !self.can_maintain {
+        if !self.can_write_settings {
             return;
         }
         self.background = DEFAULT_BACKGROUND_ACTIVITY;
@@ -1009,16 +1007,18 @@ pub fn open_screen(
     })
 }
 
-/// The screen is written against recorded data. It opens the web app until it reads the server.
 pub const SCREEN_ID: &str = "S12";
-pub const IMPLEMENTED: bool = false;
+pub const IMPLEMENTED: bool = true;
 
 pub fn render(
     shell: &mut crate::shell::Shell,
     window: &mut gpui_kit::Window,
     cx: &mut gpui_kit::Context<crate::shell::Shell>,
 ) -> gpui_kit::AnyElement {
-    crate::shell::render_placeholder(shell, window, cx)
+    let theme = shell.theme().clone();
+    shell.view("main", SCREEN_ID, window, cx, |_, cx| {
+        DiagnosticsScreen::live(theme, cx)
+    })
 }
 
 #[cfg(test)]

@@ -176,3 +176,13 @@ pub const PAUSE_CLIENT_LOW_POWER: &str = "Pause on client low power";
 pub const PAUSE_ON_BATTERY: &str = "Pause on battery";
 pub const EXPAND: &str = "Expand {name}";
 pub const COLLAPSE: &str = "Collapse {name}";
+pub const CANCEL: &str = "Cancel";
+pub const CONFIRM: &str = "Confirm";
+pub const CONFIRM_KILL: &str =
+    "Send SIGKILL to process {pid}? This cannot be handled by the process.";
+pub const COULD_NOT_SEND: &str = "Could not send {signal}";
+pub const FAILED_TO_SEND: &str = "Failed to send {signal}.";
+pub const ALREADY_EXITED: &str = "Process already exited";
+pub const NOT_A_CHILD: &str =
+    "The process is not a child of the T3 Server. It might already have exited.";
+pub const NOT_SAVED: &str = "Could not save the settings";

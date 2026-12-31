@@ -8,6 +8,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
+use super::super::connected::Notice;
 use super::{
     DEFAULT_MICROPHONE, LoadState, OnMutation, SpeechModel, VoiceModel, Word, copy, language_label,
 };
@@ -24,8 +25,11 @@ const INSTRUCTIONS: &str = "voice-instructions";
 
 pub struct VoiceScreen {
     theme: Theme,
-    model: VoiceModel,
-    on_mutation: OnMutation,
+    pub(super) model: VoiceModel,
+    pub(super) on_mutation: OnMutation,
+    pub(super) live: Option<Subscription>,
+    pub(super) server_ready: bool,
+    pub(super) alert: Option<Notice>,
     inputs: HashMap<&'static str, (Entity<InputState>, Subscription)>,
 }
 
@@ -35,6 +39,9 @@ impl VoiceScreen {
             theme,
             model,
             on_mutation,
+            live: None,
+            server_ready: true,
+            alert: None,
             inputs: HashMap::new(),
         }
     }
@@ -44,8 +51,7 @@ impl VoiceScreen {
     }
 
     fn dispatch(&mut self, action: Value, cx: &mut Context<Self>) {
-        self.model.mutate(action, &self.on_mutation);
-        cx.notify();
+        self.change(cx, |model, on_mutation| model.mutate(action, on_mutation));
     }
 
     fn input(
@@ -253,7 +259,7 @@ impl VoiceScreen {
                             .child((index + 1).to_string()),
                     )
                     .child(div().flex_1().min_w_0().text_sm().child(name.clone()))
-                    .when(in_use == Some(id.as_str()), |row| {
+                    .when(self.live.is_none() && in_use == Some(id.as_str()), |row| {
                         row.child(
                             Badge::new(format!("voice-mic-use-{index}"), copy::IN_USE)
                                 .variant(BadgeVariant::Success),
@@ -560,9 +566,12 @@ impl VoiceScreen {
         let model = &self.model;
         let device = model.destination == "device";
         let openai = model.cloud_provider.as_deref() == Some("openai");
-        let mut section = SettingsSection::new("voice-transcription", copy::TRANSCRIPTION)
-            .child(self.destination_row())
-            .child(self.language_row(cx));
+        let mut section = SettingsSection::new("voice-transcription", copy::TRANSCRIPTION);
+        // Where speech is transcribed is a choice of the apps that can record.
+        if self.live.is_none() {
+            section = section.child(self.destination_row());
+        }
+        section = section.child(self.language_row(cx));
         if model
             .selected_model()
             .is_some_and(|model| model.translation)
@@ -709,12 +718,16 @@ impl VoiceScreen {
             .on_change(cx.listener(|this, next: &bool, _: &mut Window, cx| {
                 this.dispatch(json!({ "type": "chooseCleanup", "value": next }), cx);
             }));
-        let mut section = SettingsSection::new("voice-cleanup-section", copy::CLEANUP).child(
-            SettingsRow::new("voice-cleanup-row", copy::CLEAN_UP)
-                .description(copy::CLEAN_UP_DESCRIPTION)
-                .control(switch),
-        );
-        if !enabled {
+        let mut section = SettingsSection::new("voice-cleanup-section", copy::CLEANUP);
+        // Consent to send transcripts belongs to the app that records.
+        if self.live.is_none() {
+            section = section.child(
+                SettingsRow::new("voice-cleanup-row", copy::CLEAN_UP)
+                    .description(copy::CLEAN_UP_DESCRIPTION)
+                    .control(switch),
+            );
+        }
+        if !enabled && self.live.is_none() {
             return section;
         }
         let custom = self.model.cleanup_prompt_mode == "custom";
@@ -787,7 +800,13 @@ impl Render for VoiceScreen {
             LoadState::NoPermission => Some(copy::DESKTOP_ONLY),
             LoadState::Ready => None,
         };
-        let page = SettingsPageContainer::new("settings-voice-page");
+        let mut page = SettingsPageContainer::new("settings-voice-page");
+        if let Some(alert) = &self.alert {
+            page = page.child(alert.alert(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.alert = None;
+                cx.notify();
+            })));
+        }
         let page = match notice {
             Some(notice) => page.child(
                 div()
@@ -811,13 +830,14 @@ impl Render for VoiceScreen {
                     cx,
                 );
                 let cleanup = self.cleanup_section(window, cx);
+                let mut dictionary =
+                    SettingsSection::new("voice-dictionary", copy::DICTIONARY).child(shared);
+                if self.server_ready {
+                    dictionary = dictionary.child(project);
+                }
                 page.child(self.input_section(cx))
                     .child(self.transcription_section(cx))
-                    .child(
-                        SettingsSection::new("voice-dictionary", copy::DICTIONARY)
-                            .child(shared)
-                            .child(project),
-                    )
+                    .child(dictionary)
                     .child(cleanup)
             }
         };

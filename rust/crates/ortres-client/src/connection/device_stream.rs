@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::{SinkExt as _, StreamExt as _};
+use reqwest::Method;
 use serde_json::Value;
 use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
@@ -13,6 +14,7 @@ use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
 use super::{AbortOnDrop, EnvironmentHttp, HttpError};
 
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(15);
+const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(20);
 const RETRY_DELAY: Duration = Duration::from_secs(1);
 const MAX_REFUSALS: u32 = 3;
 const LEASE_ENDED_CODE: u16 = 4001;
@@ -92,6 +94,37 @@ impl DeviceStream {
         let mut message = vec![tag];
         message.extend_from_slice(payload.to_string().as_bytes());
         let _ = self.input.send(message);
+    }
+}
+
+impl EnvironmentHttp {
+    /// serve-sim's screenshot of the device: the status and the body, a PNG.
+    pub async fn device_screenshot(
+        &self,
+        target: &DeviceStreamTarget,
+    ) -> Result<(u16, Vec<u8>), HttpError> {
+        let segments = [
+            "api",
+            "device-hub",
+            "vendor",
+            "serve-sim",
+            "api",
+            "screenshot",
+        ];
+        let query = [
+            ("device", target.device_id.as_str()),
+            ("hostId", target.host_id.as_str()),
+        ];
+        let limit = 32 * 1024 * 1024;
+        self.media(
+            Method::POST,
+            &segments,
+            &query,
+            None,
+            limit,
+            SCREENSHOT_TIMEOUT,
+        )
+        .await
     }
 }
 

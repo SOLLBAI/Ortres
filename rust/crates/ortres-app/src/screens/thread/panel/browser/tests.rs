@@ -288,3 +288,23 @@ fn keeps_one_visit_for_an_address_without_its_password() {
     let stored = history::write(None, "project", &visits);
     assert_eq!(history::read(Some(&stored), "project"), visits);
 }
+
+#[test]
+fn an_agents_page_is_shown_once_for_each_request() {
+    let event = |kind: &str, request: &str, reveal: bool| {
+        json!({
+            "type": kind, "threadId": "thread", "tabId": "tab", "revision": 1,
+            "snapshot": {
+                "tabId": "tab", "runtime": "server", "reveal": reveal,
+                "revealRequest": { "id": request }, "updatedAt": "2026-01-01T00:00:00.000Z",
+            },
+        })
+    };
+    let mut sessions = model::Sessions::default();
+    assert!(!sessions.reveals(&event("opened", "one", false), "thread"));
+    assert!(!sessions.reveals(&event("opened", "one", true), "other"));
+    assert!(sessions.reveals(&event("opened", "one", true), "thread"));
+    sessions.apply(&event("opened", "one", true), "thread");
+    assert!(!sessions.reveals(&event("navigated", "one", true), "thread"));
+    assert!(sessions.reveals(&event("navigated", "two", true), "thread"));
+}
