@@ -587,6 +587,8 @@ impl Shell {
             "threadPanel.toggle",
             "workspace.focusNext",
             "workspace.focusPrevious",
+            "composer.host",
+            "composer.cycleHost",
             "composer.branch",
             "composer.workspace",
             "composer.previousWorktree",
