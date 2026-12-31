@@ -38,7 +38,7 @@ pub(super) fn endpoints() -> Result<Endpoints, Failure> {
 pub(super) fn endpoints() -> Result<Endpoints, Failure> {
     let origin = std::env::var(fake_openai::ORIGIN_ENV).ok();
     let discovery_url = origin.as_deref().and_then(fake_openai::discovery_url);
-    let refused = || Failure::Die(json!("This build signs in only at a fake OpenAI"));
+    let refused = || Failure::Die("This build signs in only at a fake OpenAI".into());
     Ok(Endpoints {
         discovery_url: Some(discovery_url.ok_or_else(refused)?),
         resource: None,
