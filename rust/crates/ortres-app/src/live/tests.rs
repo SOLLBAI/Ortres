@@ -124,6 +124,31 @@ fn preferences_keep_unknown_keys_and_never_overwrite_a_broken_file() {
 }
 
 #[test]
+fn a_first_start_takes_the_look_of_the_electron_app() {
+    let folder = std::env::temp_dir().join(format!("ortres-app-first-look-{}", std::process::id()));
+    let theirs = folder.join(".ortres").join("userdata");
+    std::fs::create_dir_all(&theirs).unwrap();
+    std::fs::write(
+        theirs.join("client-settings.json"),
+        r#"{"darkStyle":"oled","sidebarProjectGroupingMode":"separate"}"#,
+    )
+    .unwrap();
+    let look = || super::preferences::of_electron_app(&folder).unwrap();
+    let own = folder.join("own.json");
+
+    let (mut first, _) = Preferences::load(own.clone());
+    first.begin_with(look());
+    assert_eq!(first.values()["ortres:theme-appearance-mode"], "dark");
+    first.set(&[("darkStyle", json!("gray"))]).unwrap();
+
+    let (mut later, _) = Preferences::load(own);
+    later.begin_with(look());
+    assert_eq!(later.values()["darkStyle"], "gray");
+    assert_eq!(later.values()["sidebarProjectGroupingMode"], "separate");
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
 fn a_server_needs_an_address_and_a_token_file() {
     let parse = |args: &[&str]| Options::from_args(args.iter().map(|arg| (*arg).to_owned()));
     assert_eq!(parse(&[]), Ok(Options::default()));
@@ -135,6 +160,7 @@ fn a_server_needs_an_address_and_a_token_file() {
     );
     assert_eq!(parse(&["--server", "http://127.0.0.1:1"]), Err(Usage));
     assert_eq!(parse(&["--other", "x"]), Err(Usage));
+    assert!(parse(&["--background"]).unwrap().background);
 }
 
 #[test]

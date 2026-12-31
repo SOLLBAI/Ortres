@@ -15,7 +15,7 @@ use super::super::fields::controls::Block;
 use super::super::strings::with;
 use super::super::workspace::document::{self as document, text};
 use super::super::workspace::lock::lock_reason;
-use super::super::workspace::{Conversation, Workspace, workflow};
+use super::super::workspace::{Conversation, PageEvent, Workspace, workflow};
 use super::board::Board;
 use super::strings as s;
 use crate::theme::Theme;
@@ -173,6 +173,14 @@ impl MermaidPanel {
         self.draw(cx);
     }
 
+    fn ask_manager(&mut self, cx: &mut Context<Self>) {
+        self.workspace.update(cx, |workspace, cx| {
+            if workspace.ask_for_design(&self.team, cx) {
+                cx.emit(PageEvent::OpenChat);
+            }
+        });
+    }
+
     fn bar(theme: &Theme, title: &'static str) -> Div {
         div()
             .flex_none()
@@ -214,6 +222,9 @@ impl Render for MermaidPanel {
         let doc = self.workspace.read(cx).doc();
         let lock = lock_reason(doc, &self.team);
         let locked = lock.is_some();
+        let can_edit = self.workspace.read(cx).can_edit()
+            && document::group(doc, &self.team)
+                .is_some_and(|it| document::manager_id(it).is_some());
         let plan = workflow::plan(doc, &self.team, &code);
         let empty = plan.matched.is_empty() && plan.new_nodes.is_empty();
         let applied = self.applied.as_ref() == Some(&code);
@@ -275,6 +286,17 @@ impl Render for MermaidPanel {
             .flex_col()
             .child(
                 Self::bar(&theme, s::CODE)
+                    .when(can_edit, |this| {
+                        this.child(
+                            Button::new("mermaid-ask")
+                                .icon(IconName::Bot)
+                                .label(s::ASK_MANAGER)
+                                .variant(ButtonVariant::Outline)
+                                .size(ButtonSize::Xs)
+                                .disabled(locked)
+                                .on_click(cx.listener(|this, _, _, cx| this.ask_manager(cx))),
+                        )
+                    })
                     .child(
                         IconButton::new("mermaid-reset", IconName::RotateCcw)
                             .label(s::RESET)

@@ -99,6 +99,8 @@ pub struct ToolDiff {
 pub enum ThreadEvent {
     /// For the message box: put this text at the cursor and focus it.
     InsertText(String),
+    /// For the message box: a shortcut's command.
+    Command(&'static str),
     /// For the right panel: open this tab, or bring it to the front.
     OpenPanel(PanelTab),
     /// For the timeline: scroll to this turn item.

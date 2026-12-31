@@ -320,6 +320,18 @@ impl PanelView {
                     cx,
                 );
             }
+            Some(command @ ("terminal.toggle" | "preview.toggle")) => {
+                let tab = if command == "terminal.toggle" {
+                    PanelTab::Terminal
+                } else {
+                    PanelTab::Browser
+                };
+                if self.tabs.open && self.tabs.current() == Some(&tab) {
+                    self.edit(|tabs| tabs.open = false, cx);
+                } else {
+                    self.show(tab, window, cx);
+                }
+            }
             Some("diff.toggle") => {
                 if self.tabs.open && self.tabs.current() == Some(&PanelTab::Changes) {
                     self.edit(|tabs| tabs.open = false, cx);

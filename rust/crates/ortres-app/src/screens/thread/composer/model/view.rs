@@ -21,6 +21,7 @@ use super::strings as copy;
 use crate::screens::thread::composer::control::control;
 use crate::screens::thread::composer::popup::{Choice, Edge, PopupKind, anchored};
 use crate::screens::thread::composer::state::Composer;
+use crate::shell::shortcuts::{self, ModifierState, ShortcutContext};
 use crate::theme::Theme;
 use crate::ui::{
     Badge, BadgeSize, BadgeVariant, BrandIcon, ButtonSize, ButtonVariant, IconButton, InlineButton,
@@ -515,6 +516,56 @@ impl Composer {
         }
     }
 
+    /// The picker's own shortcuts: the next provider, and the model at a place in the list.
+    fn picker_command(
+        &mut self,
+        keys: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let modifiers = ModifierState {
+            control: keys.modifiers.control,
+            alt: keys.modifiers.alt,
+            shift: keys.modifiers.shift,
+            platform: keys.modifiers.platform,
+        };
+        let context = ShortcutContext {
+            composer_focus: true,
+            model_picker_open: true,
+            ..ShortcutContext::default()
+        };
+        let keymap = shortcuts::keymap(cx);
+        let is_mac = cfg!(target_os = "macos");
+        match keymap.command_for(&keys.key, modifiers, context, is_mac) {
+            Some("modelPicker.previousProvider") => self.turn_tab(false, cx),
+            Some("modelPicker.nextProvider") => self.turn_tab(true, cx),
+            Some("modelPicker.toggle") => self.close_popup(window, cx),
+            Some(command) => {
+                let Some(number) = command
+                    .strip_prefix("modelPicker.jump.")
+                    .and_then(|number| number.parse::<usize>().ok())
+                else {
+                    return false;
+                };
+                let lines = self.model_lines(cx);
+                let mut models = lines.iter().enumerate().filter(|(_, line)| {
+                    matches!(
+                        line,
+                        Line::Model {
+                            unavailable: None,
+                            ..
+                        }
+                    )
+                });
+                if let Some((index, _)) = models.nth(number.saturating_sub(1)) {
+                    self.pick_line(index, window, cx);
+                }
+            }
+            None => return false,
+        }
+        true
+    }
+
     fn open_tab(&mut self, tab: Option<String>, cx: &mut Context<Self>) {
         self.picks.tab = tab;
         self.picks.shows_legacy = false;
@@ -674,6 +725,10 @@ impl Composer {
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let keys = &event.keystroke;
+                if this.picker_command(keys, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 let is_back = keys.key == "tab" && keys.modifiers.shift;
                 let key = if is_back { "shift-tab" } else { &keys.key };
                 this.picker_key(key, window, cx);

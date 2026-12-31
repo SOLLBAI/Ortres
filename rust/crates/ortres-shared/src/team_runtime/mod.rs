@@ -16,6 +16,7 @@ pub mod session;
 pub mod sessions;
 pub mod settings;
 pub mod settle;
+pub mod simulated;
 pub mod stamp;
 pub mod state;
 pub mod sync;

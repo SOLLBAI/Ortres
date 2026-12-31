@@ -234,13 +234,27 @@ impl Default for Typography {
     }
 }
 
+/// The web app's stack: the font of the system on a Mac, elsewhere the Inter that comes along.
 fn platform_interface_font() -> &'static str {
-    if cfg!(target_os = "windows") {
-        "Segoe UI"
-    } else if cfg!(target_os = "macos") {
-        "Inter Variable"
+    if cfg!(target_os = "macos") {
+        ".SystemUIFont"
     } else {
-        "sans-serif"
+        "Inter"
+    }
+}
+
+/// Makes Inter known to the text system, before the first window is drawn. The files are the web
+/// app's `@fontsource-variable/inter`, one per weight it uses, with all its scripts in each.
+pub fn load_fonts(cx: &gpui_kit::App) {
+    let fonts = [
+        include_bytes!("../../assets/fonts/Inter-Regular.ttf").as_slice(),
+        include_bytes!("../../assets/fonts/Inter-Medium.ttf").as_slice(),
+        include_bytes!("../../assets/fonts/Inter-SemiBold.ttf").as_slice(),
+        include_bytes!("../../assets/fonts/Inter-Bold.ttf").as_slice(),
+    ];
+    // Without it the text system falls back to a font of the system.
+    if let Err(error) = cx.text_system().add_fonts(fonts.map(Into::into).to_vec()) {
+        eprintln!("The interface font could not be loaded: {error:#}");
     }
 }
 

@@ -177,8 +177,8 @@ pub fn header(theme: &Theme, active: &'static str, project: Option<&str>) -> imp
         .flex()
         .flex_none()
         .items_center()
-        .h(theme.sizes.workspace_topbar_height)
-        .px_4()
+        .h(px(38.))
+        .px_6()
         .child(tabs)
 }
 
@@ -200,8 +200,7 @@ pub fn column(content: impl IntoElement) -> Div {
         .w_full()
         .flex()
         .justify_center()
-        .px_6()
-        .child(div().w_full().max_w(px(PAGE_WIDTH)).child(content))
+        .child(div().w_full().max_w(px(PAGE_WIDTH)).px_6().child(content))
 }
 
 pub struct Chip {
@@ -378,12 +377,21 @@ pub fn list_row(
                         .child(
                             div()
                                 .flex_none()
-                                .text_xs()
+                                .text_size(small)
+                                .font_weight(FontWeight::MEDIUM)
                                 .font_family(theme.typography.code_font_family.clone())
                                 .text_color(colors.muted_foreground)
                                 .child(lines.number),
                         )
-                        .child(div().min_w_0().truncate().text_sm().child(lines.title))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(rems(0.8125))
+                                .line_height(px(18.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(lines.title),
+                        )
                         .child(
                             div()
                                 .flex()
@@ -407,6 +415,7 @@ pub fn list_row(
                         .gap(px(6.))
                         .overflow_hidden()
                         .text_size(small)
+                        .line_height(px(16.))
                         .text_color(colors.muted_foreground)
                         .children(lines.meta)
                         .child(div().flex_1())
@@ -509,9 +518,9 @@ pub fn group_heading(
         .items_center()
         .gap_2()
         .px_3()
-        .pb_1()
-        .text_xs()
-        .font_weight(FontWeight::MEDIUM)
+        .pb_2()
+        .text_size(rems(0.6875))
+        .font_weight(FontWeight::SEMIBOLD)
         .text_color(quiet)
         .child(icon(glyph, 14., quiet))
         .child(div().min_w_0().truncate().child(label))

@@ -21,6 +21,7 @@ pub const ACTIONS_FOR: &str = "Actions for {name}";
 pub const EDIT_AGENT: &str = "Edit agent";
 pub const MAKE_MANAGER: &str = "Make manager";
 pub const REMOVE_FROM_TEAM: &str = "Remove from team";
+pub const RETRY: &str = "Retry";
 pub const CHANGE_MODEL: &str = "Change model";
 pub const IS_MANAGER: &str = "Assign the team leader or manager role to another member first.";
 pub const TEAM_IS_WORKING: &str = "The team is working. Stop it before removing members.";

@@ -29,9 +29,14 @@ pub fn start(options: Options) -> Result<ExitCode, Box<dyn Error>> {
         }),
         None => None,
     };
+    let request = if options.background {
+        Request::Stay
+    } else {
+        Request::Open
+    };
     // An app that starts no server uses no data folder either.
     let mut instance = match &plan {
-        Some(plan) => match instance::claim(plan.home.folder(), Request::Open) {
+        Some(plan) => match instance::claim(plan.home.folder(), request) {
             Ok(Claim::First(instance)) => Some(instance),
             Ok(Claim::HandedOver) => return Ok(ExitCode::from(HANDED_OVER)),
             Err(error @ InstanceError::Silent) => {
