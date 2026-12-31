@@ -527,6 +527,9 @@ impl Palette {
             .map(|command| shortcuts::label_for_command(command, "", cfg!(target_os = "macos")));
         h_flex()
             .id(SharedString::from(item.value.clone()))
+            .role(Role::ListBoxOption)
+            .aria_label(item.title.clone())
+            .aria_selected(highlighted)
             .w_full()
             .h(px(height))
             .px_2()

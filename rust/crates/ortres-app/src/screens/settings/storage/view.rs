@@ -20,6 +20,7 @@ use crate::screens::settings::connected::{
     Notice, ServerState, holds_scope, ready_config, update_settings,
 };
 use crate::theme::Theme;
+use crate::ui::Control as _;
 use crate::ui::{
     AlertDialog, Button, ButtonSize, ButtonVariant, Choice, InputField, SettingResetButton,
     SettingsGroup, SettingsPageContainer, SettingsRow, SettingsSection, SettingsSectionVariant,
@@ -666,7 +667,8 @@ impl StorageScreen {
             .gap_2()
             .min_h_11()
             .px_4()
-            .cursor_pointer()
+            .control(Role::Button, title, cx)
+            .aria_expanded(open)
             .child(
                 Icon::new(if open {
                     IconName::ChevronDown

@@ -6,7 +6,6 @@ use gpui_kit::*;
 
 use super::button::{Button, ButtonSize, ButtonVariant};
 use super::closing_positioner::{ClosingPositioner, PopupAlign, PopupPlacement, PopupSide};
-use super::control::Control as _;
 use super::loading::{Spinner, SpinnerSize, SpinnerTone};
 use super::tooltip::{Tooltip, TooltipSide};
 use crate::theme::Theme;
