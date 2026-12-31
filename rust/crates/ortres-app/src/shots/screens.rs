@@ -6,6 +6,34 @@ use gpui_kit::*;
 use ortres_app::screens;
 use ortres_app::theme::Theme;
 
+/// A part of a page at its own width, on the page's background.
+struct Part {
+    theme: Theme,
+    width: f32,
+    view: AnyView,
+}
+
+impl Render for Part {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .bg(self.theme.colors.background)
+            .text_color(self.theme.colors.foreground)
+            .child(div().w(px(self.width)).h_full().child(self.view.clone()))
+    }
+}
+
+fn part(theme: &Theme, width: f32, view: AnyView, cx: &mut App) -> AnyView {
+    let theme = theme.clone();
+    cx.new(|_| Part { theme, width, view }).into()
+}
+
+pub fn sidebar(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    let own = theme.clone();
+    let view = cx.new(|cx| ortres_app::shell::sidebar::SidebarView::recorded(own, window, cx));
+    part(theme, 288., view.into(), cx)
+}
+
 macro_rules! recorded {
     ($name:ident, $($path:ident)::+, $screen:ident, $model:ident $(, $more:expr)+) => {
         pub fn $name(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {

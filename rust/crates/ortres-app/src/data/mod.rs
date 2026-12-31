@@ -69,6 +69,9 @@ pub trait EnvironmentTransport: Send + Sync {
     fn session(&self) -> Option<Arc<Session>> {
         None
     }
+    /// Takes in what `orchestration.getOlderSettledThreads` answered for the cut `before`:
+    /// a page of `scope`, or the counts without one.
+    fn add_older_settled(&self, _before: &str, _scope: Option<(&str, usize)>, _page: Value) {}
     fn call(&self, method: String, payload: Value) -> RpcFuture<Value>;
     fn subscribe(&self, method: String, payload: Value) -> RpcFuture<RpcStream>;
 }
@@ -183,6 +186,10 @@ impl Environment {
         self.transport.session()
     }
 
+    pub fn add_older_settled(&self, before: &str, scope: Option<(&str, usize)>, page: Value) {
+        self.transport.add_older_settled(before, scope, page);
+    }
+
     fn cache_for(&self, key: String) -> Arc<Mutex<subscriptions::StreamWatchState>> {
         let mut cache = lock(&self.watch_cache);
         Arc::clone(
@@ -219,6 +226,18 @@ impl EnvironmentTransport for ConnectedEnvironment {
 
     fn open_thread(&self, thread_id: &str) -> Option<OpenThread> {
         Some(self.store.open_thread(thread_id))
+    }
+
+    fn add_older_settled(&self, before: &str, scope: Option<(&str, usize)>, page: Value) {
+        match scope {
+            Some((scope, limit)) => {
+                self.store
+                    .add_older_settled_page(before, scope, limit, page);
+            }
+            None => {
+                self.store.set_older_settled_counts(before, &page);
+            }
+        }
     }
 
     fn call(&self, method: String, payload: Value) -> RpcFuture<Value> {

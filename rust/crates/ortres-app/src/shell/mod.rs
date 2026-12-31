@@ -43,7 +43,7 @@ use crate::ui::{Button, ButtonSize, ButtonVariant, Empty, IconButton};
 
 use navigator::Navigator;
 use rail::RailCapabilities;
-use route::Route;
+use route::{Route, ThreadRouteTarget};
 use shortcuts::{CommandAction, ModifierState as KeyModifiers};
 use titlebar::{MenuAction, MenuId, MenuRow};
 
@@ -65,6 +65,7 @@ pub struct Shell {
     /// The view shown in each place (`main`, `sidebar`, `panel` and so on), with its key.
     views: HashMap<&'static str, (String, AnyView)>,
     connection: Option<ConnectionStatus>,
+    sidebar: Option<Entity<sidebar::SidebarView>>,
     _live: Subscription,
 }
 
@@ -114,6 +115,7 @@ impl Shell {
             focus_handle,
             views: HashMap::new(),
             connection: Live::get(cx).and_then(Live::connection),
+            sidebar: None,
             _live: live,
         }
     }
@@ -147,6 +149,7 @@ impl Shell {
         crate::theme::apply_to_gpui_kit(&theme, cx);
         self.theme = theme;
         self.views.clear();
+        self.sidebar = None;
         cx.notify();
     }
 
@@ -675,7 +678,29 @@ impl Shell {
             .into_any_element()
     }
 
-    fn render_sidebar(&mut self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn render_sidebar(
+        &mut self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let threads = match &self.sidebar {
+            Some(sidebar) => sidebar.clone(),
+            None => {
+                let theme = theme.clone();
+                let sidebar = cx.new(|cx| sidebar::SidebarView::live(theme, window, cx));
+                self.sidebar.insert(sidebar).clone()
+            }
+        };
+        // Behind Settings and the like, the thread underneath stays the open one.
+        let behind = self.navigator.modal_return_thread_target().cloned();
+        let open = match self.route().thread_target().or(behind) {
+            Some(ThreadRouteTarget::Server { thread_id, .. }) => Some(thread_id),
+            _ => None,
+        };
+        threads.update(cx, |threads, cx| {
+            threads.set_open_thread(open.as_deref(), cx);
+        });
         let can_back = self.navigator.can_go_back();
         let can_forward = self.navigator.can_go_forward();
         let capabilities = self.capabilities;
@@ -809,7 +834,7 @@ impl Shell {
                     .child(new_thread)
                     .child(new_project),
             )
-            .child(div().id("sidebar-threads").flex_1().min_h_0().w_full())
+            .child(div().flex_1().min_h_0().w_full().child(threads))
             .child(footer)
             .into_any_element()
     }
@@ -934,7 +959,7 @@ impl Render for Shell {
             let show_sidebar = self.sidebar_open;
             let show_thread_sidebar = show_sidebar && route.shows_thread_sidebar();
             let rail = show_rail_sidebar.then(|| self.render_rail(&theme, cx));
-            let sidebar = show_thread_sidebar.then(|| self.render_sidebar(&theme, cx));
+            let sidebar = show_thread_sidebar.then(|| self.render_sidebar(&theme, window, cx));
             let screen = registry::screen_for_route(&route);
             let main = match screen {
                 Some(spec) => (spec.render)(self, window, cx),

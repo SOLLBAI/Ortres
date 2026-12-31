@@ -5,6 +5,7 @@
 //! [`call`] and saves a preference through [`save_preferences`]. Without a server every read
 //! is `None`, and a screen says that it is not connected instead of showing sample data.
 
+pub mod commands;
 mod options;
 mod preferences;
 
