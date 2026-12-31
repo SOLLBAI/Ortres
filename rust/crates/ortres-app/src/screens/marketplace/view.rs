@@ -27,6 +27,7 @@ use crate::live::commands::{Question, ask, holds, notify, notify_failure, reason
 use crate::live::{self, Live};
 use crate::shell::Kept;
 use crate::theme::Theme;
+use crate::ui::Control as _;
 use crate::ui::{
     Badge, BadgeSize, BadgeVariant, Button, ButtonSize, ButtonVariant, Dialog, Empty,
     EmptyMediaVariant, InputField, Spinner, Switch,

@@ -20,6 +20,7 @@ use gpui_kit::*;
 
 use ortres_shared::markdown_file_links::is_markdown_file_link_label;
 
+use crate::ui::Control as _;
 use crate::ui::{Button, ButtonSize, ButtonVariant};
 
 pub use code_block::{
@@ -123,6 +124,7 @@ impl MarkdownPlugin for LinkChipPlugin {
             .id(gpui_kit::ElementId::Name(
                 format!("ortres-markdown-chip-{id}").into(),
             ))
+            .control(Role::Link, label.clone(), cx)
             .px_1()
             .rounded_md()
             .bg(colors.secondary)

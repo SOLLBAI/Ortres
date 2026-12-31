@@ -468,6 +468,9 @@ impl RenderOnce for MenuItem {
         };
         let mut row = div()
             .id(ElementId::Name(self.id))
+            .role(Role::MenuItem)
+            .aria_label(self.label.clone())
+            .aria_selected(self.selected)
             .flex()
             .items_center()
             .gap_2()
@@ -606,6 +609,9 @@ impl RenderOnce for MenuCheckboxItem {
         let theme = cx.theme();
         let mut row = div()
             .id(ElementId::Name(self.id))
+            .role(Role::MenuItemCheckBox)
+            .aria_label(self.label.clone())
+            .aria_toggled(Toggled::from(self.checked))
             .flex()
             .items_center()
             .gap_2()
@@ -617,7 +623,11 @@ impl RenderOnce for MenuCheckboxItem {
             .text_color(theme.foreground)
             .when(self.disabled, |this| this.opacity(0.64))
             .when(!self.disabled, |this| {
-                this.cursor_pointer().hover(|style| style.bg(theme.accent))
+                let accent = theme.accent;
+                this.tab_index(0)
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(accent))
+                    .focus_visible(move |style| style.bg(accent))
             });
         if self.variant == MenuCheckboxVariant::Switch {
             row = row.child(div().flex_1().child(self.label));
@@ -747,6 +757,9 @@ impl RenderOnce for MenuRadioItem {
         let theme = cx.theme();
         let mut row = div()
             .id(ElementId::Name(self.id))
+            .role(Role::MenuItemRadio)
+            .aria_label(self.label.clone())
+            .aria_toggled(Toggled::from(self.checked))
             .flex()
             .items_center()
             .gap_2()
@@ -759,7 +772,11 @@ impl RenderOnce for MenuRadioItem {
             .when(self.checked, |this| this.bg(theme.foreground.opacity(0.08)))
             .when(self.disabled, |this| this.opacity(0.64))
             .when(!self.disabled, |this| {
-                this.cursor_pointer().hover(|style| style.bg(theme.accent))
+                let accent = theme.accent;
+                this.tab_index(0)
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(accent))
+                    .focus_visible(move |style| style.bg(accent))
             });
         row = row.child(div().min_w_0().flex_1().child(self.label));
         if !self.hide_indicator {
@@ -1037,6 +1054,9 @@ impl RenderOnce for MenuSubTrigger {
         let theme = cx.theme();
         let mut row = div()
             .id(ElementId::Name(self.id))
+            .role(Role::MenuItem)
+            .aria_label(self.label.clone())
+            .aria_expanded(self.open)
             .flex()
             .items_center()
             .gap_2()
@@ -1053,7 +1073,11 @@ impl RenderOnce for MenuSubTrigger {
             .when(self.open, |this| this.bg(theme.accent))
             .when(self.disabled, |this| this.opacity(0.64))
             .when(!self.disabled, |this| {
-                this.cursor_pointer().hover(|style| style.bg(theme.accent))
+                let accent = theme.accent;
+                this.tab_index(0)
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(accent))
+                    .focus_visible(move |style| style.bg(accent))
             })
             .child(div().flex_1().truncate().child(self.label))
             .child(

@@ -15,6 +15,7 @@ use super::{
 };
 use crate::live::commands::{from_local, now_ms, offset_minutes};
 use crate::theme::Theme;
+use crate::ui::Control as _;
 use crate::ui::input::input_state;
 use crate::ui::{
     Button, ButtonSize, ButtonVariant, Choice, IconButton, InputField, InputSize, SegmentedTab,
@@ -207,6 +208,7 @@ impl SnoozeForm {
                     date,
                 } => {
                     let chosen = date == self.date;
+                    let name = date.clone();
                     cell()
                         .id(("snooze-day", day as usize))
                         .rounded(theme.sizes.radius_md)
@@ -217,7 +219,8 @@ impl SnoozeForm {
                                 cell.text_color(theme.colors.muted_foreground.opacity(0.5))
                                     .into_any_element()
                             } else {
-                                cell.cursor_pointer()
+                                cell.control(Role::Button, name, cx)
+                                    .aria_selected(chosen)
                                     .when(chosen, |cell| {
                                         cell.bg(theme.colors.primary)
                                             .text_color(theme.colors.primary_foreground)
