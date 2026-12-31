@@ -1,25 +1,40 @@
-//! Placeholder for screen C2 (Chat: the message box).
-//! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
+//! Screen C2 (Chat: the message box). Issue #4152.
+
+mod chips;
+pub mod draft;
+pub mod history;
+pub mod menu;
+pub mod model;
+mod new_thread;
+pub mod popup;
+#[cfg(any(test, feature = "shots"))]
+pub mod recorded;
+pub mod send;
+pub mod state;
+pub mod strings;
+pub mod submit;
+#[cfg(test)]
+mod tests;
+pub mod thread_info;
+mod view;
+
+use gpui_kit::{AnyElement, AnyView, App, Context, Entity, Window};
+
+use self::state::{Composer, Part};
+use super::page::ThreadContext;
 
 pub const SCREEN_ID: &str = "C2";
-pub const IMPLEMENTED: bool = false;
+pub const IMPLEMENTED: bool = true;
 
 pub fn render(
     shell: &mut crate::shell::Shell,
-    window: &mut gpui_kit::Window,
-    cx: &mut gpui_kit::Context<crate::shell::Shell>,
-) -> gpui_kit::AnyElement {
+    window: &mut Window,
+    cx: &mut Context<crate::shell::Shell>,
+) -> AnyElement {
     super::page::render(shell, window, cx)
 }
 
-pub mod menu;
-pub mod model;
-
-/// This part of the thread page (`thread/page.rs`); `None` while it has nothing to show.
-pub fn part(
-    _: &gpui_kit::Entity<crate::screens::thread::page::ThreadContext>,
-    _: &mut gpui_kit::Window,
-    _: &mut gpui_kit::App,
-) -> Option<gpui_kit::AnyView> {
-    None
+/// This part of the thread page (`thread/page.rs`). Any page with a [`ThreadContext`] can use it.
+pub fn part(context: &Entity<ThreadContext>, window: &mut Window, cx: &mut App) -> Option<AnyView> {
+    Some(Part::view(context, Composer::draw_composer, window, cx))
 }

@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::*;
@@ -19,11 +20,12 @@ use super::draft::{Draft, Notice};
 use super::history::Recalled;
 use super::menu::Menu;
 use super::model::Picks;
-use super::popup::Popup;
+use super::popup::{Popup, PopupKind};
 use super::strings as copy;
 use super::thread_info::ThreadInfo;
 use crate::data::{ORCHESTRATION_OPERATE, PermissionStatus};
 use crate::live::Live;
+use crate::screens::thread::banners::state::Banners;
 use crate::screens::thread::page::{ThreadContext, ThreadEvent};
 use crate::screens::thread::queue::state::Queue;
 use crate::screens::thread::requests::state::Requests;
@@ -89,9 +91,12 @@ pub struct Composer {
     pub stopping: Option<String>,
     pub picks: Picks,
     pub popup: Option<Popup>,
+    /// The list that a click outside it closed, and when.
+    pub closed_popup: Option<(PopupKind, Instant)>,
     pub menu: Menu,
     pub requests: Requests,
     pub queue: Queue,
+    pub banners: Banners,
     pub recalled: Option<Recalled>,
 }
 
@@ -112,13 +117,21 @@ impl Composer {
             stopping: None,
             picks: Picks::default(),
             popup: None,
+            closed_popup: None,
             menu: Menu::default(),
             requests: Requests::default(),
             queue: Queue::default(),
+            banners: Banners::default(),
             recalled: None,
         };
         this.draft(&BoxId::Thread, window, cx);
         this
+    }
+
+    /// A composer without a page, for the tests and the pictures.
+    #[cfg(any(test, feature = "shots"))]
+    pub fn recorded(thread_id: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::new((String::new(), thread_id.to_owned()), window, cx)
     }
 
     /// Follows the page that shows this thread now.
@@ -177,6 +190,7 @@ impl Composer {
             && let Some(projection) = &state.projection
         {
             self.info = Arc::new(ThreadInfo::read(projection, state.history.has_more));
+            self.banners.read(projection);
         }
         if !same_thread || !same(self.shell.as_ref(), shell.as_ref()) {
             self.seen = state;
@@ -184,11 +198,14 @@ impl Composer {
             self.project = self.find_project();
             self.follow_children(cx);
         }
+        self.read_children();
+        self.settle_picks();
         if self.stopping.is_some() && self.stopping != self.info.active_run {
             self.stopping = None;
         }
         self.settle_requests(window, cx);
         self.settle_edit(window, cx);
+        self.follow_banners(cx);
         cx.notify();
     }
 
@@ -217,7 +234,10 @@ impl Composer {
     }
 
     pub fn projects(&self) -> &[Row] {
-        let snapshot = self.shell.as_ref().and_then(|shell| shell.snapshot.as_ref());
+        let snapshot = self
+            .shell
+            .as_ref()
+            .and_then(|shell| shell.snapshot.as_ref());
         snapshot.map_or(&[], |snapshot| &snapshot.projects)
     }
 
@@ -247,7 +267,12 @@ impl Composer {
 
     /// Where the agent works, for file searches.
     pub fn cwd(&self) -> Option<String> {
-        let root = || self.project.as_ref()?.str("workspaceRoot").map(str::to_owned);
+        let root = || {
+            self.project
+                .as_ref()?
+                .str("workspaceRoot")
+                .map(str::to_owned)
+        };
         self.info.worktree_path.clone().or_else(root)
     }
 
@@ -414,7 +439,7 @@ pub struct Part {
     _composer: Subscription,
 }
 
-type Draw = fn(&mut Composer, &mut Window, &mut Context<Composer>) -> AnyElement;
+pub type Draw = fn(&mut Composer, &mut Window, &mut Context<Composer>) -> AnyElement;
 
 impl Part {
     pub fn view(

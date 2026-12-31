@@ -1,0 +1,86 @@
+use core::prelude::v1::test;
+use gpui_kit::*;
+use ortres_client::store::Row;
+use serde_json::json;
+
+use super::children::asking;
+use super::state::answer_box;
+use crate::screens::thread::composer::recorded::{
+    approval, composer, config, connect, question, write,
+};
+use crate::theme::{Theme, apply_to_gpui_kit};
+
+fn ready(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        apply_to_gpui_kit(&Theme::light(), cx);
+    });
+}
+
+#[gpui_kit::test]
+fn an_approval_is_answered_once(cx: &mut TestAppContext) {
+    ready(cx);
+    let server = cx.update(|cx| connect(config(), cx).unwrap());
+    let cx = cx.add_empty_window();
+    let composer = cx.update(|window, cx| composer(Some(&approval()), window, cx));
+    cx.update(|window, cx| {
+        composer.update(cx, |composer, cx| {
+            assert_eq!(composer.shown_approvals().count(), 1);
+            composer.decide("t", "a", "accept", window, cx);
+            composer.decide("t", "a", "accept", window, cx);
+            assert!(composer.is_deciding("t", "a"));
+        });
+    });
+    cx.run_until_parked();
+    let sent = server.calls("orchestration.dispatchCommand");
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["type"], "runtime-request.respond");
+    assert_eq!(sent[0]["requestId"], "a");
+    assert_eq!(sent[0]["decision"], "accept");
+}
+
+#[gpui_kit::test]
+fn a_picked_option_replaces_typed_text_and_goes_on(cx: &mut TestAppContext) {
+    ready(cx);
+    cx.update(|cx| connect(config(), cx).unwrap());
+    let cx = cx.add_empty_window();
+    let composer = cx.update(|window, cx| composer(Some(&question()), window, cx));
+    cx.update(|window, cx| {
+        write(&composer, "somewhere else", window, cx);
+        composer.update(cx, |composer, cx| composer.pick_option(0, window, cx));
+    });
+    composer.read_with(cx, |composer, cx| {
+        let open = composer.open_question().unwrap();
+        assert_eq!(composer.selected(&open, cx), [true, false]);
+        assert_eq!(composer.drafts[&answer_box("q", "one")].text(cx), "");
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        composer.update(cx, |composer, cx| {
+            assert_eq!(composer.open_question().unwrap().index, 1);
+            // The last question has no answer yet, so nothing is sent.
+            composer.advance_question(window, cx);
+            assert!(!composer.open_question().unwrap().responding);
+            composer.previous_question(window, cx);
+            assert_eq!(composer.open_question().unwrap().index, 0);
+        });
+    });
+}
+
+#[test]
+fn only_running_subagents_and_side_chats_ask_through_their_parent() {
+    let child = |id: &str, relation: &str, status: &str, kind: &str| {
+        Row::from(json!({ "id": id, "title": id, "status": status,
+            "lineage": { "parentThreadId": "t", "relationshipToParent": relation },
+            "pendingRuntimeRequest": { "kind": kind } }))
+    };
+    let threads = [
+        child("working", "subagent", "running", "command"),
+        child("finished", "subagent", "completed", "command"),
+        child("asks", "subagent", "running", "user_input"),
+        child("fork", "fork", "running", "command"),
+    ];
+    assert_eq!(asking(&threads, "env", "t"), [("working", "working")]);
+}

@@ -82,8 +82,8 @@ pub struct Outgoing {
     pub attachments: Vec<DraftAttachment>,
     pub contexts: Vec<Value>,
     pub fresh_session: bool,
-    /// `/compact` from the menu, which the box never held.
-    pub is_compaction: bool,
+    /// A command from the menu or a banner, which the box never held.
+    pub command: Option<&'static str>,
 }
 
 pub struct Draft {
@@ -168,7 +168,7 @@ impl Draft {
             attachments: std::mem::take(&mut self.attachments),
             contexts: std::mem::take(&mut self.contexts),
             fresh_session: std::mem::take(&mut self.fresh_session),
-            is_compaction: false,
+            command: None,
         };
         self.set_text("", window, cx);
         self.sending = Some(outgoing.clone());

@@ -179,11 +179,7 @@ impl Command<'_> {
     }
 }
 
-pub fn slash_items(
-    catalogs: &Catalogs,
-    place: &Place<'_>,
-    trigger: &ComposerTrigger,
-) -> Vec<Item> {
+pub fn slash_items(catalogs: &Catalogs, place: &Place<'_>, trigger: &ComposerTrigger) -> Vec<Item> {
     let catalog = catalogs.read(place);
     let skills = catalog
         .filter(|_| place.show_skills)

@@ -51,7 +51,7 @@ use serde_json::{Value, json};
 /// The name of a server on this computer before it has told its own id.
 pub const LOCAL_ENVIRONMENT: &str = "local";
 
-type RpcFuture<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
+pub(crate) type RpcFuture<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
 
 /// One environment's transport. [`Data::connect`] uses the direct HTTP/WebSocket transport;
 /// tests and a future relay transport implement this instead.

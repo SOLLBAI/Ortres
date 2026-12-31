@@ -5,14 +5,13 @@ use std::sync::Arc;
 use ortres_client::composer_model_mentions::{
     format_composer_model_mention, rank_composer_model_mentions,
 };
-use ortres_client::model_search::ModelPickerSearchableModel;
-use ortres_client::provider_skills::text;
 use ortres_shared::composer_trigger::{composer_file_link_basename, serialize_composer_file_link};
 use ortres_shared::js_text::js_trim;
 use ortres_shared::palette_search::nfc;
 use serde_json::Value;
 
 use super::{Choice, Item, Lookup};
+use crate::screens::thread::composer::model::catalog::{Model, models};
 
 const MAX_QUERY_CHARS: usize = 256;
 
@@ -45,87 +44,11 @@ impl Entry {
     }
 }
 
-struct Model {
-    instance_id: String,
-    slug: String,
-    label: String,
-    searchable: ModelPickerSearchableModel,
-}
-
-fn is_true(value: &Value, key: &str) -> bool {
-    value.get(key) == Some(&Value::Bool(true))
-}
-
-/// `isProviderInstancePickerReady`
-fn is_picker_ready(provider: &Value) -> bool {
-    if !is_true(provider, "enabled")
-        || !is_true(provider, "installed")
-        || text(provider, "availability") == Some("unavailable")
-    {
-        return false;
-    }
-    let status = text(provider, "status");
-    let models = provider.get("models").and_then(Value::as_array);
-    let sub_providers = provider.get("subProviders").and_then(Value::as_array);
-    let healthy = match status {
-        Some("ready") => true,
-        Some("warning") => sub_providers.into_iter().flatten().any(|sub_provider| {
-            sub_provider.get("unavailableReason").is_none()
-                && models.into_iter().flatten().any(|model| {
-                    model.get("subProvider").is_some()
-                        && model.get("subProvider") == sub_provider.get("name")
-                })
-        }),
-        _ => false,
-    };
-    healthy
-        || (sub_providers.is_none()
-            && (is_true(provider, "modelsRetained")
-                || (status == Some("warning")
-                    && provider.get("auth").and_then(|auth| text(auth, "status"))
-                        == Some("authenticated")
-                    && models.is_some_and(|models| !models.is_empty()))))
-}
-
+/// The models a message can name.
 fn read_models(config: &Value) -> Vec<Model> {
-    let providers = config.get("providers").and_then(Value::as_array);
-    let mut found = Vec::new();
-    for provider in providers.into_iter().flatten() {
-        let Some(instance_id) = text(provider, "instanceId").filter(|_| is_picker_ready(provider))
-        else {
-            continue;
-        };
-        let provider_name = text(provider, "displayName")
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-            .unwrap_or(instance_id);
-        let models = provider.get("models").and_then(Value::as_array);
-        for model in models.into_iter().flatten() {
-            let Some(slug) = text(model, "slug") else {
-                continue;
-            };
-            if is_true(model, "isLegacy") || model.get("unavailableReason").is_some() {
-                continue;
-            }
-            let name = text(model, "name").unwrap_or(slug);
-            let owned = |key| text(model, key).map(str::to_owned);
-            found.push(Model {
-                instance_id: instance_id.to_owned(),
-                slug: slug.to_owned(),
-                label: name.to_owned(),
-                searchable: ModelPickerSearchableModel {
-                    driver_kind: text(provider, "driver").unwrap_or_default().to_owned(),
-                    provider_display_name: provider_name.to_owned(),
-                    name: name.to_owned(),
-                    slug: Some(slug.to_owned()),
-                    short_name: owned("shortName"),
-                    sub_provider: owned("subProvider"),
-                    is_favorite: false,
-                },
-            });
-        }
-    }
-    found
+    let mut models = models(config);
+    models.retain(|model| !model.is_legacy && model.unavailable.is_none());
+    models
 }
 
 #[derive(Default)]

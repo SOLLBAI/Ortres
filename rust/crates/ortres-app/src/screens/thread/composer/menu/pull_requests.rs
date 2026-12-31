@@ -143,16 +143,10 @@ impl PullRequests {
             .cloned()
             .collect();
         let hosts = listed.map_or(&nothing, |listed| &listed.searched_hosts);
-        match_pull_requests(
-            &entries,
-            place.pull_requests,
-            repository,
-            query,
-            hosts,
-        )
-        .iter()
-        .map(|found| item(found, repository))
-        .collect()
+        match_pull_requests(&entries, place.pull_requests, repository, query, hosts)
+            .iter()
+            .map(|found| item(found, repository))
+            .collect()
     }
 }
 

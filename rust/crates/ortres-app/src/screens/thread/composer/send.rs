@@ -143,7 +143,10 @@ pub struct Launch {
 fn base_branch(refs: &Value) -> Option<&str> {
     let refs = refs.get("refs")?.as_array()?;
     let marked = |key: &str| refs.iter().find(|name| name.get(key) == Some(&json!(true)));
-    marked("isDefault").or(marked("current"))?.get("name")?.as_str()
+    marked("isDefault")
+        .or(marked("current"))?
+        .get("name")?
+        .as_str()
 }
 
 async fn strategy(data: &Data, workspace: Workspace) -> Result<Value, SendError> {

@@ -213,20 +213,19 @@ impl Menu {
             ComposerTriggerKind::Skill => commands::skill_items(&self.catalogs, place, query),
         };
         let searching = self.is_searching(trigger);
-        self.empty_text = match (trigger.kind, self.files.failure()) {
-            (ComposerTriggerKind::Path, Some(failure)) => failure,
-            (ComposerTriggerKind::Path, None) if searching => "Searching workspace files...",
-            (ComposerTriggerKind::Path, None) => "No matching files or folders.",
-            (ComposerTriggerKind::PullRequest, _) => {
-                &self.pull_requests.empty_text(place, query)
+        self.empty_text = match trigger.kind {
+            ComposerTriggerKind::PullRequest => self.pull_requests.empty_text(place, query),
+            ComposerTriggerKind::Path => match self.files.failure() {
+                Some(failure) => failure.to_owned(),
+                None if searching => "Searching workspace files...".to_owned(),
+                None => "No matching files or folders.".to_owned(),
+            },
+            _ if searching => "Searching workspace skills...".to_owned(),
+            ComposerTriggerKind::Skill => {
+                "No skills found. Try / to browse provider commands.".to_owned()
             }
-            _ if searching => "Searching workspace skills...",
-            (ComposerTriggerKind::Skill, _) => {
-                "No skills found. Try / to browse provider commands."
-            }
-            (ComposerTriggerKind::SlashCommand, _) => "No matching command.",
-        }
-        .to_owned();
+            ComposerTriggerKind::SlashCommand => "No matching command.".to_owned(),
+        };
         self.highlighted = self.highlighted.min(self.items.len().saturating_sub(1));
     }
 

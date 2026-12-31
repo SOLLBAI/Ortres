@@ -122,6 +122,42 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::settings_voice,
     },
     ScreenShot {
+        id: "thread-new",
+        build: crate::screens::thread_new,
+    },
+    ScreenShot {
+        id: "thread-message",
+        build: crate::screens::thread_message,
+    },
+    ScreenShot {
+        id: "thread-models",
+        build: crate::screens::thread_models,
+    },
+    ScreenShot {
+        id: "thread-working",
+        build: crate::screens::thread_working,
+    },
+    ScreenShot {
+        id: "thread-approval",
+        build: crate::screens::thread_approval,
+    },
+    ScreenShot {
+        id: "thread-question",
+        build: crate::screens::thread_question,
+    },
+    ScreenShot {
+        id: "thread-menu",
+        build: crate::screens::thread_menu,
+    },
+    ScreenShot {
+        id: "thread-stash",
+        build: crate::screens::thread_stash,
+    },
+    ScreenShot {
+        id: "thread-banners",
+        build: crate::screens::thread_banners,
+    },
+    ScreenShot {
         id: "usage",
         build: crate::screens::usage,
     },

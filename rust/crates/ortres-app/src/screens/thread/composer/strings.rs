@@ -23,8 +23,7 @@ pub const SUBMITTING: &str = "Submitting message";
 pub const UPDATING_QUEUED: &str = "Updating queued message";
 
 pub const NOT_SENT: &str = "Not connected: message not sent";
-pub const RECONNECTING: &str =
-    "Reconnecting to the environment. Try again once it is connected.";
+pub const RECONNECTING: &str = "Reconnecting to the environment. Try again once it is connected.";
 pub const CANNOT_CHANGE_THREADS: &str = "This connection cannot change threads.";
 pub const UPLOAD_TIMED_OUT: &str = "Upload timed out";
 pub const UPLOAD_FAILED: &str = "Upload failed";
@@ -37,13 +36,23 @@ pub const NO_PROJECT: &str = "Choose a project first";
 pub const NO_PROJECT_DETAIL: &str = "This draft no longer points to an available project.";
 pub const STOP_FAILED: &str = "Failed to interrupt the current turn.";
 pub const COMPACT_FAILED: &str = "Failed to compact context.";
+pub const CLEAR_GOAL_FAILED: &str = "Failed to clear goal.";
+pub const RESUME_GOAL_FAILED: &str = "Failed to resume goal.";
 pub const DISMISS: &str = "Dismiss";
-pub const FRESH_SESSION: &str = "Fresh session";
+pub const FRESH_SESSION: &str = "Your next message starts a fresh session";
+pub const FRESH_SESSION_DETAIL: &str = "The agent won't see earlier messages in this thread.";
 pub const FRESH_SESSION_OFF: &str = "Keep the current session";
+pub const STOPPING_TIP: &str = "Stopping…";
+
+pub const PREVIOUS: &str = "Previous";
+pub const NEXT_QUESTION: &str = "Next question";
+pub const SUBMIT_ANSWER: &str = "Submit answer";
+pub const SUBMIT_ANSWERS: &str = "Submit answers";
+pub const SUBMITTING_ANSWERS: &str = "Submitting...";
 
 pub const HERO: &str = "What should we build in";
+pub const HERO_PLAIN: &str = "What should we work on?";
+pub const ADD_TO_START: &str = "Add a project to start";
 pub const CHOOSE_PROJECT: &str = "Choose a project";
 pub const ADD_PROJECT: &str = "Add project";
-pub const ADD_PROJECT_PATH: &str = "/add-project";
-pub const SEARCH_PROJECTS: &str = "Search projects...";
-pub const NO_PROJECTS_FOUND: &str = "No projects found";
+pub const PROJECT_SETTINGS_PATH: &str = "/settings/projects";

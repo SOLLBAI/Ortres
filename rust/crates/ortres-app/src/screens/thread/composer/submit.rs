@@ -23,7 +23,7 @@ use super::state::{BoxId, Composer};
 use super::strings as copy;
 
 /// `PROVIDER_SEND_TURN_MAX_INPUT_CHARS`, in UTF-16 units.
-const MAX_INPUT_CHARS: usize = 120_000;
+pub const MAX_INPUT_CHARS: usize = 120_000;
 /// `STOP_PENDING_MAX_MS`
 const STOP_PENDING: Duration = Duration::from_secs(10);
 const COMPACT: &str = "/compact";
@@ -36,7 +36,11 @@ pub fn capability<'a>(config: Option<&'a Value>, name: &str) -> Option<&'a Value
 pub fn length_notice(prompt: &str) -> Option<Notice> {
     let length = prompt.encode_utf16().count();
     let excess = length.checked_sub(MAX_INPUT_CHARS + 1)? + 1;
-    let noun = if excess == 1 { "character" } else { "characters" };
+    let noun = if excess == 1 {
+        "character"
+    } else {
+        "characters"
+    };
     Some(Notice::error(format!(
         "Prompt is {} {noun} over the {}-character limit. Shorten or split it before sending.",
         en_us_integer(excess as u64),
@@ -181,12 +185,7 @@ impl Composer {
         self.ask(cx, |data| deliver(data, message), Self::sent);
     }
 
-    fn sent(
-        &mut self,
-        result: Result<(), SendError>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn sent(&mut self, result: Result<(), SendError>, window: &mut Window, cx: &mut Context<Self>) {
         let draft = self.draft(&BoxId::Thread, window, cx);
         match result {
             Ok(()) => {
@@ -196,10 +195,15 @@ impl Composer {
             }
             Err(error) => {
                 let sending = draft.sending.as_ref();
-                let notice = if sending.is_some_and(|outgoing| outgoing.is_compaction) {
-                    Notice::error(copy::COMPACT_FAILED).detail(error.to_string())
-                } else {
-                    error.notice()
+                let failure = match sending.and_then(|outgoing| outgoing.command) {
+                    Some(COMPACT) => Some(copy::COMPACT_FAILED),
+                    Some("/goal clear") => Some(copy::CLEAR_GOAL_FAILED),
+                    Some(_) => Some(copy::RESUME_GOAL_FAILED),
+                    None => None,
+                };
+                let notice = match failure {
+                    Some(failure) => Notice::error(failure).detail(error.to_string()),
+                    None => error.notice(),
                 };
                 draft.restore_failed(notice, window, cx);
                 self.show_chips(&BoxId::Thread, cx);
@@ -347,12 +351,28 @@ impl Composer {
     /// Sends `/compact` alone; the draft stays.
     pub fn compact(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let reason = self.compaction_blocked(cx);
-        let selection = self.info.model_selection.clone();
-        let thread_id = self.thread_id().map(str::to_owned);
-        let (Some(thread_id), Some(model_selection), None) = (thread_id, selection, reason) else {
-            let reason = reason.unwrap_or("Compaction is not available right now");
+        if let Some(reason) = reason {
             let notice = Notice::error("Can't compact this thread").detail(reason);
             self.report(notice, window, cx);
+            return;
+        }
+        self.send_command(COMPACT, window, cx);
+    }
+
+    /// Sends a command of the provider, such as `/goal clear`, beside the draft.
+    pub fn send_command(
+        &mut self,
+        command: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(refusal) = self.refusal(cx) {
+            self.report(refusal, window, cx);
+            return;
+        }
+        let selection = self.info.model_selection.clone();
+        let thread_id = self.thread_id().map(str::to_owned);
+        let (Some(thread_id), Some(model_selection)) = (thread_id, selection) else {
             return;
         };
         let draft = self.draft(&BoxId::Thread, window, cx);
@@ -361,14 +381,14 @@ impl Composer {
             return;
         }
         draft.sending = Some(Outgoing {
-            is_compaction: true,
+            command: Some(command),
             ..Outgoing::default()
         });
         let message = Message {
             thread_id,
-            text: COMPACT.to_owned(),
+            text: command.to_owned(),
             attachments: Vec::new(),
-            title_seed: COMPACT.to_owned(),
+            title_seed: command.to_owned(),
             model_selection,
             mode: ComposerDispatchMode::Auto,
             context: Vec::new(),
