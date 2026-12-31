@@ -8,6 +8,7 @@ pub mod files;
 mod links;
 mod load;
 pub mod patch;
+mod repositories;
 mod rows;
 pub mod strings;
 mod tool_call;
@@ -33,6 +34,7 @@ use self::expand::Wanted;
 use self::files::ChangedFiles;
 use self::links::commit_url;
 use self::load::{Commit, Loaded, Selection, Target, read_commits, read_refs};
+use self::repositories::{Reached, Repository};
 use self::turns::{Turn, turns};
 use self::view::{DiffOptions, DiffView, stat};
 use super::shared::{
@@ -85,6 +87,15 @@ pub struct DiffPanel {
     refs: Vec<String>,
     /// The folder that `commits` and `refs` were read in.
     listed: Option<(String, Option<String>)>,
+    /// The repository the Git comparisons read, by its path; the thread's folder without one.
+    repository: Option<String>,
+    /// Which of a turn's folders is shown.
+    part: Option<String>,
+    /// What the server told about the folders, and the worktree or project it was asked for.
+    reached: Reached,
+    asked_folders: Option<(Option<String>, String)>,
+    /// The thread's folder has no history of its own.
+    plain_folder: bool,
     target: Option<Target>,
     /// The comparison whose files are on screen.
     shown: Option<Target>,
@@ -114,10 +125,63 @@ fn options(hide_tests: bool, cx: &App) -> DiffOptions {
     }
 }
 
+/// A menu of folders; `None` stands for the entry that is not one of them.
+fn folder_menu(
+    id: &'static str,
+    label: String,
+    items: Vec<(Option<String>, String, String)>,
+    chosen: Option<String>,
+    panel: Entity<DiffPanel>,
+    choose: fn(&mut DiffPanel, Option<String>, &mut Context<DiffPanel>),
+) -> AnyElement {
+    menu_button(id)
+        .accessibility_label(strings::REPOSITORY.replace("{name}", &label))
+        .label(label)
+        .dropdown_caret(true)
+        .max_w(px(192.))
+        .dropdown_menu(move |menu, _, _| {
+            let menu = menu.scrollable(true).max_h(px(320.));
+            items.iter().fold(menu, |menu, (key, name, note)| {
+                let panel = panel.clone();
+                let (checked, key) = (*key == chosen, key.clone());
+                let (name, note) = (name.clone(), note.clone());
+                menu.item(
+                    PopupMenuItem::element(move |_, cx| {
+                        let muted = Theme::installed(cx).colors.muted_foreground;
+                        let note = note.clone();
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .min_w_0()
+                            .child(div().min_w_0().truncate().child(name.clone()))
+                            .when(!note.is_empty(), |row| {
+                                row.child(
+                                    div()
+                                        .ml_auto()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(note),
+                                )
+                            })
+                    })
+                    .checked(checked)
+                    .on_click(move |_, _, cx| {
+                        panel.update(cx, |this, cx| choose(this, key.clone(), cx));
+                    }),
+                )
+            })
+        })
+        .into_any_element()
+}
+
 impl DiffPanel {
     pub fn new(context: Entity<ThreadContext>, _: &mut Window, cx: &mut Context<Self>) -> Self {
         let panel = cx.weak_entity();
         let reads = panel.clone();
+        let files_of = panel.clone();
         let opens = context.clone();
         let diff = cx.new(|cx| {
             DiffView::new(options(false, cx), cx)
@@ -137,8 +201,11 @@ impl DiffPanel {
                     let _ = reads.update(cx, |this, cx| this.read_file(wanted, handle, cx));
                 }))
                 .on_open_file(Rc::new(move |path, _, cx| {
+                    let inside = files_of
+                        .upgrade()
+                        .and_then(|this| this.read(cx).repository_file(path, cx));
                     let tab = PanelTab::File {
-                        path: path.to_owned(),
+                        path: inside.unwrap_or_else(|| path.to_owned()),
                         line: None,
                     };
                     opens.update(cx, |_, cx| cx.emit(ThreadEvent::OpenPanel(tab)));
@@ -161,6 +228,11 @@ impl DiffPanel {
             commits: None,
             refs: Vec::new(),
             listed: None,
+            repository: None,
+            part: None,
+            reached: Reached::default(),
+            asked_folders: None,
+            plain_folder: false,
             target: None,
             shown: None,
             request: 0,
@@ -241,6 +313,7 @@ impl DiffPanel {
         let options = options(self.hide_tests, cx);
         self.diff
             .update(cx, |diff, cx| diff.set_options(options, cx));
+        self.ask_folders(cx);
         let target = self.wanted(cx);
         // The files of a branch may be others after a turn; a turn or a commit stays what it is.
         let is_old = turn_ended
@@ -266,15 +339,196 @@ impl DiffPanel {
         }
         let ignore_whitespace = preference("diffIgnoreWhitespace", true, cx);
         if let Selection::Turn(run) = &self.selection {
-            return Target::turn(run, &self.turns, ignore_whitespace);
+            let mut target = Target::turn(run, &self.turns, ignore_whitespace);
+            if let Some(Target::Turn { repository, .. }) = &mut target {
+                repository.clone_from(&self.part);
+            }
+            return target;
         }
-        let folder = folder(self.context.read(cx), cx)?;
+        let cwd = self.git_cwd(cx)?;
         Some(Target::Git {
             selection: self.selection.clone(),
-            cwd: folder.cwd,
+            cwd,
             base: self.base.clone(),
             ignore_whitespace,
         })
+    }
+
+    /// The repositories to choose from, the thread's folder not counted.
+    fn repositories(&self, cx: &App) -> Vec<Repository> {
+        let Some(folder) = folder(self.context.read(cx), cx) else {
+            return Vec::new();
+        };
+        repositories::listed(&self.read.0, &self.read.1, &self.reached, &folder.cwd)
+    }
+
+    /// The whole path of a file named inside the repository the diff shows.
+    fn repository_file(&self, path: &str, cx: &App) -> Option<String> {
+        if matches!(self.selection, Selection::Turn(_) | Selection::Tool(_)) {
+            return None;
+        }
+        let repository = self.chosen(&self.repositories(cx))?;
+        Some(format!("{}/{path}", repository.cwd.trim_end_matches('/')))
+    }
+
+    /// The chosen repository; a plain folder, which has none of its own, gives the first.
+    fn chosen(&self, listed: &[Repository]) -> Option<Repository> {
+        let held = self.repository.as_ref();
+        let chosen = held.and_then(|held| listed.iter().find(|it| it.path == *held));
+        chosen
+            .or_else(|| listed.first().filter(|_| self.plain_folder))
+            .cloned()
+    }
+
+    fn git_cwd(&self, cx: &App) -> Option<String> {
+        match self.chosen(&self.repositories(cx)) {
+            Some(repository) => Some(repository.cwd),
+            None => folder(self.context.read(cx), cx).map(|folder| folder.cwd),
+        }
+    }
+
+    /// Asks which repositories a project that tracks folders reaches, once per place.
+    fn ask_folders(&mut self, cx: &mut Context<Self>) {
+        if !is_connected(cx) || !may(READ_FILES, cx) {
+            return;
+        }
+        let Some(place) = self.place(cx) else {
+            return;
+        };
+        if self.asked_folders.as_ref() == Some(&place) {
+            return;
+        }
+        self.asked_folders = Some(place.clone());
+        self.reached = Reached::default();
+        let (method, payload) = match &place.0 {
+            Some(worktree) => ("filesystem.taskFolder", json!({ "worktreePath": worktree })),
+            None => ("workspace.listFolders", json!({ "projectId": place.1 })),
+        };
+        live::call(cx, method, payload, move |this: &mut Self, answer, cx| {
+            let Ok(mut answer) = answer else {
+                return;
+            };
+            if this.asked_folders.as_ref() != Some(&place) {
+                return;
+            }
+            this.reached = Reached {
+                task_folder: answer["taskFolder"].take(),
+                folders: answer["folders"].take(),
+            };
+            this.follow(cx);
+            cx.notify();
+        });
+    }
+
+    /// The thread's worktree and project, when the project tracks folders.
+    fn place(&self, cx: &App) -> Option<(Option<String>, String)> {
+        let shell = Live::get(cx)?.shell()?;
+        let snapshot = shell.snapshot.as_ref()?;
+        let thread_id = self.context.read(cx).thread_id()?;
+        let thread = snapshot.threads.iter().find(|row| row.id() == thread_id)?;
+        let project_id = thread.str("projectId")?;
+        let project = snapshot
+            .projects
+            .iter()
+            .find(|row| row.id() == project_id)?;
+        let folders = project.get("trackedFolders")?.as_array()?;
+        let worktree = thread.str("worktreePath").map(str::to_owned);
+        (!folders.is_empty()).then(|| (worktree, project_id.to_owned()))
+    }
+
+    fn choose_repository(&mut self, path: Option<String>, cx: &mut Context<Self>) {
+        self.repository = path;
+        // A commit or a base of the repository being left means nothing in the next one.
+        self.base = None;
+        if matches!(self.selection, Selection::Commit(_)) {
+            self.selection = Selection::Branch;
+        }
+        self.commits = None;
+        self.refs.clear();
+        self.follow(cx);
+        cx.notify();
+    }
+
+    /// Which repository the Git comparisons read.
+    fn repository_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if matches!(self.selection, Selection::Turn(_) | Selection::Tool(_)) {
+            return None;
+        }
+        let listed = self.repositories(cx);
+        if listed.is_empty() {
+            return None;
+        }
+        let project = folder(self.context.read(cx), cx).map(|folder| folder.project);
+        let project = project.filter(|title| !title.is_empty());
+        let project = project.unwrap_or_else(|| strings::PROJECT_FOLDER.to_owned());
+        let chosen = self.chosen(&listed);
+        let label = chosen
+            .as_ref()
+            .map_or_else(|| project.clone(), |it| it.name.clone());
+        let own = (!self.plain_folder).then_some(project);
+        let items = own
+            .into_iter()
+            .map(|name| (None, name, String::new()))
+            .chain(
+                listed
+                    .into_iter()
+                    .map(|it| (Some(it.path), it.name, String::new())),
+            )
+            .collect();
+        let chosen = chosen.map(|it| it.path);
+        Some(folder_menu(
+            "diff-repository",
+            label,
+            items,
+            chosen,
+            cx.entity(),
+            Self::choose_repository,
+        ))
+    }
+
+    /// Which of the folders a turn changed is shown.
+    fn part_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let parts = &self.loaded.repositories;
+        if !matches!(self.selection, Selection::Turn(_)) || parts.is_empty() {
+            return None;
+        }
+        let project = folder(self.context.read(cx), cx).map(|folder| folder.project);
+        let project = project.unwrap_or_else(|| strings::PROJECT_FOLDER.to_owned());
+        let name = |part: &load::Part| {
+            if part.key.is_empty() {
+                project.clone()
+            } else {
+                part.name.clone()
+            }
+        };
+        let chosen = self
+            .part
+            .clone()
+            .filter(|key| parts.iter().any(|part| part.key == *key));
+        let label = parts
+            .iter()
+            .find(|part| Some(&part.key) == chosen.as_ref())
+            .map_or_else(|| strings::ALL_REPOSITORIES.to_owned(), name);
+        let all = (None, strings::ALL_REPOSITORIES.to_owned(), String::new());
+        let items = std::iter::once(all)
+            .chain(parts.iter().map(|part| {
+                let name = name(part);
+                let folder = Some(part.folder.clone()).filter(|folder| *folder != name);
+                (Some(part.key.clone()), name, folder.unwrap_or_default())
+            }))
+            .collect();
+        Some(folder_menu(
+            "diff-part",
+            label,
+            items,
+            chosen,
+            cx.entity(),
+            |this, part, cx| {
+                this.part = part;
+                this.follow(cx);
+                cx.notify();
+            },
+        ))
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -381,15 +635,17 @@ impl DiffPanel {
         if !is_connected(cx) || !may(READ_FILES, cx) {
             return;
         }
-        let Some(folder) = folder(self.context.read(cx), cx) else {
+        let own = folder(self.context.read(cx), cx).map(|folder| folder.cwd);
+        let Some(cwd) = self.git_cwd(cx) else {
             return;
         };
-        let key = (folder.cwd.clone(), self.base.clone());
+        let is_own = own.as_ref() == Some(&cwd);
+        let key = (cwd.clone(), self.base.clone());
         if self.listed.as_ref() == Some(&key) {
             return;
         }
         self.listed = Some(key.clone());
-        let mut commits = json!({ "cwd": folder.cwd });
+        let mut commits = json!({ "cwd": cwd });
         if let Some(base) = &self.base {
             commits["baseRef"] = json!(base);
         }
@@ -408,9 +664,16 @@ impl DiffPanel {
         live::call(
             cx,
             "vcs.listRefs",
-            json!({ "cwd": folder.cwd, "limit": MOST_REFS }),
+            json!({ "cwd": cwd, "limit": MOST_REFS }),
             move |this: &mut Self, answer, cx| {
                 if this.listed.as_ref() == Some(&key) {
+                    if is_own && let Ok(answer) = &answer {
+                        let plain = answer["isRepo"] == Value::Bool(false);
+                        if plain != this.plain_folder {
+                            this.plain_folder = plain;
+                            this.follow(cx);
+                        }
+                    }
                     this.refs = answer.map(|it| read_refs(&it)).unwrap_or_default();
                     cx.notify();
                 }
@@ -420,12 +683,15 @@ impl DiffPanel {
 
     fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
         self.selection = selection;
+        self.part = None;
         self.follow(cx);
         cx.notify();
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.listed = None;
+        self.asked_folders = None;
+        self.ask_folders(cx);
         self.list(cx);
         self.load(cx);
     }
@@ -503,6 +769,11 @@ impl DiffPanel {
         let Selection::Commit(sha) = &self.selection else {
             return None;
         };
+        // The project's identity says nothing about another repository.
+        let identity = match self.chosen(&self.repositories(cx)) {
+            Some(_) => Value::Null,
+            None => self.repository_identity(cx),
+        };
         let text = div()
             .id("diff-commit")
             .flex_none()
@@ -510,7 +781,7 @@ impl DiffPanel {
             .font_family(theme.typography.code_font_family.clone())
             .text_color(theme.colors.muted_foreground)
             .child(short(sha).to_owned());
-        Some(match commit_url(&self.repository_identity(cx), sha) {
+        Some(match commit_url(&identity, sha) {
             Some(url) => {
                 let hint = SharedString::from(url.clone());
                 text.underline()
@@ -618,6 +889,8 @@ impl DiffPanel {
             .min_w_0()
             .overflow_hidden()
             .child(self.scope_menu(cx))
+            .children(self.repository_menu(cx))
+            .children(self.part_menu(cx))
             .children(self.commit_link(theme, cx))
             .when(self.selection == Selection::Branch, |bar| {
                 let head = self.loaded.head.clone();
