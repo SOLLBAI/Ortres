@@ -81,8 +81,7 @@ fn connect(
     data.add_transport(LOCAL_ENVIRONMENT, server.clone(), None);
     cx.update(|cx| cx.set_global(Live::with_data(Arc::new(data))));
     let target = Target::from_route(&Route::parse(ADDRESS));
-    let screen =
-        cx.update(|cx| cx.new(|cx| PullRequestScreen::live(Theme::light(), target, None, cx)));
+    let screen = cx.update(|cx| cx.new(|cx| PullRequestScreen::live(Theme::light(), target, cx)));
     cx.run_until_parked();
     (runtime, server, screen)
 }

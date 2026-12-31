@@ -23,6 +23,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::actions::Actions;
+use super::code::Code;
 use super::comment::Comments;
 use super::guide::Guide;
 use super::pickers::Pickers;
@@ -31,7 +32,6 @@ use super::timeline::{Activities, TabList};
 use crate::data::DataError;
 use crate::live::{self, Live};
 use crate::shell::Shell;
-use crate::shell::placeholder::{has_web_base, web_url};
 use crate::theme::Theme;
 use crate::ui::{
     Alert, AlertVariant, Button, ButtonSize, ButtonVariant, Empty, Skeleton, ToastData,
@@ -49,12 +49,8 @@ pub fn render(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) -
     let target = Target::from_route(shell.route());
     // Another pull request is another page, with its own drafts.
     let key = format!("{SCREEN_ID}:{}", shell.route().search());
-    let web_url = shell
-        .web_base_url()
-        .filter(|base| has_web_base(Some(base)))
-        .map(|base| web_url(base, shell.route()));
     shell.view("main", key, window, cx, |_, cx| {
-        PullRequestScreen::live(theme, target, web_url, cx)
+        PullRequestScreen::live(theme, target, cx)
     })
 }
 
@@ -63,6 +59,7 @@ pub enum Tab {
     Summary,
     Guide,
     Timeline,
+    Code,
 }
 
 /// One read of the server: the last answer stays while the next one is on its way.
@@ -128,8 +125,6 @@ pub(super) fn decode<T: DeserializeOwned>(
 pub struct PullRequestScreen {
     pub(super) theme: Theme,
     pub(super) target: Option<Target>,
-    /// This page of the web app, for what this one does not have yet.
-    pub(super) web_url: Option<String>,
     pub(super) reference: Option<Reference>,
     pub(super) connected: bool,
     pub(super) detail: Loaded<Detail>,
@@ -155,6 +150,7 @@ pub struct PullRequestScreen {
     pub(super) pickers: Pickers,
     pub(super) activities: Activities,
     pub(super) guide: Guide,
+    pub(super) code: Code,
     summary: summary::View,
     summary_list: TabList<summary::Row>,
     toasts: ToastManager,
@@ -172,7 +168,6 @@ impl PullRequestScreen {
         Self {
             theme,
             target,
-            web_url: None,
             reference: None,
             connected: false,
             detail: Loaded::default(),
@@ -194,6 +189,7 @@ impl PullRequestScreen {
             pickers: Pickers::default(),
             activities: Activities::default(),
             guide: Guide::default(),
+            code: Code::default(),
             summary: summary::View::default(),
             summary_list: TabList::default(),
             toasts: ToastManager::new(),
@@ -207,14 +203,8 @@ impl PullRequestScreen {
     }
 
     /// The page on the server, which it follows.
-    pub fn live(
-        theme: Theme,
-        target: Option<Target>,
-        web_url: Option<String>,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn live(theme: Theme, target: Option<Target>, cx: &mut Context<Self>) -> Self {
         let mut screen = Self::empty(theme, target);
-        screen.web_url = web_url;
         screen.follow(cx);
         screen.live = Some(cx.observe_global::<Live>(|this, cx| this.follow(cx)));
         screen
@@ -291,6 +281,7 @@ impl PullRequestScreen {
             self.guide.can_write = self.allowed("pullRequests.generateReviewGuide", cx);
             self.load(cx);
         }
+        self.sync_code_options(cx);
         if changed {
             cx.notify();
         }
@@ -348,9 +339,13 @@ impl PullRequestScreen {
             .clone()
             .filter(|_| self.detail.error.is_none())
         {
+            let shown = self.shown_head.clone();
             // The first settled head is the one the reader sees; later ones ask first.
             if self.shown_head.is_none() || !detail.is_open() {
                 self.shown_head = detail.head_sha.clone();
+            }
+            if shown != self.shown_head {
+                self.load_code(cx);
             }
             // Newer than what the poll said before it.
             self.checks = None;
@@ -480,6 +475,8 @@ impl PullRequestScreen {
                 this.invalidating = false;
                 if take_new_head {
                     this.shown_head = None;
+                } else {
+                    this.load_code(cx);
                 }
                 this.load(cx);
             },
@@ -755,6 +752,7 @@ impl Render for PullRequestScreen {
             Tab::Summary => self.summary_tab(cx),
             Tab::Guide => self.guide_tab(&detail, window, cx),
             Tab::Timeline => self.timeline_tab(&detail, cx),
+            Tab::Code => self.code_tab(&detail, cx),
         };
         let mut toasts = ToastStack::new("pull-request-toasts", ToastPosition::BottomRight);
         for toast in self.toasts.toasts() {

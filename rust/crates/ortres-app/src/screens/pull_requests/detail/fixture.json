@@ -3,6 +3,7 @@
     "provider": "github",
     "capabilities": {
       "diff": true,
+      "viewedFiles": "host",
       "comment": true,
       "actions": [
         "merge",

@@ -36,6 +36,8 @@ const TINT: f32 = 0.16;
 const HORIZONTAL_STEP: f32 = 40.;
 
 pub type OnComment = Rc<dyn Fn(Comment, &mut Window, &mut App)>;
+/// What a page adds at the end of the row that names a file.
+pub type FileExtra = Rc<dyn Fn(&File, &mut App) -> AnyElement>;
 pub type OnOpenFile = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,6 +73,9 @@ pub struct DiffView {
     draft: Option<Draft>,
     on_comment: Option<OnComment>,
     on_open_file: Option<OnOpenFile>,
+    file_extra: Option<FileExtra>,
+    /// What the button that sends a comment says.
+    comment_label: &'static str,
 }
 
 impl DiffView {
@@ -94,6 +99,8 @@ impl DiffView {
             draft: None,
             on_comment: None,
             on_open_file: None,
+            file_extra: None,
+            comment_label: strings::COMMENT,
         }
     }
 
@@ -107,6 +114,30 @@ impl DiffView {
     pub fn on_open_file(mut self, handler: OnOpenFile) -> Self {
         self.on_open_file = Some(handler);
         self
+    }
+
+    pub fn comment_label(mut self, label: &'static str) -> Self {
+        self.comment_label = label;
+        self
+    }
+
+    pub fn file_extra(mut self, extra: FileExtra) -> Self {
+        self.file_extra = Some(extra);
+        self
+    }
+
+    /// Whether the reader is close enough to the end to need the next part of the diff.
+    pub fn is_near_end(&self) -> bool {
+        const AHEAD: usize = 200;
+        self.list.logical_scroll_top().item_ix + AHEAD >= self.rows.len()
+    }
+
+    /// Folds or unfolds files by their keys.
+    pub fn fold(&mut self, files: Vec<(String, bool)>, cx: &mut Context<Self>) {
+        if !files.is_empty() {
+            self.folds.extend(files);
+            self.lay_out(cx);
+        }
     }
 
     pub fn document(&self) -> &Arc<Document> {
@@ -686,6 +717,7 @@ impl DiffView {
             )
             .child(div().flex_1())
             .child(stat(file.added, file.removed, theme))
+            .children(self.file_extra.as_ref().map(|extra| extra(file, cx)))
             .into_any_element()
     }
 
@@ -741,7 +773,7 @@ impl DiffView {
                     )
                     .child(
                         Button::new("diff-comment-send")
-                            .label(strings::COMMENT)
+                            .label(self.comment_label)
                             .size(ButtonSize::Xs)
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.send_comment(window, cx)),

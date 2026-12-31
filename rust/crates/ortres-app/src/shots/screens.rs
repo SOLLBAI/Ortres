@@ -238,6 +238,17 @@ pub fn pull_request_summary(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyV
     pull_request(theme, cx, screens::pull_requests::detail::Tab::Summary)
 }
 
+pub fn pull_request_code(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    use screens::pull_requests::detail::{PullRequestScreen, Tab};
+    let theme = theme.clone();
+    cx.new(|cx| {
+        let mut screen = PullRequestScreen::recorded(theme, Tab::Code);
+        screen.show_recorded_code(cx);
+        screen
+    })
+    .into()
+}
+
 pub fn pull_request_guide(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
     pull_request(theme, cx, screens::pull_requests::detail::Tab::Guide)
 }

@@ -9,9 +9,9 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use super::comment::strings as comment_copy;
-use super::detail::PullRequestScreen;
 use super::detail::model::{Commit, Detail, counted, login_of, short_sha};
 use super::detail::parts::{avatar, diff_stat, hinted, icon, outcome_look, state_look};
+use super::detail::{PullRequestScreen, Tab};
 use crate::shell::Shell;
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton};
 use model::{Conversation, Row, latest_verdicts, timeline, visible_body};
@@ -122,7 +122,10 @@ impl PullRequestScreen {
                 let Some(commit) = activity.commits.get(index) else {
                     return gpui_kit::Empty.into_any_element();
                 };
-                (self.commit_marker(commit), self.commit_row(commit))
+                (
+                    self.commit_marker(commit),
+                    self.commit_row(commit, detail, cx),
+                )
             }
             Row::Comments(members) => {
                 let items: Vec<_> = members
@@ -235,14 +238,26 @@ impl PullRequestScreen {
         avatar(&self.theme, commit.authors.first(), 24.).into_any_element()
     }
 
-    fn commit_row(&self, commit: &Commit) -> AnyElement {
+    fn commit_row(&self, commit: &Commit, detail: &Detail, cx: &mut Context<Self>) -> AnyElement {
         let headline = if commit.message_headline.is_empty() {
             copy::UNTITLED_COMMIT.to_owned()
         } else {
             commit.message_headline.clone()
         };
+        let oid = commit.oid.clone();
         self.line()
+            .id(SharedString::from(format!("timeline-commit-{oid}")))
             .flex_nowrap()
+            .when(detail.capabilities.diff, |row| {
+                row.role(Role::Button)
+                    .tab_index(0)
+                    .cursor_pointer()
+                    .hover(|row| row.text_color(self.theme.colors.foreground))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.select_tab(Tab::Code, cx);
+                        this.select_commit(Some(oid.clone()), cx);
+                    }))
+            })
             .child(div().min_w_0().truncate().child(headline))
             .child(
                 div()

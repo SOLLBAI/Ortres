@@ -368,6 +368,8 @@ pub struct Capabilities {
     pub stack_actions: bool,
     pub stack_auto_merge: bool,
     pub labels: bool,
+    /// Who keeps the ticks of read files: the `host` or this `environment`.
+    pub viewed_files: Option<String>,
     pub mentions: bool,
     pub reference_sigils: Vec<String>,
 }

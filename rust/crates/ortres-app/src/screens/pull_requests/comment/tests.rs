@@ -57,9 +57,11 @@ fn a_reaction_names_the_first_people() {
 
 #[test]
 fn only_an_approval_needs_no_words() {
-    assert!(can_submit("approve", ""));
-    assert!(!can_submit("comment", "  "));
-    assert!(can_submit("request-changes", "Rename it"));
+    assert!(can_submit("approve", "github", "", 0));
+    assert!(!can_submit("comment", "github", "  ", 0));
+    assert!(can_submit("request-changes", "forgejo", "Rename it", 0));
+    assert!(can_submit("request-changes", "github", "", 1));
+    assert!(!can_submit("request-changes", "forgejo", "", 1));
 }
 
 #[test]

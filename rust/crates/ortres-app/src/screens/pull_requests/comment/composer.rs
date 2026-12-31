@@ -40,8 +40,12 @@ pub(super) struct Composer {
 }
 
 /// Forgejo wants a summary with a request for changes; an approval needs none anywhere.
-pub(super) fn can_submit(verdict: &str, summary: &str) -> bool {
-    verdict == "approve" || !summary.trim().is_empty()
+pub(super) fn can_submit(verdict: &str, provider: &str, summary: &str, comments: usize) -> bool {
+    let has_summary = !summary.trim().is_empty();
+    if verdict == "request-changes" && provider == "forgejo" {
+        return has_summary;
+    }
+    verdict == "approve" || has_summary || comments > 0
 }
 
 fn summary_placeholder(verdict: &str, provider: &str) -> &'static str {
@@ -235,16 +239,20 @@ impl PullRequestScreen {
             return;
         };
         let verdict = composer.verdict;
+        let provider = self.detail.value.as_ref().map_or("", |it| &it.provider);
+        let comments = &self.code.pending;
         let body = composer.summary.read(cx).value(cx);
-        if composer.submitting || !can_submit(verdict, &body) {
+        if composer.submitting || !can_submit(verdict, provider, &body, comments.len()) {
             return;
         }
         composer.submitting = true;
         composer
             .summary
             .update(cx, |text, cx| text.set_disabled(true, cx));
+        let sent: Vec<u64> = comments.iter().map(|comment| comment.id).collect();
+        let comments: Vec<_> = comments.iter().map(|comment| &comment.payload).collect();
         let mut payload =
-            reference.with(json!({ "verdict": verdict, "body": body, "comments": [] }));
+            reference.with(json!({ "verdict": verdict, "body": body, "comments": comments }));
         if let Some(head) = &self.shown_head {
             payload["expectedHeadSha"] = json!(head);
         }
@@ -270,6 +278,10 @@ impl PullRequestScreen {
                         };
                         this.comments.composer_open = false;
                         this.comments.clear_summary = true;
+                        // Comments written meanwhile wait for the next review.
+                        this.code
+                            .pending
+                            .retain(|comment| !sent.contains(&comment.id));
                         this.toast(ToastType::Success, title, None, cx);
                     }
                     Err(error) => {
@@ -513,7 +525,14 @@ impl PullRequestScreen {
 
     fn review_form(&self, composer: &Composer, cx: &mut Context<Self>) -> AnyElement {
         let summary = composer.summary.read(cx).value(cx);
-        let ready = !composer.submitting && can_submit(composer.verdict, &summary);
+        let provider = self.detail.value.as_ref().map_or("", |it| &it.provider);
+        let ready = !composer.submitting
+            && can_submit(
+                composer.verdict,
+                provider,
+                &summary,
+                self.code.pending.len(),
+            );
         div()
             .flex()
             .flex_col()

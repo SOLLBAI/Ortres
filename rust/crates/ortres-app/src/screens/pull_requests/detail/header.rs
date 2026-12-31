@@ -437,8 +437,15 @@ impl PullRequestScreen {
             .into_any_element()
     }
 
-    pub(super) fn select_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+    pub(in crate::screens::pull_requests) fn select_tab(
+        &mut self,
+        tab: Tab,
+        cx: &mut Context<Self>,
+    ) {
         self.tab = tab;
+        if tab == Tab::Code {
+            self.open_code(cx);
+        }
         cx.notify();
     }
 
@@ -452,6 +459,9 @@ impl PullRequestScreen {
             tabs.push((Tab::Guide, copy::TAB_GUIDE));
         }
         tabs.push((Tab::Timeline, copy::TAB_TIMELINE));
+        if detail.capabilities.diff {
+            tabs.push((Tab::Code, copy::TAB_CODE));
+        }
         let tabs = tabs.into_iter().map(|(tab, label)| {
             Button::new(format!("pull-request-tab-{label}"))
                 .label(label)
@@ -463,8 +473,6 @@ impl PullRequestScreen {
                 })
                 .on_click(cx.listener(move |this, _, _, cx| this.select_tab(tab, cx)))
         });
-        // The code is read in the web app until this one draws a diff.
-        let code = self.web_url.clone().unwrap_or_else(|| detail.url.clone());
         div()
             .id("pull-request-tabs")
             .aria_label(copy::TABS)
@@ -477,21 +485,11 @@ impl PullRequestScreen {
             .border_t_1()
             .border_color(self.theme.colors.border)
             .children(tabs)
-            .when(detail.capabilities.diff, |bar| {
-                bar.child(
-                    Button::new("pull-request-tab-Code")
-                        .label(copy::TAB_CODE)
-                        .icon(AssetIcon::ExternalLink)
-                        .size(ButtonSize::Xs)
-                        .variant(ButtonVariant::Ghost)
-                        .on_click(move |_, _, cx| cx.open_url(&code)),
-                )
-            })
             .child(div().flex_1())
             .children(match self.tab {
                 Tab::Summary => Some(self.checks_line(detail, cx)),
                 Tab::Timeline => Some(self.timeline_counts(cx)),
-                Tab::Guide => None,
+                Tab::Guide | Tab::Code => None,
             })
     }
 
