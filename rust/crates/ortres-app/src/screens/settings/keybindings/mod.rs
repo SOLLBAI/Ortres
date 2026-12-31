@@ -931,9 +931,9 @@ impl Render for KeybindingsScreen {
                                     theme.colors.foreground
                                 })
                                 .child(if current_query.is_empty() {
-                                    copy::SEARCH_KEYBINDINGS
+                                    copy::SEARCH_KEYBINDINGS.to_owned()
                                 } else {
-                                    current_query.as_str()
+                                    current_query.clone()
                                 }),
                         )
                         .children((!read_only).then(|| {
@@ -985,9 +985,12 @@ impl Render for KeybindingsScreen {
                                 format!("reset-{id}"),
                                 copy::RESET_TO_DEFAULT,
                                 false,
-                                move |this, cx| {
-                                    this.model.reset_row(&id, &on_mutation);
-                                    cx.notify();
+                                {
+                                    let id = id.clone();
+                                    move |this, cx| {
+                                        this.model.reset_row(&id, &on_mutation);
+                                        cx.notify();
+                                    }
                                 },
                                 cx,
                             ));
@@ -1100,9 +1103,9 @@ impl Render for KeybindingsScreen {
                             .text_size(theme.typography.text_2xs)
                             .text_color(theme.colors.muted_foreground)
                             .child(if draft.is_empty() {
-                                copy::PRESS_SHORTCUT
+                                copy::PRESS_SHORTCUT.to_owned()
                             } else {
-                                draft.as_str()
+                                draft.clone()
                             }),
                     )
                     .child(
@@ -1110,9 +1113,9 @@ impl Render for KeybindingsScreen {
                             .text_size(theme.typography.text_2xs)
                             .text_color(theme.colors.muted_foreground)
                             .child(if when.is_empty() {
-                                copy::ALWAYS
+                                copy::ALWAYS.to_owned()
                             } else {
-                                when.as_str()
+                                when.clone()
                             }),
                     )
                     .children((!conflicts.is_empty()).then(|| {

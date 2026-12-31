@@ -963,11 +963,11 @@ fn installations_scopes_environments_and_status_copy_the_logic() {
 #[test]
 fn loading_failed_denied_disconnected_and_empty_states() {
     let loading = ScreenState::loading();
-    let lv = view(&loading, &Theme::dark(), 600.0, 0);
+    let lv = super::view(&loading, &Theme::dark(), 600.0, 0);
     assert!(lv.loading && lv.cards.is_empty() && lv.unavailable.is_none() && lv.empty.is_none());
     let mut failed = ready();
     failed.catalog = CatalogLoad::Failed("Could not load the marketplace.".into());
-    let fv = view(&failed, &Theme::dark(), 600.0, 0);
+    let fv = super::view(&failed, &Theme::dark(), 600.0, 0);
     assert_eq!(
         fv.unavailable.as_ref().unwrap().0,
         "Could not load the marketplace."
@@ -976,16 +976,16 @@ fn loading_failed_denied_disconnected_and_empty_states() {
     assert!(fv.cards.is_empty() && fv.empty.is_none());
     let mut denied = ready();
     denied.connection = Connection::Denied;
-    let dv = view(&denied, &Theme::dark(), 600.0, 0);
+    let dv = super::view(&denied, &Theme::dark(), 600.0, 0);
     assert!(dv.denied && dv.cards.is_empty() && !denied.can_operate());
     let mut disconnected = ready();
     disconnected.connection = Connection::Disconnected("Connection lost".into());
-    let xv = view(&disconnected, &Theme::dark(), 600.0, 0);
+    let xv = super::view(&disconnected, &Theme::dark(), 600.0, 0);
     assert_eq!(xv.disconnected.as_deref(), Some("Connection lost"));
     assert!(xv.cards.is_empty());
     let mut empty = ready();
     empty.query = "zzz-no-match".into();
-    let ev = view(&empty, &Theme::dark(), 600.0, 0);
+    let ev = super::view(&empty, &Theme::dark(), 600.0, 0);
     assert_eq!(ev.empty, Some((s::NO_RESOURCES, s::NO_RESOURCES_DESC)));
     assert_eq!(ev.total_cards, 0);
     assert_eq!(ev.machine.0, s::INSTALLING_ON);
@@ -995,7 +995,7 @@ fn loading_failed_denied_disconnected_and_empty_states() {
 #[test]
 fn sections_cards_details_and_installed_library_copy_the_page() {
     let state = ready();
-    let view = view(&state, &Theme::dark(), 900.0, 0);
+    let view = super::view(&state, &Theme::dark(), 900.0, 0);
     assert_eq!(
         view.sidebar.iter().map(|tab| tab.label).collect::<Vec<_>>(),
         vec![
@@ -1038,25 +1038,27 @@ fn sections_cards_details_and_installed_library_copy_the_page() {
     assert!(!view.library_section);
     let mut sections = state.clone();
     sections.section = Section::Installed;
-    let iv = view(&sections, &Theme::dark(), 900.0, 0);
+    let iv = super::view(&sections, &Theme::dark(), 900.0, 0);
     assert_eq!(iv.title, s::INSTALLED);
     assert_eq!(iv.description, s::INSTALLED_DESC);
     assert_eq!(iv.total_cards, 2);
     assert!(iv.library_section);
     let mut updates = state.clone();
     updates.section = Section::Updates;
-    let uv = view(&updates, &Theme::dark(), 900.0, 0);
+    let uv = super::view(&updates, &Theme::dark(), 900.0, 0);
     assert_eq!(uv.title, s::UPDATES);
     assert_eq!(uv.description, s::UPDATES_DESC);
     assert_eq!(uv.total_cards, 1);
     assert_eq!(uv.cards[0].id, "demo/skill");
     let mut mcp = state.clone();
     mcp.section = Section::Mcp;
-    assert_eq!(view(&mcp, &Theme::dark(), 900.0, 0).total_cards, 1);
+    assert_eq!(super::view(&mcp, &Theme::dark(), 900.0, 0).total_cards, 1);
     // Detail panels for all four categories.
     let mut selected = state.clone();
     selected.selected_id = Some("demo/integration".into());
-    let dv = view(&selected, &Theme::dark(), 900.0, 0).detail.unwrap();
+    let dv = super::view(&selected, &Theme::dark(), 900.0, 0)
+        .detail
+        .unwrap();
     assert_eq!(dv.name, "Demo Integration");
     assert_eq!(dv.meta, "Demo Publisher · v1.0.0 · 2026-12-20T10:00:00Z");
     assert_eq!(dv.details[0].title, s::INTEGRATION_DETAILS);
@@ -1071,7 +1073,9 @@ fn sections_cards_details_and_installed_library_copy_the_page() {
     );
     assert!(dv.configure.is_none() && dv.test.is_none());
     selected.selected_id = Some("demo/mcp".into());
-    let mv = view(&selected, &Theme::dark(), 900.0, 0).detail.unwrap();
+    let mv = super::view(&selected, &Theme::dark(), 900.0, 0)
+        .detail
+        .unwrap();
     assert_eq!(mv.details[0].title, s::MCP_DETAILS);
     assert!(mv.details[0].lines.contains(&"Transport: stdio".to_owned()));
     assert!(
@@ -1092,7 +1096,9 @@ fn sections_cards_details_and_installed_library_copy_the_page() {
             && mv.uninstall.is_some()
     );
     selected.selected_id = Some("demo/skill".into());
-    let sv = view(&selected, &Theme::dark(), 900.0, 0).detail.unwrap();
+    let sv = super::view(&selected, &Theme::dark(), 900.0, 0)
+        .detail
+        .unwrap();
     assert_eq!(sv.details[0].title, s::SKILL_DETAILS);
     assert!(sv.details[0].lines[0].contains("Format: markdown"));
     assert_eq!(sv.details[0].code.as_deref(), Some("SKILL.md"));
@@ -1105,7 +1111,9 @@ fn sections_cards_details_and_installed_library_copy_the_page() {
             .any(|line| line == "Scope: 1 project")
     );
     selected.selected_id = Some("demo/template".into());
-    let tv = view(&selected, &Theme::dark(), 900.0, 0).detail.unwrap();
+    let tv = super::view(&selected, &Theme::dark(), 900.0, 0)
+        .detail
+        .unwrap();
     assert_eq!(tv.details[0].title, s::AGENT_TEMPLATE_DETAILS);
     assert!(
         tv.details[0]
@@ -1135,7 +1143,7 @@ fn install_dialog_and_uninstall_prompt_work_through_one_boundary() {
     );
     let target = state.install_target().unwrap();
     assert_eq!(target.id, "demo/integration");
-    let view = view(&state, &Theme::dark(), 900.0, 0);
+    let view = super::view(&state, &Theme::dark(), 900.0, 0);
     let dialog = view.install_dialog.unwrap();
     assert_eq!(dialog.title, "Install Demo Integration");
     assert_eq!(dialog.summary, target.summary);
@@ -1181,7 +1189,7 @@ fn install_dialog_and_uninstall_prompt_work_through_one_boundary() {
         UiAction::OpenInstall("demo/mcp".into()),
         &mut rec,
     );
-    let mv = view(&state, &Theme::dark(), 900.0, 0)
+    let mv = super::view(&state, &Theme::dark(), 900.0, 0)
         .install_dialog
         .unwrap();
     assert_eq!(mv.title, "Configure Demo MCP");
@@ -1193,7 +1201,7 @@ fn install_dialog_and_uninstall_prompt_work_through_one_boundary() {
         UiAction::SetDialogScope(InstallScope::Project),
         &mut rec,
     );
-    let mv = view(&state, &Theme::dark(), 900.0, 0)
+    let mv = super::view(&state, &Theme::dark(), 900.0, 0)
         .install_dialog
         .unwrap();
     assert_eq!(
@@ -1217,7 +1225,7 @@ fn install_dialog_and_uninstall_prompt_work_through_one_boundary() {
         UiAction::SetDialogScope(InstallScope::Agent),
         &mut rec,
     );
-    let mv = view(&state, &Theme::dark(), 900.0, 0)
+    let mv = super::view(&state, &Theme::dark(), 900.0, 0)
         .install_dialog
         .unwrap();
     assert_eq!(
@@ -1241,7 +1249,7 @@ fn install_dialog_and_uninstall_prompt_work_through_one_boundary() {
     assert!(state.install_dialog.is_none());
     // Uninstall confirm and prompt copy.
     open_uninstall(&mut state, "demo/mcp");
-    let prompt = view(&state, &Theme::dark(), 900.0, 0)
+    let prompt = super::view(&state, &Theme::dark(), 900.0, 0)
         .uninstall_prompt
         .unwrap();
     assert_eq!(prompt.0, "Uninstall \"Demo MCP\"?");
@@ -1377,7 +1385,7 @@ fn all_mutations_go_through_dispatch_and_permission_gate() {
 fn search_tags_sort_suggestions_and_toasts_copy_page_behaviour() {
     let mut state = ready();
     let mut rec = recorder();
-    let v = view(&state, &Theme::dark(), 900.0, 0);
+    let v = super::view(&state, &Theme::dark(), 900.0, 0);
     assert_eq!(v.search_placeholder, s::SEARCH_MARKETPLACE);
     assert_eq!(v.sort.1, s::RECOMMENDED);
     assert_eq!(
@@ -1394,12 +1402,12 @@ fn search_tags_sort_suggestions_and_toasts_copy_page_behaviour() {
     );
     assert!(v.clear_tag.is_none());
     apply_ui(&mut state, UiAction::SetQuery("dem".into()), &mut rec);
-    let v = view(&state, &Theme::dark(), 900.0, 0);
+    let v = super::view(&state, &Theme::dark(), 900.0, 0);
     assert_eq!(v.suggestions.len(), 4);
     assert_eq!(v.cards.len(), 4);
     apply_ui(&mut state, UiAction::SetQuery("x".into()), &mut rec);
     assert!(
-        view(&state, &Theme::dark(), 900.0, 0)
+        super::view(&state, &Theme::dark(), 900.0, 0)
             .suggestions
             .is_empty(),
         "one character offers no suggestions"
@@ -1410,7 +1418,7 @@ fn search_tags_sort_suggestions_and_toasts_copy_page_behaviour() {
         UiAction::SetTag(Some("service".into())),
         &mut rec,
     );
-    let v = view(&state, &Theme::dark(), 900.0, 0);
+    let v = super::view(&state, &Theme::dark(), 900.0, 0);
     assert_eq!(v.tag.as_ref().unwrap().0, "Tag: service");
     assert_eq!(
         v.clear_tag.as_ref().unwrap().aria_label.as_deref(),
@@ -1423,7 +1431,7 @@ fn search_tags_sort_suggestions_and_toasts_copy_page_behaviour() {
     );
     apply_ui(&mut state, UiAction::SetSort(Sort::Name), &mut rec);
     apply_ui(&mut state, UiAction::SetTag(None), &mut rec);
-    let v = view(&state, &Theme::dark(), 900.0, 0);
+    let v = super::view(&state, &Theme::dark(), 900.0, 0);
     assert_eq!(v.sort.1, s::NAME);
     assert_eq!(v.total_cards, 4);
     apply_ui(
@@ -1536,32 +1544,32 @@ fn long_card_lists_draw_only_the_visible_window_and_stay_pure() {
         .collect();
     state.catalog = CatalogLoad::Ready;
     assert_eq!(state.visible_items().len(), 100);
-    let v = view(&state, &Theme::dark(), 600.0, 0);
+    let v = super::view(&state, &Theme::dark(), 600.0, 0);
     assert_eq!(v.total_cards, 100);
     assert!(
         v.cards.len() <= 4,
         "only the visible cards are built, got {}",
         v.cards.len()
     );
-    let scrolled = view(&state, &Theme::dark(), 600.0, 50);
+    let scrolled = super::view(&state, &Theme::dark(), 600.0, 50);
     assert_eq!(scrolled.cards[0].name, "Item 050");
     assert!(scrolled.cards_top > 0.0);
     assert_eq!(ui::visible_range(0, 0, 600.0, 208.0), 0..0);
     assert_eq!(
-        view(&state, &Theme::dark(), 600.0, 0),
-        view(&state, &Theme::dark(), 600.0, 0),
+        super::view(&state, &Theme::dark(), 600.0, 0),
+        super::view(&state, &Theme::dark(), 600.0, 0),
         "no timer-driven repaint"
     );
     assert_eq!(
-        view(&state, &Theme::dark(), 0.0, 0).cards.len(),
+        super::view(&state, &Theme::dark(), 0.0, 0).cards.len(),
         100,
         "zero height means everything for screenshots"
     );
     assert_eq!(
-        view(&state, &Theme::light(), 600.0, 0).cards,
-        view(&state, &Theme::dark(), 600.0, 0).cards
+        super::view(&state, &Theme::light(), 600.0, 0).cards,
+        super::view(&state, &Theme::dark(), 600.0, 0).cards
     );
-    let layout = view(&state, &Theme::dark(), 600.0, 0).layout;
+    let layout = super::view(&state, &Theme::dark(), 600.0, 0).layout;
     assert_eq!(layout.width, 900.0);
     assert_eq!(layout.columns, 2, "900 px uses the two-column card grid");
     assert_eq!(layout.card_height, 208.0);

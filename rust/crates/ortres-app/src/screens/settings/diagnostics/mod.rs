@@ -1763,7 +1763,7 @@ impl DiagnosticsScreen {
             div()
                 .flex()
                 .gap_2()
-                .py_2
+                .py_2()
                 .text_size(theme.typography.text_2xs)
                 .text_color(theme.colors.muted_foreground)
                 .child(copy::CPU_AVERAGE)
@@ -1808,7 +1808,7 @@ impl DiagnosticsScreen {
                 div()
                     .flex()
                     .gap_2()
-                    .py_2
+                    .py_2()
                     .border_b_1()
                     .border_color(theme.colors.border)
                     .child(label)
@@ -1880,7 +1880,7 @@ impl DiagnosticsScreen {
             div()
                 .flex()
                 .gap_2()
-                .py_2
+                .py_2()
                 .text_size(theme.typography.text_2xs)
                 .text_color(theme.colors.muted_foreground)
                 .child(copy::KIND)

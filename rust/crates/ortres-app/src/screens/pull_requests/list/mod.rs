@@ -87,6 +87,8 @@ pub struct ProjectError {
     #[serde(default)]
     pub repository: Option<String>,
     pub reason: String,
+    #[serde(default)]
+    pub message: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -381,7 +383,7 @@ impl Screen {
             return ListState::RepositoryAccessRequired { repository: access };
         }
         if let Some(error) = scoped_error(&self.fixture.errors, &self.filters) {
-            return ListState::ScopedError(error.message);
+            return ListState::ScopedError(error.message.clone());
         }
         ListState::Ready
     }

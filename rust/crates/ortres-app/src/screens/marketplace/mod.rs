@@ -1784,11 +1784,11 @@ fn detail_model(state: &ScreenState, item: &MarketplaceItem, can: bool) -> Detai
             title: s::AGENT_TEMPLATE_DETAILS,
             lines: vec![
                 s::role_value(&info.role),
-                s::recommended_tools(if info.recommended_tools.is_empty() {
-                    s::NONE
+                if info.recommended_tools.is_empty() {
+                    s::recommended_tools(s::NONE)
                 } else {
-                    &info.recommended_tools.join(", ")
-                }),
+                    s::recommended_tools(&info.recommended_tools.join(", "))
+                },
                 s::recommended_model(
                     info.recommended_model
                         .as_deref()

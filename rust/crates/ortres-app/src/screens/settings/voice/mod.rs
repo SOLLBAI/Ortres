@@ -569,7 +569,7 @@ impl Render for VoiceScreen {
                 .into_any_element(),
             LoadState::Ready => {
                 let mut sections = Vec::new();
-                let mic_rows = self
+                let mic_rows: Vec<AnyElement> = self
                     .model
                     .microphone_order
                     .iter()
