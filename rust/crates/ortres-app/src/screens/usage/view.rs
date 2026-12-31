@@ -438,7 +438,8 @@ impl UsageScreen {
                     .gap_2()
                     .children(periods)
                     .child(metric)
-                    .child(refresh),
+                    .child(refresh)
+                    .child(crate::shell::modal::close_button()),
             )
     }
 
