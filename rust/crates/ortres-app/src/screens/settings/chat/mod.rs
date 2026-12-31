@@ -185,13 +185,6 @@ impl ChatScreen {
             Some(copy::RESET_SKILLS_SLASH),
         );
         let advanced = vec![fields::switch(&skills, stored, cx).into_any_element()];
-        let rich_text = device(
-            "composerRichTextEnabled",
-            copy::RICH_TEXT,
-            copy::RICH_TEXT_DESC.into(),
-            json!(true),
-            Some(copy::RESET_RICH_TEXT),
-        );
         let tools = device(
             "toolCallVisibility",
             copy::TOOL_CALLS,
@@ -215,7 +208,6 @@ impl ChatScreen {
         );
         vec![
             SettingsSection::new("composer", copy::SECTION_COMPOSER)
-                .child(fields::switch(&rich_text, stored, cx))
                 .child(fields::choice(&shortcut, &shortcuts, stored, cx))
                 .child(self.advanced(advanced, cx)),
             SettingsSection::new("follow-ups", copy::SECTION_FOLLOW_UPS).child(fields::choice(

@@ -2,6 +2,7 @@
 //! actions.
 
 pub mod actions;
+mod balance;
 pub mod bar;
 pub mod checkout;
 mod commit;

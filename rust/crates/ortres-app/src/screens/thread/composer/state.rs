@@ -280,6 +280,32 @@ pub fn unsent(window: &Window, cx: &App) -> (HashSet<String>, Vec<NewDraft>) {
     (threads, new)
 }
 
+/// The provider instance that an unsent thread of `environment` is set to, while nothing was
+/// written for it; `None` once something was.
+pub fn untouched_new_thread(environment: &str, cx: &App) -> Option<Option<String>> {
+    let is_new = |key: &Key| key.1.is_empty() && (key.0.is_empty() || key.0 == environment);
+    let closed = cx.try_global::<Closed>();
+    if closed.is_some_and(|held| held.0.keys().any(|(key, _)| is_new(key))) {
+        return None;
+    }
+    let mut instance = None;
+    let held = cx.try_global::<Composers>().into_iter();
+    for ((_, key), composer) in held.flat_map(|held| &held.0) {
+        if !is_new(key) {
+            continue;
+        }
+        let composer = composer.read(cx);
+        if let Some(draft) = composer.drafts.get(&BoxId::Thread)
+            && (!draft.text(cx).trim().is_empty() || !draft.attachments.is_empty())
+        {
+            return None;
+        }
+        let selection = composer.selection(cx);
+        instance = selection.and_then(|it| it["instanceId"].as_str().map(str::to_owned));
+    }
+    Some(instance)
+}
+
 /// Empties the new thread's message of one environment.
 pub fn discard_new(environment: &str, window: &mut Window, cx: &mut App) {
     discard(environment, "", window, cx);

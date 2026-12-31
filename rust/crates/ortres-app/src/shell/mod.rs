@@ -658,7 +658,19 @@ impl Shell {
     }
 
     pub fn navigate_to_path(&mut self, path: &str, cx: &mut Context<Self>) {
-        self.navigate_to(Route::parse(path), cx);
+        let preferred = self.default_new_thread(path, cx);
+        self.navigate_to(Route::parse(preferred.as_deref().unwrap_or(path)), cx);
+    }
+
+    /// "New thread" from a page without a project follows `defaultThreadEnvironmentId`.
+    fn default_new_thread(&self, path: &str, cx: &App) -> Option<String> {
+        let route = self.route();
+        if path != "/new" || route.has_thread() || route.query("project").is_some() {
+            return None;
+        }
+        let live = Live::get(cx)?;
+        let preferred = live.preferences().values()["defaultThreadEnvironmentId"].as_str()?;
+        sidebar::new_thread_path(&live.environments(), preferred)
     }
 
     pub fn close_menu(&mut self, cx: &mut Context<Self>) {
@@ -1746,6 +1758,8 @@ impl Render for Shell {
         let route = self.route().clone();
         let shell_less = route.is_shell_less();
         self.focus_environment(cx);
+        let shown = thread_of(&route).1;
+        crate::screens::thread::announce::write_window_title(shown.as_deref(), window, cx);
         self.drawn_focus = [window.focused(cx), self.drawn_focus[0].take()];
         let on_sheet = lies_on_sheet(&route);
         if on_sheet != self.in_sheet {

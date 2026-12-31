@@ -2,7 +2,7 @@
 //! order.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ortres_client::locale_compare::locale_compare;
 use ortres_client::store::Row;
@@ -104,12 +104,36 @@ fn group_label<'a>(representative: &'a Row, members: &[&'a Row]) -> &'a str {
     }
 }
 
-/// Projects of one repository share a folder (`buildProjectGroups`), ordered by latest activity.
+/// `sidebarProjectSortOrder`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ProjectSort {
+    /// By the latest user message.
+    #[default]
+    Activity,
+    /// By when the newest thread was made.
+    Created,
+    /// As the server lists them.
+    Manual,
+}
+
+impl ProjectSort {
+    pub(super) fn read(preferences: &Value) -> Self {
+        match preferences["sidebarProjectSortOrder"].as_str() {
+            Some("created_at") => Self::Created,
+            Some("manual") => Self::Manual,
+            _ => Self::Activity,
+        }
+    }
+}
+
+/// Projects of one repository share a folder (`buildProjectGroups`), in the chosen order.
 pub(super) fn groups<'a>(
     projects: &[Row],
     visible: &[&'a Row],
     no_project: &str,
     separate: bool,
+    sort: ProjectSort,
+    preferred: &HashSet<String>,
 ) -> (Vec<Group<'a>>, HashMap<String, usize>) {
     let mut keys = Vec::new();
     let mut members: HashMap<String, Vec<&Row>> = HashMap::new();
@@ -125,11 +149,15 @@ pub(super) fn groups<'a>(
     let mut fallback = Vec::with_capacity(keys.len());
     for (index, key) in keys.into_iter().enumerate() {
         let members = members.remove(&key).unwrap_or_default();
-        let Some(representative) = members
-            .iter()
-            .copied()
-            .find(|member| is_repository_root(member))
-            .or_else(|| members.first().copied())
+        // `buildProjectGroups`: the preferred machine's member first, else any.
+        let lead = |wanted: &dyn Fn(&Row) -> bool| {
+            let mut held = members.iter().copied().filter(|member| wanted(member));
+            held.clone()
+                .find(|member| is_repository_root(member))
+                .or_else(|| held.next())
+        };
+        let Some(representative) =
+            lead(&|member| preferred.contains(member.id())).or_else(|| lead(&|_| true))
         else {
             continue;
         };
@@ -143,14 +171,12 @@ pub(super) fn groups<'a>(
         } else {
             representative.str("title").unwrap_or_default().to_owned()
         };
-        fallback.push(
-            to_sortable_timestamp(
-                representative
-                    .str("updatedAt")
-                    .or_else(|| representative.str("createdAt")),
-            )
-            .unwrap_or(i64::MIN),
-        );
+        let made = representative.str("createdAt");
+        let changed = match sort {
+            ProjectSort::Created => made,
+            _ => representative.str("updatedAt").or(made),
+        };
+        fallback.push(to_sortable_timestamp(changed).unwrap_or(i64::MIN));
         groups.push(Group {
             key,
             title,
@@ -179,16 +205,23 @@ pub(super) fn groups<'a>(
         let Some(&index) = group_of.get(thread.str("projectId").unwrap_or_default()) else {
             continue;
         };
-        let at = get_thread_sort_timestamp(
-            &model::sort_input(thread),
-            SidebarThreadSortOrder::UpdatedAt,
-        );
+        let order = match sort {
+            ProjectSort::Created => SidebarThreadSortOrder::CreatedAt,
+            _ => SidebarThreadSortOrder::UpdatedAt,
+        };
+        let at = get_thread_sort_timestamp(&model::sort_input(thread), order);
         has_threads[index] = true;
         groups[index].sort_ms = groups[index].sort_ms.max(at.unwrap_or(i64::MIN));
     }
     for (index, group) in groups.iter_mut().enumerate() {
         if !has_threads[index] {
             group.sort_ms = fallback[index];
+        }
+    }
+    if sort == ProjectSort::Manual {
+        // Latest sorts first, so a falling number keeps the order the server sent.
+        for (at, group) in (0..).zip(&mut groups) {
+            group.sort_ms = i64::MAX - at;
         }
     }
     (groups, group_of)
