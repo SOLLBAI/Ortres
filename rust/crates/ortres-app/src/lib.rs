@@ -56,6 +56,9 @@ pub fn run(options: live::Options) {
             gpui_kit::init(cx);
             // What the system files the app's notifications under.
             cx.set_app_identity("com.sollbai.ortres", "Ortres");
+            ortres_client::connection::trust_certificates(|| {
+                rustls_native_certs::load_native_certs().certs
+            });
             live::Live::start(&options, cx);
             cx.activate(true);
             open_app_window(cx).detach_and_log_err(cx);
